@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import ee.schimke.composeai.simulator.PlayServices;
+import ee.schimke.composeai.simulator.PlayServicesData;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -59,6 +60,8 @@ public final class BlockStoreSim {
   private final Application app;
   private final Executor main;
   private final Map<String, Map<String, byte[]>> packages = new ConcurrentHashMap<>();
+  /** Package → the keys stored with {@code setShouldBackupToCloud(true)}. */
+  private final Map<String, java.util.Set<String>> cloudKeys = new ConcurrentHashMap<>();
   private volatile boolean e2eeAvailable = true;
 
   private BlockStoreSim(Application app, Executor main) {
@@ -72,6 +75,7 @@ public final class BlockStoreSim {
     Handler handler = new Handler(Looper.getMainLooper());
     BlockStoreSim engine = new BlockStoreSim(app, handler::post);
     active = engine;
+    PlayServicesData.register("blockstore", engine.store());
     return engine;
   }
 
@@ -122,9 +126,84 @@ public final class BlockStoreSim {
   }
 
   public void putBytes(String pkg, String key, byte[] bytes) {
+    putBytes(pkg, key, bytes, false);
+  }
+
+  public void putBytes(String pkg, String key, byte[] bytes, boolean backupToCloud) {
     String effectiveKey = (key == null || key.isEmpty()) ? DEFAULT_BYTES_DATA_KEY : key;
     byte[] copy = bytes == null ? new byte[0] : Arrays.copyOf(bytes, bytes.length);
     packageMap(pkg).put(effectiveKey, copy);
+    java.util.Set<String> cloud =
+        cloudKeys.computeIfAbsent(normalizePackage(pkg), k -> ConcurrentHashMap.newKeySet());
+    if (backupToCloud) cloud.add(effectiveKey);
+    else cloud.remove(effectiveKey);
+  }
+
+  // --- Moving with the app's data ----------------------------------------------------------------
+
+  PlayServicesData.Store store() {
+    return new PlayServicesData.Store() {
+      @Override
+      public JSONObject save(PlayServicesData.Move move) throws JSONException {
+        return BlockStoreSim.this.save(move);
+      }
+
+      @Override
+      public void load(JSONObject saved) throws JSONException {
+        BlockStoreSim.this.load(saved);
+      }
+    };
+  }
+
+  /**
+   * What goes with the app's data on [move]: everything on a restart and a device-to-device
+   * transfer; on a cloud restore or a reinstall (which restores from the cloud backup), only the
+   * entries stored with {@code setShouldBackupToCloud(true)} while end-to-end encryption was
+   * available.
+   */
+  JSONObject save(PlayServicesData.Move move) throws JSONException {
+    JSONObject out = new JSONObject();
+    boolean cloudOnly =
+        move == PlayServicesData.Move.CLOUD || move == PlayServicesData.Move.REINSTALL;
+    if (cloudOnly && !e2eeAvailable) return out;
+    for (Map.Entry<String, Map<String, byte[]>> pkgEntry : packages.entrySet()) {
+      java.util.Set<String> cloud = cloudKeys.getOrDefault(pkgEntry.getKey(), Collections.emptySet());
+      JSONObject entries = new JSONObject();
+      synchronized (pkgEntry.getValue()) {
+        for (Map.Entry<String, byte[]> kv : pkgEntry.getValue().entrySet()) {
+          if (cloudOnly && !cloud.contains(kv.getKey())) continue;
+          entries.put(
+              kv.getKey(),
+              new JSONObject()
+                  .put("base64", Base64.getEncoder().encodeToString(kv.getValue()))
+                  .put("cloud", cloud.contains(kv.getKey())));
+        }
+      }
+      if (entries.length() > 0) out.put(pkgEntry.getKey(), entries);
+    }
+    if (out.length() > 0) out = new JSONObject().put("packages", out).put("e2ee", e2eeAvailable);
+    return out;
+  }
+
+  void load(JSONObject saved) throws JSONException {
+    packages.clear();
+    cloudKeys.clear();
+    if (saved.has("e2ee")) e2eeAvailable = saved.getBoolean("e2ee");
+    JSONObject pkgs = saved.optJSONObject("packages");
+    if (pkgs == null) return;
+    for (java.util.Iterator<String> it = pkgs.keys(); it.hasNext(); ) {
+      String pkg = it.next();
+      JSONObject entries = pkgs.getJSONObject(pkg);
+      for (java.util.Iterator<String> keys = entries.keys(); keys.hasNext(); ) {
+        String key = keys.next();
+        JSONObject entry = entries.getJSONObject(key);
+        putBytes(
+            pkg,
+            key,
+            Base64.getDecoder().decode(entry.getString("base64")),
+            entry.optBoolean("cloud", false));
+      }
+    }
   }
 
   public byte[] getBytes(String pkg, String key) {
@@ -187,7 +266,7 @@ public final class BlockStoreSim {
     byte[] bytes = invokeBytes(storeBytesData, "getBytes");
     String key = invokeString(storeBytesData, "getKey");
     if (bytes == null) bytes = new byte[0];
-    putBytes(pkg, key, bytes);
+    putBytes(pkg, key, bytes, invokeBoolean(storeBytesData, "shouldBackupToCloud"));
     return GmsUtilitiesTasks.deferredResult(loader, main, Integer.valueOf(bytes.length));
   }
 
@@ -420,7 +499,7 @@ public final class BlockStoreSim {
           } else {
             bytes = new byte[0];
           }
-          putBytes(pkg, key, bytes);
+          putBytes(pkg, key, bytes, c.optBoolean("cloud", false));
           return describe();
         }
       case "delete":

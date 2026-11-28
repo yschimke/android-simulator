@@ -191,6 +191,7 @@ internal class SimulatorSupervisor(
               reason = "restart",
               settle = json.boolean("settle") != false,
             )
+          "restore" -> restore(json)
           else -> extraCommand?.invoke(this, cmd, json)
         }
       } catch (e: Exception) {
@@ -228,7 +229,69 @@ internal class SimulatorSupervisor(
    * `screenshot` right after the answer shows its first screen and not its entry animation. Returns
    * the timings, the settle and the new simulator's `ready` info.
    */
-  fun restart(next: Launch, keepData: Boolean, reason: String, settle: Boolean = true): JsonObject {
+  /**
+   * `restore`: the app on a new phone, restored from a backup set the `backup` command wrote
+   * (`from`), or, without `from`, from one taken now (`transport`: `cloud`, the default, `d2d` or
+   * `reinstall`). A fresh simulator, as a new phone is: nothing of the old one's data, keystore or
+   * `noBackupFilesDir` but what the backup carried. A backup set named by `from` is left in place.
+   */
+  private fun restore(json: JsonObject): JsonObject {
+    val from = json.string("from")?.let { File(it).absoluteFile }
+    if (from != null) {
+      require(File(from, "backup.json").isFile) {
+        "restore needs a backup set the backup command wrote, and $from is not one"
+      }
+      return restart(
+        launch,
+        keepData = false,
+        reason = "restore",
+        settle = json.boolean("settle") != false,
+        restoreFrom = from,
+      )
+    }
+    val old = current
+    check(old != null && old.process.isAlive) {
+      "the app is not running, so there is nothing to back up"
+    }
+    val dir =
+      (scratch?.let { Files.createTempDirectory(it.toPath(), "compose-preview-backup") }
+          ?: Files.createTempDirectory("compose-preview-backup"))
+        .toFile()
+    val backup =
+      old.request(
+        buildJsonObject {
+          put("cmd", "backup")
+          put("to", dir.path)
+          put("transport", json.string("transport") ?: "cloud")
+        },
+        SNAPSHOT_TIMEOUT_MS,
+      )
+    if (backup !is Reply.Ok) {
+      ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+      throw IllegalStateException("the backup failed: $backup")
+    }
+    val restarted =
+      try {
+        restart(
+          launch,
+          keepData = false,
+          reason = "restore",
+          settle = json.boolean("settle") != false,
+          restoreFrom = dir,
+        )
+      } finally {
+        ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+      }
+    return JsonObject(restarted + ("backup" to backup.result))
+  }
+
+  fun restart(
+    next: Launch,
+    keepData: Boolean,
+    reason: String,
+    settle: Boolean = true,
+    restoreFrom: File? = null,
+  ): JsonObject {
     val start = System.nanoTime()
     val old = current
     var snapshot: File? = null
@@ -276,10 +339,11 @@ internal class SimulatorSupervisor(
       old.failPending("the simulator was replaced ($reason)")
     }
     val stopMs = elapsed(stopStart)
+    val restoring = snapshot ?: restoreFrom
     val withData =
       next.copy(
         properties =
-          next.properties + (snapshot?.let { mapOf(RESTORE_PROPERTY to it.path) } ?: emptyMap()),
+          next.properties + (restoring?.let { mapOf(RESTORE_PROPERTY to it.path) } ?: emptyMap()),
       )
     val spawnStart = System.nanoTime()
     val warm = takeSpare(next)

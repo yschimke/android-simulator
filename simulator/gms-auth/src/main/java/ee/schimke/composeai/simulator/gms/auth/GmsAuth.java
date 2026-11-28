@@ -55,6 +55,10 @@ public final class GmsAuth {
   private volatile boolean fidoAvailable = true;
   private volatile boolean smsRetrieverActive = false;
   private volatile String lastSmsMessage = null;
+  /** Whether the {@code auth} command set {@link #idToken}; otherwise each sign-in mints one. */
+  private volatile boolean idTokenSet = false;
+  /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
+  private volatile boolean authorized = false;
 
   GmsAuth(Context context, Executor main) {
     this.context = context;
@@ -96,7 +100,53 @@ public final class GmsAuth {
           });
     }
     active = instance;
+    ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
     return instance;
+  }
+
+  // ---- Sign in with Google through Credential Manager ----
+
+  static final String GOOGLE_ID_PREFIX = "com.google.android.libraries.identity.googleid.";
+
+  /**
+   * The device's Google account for Credential Manager's {@code GetGoogleIdOption} and {@code
+   * GetSignInWithGoogleOption}, as Play services' provider offers it: none while signed out;
+   * with {@code filterByAuthorizedAccounts}, only once the account has signed in to this app (a
+   * returning user), so an app's "sign in, else sign up" fallback is exercised; the ID token a
+   * JWT for the request's server client id and nonce.
+   */
+  ee.schimke.composeai.simulator.Credentials.GoogleAccounts googleAccounts() {
+    return new ee.schimke.composeai.simulator.Credentials.GoogleAccounts() {
+      @Override
+      public android.os.Bundle credential(android.os.Bundle option) {
+        if (!signedIn) return null;
+        boolean siwg = option != null && option.containsKey(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GOOGLE_ID_TOKEN_SUBTYPE");
+        String prefix = siwg ? GOOGLE_ID_PREFIX + "siwg." : GOOGLE_ID_PREFIX;
+        if (!siwg
+            && option != null
+            && option.getBoolean(GOOGLE_ID_PREFIX + "BUNDLE_KEY_FILTER_BY_AUTHORIZED_ACCOUNTS", false)
+            && !authorized) {
+          return null;
+        }
+        String audience = option == null ? null : option.getString(prefix + "BUNDLE_KEY_SERVER_CLIENT_ID");
+        String nonce = option == null ? null : option.getString(prefix + "BUNDLE_KEY_NONCE");
+        authorized = true;
+        android.os.Bundle data = new android.os.Bundle();
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID", email);
+        data.putString(
+            GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID_TOKEN",
+            idTokenSet ? idToken : GoogleIdTokens.mint(userId, email, displayName, givenName, familyName, audience, nonce, context == null ? null : context.getPackageName()));
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_DISPLAY_NAME", displayName);
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GIVEN_NAME", givenName);
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_FAMILY_NAME", familyName);
+        return data;
+      }
+
+      @Override
+      public String describe(android.os.Bundle credential) {
+        return credential.getString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID");
+      }
+    };
   }
 
   static GmsAuth installForTest(Context context, Executor main) {
@@ -339,12 +389,17 @@ public final class GmsAuth {
         if (c.has("displayName")) displayName = c.getString("displayName");
         if (c.has("givenName")) givenName = c.getString("givenName");
         if (c.has("familyName")) familyName = c.getString("familyName");
-        if (c.has("idToken")) idToken = c.getString("idToken");
+        if (c.has("idToken")) {
+          idToken = c.getString("idToken");
+          idTokenSet = true;
+        }
+        if (c.has("authorized")) authorized = c.getBoolean("authorized");
         if (c.has("accessToken")) accessToken = c.getString("accessToken");
         if (c.has("serverAuthCode")) serverAuthCode = c.getString("serverAuthCode");
         return describe();
       case "signOut":
         signedIn = false;
+        authorized = false;
         return describe();
       case "sms":
         injectSms(c.getString("message"), null);
@@ -357,6 +412,8 @@ public final class GmsAuth {
         givenName = "Simulator";
         familyName = "User";
         errorCode = 0;
+        idTokenSet = false;
+        authorized = false;
         fidoAvailable = true;
         smsRetrieverActive = false;
         lastSmsMessage = null;
@@ -380,6 +437,7 @@ public final class GmsAuth {
       out.put("id", userId);
       out.put("email", email);
       out.put("displayName", displayName);
+      out.put("authorized", authorized);
     }
     out.put("errorCode", errorCode);
     out.put("fidoAvailable", fidoAvailable);

@@ -215,6 +215,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
@@ -578,6 +579,7 @@ public final class Session {
       case "auth":
       case "billing":
       case "blockstore":
+      case "restoreCredential":
       case "cast":
       case "gmsHome":
       case "gmsLocation":
@@ -630,6 +632,12 @@ public final class Session {
         && "blockstore".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
+    }
+    if (emulated == null
+        && "restoreCredential".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
+      emulated =
+          ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current().command(c);
     }
     if (emulated == null
         && "cast".equals(name)
@@ -914,6 +922,9 @@ public final class Session {
         return files.command(c);
       case "snapshotData":
         return files.snapshot(new File(c.getString("to")).getAbsoluteFile());
+      case "backup":
+        checkPackage(c);
+        return new AppBackup(app).command(c);
       case "forceStop":
         {
           checkPackage(c);
@@ -928,6 +939,11 @@ public final class Session {
           app.getSystemService(NotificationManager.class).cancelAll();
           navigator.permissions.reset();
           int deleted = files.clear();
+          // Clearing an app's data deletes its restore key, as an uninstall does.
+          if (ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
+            ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current()
+                .appDataCleared(app.getPackageName());
+          }
           return new Protocol.Json()
               .put("stopped", stopped)
               .put("deletedFiles", deleted)

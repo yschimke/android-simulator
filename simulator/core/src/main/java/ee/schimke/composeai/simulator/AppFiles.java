@@ -179,9 +179,12 @@ final class AppFiles {
     int externalFiles = external != null && external.isDirectory()
         ? copy(external, new File(to, "external"))
         : 0;
+    // Play services' data for this app is the device's, so a restart keeps it too.
+    int playServices = PlayServicesData.writeTo(to, PlayServicesData.Move.DEVICE);
     return new Protocol.Json()
         .put("hostPath", to.getPath())
         .put("files", data + externalFiles)
+        .put("playServices", playServices)
         .object();
   }
 
@@ -195,8 +198,17 @@ final class AppFiles {
     String from = System.getProperty(RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return 0;
     try {
-      return DataSnapshots.restoreInto(
-          new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
+      PlayServicesData.restoreFrom(new File(from));
+      int files =
+          DataSnapshots.restoreInto(
+              new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
+      // A backup set (not a restart's snapshot): the backup agent's onRestoreFinished, as a
+      // restored phone's backup manager calls it before the app starts.
+      if (app instanceof android.app.Application) {
+        String agent = AppBackup.runRestoreAgent((android.app.Application) app, new File(from));
+        if (agent != null) System.setProperty(Startup.RESTORE_AGENT_PROPERTY, agent);
+      }
+      return files;
     } catch (IOException | RuntimeException e) {
       System.err.println("compose-preview: could not restore the app's data from " + from);
       e.printStackTrace();
