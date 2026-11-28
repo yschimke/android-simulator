@@ -29,6 +29,7 @@ public final class GmsPay {
 
   public static final int PAY_API_AVAILABLE = 0;
   public static final int PAY_API_NOT_ELIGIBLE = 2;
+  public static final int SAVE_PASSES_API_UNAVAILABLE = 1;
   public static final int SAVE_PASSES_ERROR = 2;
 
   static {
@@ -277,18 +278,22 @@ public final class GmsPay {
     int requestCode = args.length > 2 && args[2] instanceof Integer ? (Integer) args[2] : 0;
     int resultCode;
     boolean isError = false;
-    switch (savePassesOutcome) {
-      case "canceled":
-        resultCode = Activity.RESULT_CANCELED;
-        break;
-      case "error":
-        resultCode = SAVE_PASSES_ERROR;
-        isError = true;
-        break;
-      default:
-        savedPasses.add(payload);
-        resultCode = Activity.RESULT_OK;
-        break;
+    if (PlayServices.status(0) != PlayServices.SUCCESS || !payApiAvailable) {
+      resultCode = SAVE_PASSES_API_UNAVAILABLE;
+    } else {
+      switch (savePassesOutcome) {
+        case "canceled":
+          resultCode = Activity.RESULT_CANCELED;
+          break;
+        case "error":
+          resultCode = SAVE_PASSES_ERROR;
+          isError = true;
+          break;
+        default:
+          savedPasses.add(payload);
+          resultCode = Activity.RESULT_OK;
+          break;
+      }
     }
     Navigator nav = this.navigator;
     if (nav != null && activity != null) {

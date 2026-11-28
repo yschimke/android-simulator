@@ -104,6 +104,15 @@ public class GmsPayTest {
     drain();
     assertEquals(Integer.valueOf(2), unavail.getResult());
 
+    client.savePasses("{\"pass\":\"blocked-when-unavailable\"}", null, 100);
+    assertTrue(pay.savedPassesSnapshot().isEmpty());
+
+    pay.command(new JSONObject().put("payApiAvailable", true));
+    PlayServices.set(PlayServices.State.NONE);
+    client.savePasses("{\"pass\":\"blocked-when-gms-missing\"}", null, 100);
+    assertTrue(pay.savedPassesSnapshot().isEmpty());
+
+    PlayServices.set(PlayServices.State.INSTALLED);
     client.savePasses("{\"pass\":\"loyalty\"}", null, 100);
     assertEquals(1, pay.savedPassesSnapshot().size());
     assertEquals("{\"pass\":\"loyalty\"}", pay.savedPassesSnapshot().get(0));
