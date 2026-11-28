@@ -440,8 +440,9 @@ public final class GmsMaps {
     double swLat = Math.min(Math.min(nl[0], nr[0]), Math.min(fl[0], fr[0]));
     double neLat = Math.max(Math.max(nl[0], nr[0]), Math.max(fl[0], fr[0]));
     double scale = 256.0 * Math.pow(2.0, cameraZoom);
-    double halfSpanLng = (Math.hypot(width, height) / 2.0) / scale * 360.0;
-    if (halfSpanLng >= 180.0) {
+    double rad = Math.toRadians(cameraBearing);
+    double horizSpanPx = width * Math.abs(Math.cos(rad)) + height * Math.abs(Math.sin(rad));
+    if (horizSpanPx / scale * 360.0 >= 360.0) {
       return new double[] {swLat, -180.0, neLat, 180.0};
     }
     double d0 = shortestDeltaLng(cameraLng, nl[1]);
