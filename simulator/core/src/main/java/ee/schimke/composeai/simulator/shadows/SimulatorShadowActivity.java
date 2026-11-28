@@ -35,4 +35,23 @@ public class SimulatorShadowActivity extends ShadowActivity {
               }
             });
   }
+
+  @Implementation
+  @Override
+  public void startIntentSenderForResult(
+      android.content.IntentSender intent,
+      int requestCode,
+      android.content.Intent fillInIntent,
+      int flagsMask,
+      int flagsValues,
+      int extraFlags,
+      android.os.Bundle options)
+      throws android.content.IntentSender.SendIntentException {
+    super.startIntentSenderForResult(
+        intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options);
+    Navigator navigator = Navigator.current();
+    if (navigator != null && intent != null) {
+      navigator.handleIntentSender(intent, requestCode, realActivity);
+    }
+  }
 }

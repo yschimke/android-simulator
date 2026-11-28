@@ -1779,7 +1779,7 @@ with `--desktop`.
 android-simulator desktop install app.apk                    # convert, read its label and icon, write its launcher
 android-simulator desktop install app.apk -- --links open    # options every launch gets
 android-simulator desktop list                               # package, label, version, launcher
-android-simulator desktop run com.example.app                # what the launcher does
+android-simulator desktop run com.example.app                # what the launcher does, with its options
 android-simulator desktop uninstall com.example.app          # the launcher and APK; the data stays
 android-simulator desktop uninstall com.example.app --purge  # the data too
 ```
@@ -1800,7 +1800,7 @@ What it writes, per OS:
 |---|---|---|
 | Linux | `$XDG_DATA_HOME/applications/android-simulator-<package>.desktop` (`desktop-file-validate` clean) | `$XDG_DATA_HOME/icons/hicolor/<n>x<n>/apps/android-simulator-<package>.png`, 48 to 512 px |
 | macOS | `~/Applications/<Label>.app`: `Info.plist` with bundle id `ee.schimke.androidsimulator.<package>`, `CFBundleShortVersionString` and `CFBundleVersion` from `versionName` and `versionCode`, and a launcher script | `Contents/Resources/AppIcon.icns`, 16 to 1024 px |
-| Windows | `Start menu/Programs/Android Simulator/<Label>.lnk`, made with PowerShell's `WScript.Shell` | `icon.ico` in the profile |
+| Windows | `Start menu/Programs/Android Simulator/<Label>.lnk`, made with PowerShell's `WScript.Shell`, running `launch.cmd` in the profile (a shortcut cannot set the environment) | `icon.ico` in the profile |
 
 The launcher runs `bin/android-simulator --desktop <installed APK>` of the distribution that
 installed it (`--command` names another), with `JAVA_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA`,

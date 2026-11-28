@@ -210,6 +210,8 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+      ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
+      ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
@@ -573,6 +575,7 @@ public final class Session {
       case "playCore":
       case "pay":
       case "healthConnect":
+      case "scanner":
         return true;
       default:
         return false;
@@ -628,6 +631,14 @@ public final class Session {
         && "healthConnect".equals(name)
         && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
       emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
+        && "cast".equals(name)
+        && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
+    }
+    if (emulated == null
+        && "scanner".equals(name)
+        && ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);
