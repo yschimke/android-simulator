@@ -61,13 +61,13 @@ internal class DesktopSession(
    * clock's ([DeskClockWindow], [StillWriter]).
    */
   windowFactory: ((DesktopInput) -> ShellWindow)? = null,
-  /** The desk clock's face: its own complication sources are bound to its slots once it is set. */
-  private val deskClock: DeskClock.Face? = null,
   /**
-   * `--complication <slot>=<component>[@<type>]`: these in place of the face's own sources; without
-   * a type, the first of the slot's types the binding takes.
+   * The desk clock's complications ([DeskClockComplications]), made once the face is set with the
+   * session's way of sending commands; null for an app.
    */
-  private val complications: List<Pair<Int, String>> = emptyList(),
+  private val deskClockComplications:
+    ((send: (JsonObject) -> CompletableFuture<JsonObject>) -> DeskClockComplications)? =
+    null,
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -182,92 +182,24 @@ internal class DesktopSession(
       "screen" -> (json["state"] as? JsonPrimitive)?.contentOrNull?.let(window::screenState)
       "watchface" ->
         if (
-          deskClock != null &&
+          deskClockComplications != null &&
             (json["state"] as? JsonPrimitive)?.contentOrNull == "set" &&
-            complicationsBound.compareAndSet(false, true)
+            complicationsStarted.compareAndSet(false, true)
         ) {
-          Thread(::bindComplications, "desk-clock-complications").apply { isDaemon = true }.start()
+          val made = deskClockComplications.invoke(::send)
+          complications = made
+          made.start(json["width"]?.jsonPrimitive?.intOrNull ?: 0)
         }
       else -> broker.onEvent(json)
     }
   }
 
-  private val complicationsBound = AtomicBoolean(false)
+  private val complicationsStarted = AtomicBoolean(false)
 
-  /**
-   * The desk clock's complications: [complications] as given, or else the face APK's own data
-   * sources, each in the first slot that takes it. A face's default data sources
-   * (`DefaultComplicationDataSourcePolicy`) are not read by the simulator, and a face's own sources
-   * are what it ships them for.
-   */
-  private fun bindComplications() {
-    val face = deskClock ?: return
-    if (complications.isEmpty() && face.complicationSources.isEmpty()) return
-    // Each slot's supported wire types, in the face's order: a binding asks for one of them, as
-    // the host otherwise asks for short text, which a slot that takes only (say) ranged values
-    // refuses.
-    val status = runCatching {
-      send(
-          buildJsonObject {
-            put("cmd", "watchface")
-            put("op", "status")
-          },
-        )
-        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-    }
-      .getOrNull()
-    val slotTypes: Map<Int, List<Int>> =
-      (status?.get("slots") as? kotlinx.serialization.json.JsonArray)
-        .orEmpty()
-        .mapNotNull { it as? JsonObject }
-        .filter { it["enabled"]?.jsonPrimitive?.booleanOrNull != false }
-        .mapNotNull { slot ->
-          val id = slot["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
-          id to
-            (slot["supportedTypes"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
-              it.jsonPrimitive.intOrNull
-            }
-        }
-        .toMap()
-    fun bindAs(slot: Int, component: String, type: JsonPrimitive?): Boolean = runCatching {
-      send(
-          buildJsonObject {
-            put("cmd", "watchface")
-            put("op", "complication")
-            put("slot", slot)
-            put("component", component)
-            type?.let { put("type", it) }
-          },
-        )
-        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-    }
-      .isSuccess
-    /** [component] in [slot] as [type], else as the first of the slot's types it takes. */
-    fun bind(slot: Int, component: String, type: String? = null): Boolean {
-      val types =
-        type?.let { listOf(it.toIntOrNull()?.let(::JsonPrimitive) ?: JsonPrimitive(it)) }
-          ?: slotTypes[slot]?.takeIf { it.isNotEmpty() }?.map(::JsonPrimitive)
-          ?: listOf(null)
-      return types
-        .any { bindAs(slot, component, it) }
-        .also { if (!it) log("android-simulator: no complication $component in slot $slot") }
-    }
-    if (complications.isNotEmpty()) {
-      // `<package>/<class>[@<type>]`.
-      for ((slot, spec) in complications) {
-        bind(slot, spec.substringBefore('@'), spec.substringAfter('@', "").ifEmpty { null })
-      }
-      return
-    }
-    val remaining = face.complicationSources.toMutableList()
-    for (slot in slotTypes.keys) {
-      val source = remaining.firstOrNull { bind(slot, qualified(face.packageName, it)) } ?: continue
-      remaining.remove(source)
-      if (remaining.isEmpty()) break
-    }
-  }
+  /** The desk clock's complications, once its face is set. */
+  @Volatile private var complications: DeskClockComplications? = null
 
-  private fun qualified(packageName: String, cls: String): String = "$packageName/$cls"
+  override fun complications(): DeskClockComplications? = complications
 
   // ---- the desk clock's -------------------------------------------------------------------------
 
@@ -321,6 +253,15 @@ internal class DesktopSession(
       closing()
       return buildJsonObject { put("closing", true) }
     }
+    // `complication`: {"slot": <id>, "choice": "weather" | "battery" | "sun" | "none" |
+    // "default" | "<package>/<class>[@<type>]"}, as the right-click menu chooses.
+    (json["complication"] as? JsonObject)?.let { c ->
+      val made = complications ?: throw IllegalStateException("complications are the desk clock's")
+      val slot = c["slot"]?.jsonPrimitive?.intOrNull
+      val choice = (c["choice"] as? JsonPrimitive)?.contentOrNull
+      require(slot != null && choice != null) { "desktop complication takes slot and choice" }
+      made.choose(slot, choice)
+    }
     (json["size"] as? JsonObject)?.let { size ->
       val width = size["widthDp"]?.jsonPrimitive?.intOrNull
       val height = size["heightDp"]?.jsonPrimitive?.intOrNull
@@ -355,6 +296,7 @@ internal class DesktopSession(
       lastSave?.let { put("lastSave", it) }
       put("mirrors", broker.mirrors.size)
       put("blockers", ee.schimke.composeai.cli.simulator.ApkBlockers.toJson(blockers))
+      complications?.let { put("complications", it.describe()) }
       for ((key, value) in window.describe()) {
         when (value) {
           is Number -> put(key, JsonPrimitive(value))
@@ -491,6 +433,7 @@ internal class DesktopSession(
         {
           if (ready && profile != null) save()
           broker.close()
+          complications?.close()
           network?.close()
           saver.shutdownNow()
           window.close()

@@ -218,10 +218,14 @@ internal class OpenCommand(
                               (default 15; 0 for never). Hovering wakes it.
         --no-on-top           A normal window, not always on top.
         --tray                Also a tray / menu-bar icon showing the face.
-        --complication <slot>=<package>/<class>[@<type>]
-                              Bind that data source to the slot (repeatable), in place of the
-                              face's own sources; as <type> (SHORT_TEXT, RANGED_VALUE, …), else
-                              the first of the slot's types it takes.
+        --complication <slot>=<choice>
+                              What a slot shows, for this launch (repeatable; the right-click
+                              menu's Complications chooses and keeps it): weather, battery or
+                              sun (the desktop's own data), none, or a data source as
+                              <package>/<class>[@<type>] (SHORT_TEXT, RANGED_VALUE, …).
+        --weather <place>     Where the weather is (Open-Meteo: free, no key): a place name or
+                              <lat>,<lon>; default, the city of the host's time zone; off for
+                              none.
         --screensaver         Full screen, closed by any input (also `/s`, as a Windows .scr).
         --still <png>         No window: write the face to <png> every minute, for a widget.
           --still-every <s>   Every <s> seconds instead (aligned to the clock).

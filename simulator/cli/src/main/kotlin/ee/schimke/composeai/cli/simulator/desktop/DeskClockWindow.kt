@@ -460,11 +460,14 @@ internal class DeskClockWindow(
       sizeItems[pt] = item
     }
     menu.add(sizes)
+    val complications = JMenu("Complications")
+    menu.add(complications)
     val onTop = JCheckBoxMenuItem("Always on top")
     menu.addPopupMenuListener(
       object : javax.swing.event.PopupMenuListener {
         override fun popupMenuWillBecomeVisible(e: javax.swing.event.PopupMenuEvent) {
           onTop.isSelected = frame.isAlwaysOnTop
+          fillComplications(complications)
         }
 
         override fun popupMenuWillBecomeInvisible(e: javax.swing.event.PopupMenuEvent) = Unit
@@ -487,6 +490,32 @@ internal class DeskClockWindow(
     menu.add(JMenuItem("Back to the face").apply { addActionListener { input.home() } })
     menu.addSeparator()
     menu.add(JMenuItem("Close").apply { addActionListener { input.closing() } })
+  }
+
+  /**
+   * The "Complications" submenu: a submenu for each of the face's slots, with what it can show
+   * ([DeskClockComplications.options]); the slot's choice is ticked.
+   */
+  private fun fillComplications(into: JMenu) {
+    into.removeAll()
+    val model = input.complications()
+    val slots = model?.slots().orEmpty()
+    into.isEnabled = slots.isNotEmpty()
+    if (model == null || slots.isEmpty()) return
+    for (slot in slots) {
+      val title = "Slot ${slot.id}" + if (slot.where.isEmpty()) "" else " (${slot.where})"
+      val sub = JMenu(title)
+      val group = ButtonGroup()
+      val chosen = model.choice(slot.id)
+      for (option in model.options(slot)) {
+        val item = JRadioButtonMenuItem(option.label)
+        item.isSelected = option.value == chosen
+        item.addActionListener { model.choose(slot.id, option.value) }
+        group.add(item)
+        sub.add(item)
+      }
+      into.add(sub)
+    }
   }
 
   private fun installInput() {

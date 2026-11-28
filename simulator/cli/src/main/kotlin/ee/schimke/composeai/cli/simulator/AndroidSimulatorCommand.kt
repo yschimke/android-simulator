@@ -3,13 +3,16 @@ package ee.schimke.composeai.cli.simulator
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DeskClock
+import ee.schimke.composeai.cli.simulator.desktop.DeskClockComplications
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockWindow
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
+import ee.schimke.composeai.cli.simulator.desktop.HostData
 import ee.schimke.composeai.cli.simulator.desktop.OpenCommand
+import ee.schimke.composeai.cli.simulator.desktop.OpenMeteo
 import ee.schimke.composeai.cli.simulator.desktop.Screensaver
 import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
 import ee.schimke.composeai.cli.simulator.desktop.StillWriter
@@ -1736,15 +1739,43 @@ class AndroidSimulatorCommand(
               }
             },
           windowFactory = windowFactory,
-          deskClock = face,
-          complications =
-            args.flagValuesAll("--complication").map { spec ->
-              val slot = spec.substringBefore('=').toIntOrNull()
-              val component = spec.substringAfter('=', "")
-              if (slot == null || component.isEmpty()) {
-                fail("--complication takes <slot>=<package>/<class>[@<type>], not $spec")
-              }
-              slot to component
+          deskClockComplications =
+            face?.let { f ->
+              val choices =
+                args.flagValuesAll("--complication").associate { spec ->
+                  DeskClockComplications.parseChoice(spec)
+                    ?: fail(
+                      "--complication takes <slot>=weather|battery|sun|none|<package>/<class>[@<type>], not $spec",
+                    )
+                }
+              // `--weather <place|lat,lon|off>`; by default the city of the host's time zone.
+              val place =
+                when (val w = args.flagValue("--weather")) {
+                  null -> HostData.placeOfZone()
+                  "off",
+                  "none" -> null
+                  else -> w
+                }
+              val openMeteo =
+                System.getenv(OPEN_METEO_ENV)
+                  ?.takeIf { it.isNotBlank() }
+                  ?.let { OpenMeteo(forecastBase = it, geocodingBase = it) } ?: OpenMeteo()
+              val factory:
+                (
+                  (JsonObject) -> java.util.concurrent.CompletableFuture<JsonObject>,
+                ) -> DeskClockComplications =
+                { send ->
+                  DeskClockComplications(
+                    f,
+                    send,
+                    PairedLaunch::log,
+                    launchChoices = choices,
+                    stateFile = desktopProfile?.dir?.let { File(it, DESK_CLOCK_COMPLICATIONS) },
+                    weatherPlace = place,
+                    weather = openMeteo,
+                  )
+                }
+              factory
             },
         )
       desktopSession = session
@@ -2359,6 +2390,12 @@ class AndroidSimulatorCommand(
     private const val SCREENSAVER_AMBIENT_AFTER_S = 60
     /** The desk clock's place and size, kept in the face's profile. */
     private const val DESK_CLOCK_STATE = "desk-clock.json"
+    /** Its complication slots' choices, kept in the face's profile. */
+    private const val DESK_CLOCK_COMPLICATIONS = "desk-clock-complications.json"
+    /**
+     * Another Open-Meteo (a mirror, a self-hosted one, a test's stub) for the desk clock's weather.
+     */
+    private const val OPEN_METEO_ENV = "ANDROID_SIMULATOR_OPEN_METEO_URL"
     /** The command's name: `compose-preview android-simulator`. */
     const val NAME = "android-simulator"
 

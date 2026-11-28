@@ -60,7 +60,27 @@ class DeskClockService : WatchFaceService() {
           ComplicationSlotBounds(RectF(0.36f, 0.62f, 0.64f, 0.82f)),
         )
         .build()
-    return ComplicationSlotsManager(listOf(slot), currentUserStyleRepository)
+    // Two slots with no default source: the desk clock fills them with the desktop's own data
+    // (the weather, the battery, the next sunrise or sunset), or whatever its menu picks.
+    val left =
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(
+          LEFT_SLOT_ID,
+          factory,
+          listOf(ComplicationType.RANGED_VALUE, ComplicationType.SHORT_TEXT),
+          DefaultComplicationDataSourcePolicy(),
+          ComplicationSlotBounds(RectF(0.16f, 0.39f, 0.38f, 0.61f)),
+        )
+        .build()
+    val right =
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(
+          RIGHT_SLOT_ID,
+          factory,
+          listOf(ComplicationType.SHORT_TEXT),
+          DefaultComplicationDataSourcePolicy(),
+          ComplicationSlotBounds(RectF(0.62f, 0.39f, 0.84f, 0.61f)),
+        )
+        .build()
+    return ComplicationSlotsManager(listOf(slot, left, right), currentUserStyleRepository)
   }
 
   override suspend fun createWatchFace(
@@ -192,6 +212,8 @@ class DeskClockService : WatchFaceService() {
   companion object {
     const val TAG = "DeskClockSample"
     const val SLOT_ID = 1
+    const val LEFT_SLOT_ID = 2
+    const val RIGHT_SLOT_ID = 3
     private const val ACCENT = 0xFFFFB300.toInt()
   }
 }

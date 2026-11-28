@@ -43,7 +43,8 @@ public class DeskClockUsability {
     if (launch == 3) {
       command.addAll(List.of("--still", out.resolve("still.png").toString(), "--still-every", "5", "--still-size", "200"));
     } else {
-      command.addAll(List.of("--ambient-after", "" + AMBIENT_AFTER));
+      // A place for the weather, whatever this host's time zone (a container's is UTC: none).
+      command.addAll(List.of("--ambient-after", "" + AMBIENT_AFTER, "--weather", "51.5,-0.12"));
     }
     ProcessBuilder pb = new ProcessBuilder(command);
     pb.redirectError(out.resolve("cli-" + launch + ".err").toFile());
@@ -149,6 +150,30 @@ public class DeskClockUsability {
     record("hover.wakes", "on " + ms(h0) + " ms after the pointer came over the face, frameMs " + intOf(on, "frameMs"));
     Thread.sleep(1500);
 
+    // ---- the menu's Complications: slot 3 (right) to the next sunrise or sunset -----------------
+    robot.mouseMove(x + size / 2, y + size / 3);
+    robot.mousePress(InputEvent.BUTTON3_DOWN_MASK);
+    robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
+    Thread.sleep(800);
+    // Size, Complications: open it, down to the third slot, open it.
+    key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_RIGHT);
+    Thread.sleep(300);
+    key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_RIGHT);
+    Thread.sleep(300);
+    shot("06-complications-menu", x - 10, y - 10, size + 420);
+    // Face default, None, Taps (this face), Weather here, Sunrise / sunset.
+    for (int i = 0; i < 4; i++) key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_ENTER);
+    Thread.sleep(2500);
+    String complications = ask("{\"cmd\":\"desktop\"}");
+    record("menu.complication", "slot 3 now " + slotOf(complications, 3) + "; slot 2 still " + slotOf(complications, 2));
+    shot("07-sun", x, y, size);
+    Thread.sleep(1000);
+
     // ---- the menu's "Ambient now", then a click only wakes ---------------------------------------
     events.clear();
     robot.mouseMove(x + size / 2, y + size / 3);
@@ -156,7 +181,8 @@ public class DeskClockUsability {
     robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
     Thread.sleep(800);
     shot("05-menu", x - 10, y - 10, size + 200);
-    for (int i = 0; i < 3; i++) key(KeyEvent.VK_DOWN);
+    // Size, Complications, Always on top, Ambient now.
+    for (int i = 0; i < 4; i++) key(KeyEvent.VK_DOWN);
     key(KeyEvent.VK_ENTER);
     awaitEvent("\"state\":\"ambient\"", 10);
     Thread.sleep(2500);
@@ -237,6 +263,12 @@ public class DeskClockUsability {
     robot.keyPress(code);
     robot.keyRelease(code);
     Thread.sleep(150);
+  }
+
+  /** A slot's `choice` and what it `shows`, from the `desktop` command's `complications`. */
+  static String slotOf(String desk, int slot) {
+    Matcher m = Pattern.compile("\\{\"id\":" + slot + ",\"where\":\"([^\"]*)\",\"choice\":\"([^\"]*)\",\"shows\":\"([^\"]*)\"").matcher(desk);
+    return m.find() ? m.group(3) + " (" + m.group(1) + ", chosen: " + m.group(2) + ")" : "?";
   }
 
   static long count(String marker) {

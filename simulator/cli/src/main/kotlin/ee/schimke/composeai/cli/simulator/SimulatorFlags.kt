@@ -126,6 +126,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--tile",
     "--variant",
     "--watchface",
+    "--weather",
     "--widget",
     "--window-shape",
   )

@@ -54,6 +54,9 @@ internal interface DesktopInput {
 
   /** The desk clock's: back to the face, from whatever a complication's tap opened. */
   fun home() {}
+
+  /** The desk clock's complication slots and their choices, once its face is set. */
+  fun complications(): DeskClockComplications? = null
 }
 
 /**
