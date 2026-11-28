@@ -641,6 +641,13 @@ class AndroidSimulatorCommand(
         fail("unknown --network ${bad.joinToString(",")} (${NETWORK_MODES.joinToString(", ")})")
       }
     }
+    val image =
+      args.flagValue("--image")?.let { raw ->
+        IMAGE_PROFILE_ALIASES[raw.trim().lowercase().replace('-', '_')]
+          ?: fail(
+            "--image takes ${IMAGE_PROFILES.joinToString(" | ")} (aliases: play, playstore, google, gms, atd, default)",
+          )
+      }
     val playServices =
       args.flagValue("--play-services")?.also {
         if (it !in PLAY_SERVICES_STATES) {
@@ -816,6 +823,7 @@ class AndroidSimulatorCommand(
         launchActivity = launchActivity,
         device = device,
         network = network,
+        image = image,
         playServices = playServices,
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
@@ -1845,7 +1853,9 @@ class AndroidSimulatorCommand(
     val device: String? = null,
     /** [NETWORK_MODES], comma-separated (`cellular,airplane`); Wi-Fi when null. */
     val network: String? = null,
-    /** One of [PLAY_SERVICES_STATES]; installed when null. */
+    /** One of [IMAGE_PROFILES]; `google_apis_playstore` when null. */
+    val image: String? = null,
+    /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
     val playServices: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
@@ -2368,6 +2378,29 @@ class AndroidSimulatorCommand(
       )
 
     /**
+     * What `--image` takes (`SystemImageProfile` in `:simulator-core`), mirroring Android Emulator
+     * system-image tags (`aosp`, `aosp_atd`, `google_apis`, `google_atd`, `google_apis_playstore`).
+     */
+    val IMAGE_PROFILES =
+      listOf("aosp", "aosp_atd", "google_apis", "google_atd", "google_apis_playstore")
+
+    val IMAGE_PROFILE_ALIASES =
+      mapOf(
+        "aosp" to "aosp",
+        "default" to "aosp",
+        "aosp_atd" to "aosp_atd",
+        "atd" to "aosp_atd",
+        "google_apis" to "google_apis",
+        "google" to "google_apis",
+        "gms" to "google_apis",
+        "google_atd" to "google_atd",
+        "atd_google" to "google_atd",
+        "google_apis_playstore" to "google_apis_playstore",
+        "playstore" to "google_apis_playstore",
+        "play" to "google_apis_playstore",
+      )
+
+    /**
      * What `--play-services` takes (`PlayServices.State` in `:simulator-host`), which the control
      * channel's `playServices` command switches between at run time.
      */
@@ -2392,6 +2425,7 @@ class AndroidSimulatorCommand(
       options.launchActivity?.let { properties["composeai.simulator.launchActivity"] = it }
       options.device?.let { properties["composeai.simulator.device"] = it }
       options.network?.let { properties["composeai.simulator.network"] = it }
+      options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
@@ -2584,6 +2618,10 @@ class AndroidSimulatorCommand(
                               captive (Wi-Fi without internet) or offline; add ,airplane
                               (or just airplane) for airplane mode. Offline, the app's
                               real connections fail as on a device.
+        --image <profile>     Emulator-style system image profile gating GMS, Play Store,
+                              and ATD capabilities: google_apis_playstore (default; aliases
+                              playstore, play), google_apis (google, gms), google_atd,
+                              aosp (default), or aosp_atd (atd).
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an

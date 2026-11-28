@@ -98,6 +98,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--output",
     "-o",
     "--pair",
+    "--image",
     "--pair-qualifiers",
     "--play-services",
     "--project",
