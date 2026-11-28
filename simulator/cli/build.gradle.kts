@@ -93,21 +93,22 @@ dependencies {
   testImplementation(libs.junit)
 }
 
-// `lib-robolectric/`: the jars as they are, and each AAR (androidx.test's monitor and espresso's
-// idling resources, which Robolectric depends on) as its `classes.jar`, under the AAR's name, since
-// the simulator puts only jars on its classpath.
-val stageRobolectric =
-  tasks.register("stageRobolectric") {
-    val input: FileCollection = files(simulatorRobolectric)
-    val output = layout.buildDirectory.dir("lib-robolectric")
-    inputs.files(input)
-    outputs.dir(output)
-    doLast {
-      val dir = output.get().asFile
-      dir.deleteRecursively()
-      dir.mkdirs()
-      for (file in input.files) {
-        if (file.name.endsWith(".aar")) {
+@CacheableTask
+abstract class StageRobolectricTask : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val inputFiles: ConfigurableFileCollection
+
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val dir = outputDir.get().asFile
+    dir.deleteRecursively()
+    dir.mkdirs()
+    for (file in inputFiles.files.sortedBy { it.name }) {
+      when {
+        file.name.endsWith(".aar") -> {
           ZipFile(file).use { zip ->
             val classes = zip.getEntry("classes.jar") ?: return@use
             zip.getInputStream(classes).use { stream ->
@@ -116,11 +117,22 @@ val stageRobolectric =
               }
             }
           }
-        } else {
+        }
+        file.name.endsWith(".jar") -> {
           file.copyTo(File(dir, file.name), overwrite = true)
         }
       }
     }
+  }
+}
+
+// `lib-robolectric/`: the jars as they are, and each AAR (androidx.test's monitor and espresso's
+// idling resources, which Robolectric depends on) as its `classes.jar`, under the AAR's name, since
+// the simulator puts only jars on its classpath.
+val stageRobolectric =
+  tasks.register<StageRobolectricTask>("stageRobolectric") {
+    inputFiles.from(simulatorRobolectric)
+    outputDir.set(layout.buildDirectory.dir("lib-robolectric"))
   }
 
 distributions {
@@ -134,4 +146,7 @@ distributions {
   }
 }
 
-tasks.named<Tar>("distTar") { compression = Compression.GZIP }
+tasks.named<Tar>("distTar") {
+  compression = Compression.GZIP
+  archiveExtension.set("tar.gz")
+}
