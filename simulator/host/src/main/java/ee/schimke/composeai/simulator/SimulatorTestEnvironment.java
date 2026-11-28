@@ -434,6 +434,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       AndroidKeyStoreProvider.install();
       SystemPrompts.install(app);
       Alarms.grantExact(app);
+      // The app's signing certificates, from its APK, as an app checking its own signature reads.
+      PackageSignatures.installApp(app);
       // The other apps of the device (--install): their manifests, here; their code, elsewhere.
       DevicePeers.install(app);
       // Watch Face Format resource APKs hosted by DeclarativeWatchFaceRuntime (--dwf-runtime).
@@ -488,6 +490,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           pi.applicationInfo = ai;
           pm.installPackage(pi);
         }
+        // Signed with the platform key on a device.
+        PackageSignatures.installPlatform(app, pkg);
       }
     }
   }

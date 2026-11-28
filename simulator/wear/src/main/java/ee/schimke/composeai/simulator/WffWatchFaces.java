@@ -265,6 +265,7 @@ public final class WffWatchFaces {
         if (parsedPkg != null && !parsedPkg.isEmpty()) pkgName = parsedPkg;
         ReflectionHelpers.callInstanceMethod(
             manager, "addPackageInternal", ClassParameter.from(parsed.getClass(), parsed));
+        PackageSignatures.install(app, pkgName, apk.toString());
         try {
           PackageInfo installed = app.getPackageManager().getPackageInfo(pkgName, 0);
           if (installed != null && installed.applicationInfo != null) {

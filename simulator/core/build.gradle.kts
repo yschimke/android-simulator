@@ -80,6 +80,7 @@ dependencies {
   testImplementation(libs.guava.android)
   testImplementation(libs.json.org)
   testImplementation(libs.dex2jar.tools)
+  testImplementation(libs.apksig)
 }
 
 tasks.withType<Test>().configureEach {
