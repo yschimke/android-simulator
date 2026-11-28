@@ -131,6 +131,9 @@ public final class ApkClassConverter {
     public int sharedLibraryClasses;
     /** Classes copied from the previous conversion, unchanged, instead of translated again. */
     public int reused;
+
+    /** Of [reused], those whose dex file was unchanged, so they were not read or digested. */
+    public int dexUnchanged;
     public final List<String> failures = new ArrayList<>();
 
     void add(Index.Entry entry) {
@@ -153,6 +156,7 @@ public final class ApkClassConverter {
       json.append(",\"withoutDebugInfo\":").append(withoutDebugInfo);
       json.append(",\"sharedLibraryClasses\":").append(sharedLibraryClasses);
       json.append(",\"reused\":").append(reused);
+      json.append(",\"dexUnchanged\":").append(dexUnchanged);
       json.append(",\"failures\":[");
       for (int i = 0; i < failures.size(); i++) {
         if (i > 0) json.append(',');
@@ -182,9 +186,13 @@ public final class ApkClassConverter {
       throws IOException {
     Summary summary = new Summary();
     BaseDexFileReader reader;
+    // Per class (as getClassNames() orders them): the SHA-256 of the dex file it was read from.
+    String[] dexOf = null;
     try {
       // The APK's bytes are dropped once its dex files are extracted.
-      reader = MultiDexFileReader.open(Files.readAllBytes(apk));
+      Dex dex = Dex.open(apk);
+      reader = dex.reader;
+      dexOf = dex.dexOf;
     } catch (IOException e) {
       // As dex2jar does: an APK with no dex (a resource-only app) converts to an empty jar.
       new BaseDexExceptionHandler().handleFileException(e);
@@ -210,10 +218,31 @@ public final class ApkClassConverter {
             summary.sharedLibraryClasses++;
             continue;
           }
+          Index.Entry earlier = before.get(names.get(i));
+          if (earlier != null
+              && dexOf != null
+              && dexOf[i] != null
+              && dexOf[i].equals(earlier.dex)
+              && earlier.entryName != null) {
+            // The class's dex file is byte-for-byte the previous build's, so its smali is too:
+            // only the facts it takes from other classes can have changed.
+            int colon = earlier.key.indexOf(':');
+            if (colon > 0) {
+              String key =
+                  earlier.key.substring(0, colon)
+                      + ":"
+                      + Translator.factsKey(names.get(i), classInfo);
+              if (key.equals(earlier.key) && previousJar.getEntry(earlier.entryName) != null) {
+                keys[i] = key;
+                reused[i] = earlier;
+                summary.dexUnchanged++;
+                continue;
+              }
+            }
+          }
           DexClassNode node = read(reader, i, false);
           if (node == null) continue;
           keys[i] = Translator.key(node, classInfo);
-          Index.Entry earlier = before.get(names.get(i));
           if (earlier != null
               && earlier.key.equals(keys[i])
               && earlier.entryName != null
@@ -258,6 +287,11 @@ public final class ApkClassConverter {
       try (ZipFile pass1 = new ZipFile(translated.toFile());
           ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(out));
           Index.Writer index = new Index.Writer(indexOf(out))) {
+        int level = Integer.getInteger(ZIP_LEVEL_PROPERTY, java.util.zip.Deflater.DEFAULT_COMPRESSION);
+        // Level 0 stores the classes: no deflate here, and no inflate when the next build or the
+        // simulator's class loader reads them.
+        boolean stored = level == 0;
+        zip.setLevel(level);
         Map<String, ClassHierarchy.Header> appClasses = new HashMap<>();
         for (int i = 0; i < count; i++) {
           byte[] bytes = null;
@@ -281,6 +315,7 @@ public final class ApkClassConverter {
                 && reused[i].synthesizedInits.equals(synthEncoded)
                 && hierarchy.resolvesAsBefore(reused[i].dependencies)) {
               entry = reused[i];
+              entry.dex = dexOf == null ? "" : dexOf[i];
               bytes = entryBytes(previousJar, entry.entryName);
               summary.reused++;
             } else {
@@ -300,6 +335,7 @@ public final class ApkClassConverter {
               }
               if (input == null) continue;
               entry = new Index.Entry(names.get(i), keys[i], translation.entryName);
+              entry.dex = dexOf == null ? "" : dexOf[i];
               entry.withoutDebugInfo = translation.withoutDebugInfo;
               entry.failedMethods = translation.failures.size();
               entry.failures.addAll(translation.failures);
@@ -327,7 +363,7 @@ public final class ApkClassConverter {
             if (!written.add(entry.entryName)) continue;
             summary.add(entry);
             index.write(entry);
-            zip.putNextEntry(new ZipEntry(entry.entryName));
+            zip.putNextEntry(outEntry(entry.entryName, bytes, stored));
             zip.write(bytes);
             zip.closeEntry();
           }
@@ -431,6 +467,75 @@ public final class ApkClassConverter {
     return descriptor.startsWith("L") && descriptor.endsWith(";")
         ? descriptor.substring(1, descriptor.length() - 1)
         : descriptor;
+  }
+
+  /** Deflate level of the converted jar (-1 default, 0..9); a local cache trades size for speed. */
+  static final String ZIP_LEVEL_PROPERTY = "composeai.converter.zipLevel";
+
+  /**
+   * The APK's dex files, read as {@link MultiDexFileReader#open} reads them (classes*.dex in name
+   * order, the first definition of a class winning), with each class's dex file digest.
+   */
+  private static final class Dex {
+    final BaseDexFileReader reader;
+    final String[] dexOf;
+
+    private Dex(BaseDexFileReader reader, String[] dexOf) {
+      this.reader = reader;
+      this.dexOf = dexOf;
+    }
+
+    static Dex open(Path apk) throws IOException {
+      java.util.TreeMap<String, byte[]> files = new java.util.TreeMap<>();
+      try (ZipFile zip = new ZipFile(apk.toFile())) {
+        Enumeration<? extends ZipEntry> entries = zip.entries();
+        while (entries.hasMoreElements()) {
+          ZipEntry entry = entries.nextElement();
+          String name = entry.getName();
+          if (name.startsWith("classes") && name.endsWith(".dex") && !files.containsKey(name)) {
+            try (InputStream in = zip.getInputStream(entry)) {
+              files.put(name, in.readAllBytes());
+            }
+          }
+        }
+      } catch (java.util.zip.ZipException notZip) {
+        // A bare dex file, as MultiDexFileReader.open accepts.
+        BaseDexFileReader reader = MultiDexFileReader.open(Files.readAllBytes(apk));
+        return new Dex(reader, null);
+      }
+      if (files.isEmpty()) throw new IOException("no classes*.dex in " + apk);
+      List<DexFileReader> readers = new ArrayList<>();
+      List<String> digests = new ArrayList<>();
+      for (byte[] bytes : files.values()) {
+        readers.add(new DexFileReader(bytes));
+        digests.add(hex(sha256().digest(bytes)));
+      }
+      BaseDexFileReader reader =
+          readers.size() == 1 ? readers.get(0) : new MultiDexFileReader(readers);
+      List<String> names = reader.getClassNames();
+      Map<String, String> dexByClass = new HashMap<>();
+      for (int r = 0; r < readers.size(); r++) {
+        for (String name : readers.get(r).getClassNames()) {
+          dexByClass.putIfAbsent(name, digests.get(r));
+        }
+      }
+      String[] dexOf = new String[names.size()];
+      for (int i = 0; i < dexOf.length; i++) dexOf[i] = dexByClass.get(names.get(i));
+      return new Dex(reader, dexOf);
+    }
+  }
+
+  private static ZipEntry outEntry(String name, byte[] bytes, boolean stored) {
+    ZipEntry entry = new ZipEntry(name);
+    if (stored) {
+      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+      crc.update(bytes);
+      entry.setMethod(ZipEntry.STORED);
+      entry.setSize(bytes.length);
+      entry.setCompressedSize(bytes.length);
+      entry.setCrc(crc.getValue());
+    }
+    return entry;
   }
 
   private static byte[] entryBytes(ZipFile jar, String name) throws IOException {
@@ -621,6 +726,11 @@ public final class ApkClassConverter {
      * own, its nested classes' and its enclosing classes'.
      */
     static String key(DexClassNode node, ClassInfo classInfo) {
+      return bodyKey(node) + ":" + factsKey(node.className, classInfo);
+    }
+
+    /** The digest of [node]'s smali alone: what the dex file says about the class itself. */
+    static String bodyKey(DexClassNode node) {
       MessageDigest digest = sha256();
       Out out =
           new Out() {
@@ -644,7 +754,13 @@ public final class ApkClassConverter {
             }
           };
       new BaksmaliDumper(true, true).baksmaliClass(node, out);
-      Clz clz = classInfo.classes.get(node.className);
+      return hex(digest.digest());
+    }
+
+    /** The digest of the facts [className]'s translation takes from the rest of the APK. */
+    static String factsKey(String className, ClassInfo classInfo) {
+      MessageDigest digest = sha256();
+      Clz clz = classInfo.classes.get(className);
       StringBuilder facts = new StringBuilder("\u0000");
       // searchInnerClass: every class nested in this one, at any depth.
       Set<Clz> seen = new HashSet<>();
@@ -674,7 +790,7 @@ public final class ApkClassConverter {
       }
       Set<String> supers = new HashSet<>();
       facts.append("|pad=").append(classInfo.baseVoidPad);
-      for (String s = node.className; s != null && supers.add(s); s = classInfo.superOf.get(s)) {
+      for (String s = className; s != null && supers.add(s); s = classInfo.superOf.get(s)) {
         facts.append('>').append(s);
       }
       digest.update(facts.toString().getBytes(StandardCharsets.UTF_8));
@@ -2318,12 +2434,14 @@ public final class ApkClassConverter {
    * holds a tab, space or newline, and failure messages have theirs replaced.
    */
   static final class Index {
-    static final String HEADER = "composeai-apk-classes 2";
+    static final String HEADER = "composeai-apk-classes 3";
 
     static final class Entry {
       final String descriptor;
       final String key;
       final String entryName;
+      /** The SHA-256 of the dex file the class was read from. */
+      String dex = "";
       int interfaceCallsFixed;
       boolean unframed;
       boolean withoutDebugInfo;
@@ -2348,7 +2466,7 @@ public final class ApkClassConverter {
         if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return entries;
         for (String line : lines.subList(1, lines.size())) {
           String[] f = line.split("\t", -1);
-          if (f.length < 11) return new HashMap<>();
+          if (f.length < 12) return new HashMap<>();
           Entry entry = new Entry(f[0], f[1], f[2]);
           entry.interfaceCallsFixed = Integer.parseInt(f[3]);
           entry.unframed = f[4].equals("1");
@@ -2357,7 +2475,8 @@ public final class ApkClassConverter {
           entry.dependencies = f[7];
           entry.inlinedInits = f[8];
           entry.synthesizedInits = f[9];
-          for (int i = 10; i < f.length; i++) {
+          entry.dex = f[10];
+          for (int i = 11; i < f.length; i++) {
             if (!f[i].isEmpty()) entry.failures.add(f[i]);
           }
           entries.put(entry.descriptor, entry);
@@ -2385,6 +2504,7 @@ public final class ApkClassConverter {
         out.write("\t" + (entry.withoutDebugInfo ? 1 : 0) + "\t" + entry.failedMethods);
         out.write("\t" + entry.dependencies);
         out.write("\t" + entry.inlinedInits + "\t" + entry.synthesizedInits);
+        out.write("\t" + entry.dex);
         if (entry.failures.isEmpty()) out.write('\t');
         for (String failure : entry.failures) {
           out.write('\t');
