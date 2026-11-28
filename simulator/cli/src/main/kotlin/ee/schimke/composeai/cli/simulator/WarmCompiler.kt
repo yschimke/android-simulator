@@ -45,7 +45,8 @@ internal class WarmCompiler(
   private val log: (String) -> Unit,
   /** The directories whose files a build compiles: every module's `src/`. */
   private val sourceDirs: () -> List<File>,
-  private val java: File = currentJava(),
+  /** The `java` the compiler runs on; null hands every compile to Gradle. */
+  private val java: File? = findJava(),
   private val gradleHome: File = gradleUserHome(),
   /** Whether [built] starts the compiler in the background, ahead of the first edit. */
   private val warmUp: Boolean = true,
@@ -183,13 +184,19 @@ internal class WarmCompiler(
       ?.forEach { it.deleteRecursively() }
     // Compiled first, written only once every compilation passed its checks.
     val outputs = ArrayList<Pair<Compilation, File>>()
+    // An edited file's anonymous classes it no longer has: only that file used them.
+    val stale = ArrayList<File>()
     for ((index, entry) in byCompilation.entries.withIndex()) {
       val (compilation, files) = entry
       val version =
         compilation.kotlinVersion
           ?: return Result.Fallback("the Kotlin version of ${compilation.outputDir} is unknown")
       val worker =
-        worker(version) ?: return Result.Fallback("no kotlin-compiler-embeddable $version cached")
+        worker(version)
+          ?: return Result.Fallback(
+            if (java == null) "no java to run the compiler with"
+            else "no kotlin-compiler-embeddable $version cached",
+          )
       val out = File(batch, "out-$index").apply { mkdirs() }
       val argFile = File(batch, "args-$index.txt")
       argFile.writeText(arguments(compilation, files, out).joinToString("\n"))
@@ -202,8 +209,16 @@ internal class WarmCompiler(
       abiChange(out, compilation.outputDir)?.let {
         return Result.Fallback(it)
       }
+      val gone = removedClasses(out, compilation.outputDir, files)
+      gone
+        .firstOrNull { !anonymous(it) }
+        ?.let {
+          return Result.Fallback("${it.removeSuffix(".class")} was removed or renamed")
+        }
+      stale += gone.map { File(compilation.outputDir, it) }
       outputs += compilation to out
     }
+    stale.forEach { it.delete() }
     var classes = 0
     for ((compilation, out) in outputs) {
       out
@@ -290,11 +305,43 @@ internal class WarmCompiler(
   }
 
   /**
-   * What other classes can see of one: its declaration, and its non-private, non-synthetic members.
+   * The classes in [outputDir] that [files] compiled to before (same package directory, same
+   * `SourceFile`) and that the compile into [out] did not write again: removed or renamed.
    */
+  internal fun removedClasses(out: File, outputDir: File, files: List<File>): List<String> {
+    val names = files.map { it.name }.toSet()
+    val written =
+      out
+        .walkTopDown()
+        .filter { it.isFile && it.name.endsWith(".class") }
+        .map { it.relativeTo(out).invariantSeparatorsPath }
+        .toSet()
+    val packages = written.map { it.substringBeforeLast('/', "") }.toSet()
+    return packages
+      .flatMap { pkg ->
+        File(outputDir, pkg)
+          .listFiles { f -> f.isFile && f.name.endsWith(".class") }
+          .orEmpty()
+          .map { (if (pkg.isEmpty()) "" else "$pkg/") + it.name to it }
+      }
+      .filter { (name, file) -> name !in written && sourceFile(file.readBytes()) in names }
+      .map { it.first }
+      .sorted()
+  }
+
+  /** What other classes can see of one: its declaration, and the members other files can reach. */
   internal data class Abi(val header: String, val members: Set<String>) {
     companion object {
-      private const val HIDDEN = Opcodes.ACC_PRIVATE or Opcodes.ACC_SYNTHETIC
+      /**
+       * Members only the class's own file reaches: private ones, and the synthetic accessors and
+       * lambda bodies it generates for itself. Other synthetic members are entry points other files
+       * call, such as a function's `$default` (its default arguments) and a constructor taking a
+       * `DefaultConstructorMarker`, so they count.
+       */
+      private fun hidden(access: Int, name: String): Boolean =
+        access and Opcodes.ACC_PRIVATE != 0 ||
+          (access and Opcodes.ACC_SYNTHETIC != 0 &&
+            (name.startsWith("access$") || name.startsWith("lambda$") || name.contains("\$lambda")))
 
       fun of(bytes: ByteArray): Abi {
         var header = ""
@@ -322,7 +369,7 @@ internal class WarmCompiler(
                 value: Any?,
               ): FieldVisitor? {
                 // A constant's value is copied into the classes that read it.
-                if (access and HIDDEN == 0) members += "$name $descriptor $access $signature $value"
+                if (!hidden(access, name)) members += "$name $descriptor $access $signature $value"
                 return null
               }
 
@@ -333,7 +380,7 @@ internal class WarmCompiler(
                 signature: String?,
                 exceptions: Array<out String>?,
               ): MethodVisitor? {
-                if (access and HIDDEN == 0) members += "$name$descriptor $access $signature"
+                if (!hidden(access, name)) members += "$name$descriptor $access $signature"
                 return null
               }
             },
@@ -351,6 +398,7 @@ internal class WarmCompiler(
         return it
       }
     worker?.close()
+    val java = java ?: return null
     val classpath = compilerClasspath(gradleHome, version) ?: return null
     val own = File(KotlinCompileWorker::class.java.protectionDomain.codeSource.location.toURI())
     log(
@@ -428,6 +476,27 @@ internal class WarmCompiler(
   }
 
   companion object {
+    /** The `SourceFile` a class was compiled from, or null. */
+    internal fun sourceFile(bytes: ByteArray): String? {
+      var source: String? = null
+      ClassReader(bytes)
+        .accept(
+          object : ClassVisitor(Opcodes.ASM9) {
+            override fun visitSource(file: String?, debug: String?) {
+              source = file
+            }
+          },
+          ClassReader.SKIP_CODE or ClassReader.SKIP_FRAMES,
+        )
+      return source
+    }
+
+    /** An anonymous class, `Outer$fn$1`: only its own file can name it. */
+    internal fun anonymous(path: String): Boolean =
+      path.removeSuffix(".class").substringAfterLast('/').substringAfterLast('$').let {
+        it.isNotEmpty() && it.all(Char::isDigit)
+      }
+
     /** Makes the Kotlin Gradle plugin print each compilation's arguments as a warning. */
     const val ARGUMENTS_PROPERTY = "-Pkotlin.internal.compiler.arguments.log.level=warning"
 
@@ -606,14 +675,21 @@ internal class WarmCompiler(
       System.getenv("GRADLE_USER_HOME")?.let(::File)
         ?: File(System.getProperty("user.home"), ".gradle")
 
-    fun currentJava(): File =
-      ProcessHandle.current()
-        .info()
-        .command()
-        .map(::File)
-        .orElse(
-          File(System.getProperty("java.home"), "bin/java"),
+    /**
+     * A `java` to run the compiler with: this runtime's own when it has one, else the simulator's
+     * (`COMPOSE_PREVIEW_SIMULATOR_JAVA`), else `JAVA_HOME`'s; null when none exists. Not this
+     * process's command, which in a native installer is the `android-simulator` launcher, and not
+     * always its runtime's `bin/java`, which a jpackage image leaves out.
+     */
+    fun findJava(): File? {
+      val exe = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+      return listOfNotNull(
+          System.getProperty("java.home")?.let { File(it, "bin/$exe") },
+          System.getenv("COMPOSE_PREVIEW_SIMULATOR_JAVA")?.let(::File),
+          System.getenv("JAVA_HOME")?.let { File(it, "bin/$exe") },
         )
+        .firstOrNull { it.isFile && it.canExecute() }
+    }
 
     private fun elapsed(start: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
   }

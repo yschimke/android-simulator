@@ -35,9 +35,11 @@ class WarmCompilerTest {
     methods: Map<String, Int> = emptyMap(),
     fields: Map<String, Any?> = emptyMap(),
     superName: String = "java/lang/Object",
+    source: String? = null,
   ): ByteArray {
     val writer = ClassWriter(0)
     writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, superName, null)
+    source?.let { writer.visitSource(it, null) }
     for ((field, value) in fields) {
       writer
         .visitField(
@@ -192,6 +194,49 @@ class WarmCompilerTest {
       ),
       "a Compose file's singletons, which only that file uses",
     )
+  }
+
+  @Test
+  fun `a default-argument entry point other files call counts`() = fixture { root ->
+    val public = Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC
+    val greet = mapOf("greet(Ljava/lang/String;)V" to public)
+    val defaults =
+      greet +
+        ("greet\$default(Ljava/lang/String;ILjava/lang/Object;)V" to
+          (public or Opcodes.ACC_SYNTHETIC))
+    File(root, "module").writeClass("app/GreetKt.class", classBytes("app/GreetKt", defaults))
+    File(root, "out").writeClass("app/GreetKt.class", classBytes("app/GreetKt", greet))
+
+    val change = assertNotNull(compiler(root).abiChange(File(root, "out"), File(root, "module")))
+    assertTrue("greet\$default" in change, change)
+  }
+
+  @Test
+  fun `a class an edited file no longer has is found`() = fixture { root ->
+    val module = File(root, "module")
+    module.writeClass("app/HomeKt.class", classBytes("app/HomeKt", source = "Home.kt"))
+    module.writeClass("app/Foo.class", classBytes("app/Foo", source = "Home.kt"))
+    module.writeClass(
+      "app/HomeKt\$Home\$1.class",
+      classBytes("app/HomeKt\$Home\$1", source = "Home.kt"),
+    )
+    module.writeClass("app/Other.class", classBytes("app/Other", source = "Other.kt"))
+    val out =
+      File(root, "out").apply {
+        writeClass("app/HomeKt.class", classBytes("app/HomeKt", source = "Home.kt"))
+      }
+
+    val removed = compiler(root).removedClasses(out, module, listOf(File(root, "src/app/Home.kt")))
+
+    assertEquals(listOf("app/Foo.class", "app/HomeKt\$Home\$1.class"), removed)
+    assertFalse(WarmCompiler.anonymous("app/Foo.class"), "a named class other files may use")
+    assertTrue(WarmCompiler.anonymous("app/HomeKt\$Home\$1.class"), "a lambda only its file used")
+  }
+
+  @Test
+  fun `the compiler runs on a java, never the launcher`() {
+    val java = assertNotNull(WarmCompiler.findJava())
+    assertTrue(java.name == "java" || java.name == "java.exe", java.path)
   }
 
   @Test
