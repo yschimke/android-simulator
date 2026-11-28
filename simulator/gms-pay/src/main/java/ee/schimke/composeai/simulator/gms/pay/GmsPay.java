@@ -303,9 +303,7 @@ public final class GmsPay {
           () -> {
             Intent data = new Intent();
             if (finalError) {
-              data.putExtra(
-                  "com.google.android.gms.pay.EXTRA_SAVE_PASSES_ERROR_MESSAGE",
-                  "Simulated save error");
+              data.putExtra("extra_api_error_message", "Simulated save error");
             }
             nav.deliverResult(activity, requestCode, finalResult, data);
           });
