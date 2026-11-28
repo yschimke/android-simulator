@@ -331,7 +331,10 @@ public class LibraryRelocationTest {
     entries.put("com/google/common/Util", util(42, true));
     entries.put("app/Main", main(callStatic("com/google/common/Util", "g"), "com.google.common.Util"));
     Path app = jar("app", entries);
-    addEntry(app, "META-INF/services/com.google.common.Util", "com.google.common.Util\n");
+    addEntry(
+        app,
+        "META-INF/services/com.google.common.Util",
+        "# providers\ncom.google.common.Util  # the app's own\n");
     addEntry(app, "com/google/common/data.txt", "x");
 
     relocate(app, runtime, List.of());
@@ -341,7 +344,9 @@ public class LibraryRelocationTest {
       assertNull(zip.getEntry("META-INF/services/com.google.common.Util"));
       try (InputStream in =
           zip.getInputStream(zip.getEntry("META-INF/services/composeai.relocated.com.google.common.Util"))) {
-        assertEquals("composeai.relocated.com.google.common.Util\n", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        assertEquals(
+            "# providers\ncomposeai.relocated.com.google.common.Util  # the app's own\n",
+            new String(in.readAllBytes(), StandardCharsets.UTF_8));
       }
       assertNotNull(zip.getEntry("com/google/common/data.txt"));
       assertNotNull(zip.getEntry("composeai/relocated/com/google/common/data.txt"));

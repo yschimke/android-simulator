@@ -1312,9 +1312,16 @@ public final class LibraryRelocation {
           String mappedService = dotted.getOrDefault(service, service);
           StringBuilder text = new StringBuilder();
           for (String line : new String(bytes, StandardCharsets.UTF_8).split("\n", -1)) {
-            String trimmed = line.trim();
-            String mapped = dotted.get(trimmed);
-            text.append(mapped != null ? line.replace(trimmed, mapped) : line).append('\n');
+            // `provider # comment`: the name is what precedes the comment, as ServiceLoader reads it.
+            int hash = line.indexOf('#');
+            String body = hash >= 0 ? line.substring(0, hash) : line;
+            String provider = body.trim();
+            String mapped = provider.isEmpty() ? null : dotted.get(provider);
+            if (mapped != null) {
+              int at = body.indexOf(provider);
+              line = line.substring(0, at) + mapped + line.substring(at + provider.length());
+            }
+            text.append(line).append('\n');
           }
           put(
               zip,
