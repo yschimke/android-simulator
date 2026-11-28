@@ -186,6 +186,32 @@ class ProjectTestsTest {
   }
 
   @Test
+  fun `a changed build script or version catalog rebuilds the base`() = fixture { root ->
+    val project = project(root)
+    File(project, "gradle").mkdirs()
+    val catalog = File(project, "gradle/libs.versions.toml").apply { writeText("lib = \"1.0\"") }
+    val state = File(root, "state")
+    val builds = mutableListOf<List<String>>()
+    tests(project, state, builds).prepare()
+    assertNull(tests(project, state, builds).prepare()?.built, "nothing changed")
+
+    // A dependency upgraded: no class, resource or asset of the project's differs.
+    catalog.writeText("lib = \"1.1\"")
+    val upgraded = assertNotNull(tests(project, state, builds).prepare())
+    assertEquals(listOf(":app:assembleDebug", ":app:assembleDebugAndroidTest"), builds.last())
+    assertNotNull(upgraded.built)
+
+    File(project, "app/build.gradle.kts").apply {
+      parentFile.mkdirs()
+      writeText("dependencies { }")
+    }
+    assertNotNull(tests(project, state, builds).prepare()?.built, "a module's script too")
+    // Scripts under build/ are outputs, not declarations.
+    File(project, "app/build/generated.gradle.kts").writeText("x")
+    assertNull(tests(project, state, builds).prepare()?.built)
+  }
+
+  @Test
   fun `a failed compile is no run`() = fixture { root ->
     val project = project(root)
     val state = File(root, "state")

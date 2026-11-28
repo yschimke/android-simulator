@@ -2741,7 +2741,9 @@ android-simulator --project . --module app --android-test --tests com.example.Lo
   relinked resources too, when they changed), and the tests' changed classes over the converted
   test APK's in one jar, which the runner reads its tests from.
 - What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
-  it becomes the new base; so does an APK another build rewrote since.
+  it becomes the new base; so does an APK another build rewrote since, and any change to the
+  build's scripts, version catalogs or `gradle.properties`, where its dependencies are declared (a
+  library upgraded without an API or resource change compiles exactly as before).
 - Overlays are named by their content, so a run with nothing new has the last run's command, and
   `--pool` finds the standby it left.
 

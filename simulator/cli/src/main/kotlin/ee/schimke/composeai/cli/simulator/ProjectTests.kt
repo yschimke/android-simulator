@@ -25,12 +25,13 @@ import kotlinx.serialization.json.put
  * jar). What only packaging delivers rebuilds that APK, and it becomes the new base.
  *
  * A run is its own process, so the base outlives it in [stateDir]: the APKs' paths and digests, and
- * both fingerprints. A base whose APKs changed since (another build wrote them) is built again.
- * Overlays are named by their content, so an unchanged run's command is the last one's, and
- * `--pool` finds its standby.
+ * both fingerprints. A base whose APKs changed since (another build wrote them) is built again, as
+ * is one whose [buildStamp] changed: a dependency upgraded without an API or resource change leaves
+ * every fingerprint as it was, while the APK still carries the old one. Overlays are named by their
+ * content, so an unchanged run's command is the last one's, and `--pool` finds its standby.
  */
 internal class ProjectTests(
-  projectDir: File,
+  private val projectDir: File,
   module: String,
   variant: String,
   gradleArguments: List<String>,
@@ -247,6 +248,12 @@ internal class ProjectTests(
       }
       return file
     }
+    if ((json["build"] as? JsonPrimitive)?.contentOrNull != buildStamp()) {
+      log(
+        "compose-preview android-simulator: the build's scripts changed since the last run's base",
+      )
+      return null
+    }
     val appApk = apk("app") ?: return null
     val testApk = apk("tests") ?: return null
     val restored =
@@ -258,6 +265,7 @@ internal class ProjectTests(
   private fun writeBase(appApk: File, testApk: File) {
     stateDir.mkdirs()
     val json = buildJsonObject {
+      put("build", buildStamp())
       put(
         "app",
         buildJsonObject {
@@ -284,6 +292,41 @@ internal class ProjectTests(
   }
 
   /** Closes the Gradle connections; this run's files stay until the process exits. */
+  /**
+   * What the APKs' dependencies are declared in: every build script, version catalog and
+   * `gradle.properties` in the build (included builds and `buildSrc` among them), by content. Any
+   * change rebuilds the base, which also catches a dependency the compile would not notice.
+   */
+  fun buildStamp(): String {
+    val files = mutableListOf<File>()
+    fun visit(dir: File, depth: Int) {
+      val children = dir.listFiles() ?: return
+      for (child in children.sortedBy { it.name }) {
+        val name = child.name
+        if (child.isDirectory) {
+          if (
+            depth < MAX_SCRIPT_DEPTH && !name.startsWith(".") && name != "build" && name != "src"
+          ) {
+            visit(child, depth + 1)
+          }
+        } else if (
+          name.endsWith(".gradle.kts") ||
+            name.endsWith(".gradle") ||
+            name.endsWith(".versions.toml") ||
+            name == "gradle.properties"
+        ) {
+          files += child
+        }
+      }
+    }
+    visit(projectDir, 0)
+    return digest(
+      files.joinToString("\n") {
+        "${it.relativeTo(projectDir).invariantSeparatorsPath}:${LiveReload.crc(it)}"
+      },
+    )
+  }
+
   override fun close() {
     app.close()
     tests.close()
@@ -292,6 +335,9 @@ internal class ProjectTests(
   companion object {
     /** Overlays and merged jars kept per kind: a few recent edits, for `--pool` and reruns. */
     const val KEEP = 4
+
+    /** How deep [buildStamp] looks for build scripts: modules nested a few levels down. */
+    private const val MAX_SCRIPT_DEPTH = 5
 
     /** The [stateDir] for a project's module and variant, under [cacheDir]. */
     fun stateDir(cacheDir: File, projectDir: File, module: String, variant: String): File =
