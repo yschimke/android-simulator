@@ -5,7 +5,7 @@
 // render context then makes them current, renders with OpenGL ES and swaps. host/include/EGL/egl.h
 // sends librive-android's own EGL calls here, which:
 //   - give each token a real object on the host's EGL, loaded at run time through glad (Mesa's
-//     libEGL and libGLESv2 on Linux, a GPU's, or none: then the render context fails to start, as
+//     libEGL and libGLESv2 on Linux, ANGLE's beside the library on macOS, a GPU's, or none: then the render context fails to start, as
 //     on a device without OpenGL ES): one headless display and config, a context per context
 //     token, and an offscreen (pbuffer) surface per surface token, sized as the app's window;
 //   - load OpenGL ES once a context is current;
@@ -23,6 +23,11 @@
 #include <map>
 #include <mutex>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <string>
+#endif
 
 #include "glad_custom.h"
 #include "helpers/general.hpp"
@@ -75,12 +80,50 @@ thread_local EGLContext t_context = EGL_NO_CONTEXT;
 thread_local EGLSurface t_draw = EGL_NO_SURFACE;
 thread_local EGLSurface t_read = EGL_NO_SURFACE;
 
+#if defined(__APPLE__)
+// macOS has no EGL of its own: build.sh ships ANGLE's (OpenGL ES over Metal) libEGL.dylib and
+// libGLESv2.dylib beside this library, which a bare dlopen would not find.
+void* g_egl = nullptr;
+
+GLADapiproc eglSymbol(const char* name)
+{
+  if (void* exported = dlsym(g_egl, name)) return reinterpret_cast<GLADapiproc>(exported);
+  // Extension entry points, which libEGL need not export.
+  using GetProcAddress = GLADapiproc (*)(const char*);
+  static auto getProcAddress = reinterpret_cast<GetProcAddress>(dlsym(g_egl, "eglGetProcAddress"));
+  return getProcAddress != nullptr ? getProcAddress(name) : nullptr;
+}
+
+bool loadEgl(EGLDisplay display)
+{
+  if (g_egl == nullptr)
+  {
+    Dl_info self{};
+    if (dladdr(reinterpret_cast<const void*>(&eglSymbol), &self) == 0 || self.dli_fname == nullptr)
+    {
+      return false;
+    }
+    std::string dir(self.dli_fname);
+    dir.erase(dir.find_last_of('/') + 1);
+    g_egl = dlopen((dir + "libEGL.dylib").c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (g_egl == nullptr)
+    {
+      __android_log_print(ANDROID_LOG_INFO, TAG, "No ANGLE beside librive-android: %s", dlerror());
+      return false;
+    }
+  }
+  return gladLoadEGL(display, eglSymbol) != 0;
+}
+#else
+bool loadEgl(EGLDisplay display) { return gladLoaderLoadEGL(display) != 0; }
+#endif
+
 // Hold g_mutex.
 bool initLocked()
 {
   if (g_tried) return g_available;
   g_tried = true;
-  if (gladLoaderLoadEGL(nullptr) == 0)
+  if (!loadEgl(nullptr))
   {
     __android_log_print(ANDROID_LOG_INFO, TAG, "No EGL on this host: the GPU renderer is unavailable.");
     return false;
@@ -115,7 +158,7 @@ bool initLocked()
     return false;
   }
   // The display's own entry points (and extensions) too.
-  gladLoaderLoadEGL(g_display);
+  loadEgl(g_display);
   glad_eglBindAPI(EGL_OPENGL_ES_API);
   const EGLint attributes[] = {EGL_SURFACE_TYPE,
                                EGL_PBUFFER_BIT,

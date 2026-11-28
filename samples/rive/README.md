@@ -10,8 +10,10 @@ Three `RiveAnimationView`s, one per part of Rive's native runtime the simulator'
 | `font_db_station_sign.riv` | an embedded font, shaped with HarfBuzz |
 
 A fourth row uses Rive's Compose API (`rememberRiveWorkerOrNull`), which needs OpenGL ES or Vulkan.
-The host build has no GPU, so the worker must fail with an error the app can handle, as on a device
-without OpenGL ES, and the row logs `PASS compose: no GPU, …` when it does.
+The host build renders it on the host's OpenGL ES (Mesa on Linux, the ANGLE it ships on macOS) and
+the row logs `PASS compose: a GPU worker started`; on a host without OpenGL ES the worker must fail
+with an error the app can handle, as on a device without it, and the row logs
+`PASS compose: no GPU, …`.
 
 In the simulator, as on a device or emulator without Rive's GPU renderer, every view falls back to
 Rive's Canvas renderer, which draws into the view's `TextureView` (`SimulatorShadowTextureView`).
