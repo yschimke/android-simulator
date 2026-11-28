@@ -222,13 +222,18 @@ class AndroidSimulatorCommand(
 
     // Before provisioning: under the network switch Robolectric needs pre-provisioned android-all.
     val offline = environment.robolectricOfflineProperties(null)
-    if (!environment.ensureAndroidSidecar()) {
-      fail("could not provision the Android daemon sidecar, which carries Robolectric")
-    }
-    val robolectricJars = SimulatorRuntimeSupport.locateSidecarJars("lib-daemon-android")
+    val robolectricJars =
+      SimulatorRuntimeSupport.locateSidecarJars("lib-robolectric").ifEmpty {
+        if (!environment.ensureAndroidSidecar()) {
+          fail("could not provision the Android daemon sidecar, which carries Robolectric")
+        }
+        SimulatorRuntimeSupport.locateSidecarJars("lib-daemon-android")
+      }
     if (robolectricJars.isEmpty()) {
       fail(
-        "the Android daemon sidecar is missing; looked in " +
+        "the Robolectric runtime sidecar is missing; looked in " +
+          SimulatorRuntimeSupport.sidecarSearchDescription("lib-robolectric") +
+          " and " +
           SimulatorRuntimeSupport.sidecarSearchDescription("lib-daemon-android"),
       )
     }

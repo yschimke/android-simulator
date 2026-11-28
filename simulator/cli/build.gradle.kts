@@ -4,6 +4,8 @@
 // Self-contained: zero project dependencies on `:cli` or `:bundle-format`. Packages a standalone
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/` and
 // `lib-dex2jar/` staged alongside its `bin/` and `lib/`.
+import java.util.zip.ZipFile
+
 plugins {
   id("composeai.base-conventions")
   id("composeai.jvm-conventions")
@@ -25,6 +27,12 @@ val simulatorSidecar =
 
 val simulatorDex2jar =
   configurations.create("simulatorDex2jar") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
+val simulatorRobolectric =
+  configurations.create("simulatorRobolectric") {
     isCanBeResolved = true
     isCanBeConsumed = false
   }
@@ -57,6 +65,8 @@ dependencies {
     isTransitive = false
   }
   add("simulatorDex2jar", libs.dex2jar.tools)
+  add("simulatorRobolectric", libs.robolectric)
+  add("simulatorRobolectric", libs.junit)
 
   constraints {
     implementation("org.slf4j:slf4j-api") {
@@ -69,14 +79,53 @@ dependencies {
   testImplementation(libs.junit)
 }
 
+@CacheableTask
+abstract class StageRobolectricRuntime : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val artifacts: ConfigurableFileCollection
+
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val dir =
+      outputDir.get().asFile.apply {
+        deleteRecursively()
+        mkdirs()
+      }
+    for (file in artifacts.files.sortedBy { it.name }) {
+      when {
+        file.name.endsWith(".jar") -> file.copyTo(File(dir, file.name), overwrite = true)
+        file.name.endsWith(".aar") ->
+          ZipFile(file).use { zip ->
+            val entry = zip.getEntry("classes.jar") ?: return@use
+            val out = File(dir, file.name.removeSuffix(".aar") + ".jar")
+            zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+          }
+      }
+    }
+  }
+}
+
+val stageRobolectricRuntime =
+  tasks.register<StageRobolectricRuntime>("stageRobolectricRuntime") {
+    artifacts.from(simulatorRobolectric)
+    outputDir.set(layout.buildDirectory.dir("robolectric-runtime"))
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
     contents {
       into("lib-simulator") { from(simulatorSidecar) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
+      into("lib-robolectric") { from(stageRobolectricRuntime) }
     }
   }
 }
 
-tasks.named<Tar>("distTar") { compression = Compression.GZIP }
+tasks.named<Tar>("distTar") {
+  compression = Compression.GZIP
+  archiveExtension.set("tar.gz")
+}
