@@ -96,9 +96,24 @@ public final class BlockStoreSim {
   }
 
   public static BlockStoreSim getOrCreate() {
+    return getOrCreate(null);
+  }
+
+  /**
+   * The engine, created with {@code context}'s application when the app reaches Block Store before
+   * the session installs it (from {@code Application.onCreate}): so a launch-state entry without a
+   * {@code package} is the app's, and the later {@link #install} keeps this engine and its data.
+   */
+  public static synchronized BlockStoreSim getOrCreate(android.content.Context context) {
     BlockStoreSim cur = active;
     if (cur != null) return cur;
-    BlockStoreSim created = new BlockStoreSim(null, GmsUtilitiesTasks.defaultMainExecutor());
+    Application app = null;
+    if (context != null) {
+      android.content.Context appContext = context.getApplicationContext();
+      if (appContext instanceof Application) app = (Application) appContext;
+      else if (context instanceof Application) app = (Application) context;
+    }
+    BlockStoreSim created = new BlockStoreSim(app, GmsUtilitiesTasks.defaultMainExecutor());
     active = created;
     return created;
   }

@@ -28,6 +28,6 @@ public class ShadowBlockstore {
       } catch (RuntimeException ignored) {
       }
     }
-    return BlockStoreSim.getOrCreate().createClient(loader, pkg);
+    return BlockStoreSim.getOrCreate(context).createClient(loader, pkg);
   }
 }
