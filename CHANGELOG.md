@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.4.0](https://github.com/yschimke/android-simulator/compare/v0.3.0...v0.4.0) (2026-11-28)
+
+
+### Features
+
+* **simulator:** add emulator-style system image profiles (--image) and API-level capability gating ([#55](https://github.com/yschimke/android-simulator/issues/55)) ([eaea7ea](https://github.com/yschimke/android-simulator/commit/eaea7ea7b8b69a8d3aa7228540bbdf15b7543464))
+* **simulator:** add modular Ads & Ad ID simulation (:simulator-gms-ads) ([#49](https://github.com/yschimke/android-simulator/issues/49)) ([cddcedb](https://github.com/yschimke/android-simulator/commit/cddcedb7552e7968d962ae0b4a973174121ca61f))
+* **simulator:** add modular Code Scanner & Document Scanner simulation (:simulator-gms-scanner) ([#46](https://github.com/yschimke/android-simulator/issues/46)) ([4d9ba33](https://github.com/yschimke/android-simulator/commit/4d9ba33d93000c98f6442b4766786d59f2aee0bf))
+* **simulator:** add modular Google Cast simulation (:simulator-gms-cast) ([#51](https://github.com/yschimke/android-simulator/issues/51)) ([29fdc38](https://github.com/yschimke/android-simulator/commit/29fdc38ffc09e091b7c7f7ce8e3dc594bed6f932))
+* **simulator:** add modular Health Connect simulation (:simulator-health-connect) ([#54](https://github.com/yschimke/android-simulator/issues/54)) ([45e6d79](https://github.com/yschimke/android-simulator/commit/45e6d7927b0a9c17a4f3bd14c5f3c6299653b861))
+* **simulator:** add modular Home, Matter, and Thread simulation (:simulator-gms-home) ([#52](https://github.com/yschimke/android-simulator/issues/52)) ([190a60d](https://github.com/yschimke/android-simulator/commit/190a60de5c2efbe57623804c4493f88d376d2087))
+* **simulator:** add modular Nearby Connections simulation (:simulator-gms-nearby) ([#53](https://github.com/yschimke/android-simulator/issues/53)) ([5e654a2](https://github.com/yschimke/android-simulator/commit/5e654a205662887e8c1f02c20b172617c9271efd))
+* **simulator:** add ProviderInstaller, Install Referrer, Trusted Time, and Block Store (:simulator-gms-utilities) ([#50](https://github.com/yschimke/android-simulator/issues/50)) ([21229b4](https://github.com/yschimke/android-simulator/commit/21229b4a7ff466206bd7ac245c8e67ba786d70a8))
+* **simulator:** finish the desktop sandbox's phase 2: faster launch, --blockers, loopback, Seatbelt ([#63](https://github.com/yschimke/android-simulator/issues/63)) ([7e75c0d](https://github.com/yschimke/android-simulator/commit/7e75c0ddadfe1859efef1e6431602895c0838e78))
+* **simulator:** install an APK as a desktop app with its own launcher ([#56](https://github.com/yschimke/android-simulator/issues/56)) ([96814d3](https://github.com/yschimke/android-simulator/commit/96814d301623dbddfa12b0d6486d9018e345b45e))
+* **simulator:** publish the CLI as deb, msi and dmg installers and an Arch package ([#61](https://github.com/yschimke/android-simulator/issues/61)) ([53e651e](https://github.com/yschimke/android-simulator/commit/53e651e7eda3b148d19c5d38928aa65af57e841b))
+* **simulator:** recommend bubblewrap with the .deb, and find Android Studio's SDK for installed copies ([#67](https://github.com/yschimke/android-simulator/issues/67)) ([273eb36](https://github.com/yschimke/android-simulator/commit/273eb3691db2d6f280f04c08f1742d6313e63159))
+* **simulator:** sandbox --desktop apps with bubblewrap, their network through a proxy ([#48](https://github.com/yschimke/android-simulator/issues/48)) ([fae391f](https://github.com/yschimke/android-simulator/commit/fae391f4c98be2301c4f2fb2a4d22d4340beff06))
+* start a bundle's installs only when needed (lazyInstalls) ([#45](https://github.com/yschimke/android-simulator/issues/45)) ([549f86d](https://github.com/yschimke/android-simulator/commit/549f86d60591703baa75a2a11d35d7b13304c4e0))
+
+
+### Bug Fixes
+
+* **simulator:** apply a resource package's typeIdOffset when merging split tables ([#44](https://github.com/yschimke/android-simulator/issues/44)) ([eda124c](https://github.com/yschimke/android-simulator/commit/eda124c05ef50fa726c2e965dc0437abf3e60882))
+* **simulator:** keep install options for desktop run, and guard Windows shortcuts ([#59](https://github.com/yschimke/android-simulator/issues/59)) ([7f87d10](https://github.com/yschimke/android-simulator/commit/7f87d1001df23e54c5e0b6363672d542a105e4a0))
+* **simulator:** let a StatFs registration made after a host lookup take effect ([#58](https://github.com/yschimke/android-simulator/issues/58)) ([a6477b7](https://github.com/yschimke/android-simulator/commit/a6477b711c954bb052020805cea74b2eab8cdfa3))
+* **simulator:** read the Windows launch.cmd as UTF-8 ([#60](https://github.com/yschimke/android-simulator/issues/60)) ([b3e0422](https://github.com/yschimke/android-simulator/commit/b3e0422a2af0c329025d61bf1c4739399ab0049b))
+* **simulator:** repair merge syntax errors and clean up GMS/Play module layout ([#62](https://github.com/yschimke/android-simulator/issues/62)) ([891f4cd](https://github.com/yschimke/android-simulator/commit/891f4cda8a51d930e0085ed65751400a9fe738c3))
+* **simulator:** run Google Calculator from an APKMirror bundle ([#57](https://github.com/yschimke/android-simulator/issues/57)) ([95284ca](https://github.com/yschimke/android-simulator/commit/95284ca20202285df74e01c148ada0c3756bc4b5))
+
+
+### Performance Improvements
+
+* **simulator:** make the library relocation pass incremental ([#66](https://github.com/yschimke/android-simulator/issues/66)) ([5c003c9](https://github.com/yschimke/android-simulator/commit/5c003c949b03832df3168490b790d3e6ac20f751))
+* **simulator:** reuse classes of unchanged dex files in incremental APK conversion ([#64](https://github.com/yschimke/android-simulator/issues/64)) ([eceb4fc](https://github.com/yschimke/android-simulator/commit/eceb4fc97ef28e39dd98cc0013a4627e56616402))
+
 ## [0.3.0](https://github.com/yschimke/android-simulator/compare/v0.2.0...v0.3.0) (2026-11-28)
 
 
