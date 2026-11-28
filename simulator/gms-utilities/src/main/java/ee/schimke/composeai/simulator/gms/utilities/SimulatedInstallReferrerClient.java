@@ -1,10 +1,12 @@
 package ee.schimke.composeai.simulator.gms.utilities;
 
 import android.content.Context;
+import android.os.Bundle;
 import android.os.RemoteException;
 import com.android.installreferrer.api.InstallReferrerClient;
 import com.android.installreferrer.api.InstallReferrerStateListener;
 import com.android.installreferrer.api.ReferrerDetails;
+import java.lang.reflect.Constructor;
 
 /**
  * Concrete {@link InstallReferrerClient} subclass backed by {@link InstallReferrerSim}.
@@ -49,6 +51,35 @@ public final class SimulatedInstallReferrerClient extends InstallReferrerClient 
       throw new IllegalStateException(
           "Service not connected. Please start a connection before using the service.");
     }
-    return sim.buildReferrerDetails();
+    return buildReferrerDetails();
+  }
+
+  private ReferrerDetails buildReferrerDetails() {
+    String referrer = sim.referrer();
+    long clickTimestampSeconds = sim.clickTimestampSeconds();
+    long installBeginTimestampSeconds = sim.installBeginTimestampSeconds();
+    boolean instantParam = sim.instantParam();
+    try {
+      Bundle bundle = new Bundle();
+      bundle.putString("install_referrer", referrer);
+      bundle.putLong("referrer_click_timestamp_seconds", clickTimestampSeconds);
+      bundle.putLong("install_begin_timestamp_seconds", installBeginTimestampSeconds);
+      bundle.putLong("referrer_click_timestamp_server_seconds", clickTimestampSeconds);
+      bundle.putLong("install_begin_timestamp_server_seconds", installBeginTimestampSeconds);
+      bundle.putBoolean("google_play_instant", instantParam);
+      return new ReferrerDetails(bundle);
+    } catch (RuntimeException stubbedAndroidJar) {
+      // Plain JVM unit tests run against android.jar where Bundle throws "Stub!".
+      try {
+        Constructor<ReferrerDetails> testCtor =
+            ReferrerDetails.class.getDeclaredConstructor(
+                String.class, long.class, long.class, boolean.class);
+        testCtor.setAccessible(true);
+        return testCtor.newInstance(
+            referrer, clickTimestampSeconds, installBeginTimestampSeconds, instantParam);
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException("Failed to construct ReferrerDetails", e);
+      }
+    }
   }
 }

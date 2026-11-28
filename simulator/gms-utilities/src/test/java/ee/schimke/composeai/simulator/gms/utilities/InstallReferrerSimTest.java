@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.gms.utilities;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -41,7 +42,7 @@ public class InstallReferrerSimTest {
 
   @Test
   public void connectionLifecycleAndReferrerCommand() throws Exception {
-    InstallReferrerClient client = sim.createClient(null);
+    InstallReferrerClient client = (InstallReferrerClient) sim.createClient(null);
     assertFalse(client.isReady());
 
     sim.command(
@@ -87,7 +88,7 @@ public class InstallReferrerSimTest {
   @Test
   public void responseCodeClearAndPlayServicesUnavailable() throws Exception {
     sim.command(new JSONObject().put("responseCode", "feature_not_supported"));
-    InstallReferrerClient client = sim.createClient(null);
+    InstallReferrerClient client = (InstallReferrerClient) sim.createClient(null);
     AtomicInteger code = new AtomicInteger(-99);
     client.startConnection(
         new InstallReferrerStateListener() {
@@ -126,5 +127,20 @@ public class InstallReferrerSimTest {
     drain();
     assertEquals(InstallReferrerSim.RESPONSE_SERVICE_UNAVAILABLE, code.get());
     assertFalse(client.isReady());
+  }
+
+  @Test
+  public void createClientReturnsNullWhenSdkAbsent() {
+    ClassLoader withoutSdk =
+        new ClassLoader(getClass().getClassLoader()) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.startsWith("com.android.installreferrer.")) {
+              throw new ClassNotFoundException(name);
+            }
+            return super.loadClass(name, resolve);
+          }
+        };
+    assertNull(sim.createClient(null, withoutSdk));
   }
 }

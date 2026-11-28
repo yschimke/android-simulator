@@ -202,7 +202,7 @@ public final class BlockStoreSim {
     Exception psErr = GmsUtilitiesTasks.playServicesError(loader);
     if (psErr != null) return GmsUtilitiesTasks.deferredFailure(loader, main, psErr);
 
-    boolean retrieveAll = invokeBoolean(request, "isRetrieveAll");
+    boolean retrieveAll = invokeBoolean(request, "getRetrieveAll");
     List<String> keys = invokeStringList(request, "getKeys");
 
     Map<String, byte[]> matched = new LinkedHashMap<>();

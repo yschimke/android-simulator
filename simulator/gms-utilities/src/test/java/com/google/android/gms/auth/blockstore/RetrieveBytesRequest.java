@@ -16,7 +16,7 @@ public class RetrieveBytesRequest {
     return keys;
   }
 
-  public boolean isRetrieveAll() {
+  public boolean getRetrieveAll() {
     return retrieveAll;
   }
 }

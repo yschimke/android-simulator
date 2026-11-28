@@ -2,11 +2,8 @@ package ee.schimke.composeai.simulator.gms.utilities;
 
 import android.app.Application;
 import android.content.Context;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import com.android.installreferrer.api.InstallReferrerClient;
-import com.android.installreferrer.api.ReferrerDetails;
 import ee.schimke.composeai.simulator.PlayServices;
 import java.lang.reflect.Constructor;
 import java.util.Locale;
@@ -33,6 +30,11 @@ public final class InstallReferrerSim {
   public static final int RESPONSE_PERMISSION_ERROR = 4;
 
   static final String DEFAULT_REFERRER = "utm_source=google-play&utm_medium=organic";
+
+  private static final String INSTALL_REFERRER_CLIENT_CLASS =
+      "com.android.installreferrer.api.InstallReferrerClient";
+  private static final String SIMULATED_CLIENT_CLASS =
+      "ee.schimke.composeai.simulator.gms.utilities.SimulatedInstallReferrerClient";
 
   private static volatile InstallReferrerSim active;
 
@@ -102,9 +104,30 @@ public final class InstallReferrerSim {
     }
   }
 
-  /** Creates a concrete simulated {@link InstallReferrerClient}. */
-  public InstallReferrerClient createClient(Context context) {
-    return new SimulatedInstallReferrerClient(this, context);
+  /**
+   * Creates a concrete simulated {@code InstallReferrerClient}, or {@code null} when the app does
+   * not bundle {@code com.android.installreferrer}.
+   */
+  public Object createClient(Context context) {
+    ClassLoader loader =
+        context != null ? context.getClassLoader() : InstallReferrerSim.class.getClassLoader();
+    return createClient(context, loader);
+  }
+
+  Object createClient(Context context, ClassLoader loader) {
+    ClassLoader effectiveLoader =
+        loader != null ? loader : InstallReferrerSim.class.getClassLoader();
+    try {
+      Class.forName(INSTALL_REFERRER_CLIENT_CLASS, false, effectiveLoader);
+      Class<?> clientClass = Class.forName(SIMULATED_CLIENT_CLASS, true, effectiveLoader);
+      Constructor<?> ctor =
+          clientClass.getConstructor(InstallReferrerSim.class, Context.class);
+      return ctor.newInstance(this, context);
+    } catch (ClassNotFoundException | NoClassDefFoundError e) {
+      return null;
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("Failed to instantiate SimulatedInstallReferrerClient", e);
+    }
   }
 
   public String referrer() {
@@ -132,31 +155,6 @@ public final class InstallReferrerSim {
       return RESPONSE_SERVICE_UNAVAILABLE;
     }
     return responseCode;
-  }
-
-  ReferrerDetails buildReferrerDetails() {
-    try {
-      Bundle bundle = new Bundle();
-      bundle.putString("install_referrer", referrer);
-      bundle.putLong("referrer_click_timestamp_seconds", clickTimestampSeconds);
-      bundle.putLong("install_begin_timestamp_seconds", installBeginTimestampSeconds);
-      bundle.putLong("referrer_click_timestamp_server_seconds", clickTimestampSeconds);
-      bundle.putLong("install_begin_timestamp_server_seconds", installBeginTimestampSeconds);
-      bundle.putBoolean("google_play_instant", instantParam);
-      return new ReferrerDetails(bundle);
-    } catch (RuntimeException stubbedAndroidJar) {
-      // Plain JVM unit tests run against android.jar where Bundle throws "Stub!".
-      try {
-        Constructor<ReferrerDetails> testCtor =
-            ReferrerDetails.class.getDeclaredConstructor(
-                String.class, long.class, long.class, boolean.class);
-        testCtor.setAccessible(true);
-        return testCtor.newInstance(
-            referrer, clickTimestampSeconds, installBeginTimestampSeconds, instantParam);
-      } catch (ReflectiveOperationException e) {
-        throw new IllegalStateException("Failed to construct ReferrerDetails", e);
-      }
-    }
   }
 
   /**
