@@ -278,6 +278,20 @@ class LiveReloadTest {
     assertEquals(":app:assembleDemoDebug", live.assembleTask)
   }
 
+  @Test
+  fun `a multiplatform module's android target is overlaid too`() = fixture { root ->
+    val project = File(root, "project").apply { write("settings.gradle.kts", "") }
+    project.write("app/build/outputs/apk/debug/app-debug.apk", "apk")
+    project.write(
+      "app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes/A.class",
+      "a",
+    )
+    project.write("shared/build/classes/kotlin/android/main/S.class", "s")
+    val live =
+      LiveReload(project, ":app", "debug", emptyList(), File(root, "work"), log = {}) { ok }
+    assertEquals(setOf("A.class", "S.class"), live.fingerprint().classes.keys)
+  }
+
   private fun ZipFile.text(name: String): String? =
     getEntry(name)?.let { getInputStream(it).readBytes().decodeToString() }
 
