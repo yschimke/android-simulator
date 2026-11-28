@@ -183,6 +183,54 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aLambdaOfARuntimeInterfaceKeepsItsSignatureWorking() throws Exception {
+    // `Func.apply(Thing)` and `Runner.run(Func)` are the runtime's. The app's `Thing` moves (it
+    // calls `Thing.extra()`); a lambda implementing `Func` would then take the relocated `Thing`
+    // while the runtime calls `apply` with its own: `Func`'s package must move too.
+    String func = "com/google/common/f/Func";
+    Path runtime =
+        jar("runtime", Map.of("com/google/common/b/Thing", thing(false), func, funcIface(func)));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                func,
+                funcIface(func),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitInvokeDynamicInsn(
+                          "apply",
+                          "()L" + func + ";",
+                          new org.objectweb.asm.Handle(
+                              Opcodes.H_INVOKESTATIC,
+                              LibraryRelocation.LAMBDA_METAFACTORY,
+                              "metafactory",
+                              "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+                                  + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;"
+                                  + "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)"
+                                  + "Ljava/lang/invoke/CallSite;",
+                              false),
+                          org.objectweb.asm.Type.getType("(Lcom/google/common/b/Thing;)I"),
+                          new org.objectweb.asm.Handle(
+                              Opcodes.H_INVOKEVIRTUAL,
+                              "com/google/common/b/Thing",
+                              "extra",
+                              "()I",
+                              false),
+                          org.objectweb.asm.Type.getType("(Lcom/google/common/b/Thing;)I"));
+                      mv.visitInsn(Opcodes.POP);
+                      mv.visitInsn(Opcodes.ICONST_0);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertEquals(Set.of("com/google/common/b", "com/google/common/f"), result.packages);
+  }
+
+  @Test
   public void aTypeTheSimulatorsOwnCodeExchangesKeepsItsName() throws Exception {
     // The simulator's code calls `value()` on an app's `com/google/common/Fut` (as it handles Guava's
     // ListenableFuture for the AppSearch stand-in): the package moves, `Fut` does not.
@@ -403,6 +451,27 @@ public class LibraryRelocationTest {
     mv.visitMaxs(0, 0);
     mv.visitEnd();
     if (withG) staticInt(cw, "g", 42);
+    return cw.toByteArray();
+  }
+
+  /** A public functional interface with `int apply(Thing)`. */
+  private static byte[] funcIface(String name) {
+    ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+    cw.visit(
+        Opcodes.V1_8,
+        Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT,
+        name,
+        null,
+        "java/lang/Object",
+        null);
+    cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+            "apply",
+            "(Lcom/google/common/b/Thing;)I",
+            null,
+            null)
+        .visitEnd();
+    cw.visitEnd();
     return cw.toByteArray();
   }
 

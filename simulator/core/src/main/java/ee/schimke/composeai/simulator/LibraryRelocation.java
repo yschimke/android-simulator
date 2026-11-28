@@ -81,6 +81,9 @@ public final class LibraryRelocation {
    */
   public static final String CONTEXT_PROPERTY = "composeai.simulator.relocation.context";
 
+  /** The bootstrap of a lambda or method reference. */
+  static final String LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory";
+
   /** Where relocated classes go: {@code com/google/common/base/Joiner} becomes this + that. */
   static final String PREFIX = "composeai/relocated/";
 
@@ -865,6 +868,17 @@ public final class LibraryRelocation {
                     String name, String desc, Handle bsm, Object... args) {
                   add.handle(bsm);
                   for (Object arg : args) add.constant(arg);
+                  // A lambda implements its interface's single abstract method: the runtime's
+                  // interface must have it, by the signature the lambda's code was written for.
+                  Type sam = args.length > 0 && args[0] instanceof Type ? (Type) args[0] : null;
+                  Type made = Type.getReturnType(desc);
+                  if (LAMBDA_METAFACTORY.equals(bsm.getOwner())
+                      && sam != null
+                      && sam.getSort() == Type.METHOD
+                      && made.getSort() == Type.OBJECT) {
+                    add.member(
+                        Ref.METHOD, made.getInternalName(), name, sam.getDescriptor(), false, true);
+                  }
                 }
 
                 @Override
