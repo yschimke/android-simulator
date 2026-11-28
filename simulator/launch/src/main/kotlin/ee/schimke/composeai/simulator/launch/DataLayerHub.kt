@@ -40,6 +40,9 @@ public class DataLayerHub(
   private val onFrame: ((JsonObject) -> Unit)? = null,
 ) : AutoCloseable {
 
+  /** The hub as it was before on-demand starts: kept for binary compatibility. */
+  public constructor(log: (String) -> Unit) : this(log, null, null)
+
   /** Requests held for apps being started, by package. */
   private val held = HashMap<String, MutableList<ByteArray>>()
 
