@@ -242,7 +242,9 @@ internal class SimulatorSupervisor(
         kept = JsonPrimitive(true)
       }
     }
-    orphanedData?.takeIf { it != snapshot }?.deleteRecursively()
+    orphanedData
+      ?.takeIf { it != snapshot }
+      ?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
     orphanedData = null
     if (keepData && snapshot == null && old != null && old.process.isAlive) {
       val dir =
@@ -263,7 +265,7 @@ internal class SimulatorSupervisor(
         snapshot = dir
         kept = saved.result["files"] ?: JsonPrimitive(true)
       } else {
-        dir.deleteRecursively()
+        ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
         log(prefix("compose-preview android-simulator: could not keep the app's data: $saved"))
       }
     }
@@ -315,7 +317,7 @@ internal class SimulatorSupervisor(
         prefix("compose-preview android-simulator: the app's data was not restored: $restoreError"),
       )
     } else {
-      snapshot?.deleteRecursively()
+      snapshot?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
     }
     launch = next
     val startMs = elapsed(spawnStart)
@@ -429,7 +431,7 @@ internal class SimulatorSupervisor(
   private fun Spare.retire() {
     child.retired = true
     destroyTree(child.process)
-    slot.deleteRecursively()
+    ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(slot)
   }
 
   private fun dropSpare() {

@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -29,17 +30,17 @@ internal class DesktopProfile(val dir: File) {
     recover()
     dir.mkdirs()
     val next = File(dir, "data.new")
-    next.deleteRecursively()
+    SandboxFiles.deleteTree(next)
     return next
   }
 
   /** Puts [saved], a finished `snapshotData`, in place of the current snapshot. */
   fun commit(saved: File) {
     val old = File(dir, "data.old")
-    old.deleteRecursively()
+    SandboxFiles.deleteTree(old)
     if (snapshot.exists()) move(snapshot, old)
     move(saved, snapshot)
-    old.deleteRecursively()
+    SandboxFiles.deleteTree(old)
   }
 
   /**
@@ -54,7 +55,7 @@ internal class DesktopProfile(val dir: File) {
 
   /** A save that failed: drop what it wrote. */
   fun abandon(saved: File) {
-    saved.deleteRecursively()
+    SandboxFiles.deleteTree(saved)
   }
 
   private fun move(from: File, to: File) {

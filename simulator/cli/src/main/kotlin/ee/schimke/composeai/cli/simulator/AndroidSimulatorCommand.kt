@@ -7,6 +7,7 @@ import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.cli.simulator.sandbox.Sandbox
+import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxPolicy
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy
 import ee.schimke.composeai.io.composeAiCacheDir
@@ -699,6 +700,12 @@ class AndroidSimulatorCommand(
     // files (its data directory and /sdcard among them, so the shell can copy out what the app
     // saves), files picked on the host, the proxy's socket, restart snapshots.
     val desktopWork = desktopFrames?.parentFile
+    // Files picked on the host, copied for a sandboxed app to read: written only by this process,
+    // read-only in the sandbox.
+    val desktopInbox =
+      if (sandboxed && desktopWork != null) {
+        Files.createTempDirectory("android-simulator-inbox").toFile()
+      } else null
     val sandboxProperties =
       if (!sandboxed || desktopWork == null) emptyMap()
       else
@@ -866,7 +873,9 @@ class AndroidSimulatorCommand(
               args.flagValue("--additional-test-output-dir"),
             ),
       )
-    val extraJars = args.flagValuesAll("--jar").map { File(it) } + listOfNotNull(instrumentClasses)
+    // Absolute: a sandboxed simulator starts in a directory of its own, and mounts absolute paths.
+    val extraJars =
+      args.flagValuesAll("--jar").map { File(it).absoluteFile } + listOfNotNull(instrumentClasses)
     val robolectricProperties = offline.ifEmpty {
       provisionAndroidAll(robolectricJars, options.sdk)
     }
@@ -1132,7 +1141,7 @@ class AndroidSimulatorCommand(
                 home = File(desktopWork, "home").also(File::mkdirs),
                 // Robolectric's android-all jars, where its resolver finds them when no
                 // provisioned directory is named: the Maven local repository's, read-only.
-                read = setOfNotNull(robolectricMavenDir()),
+                read = setOfNotNull(robolectricMavenDir(), desktopInbox),
               )
           },
           emit = emit,
@@ -1472,7 +1481,13 @@ class AndroidSimulatorCommand(
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
-          sandboxShare = desktopWork?.takeIf { sandboxed },
+          inbox = desktopInbox,
+          copyOut =
+            desktopWork
+              ?.takeIf { sandboxed }
+              ?.let { work ->
+                { source, target -> SandboxFiles.copyOut(sandbox, setOf(work), source, target) }
+              },
           proxy =
             sandboxProperties[PROXY_SOCKET_PROPERTY]?.let { socket ->
               { onBlocked -> SandboxProxy(File(socket), allowHosts, onBlocked).start() }
@@ -1502,7 +1517,9 @@ class AndroidSimulatorCommand(
             input = session.agentInput(System.`in`.reader(Charsets.UTF_8)),
           )
           .run()
-      desktopFrames.parentFile?.deleteRecursively()
+      // Without following links: the app could write in the shared directory.
+      desktopFrames.parentFile?.let(SandboxFiles::deleteTree)
+      desktopInbox?.let(SandboxFiles::deleteTree)
       finish(exit)
     }
     val supervisor = supervise(null, conversion, options)

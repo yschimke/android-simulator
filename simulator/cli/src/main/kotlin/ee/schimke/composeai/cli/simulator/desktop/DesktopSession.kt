@@ -41,10 +41,13 @@ internal class DesktopSession(
   /** How often the app's data is saved while it runs; 0 for only on close. */
   private val saveIntervalMs: Long = DEFAULT_SAVE_INTERVAL_MS,
   /**
-   * With a sandboxed simulator, the directory it shares with the shell: files picked on the host
-   * are copied in there, since the simulator cannot read them where they are. Null unsandboxed.
+   * With a sandboxed simulator, where files picked on the host are copied for it to read, since it
+   * cannot read them where they are: a directory only the shell writes, read-only in the sandbox,
+   * so the app cannot plant a link for the shell to write through. Null unsandboxed.
    */
-  private val sandboxShare: File? = null,
+  private val inbox: File? = null,
+  /** How a file of the app's is copied out to the host ([DesktopBroker]'s `copyOut`). */
+  private val copyOut: ((File, File) -> Unit)? = null,
   /** The sandboxed app's network: the shell's proxy, started with the session. */
   private val proxy:
     ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy)? =
@@ -68,17 +71,24 @@ internal class DesktopSession(
       links = links,
       appName = { title },
       stage = ::stage,
+      copyOut = copyOut ?: DesktopBroker::copyAtomically,
     )
   private val staged = AtomicLong()
   private val network = proxy?.invoke { host ->
     window.notice("Blocked the app's connection to $host")
   }
 
-  /** A picked host file, where the simulator can read it ([sandboxShare]). */
+  /** A picked host file, where the simulator can read it ([inbox]). */
   private fun stage(file: File): File {
-    val share = sandboxShare ?: return file
-    val dir = File(share, "picked/${staged.incrementAndGet()}").also(File::mkdirs)
-    return File(dir, file.name).also { file.copyTo(it, overwrite = true) }
+    val inbox = inbox ?: return file
+    val dir = File(inbox, "${staged.incrementAndGet()}").also(File::mkdirs)
+    return File(dir, file.name).also {
+      java.nio.file.Files.copy(
+        file.toPath(),
+        it.toPath(),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+      )
+    }
   }
 
   private val saver = Executors.newSingleThreadScheduledExecutor { r ->
