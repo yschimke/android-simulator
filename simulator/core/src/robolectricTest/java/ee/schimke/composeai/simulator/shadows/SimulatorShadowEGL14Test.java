@@ -208,6 +208,41 @@ public class SimulatorShadowEGL14Test {
   }
 
   @Test
+  public void aWindowTheAppDropsLivesUntilItsSurfaceIsDestroyed() throws InterruptedException {
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    FrameLayout content = new FrameLayout(activity);
+    activity.setContentView(content);
+    TextureView view = new TextureView(activity);
+    content.addView(view, new FrameLayout.LayoutParams(40, 20));
+    idle();
+    View root = activity.getWindow().getDecorView();
+    root.draw(
+        new Canvas(
+            Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888)));
+    idle();
+
+    EGLDisplay display = display();
+    // The app makes a Surface, hands it to EGL and keeps only the EGLSurface, as on a device.
+    EGLSurface surface =
+        EGL14.eglCreateWindowSurface(
+            display,
+            config(display),
+            new Surface(view.getSurfaceTexture()),
+            new int[] {EGL14.EGL_NONE},
+            0);
+    System.gc();
+    Thread.sleep(50);
+    System.gc();
+    ByteBuffer rgba = ByteBuffer.allocateDirect(40 * 20 * 4);
+    for (int i = 0; i < 40 * 20; i++) {
+      rgba.put((byte) 23).put((byte) 64).put((byte) 75).put((byte) 255);
+    }
+    assertTrue(SimulatorShadowEGL14.present(surface.getNativeHandle(), rgba, 40, 20));
+    idle();
+    assertEquals(Color.rgb(23, 64, 75), view.getBitmap().getPixel(20, 10));
+  }
+
+  @Test
   public void presentRefusesWhatIsNotAWindow() {
     EGLDisplay display = display();
     EGLSurface pbuffer =
