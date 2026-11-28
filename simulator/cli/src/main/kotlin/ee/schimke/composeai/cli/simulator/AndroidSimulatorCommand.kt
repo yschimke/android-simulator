@@ -8,6 +8,7 @@ import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
+import ee.schimke.composeai.cli.simulator.sandbox.RuntimeAssetCache
 import ee.schimke.composeai.cli.simulator.sandbox.Sandbox
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxPolicy
@@ -207,12 +208,13 @@ class AndroidSimulatorCommand(
       network: SandboxPolicy.Network = SandboxPolicy.Network.NONE,
       home: File? = write.firstOrNull(),
       read: Set<File> = emptySet(),
+      readAt: Map<File, File> = emptyMap(),
     ): List<String> =
       if (!sandboxed) command
       else
         sandbox.wrap(
           command,
-          SandboxPolicy(read = read, write = write, network = network, home = home)
+          SandboxPolicy(read = read, write = write, network = network, home = home, readAt = readAt)
             .withPathsOf(command, System.getenv()),
         )
     if (adb && args.flagValue("--project") != null) {
@@ -1121,6 +1123,9 @@ class AndroidSimulatorCommand(
     var reloadable = PHONE
     // The shell's `desktop` command answers from here (--desktop).
     var desktopSession: DesktopSession? = null
+    // Robolectric's native runtime assets, warmed once without any app and read-only to every
+    // sandboxed one (RuntimeAssetCache); set once the system package is known, below.
+    var runtimeAssets: () -> File? = { null }
     fun supervise(
       device: String?,
       conversion: Conversion,
@@ -1157,6 +1162,10 @@ class AndroidSimulatorCommand(
                 // Robolectric's android-all jars, where its resolver finds them when no
                 // provisioned directory is named: the Maven local repository's, read-only.
                 read = setOfNotNull(robolectricMavenDir(), desktopInbox),
+                readAt =
+                  runtimeAssets()?.let {
+                    mapOf(File(desktopWork, "tmp/${RuntimeAssetCache.ASSETS_DIR}") to it)
+                  } ?: emptyMap(),
               )
           },
           emit = emit,
@@ -1197,6 +1206,34 @@ class AndroidSimulatorCommand(
     }
     val systemApk =
       SystemApk.ensure(composeAiCacheDir("simulator").resolve("system"), formFactor, options.sdk)
+    if (sandboxed && desktopWork != null) {
+      val warmed by lazy {
+        RuntimeAssetCache(composeAiCacheDir("simulator").resolve("sandbox-runtime")).warm(
+          "sdk=${options.sdk};" +
+            // As Robolectric names its copies: by each jar's path, size and modification time.
+            robolectricJars.joinToString(";") {
+              "${it.absolutePath}:${it.length()}:${it.lastModified()}"
+            } +
+            ";$robolectricProperties",
+        ) { tmp ->
+          warmRuntime(
+            commandFor(
+              SimulatorSupervisor.Launch(systemApk, emptyList()),
+              // The system package has no launcher activity: boot it as `--adb` does.
+              options.copy(
+                noLaunch = true,
+                properties =
+                  options.properties.filterKeys { it !in DESKTOP_ONLY_PROPERTIES } +
+                    ("java.io.tmpdir" to tmp.path),
+              ),
+            ),
+            verbose,
+            log = File(tmp.parentFile, "warm-up.log"),
+          )
+        }
+      }
+      runtimeAssets = { warmed }
+    }
     /** The installed APK's classes, or none for the system package. */
     fun bootCommand(installed: File): List<String> =
       commandFor(
@@ -2316,6 +2353,59 @@ class AndroidSimulatorCommand(
 
     /** `--sandbox-network`: the shell's proxy, no network at all, or the host's own. */
     val SANDBOX_NETWORKS = listOf("proxy", "none", "host")
+
+    /**
+     * What a desktop launch's simulator is told that the runtime warm-up's must not be: where to
+     * draw (the shell's frame file), the proxy, its temporary directory.
+     */
+    val DESKTOP_ONLY_PROPERTIES =
+      setOf(
+        "robolectric.recordVideo",
+        "robolectric.videoPath",
+        "composeai.simulator.desktop",
+        "composeai.simulator.proxySocket",
+        "java.io.tmpdir",
+      )
+
+    /**
+     * Runs [command], the simulator on its own system package (no app), until its session answers a
+     * `ping`, which is after Robolectric has set up its sandbox and so copied its native runtime
+     * assets; then ends it. True when it got there. (Its `ready` never comes: with no app, no
+     * activity stays on screen.)
+     */
+    fun warmRuntime(command: List<String>, verbose: Boolean, log: File): Boolean {
+      val started = System.nanoTime()
+      val builder = ProcessBuilder(command).redirectError(log)
+      SimulatorSupervisor.DISPLAY_VARIABLES.forEach(builder.environment()::remove)
+      val process = builder.start()
+      process.outputStream.write("{\"id\":\"warm\",\"cmd\":\"ping\"}\n".toByteArray())
+      process.outputStream.flush()
+      val ready = java.util.concurrent.CompletableFuture<Boolean>()
+      Thread(
+          {
+            process.inputStream.bufferedReader().useLines { lines ->
+              ready.complete(lines.any { it.contains("\"id\":\"warm\"") })
+            }
+            ready.complete(false)
+          },
+          "runtime-warm-up",
+        )
+        .apply { isDaemon = true }
+        .start()
+      val ok = runCatching { ready.get(WARM_UP_TIMEOUT_S, TimeUnit.SECONDS) }.getOrDefault(false)
+      runCatching { process.outputStream.close() }
+      if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
+      if (verbose) {
+        System.err.println(
+          "compose-preview android-simulator: warmed the sandbox's runtime assets in " +
+            "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} ms" +
+            if (ok) "" else " (it did not come up; launches copy them each time)",
+        )
+      }
+      return ok
+    }
+
+    private const val WARM_UP_TIMEOUT_S = 180L
 
     /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
     const val PROXY_SOCKET_PROPERTY = "composeai.simulator.proxySocket"

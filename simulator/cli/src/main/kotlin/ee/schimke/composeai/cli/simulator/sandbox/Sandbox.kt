@@ -21,6 +21,12 @@ internal data class SandboxPolicy(
    * the rest (a `GITHUB_TOKEN`, cloud keys) would be the app's to read and send out.
    */
   val environment: Map<String, String> = System.getenv(),
+  /**
+   * Read-only, at another path inside (key) than outside (value): a cache the shell filled, put
+   * where the sandboxed program looks for it. Mounted last, so it may sit inside a writable
+   * directory.
+   */
+  val readAt: Map<File, File> = emptyMap(),
 ) {
   enum class Network {
     /** The host's network, as unsandboxed. */
@@ -169,6 +175,9 @@ internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
         .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
     for ((path, writable) in mounts) {
       addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    for ((inside, source) in policy.readAt.toSortedMap(compareBy { it.absolutePath })) {
+      addAll(listOf("--ro-bind-try", source.absolutePath, inside.absolutePath))
     }
     // Nothing of the launching shell's environment but what the simulator needs.
     add("--clearenv")
