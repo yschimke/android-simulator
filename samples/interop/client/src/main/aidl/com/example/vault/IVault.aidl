@@ -15,6 +15,8 @@ interface IVault {
     void ping(IVaultCallback callback, String text);
     /** The vault asks [question] back, synchronously, before it answers. */
     String ask(IVaultQuestion question);
+    /** As ask, with a question that itself calls the vault back (re-entrant). */
+    String askAgain(IVaultQuestion question);
     /** Registers or unregisters [callback] in a RemoteCallbackList: how many are registered. */
     int listen(IVaultCallback callback, boolean on);
 }
