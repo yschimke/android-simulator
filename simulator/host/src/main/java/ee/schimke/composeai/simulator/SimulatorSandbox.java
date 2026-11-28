@@ -210,6 +210,17 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
           ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class);
     }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      shadows.addShadowClasses(
+          // Health Connect (Jetpack HealthConnectClient).
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.class,
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.Companion.class);
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.HEALTH_CONNECT_PLATFORM, apiLevel)) {
+      shadows.addShadowClasses(
+          // Health Connect platform Mainline module (android.health.connect, API 34+).
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectManager.class);
+    }
     // By name: loading these classes here, outside the sandbox, would load Robolectric's shadows
     // and the framework classes they name (android.app.UiAutomation) into this class loader, and
     // RemoteControl.connect(UiAutomation, ...) would then refuse the sandbox's SimulatorControl.
@@ -458,6 +469,12 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+    }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.HEALTH_CONNECT_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.COMPANION);
     }
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);

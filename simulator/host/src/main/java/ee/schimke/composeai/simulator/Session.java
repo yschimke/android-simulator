@@ -215,6 +215,9 @@ public final class Session {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
       ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
     }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.install(app);
+    }
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
@@ -569,6 +572,7 @@ public final class Session {
       case "maps":
       case "playCore":
       case "pay":
+      case "healthConnect":
         return true;
       default:
         return false;
@@ -619,6 +623,11 @@ public final class Session {
         && "ads".equals(name)
         && ee.schimke.composeai.simulator.gms.ads.GmsAds.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
+    }
+    if (emulated == null
+        && "healthConnect".equals(name)
+        && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);
