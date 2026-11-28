@@ -283,7 +283,10 @@ internal class WarmCompiler(
     return args
   }
 
-  /** Every file under [sourceDirs] and every build script, by content. */
+  /**
+   * Every file under [sourceDirs], every build script, and every source a compilation seen lists,
+   * by content.
+   */
   private fun scan(): Map<File, Long> {
     val stamps = HashMap<File, Long>()
     for (dir in sourceDirs()) {
@@ -293,6 +296,12 @@ internal class WarmCompiler(
         .forEach { stamps[it.absoluteFile] = LiveReload.crc(it) }
     }
     buildScripts(projectDir).forEach { stamps[it.absoluteFile] = LiveReload.crc(it) }
+    // Sources a build configures outside `src/` (`srcDir("shared-code")`), as the compilations
+    // seen list them.
+    compilations.values
+      .flatMap { it.sources }
+      .filter { it.isFile }
+      .forEach { stamps.putIfAbsent(it.absoluteFile, LiveReload.crc(it)) }
     return stamps
   }
 
