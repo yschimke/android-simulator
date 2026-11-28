@@ -55,4 +55,21 @@ class DesktopProfileTest {
     assertEquals(listOf("data"), profile.dir.list()!!.toList())
     profile.dir.deleteRecursively()
   }
+
+  @Test
+  fun `a save cut off between its moves keeps the previous snapshot`() {
+    val profile = DesktopProfile(Files.createTempDirectory("profile").toFile())
+    // As commit leaves it when the process stops after moving data aside: data.old, data.new.
+    File(profile.dir, "data.old/data").mkdirs()
+    File(profile.dir, "data.old/data/kept").writeText("previous")
+    File(profile.dir, "data.new/data").mkdirs()
+    assertTrue(profile.hasSnapshot())
+    assertEquals("previous", File(profile.snapshot, "data/kept").readText())
+    // And the next save starts from it rather than deleting it.
+    val next = profile.prepareSave()
+    File(next, "data").mkdirs()
+    profile.commit(next)
+    assertFalse(File(profile.dir, "data.old").exists())
+    profile.dir.deleteRecursively()
+  }
 }

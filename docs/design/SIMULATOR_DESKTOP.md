@@ -246,7 +246,7 @@ both JVMs, the X server and the measuring all on those cores:
 | Open file | the host's dialog; the app read the file (`picked.txt (19 bytes)`) |
 | Save file | the host's save dialog; the file on the host has what the app wrote |
 | Clipboard | the app's Copy reached the host; the host's text pasted with Ctrl+V |
-| Shortcuts | Ctrl+A, Backspace, Ctrl+C, Ctrl+V and Shift+arrows in a Compose text field |
+| Shortcuts | Ctrl+A, Backspace, Ctrl+C, Ctrl+V, and Shift+arrows selecting a word to copy, in a Compose text field |
 | Wheel | the list scrolled by 14 rows in 5 turns of the wheel |
 | Resize | the app saw `1000x640dp (expanded)` and switched to its two-pane layout 280 to 340 ms after the window changed |
 | Data | `Launches: 2` after a close and a relaunch; a save takes about 20 ms |
@@ -278,6 +278,11 @@ What the test found, and what changed for it:
   70 fps the simulator held 1.9 to 2.7 GB between its five-second periodic collections; a
   collection every second (`--desktop`'s JVM option) holds it to about 700 MB, with no extra CPU.
   A plain `--headless` run animating at the same rate holds 1.6 GB the same way.
+- **Shift was dropped** from keys that type nothing, so Shift+arrows moved the caret and Shift+Tab
+  went forward ([review](https://github.com/yschimke/android-simulator/pull/41#discussion_r4728105315)).
+  The shell sends it in `meta`. Keys fired faster than a frame (a `Robot` with no gap between
+  them) still outrun a text field whose state is a `String`: the sample lost one Shift+Left of
+  four. A keyboard's auto-repeat, about 30 a second, does not.
 - **Robolectric opens a window whenever `DISPLAY` is set,** whatever `java.awt.headless` says. The
   shell takes `DISPLAY` and `WAYLAND_DISPLAY` out of the simulator's environment, as a sandbox
   will.

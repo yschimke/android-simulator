@@ -19,10 +19,14 @@ internal class DesktopProfile(val dir: File) {
   val snapshot: File
     get() = File(dir, "data")
 
-  fun hasSnapshot(): Boolean = snapshot.isDirectory
+  fun hasSnapshot(): Boolean {
+    recover()
+    return snapshot.isDirectory
+  }
 
   /** A fresh, empty directory for the next save; `snapshotData` refuses anything else. */
   fun prepareSave(): File {
+    recover()
     dir.mkdirs()
     val next = File(dir, "data.new")
     next.deleteRecursively()
@@ -36,6 +40,16 @@ internal class DesktopProfile(val dir: File) {
     if (snapshot.exists()) move(snapshot, old)
     move(saved, snapshot)
     old.deleteRecursively()
+  }
+
+  /**
+   * A save the process did not live to finish leaves `data.old` and no `data` when it stopped
+   * between [commit]'s two moves: the previous snapshot, whole, goes back in place. (`data.new` may
+   * be half-written, so it is never taken; the next save replaces it.)
+   */
+  private fun recover() {
+    val old = File(dir, "data.old")
+    if (!snapshot.exists() && old.isDirectory) move(old, snapshot)
   }
 
   /** A save that failed: drop what it wrote. */

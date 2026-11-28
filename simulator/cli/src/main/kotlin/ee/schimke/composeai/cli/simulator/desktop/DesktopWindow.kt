@@ -300,7 +300,7 @@ internal class DesktopWindow(
       object : KeyAdapter() {
         override fun keyPressed(e: KeyEvent) {
           val shortcut = e.modifiersEx and shortcutMask != 0
-          KeyMapping.key(e.keyCode, shortcut)?.let {
+          KeyMapping.key(e.keyCode, shortcut, e.isShiftDown)?.let {
             input.key(it)
             e.consume()
           }

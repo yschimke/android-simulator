@@ -30,7 +30,20 @@ class DesktopLaunchTest {
   fun `keys that type nothing are pressed, with Ctrl for shortcuts`() {
     assertEquals(KeyMapping.Key("DEL"), KeyMapping.key(KeyEvent.VK_BACK_SPACE, false))
     assertEquals(KeyMapping.Key("BACK"), KeyMapping.key(KeyEvent.VK_ESCAPE, false))
-    assertEquals(KeyMapping.Key("V", "ctrl"), KeyMapping.key(KeyEvent.VK_V, true))
+    assertEquals(KeyMapping.Key("V", listOf("ctrl")), KeyMapping.key(KeyEvent.VK_V, true))
+    // Shift goes with them: a selection extends, focus goes back, a redo is Ctrl+Shift+Z.
+    assertEquals(
+      KeyMapping.Key("DPAD_LEFT", listOf("shift")),
+      KeyMapping.key(KeyEvent.VK_LEFT, false, shift = true),
+    )
+    assertEquals(
+      KeyMapping.Key("TAB", listOf("shift")),
+      KeyMapping.key(KeyEvent.VK_TAB, false, true),
+    )
+    assertEquals(
+      KeyMapping.Key("Z", listOf("ctrl", "shift")),
+      KeyMapping.key(KeyEvent.VK_Z, true, shift = true),
+    )
     // A letter is typed (keyTyped), not pressed.
     assertNull(KeyMapping.key(KeyEvent.VK_V, false))
     assertNull(KeyMapping.key(KeyEvent.VK_F5, true))

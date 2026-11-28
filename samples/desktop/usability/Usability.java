@@ -136,6 +136,21 @@ public class Usability {
     robot.keyPress(KeyEvent.VK_CONTROL); tap(KeyEvent.VK_V); robot.keyRelease(KeyEvent.VK_CONTROL);
     Thread.sleep(1000);
     record("clipboard.hostToApp", "field now '" + textOf(ask("{\"cmd\":\"find\",\"cls\":\"EditText\"}")) + "'");
+    // Shift extends a selection: the last word, selected from the end and copied. At a person's
+    // pace: keys a Robot fires within one frame outrun the sample's text field (its state is a
+    // String, updated on recomposition), as no keyboard does.
+    tap(KeyEvent.VK_END);
+    Thread.sleep(50);
+    robot.keyPress(KeyEvent.VK_SHIFT);
+    for (int i = 0; i < 4; i++) {
+      tap(KeyEvent.VK_LEFT);
+      Thread.sleep(50);
+    }
+    robot.keyRelease(KeyEvent.VK_SHIFT);
+    robot.keyPress(KeyEvent.VK_CONTROL); tap(KeyEvent.VK_C); robot.keyRelease(KeyEvent.VK_CONTROL);
+    Thread.sleep(1000);
+    record("keys.shiftSelect", "host clipboard '" + hostClipboard() + "', the app's "
+        + textOf(ask("{\"cmd\":\"clipboard\"}")));
 
     // ---- links out ------------------------------------------------------------------------------
     click(bounds(ask("{\"cmd\":\"find\",\"text\":\"Open website\"}")));
