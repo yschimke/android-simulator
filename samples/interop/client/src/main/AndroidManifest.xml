@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="com.example.vault.permission.WRITE_NOTES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <!-- Package visibility (API 30+): the vault, and whoever opens a vault action. -->
+    <queries>
+        <package android:name="com.example.vault" />
+        <intent>
+            <action android:name="com.example.vault.action.PICK_SECRET" />
+        </intent>
+    </queries>
+
+    <!-- No action bar: at targetSdk 36 the content starts at the top of the window, under it. -->
+    <application
+        android:label="Client"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".ClientActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

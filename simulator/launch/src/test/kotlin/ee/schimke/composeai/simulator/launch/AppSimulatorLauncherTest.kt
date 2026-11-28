@@ -613,6 +613,129 @@ class AppSimulatorLauncherTest {
   }
 
   /**
+   * Two apps that call each other on the real simulator: `interop-client.apk` on screen and
+   * `interop-vault.apk` installed beside it, built from `samples/interop` (that README has the
+   * commands). Each of the client's buttons runs one group of checks against the vault, each logged
+   * as `PASS` or `FAIL` under the tag `Interop`: its content providers, its AIDL, Messenger and
+   * started services (callbacks and `replyTo`s included), its activities started for a result, the
+   * device's MediaStore and the documents pickers. Off unless `APP_SIMULATOR_E2E_DIR` holds both.
+   * Writes `interop-results.txt` there: every check's line.
+   */
+  @Test
+  fun `two apps call each other's providers, services and activities and share storage`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue(
+      "APP_SIMULATOR_E2E_DIR not set",
+      e2e != null && File(e2e!!, "interop-client.apk").isFile,
+    )
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "interop-client.apk")),
+          network = "offline",
+          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "interop-vault.apk"))),
+        ),
+      )
+      .use { session ->
+        assertTrue(
+          session.awaitReady(180_000),
+          "never ready: ${session.apps.associateWith { session.stderrTail(it).takeLast(5) }}",
+        )
+        val (client, vault) = session.apps
+        assertEquals("com.example.vault", vault.packageName)
+        session.command(
+          client,
+          buildJsonObject {
+            put("cmd", "permissions")
+            put("grant", JsonArray(listOf(JsonPrimitive("android.permission.READ_MEDIA_IMAGES"))))
+          },
+        )
+        session.command(
+          client,
+          buildJsonObject {
+            put("cmd", "pick")
+            put("policy", "ask")
+          },
+        )
+        fun lines(): List<String> {
+          val dump =
+            session.command(
+              client,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Interop", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          return (dump["entries"] as JsonArray).map {
+            (it.jsonObject["message"] as JsonPrimitive).content
+          }
+        }
+        fun done(group: String, times: Int = 1) =
+          awaitTrue("the client never finished $group: ${lines().takeLast(5)}") {
+            lines().count { it.startsWith("DONE $group ") } >= times
+          }
+        fun tap(app: AppSimulatorApp, text: String) =
+          awaitTrue("no \"$text\" to tap in ${app.packageName}") {
+            session.command(
+              app,
+              buildJsonObject {
+                put("cmd", "tap")
+                put("text", text)
+              },
+            )
+            true
+          }
+        fun pick(files: List<String>? = null) =
+          awaitTrue("no picker opened") {
+            session.command(
+              client,
+              buildJsonObject {
+                put("cmd", "pick")
+                put("answer", "next")
+                if (files != null) put("files", JsonArray(files.map(::JsonPrimitive)))
+              },
+            )
+            true
+          }
+
+        for ((button, group) in
+          listOf("Providers" to "providers", "Services" to "services", "Echo" to "echo")) {
+          tap(client, button)
+          done(group)
+        }
+        // A result the person gives in the vault, which comes on screen meanwhile.
+        for ((answer, times) in listOf("Share secret" to 1, "Keep it" to 2)) {
+          tap(client, "Pick secret")
+          awaitTrue("the vault never came on screen") {
+            session.onScreen(AppSimulatorDevice.PHONE) == vault
+          }
+          tap(vault, answer)
+          done("pick", times)
+        }
+        assertEquals(client, session.onScreen(AppSimulatorDevice.PHONE))
+        tap(client, "Storage")
+        done("storage")
+        tap(client, "Open document")
+        pick(listOf("/sdcard/Download/client-note.txt"))
+        done("open")
+        tap(client, "Create document")
+        pick()
+        done("create")
+        tap(client, "Open tree")
+        pick()
+        done("tree")
+
+        val results = lines()
+        File(e2e, "interop-results.txt").writeText(results.joinToString("\n"))
+        assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
+        val groups = results.filter { it.startsWith("DONE ") }
+        assertEquals(9, groups.size, "$groups")
+        assertTrue(results.count { it.startsWith("PASS") } >= 80, "$results")
+      }
+  }
+
+  /**
    * A simulator stand-in: prints [event], then answers every command line it reads with `ok`. A
    * callback that commands the app back must get its answer, not wait on the reader delivering it.
    */

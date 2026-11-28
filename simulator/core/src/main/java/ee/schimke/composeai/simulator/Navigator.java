@@ -557,6 +557,21 @@ public final class Navigator {
    * re-created first ({@link #kill}).
    */
   JSONObject startActivity(Intent intent, int requestCode, Bundle options, Bundle savedState) {
+    return startActivity(intent, requestCode, options, savedState, null);
+  }
+
+  /**
+   * As {@link #startActivity(Intent, int, Bundle, Bundle)}, for a result [callingActivity] asked
+   * for: another app's activity ({@code DeviceApps}), which {@code getCallingActivity()} and {@code
+   * getCallingPackage()} name from {@code onCreate} on. A start for a result from this app names
+   * the activity that asked; any other start names none, as on a device.
+   */
+  JSONObject startActivity(
+      Intent intent,
+      int requestCode,
+      Bundle options,
+      Bundle savedState,
+      ComponentName callingActivity) {
     restoreKilled();
     int displayId = launchDisplay(options);
     ComponentName component = resolveActivity(intent);
@@ -655,14 +670,23 @@ public final class Navigator {
             launch,
             options);
     Displays.placeOn(controller.get(), displayId);
+    // The caller is the activity that started this one, which on another display is not [below].
+    Entry caller = below != null || stack.isEmpty() ? below : stack.peek();
+    ComponentName calling =
+        callingActivity != null
+            ? callingActivity
+            : requestCode >= 0 && caller != null ? caller.activity().getComponentName() : null;
+    if (calling != null) {
+      ShadowActivity shadow = Shadow.extract(controller.get());
+      shadow.setCallingActivity(calling);
+      shadow.setCallingPackage(calling.getPackageName());
+    }
     if (savedState == null) {
       controller.setup();
     } else {
       controller.setup(savedState);
     }
     if (coverBelow) stopCovered(below);
-    // The caller is the activity that started this one, which on another display is not [below].
-    Entry caller = below != null || stack.isEmpty() ? below : stack.peek();
     Entry entry = new Entry(controller, intent, caller, requestCode, displayId);
     entry.noHistory =
         LaunchModes.noHistory(

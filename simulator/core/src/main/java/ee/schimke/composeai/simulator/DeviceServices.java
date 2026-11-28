@@ -33,13 +33,13 @@ import org.json.JSONObject;
  *   <li>a bind makes the owning app bind the service, and hands the caller's connection a binder
  *       that carries each {@code transact} to the service's: the call's {@link Parcel} is
  *       marshalled, the service's binder runs it on the owning app's main thread, and its reply
- *       comes back. AIDL interfaces and {@code Messenger}s work so, with their arguments as plain
- *       data; a binder object inside a call (a callback, a {@code replyTo} messenger) or a file
- *       descriptor does not cross.
+ *       comes back. AIDL interfaces and {@code Messenger}s work so; a binder object inside a call
+ *       (a callback, a {@code replyTo} messenger) reaches the app it came from ({@link
+ *       BinderParcels}). A file descriptor does not cross.
  * </ul>
  *
- * <p>The caller waits up to ten seconds for each answer; a service whose app is gone fails its
- * calls with {@link DeadObjectException}.
+ * <p>The caller waits up to ten seconds for each answer, but not for a {@code FLAG_ONEWAY} call;
+ * a service whose app is gone fails its calls with {@link DeadObjectException}.
  */
 public final class DeviceServices {
 
@@ -210,34 +210,21 @@ public final class DeviceServices {
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
-      JSONObject answer;
-      try {
-        answer =
-            DeviceBus.request(
-                    owner,
-                    TRANSACT,
-                    new Protocol.Json()
-                        .put("id", id)
-                        .put("code", code)
-                        .put("flags", flags)
-                        .put("data", Base64.getEncoder().encodeToString(data.marshall()))
-                        .object())
-                .get(TIMEOUT_S, TimeUnit.SECONDS);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new DeadObjectException(e.toString());
-      } catch (ExecutionException | TimeoutException e) {
-        throw new DeadObjectException(owner + " did not answer: " + e);
-      }
-      String error = Protocol.string(answer, "busError");
-      if (error != null) throw new DeadObjectException(error);
-      String bytes = Protocol.string(answer, "reply");
-      if (reply != null && bytes != null) {
-        byte[] raw = Base64.getDecoder().decode(bytes);
-        reply.unmarshall(raw, 0, raw.length);
-        reply.setDataPosition(0);
-      }
-      return answer.optBoolean("handled", true);
+      java.util.concurrent.CompletableFuture<JSONObject> answer =
+          DeviceBus.request(
+              owner,
+              TRANSACT,
+              new Protocol.Json()
+                  .put("id", id)
+                  .put("code", code)
+                  .put("flags", flags)
+                  .put(
+                      "data",
+                      Base64.getEncoder().encodeToString(BinderParcels.marshall(data)))
+                  .object());
+      // A oneway call does not wait for the service, as on a device.
+      if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
+      return BinderParcels.answered(owner, answer, reply);
     }
   }
 
@@ -262,6 +249,7 @@ public final class DeviceServices {
   /** Runs the other apps' starts, stops, binds and calls of this app's services. */
   static void serve(Application app) {
     DeviceServices.app = app;
+    BinderParcels.serve(app);
     DeviceBus.on(
         START,
         (from, body, reply) -> {
@@ -353,43 +341,10 @@ public final class DeviceServices {
             reply.send(DeviceBus.error("the service is not bound"));
             return;
           }
-          byte[] raw = Base64.getDecoder().decode(body.getString("data"));
-          Parcel data = Parcel.obtain();
-          Parcel out = Parcel.obtain();
-          try {
-            data.unmarshall(raw, 0, raw.length);
-            data.setDataPosition(0);
-            boolean handled;
-            // The caller's identity, as the binder gives it: Binder.getCallingUid() is its uid.
-            Object before =
-                org.robolectric.util.ReflectionHelpers.getStaticField(
-                    org.robolectric.shadows.ShadowBinder.class, "callingUid");
-            org.robolectric.shadows.ShadowBinder.setCallingUid(uidOf(app, from));
-            try {
-              handled = binder.transact(body.getInt("code"), data, out, body.optInt("flags"));
-            } finally {
-              org.robolectric.util.ReflectionHelpers.setStaticField(
-                  org.robolectric.shadows.ShadowBinder.class, "callingUid", before);
-            }
-            reply.send(
-                new Protocol.Json()
-                    .put("handled", handled)
-                    .put("reply", Base64.getEncoder().encodeToString(out.marshall()))
-                    .object());
-          } finally {
-            data.recycle();
-            out.recycle();
-          }
+          // The caller's identity, as the binder gives it: Binder.getCallingUid() is its uid. A
+          // binder in the call (a callback, a replyTo) is the caller's, reached through it.
+          reply.send(BinderParcels.run(binder, from, body));
         });
-  }
-
-  /** [pkg]'s uid, as this app's package manager knows the device's other apps. */
-  private static int uidOf(Application app, String pkg) {
-    try {
-      return app.getPackageManager().getPackageUid(pkg, 0);
-    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
-      return android.os.Process.myUid();
-    }
   }
 
   private DeviceServices() {}

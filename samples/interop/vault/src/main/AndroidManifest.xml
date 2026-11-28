@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Writing notes takes this; reading them does not. com.example.client asks for it. -->
+    <permission
+        android:name="com.example.vault.permission.WRITE_NOTES"
+        android:protectionLevel="normal" />
+    <!-- No app but the vault holds this: its locked service refuses everyone else. -->
+    <permission
+        android:name="com.example.vault.permission.LOCKED"
+        android:protectionLevel="signature" />
+
+    <application android:label="Vault">
+        <activity android:name=".VaultActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Started for a result: the person picks a secret, which comes back as a granted URI. -->
+        <activity android:name=".PickSecretActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.vault.action.PICK_SECRET" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Started for a result, answers at once with what it was sent. -->
+        <activity android:name=".EchoActivity" android:exported="true" />
+
+        <!-- Not exported: another app cannot start it. -->
+        <activity android:name=".PrivateActivity" android:exported="false" />
+
+        <provider
+            android:name=".NotesProvider"
+            android:authorities="com.example.vault.notes"
+            android:exported="true"
+            android:writePermission="com.example.vault.permission.WRITE_NOTES" />
+
+        <!-- Not exported: another app reads one of its URIs only through a grant. -->
+        <provider
+            android:name=".SecretsProvider"
+            android:authorities="com.example.vault.secrets"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <service android:name=".VaultService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.vault.action.BIND" />
+            </intent-filter>
+        </service>
+        <service android:name=".MessengerService" android:exported="true" />
+        <service android:name=".JournalService" android:exported="true" />
+        <service android:name=".HiddenService" android:exported="false" />
+        <service
+            android:name=".LockedService"
+            android:exported="true"
+            android:permission="com.example.vault.permission.LOCKED" />
+    </application>
+</manifest>

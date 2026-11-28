@@ -91,6 +91,37 @@ public final class DocumentsStore extends DocumentsProvider {
     Front front = new Front(store);
     front.attachInfo(context, info);
     ShadowContentResolver.registerProviderInternal(AUTHORITY, front);
+    listInPackageManager(context, info);
+  }
+
+  /**
+   * The provider in the package manager too, with the {@code DocumentsProvider} interface's intent
+   * filter, as the system's is: {@code DocumentsContract.isDocumentUri} asks {@code
+   * queryIntentContentProviders} which authorities are documents providers.
+   */
+  private static void listInPackageManager(Context context, ProviderInfo info) {
+    try {
+      org.robolectric.shadows.ShadowPackageManager packages =
+          org.robolectric.shadow.api.Shadow.extract(context.getPackageManager());
+      android.content.pm.ApplicationInfo application = new android.content.pm.ApplicationInfo();
+      application.packageName = info.packageName;
+      application.flags =
+          android.content.pm.ApplicationInfo.FLAG_SYSTEM
+              | android.content.pm.ApplicationInfo.FLAG_INSTALLED;
+      application.enabled = true;
+      android.content.pm.PackageInfo pkg = new android.content.pm.PackageInfo();
+      pkg.packageName = info.packageName;
+      pkg.applicationInfo = application;
+      packages.installPackage(pkg);
+      ProviderInfo listed = new ProviderInfo(info);
+      listed.applicationInfo = application;
+      packages.addOrUpdateProvider(listed);
+      packages.addIntentFilterForProvider(
+          new android.content.ComponentName(info.packageName, info.name),
+          new android.content.IntentFilter(DocumentsContract.PROVIDER_INTERFACE));
+    } catch (RuntimeException e) {
+      System.err.println("documents provider: not listed in the package manager: " + e);
+    }
   }
 
   /**

@@ -4,6 +4,7 @@ import android.content.ContentProvider;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
@@ -16,12 +17,23 @@ import android.provider.MediaStore;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.robolectric.shadows.ShadowContentResolver;
 
 /**
@@ -30,6 +42,24 @@ import org.robolectric.shadows.ShadowContentResolver;
  * query}, {@code openFile}, {@code openAssetFile}, {@code update}, {@code delete}, and {@code
  * MediaScannerConnection.scanFile} indexing so apps and storage libraries (e.g. ModernStorage) can
  * create, stream, scan, and query MediaStore entries without a real MediaProvider process.
+ *
+ * <p>A device of several apps ({@code --install}, {@code --apps}) has one MediaStore, as it has one
+ * MediaProvider: the index is a file in the {@code /sdcard} they share ({@link
+ * DevicePeers#SDCARD_PROPERTY}), locked for each call, so an item one app inserts has the same id
+ * in every app. Each item records the app that inserted it ({@code OWNER_PACKAGE_NAME}), and the
+ * others see it as scoped storage lets them (API 29+):
+ *
+ * <ul>
+ *   <li>an item {@code IS_PENDING} is its owner's alone, and a collection query leaves it out
+ *       for every app, as {@code QUERY_ARG_MATCH_PENDING}'s default does;
+ *   <li>another app's images, video and audio are visible with {@code READ_MEDIA_IMAGES} /
+ *       {@code _VIDEO} / {@code _AUDIO} (before API 33's target, {@code READ_EXTERNAL_STORAGE});
+ *       its downloads and other files are not;
+ *   <li>only the owner updates, deletes or writes an item: another app gets a {@code
+ *       SecurityException}, where a device asks the person ({@code RecoverableSecurityException}).
+ * </ul>
+ *
+ * Changing {@code DISPLAY_NAME} or {@code RELATIVE_PATH} moves the file, as on a device.
  */
 public final class MediaStoreProvider extends ContentProvider {
 
@@ -62,6 +92,10 @@ public final class MediaStoreProvider extends ContentProvider {
     final long dateAddedSeconds;
     long dateModifiedSeconds;
     final long dateTakenMillis;
+    /** The app that inserted it; null for a file the scanner found, which every app sees. */
+    String owner;
+    /** {@code IS_PENDING}: still being written, its owner's alone. */
+    boolean pending;
 
     Entry(
         long id,
@@ -71,22 +105,44 @@ public final class MediaStoreProvider extends ContentProvider {
         String mimeType,
         String relativePath,
         long nowMillis) {
+      this(id, uri, file, displayName, mimeType, relativePath, nowMillis, nowMillis);
+    }
+
+    Entry(
+        long id,
+        Uri uri,
+        File file,
+        String displayName,
+        String mimeType,
+        String relativePath,
+        long addedMillis,
+        long takenMillis) {
       this.id = id;
       this.uri = uri;
       this.file = file;
       this.displayName = displayName;
       this.mimeType = mimeType;
       this.relativePath = relativePath;
-      this.dateAddedSeconds = nowMillis / 1000L;
-      this.dateModifiedSeconds = nowMillis / 1000L;
-      this.dateTakenMillis = nowMillis;
+      this.dateAddedSeconds = addedMillis / 1000L;
+      this.dateModifiedSeconds = addedMillis / 1000L;
+      this.dateTakenMillis = takenMillis;
     }
   }
+
+  /** The app this provider answers, as the caller MediaProvider sees. */
+  private static volatile Context app;
+
+  /** The index the device's apps share, in their {@code /sdcard}; null for an app alone. */
+  private static volatile Path shared;
 
   /** Registers the provider for {@link MediaStore#AUTHORITY} and resets any prior state. */
   public static void install(Context context) {
     BY_ID.clear();
     BY_PATH.clear();
+    app = context;
+    String sdcard = System.getProperty(DevicePeers.SDCARD_PROPERTY);
+    shared =
+        sdcard == null || sdcard.isEmpty() ? null : Path.of(sdcard, "Android", ".media-store.json");
     ProviderInfo info = new ProviderInfo();
     info.authority = AUTHORITY;
     info.packageName = "com.android.providers.media.module";
@@ -106,6 +162,10 @@ public final class MediaStoreProvider extends ContentProvider {
    */
   public static Uri registerScannedFile(File file, String mimeType) {
     if (file == null) return null;
+    return index(true, () -> scanned(file, mimeType));
+  }
+
+  private static Uri scanned(File file, String mimeType) {
     File resolved = resolveBackingFile(file);
     String abs = resolved.getAbsolutePath();
     Entry existing = BY_PATH.get(abs);
@@ -160,6 +220,10 @@ public final class MediaStoreProvider extends ContentProvider {
 
   @Override
   public Uri insert(Uri uri, ContentValues values) {
+    return index(true, () -> inserted(uri, values));
+  }
+
+  private static Uri inserted(Uri uri, ContentValues values) {
     ContentValues v = values != null ? values : new ContentValues();
     long id = NEXT_ID.getAndIncrement();
     String dataPath = v.getAsString(MediaStore.MediaColumns.DATA);
@@ -216,6 +280,9 @@ public final class MediaStoreProvider extends ContentProvider {
     Uri itemUri = ContentUris.withAppendedId(uri, id);
     Entry entry =
         new Entry(id, itemUri, file, displayName, mimeType, relativePath, System.currentTimeMillis());
+    entry.owner = self();
+    Integer pending = v.getAsInteger(MediaStore.MediaColumns.IS_PENDING);
+    entry.pending = pending != null && pending != 0;
     BY_ID.put(id, entry);
     BY_PATH.put(file.getAbsolutePath(), entry);
     return itemUri;
@@ -225,57 +292,109 @@ public final class MediaStoreProvider extends ContentProvider {
   public Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
     String[] cols = projection != null && projection.length > 0 ? projection : DEFAULT_COLUMNS;
-    MatrixCursor cursor = new MatrixCursor(cols);
-    long id = parseId(uri);
-    if (id >= 0) {
-      Entry entry = BY_ID.get(id);
-      if (entry != null) addRow(cursor, cols, entry);
-      return cursor;
-    }
-    List<Entry> matches = matchingEntries(uri, selection, selectionArgs);
-    for (Entry entry : matches) {
-      addRow(cursor, cols, entry);
-    }
-    return cursor;
+    return index(
+        false,
+        () -> {
+          MatrixCursor cursor = new MatrixCursor(cols);
+          long id = parseId(uri);
+          if (id >= 0) {
+            Entry entry = BY_ID.get(id);
+            if (entry != null && visible(entry, uri)) addRow(cursor, cols, entry);
+            return cursor;
+          }
+          for (Entry entry : matchingEntries(uri, selection, selectionArgs)) {
+            if (!entry.pending) addRow(cursor, cols, entry);
+          }
+          return cursor;
+        });
   }
 
   @Override
   public String getType(Uri uri) {
     long id = parseId(uri);
-    if (id >= 0) {
-      Entry entry = BY_ID.get(id);
-      return entry != null ? entry.mimeType : null;
-    }
-    return null;
+    if (id < 0) return null;
+    return index(
+        false,
+        () -> {
+          Entry entry = BY_ID.get(id);
+          return entry != null && visible(entry, uri) ? entry.mimeType : null;
+        });
   }
 
   @Override
   public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
     if (values == null) return 0;
-    List<Entry> targets = targetsFor(uri, selection, selectionArgs);
-    for (Entry entry : targets) {
-      String newName = values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME);
-      if (newName != null && !newName.isEmpty()) entry.displayName = newName;
-      String newMime = values.getAsString(MediaStore.MediaColumns.MIME_TYPE);
-      if (newMime != null && !newMime.isEmpty()) entry.mimeType = newMime;
-      String newRel = values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH);
-      if (newRel != null) entry.relativePath = newRel;
-      entry.dateModifiedSeconds = System.currentTimeMillis() / 1000L;
-    }
-    return targets.size();
+    return index(
+        true,
+        () -> {
+          List<Entry> targets = writableTargets(uri, selection, selectionArgs);
+          for (Entry entry : targets) {
+            String newName = values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME);
+            String newRel = values.getAsString(MediaStore.MediaColumns.RELATIVE_PATH);
+            if ((newName != null && !newName.isEmpty()) || newRel != null) {
+              move(
+                  entry,
+                  newName != null && !newName.isEmpty() ? newName : entry.displayName,
+                  newRel != null ? newRel : entry.relativePath);
+            }
+            String newMime = values.getAsString(MediaStore.MediaColumns.MIME_TYPE);
+            if (newMime != null && !newMime.isEmpty()) entry.mimeType = newMime;
+            if (values.containsKey(MediaStore.MediaColumns.IS_PENDING)) {
+              Integer pending = values.getAsInteger(MediaStore.MediaColumns.IS_PENDING);
+              entry.pending = pending != null && pending != 0;
+            }
+            entry.dateModifiedSeconds = System.currentTimeMillis() / 1000L;
+          }
+          return targets.size();
+        });
   }
 
   @Override
   public int delete(Uri uri, String selection, String[] selectionArgs) {
-    List<Entry> targets = targetsFor(uri, selection, selectionArgs);
-    for (Entry entry : targets) {
-      BY_ID.remove(entry.id);
-      BY_PATH.remove(entry.file.getAbsolutePath());
-      if (entry.file.exists()) {
-        entry.file.delete();
-      }
+    return index(
+        true,
+        () -> {
+          List<Entry> targets = writableTargets(uri, selection, selectionArgs);
+          for (Entry entry : targets) {
+            BY_ID.remove(entry.id);
+            BY_PATH.remove(entry.file.getAbsolutePath());
+            if (entry.file.exists()) {
+              entry.file.delete();
+            }
+          }
+          return targets.size();
+        });
+  }
+
+  /**
+   * The file of [entry] renamed to [name] in [relativePath], as MediaProvider moves it when
+   * those columns change; numbered when the name is taken there.
+   */
+  private static void move(Entry entry, String name, String relativePath) {
+    String dirPath = relativePath == null ? "" : relativePath.trim();
+    while (dirPath.startsWith("/")) dirPath = dirPath.substring(1);
+    while (dirPath.endsWith("/")) dirPath = dirPath.substring(0, dirPath.length() - 1);
+    File root = DocumentsStore.root();
+    File dir = dirPath.isEmpty() ? root : new File(root, dirPath);
+    File target = new File(dir, name);
+    if (target.getAbsoluteFile().equals(entry.file.getAbsoluteFile())) return;
+    dir.mkdirs();
+    String unique =
+        DocumentIds.unique(
+            name,
+            candidate -> {
+              File f = new File(dir, candidate);
+              return f.exists() || BY_PATH.containsKey(f.getAbsolutePath());
+            });
+    target = new File(dir, unique);
+    if (entry.file.exists() && !entry.file.renameTo(target)) {
+      throw new IllegalStateException("cannot move " + entry.file + " to " + target);
     }
-    return targets.size();
+    BY_PATH.remove(entry.file.getAbsolutePath());
+    entry.file = target;
+    entry.displayName = unique;
+    entry.relativePath = dirPath.isEmpty() ? "" : dirPath + "/";
+    BY_PATH.put(target.getAbsolutePath(), entry);
   }
 
   @Override
@@ -287,9 +406,15 @@ public final class MediaStoreProvider extends ContentProvider {
   public ParcelFileDescriptor openFile(Uri uri, String mode, CancellationSignal signal)
       throws FileNotFoundException {
     long id = parseId(uri);
-    Entry entry = id >= 0 ? BY_ID.get(id) : null;
-    if (entry == null) throw new FileNotFoundException("No MediaStore entry for " + uri);
+    Entry entry = id >= 0 ? index(false, () -> BY_ID.get(id)) : null;
+    if (entry == null || !visible(entry, uri)) {
+      throw new FileNotFoundException("No MediaStore entry for " + uri);
+    }
     int flags = ParcelFileDescriptor.parseMode(mode != null ? mode : "r");
+    // MODE_READ_WRITE has MODE_WRITE_ONLY's bit, and MODE_READ_ONLY's.
+    if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0 && !owned(entry)) {
+      throw new SecurityException(self() + " has no access to " + uri);
+    }
     if ((flags & ParcelFileDescriptor.MODE_CREATE) != 0 && entry.file.getParentFile() != null) {
       entry.file.getParentFile().mkdirs();
     }
@@ -308,13 +433,58 @@ public final class MediaStoreProvider extends ContentProvider {
     return new AssetFileDescriptor(pfd, 0, AssetFileDescriptor.UNKNOWN_LENGTH);
   }
 
-  private static List<Entry> targetsFor(Uri uri, String selection, String[] selectionArgs) {
+  /**
+   * What an update or delete of [uri] changes: the item it names, which must be this app's own, or
+   * this app's own items of the collection that match.
+   */
+  private static List<Entry> writableTargets(Uri uri, String selection, String[] selectionArgs) {
     long id = parseId(uri);
     if (id >= 0) {
       Entry entry = BY_ID.get(id);
-      return entry != null ? List.of(entry) : List.of();
+      if (entry == null || !visible(entry, uri)) return List.of();
+      if (!owned(entry)) throw new SecurityException(self() + " has no access to " + uri);
+      return List.of(entry);
     }
-    return matchingEntries(uri, selection, selectionArgs);
+    List<Entry> out = new ArrayList<>();
+    for (Entry entry : matchingEntries(uri, selection, selectionArgs)) {
+      if (owned(entry)) out.add(entry);
+    }
+    return out;
+  }
+
+  /** The package of the app this provider answers. */
+  private static String self() {
+    Context context = app;
+    return context == null ? null : context.getPackageName();
+  }
+
+  /** Whether this app may change [entry]: its own, or one the scanner found. */
+  private static boolean owned(Entry entry) {
+    return entry.owner == null || entry.owner.equals(self());
+  }
+
+  /** Whether this app sees [entry], as scoped storage lets it, through [uri]'s collection. */
+  private static boolean visible(Entry entry, Uri uri) {
+    if (owned(entry)) return true;
+    if (entry.pending) return false;
+    if (uri.getPathSegments().contains("downloads")) return false;
+    String mime = entry.mimeType == null ? "" : entry.mimeType.toLowerCase(Locale.ROOT);
+    String permission;
+    if (mime.startsWith("image/")) permission = "android.permission.READ_MEDIA_IMAGES";
+    else if (mime.startsWith("video/")) permission = "android.permission.READ_MEDIA_VIDEO";
+    else if (mime.startsWith("audio/")) permission = "android.permission.READ_MEDIA_AUDIO";
+    else return holds("android.permission.MANAGE_EXTERNAL_STORAGE");
+    Context context = app;
+    if (context != null && context.getApplicationInfo().targetSdkVersion < 33) {
+      permission = "android.permission.READ_EXTERNAL_STORAGE";
+    }
+    return holds(permission) || holds("android.permission.MANAGE_EXTERNAL_STORAGE");
+  }
+
+  private static boolean holds(String permission) {
+    Context context = app;
+    return context != null
+        && context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
   }
 
   private static List<Entry> matchingEntries(Uri uri, String selection, String[] selectionArgs) {
@@ -330,6 +500,7 @@ public final class MediaStoreProvider extends ContentProvider {
           && (entry.mimeType == null || !entry.mimeType.startsWith(requiredPrefix))) {
         continue;
       }
+      if (!visible(entry, uri)) continue;
       if (!matchesSelection(entry, selection, selectionArgs)) continue;
       out.add(entry);
     }
@@ -379,6 +550,10 @@ public final class MediaStoreProvider extends ContentProvider {
                 entry.relativePath != null && entry.relativePath.equals(expected);
             case MediaStore.MediaColumns.TITLE ->
                 stripExtension(entry.displayName).equals(expected);
+            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME ->
+                entry.owner != null && entry.owner.equals(expected);
+            case MediaStore.MediaColumns.IS_PENDING ->
+                String.valueOf(entry.pending ? 1 : 0).equals(expected);
             default ->
                 throw new IllegalArgumentException(
                     "Unsupported MediaStore selection column '" + col + "' in: " + selection);
@@ -408,6 +583,8 @@ public final class MediaStoreProvider extends ContentProvider {
             case MediaStore.MediaColumns.DATE_TAKEN -> entry.dateTakenMillis;
             case MediaStore.MediaColumns.RELATIVE_PATH -> entry.relativePath;
             case MediaStore.MediaColumns.TITLE -> stripExtension(entry.displayName);
+            case MediaStore.MediaColumns.OWNER_PACKAGE_NAME -> entry.owner;
+            case MediaStore.MediaColumns.IS_PENDING -> entry.pending ? 1 : 0;
             default -> null;
           };
     }
@@ -458,5 +635,97 @@ public final class MediaStoreProvider extends ContentProvider {
   private static String stripExtension(String name) {
     int dot = name.lastIndexOf('.');
     return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // The index the device's apps share
+
+  /**
+   * Runs [op] on the index: for an app alone, on this process's; on a device of several apps, on
+   * the shared file's, read under its lock and, when [write], written back before the lock is let
+   * go, so each call sees the others' last change.
+   */
+  private static <T> T index(boolean write, Supplier<T> op) {
+    Path file = shared;
+    if (file == null) return op.get();
+    synchronized (MediaStoreProvider.class) {
+      try {
+        Files.createDirectories(file.getParent());
+        try (FileChannel channel =
+                FileChannel.open(
+                    file,
+                    StandardOpenOption.CREATE,
+                    StandardOpenOption.READ,
+                    StandardOpenOption.WRITE);
+            FileLock lock = channel.lock()) {
+          load(channel);
+          T result = op.get();
+          if (write) save(channel);
+          return result;
+        }
+      } catch (IOException | JSONException e) {
+        throw new IllegalStateException("the device's MediaStore index " + file + ": " + e, e);
+      }
+    }
+  }
+
+  private static void load(FileChannel channel) throws IOException, JSONException {
+    ByteBuffer bytes = ByteBuffer.allocate((int) channel.size());
+    channel.position(0);
+    while (bytes.hasRemaining() && channel.read(bytes) >= 0) {}
+    BY_ID.clear();
+    BY_PATH.clear();
+    if (bytes.position() == 0) return;
+    JSONObject json = new JSONObject(new String(bytes.array(), 0, bytes.position(), StandardCharsets.UTF_8));
+    NEXT_ID.set(json.getLong("next"));
+    JSONArray items = json.getJSONArray("items");
+    for (int i = 0; i < items.length(); i++) {
+      JSONObject item = items.getJSONObject(i);
+      Entry entry =
+          new Entry(
+              item.getLong("id"),
+              Uri.parse(item.getString("uri")),
+              new File(item.getString("file")),
+              Protocol.string(item, "displayName"),
+              Protocol.string(item, "mimeType"),
+              Protocol.string(item, "relativePath"),
+              item.getLong("dateAdded") * 1000L,
+              item.getLong("dateTaken"));
+      entry.dateModifiedSeconds = item.getLong("dateModified");
+      entry.owner = Protocol.string(item, "owner");
+      entry.pending = item.optBoolean("pending");
+      BY_ID.put(entry.id, entry);
+      BY_PATH.put(entry.file.getAbsolutePath(), entry);
+    }
+  }
+
+  private static void save(FileChannel channel) throws IOException, JSONException {
+    JSONArray items = new JSONArray();
+    for (Entry entry : BY_ID.values()) {
+      items.put(
+          new JSONObject()
+              .put("id", entry.id)
+              .put("uri", entry.uri.toString())
+              .put("file", entry.file.getAbsolutePath())
+              .put("displayName", entry.displayName)
+              .put("mimeType", entry.mimeType)
+              .put("relativePath", entry.relativePath)
+              .put("dateAdded", entry.dateAddedSeconds)
+              .put("dateModified", entry.dateModifiedSeconds)
+              .put("dateTaken", entry.dateTakenMillis)
+              .put("owner", entry.owner)
+              .put("pending", entry.pending));
+    }
+    byte[] bytes =
+        new JSONObject()
+            .put("next", NEXT_ID.get())
+            .put("items", items)
+            .toString()
+            .getBytes(StandardCharsets.UTF_8);
+    channel.truncate(0);
+    channel.position(0);
+    ByteBuffer buffer = ByteBuffer.wrap(bytes);
+    while (buffer.hasRemaining()) channel.write(buffer);
+    channel.force(false);
   }
 }

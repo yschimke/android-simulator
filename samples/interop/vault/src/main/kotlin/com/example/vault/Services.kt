@@ -1,0 +1,109 @@
+package com.example.vault
+
+import android.app.Service
+import android.content.Intent
+import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.util.Log
+import java.io.File
+
+/** The AIDL service: [IVault], bound by action `com.example.vault.action.BIND` or by name. */
+class VaultService : Service() {
+  private val store = mutableMapOf<String, Bundle>()
+  private val listeners = android.os.RemoteCallbackList<IVaultCallback>()
+
+  private val binder =
+    object : IVault.Stub() {
+      override fun add(a: Int, b: Int) = a + b
+
+      override fun echo(text: String?) = "vault: $text"
+
+      override fun put(key: String, value: Bundle) {
+        store[key] = value
+      }
+
+      override fun get(key: String): Bundle? = store[key]
+
+      override fun callingUid() = Binder.getCallingUid()
+
+      override fun callingPackage(): String? =
+        packageManager.getPackagesForUid(Binder.getCallingUid())?.firstOrNull()
+
+      override fun ping(callback: IVaultCallback?, text: String?) {
+        Log.i(NotesProvider.TAG, "ping with callback $callback")
+        callback?.onPong("pong: $text")
+      }
+
+      override fun ask(question: IVaultQuestion): String =
+        "the client says ${question.answer("what is 6 x 7?")}"
+
+      override fun listen(callback: IVaultCallback, on: Boolean): Int {
+        if (on) listeners.register(callback) else listeners.unregister(callback)
+        return listeners.registeredCallbackCount
+      }
+    }
+
+  override fun onBind(intent: Intent): IBinder {
+    Log.i(NotesProvider.TAG, "onBind ${intent.action ?: intent.component}")
+    return binder
+  }
+
+  override fun onUnbind(intent: Intent): Boolean {
+    Log.i(NotesProvider.TAG, "onUnbind")
+    return false
+  }
+
+  override fun onDestroy() {
+    Log.i(NotesProvider.TAG, "VaultService destroyed")
+  }
+}
+
+/** A `Messenger` service: doubles `arg1` and answers to the message's `replyTo`. */
+class MessengerService : Service() {
+  private val messenger =
+    Messenger(
+      object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+          Log.i(NotesProvider.TAG, "message ${msg.what} ${msg.arg1} replyTo ${msg.replyTo}")
+          msg.replyTo?.send(Message.obtain(null, 2, msg.arg1 * 2, 0))
+        }
+      },
+    )
+
+  override fun onBind(intent: Intent): IBinder = messenger.binder
+}
+
+/** A started service: appends each start's `entry` to the journal [NotesProvider] reads back. */
+class JournalService : Service() {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val entry = intent?.getStringExtra("entry")
+    Log.i(NotesProvider.TAG, "journal $startId: $entry")
+    File(filesDir, "journal.txt").appendText("$entry\n")
+    // A Messenger in the extras: the started service answers through it.
+    intent
+      ?.getParcelableExtra("replyTo", Messenger::class.java)
+      ?.send(Message.obtain(null, 3, entry?.length ?: -1, 0))
+    return START_NOT_STICKY
+  }
+
+  override fun onDestroy() {
+    File(filesDir, "journal.txt").appendText("destroyed\n")
+  }
+
+  override fun onBind(intent: Intent): IBinder? = null
+}
+
+/** Not exported. */
+class HiddenService : Service() {
+  override fun onBind(intent: Intent): IBinder = Binder()
+}
+
+/** Exported behind a signature permission the client does not hold. */
+class LockedService : Service() {
+  override fun onBind(intent: Intent): IBinder = Binder()
+}

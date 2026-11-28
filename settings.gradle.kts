@@ -138,3 +138,14 @@ project(":samples:datalayer-phone").projectDir = file("samples/datalayer/phone")
 include(":samples:datalayer-watch")
 
 project(":samples:datalayer-watch").projectDir = file("samples/datalayer/watch")
+
+// Two phone apps that call each other across their simulators: content providers, services,
+// activity results and shared storage. The fixtures for the interop test
+// (`AppSimulatorLauncherTest`), not part of the published simulator.
+include(":samples:interop-vault")
+
+project(":samples:interop-vault").projectDir = file("samples/interop/vault")
+
+include(":samples:interop-client")
+
+project(":samples:interop-client").projectDir = file("samples/interop/client")

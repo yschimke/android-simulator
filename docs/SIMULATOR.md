@@ -290,7 +290,7 @@ which a release build does not reload against anyway.
 **Navigation.** `Navigator` drains Robolectric's recorded intents every loop turn and does what the
 system would: activities go onto a back stack through `ActivityController` (the one below is paused
 and stopped, so its window is neither drawn nor touchable), `setResult` reaches a
-`startActivityForResult` caller, a finished activity resumes the one below, and services are created, started, bound and destroyed through
+`startActivityForResult` caller (whose activity the one started names in `getCallingActivity()`), a finished activity resumes the one below, and services are created, started, bound and destroyed through
 `ServiceController` (including `stopSelf`). The launcher activity takes the same path, so the stack
 has one owner. A stopped activity's dialogs and bottom sheets are hidden with it. The app's own
 explicit `sendBroadcast` (a component or package named) reaches its manifest receivers too, on the
@@ -686,7 +686,9 @@ without `--control`) answers every request that way at once. The URIs are the ex
 provider's, `content://com.android.externalstorage.documents/document/primary%3ADownload%2F…`,
 served from the simulated `/sdcard` by a `DocumentsProvider` of the simulator's: they query with
 `OpenableColumns`, open for reading and writing, and a tree lists, creates, renames and deletes
-through `DocumentsContract`. `takePersistableUriPermission` is kept.
+through `DocumentsContract`. `takePersistableUriPermission` is kept, and
+`DocumentsContract.isDocumentUri` knows the provider, as the system's is listed with the
+`DocumentsProvider` intent filter.
 
 ```
 → {"id":1,"cmd":"tap","text":"Import"}
@@ -2427,8 +2429,12 @@ What the apps share:
 - **Their manifests.** Each app's `PackageManager` holds the others, parsed from their APKs as the
   system parses them at install: `getPackageInfo`, `queryIntentActivities` / `queryIntentServices`
   and package visibility find them, and `packages` (`pm list packages`) lists every app.
+- **Their uids.** Each app has a uid of its own, the same in every app's simulator (worked out from
+  the package names): `Process.myUid()` in one app is the `Binder.getCallingUid()` another sees it
+  call with, and `getPackageUid` / `getPackagesForUid` agree everywhere.
 - **A bus**, the Data Layer hub's relay, that calls between apps cross as the binder carries them
-  on a device, each request run on the receiving app's main thread.
+  on a device, each request run on the receiving app's main thread, with `Binder.getCallingUid()`
+  the caller's.
 - **App Functions.** `AppFunctionManager.executeAppFunction` from an app that declares
   `EXECUTE_APP_FUNCTIONS` (an agent, an assistant) reaches the target app's `AppFunctionService`
   in its own simulator, which runs the function with the caller's package and returns its result
@@ -2453,7 +2459,8 @@ What the apps share:
 - **Content providers.** Each app reaches the others' providers by authority, every call run by
   the owning app's provider in its own simulator with the caller as its `getCallingPackage()`:
   `query` (typed rows: integers, floats, strings, blobs, nulls), `insert`, `update`, `delete`,
-  `getType` and `call`, and `openFile` / `openInputStream` / `openOutputStream`. Reading hands the
+  `getType` and `call`, and `openFile` / `openInputStream` / `openOutputStream` (the provider's
+  `getCallingPackage()` names the caller there too). Reading hands the
   caller a copy; writing hands it a copy that the owning app writes through its provider when the
   caller closes it, before the close returns. A provider's `SecurityException`,
   `IllegalArgumentException` and `FileNotFoundException` are thrown in the caller as such.
@@ -2469,10 +2476,18 @@ What the apps share:
   `unbindService` naming another app's service run it in that app's simulator: started there, it
   gets `onStartCommand` and is destroyed on `stopService`. Bound, the caller's connection gets a
   binder whose every `transact` the service's own binder runs in its app, the `Parcel`s marshalled
-  each way, so AIDL interfaces and `Messenger`s work with plain-data arguments; a binder inside a
-  call (a callback, a `replyTo` messenger) or a file descriptor does not cross. `onBind` sees the
+  each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A file
+  descriptor inside a call does not cross. `onBind` sees the
   bind's intent, its action included, once per distinct intent, and the last unbind calls
   `onUnbind` and destroys a service that was not started.
+- **Binders inside a call.** A binder object an app passes to another, in a service call, its
+  reply or an intent's extras (an AIDL callback, a `Messenger`'s `replyTo`, a `Messenger` handed
+  to `startService`, an interface a method returns), reaches the other app as a proxy whose calls
+  come back to the object in the app it came from, its parcels crossing the same way. The owning
+  app runs them on a binder thread, as a device does, so a callback made while the caller waits on
+  its own call does not deadlock. One object is one proxy in each app, so `RemoteCallbackList`
+  recognises a callback registered twice or unregistered; a proxy whose app has gone fails with
+  `DeadObjectException`.
 - **Clipboard and settings.** The device has one clipboard: a primary clip one app sets, or a
   command to it sets, every app reads, marshalled with its URIs and intents, and their
   `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. Likewise
@@ -2483,6 +2498,14 @@ What the apps share:
 - **`/sdcard`.** The device's shared storage is one directory for all its apps, so a file one app
   writes to `Download/` or `Pictures/` the others read. Each app's own `Android/data/<package>` is
   under it. It is a temporary directory, deleted when the launch ends.
+- **MediaStore.** The device has one media store, as it has one MediaProvider: an item one app
+  inserts has the same id and URI in every app. Each item records its `OWNER_PACKAGE_NAME`, and
+  the others see it as scoped storage lets them: an item `IS_PENDING` is its owner's alone (and a
+  collection query leaves it out for every app); another app's images, video and audio are visible
+  with `READ_MEDIA_IMAGES` / `_VIDEO` / `_AUDIO` (`READ_EXTERNAL_STORAGE` below a target of API
+  33); its downloads and other files are not. Only the owner updates, deletes or writes an item;
+  another app gets a `SecurityException`, where a device would ask the person
+  (`RecoverableSecurityException`). Changing `DISPLAY_NAME` or `RELATIVE_PATH` moves the file.
 
 ```
 compose-preview android-simulator agent.apk --install probe.apk --sdk 36 --control stdio
@@ -2541,9 +2564,12 @@ The device has one screen, and one of its apps is on it. Another comes on screen
 - **When an app starts another's activity**: an explicit intent naming it, or an implicit one that
   only the other app handles (one the app itself also handles stays in the app). The other app
   starts it, in a task of its own, its extras typed. Started for a result, it joins the caller's
-  task: when it finishes, or is torn down, its result and data (`RESULT_CANCELED` without one) come
+  task, and its `getCallingActivity()` and `getCallingPackage()` name the caller from `onCreate`
+  on: when it finishes, or is torn down, its result and data (`RESULT_CANCELED` without one) come
   back to the caller's `onActivityResult`, an `activityResult` event, and the caller comes back on
-  screen unless the two apps share a split screen.
+  screen unless the two apps share a split screen. An activity the other app does not export, or
+  guards with an `android:permission` the caller does not hold, is refused: `startActivity` throws
+  `SecurityException`, as on a device.
 - **With the `foreground` command**: `{"cmd":"foreground","device":"phone/com.example.other"}`
   brings that app forward, as does `{"cmd":"foreground","package":"com.example.other"}` sent to
   the app on screen. `startActivity` with another app's component starts it there too.
