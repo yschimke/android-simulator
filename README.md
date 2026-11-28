@@ -20,7 +20,12 @@ Each [release](https://github.com/yschimke/android-simulator/releases/latest) ha
 | `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
 
 The installers bring their own Java 21, which runs the simulator too. Every way needs an Android
-SDK platform for the simulator's `android.jar` (`ANDROID_HOME` with `platforms/android-36`). On Arch
+SDK platform for the simulator's `android.jar`, which no installer can carry (the SDK's license
+does not allow passing it on). It is found in the `local.properties` (`sdk.dir`) of the build above
+the APK, `--project` or working directory; else under `ANDROID_HOME` / `ANDROID_SDK_ROOT`; else
+where Android Studio installs its SDK (`~/Android/Sdk`, `~/Library/Android/sdk`,
+`%LOCALAPPDATA%\Android\Sdk`). Without Studio, `sdkmanager "platforms;android-36"` installs the
+one platform it needs. On Arch
 Linux, the `android-simulator` pacman repository has `android-simulator-bin`; see
 [`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb`.
 

@@ -102,6 +102,20 @@ jobs:
           fi
           ./gradlew :simulator-cli:packageInstaller --stacktrace
 
+      # The .deb as a person gets it: installed with apt, on PATH, recommending bubblewrap, gone
+      # again with apt remove.
+      - name: Install and remove the .deb
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          deb="$(ls simulator/cli/build/jpackage/out/*.deb)"
+          dpkg-deb -f "$deb" Recommends | grep -qx 'bubblewrap'
+          sudo apt-get install -y "./$deb"
+          test "$(readlink /usr/bin/android-simulator)" = /opt/android-simulator/bin/android-simulator
+          android-simulator --help > help.txt && head -3 help.txt
+          sudo apt-get remove -y android-simulator
+          test ! -e /usr/bin/android-simulator
+
       - name: Stage the installer
         env:
           PLATFORM: ${{ matrix.platform }}

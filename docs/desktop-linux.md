@@ -1,8 +1,14 @@
 # android-simulator on Linux
 
 Three ways to install the CLI; each puts `android-simulator` on the `PATH`. Every one also needs an
-Android SDK platform for the simulator's `android.jar`: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`)
-pointing at an SDK with `platforms/android-36`.
+Android SDK platform for the simulator's `android.jar`, which none of them carries (the SDK's
+license does not allow it). It is found in a build's `local.properties`, then `ANDROID_HOME` (or
+`ANDROID_SDK_ROOT`), then Android Studio's `~/Android/Sdk`. Without Android Studio, Google's
+command-line tools install the one platform it needs there:
+
+```sh
+sdkmanager --sdk_root="$HOME/Android/Sdk" "platforms;android-36"
+```
 
 ## Debian and Ubuntu: the .deb
 
@@ -11,7 +17,9 @@ sudo apt install ./android-simulator-<version>-linux-x64.deb
 ```
 
 It installs into `/opt/android-simulator` with its own Java 21 (the simulator runs on it too), and
-links `/usr/bin/android-simulator`. `sudo apt remove android-simulator` removes both. It is built by
+links `/usr/bin/android-simulator`. It recommends `bubblewrap`, so `apt` installs that too: `--desktop`
+runs the app in a bubblewrap sandbox when it can ([the sandbox](SIMULATOR.md)). `sudo apt remove
+android-simulator` removes the package and the link. It is built by
 jpackage on Ubuntu (`.github/workflows/desktop-package.yml`), so its dependencies are Ubuntu's
 package names; on another Debian release, `apt` says if one is missing.
 

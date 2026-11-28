@@ -36,7 +36,13 @@ class LaunchCommandTest {
     val projectSdk = File(root, "project-sdk").sdk(36)
     val project = File(root, "app").apply { child("local.properties", "sdk.dir=$projectSdk") }
     val elsewhere = File(root, "elsewhere").apply { mkdirs() }
-    val jar = AndroidSimulatorCommand.androidJar(listOf(project), cwd = elsewhere, env = { null })
+    val jar =
+      AndroidSimulatorCommand.androidJar(
+        listOf(project),
+        cwd = elsewhere,
+        env = { null },
+        defaults = emptyList(),
+      )
     assertEquals(File(projectSdk, "platforms/android-36/android.jar"), jar)
   }
 
@@ -46,7 +52,12 @@ class LaunchCommandTest {
     root.child("app/local.properties", "sdk.dir=$sdk")
     val apk = root.child("app/app/build/outputs/apk/debug/app-debug.apk")
     val jar =
-      AndroidSimulatorCommand.androidJar(listOf(apk), cwd = File(root, "nowhere"), env = { null })
+      AndroidSimulatorCommand.androidJar(
+        listOf(apk),
+        cwd = File(root, "nowhere"),
+        env = { null },
+        defaults = emptyList(),
+      )
     assertEquals(File(sdk, "platforms/android-35/android.jar"), jar)
   }
 
@@ -59,13 +70,36 @@ class LaunchCommandTest {
         listOf(project),
         cwd = project,
         env = { if (it == "ANDROID_HOME") home.path else null },
+        defaults = emptyList(),
       )
     assertEquals(File(home, "platforms/android-37/android.jar"), jar)
   }
 
   @Test
+  fun `with nothing set, Android Studio's own SDK is found`() = fixture { root ->
+    val studio = File(root, "home/Android/Sdk").sdk(36)
+    val roots = AndroidSimulatorCommand.defaultSdkRoots(env = { null }, home = "$root/home")
+    val jar =
+      AndroidSimulatorCommand.androidJar(listOf(root), cwd = root, env = { null }, defaults = roots)
+    assertEquals(File(studio, "platforms/android-36/android.jar"), jar)
+    val windows =
+      AndroidSimulatorCommand.defaultSdkRoots(
+        env = { if (it == "LOCALAPPDATA") "C:/Users/me/AppData/Local" else null },
+        home = null,
+      )
+    assertEquals(listOf(File("C:/Users/me/AppData/Local", "Android/Sdk")), windows)
+  }
+
+  @Test
   fun `no sdk anywhere is null`() = fixture { root ->
-    assertNull(AndroidSimulatorCommand.androidJar(listOf(root), cwd = root, env = { null }))
+    assertNull(
+      AndroidSimulatorCommand.androidJar(
+        listOf(root),
+        cwd = root,
+        env = { null },
+        defaults = emptyList(),
+      ),
+    )
   }
 
   // -----------------------------------------------------------------------------------------------

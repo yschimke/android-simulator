@@ -398,7 +398,10 @@ class AndroidSimulatorCommand(
       androidJar(listOfNotNull(args.flagValue("--project")?.let(::File), apk, dwfRuntime))
         ?: fail(
           "needs an Android SDK platform's android.jar — set ANDROID_HOME / ANDROID_SDK_ROOT, " +
-            "or pass --project, or an APK, in a build whose local.properties has sdk.dir.",
+            "or pass --project, or an APK, in a build whose local.properties has sdk.dir. " +
+            "Android Studio's SDK is found where it installs it (~/Android/Sdk, " +
+            "~/Library/Android/sdk, %LOCALAPPDATA%\\Android\\Sdk); without Studio, " +
+            "`sdkmanager \"platforms;android-36\"` installs the one platform it needs.",
         )
     val simulatorJars = sidecar("lib-simulator")
     val dex2jarJars = sidecar("lib-dex2jar")
@@ -2235,12 +2238,34 @@ class AndroidSimulatorCommand(
       near: List<File>,
       cwd: File = File(System.getProperty("user.dir") ?: "."),
       env: (String) -> String? = { System.getenv(it) },
+      defaults: List<File> = defaultSdkRoots(env),
     ): File? =
       (near + cwd)
         .mapNotNull { localPropertiesAbove(it) }
         .distinctBy { it.absoluteFile }
         .firstNotNullOfOrNull { SimulatorRuntimeSupport.resolveAndroidJar(it, env = { null }) }
         ?: SimulatorRuntimeSupport.resolveAndroidJar(localPropertiesFile = null, env = env)
+        ?: defaults.firstNotNullOfOrNull { root ->
+          SimulatorRuntimeSupport.resolveAndroidJar(
+            localPropertiesFile = null,
+            env = { if (it == "ANDROID_HOME") root.path else null },
+          )
+        }
+
+    /**
+     * Where Android Studio puts the SDK when nothing says otherwise, for an installed copy run
+     * outside any Android build: `~/Android/Sdk` on Linux, `~/Library/Android/sdk` on macOS,
+     * `%LOCALAPPDATA%\Android\Sdk` on Windows.
+     */
+    internal fun defaultSdkRoots(
+      env: (String) -> String? = { System.getenv(it) },
+      home: String? = System.getProperty("user.home"),
+    ): List<File> =
+      listOfNotNull(
+        home?.let { File(it, "Android/Sdk") },
+        home?.let { File(it, "Library/Android/sdk") },
+        env("LOCALAPPDATA")?.takeIf { it.isNotBlank() }?.let { File(it, "Android/Sdk") },
+      )
 
     private fun localPropertiesAbove(from: File): File? {
       var dir: File? = from.absoluteFile.let { if (it.isFile) it.parentFile else it }
