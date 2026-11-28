@@ -214,4 +214,17 @@ public class GmsAuthTest {
   public void unknownActionIsAnError() throws Exception {
     auth.command(new JSONObject().put("action", "signin"));
   }
+
+  @Test
+  public void launchStateActionsMeanWhatTheCommandsMean() throws Exception {
+    LaunchState.load(new JSONObject("{\"auth\":{\"action\":\"signOut\"}}"));
+    GmsAuth preset = GmsAuth.installForTest(null, queue::add);
+    assertFalse(preset.isSignedIn());
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void smsIsNotALaunchState() throws Exception {
+    LaunchState.load(new JSONObject("{\"auth\":{\"action\":\"sms\",\"message\":\"1\"}}"));
+    GmsAuth.installForTest(null, queue::add);
+  }
 }

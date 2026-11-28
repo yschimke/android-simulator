@@ -104,7 +104,7 @@ public final class GmsAuth {
   private void applyBaseline() {
     for (JSONObject entry : baseline) {
       try {
-        configure(entry);
+        apply(entry, true);
       } catch (JSONException e) {
         throw new IllegalArgumentException("invalid auth state: " + e.getMessage(), e);
       }
@@ -447,7 +447,21 @@ public final class GmsAuth {
    * Every reply is {@link #describe}; {@code "full": true} adds the tokens and scopes.
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    apply(c, false);
+    return describe(c.optBoolean("full", false));
+  }
+
+  /**
+   * One {@code auth} entry, from the control channel or the launch state: the same {@code action}s
+   * mean the same thing in both. At launch ({@code baseline}) an action that only makes sense
+   * against a running app ({@code sms}, {@code clear}) is an error rather than skipped.
+   */
+  private void apply(JSONObject c, boolean baseline) throws JSONException {
     String action = c.optString("action", "");
+    if (baseline && (action.equals("sms") || action.equals("clear") || action.equals("reset"))) {
+      throw new IllegalArgumentException(
+          "auth action '" + action + "' cannot be part of the launch state; send it as a command");
+    }
     switch (action) {
       case "signIn":
         signedIn = true;
@@ -471,7 +485,6 @@ public final class GmsAuth {
         throw new IllegalArgumentException(
             "auth action must be signIn, signOut, sms, clear or empty, not '" + action + "'");
     }
-    return describe(c.optBoolean("full", false));
   }
 
   public JSONObject describe() throws JSONException {
