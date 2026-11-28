@@ -1891,14 +1891,59 @@ A watch face is a Watch Face Format APK, or one with a watch face service (an
   1.5% of a core, and the window 1% (it was about 20% before).
 - **Clicks** tap the face: one on a complication fires its tap action (`watchface op:tap`); a
   click in ambient only wakes, as a watch's first touch does. Escape goes back to the face from
-  whatever a tap action opened. The face's own complication data sources are bound to its slots
-  (the simulator does not read a face's default data source policy);
-  `--complication <slot>=<package>/<class>` (repeatable) binds others.
+  whatever a tap action opened.
 - **`--tray`** adds a tray / menu-bar icon with the face drawn small, to show or hide the window.
 
+**Style.** Right-click → Style lists what the face lets its wearer choose, as a watch's face
+editor does: an androidx face's user style settings (a list as a submenu of its options, a
+colour's with its swatch, an on/off as a check) and a Watch Face Format face's configurations and
+flavors (presets of them). A choice applies at once (`watchface op:config`) and is kept in the
+face's profile (`desk-clock-style.json`), put back each time the face starts; "Reset to the face's
+defaults" forgets them. `--style <setting>=<option>` (repeatable) and `--flavor <id>` choose for one
+launch, overriding the menu; the `desktop` command's `style` lists each setting's `value` and
+`options`, and `"style":{"setting":"accent","option":"rose"}` (or `"flavor"`, or `"reset":true`)
+chooses as the menu does.
+
+**Complications, and the desktop's own data.** Right-click → Complications lists the face's slots
+(by where they are: top, left, …) and what each can show:
+
+| Choice | Shows |
+| --- | --- |
+| Face default | the slot's default, below |
+| None | nothing: the slot empty |
+| *Source* (this face) | one of the face APK's own `ComplicationDataSourceService`s, bound as a watch binds it (its tap action fires on a click) |
+| Weather here (desktop) | the temperature and condition where the desktop is; a ranged value from the day's low to its high where the slot takes one |
+| Sunrise / sunset (desktop) | the next of the two, in the host's clock format |
+| Battery (desktop) | the host's battery level, and whether it is charging; offered only on a host with a battery |
+
+A choice is kept in the face's profile (`desk-clock-complications.json`). `--complication
+<slot>=<choice>` (repeatable) chooses for one launch, overriding the menu: `weather`, `battery`,
+`sun`, `none`, or another APK's source as `<package>/<class>[@<type>]` (install it beside the face
+with `--install`). A data source is asked for the first of the slot's types it takes, or `<type>`
+(`SHORT_TEXT`, `RANGED_VALUE`, …). Left to their default, the slots get the face's own sources in
+order (the simulator does not read a face's default data source policy), then the desktop's
+weather, battery and sun, by position: one slot's choice never moves another's default.
+
+The watch also gets the desktop's data as a watch gets its phone's, whatever its slots show: the
+host's time zone and 12/24-hour clock (`clock`), its battery level (`battery`, so a Watch Face
+Format face's `[BATTERY_PERCENT]` is the laptop's) and the weather (`weather`: now, the next
+hours and days, for `[WEATHER.*]`), refreshed every minute and half hour.
+
+The weather is [Open-Meteo](https://open-meteo.com)'s: free, with no key or account, for
+non-commercial use. `--weather <place>` names where (a place name, geocoded once with its
+geocoding API, or `<lat>,<lon>`); by default it is the city of the host's time zone
+(`Europe/London` → London; a zone with no city, such as `UTC`, gives no weather), and `--weather
+off` asks for none. The request carries that place and a generic user agent, nothing else; the
+unit is Fahrenheit where the host's locale reads it (the US), else Celsius. The free tier is
+limited per IP address: when it refuses (`Daily API request limit exceeded`), the last forecast
+stays and it asks again in 15 minutes. `ANDROID_SIMULATOR_OPEN_METEO_URL` points both APIs at
+another server (a self-hosted Open-Meteo).
+
 The `desktop` command answers for the desk clock too, with `deskClock`, `sizePt`, `screen`
-(`on`, `ambient`), `shape`, `alwaysOnTop` and `hostLocked`; `desktop install face.apk` writes a
-launcher that runs `open`.
+(`on`, `ambient`), `shape`, `alwaysOnTop`, `hostLocked` and `complications` (each slot's `where`,
+`choice` and what it `shows`, the weather's place and last report, the battery);
+`"complication":{"slot":3,"choice":"sun"}` chooses as the menu does. `desktop install face.apk`
+writes a launcher that runs `open`.
 
 **Stills, for widgets.** `--still <png>` needs no display: the face is written to the PNG (beside
 it, then renamed over it) on each minute (`--still-every <s>`), `--still-size` pixels across
