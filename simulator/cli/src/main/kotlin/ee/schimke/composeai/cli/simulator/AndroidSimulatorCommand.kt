@@ -975,7 +975,9 @@ class AndroidSimulatorCommand(
           },
           // Only when something can bring the app back (a reload command or --live): otherwise
           // the launch would wait on after its simulator exited.
-          outliveExits = outlivesExits(live != null, control != null, liveWatch),
+          // An app started on demand (--apps) never does: its exit lets it be started again.
+          outliveExits =
+            !options.onDemand && outlivesExits(live != null, control != null, liveWatch),
           // The watch of a pair is not what reloads: no second JVM waiting for it.
           standby = standby && control != null && (device == null || device == reloadable),
         )
@@ -1391,7 +1393,12 @@ class AndroidSimulatorCommand(
           names[i] to
             {
               System.err.println("compose-preview android-simulator: starting ${packages[i]}")
-              supervise(names[i], conversionOf(topology[i].apk), optionsOf(topology[i]), emit)
+              supervise(
+                names[i],
+                conversionOf(topology[i].apk),
+                optionsOf(topology[i]).copy(onDemand = true),
+                emit,
+              )
             }
         }
     onPrimary(supervisors.first().second)
@@ -1618,6 +1625,11 @@ class AndroidSimulatorCommand(
      * `-Djava.library.path` wins.
      */
     val libraryPath: List<String> = emptyList(),
+    /**
+     * An app of `--apps` started when needed: its session ends with its simulator, so the next need
+     * starts it again, whatever else would keep a session waiting.
+     */
+    val onDemand: Boolean = false,
     /** Further system properties: a restarted simulator's data to restore, its launch time. */
     val properties: Map<String, String> = emptyMap(),
     /**
