@@ -151,6 +151,13 @@ public final class SimulatorSandbox {
                 // Play services Location (FusedLocation, Geofencing, Settings, ActivityRecognition).
                 ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.class,
                 ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition.class,
+                // Play services Maps (MapsInitializer, MapView Canvas renderer, GoogleMap, overlays).
+                ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.class,
                 // androidx.appsearch's storages, in memory (AppSearchSessions).
                 ShadowLocalStorage.class,
                 // Cross-app App Functions calls, over the device bus of --install.
@@ -366,6 +373,15 @@ public final class SimulatorSandbox {
         ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.LOCATION_SERVICES);
     builder.addInstrumentedClass(
         ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition.ACTIVITY_RECOGNITION);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.MAPS_INITIALIZER);
+    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.MAP_VIEW);
+    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.MARKER);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.POLYLINE);
+    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.CIRCLE);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.CAMERA_UPDATE_FACTORY);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);
