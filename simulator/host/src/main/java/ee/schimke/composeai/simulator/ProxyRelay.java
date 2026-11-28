@@ -48,8 +48,13 @@ final class ProxyRelay {
       System.setProperty(scheme + ".proxyHost", "127.0.0.1");
       System.setProperty(scheme + ".proxyPort", port);
     }
-    // Everything goes through the shell: the host's own exceptions mean nothing in here.
-    System.setProperty("http.nonProxyHosts", "");
+    // Everything but the sandbox's own loopback goes through the shell: the host's own exceptions
+    // mean nothing in here. An app's server for itself on localhost stays in the sandbox; the
+    // shell's proxy would refuse it anyway, as it refuses the host's loopback.
+    System.setProperty("http.nonProxyHosts", "localhost|127.*|[::1]|0.0.0.0");
+    // The emulator's host alias, 10.0.2.2, goes to the shell too: it reaches the host's loopback,
+    // at the ports the person allowed (--allow-host-ports), and nothing else does.
+    ee.schimke.composeai.simulator.net.NetworkGate.hostAliasViaProxy = true;
     System.clearProperty("socksProxyHost");
     Path path = Path.of(socket);
     Thread accept =

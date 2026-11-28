@@ -59,12 +59,14 @@ class SandboxProxyTest {
         output.flush()
       }
     }
-    SandboxProxy(File(dir, "p.sock"), proxies = null).start().use { proxy ->
+    // The test's servers are on this machine's loopback: the app reaches them as 10.0.2.2.
+    SandboxProxy(File(dir, "p.sock"), hostPorts = setOf(port), proxies = null).start().use { proxy
+      ->
       client(proxy.socket).use { channel ->
         val input = ChannelStreams.input(channel).bufferedReader()
         val output = ChannelStreams.output(channel)
         output.write(
-          "CONNECT 127.0.0.1:$port HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray(),
+          "CONNECT 10.0.2.2:$port HTTP/1.1\r\nHost: 10.0.2.2:$port\r\n\r\n".toByteArray(),
         )
         assertTrue(input.readLine().startsWith("HTTP/1.1 200"))
         assertEquals("", input.readLine())
@@ -73,7 +75,7 @@ class SandboxProxyTest {
           assertEquals("pong ping $i", input.readLine())
         }
       }
-      assertEquals(1, proxy.hosts.getValue("127.0.0.1").connections.get())
+      assertEquals(1, proxy.hosts.getValue("10.0.2.2").connections.get())
     }
   }
 
@@ -85,11 +87,12 @@ class SandboxProxyTest {
       seen += head.lineSequence().first()
       s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".toByteArray())
     }
-    SandboxProxy(File(dir, "q.sock"), proxies = null).start().use { proxy ->
+    SandboxProxy(File(dir, "q.sock"), hostPorts = setOf(port), proxies = null).start().use { proxy
+      ->
       client(proxy.socket).use { channel ->
         ChannelStreams.output(channel)
           .write(
-            "GET http://127.0.0.1:$port/path?q=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nProxy-Connection: keep-alive\r\n\r\n"
+            "GET http://10.0.2.2:$port/path?q=1 HTTP/1.1\r\nHost: 10.0.2.2\r\nProxy-Connection: keep-alive\r\n\r\n"
               .toByteArray(),
           )
         channel.shutdownOutput()
@@ -182,10 +185,11 @@ class SandboxProxyTest {
       // HTTP/1.0, no length: the body ends when the connection does.
       s.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nall of it".toByteArray())
     }
-    SandboxProxy(File(dir, "t.sock"), proxies = null).start().use { proxy ->
+    SandboxProxy(File(dir, "t.sock"), hostPorts = setOf(port), proxies = null).start().use { proxy
+      ->
       client(proxy.socket).use { channel ->
         ChannelStreams.output(channel)
-          .write("GET http://127.0.0.1:$port/ HTTP/1.0\r\nHost: x\r\n\r\n".toByteArray())
+          .write("GET http://10.0.2.2:$port/ HTTP/1.0\r\nHost: x\r\n\r\n".toByteArray())
         // The client keeps its side open, as an app's client does while it reads.
         val read =
           java.util.concurrent.CompletableFuture.supplyAsync {
@@ -210,5 +214,46 @@ class SandboxProxyTest {
     val body = "5\r\nhello\r\n0\r\n\r\nGET http://next/ HTTP/1.1\r\n\r\n"
     SandboxProxy.copyBody(listOf("Transfer-Encoding: chunked"), body.byteInputStream(), chunked)
     assertEquals("5\r\nhello\r\n0\r\n\r\n", chunked.toString())
+  }
+
+  @Test
+  fun `the host's own loopback is refused under every name, and an unlisted host port`() {
+    val port = server { s ->
+      s.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nsecret".toByteArray())
+    }
+    val blocked = CopyOnWriteArrayList<String>()
+    SandboxProxy(
+        File(dir, "u.sock"),
+        hostPorts = setOf(1),
+        onBlocked = { blocked += it },
+        proxies = null,
+      )
+      .start()
+      .use { proxy ->
+        for (target in
+          listOf(
+            "127.0.0.1:$port",
+            "localhost:$port",
+            "[::1]:$port",
+            "0.0.0.0:$port",
+            "10.0.2.2:$port",
+          )) {
+          client(proxy.socket).use { channel ->
+            ChannelStreams.output(channel).write("CONNECT $target HTTP/1.1\r\n\r\n".toByteArray())
+            val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+            assertTrue(reply.startsWith("HTTP/1.1 403"), "$target: $reply")
+          }
+        }
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("GET http://127.0.0.1:$port/ HTTP/1.0\r\nHost: x\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).readBytes().decodeToString()
+          assertTrue(reply.startsWith("HTTP/1.1 403") && "secret" !in reply, reply)
+        }
+      }
+    assertEquals(6, blocked.size)
+    assertTrue(SandboxProxy.isLoopback("LOCALHOST."))
+    assertTrue(!SandboxProxy.isLoopback("example.com"))
+    assertTrue(!SandboxProxy.isLoopback("192.168.1.10"), "the LAN stays reachable")
   }
 }

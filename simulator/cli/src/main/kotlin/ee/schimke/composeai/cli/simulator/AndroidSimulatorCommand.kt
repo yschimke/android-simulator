@@ -181,6 +181,18 @@ class AndroidSimulatorCommand(
       else args.flagValue("--sandbox") ?: if (desktop) "auto" else "none"
     val sandboxNetwork = args.flagValue("--sandbox-network") ?: "proxy"
     val allowHosts = args.flagValuesAll("--allow-host").map { it.lowercase() }.toSet()
+    // Ports of the host's own loopback the sandboxed app may reach, as 10.0.2.2.
+    val allowHostPorts =
+      args
+        .flagValue("--allow-host-ports")
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.map {
+          it.toIntOrNull()?.takeIf { port -> port in 1..65535 }
+            ?: fail("--allow-host-ports takes ports, e.g. 8080,9099; not $it")
+        }
+        ?.toSet() ?: emptySet()
     if (!desktop && (sandboxMode != "none" || args.flagValue("--sandbox-network") != null)) {
       fail("--sandbox and --sandbox-network sandbox a --desktop app; add --desktop")
     }
@@ -196,6 +208,12 @@ class AndroidSimulatorCommand(
       }
       .sandbox
     val sandboxed = sandbox !is Sandbox.None
+    if (allowHostPorts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
+      fail(
+        "--allow-host-ports opens host ports to a sandboxed app through its proxy; it needs the " +
+          "sandbox and --sandbox-network proxy",
+      )
+    }
     if (allowHosts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
       fail(
         "--allow-host lists the hosts a sandboxed app's proxy lets through; it needs the sandbox and --sandbox-network proxy",
@@ -1575,7 +1593,9 @@ class AndroidSimulatorCommand(
               },
           proxy =
             sandboxProperties[PROXY_SOCKET_PROPERTY]?.let { socket ->
-              { onBlocked -> SandboxProxy(File(socket), allowHosts, onBlocked).start() }
+              { onBlocked ->
+                SandboxProxy(File(socket), allowHosts, allowHostPorts, onBlocked).start()
+              }
             },
         )
       desktopSession = session
@@ -2721,7 +2741,12 @@ class AndroidSimulatorCommand(
         --sandbox-network <n> With a sandbox, the app's network: proxy (the default: through
                               the shell, which records each host), none, or host (unfiltered).
         --allow-host <host>   With the proxy, a host the app may reach (repeatable; a domain
-                              takes its subdomains); without any, every host.
+                              takes its subdomains); without any, every host. Never this
+                              machine's own loopback.
+        --allow-host-ports <ports>
+                              With the proxy, ports of this machine's own loopback the app
+                              may reach as 10.0.2.2 (a local backend, the Firebase
+                              emulators), e.g. 8080,9099.
         --headless            No window (the default when there is no display).
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax

@@ -1752,10 +1752,32 @@ and `https.proxyHost`, so OkHttp, `HttpURLConnection` and Ktor go through it. It
 (HTTPS) and plain HTTP, goes out through the host's own proxy when the shell's JVM has one, and with
 `--allow-host` (repeatable; `example.com` takes its subdomains) refuses every other host, which the
 window's status line says. A raw socket that skips the proxy goes nowhere. `--sandbox-network none`
-has no network at all; `host` is the host's, unfiltered. The emulator's host alias, `10.0.2.2`, reaches
-the host's own services only with `host`: otherwise it is the sandbox's private loopback, so a
-sandboxed app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
+has no network at all; `host` is the host's, unfiltered. The proxy refuses the host's own loopback
+under every name (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`, and a name that resolves to one), and
+inside the sandbox `localhost` is the sandbox's own. The emulator's host alias, `10.0.2.2`, goes
+through the proxy to the host's loopback, but only on the ports `--allow-host-ports` lists
+(`--allow-host-ports 8080,9099` for a local backend or the Firebase emulator suite), so a sandboxed
+app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
 host the app reached or was refused, with counts.
+
+Robolectric unpacks about 160 MB of fonts, ICU data and hyphenation patterns into
+`java.io.tmpdir` on every start that finds them missing, and a sandbox's temporary directory is
+always new. So the first sandboxed launch boots the system image once, unsandboxed and with no app,
+into `~/.cache/composeai/simulator/sandbox-runtime/` (about 6 s; its log is `warm-up.log`
+there), and every sandboxed launch after binds that copy in read-only. An app cannot change what
+the next app reads. A different simulator build or SDK warms a new copy.
+
+`--blockers` lists what the APK uses that the simulator cannot run, and exits: native libraries
+with no desktop build, and the Google Play services and Play APIs it calls, each `unavailable`,
+`degrades` (the app's own fallback takes over: a crash reporter's NDK half, ads) or `simulated`.
+`--desktop` prints the same before the window opens, the window's status line names the
+`unavailable` ones, and the `desktop` command answers them as `blockers`.
+
+```
+android-simulator app.apk --blockers
+{"apk":"app.apk","blockers":[{"kind":"native","name":"libsqlcipher.so","status":"unavailable",
+  "detail":"no desktop build; loading it fails with UnsatisfiedLinkError"}, ...]}
+```
 
 The window's View menu shows the frame rate and how long a frame takes from capture to the
 screen. The `desktop` command answers the same, with where the window is on the screen; `size`

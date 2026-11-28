@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -35,6 +36,12 @@ internal class SandboxProxy(
    * `api.example.com`); empty for any.
    */
   private val allow: Set<String> = emptySet(),
+  /**
+   * The ports of the host's own loopback the app may reach, as the emulator's host alias `10.0.2.2`
+   * (`--allow-host-ports`): a local backend or the Firebase emulators. Nothing else on the host's
+   * loopback is the app's, under any name.
+   */
+  private val hostPorts: Set<Int> = emptySet(),
   private val onBlocked: (String) -> Unit = {},
   private val proxies: ProxySelector? = ProxySelector.getDefault(),
 ) : AutoCloseable {
@@ -90,29 +97,47 @@ internal class SandboxProxy(
     if (method == null || target == null) return reply(output, 400, "Bad Request")
     val connect = method.equals("CONNECT", ignoreCase = true)
     val uri = if (connect) null else runCatching { URI(target) }.getOrNull()
-    val host = if (connect) target.substringBeforeLast(':') else uri?.host
+    val host =
+      (if (connect) target.substringBeforeLast(':') else uri?.host)
+        ?.removePrefix("[")
+        ?.removeSuffix("]")
     val port =
       if (connect) target.substringAfterLast(':').toIntOrNull() ?: 443
       else uri?.port?.takeIf { it > 0 } ?: 80
     if (host.isNullOrEmpty()) return reply(output, 400, "Bad Request")
     val stats = hosts.computeIfAbsent(host.lowercase()) { HostStats() }
-    if (!allows(host)) {
+    val alias = host == HOST_ALIAS
+    val refusal =
+      when {
+        alias ->
+          if (port in hostPorts) null
+          else "the host's port $port is not on the app's --allow-host-ports list"
+        isLoopback(host) -> LOOPBACK_REFUSAL
+        !allows(host) -> "$host is not on the app's --allow-host list"
+        else -> null
+      }
+    if (refusal != null) {
       stats.refused.incrementAndGet()
       onBlocked(host)
-      return reply(
-        output,
-        403,
-        "Forbidden",
-        "android-simulator: $host is not on the app's --allow-host list\n",
-      )
+      return reply(output, 403, "Forbidden", "android-simulator: $refusal\n")
     }
-    stats.connections.incrementAndGet()
     val upstream =
       try {
-        open(host, port, tunnel = connect || port == 443)
+        if (alias) {
+          // The host's own loopback, at the port allowed: never through the host's proxy.
+          Upstream(
+            Socket().apply { connect(InetSocketAddress(LOOPBACK, port), CONNECT_TIMEOUT_MS) },
+            false,
+          )
+        } else open(host, port, tunnel = connect || port == 443)
+      } catch (e: Refused) {
+        stats.refused.incrementAndGet()
+        onBlocked(host)
+        return reply(output, 403, "Forbidden", "android-simulator: ${e.message}\n")
       } catch (e: IOException) {
         return reply(output, 502, "Bad Gateway", "android-simulator: $host:$port: ${e.message}\n")
       }
+    stats.connections.incrementAndGet()
     upstream.use { remote ->
       if (connect) {
         output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
@@ -175,9 +200,16 @@ internal class SandboxProxy(
       proxies
         ?.select(URI(if (tunnel) "https" else "http", null, host, port, null, null, null))
         ?.firstOrNull { it.type() == Proxy.Type.HTTP }
+    // A name that resolves to the host's loopback is the host's own services by another name:
+    // refused, and the address checked is the one connected to, so the name cannot change between.
+    val resolved = runCatching { InetAddress.getAllByName(host).toList() }.getOrNull()
+    if (resolved != null && resolved.any { it.isLoopbackAddress || it.isAnyLocalAddress }) {
+      throw Refused(LOOPBACK_REFUSAL)
+    }
     if (proxy == null) {
+      val address = resolved?.firstOrNull() ?: throw java.net.UnknownHostException(host)
       return Upstream(
-        Socket().apply { connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) },
+        Socket().apply { connect(InetSocketAddress(address, port), CONNECT_TIMEOUT_MS) },
         false,
       )
     }
@@ -205,7 +237,31 @@ internal class SandboxProxy(
     socket.delete()
   }
 
+  private class Refused(message: String) : IOException(message)
+
   companion object {
+    /** The Android emulator's alias for the host's loopback, as apps built for it use. */
+    const val HOST_ALIAS = "10.0.2.2"
+    private val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+    private const val LOOPBACK_REFUSAL =
+      "the host's own services are not the app's to reach (with --allow-host-ports, a port is, " +
+        "as 10.0.2.2)"
+
+    /** Whether [host] names the host's loopback without a lookup: `localhost`, or an address. */
+    fun isLoopback(host: String): Boolean {
+      val h = host.lowercase().trimEnd('.')
+      if (h == "localhost" || h.endsWith(".localhost")) return true
+      // Only a literal address: no name is looked up here.
+      if (
+        !h.all { it.isDigit() || it == '.' || it == ':' || it in 'a'..'f' } ||
+          h.none { it == '.' || it == ':' }
+      ) {
+        return false
+      }
+      val address = runCatching { InetAddress.getByName(h) }.getOrNull() ?: return false
+      return address.isLoopbackAddress || address.isAnyLocalAddress
+    }
+
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val MAX_HEAD = 64 * 1024
 
