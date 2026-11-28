@@ -221,6 +221,38 @@ Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a runni
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
 eight or 2 GB.
 
+### Split APKs (.apks, .apkm, .xapk)
+
+An app from a store comes as split APKs: a base, and splits for each density, language and ABI,
+and for feature modules and asset packs. `launch` (and `--pair`, `--install`, `--app`) takes the
+set as it comes — bundletool's `.apks`, APKMirror's `.apkm`, APKPure's `.xapk`, a zip of APKs or a
+directory of them — and merges it into one APK, as a universal APK would be built:
+
+```
+compose-preview android-simulator app.apkm
+compose-preview android-simulator app.apks --sdk 35   # the variant for API 35
+compose-preview android-simulator ./splits/           # base.apk, split_config.*.apk, …
+```
+
+- **Which APKs.** In a `.apks`, the variant targeting the highest SDK at or below `--sdk`, and in
+  it every install-time module's splits (all densities, languages and ABIs, so the merged APK
+  serves any device configuration) and the install-time asset packs; a variant that is a
+  standalone APK is used as it is. Elsewhere, every APK of the app's package; the base is the one
+  whose manifest names no `split`.
+- **Resources.** The splits' `resources.arsc` tables are joined into the base's: their value
+  pools merged (styled strings first, spans renamed with them), their key pools appended, every
+  type chunk written again with its references renumbered (dense, whatever the split's encoding:
+  sparse, 16-bit offsets or compact entries), spec flags joined, and a feature module's package
+  (`0x7e`) added whole. `aapt2 dump resources` of the merged APK lists the base's and the splits'
+  entries, configuration for configuration.
+- **The rest.** A split's code becomes `classesN.dex` after the base's; its native libraries,
+  assets and other files are added. The merged APK is zipaligned (4 bytes, a page for a `.so`),
+  and keeps the base's manifest, signature files and APK Signing Block, so the app's signing
+  certificates are still reported (unverified).
+
+A merge is made once per bundle, under `<cache>/composeai/simulator/merged/`, and then converted
+like any APK.
+
 ### Release builds and the app's Guava
 
 The sandbox serves an app its own copy of each class, except Guava (see **Classes** below). An R8
@@ -1779,8 +1811,8 @@ pushed then `pm install`), the session commands Studio and `install-multiple` us
 and boot one on the new package (or on the system package again). The adb connection stays up
 across it. The new simulator boots as a device does after an install: the app is installed, not
 started, so the home screen or watch face shows until `am start` (or a tap on its icon). One app
-at a time: a second install replaces the first. Of a split install only the base APK runs (a
-split is reported on stderr). The first install of an APK converts its dex, as `launch` does, so
+at a time: a second install replaces the first. A split install (`install-multiple`) is merged
+into one APK first, as `launch` merges [split APKs](#split-apks-apks-apkm-xapk). The first install of an APK converts its dex, as `launch` does, so
 it takes as long as a first `launch` (a minute or two); a repeat install of the same APK starts in
 seconds.
 
@@ -2844,7 +2876,9 @@ What does not, or not yet:
   simulated network decides only whether they may, and how fast. A mode is one default network (a
   VPN adds the Wi-Fi beneath it): no Wi-Fi-to-cellular fallback when Wi-Fi drops, no roaming,
   no per-app blocked status under data saver.
-- **Split APKs and App Bundles** need merging into one APK first; protected APKs are out.
+- **Split APKs** are merged into one ([above](#split-apks-apks-apkm-xapk)), but a feature module's
+  manifest is not, so its activities and services are not declared; an `.aab` needs
+  `bundletool build-apks` first; an encrypted `.apkm` and protected APKs are out.
 - **Fidelity.** Robolectric's native graphics, not a device's GPU: close, not pixel-identical. The
   window draws one device pixel per screen pixel, hence the `w360dp-h640dp-hdpi` default, and
   resizes to the display after each display command; a tablet or desktop at hdpi may be larger

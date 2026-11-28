@@ -175,13 +175,34 @@ class AndroidSimulatorCommand(
     // No APK boots the device itself: the system UI with nothing installed (`--adb` installs
     // into it later). --project is not "no APK": it builds the one to launch.
     // `--app <device>:<apk>` (repeatable): a topology of devices and their apps.
+    // Split APKs (.apks, .apkm, .xapk, a zip or directory of APKs) run as one merged APK.
+    val bundleSdk = args.flagValue("--sdk")?.toIntOrNull() ?: SimulatorRuntimeSupport.DEFAULT_SDK
+    fun asApk(file: File): File {
+      if (!SplitApks.isBundle(file)) return file
+      val merged =
+        try {
+          SplitApks.ensure(file, composeAiCacheDir("simulator").resolve("merged"), bundleSdk)
+        } catch (e: SplitApks.Unsupported) {
+          fail("cannot merge the split APKs of ${file.name}: ${e.message}")
+        }
+      System.err.println(
+        "compose-preview android-simulator: ${file.name}: ${merged.packageName}'s base and " +
+          "${merged.splits.size} split(s) merged into ${merged.apk}",
+      )
+      return merged.apk
+    }
     val appSpecs =
       args.flagValuesAll("--app").map { spec ->
         runCatching { LaunchTopology.parse(spec) }
           .getOrElse { fail(it.message ?: "bad --app $spec") }
-          .also { if (!it.apk.isFile) fail("no such APK for --app: ${it.apk}") }
+          .also { if (!it.apk.exists()) fail("no such APK for --app: ${it.apk}") }
+          .let { it.copy(apk = asApk(it.apk)) }
       }
-    val positional = environment.firstPositional(args)?.let { File(it).absoluteFile }
+    val positional =
+      environment
+        .firstPositional(args)
+        ?.let { File(it).absoluteFile }
+        ?.let { if (it.exists()) asApk(it) else it }
     // `--apps <dir>`: every APK in it installed on the phone, each started only when needed.
     val appDir = args.flagValue("--apps")?.let { AppDirectory(File(it).absoluteFile) }
     val dirApps =
@@ -502,14 +523,18 @@ class AndroidSimulatorCommand(
       args
         .flagValue("--pair")
         ?.let { File(it).absoluteFile }
-        ?.also { if (!it.isFile) fail("no such APK to pair: $it") }
+        ?.also { if (!it.exists()) fail("no such APK to pair: $it") }
+        ?.let(::asApk)
     if (adb && pair != null) fail("--adb runs one device; drop --pair")
     if (apk == null && pair != null)
       fail("--pair needs the phone's APK: android-simulator <phone.apk> --pair <watch.apk>")
     // Other apps on the same device, each in a simulator of its own (DeviceBus).
     val installs =
       args.flagValuesAll("--install").map { path ->
-        File(path).absoluteFile.also { if (!it.isFile) fail("no such APK to install: $it") }
+        File(path)
+          .absoluteFile
+          .also { if (!it.exists()) fail("no such APK to install: $it") }
+          .let(::asApk)
       }
     if (
       installs.isNotEmpty() &&
@@ -2354,7 +2379,8 @@ class AndroidSimulatorCommand(
       Run an APK in Robolectric's simulator: a window showing the app, driven by mouse and
       keyboard (right-click is Back). The APK's dex is converted to JVM classes once and cached
       by content; Robolectric comes from the Android daemon sidecar. With no APK the device
-      boots to its system UI alone: the home screen, or on a watch the watch face.
+      boots to its system UI alone: the home screen, or on a watch the watch face. Split APKs
+      (.apks, .apkm, .xapk, a zip or directory of APKs) are merged into one APK first.
 
       --adb makes the simulator a device adb and Android Studio see, as an emulator is:
       emulator-5554 (the first free port pair), with adb install / uninstall / shell / push /
