@@ -1657,6 +1657,62 @@ quit and launch again.
 | `pm disable` / `enable` components | not mapped |
 | `logcat -b crash/events/radio`, `bugreport` | there is one buffer: the app's `android.util.Log` |
 
+## As a desktop app
+
+`--desktop` runs one app as a desktop app rather than a device on a desk: its own window, whose
+size is the app's display, and the host's own browser, file dialogs and clipboard where the app
+asks for the system's. Why, and what comes next (a sandbox, links back into the app, packaging):
+[`design/SIMULATOR_DESKTOP.md`](design/SIMULATOR_DESKTOP.md).
+
+```
+compose-preview android-simulator --desktop app.apk                       # a window
+compose-preview android-simulator --desktop app.apk --control stdio       # an agent shares it
+compose-preview android-simulator --desktop app.apk --profile ~/apps/x    # its data kept there
+```
+
+The simulator JVM runs headless (and without `DISPLAY`); this process draws its frames, which
+`FrameStream` writes into a memory-mapped file after each draw, and drives it through the control
+channel as an agent does.
+
+- **The window** starts at 412×732 dp, at the screen's density (160 dpi per window point, so
+  `xhdpi` on a 2× screen). Resizing it resizes the app's display once the drag rests for 150 ms
+  (`resize`), so an app's window-size classes and adaptive layouts follow it.
+- **Input.** The left button touches, the right one long-presses, the wheel scrolls the view under
+  the pointer (`scroll`, a mouse `ACTION_SCROLL`), typed characters are typed, and Backspace,
+  Delete, Enter, Tab, the arrows, Home, End and Page Up/Down are pressed. Escape and the mouse's
+  back button are Back. Ctrl (⌘ on macOS) with A, C, V, X, Z or Y reaches the app as a hardware
+  keyboard's shortcut (`key` with `"meta":"ctrl"`); a paste first gives the app the host's
+  clipboard.
+- **Links** the app opens in a browser (`http`, `https`) open in the host's after one confirmation
+  a session (`--links ask`; `open` skips it, `block` refuses them all). `mailto:` opens the host's
+  mail client. A number to call or text is copied to the clipboard; shared text too, and a shared
+  file is offered to save.
+- **Pickers** are the host's file dialogs: `OPEN_DOCUMENT`, `GET_CONTENT`, the photo picker and
+  `IMAGE_CAPTURE` copy the files picked into `/sdcard/Download` and hand the app their documents;
+  `CREATE_DOCUMENT` asks where to save, and the document the app writes is copied there each time
+  it changes (checked twice a second). `OPEN_DOCUMENT_TREE` grants `/sdcard/Download` without
+  asking.
+- **The clipboard** follows the host's both ways: the app's clip goes onto the host's clipboard
+  (a `clipboard` event, sent only to a desktop shell), and the host's comes to the app when the
+  window gains focus and before a paste.
+- **The app's data** is kept between launches in a profile, `android-simulator/apps/<package>` in
+  the platform's data directory (`$XDG_DATA_HOME`, `~/Library/Application Support`, `%APPDATA%`):
+  restored before the app starts, as `restart` does, and saved every minute and when the window
+  closes. Closing the control channel's input closes the window the same way, saving first.
+  `--no-profile` keeps nothing.
+
+The window's View menu shows the frame rate and how long a frame takes from capture to the
+screen. The `desktop` command answers the same, with where the window is on the screen; `size`
+(`widthDp`, `heightDp`) sizes it, `save` saves the app's data, `close` closes it.
+
+```
+→ {"id":1,"cmd":"desktop","size":{"widthDp":1000,"heightDp":640}}
+← {"id":1,"ok":true,"result":{"framesPainted":2228,"fps":72.5,"latencyMsMedian":2.36,"latencyMsP90":3.18,"writeMs":0.107,"widthDp":412,"heightDp":732,"dpi":160,"scale":1.0,"panelX":494,"panelY":85,"profile":"…/android-simulator/apps/ee.schimke.composeai.samples.desktop","mirrors":1}}
+```
+
+`samples/desktop` is an app with one row for each of these, and the check that drives it with
+real desktop input.
+
 ## As a device: adb and Android Studio
 
 `compose-preview android-simulator` with no APK boots the device itself: the system UI with nothing installed,

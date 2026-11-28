@@ -58,6 +58,12 @@ internal class SimulatorSupervisor(
    * setup. It costs a second JVM's memory while idle.
    */
   private val standby: Boolean = false,
+  /**
+   * Keep the host's display from the simulator JVM (`--desktop`, whose shell draws its frames):
+   * Robolectric opens a window of its own whenever `DISPLAY` is set, whatever `java.awt.headless`
+   * says.
+   */
+  private val hideDisplay: Boolean = false,
 ) {
 
   /**
@@ -431,6 +437,7 @@ internal class SimulatorSupervisor(
       )
     val builder = ProcessBuilder(command(stamped))
     if (!control) builder.redirectInput(ProcessBuilder.Redirect.INHERIT)
+    if (hideDisplay) DISPLAY_VARIABLES.forEach(builder.environment()::remove)
     val child = Child(builder.start(), first, standby)
     child.pump()
     return child
@@ -633,6 +640,9 @@ internal class SimulatorSupervisor(
     const val ASKED_PROPERTY = "composeai.simulator.t.asked"
     /** `:simulator-host`'s `Standby.PROPERTY`. */
     const val STANDBY_PROPERTY = "composeai.simulator.standby"
+
+    /** Where a window system is found: X11's and Wayland's. */
+    val DISPLAY_VARIABLES = listOf("DISPLAY", "WAYLAND_DISPLAY")
 
     /** The longest a restart waits for the new app's screen to come to rest. */
     const val SETTLE_TIMEOUT_MS = 3_000L
