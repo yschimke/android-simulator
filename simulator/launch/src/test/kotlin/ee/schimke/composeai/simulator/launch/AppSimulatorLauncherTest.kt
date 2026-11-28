@@ -260,8 +260,8 @@ class AppSimulatorLauncherTest {
     }
   }
 
-  private fun awaitTrue(why: String, condition: () -> Boolean) {
-    val until = System.currentTimeMillis() + 30_000
+  private fun awaitTrue(why: String, timeoutMillis: Long = 30_000, condition: () -> Boolean) {
+    val until = System.currentTimeMillis() + timeoutMillis
     while (System.currentTimeMillis() < until) {
       if (runCatching(condition).getOrDefault(false)) return
       Thread.sleep(500)
@@ -632,7 +632,15 @@ class AppSimulatorLauncherTest {
         AppSimulatorLaunch(
           mapOf(AppSimulatorDevice.PHONE to File(e2e, "interop-client.apk")),
           network = "offline",
-          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "interop-vault.apk"))),
+          // A third app beside them, which the client's <queries> does not name: hidden from it.
+          installs =
+            mapOf(
+              AppSimulatorDevice.PHONE to
+                listOfNotNull(
+                  File(e2e, "interop-vault.apk"),
+                  File(e2e, "multiprocess.apk").takeIf { it.isFile },
+                ),
+            ),
         ),
       )
       .use { session ->
@@ -817,7 +825,10 @@ class AppSimulatorLauncherTest {
             put("text", "Kill remote")
           },
         )
-        awaitTrue("the kill checks never finished: ${lines().takeLast(5)}") {
+        awaitTrue(
+          "the kill checks never finished: ${lines().takeLast(5)}",
+          timeoutMillis = 90_000,
+        ) {
           lines().any { it.startsWith("DONE kill ") }
         }
         val results = lines()

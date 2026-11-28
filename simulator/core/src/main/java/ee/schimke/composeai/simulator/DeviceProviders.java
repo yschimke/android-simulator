@@ -281,7 +281,7 @@ public final class DeviceProviders {
       }
       return;
     }
-    String permission = write ? provider.writePermission : provider.readPermission;
+    String permission = required(provider, uri, write);
     if (permission != null
         && !body.optBoolean(write ? "holdsWrite" : "holdsRead")
         && !granted(from, uri, write)) {
@@ -297,6 +297,50 @@ public final class DeviceProviders {
               + " requires "
               + permission);
     }
+  }
+
+  /**
+   * Whether a caller holding what [holds] says may read, or [write], [uri] of [provider], as {@code
+   * ContentProvider} decides: it holds the provider's permission, or that of a {@code
+   * <path-permission>} matching the path; or neither the provider nor a matching path asks one.
+   */
+  static boolean allowed(
+      ProviderInfo provider,
+      Uri uri,
+      boolean write,
+      java.util.function.Predicate<String> holds) {
+    String component = write ? provider.writePermission : provider.readPermission;
+    if (component != null && holds.test(component)) return true;
+    boolean unprotected = component == null;
+    for (String path : pathPermissions(provider, uri, write)) {
+      if (holds.test(path)) return true;
+      unprotected = false;
+    }
+    return unprotected;
+  }
+
+  /**
+   * The permission reading, or [write]ing, [uri] of [provider] asks for: the provider's, or a
+   * matching {@code <path-permission>}'s; null when nothing protects it.
+   */
+  private static String required(ProviderInfo provider, Uri uri, boolean write) {
+    String component = write ? provider.writePermission : provider.readPermission;
+    if (component != null) return component;
+    List<String> paths = pathPermissions(provider, uri, write);
+    return paths.isEmpty() ? null : paths.get(0);
+  }
+
+  /** The read, or [write], permissions of [provider]'s {@code <path-permission>}s matching [uri]. */
+  private static List<String> pathPermissions(ProviderInfo provider, Uri uri, boolean write) {
+    List<String> out = new java.util.ArrayList<>();
+    if (provider.pathPermissions == null) return out;
+    String path = uri.getPath() == null ? "" : uri.getPath();
+    for (android.content.pm.PathPermission permission : provider.pathPermissions) {
+      if (!permission.match(path)) continue;
+      String name = write ? permission.getWritePermission() : permission.getReadPermission();
+      if (name != null) out.add(name);
+    }
+    return out;
   }
 
   private static SecurityException notExported(ProviderInfo provider) {
@@ -645,8 +689,8 @@ public final class DeviceProviders {
       JSONObject body =
           args.put("method", method)
               .put("uri", uri.toString())
-              .put("holdsRead", holds(info.readPermission))
-              .put("holdsWrite", holds(info.writePermission))
+              .put("holdsRead", allowed(info, uri, false, this::holds))
+              .put("holdsWrite", allowed(info, uri, true, this::holds))
               .object();
       JSONObject answer;
       DeviceBus.awaitRunning(owner);

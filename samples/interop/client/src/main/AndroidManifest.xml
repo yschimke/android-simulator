@@ -4,6 +4,8 @@
     <uses-permission android:name="com.example.vault.permission.WRITE_NOTES" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.BROADCAST_STICKY" />
+    <uses-permission android:name="com.example.vault.permission.READ_DIARY" />
+    <uses-permission android:name="com.example.vault.permission.SAME_SIGNER" />
 
     <!-- Only an app holding this hears the client's guarded broadcast: the vault does not. -->
     <permission

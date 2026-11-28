@@ -170,28 +170,35 @@ class MainActivity : Activity() {
         }
       }
     bindService(Intent(this, RemoteService::class.java), connection, BIND_AUTO_CREATE)
-    main.postDelayed(
-      {
-        expect("binderDied", died, true)
-        expect("onServiceDisconnected", disconnected, true)
-        check("bound again to a new process") {
-          require(secondPid > 0 && secondPid != firstPid) { "pids $firstPid then $secondPid" }
-          secondPid
+    // A new process takes a few seconds to start: checked once it is connected, or after a minute.
+    val deadline = android.os.SystemClock.uptimeMillis() + 60_000
+    val finish =
+      object : Runnable {
+        override fun run() {
+          if (secondPid == 0 && android.os.SystemClock.uptimeMillis() < deadline) {
+            main.postDelayed(this, 500)
+            return
+          }
+          expect("binderDied", died, true)
+          expect("onServiceDisconnected", disconnected, true)
+          check("bound again to a new process") {
+            require(secondPid > 0 && secondPid != firstPid) { "pids $firstPid then $secondPid" }
+            secondPid
+          }
+          check("provider answers from the new process") {
+            val pid =
+              contentResolver
+                .call(Uri.parse("content://com.example.multi.remote"), "where", null, null)!!
+                .getInt("pid")
+            require(pid == secondPid) { "pid $pid, the service's $secondPid" }
+          }
+          unbindService(connection)
+          val line = "DONE kill $passed/$total"
+          Log.i(TAG, line)
+          log.append(line + "\n")
         }
-        check("provider answers from the new process") {
-          val pid =
-            contentResolver
-              .call(Uri.parse("content://com.example.multi.remote"), "where", null, null)!!
-              .getInt("pid")
-          require(pid == secondPid) { "pid $pid, the service's $secondPid" }
-        }
-        unbindService(connection)
-        val line = "DONE kill $passed/$total"
-        Log.i(TAG, line)
-        log.append(line + "\n")
-      },
-      15000,
-    )
+      }
+    main.postDelayed(finish, 2000)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

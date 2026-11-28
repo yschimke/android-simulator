@@ -182,6 +182,30 @@ class ClientActivity : ComponentActivity() {
       null,
     )
     expect("provider delete", resolver.delete(Uri.withAppendedPath(NOTES, "$id"), null, null), 1)
+    expectThrows<SecurityException>("provider path permission the client lacks") {
+      resolver.query(Uri.parse("content://$NotesAuthorityName/private"), null, null, null, null)
+    }
+    expect(
+      "permission: another app's dangerous one is not granted at install",
+      checkSelfPermission("com.example.vault.permission.READ_DIARY"),
+      android.content.pm.PackageManager.PERMISSION_DENIED,
+    )
+    expect(
+      "permission: another app's signature one, same signer",
+      checkSelfPermission("com.example.vault.permission.SAME_SIGNER"),
+      android.content.pm.PackageManager.PERMISSION_GRANTED,
+    )
+    // A third app, which the client's <queries> does not name (the e2e run installs one).
+    expectThrows<android.content.pm.PackageManager.NameNotFoundException>(
+      "visibility: an app not in <queries> is hidden",
+    ) {
+      packageManager.getPackageInfo("com.example.multi", 0)
+    }
+    check("visibility: installed packages") {
+      val names = packageManager.getInstalledPackages(0).map { it.packageName }
+      require(VAULT in names && "com.example.multi" !in names) { "$names" }
+      names.size
+    }
     main.postDelayed(
       {
         resolver.unregisterContentObserver(observer)

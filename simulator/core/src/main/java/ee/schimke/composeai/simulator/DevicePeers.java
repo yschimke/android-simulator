@@ -75,6 +75,43 @@ public final class DevicePeers {
       }
     }
     assignUids(app, manager);
+    reviewPeerPermissions(app);
+  }
+
+  /**
+   * The install-time grants of permissions the other apps declare, made before their manifests were
+   * known, reviewed as a device grants them: one another app declares {@code dangerous} is a runtime
+   * permission, not granted until asked for; one it declares {@code signature} is granted only to an
+   * app signed with the same key as the declaring app.
+   */
+  private static void reviewPeerPermissions(Application app) {
+    android.content.pm.PackageManager pm = app.getPackageManager();
+    String[] requested;
+    try {
+      requested =
+          pm.getPackageInfo(app.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS)
+              .requestedPermissions;
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return;
+    }
+    if (requested == null) return;
+    org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
+    for (String name : requested) {
+      android.content.pm.PermissionInfo info;
+      try {
+        info = pm.getPermissionInfo(name, 0);
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        continue;
+      }
+      if (info.packageName == null || !isPeer(info.packageName)) continue;
+      int protection = info.getProtection();
+      boolean deny =
+          protection == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+              || (protection == android.content.pm.PermissionInfo.PROTECTION_SIGNATURE
+                  && pm.checkSignatures(app.getPackageName(), info.packageName)
+                      != android.content.pm.PackageManager.SIGNATURE_MATCH);
+      if (deny) shadowApp.denyPermissions(name);
+    }
   }
 
   /**

@@ -2428,7 +2428,17 @@ What the apps share:
 
 - **Their manifests.** Each app's `PackageManager` holds the others, parsed from their APKs as the
   system parses them at install: `getPackageInfo`, `queryIntentActivities` / `queryIntentServices`
-  and package visibility find them, and `packages` (`pm list packages`) lists every app.
+  find them, and `packages` (`pm list packages`) lists every app.
+- **Package visibility.** An app that targets API 30 or later sees another app only when its
+  `<queries>` names it (its package, an intent one of its components handles, or one of its
+  providers' authorities), it holds `QUERY_ALL_PACKAGES`, or the other app has called into it.
+  Otherwise `getPackageInfo` / `getApplicationInfo` throw `NameNotFoundException`, and
+  `getInstalledPackages`, the `queryIntent*` and `resolve*` calls leave it out. Only the app's own
+  code (its libraries' included) is filtered: the simulator's navigation and system UI see every
+  app.
+- **Permissions another app declares.** One it declares `dangerous` is a runtime permission, not
+  granted at install; one it declares `signature` is granted only to an app signed with the same
+  key.
 - **Their uids.** Each app has a uid of its own, the same in every app's simulator (worked out from
   the package names): `Process.myUid()` in one app is the `Binder.getCallingUid()` another sees it
   call with, and `getPackageUid` / `getPackagesForUid` agree everywhere.
@@ -2469,7 +2479,8 @@ What the apps share:
     broadcast, or an activity result's `setResult` data) with `FLAG_GRANT_READ_URI_PERMISSION` / `FLAG_GRANT_WRITE_URI_PERMISSION` on its
     data, clip or `EXTRA_STREAM` (`FLAG_GRANT_PREFIX_URI_PERMISSION` covers the URIs under it), or
     by `grantUriPermission`, until `revokeUriPermission`. An exported provider's read or write
-    permission is checked against the caller, which a grant also satisfies.
+    permission is checked against the caller, which a grant also satisfies, and so are its
+    `<path-permission>`s, as `ContentProvider` checks them.
   - A change an app's provider reports with `notifyChange` on its own authority reaches the other
     apps' `ContentObserver`s.
 - **Services.** `startService`, `startForegroundService`, `stopService`, `bindService` and

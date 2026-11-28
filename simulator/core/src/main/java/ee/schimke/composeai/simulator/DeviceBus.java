@@ -312,6 +312,8 @@ public final class DeviceBus {
     }
     if (!type.equals("request")) return;
     String from = frame.optString("from");
+    // An app that calls into this one is visible to it from now on, as on a device.
+    if (!PING.equals(frame.optString("op"))) PackageVisibility.interacted(from);
     String op = frame.optString("op");
     JSONObject body = frame.optJSONObject("body");
     Reply reply =
