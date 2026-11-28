@@ -158,16 +158,28 @@ internal class DeskClockComplications(
    * choice did.
    */
   fun effective(): Map<Int, String> {
+    val available =
+      listOfNotNull(
+        WEATHER.takeIf { weatherPlace != null },
+        BATTERY.takeIf { hostBattery },
+        SUN.takeIf { weatherPlace != null },
+      )
+    // A WFF face's own defaults, by position: the desktop's stand-in where it has one, the face's
+    // own provider otherwise; slots with no default take the desktop's data left over.
+    val wff = face.slotDefaults
+    val standIns = wff.filter { it != null && it in available }.toSet()
     val defaults =
-      face.complicationSources.map { "${face.packageName}/$it" } +
-        listOfNotNull(
-          WEATHER.takeIf { weatherPlace != null },
-          BATTERY.takeIf { hostBattery },
-          SUN.takeIf { weatherPlace != null },
-        )
+      face.complicationSources.map { "${face.packageName}/$it" } + (available - standIns)
+    var next = 0
     return slots.withIndex().associate { (i, slot) ->
       val c = choice(slot.id)
-      slot.id to if (c == DEFAULT) defaults.getOrNull(i) ?: NONE else c
+      val default =
+        if (wff.isNotEmpty() && i < wff.size && wff[i] != null) {
+          wff[i]!!.takeIf { it in available } ?: NONE
+        } else {
+          defaults.getOrNull(next++) ?: NONE
+        }
+      slot.id to if (c == DEFAULT) default else c
     }
   }
 
@@ -244,14 +256,9 @@ internal class DeskClockComplications(
   /** The complication [kind] shows now: text, title, and a value in a range where it has one. */
   fun hostComplication(kind: String): JsonObject? =
     when (kind) {
-      WEATHER -> {
-        val r = report
-        if (r == null) {
-          buildJsonObject {
-            put("text", "--°")
-            put("title", "Weather")
-          }
-        } else {
+      // Before the first forecast, nothing: the slot stays as the face has it until one comes.
+      WEATHER ->
+        report?.let { r ->
           buildJsonObject {
             put("text", "${r.temperature.roundToInt()}°")
             put("title", OpenMeteo.label(r.condition))
@@ -260,7 +267,6 @@ internal class DeskClockComplications(
             put("max", maxOf(r.high, r.temperature))
           }
         }
-      }
       BATTERY ->
         lastBattery?.let { b ->
           buildJsonObject {
@@ -274,9 +280,11 @@ internal class DeskClockComplications(
       SUN -> {
         val r = report
         val next = r?.let { nextSunEvent(it, LocalDateTime.now(it.zone ?: zone())) }
-        buildJsonObject {
-          put("text", next?.second?.let(::clock) ?: "--:--")
-          put("title", next?.first ?: "Sunset")
+        next?.let { (title, time) ->
+          buildJsonObject {
+            put("text", clock(time))
+            put("title", title)
+          }
         }
       }
       else -> null

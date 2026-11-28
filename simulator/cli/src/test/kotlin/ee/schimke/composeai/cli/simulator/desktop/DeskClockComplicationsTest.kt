@@ -379,4 +379,65 @@ class DeskClockComplicationsTest {
     assertFalse(watch.sentAny { it.str("op") == "uncomplication" && it.str("slot") == "3" })
     c.close()
   }
+
+  @Test
+  fun `a wff face's own defaults, the desktop standing in for weather, sun and battery, the rest staying`() {
+    val xml =
+      """
+      <WatchFace><Scene>
+        <ComplicationSlot slotId="1"><DefaultProviderPolicy primaryProvider="com.fitbit/x.StepsService" primaryProviderType="SHORT_TEXT" defaultSystemProvider="STEP_COUNT"/></ComplicationSlot>
+        <ComplicationSlot slotId="2"><DefaultProviderPolicy primaryProvider="com.google.android.apps.weather/x.solar.SolarComplicationService" defaultSystemProvider="SUNRISE_SUNSET"/></ComplicationSlot>
+        <ComplicationSlot slotId="3"><DefaultProviderPolicy primaryProvider="com.google.android.apps.weather/x.currentweather.CWComplicationService"/></ComplicationSlot>
+        <ComplicationSlot slotId="4"><DefaultProviderPolicy defaultSystemProvider="WATCH_BATTERY"/></ComplicationSlot>
+        <ComplicationSlot slotId="5"><DefaultProviderPolicy defaultSystemProvider="EMPTY"/></ComplicationSlot>
+        <ComplicationSlot slotId="6"></ComplicationSlot>
+      </Scene></WatchFace>
+      """
+    assertEquals(
+      listOf(DeskClock.FACE_OWN, "sun", "weather", "battery", null, null),
+      DeskClock.slotDefaults(xml),
+    )
+    val six =
+      """{"slots":[""" +
+        (11..16).joinToString(",") { """{"id":$it,"enabled":true,"supportedTypes":[3,5]}""" } +
+        "]}"
+    val c =
+      DeskClockComplications(
+        DeskClock.Face(
+          DeskClock.Kind.WFF,
+          "net.example.face",
+          slotDefaults = DeskClock.slotDefaults(xml),
+        ),
+        { command ->
+          CompletableFuture.completedFuture(
+            if (command["op"]?.jsonPrimitive?.content == "status")
+              Json.parseToJsonElement(six).jsonObject
+            else JsonObject(emptyMap()),
+          )
+        },
+        log = {},
+        weatherPlace = "51.5,-0.12",
+        weather = OpenMeteo { forecast },
+        battery = { HostData.Battery(50, false) },
+        zone = { ZoneId.of("Europe/London") },
+        is24Hour = true,
+        fahrenheit = false,
+      )
+    c.start(454)
+    eventually { c.slots().size == 6 }
+    // Steps stay the face's; the sun, weather and battery are the desktop's; with all three
+    // standing in, the slots without a default are left empty.
+    assertEquals(
+      mapOf(
+        11 to "none",
+        12 to "sun",
+        13 to "weather",
+        14 to "battery",
+        15 to "none",
+        16 to "none",
+      ),
+      c.effective(),
+    )
+    c.close()
+  }
 }

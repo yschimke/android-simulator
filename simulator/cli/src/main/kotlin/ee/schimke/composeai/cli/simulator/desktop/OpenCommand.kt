@@ -1,7 +1,9 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
 import ee.schimke.composeai.cli.simulator.AndroidSimulatorCommand
+import ee.schimke.composeai.cli.simulator.DwfRuntimeCommand
 import ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment
+import ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport
 import ee.schimke.composeai.cli.simulator.SplitApks
 import ee.schimke.composeai.cli.simulator.firstSimulatorPositional
 import java.awt.Desktop
@@ -52,6 +54,17 @@ internal class OpenCommand(
     if (!apk.exists()) fail("no such APK: $apk")
     val face = if (SplitApks.isBundle(apk)) null else DeskClock.read(apk)
     val options = rest.toMutableList().also { it.remove(positional) }
+    // A Watch Face Format face runs on Google's Declarative Watch Face runtime or through the WFF
+    // compiler sidecar; with neither, the simulator would show its own demo face in its place.
+    // The runtime is taken as needed: cached, or else pulled once (and cached) from a Wear OS
+    // emulator or watch on adb.
+    if (face?.kind == DeskClock.Kind.WFF && "--dwf-runtime" !in options) {
+      wffRunnerProblem(
+          runtime = runCatching { DwfRuntimeCommand.resolveAuto(allowAdbPull = true) }.getOrNull(),
+          compiler = SimulatorRuntimeSupport.locateSidecarJars("lib-rcjvm"),
+        )
+        ?.let { fail("${apk.name}: $it") }
+    }
     // One still per launch: several xscreensaver instances (a monitor each) run at once.
     val still = {
       java.nio.file.Files.createTempFile("android-simulator-xscreensaver-", ".png").toFile().also {
@@ -127,6 +140,21 @@ internal class OpenCommand(
 
   companion object {
     private const val MAC_OPEN_WAIT_S = 5L
+
+    /**
+     * Why a Watch Face Format face cannot be shown here, or null when it can: with neither
+     * [runtime] (`DeclarativeWatchFaceRuntime.apk`) nor the WFF compiler sidecar's [compiler] jars,
+     * the simulator has nothing to run it with.
+     */
+    fun wffRunnerProblem(runtime: File?, compiler: List<File>): String? =
+      if (runtime != null || compiler.isNotEmpty()) null
+      else
+        "a Watch Face Format face, which needs Google's Declarative Watch Face runtime: start " +
+          "a Wear OS emulator (or connect a watch) with adb and open it again, and the runtime is " +
+          "pulled from it once and cached (`android-simulator dwf-runtime status`); or " +
+          "`dwf-runtime install <DeclarativeWatchFaceRuntime.apk>`. (The WFF compiler sidecar, " +
+          "lib-rcjvm in compose-preview's distribution, also runs one.) Without either it would " +
+          "show the simulator's demo face in its place."
 
     /** How much of an xscreensaver window the face takes across its shorter side. */
     private const val XSCREENSAVER_FACE = 0.8
