@@ -378,7 +378,11 @@ public object AppSimulatorLauncher {
         env(JAVA_ENV)?.takeIf { it.isNotBlank() }?.let(::File),
         File(System.getProperty("java.home")),
       )
-    for (candidate in candidates) {
+    for (given in candidates) {
+      // A binary through a symlink (`/usr/bin/java`) has its JDK where the link points, not
+      // beside the link.
+      val candidate =
+        if (given.isFile) runCatching { given.canonicalFile }.getOrDefault(given) else given
       val home = if (candidate.isFile) candidate.parentFile?.parentFile else candidate
       val binary = if (candidate.isFile) candidate else File(candidate, "bin/java")
       if (!binary.canExecute() || home == null) continue

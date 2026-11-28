@@ -669,6 +669,27 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `a java binary behind a symlink is judged by the JDK it points into`() {
+    val jdk = tmp.newFolder("linked-jdk21")
+    File(jdk, "bin").mkdirs()
+    val binary =
+      File(jdk, "bin/java").apply {
+        writeText("#!/bin/sh\n")
+        setExecutable(true)
+      }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    val usrBin = tmp.newFolder("usr", "bin")
+    val link = File(usrBin, "java")
+    java.nio.file.Files.createSymbolicLink(link.toPath(), binary.toPath())
+    assertEquals(
+      binary.canonicalFile,
+      AppSimulatorLauncher.javaBinary {
+        if (it == AppSimulatorLauncher.JAVA_ENV) link.path else null
+      },
+    )
+  }
+
+  @Test
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
   }
