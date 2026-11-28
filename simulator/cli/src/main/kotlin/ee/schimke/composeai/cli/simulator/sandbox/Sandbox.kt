@@ -26,7 +26,13 @@ internal data class SandboxPolicy(
 
   /** [read] and [write] plus every absolute path [command] names: its jars, its `-D` paths. */
   fun withPathsOf(command: List<String>, env: Map<String, String> = emptyMap()): SandboxPolicy =
-    copy(read = read + pathsIn(command) + pathsIn(JVM_OPTION_VARIABLES.mapNotNull { env[it] }))
+    copy(
+      read =
+        read +
+          pathsIn(command) +
+          // An option variable is one string of options, unlike a command's own arguments.
+          pathsIn(JVM_OPTION_VARIABLES.mapNotNull { env[it] }.flatMap { it.split(Regex("\\s+")) }),
+    )
 
   companion object {
     /** The variables the JVM reads options from, whose paths (a trust store) it opens. */
@@ -39,7 +45,8 @@ internal data class SandboxPolicy(
      */
     fun pathsIn(arguments: List<String>): Set<File> {
       val found = linkedSetOf<File>()
-      for (argument in arguments.flatMap { it.split(Regex("\\s+")) }) {
+      // Each argument whole: `/home/me/My Apps/app.apk` is one path, as ProcessBuilder passes it.
+      for (argument in arguments) {
         val value =
           when {
             argument.startsWith("-D") -> argument.substringAfter('=', "")

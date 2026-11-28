@@ -35,6 +35,28 @@ class SandboxTest {
   }
 
   @Test
+  fun `a path with spaces is one path, and option variables are split`() {
+    val spaced = File(dir, "My Apps").apply { mkdirs() }.resolve("app.apk").apply { writeText("") }
+    val store = File(dir, "trust store.p12").apply { writeText("") }
+    assertEquals(setOf(spaced), SandboxPolicy.pathsIn(listOf("java", spaced.path)))
+    val policy =
+      SandboxPolicy()
+        .withPathsOf(
+          listOf("java"),
+          mapOf("JAVA_TOOL_OPTIONS" to "-Xmx1g -Djavax.net.ssl.trustStore=${dir.path}/trust"),
+        )
+    // A path with a space in an option variable cannot be told apart; one without can.
+    assertTrue(store !in policy.read)
+    val plain = File(dir, "store.p12").apply { writeText("") }
+    assertTrue(
+      plain in
+        SandboxPolicy()
+          .withPathsOf(listOf("java"), mapOf("JAVA_TOOL_OPTIONS" to "-Xmx1g -Dx=${plain.path}"))
+          .read,
+    )
+  }
+
+  @Test
   fun `bubblewrap mounts the system read-only, the policy at its own paths, and no network`() {
     val read = File(dir, "app.apk").apply { writeText("") }
     val write = File(dir, "work").apply { mkdirs() }

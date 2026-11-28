@@ -61,7 +61,11 @@ internal class SandboxProxy(
       while (server.isOpen) {
         val client = runCatching { server.accept() }.getOrNull() ?: break
         pool.execute {
-          runCatching { serve(ChannelStreams.input(client), ChannelStreams.output(client)) }
+          runCatching {
+            serve(ChannelStreams.input(client), ChannelStreams.output(client)) {
+              client.shutdownOutput()
+            }
+          }
           runCatching { client.close() }
         }
       }
@@ -75,7 +79,11 @@ internal class SandboxProxy(
     return allow.any { a -> h == a || h.endsWith(".$a") }
   }
 
-  private fun serve(input: InputStream, output: OutputStream) {
+  /**
+   * One client connection: a `CONNECT` tunnel, or one plain HTTP request. [endOutput] half-closes
+   * the client's side, so a response that ends when the server closes ends for the app too.
+   */
+  private fun serve(input: InputStream, output: OutputStream, endOutput: () -> Unit) {
     val head = readHead(input) ?: return
     val lines = head.split("\r\n")
     val (method, target) = lines.first().split(' ').let { it.getOrNull(0) to it.getOrNull(1) }
@@ -109,29 +117,42 @@ internal class SandboxProxy(
       if (connect) {
         output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
         output.flush()
-      } else {
-        // An origin server wants the path; a proxy, the absolute form it was given.
-        val requestLine =
-          if (remote.viaProxy) lines.first()
-          else
-            "$method ${uri!!.rawPath.ifEmpty { "/" }}${uri.rawQuery?.let { "?$it" } ?: ""} ${lines.first().substringAfterLast(' ')}"
-        val headers = lines.drop(1).filterNot { it.startsWith("Proxy-", ignoreCase = true) }
-        remote.output.write((listOf(requestLine) + headers).joinToString("\r\n").toByteArray())
-        remote.output.write("\r\n\r\n".toByteArray())
-        remote.output.flush()
       }
       val back =
         Thread(
           {
             runCatching { remote.input.copyTo(output) }
-            runCatching { output.close() }
+            runCatching { output.flush() }
+            runCatching { endOutput() }
           },
           "sandbox-proxy-down",
         )
       back.isDaemon = true
-      back.start()
-      runCatching { input.copyTo(remote.output) }
-      runCatching { remote.socket.shutdownOutput() }
+      if (connect) {
+        back.start()
+        runCatching { input.copyTo(remote.output) }
+        runCatching { remote.socket.shutdownOutput() }
+      } else {
+        // Exactly one request, its body by its own framing, and `Connection: close`: the client's
+        // later bytes are never passed on, so a second request on the same connection, for a host
+        // the allow list refuses, cannot ride on the first one's check through the host's proxy.
+        // An origin server wants the path; a proxy, the absolute form it was given.
+        val requestLine =
+          if (remote.viaProxy) lines.first()
+          else
+            "$method ${uri!!.rawPath.ifEmpty { "/" }}${uri.rawQuery?.let { "?$it" } ?: ""} ${lines.first().substringAfterLast(' ')}"
+        val headers =
+          lines.drop(1).filterNot {
+            it.startsWith("Proxy-", ignoreCase = true) ||
+              it.startsWith("Connection:", ignoreCase = true) ||
+              it.startsWith("Keep-Alive:", ignoreCase = true)
+          } + "Connection: close"
+        remote.output.write((listOf(requestLine) + headers).joinToString("\r\n").toByteArray())
+        remote.output.write("\r\n\r\n".toByteArray())
+        back.start()
+        copyBody(headers, input, remote.output)
+        remote.output.flush()
+      }
       back.join()
     }
   }
@@ -182,6 +203,57 @@ internal class SandboxProxy(
   companion object {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val MAX_HEAD = 64 * 1024
+
+    /**
+     * The request body after [headers], as its framing bounds it: `Content-Length` bytes, or a
+     * chunked body to its last chunk and trailers. Nothing more of [input] is read.
+     */
+    fun copyBody(headers: List<String>, input: InputStream, output: OutputStream) {
+      fun header(name: String) =
+        headers
+          .firstOrNull { it.startsWith("$name:", ignoreCase = true) }
+          ?.substringAfter(':')
+          ?.trim()
+      if (header("Transfer-Encoding")?.contains("chunked", ignoreCase = true) == true) {
+        while (true) {
+          val sizeLine = readLine(input) ?: return
+          output.write("$sizeLine\r\n".toByteArray())
+          val size = sizeLine.substringBefore(';').trim().toLongOrNull(16) ?: return
+          if (size == 0L) {
+            // Trailers, to the blank line.
+            while (true) {
+              val trailer = readLine(input) ?: return
+              output.write("$trailer\r\n".toByteArray())
+              if (trailer.isEmpty()) return
+            }
+          }
+          copyExactly(input, output, size + 2) // the chunk and its CRLF
+        }
+      }
+      header("Content-Length")?.toLongOrNull()?.let { copyExactly(input, output, it) }
+    }
+
+    private fun copyExactly(input: InputStream, output: OutputStream, count: Long) {
+      val buffer = ByteArray(8192)
+      var left = count
+      while (left > 0) {
+        val n = input.read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+        if (n < 0) return
+        output.write(buffer, 0, n)
+        left -= n
+      }
+    }
+
+    /** A CRLF-terminated line, without it; null at end of input. */
+    private fun readLine(input: InputStream): String? {
+      val bytes = ByteArrayOutputStream()
+      while (true) {
+        val b = input.read()
+        if (b < 0) return null
+        if (b == '\n'.code) return bytes.toString(Charsets.ISO_8859_1).removeSuffix("\r")
+        bytes.write(b)
+      }
+    }
 
     /** An HTTP message's head, up to the blank line, without it; null at end of input. */
     fun readHead(input: InputStream): String? {

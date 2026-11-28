@@ -125,4 +125,90 @@ class SandboxProxyTest {
       }
     assertEquals(listOf("tracker.example.net"), blocked)
   }
+
+  @Test
+  fun `a second request on the connection never reaches the host's proxy`() {
+    // The host's own proxy, recording each request line it is sent on the connection.
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = server { s ->
+      val input = s.getInputStream()
+      while (true) {
+        val head = SandboxProxy.readHead(input) ?: break
+        seen += head.lineSequence().first()
+        val connection = head.lineSequence().filter { it.startsWith("Connection:") }.toList()
+        seen += connection
+        s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
+        // As a proxy does when asked: the connection ends with the response.
+        if ("Connection: close" in connection) break
+      }
+    }
+    val viaUpstream =
+      object : java.net.ProxySelector() {
+        override fun select(uri: java.net.URI) =
+          listOf(
+            java.net.Proxy(
+              java.net.Proxy.Type.HTTP,
+              java.net.InetSocketAddress("127.0.0.1", upstream),
+            ),
+          )
+
+        override fun connectFailed(
+          uri: java.net.URI,
+          sa: java.net.SocketAddress,
+          e: java.io.IOException,
+        ) = Unit
+      }
+    SandboxProxy(File(dir, "s.sock"), allow = setOf("allowed.test"), proxies = viaUpstream)
+      .start()
+      .use { proxy ->
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write(
+              ("GET http://allowed.test/ HTTP/1.1\r\nHost: allowed.test\r\nConnection: keep-alive\r\n\r\n" +
+                  "GET http://denied.test/ HTTP/1.1\r\nHost: denied.test\r\n\r\n")
+                .toByteArray(),
+            )
+          val response = ChannelStreams.input(channel).readBytes().decodeToString()
+          assertTrue(response.startsWith("HTTP/1.1 200 OK"), response)
+        }
+      }
+    assertEquals(listOf("GET http://allowed.test/ HTTP/1.1", "Connection: close"), seen)
+  }
+
+  @Test
+  fun `a response that ends when the server closes ends for the client`() {
+    val port = server { s ->
+      SandboxProxy.readHead(s.getInputStream())
+      // HTTP/1.0, no length: the body ends when the connection does.
+      s.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nall of it".toByteArray())
+    }
+    SandboxProxy(File(dir, "t.sock"), proxies = null).start().use { proxy ->
+      client(proxy.socket).use { channel ->
+        ChannelStreams.output(channel)
+          .write("GET http://127.0.0.1:$port/ HTTP/1.0\r\nHost: x\r\n\r\n".toByteArray())
+        // The client keeps its side open, as an app's client does while it reads.
+        val read =
+          java.util.concurrent.CompletableFuture.supplyAsync {
+            ChannelStreams.input(channel).readBytes().decodeToString()
+          }
+        val response = read.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        assertTrue(response.endsWith("all of it"), response)
+      }
+    }
+  }
+
+  @Test
+  fun `a request body is passed on whole, by its length or its chunks`() {
+    val out = java.io.ByteArrayOutputStream()
+    SandboxProxy.copyBody(
+      listOf("Content-Length: 5"),
+      "hello and then more".byteInputStream(),
+      out,
+    )
+    assertEquals("hello", out.toString())
+    val chunked = java.io.ByteArrayOutputStream()
+    val body = "5\r\nhello\r\n0\r\n\r\nGET http://next/ HTTP/1.1\r\n\r\n"
+    SandboxProxy.copyBody(listOf("Transfer-Encoding: chunked"), body.byteInputStream(), chunked)
+    assertEquals("5\r\nhello\r\n0\r\n\r\n", chunked.toString())
+  }
 }
