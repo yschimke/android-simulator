@@ -149,3 +149,7 @@ project(":samples:interop-vault").projectDir = file("samples/interop/vault")
 include(":samples:interop-client")
 
 project(":samples:interop-client").projectDir = file("samples/interop/client")
+
+// An androidTest suite over the simulator's accessibility surface (UiAutomation's node tree,
+// UiAutomator, ATF), not part of the published simulator.
+include(":samples:accessibility")
