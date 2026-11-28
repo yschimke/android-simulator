@@ -2239,14 +2239,30 @@ alone:
 - After the build that first shows it the arguments, the compiler starts in the background and
   compiles the module's largest file once, so the first edit does not pay for a cold compiler.
 
-Gradle compiles instead, and the reload's `build` says why, until a build has shown the arguments;
-after a build that failed; for a file added or removed, an edit to anything but a `.kt` file
-(resources, Java, build scripts) or to a file no compilation seen lists; when the compile fails
-(Gradle then reports the errors as they are); and when an edit changes what other files may use:
-a class's declaration, or a non-private member's signature, access or constant value removed or
-changed. Added members and classes compile warm. A changed body of an `inline` function that other
-files call is the one change it cannot see; `{"cmd":"reload","full":true}` covers it.
-`--no-warm-compile` compiles every reload with Gradle.
+Gradle compiles instead, and the reload's `build` says why:
+
+- until a build has shown it the arguments, and after a build that failed (a failed Kotlin
+  compile may have cleared its outputs);
+- for a file added or removed, an edit to anything but a `.kt` file (resources, Java, build
+  scripts, version catalogs, and every file of `buildSrc/` and included builds) or to a file no
+  compilation seen lists, and for an edit spanning more than one compilation (a library and its
+  caller, which Gradle compiles in order);
+- when the compile fails, so Gradle reports the errors as they are;
+- when an edit changes what other files use: a class's declaration; a non-private member's
+  signature, access or constant value, or a synthetic entry point such as a function's `$default`
+  (its default arguments), removed or changed; a new abstract member, which the other files'
+  implementations lack; or a named class removed or renamed (a removed anonymous class, which only
+  its file used, is deleted);
+- in a module an annotation processor reads (its compilation includes KSP or kapt output), when
+  any declaration, private ones included, or an annotation value changes: the processor's output
+  would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
+  compile warm.
+
+Added members and classes compile warm. A changed body of an `inline` function that other files
+call, and an annotation with `SOURCE` retention that a processor reads, are the changes it cannot
+see; `{"cmd":"reload","full":true}` covers them. The compiler runs on this runtime's `java`, else
+`COMPOSE_PREVIEW_SIMULATOR_JAVA`, else `JAVA_HOME`'s. `--no-warm-compile` compiles every reload
+with Gradle.
 
 Cadence, an edit to a string in a composable in its KMP `shared` module (a 1,260-line file),
 hot-swapped each time:

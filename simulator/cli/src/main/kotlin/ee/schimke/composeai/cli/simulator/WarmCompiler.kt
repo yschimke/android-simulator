@@ -190,6 +190,14 @@ internal class WarmCompiler(
           (f.name.removePrefix("compile-").toIntOrNull() ?: 0) < generation
       }
       ?.forEach { it.deleteRecursively() }
+    // Each compilation compiles against the others' outputs as they were, so an edit spanning two
+    // (a library and its caller) could miss what the other now declares: Gradle orders those.
+    if (byCompilation.size > 1) {
+      return Result.Fallback(
+        "the edit spans ${byCompilation.size} compilations " +
+          "(${byCompilation.keys.joinToString { it.outputDir.relativeTo(projectDir).path }})",
+      )
+    }
     // Compiled first, written only once every compilation passed its checks.
     val outputs = ArrayList<Pair<Compilation, File>>()
     // An edited file's anonymous classes it no longer has: only that file used them.
@@ -316,6 +324,16 @@ internal class WarmCompiler(
         (before.members - after.members).firstOrNull()?.let {
           return "${name.removeSuffix(".class")}.${it.substringBefore(' ')} changed or was removed"
         }
+        // A new abstract member is one the unchanged implementations in other files lack.
+        (after.members - before.members)
+          .firstOrNull { member ->
+            member.split(' ').getOrNull(1)?.toIntOrNull()?.let {
+              it and Opcodes.ACC_ABSTRACT != 0
+            } == true
+          }
+          ?.let {
+            return "${name.removeSuffix(".class")}.${it.substringBefore(' ')} is a new abstract member"
+          }
       }
     return null
   }

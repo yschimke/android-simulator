@@ -179,6 +179,17 @@ class WarmCompilerTest {
       check(classBytes("app/HomeKt"), classBytes("app/HomeKt", superName = "app/Base")),
       "a supertype",
     )
+    assertNotNull(
+      check(
+        classBytes("app/Shape", home),
+        classBytes(
+          "app/Shape",
+          home + ("area()D" to (Opcodes.ACC_PUBLIC or Opcodes.ACC_ABSTRACT)),
+        ),
+        name = "app/Shape",
+      ),
+      "an abstract member the other files' implementations lack",
+    )
     assertNull(
       check(
         classBytes("app/HomeKt", home + ("access\$helper()V" to (public or Opcodes.ACC_SYNTHETIC))),
@@ -372,6 +383,27 @@ class WarmCompilerTest {
     assertTrue(
       "no kotlin-compiler-embeddable 2.4.21 cached" in noCompiler.reason,
       noCompiler.reason,
+    )
+  }
+
+  @Test
+  fun `an edit spanning two compilations goes to Gradle`() = fixture { project ->
+    val home = project.write("shared/src/commonMain/kotlin/Home.kt", "fun Home() {}")
+    val app = project.write("shared/src/appMain/kotlin/App.kt", "fun app() {}")
+    val warm = compiler(project)
+    warm.captured(argumentsLine(project))
+    warm.captured(
+      "w: Kotlin compiler args: -classpath /libs/a.jar -d ${project.path}/app/build/classes " +
+        "-module-name App:app ${app.path} " +
+        "-Xplugin=/cache/kotlin-scripting-compiler-embeddable-2.4.21.jar",
+    )
+    warm.built()
+
+    home.writeText("fun Home() { println() }")
+    app.writeText("fun app() { println() }")
+
+    assertTrue(
+      "spans 2 compilations" in assertIs<WarmCompiler.Result.Fallback>(warm.compile()).reason,
     )
   }
 
