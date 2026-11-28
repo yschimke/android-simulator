@@ -500,6 +500,13 @@ public final class PlayCore {
     if (psErr != null) {
       return PlayCoreTasks.deferredFailure(loader, main, psErr);
     }
+    if (installStatus != INSTALL_STATUS_DOWNLOADED) {
+      return PlayCoreTasks.deferredFailure(
+          loader,
+          main,
+          PlayCoreTasks.installException(
+              loader, -6, "No downloaded update ready to install (status=" + installStatus + ")"));
+    }
     installStatus = INSTALL_STATUS_INSTALLED;
     updateAvailability = UPDATE_NOT_AVAILABLE;
     notifyInstallState(loader);

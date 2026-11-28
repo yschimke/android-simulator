@@ -183,4 +183,16 @@ public class PlayCoreTest {
     drain();
     assertEquals(777, capturedRequestCode[0]);
   }
+
+  @Test
+  public void completeUpdateRequiresDownloadedState() throws Exception {
+    AppUpdateManager manager = (AppUpdateManager) playCore.createAppUpdateManager(loader);
+    playCore.command(new JSONObject().put("updateAvailable", true));
+
+    Task<Void> premature = manager.completeUpdate();
+    drain();
+    assertFalse(premature.isSuccessful());
+    assertEquals(PlayCore.INSTALL_STATUS_UNKNOWN, playCore.installStatus());
+    assertEquals(PlayCore.UPDATE_AVAILABLE, playCore.updateAvailability());
+  }
 }
