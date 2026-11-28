@@ -1,0 +1,804 @@
+package com.example.client
+
+import android.content.ComponentName
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.database.ContentObserver
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.Process
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Log
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.example.vault.IVault
+import com.example.vault.IVaultCallback
+import java.io.File
+import java.io.FileNotFoundException
+
+/**
+ * Calls into `com.example.vault`, which runs in a simulator of its own, and into the device's
+ * shared storage. Each button runs one group of checks; each check logs `PASS <name>` or `FAIL
+ * <name>: <why>` under the tag `Interop`, and a group ends with `DONE <group> <passed>/<total>`.
+ */
+class ClientActivity : ComponentActivity() {
+  private val main = Handler(Looper.getMainLooper())
+  private lateinit var log: TextView
+  private var passed = 0
+  private var total = 0
+
+  // ---------------------------------------------------------------------------------------------
+  // Reporting
+
+  private fun report(ok: Boolean, name: String, detail: Any?) {
+    total++
+    if (ok) passed++
+    val line = if (ok) "PASS $name" else "FAIL $name: $detail"
+    Log.i(TAG, line + if (ok && detail != null) " ($detail)" else "")
+    log.append(line + "\n")
+  }
+
+  private fun check(name: String, block: () -> Any?) {
+    try {
+      report(true, name, block())
+    } catch (t: Throwable) {
+      report(false, name, t.toString())
+    }
+  }
+
+  private fun expect(name: String, actual: Any?, expected: Any?) =
+    report(actual == expected, name, "expected <$expected> but was <$actual>")
+
+  private inline fun <reified T : Throwable> expectThrows(name: String, block: () -> Any?) {
+    try {
+      val result = block()
+      report(false, name, "no ${T::class.simpleName}, got $result")
+    } catch (t: Throwable) {
+      report(t is T, name, t.toString())
+    }
+  }
+
+  private fun begin() {
+    passed = 0
+    total = 0
+  }
+
+  private fun done(group: String) {
+    val line = "DONE $group $passed/$total"
+    Log.i(TAG, line)
+    log.append(line + "\n")
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Content providers
+
+  private fun providers() {
+    begin()
+    val resolver = contentResolver
+    check("provider query") {
+      resolver.query(NOTES, null, null, null, "_id")!!.use { c ->
+        require(c.moveToFirst()) { "no rows" }
+        require(c.getString(c.getColumnIndexOrThrow("title")) == "first") { "title" }
+        require(c.getDouble(c.getColumnIndexOrThrow("stars")) == 4.5) { "stars" }
+        require(c.isNull(c.getColumnIndexOrThrow("blob"))) { "blob not null" }
+        "${c.count} rows, columns ${c.columnNames.toList()}"
+      }
+    }
+    expect(
+      "provider getType",
+      resolver.getType(NOTES),
+      "vnd.android.cursor.dir/vnd.com.example.vault.note",
+    )
+    expect(
+      "provider call whoami",
+      resolver.call(NOTES, "whoami", null, null)?.getString("caller"),
+      packageName,
+    )
+
+    var changes = 0
+    val observer =
+      object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+          changes++
+        }
+      }
+    resolver.registerContentObserver(NOTES, true, observer)
+
+    var inserted: Uri? = null
+    check("provider insert") {
+      inserted =
+        resolver.insert(
+          NOTES,
+          ContentValues().apply {
+            put("title", "from client")
+            put("body", "written across apps")
+            put("stars", 3.25)
+            put("blob", byteArrayOf(1, 2, 3))
+          },
+        )!!
+      inserted
+    }
+    val id = inserted?.let(ContentUris::parseId) ?: -1
+    check("provider query by id, typed") {
+      resolver.query(inserted!!, arrayOf("title", "stars", "blob"), null, null, null)!!.use { c ->
+        require(c.count == 1 && c.moveToFirst()) { "rows ${c.count}" }
+        require(c.getString(0) == "from client") { "title ${c.getString(0)}" }
+        require(c.getType(1) == android.database.Cursor.FIELD_TYPE_FLOAT) { "type ${c.getType(1)}" }
+        require(c.getBlob(2).toList() == listOf<Byte>(1, 2, 3)) { "blob" }
+      }
+    }
+    expect(
+      "provider update",
+      resolver.update(inserted!!, ContentValues().apply { put("body", "edited") }, null, null),
+      1,
+    )
+    expect(
+      "provider call count",
+      resolver.call(NotesAuthority, "count", null, null)?.getLong("count"),
+      2L,
+    )
+    val attachment = Uri.withAppendedPath(inserted, "attachment")
+    check("provider openOutputStream") {
+      resolver.openOutputStream(attachment, "w")!!.use { it.write("attached".toByteArray()) }
+    }
+    expect(
+      "provider openInputStream",
+      resolver.openInputStream(attachment)?.use { it.readBytes().decodeToString() },
+      "attached",
+    )
+    expect(
+      "provider openFile sees the caller",
+      resolver.call(NotesAuthority, "lastOpener", null, null)?.getString("caller"),
+      packageName,
+    )
+    expectThrows<FileNotFoundException>("provider missing file") {
+      resolver.openInputStream(Uri.withAppendedPath(NOTES, "999/attachment"))
+    }
+    expectThrows<IllegalArgumentException>("provider bad uri") {
+      resolver.insert(Uri.parse("content://$NotesAuthorityName/nope"), ContentValues())
+    }
+    expectThrows<SecurityException>("provider not exported, no grant") {
+      resolver.openInputStream(Uri.parse("content://com.example.vault.secrets/secret/door"))
+    }
+    expect(
+      "provider unknown authority",
+      resolver.query(Uri.parse("content://no.such/x"), null, null, null, null),
+      null,
+    )
+    expect("provider delete", resolver.delete(Uri.withAppendedPath(NOTES, "$id"), null, null), 1)
+    main.postDelayed(
+      {
+        resolver.unregisterContentObserver(observer)
+        report(changes >= 3, "provider ContentObserver across apps", "$changes changes")
+        done("providers")
+      },
+      1500,
+    )
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Services
+
+  private fun vaultIntent(cls: String) = Intent().setClassName(VAULT, "$VAULT.$cls")
+
+  private fun services() {
+    begin()
+    val connection =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          report(true, "aidl connected", name.flattenToShortString())
+          val vault = IVault.Stub.asInterface(binder)
+          expect("aidl add", runCatching { vault.add(20, 22) }.getOrElse { it }, 42)
+          expect("aidl echo", runCatching { vault.echo("hi") }.getOrElse { it }, "vault: hi")
+          check("aidl Bundle round trip") {
+            vault.put(
+              "k",
+              Bundle().apply {
+                putInt("i", 7)
+                putString("s", "seven")
+                putStringArray("a", arrayOf("x", "y"))
+                putBundle("nested", Bundle().apply { putLong("l", 1L shl 40) })
+              },
+            )
+            val back = vault.get("k")!!
+            require(back.getInt("i") == 7 && back.getString("s") == "seven") { "$back" }
+            require(back.getStringArray("a")!!.toList() == listOf("x", "y")) { "array" }
+            require(back.getBundle("nested")!!.getLong("l") == 1L shl 40) { "nested" }
+          }
+          expect(
+            "aidl Binder.getCallingUid",
+            runCatching { vault.callingUid() }.getOrElse { it },
+            Process.myUid(),
+          )
+          expect(
+            "aidl calling package",
+            runCatching { vault.callingPackage() }.getOrElse { it },
+            packageName,
+          )
+          var pong: String? = null
+          check("aidl callback binder sent") {
+            vault.ping(
+              object : IVaultCallback.Stub() {
+                override fun onPong(text: String?) {
+                  pong = text
+                }
+              },
+              "hi",
+            )
+          }
+          expect(
+            "aidl synchronous callback while waiting",
+            runCatching {
+              vault.ask(
+                object : com.example.vault.IVaultQuestion.Stub() {
+                  override fun answer(question: String?) =
+                    if (question == "what is 6 x 7?") "42" else "?"
+                },
+              )
+            }
+              .getOrElse { it },
+            "the client says 42",
+          )
+          val listener =
+            object : IVaultCallback.Stub() {
+              override fun onPong(text: String?) {}
+            }
+          expect(
+            "aidl RemoteCallbackList keeps one binder once",
+            runCatching {
+              listOf(
+                vault.listen(listener, true),
+                vault.listen(listener, true),
+                vault.listen(listener, false),
+              )
+            }
+              .getOrElse { it },
+            listOf(1, 1, 0),
+          )
+          main.postDelayed(
+            {
+              expect("aidl callback called back", pong, "pong: hi")
+              unbindService(this)
+              messenger()
+            },
+            1500,
+          )
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      }
+    check("aidl bind by action") {
+      require(
+        bindService(Intent(VAULT_BIND).setPackage(VAULT), connection, Context.BIND_AUTO_CREATE),
+      )
+    }
+  }
+
+  private fun messenger() {
+    var answer: Message? = null
+    val replies =
+      Messenger(
+        object : Handler(Looper.getMainLooper()) {
+          override fun handleMessage(msg: Message) {
+            answer = Message.obtain(msg)
+          }
+        },
+      )
+    val connection =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          check("messenger send") {
+            Messenger(binder).send(Message.obtain(null, 1, 21, 0).apply { replyTo = replies })
+          }
+          main.postDelayed(
+            {
+              expect("messenger reply to replyTo", answer?.arg1, 42)
+              unbindService(this)
+              startedServices()
+            },
+            1500,
+          )
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      }
+    check("messenger bind") {
+      require(bindService(vaultIntent("MessengerService"), connection, Context.BIND_AUTO_CREATE))
+    }
+  }
+
+  private fun startedServices() {
+    var answered: Int? = null
+    val replies =
+      Messenger(
+        object : Handler(Looper.getMainLooper()) {
+          override fun handleMessage(msg: Message) {
+            if (msg.what == 3) answered = msg.arg1
+          }
+        },
+      )
+    check("startService with a Messenger extra") {
+      startService(
+        vaultIntent("JournalService")
+          .putExtra("entry", "with messenger")
+          .putExtra("replyTo", replies),
+      )
+    }
+    main.postDelayed(
+      {
+        expect(
+          "started service answered through the Messenger extra",
+          answered,
+          "with messenger".length,
+        )
+        moreStartedServices()
+      },
+      1500,
+    )
+  }
+
+  private fun moreStartedServices() {
+    check("startService") {
+      startService(vaultIntent("JournalService").putExtra("entry", "first"))!!
+        .flattenToShortString()
+    }
+    check("startService again") {
+      startService(vaultIntent("JournalService").putExtra("entry", "second"))
+    }
+    expect("stopService", stopService(vaultIntent("JournalService")), true)
+    expect(
+      "started service ran in the vault",
+      contentResolver.call(NotesAuthority, "journal", null, null)?.getString("journal"),
+      "with messenger\nfirst\nsecond\ndestroyed\n",
+    )
+    val nobody =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {}
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      }
+    expectThrows<SecurityException>("bind not exported service") {
+      bindService(vaultIntent("HiddenService"), nobody, Context.BIND_AUTO_CREATE)
+    }
+    expectThrows<SecurityException>("bind service behind a permission") {
+      bindService(vaultIntent("LockedService"), nobody, Context.BIND_AUTO_CREATE)
+    }
+    expectThrows<SecurityException>("start not exported activity") {
+      startActivity(vaultIntent("PrivateActivity"))
+    }
+    check("package visibility: the vault's components") {
+      val info =
+        packageManager.getPackageInfo(
+          VAULT,
+          android.content.pm.PackageManager.GET_PROVIDERS or
+            android.content.pm.PackageManager.GET_SERVICES,
+        )
+      require(info.services!!.size == 5) { "services ${info.services?.map { it.name }}" }
+      require(packageManager.resolveContentProvider("com.example.vault.notes", 0) != null) {
+        "no notes provider"
+      }
+      require(packageManager.queryIntentServices(Intent(VAULT_BIND), 0).size == 1) { "bind action" }
+      "${info.providers?.size} providers"
+    }
+    expect(
+      "package uid agrees with the vault",
+      packageManager.getPackageUid(packageName, 0),
+      Process.myUid(),
+    )
+    done("services")
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Activity results
+
+  private val echo =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      val data = result.data
+      expect("echo resultCode", result.resultCode, RESULT_OK)
+      expect("echo sum", data?.getIntExtra("sum", -1), 42)
+      expect("echo caller", data?.getStringExtra("caller"), packageName)
+      expect(
+        "echo callingActivity",
+        data?.getStringExtra("callingActivity"),
+        "$packageName/.ClientActivity",
+      )
+      expect("echo string array", data?.getStringArrayExtra("tags")?.toList(), listOf("a", "b"))
+      expect("echo nested bundle", data?.getBundleExtra("nested")?.getDouble("d"), 2.5)
+      expect("echo action", data?.getStringExtra("action"), "com.example.client.ECHO")
+      done("echo")
+    }
+
+  private fun startEcho() {
+    begin()
+    echo.launch(
+      vaultIntent("EchoActivity")
+        .setAction("com.example.client.ECHO")
+        .putExtra("a", 20)
+        .putExtra("b", 22)
+        .putExtra("tags", arrayOf("a", "b"))
+        .putExtra("nested", Bundle().apply { putDouble("d", 2.5) }),
+    )
+  }
+
+  private val pickSecret =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      if (result.resultCode != RESULT_OK) {
+        report(true, "pick secret cancelled", result.resultCode)
+        done("pick")
+        return@registerForActivityResult
+      }
+      val uri = result.data?.data
+      expect("pick secret caller", result.data?.getStringExtra("caller"), packageName)
+      expect("pick secret uri", uri?.authority, "com.example.vault.secrets")
+      check("pick secret read through the grant") {
+        val text = contentResolver.openInputStream(uri!!)!!.use { it.readBytes().decodeToString() }
+        require(text == "the secret of door") { text }
+        text
+      }
+      check("pick secret display name") {
+        contentResolver.query(uri!!, null, null, null, null)!!.use { c ->
+          c.moveToFirst()
+          c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+        }
+      }
+      done("pick")
+    }
+
+  private fun startPick() {
+    begin()
+    pickSecret.launch(Intent(PICK_SECRET).putExtra("name", "door"))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Shared storage
+
+  private fun storage() {
+    begin()
+    check("app-specific external files") {
+      val dir = getExternalFilesDir(null)!!
+      File(dir, "mine.txt").writeText("only mine")
+      require(File(dir, "mine.txt").readText() == "only mine")
+      require(dir.path.contains("Android/data/$packageName")) { dir.path }
+      dir.path
+    }
+    var download: Uri? = null
+    check("MediaStore.Downloads insert") {
+      val values =
+        ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, "client-note.txt")
+          put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+          put(MediaStore.Downloads.RELATIVE_PATH, "Download/")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+      download = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+      contentResolver.openOutputStream(download!!)!!.use { it.write("from client".toByteArray()) }
+      contentResolver.update(
+        download!!,
+        ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) },
+        null,
+        null,
+      )
+      download
+    }
+    check("MediaStore.Downloads query") {
+      contentResolver
+        .query(
+          MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+          arrayOf(
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.SIZE,
+            MediaStore.Downloads.RELATIVE_PATH,
+          ),
+          "${MediaStore.Downloads.DISPLAY_NAME} = ?",
+          arrayOf("client-note.txt"),
+          null,
+        )!!
+        .use { c ->
+          require(c.moveToFirst()) { "not found" }
+          require(c.getLong(1) == 11L) { "size ${c.getLong(1)}" }
+          "${c.getString(0)} in ${c.getString(2)}"
+        }
+    }
+    expect(
+      "shared Download seen by the vault",
+      contentResolver
+        .call(NotesAuthority, "readShared", "client-note.txt", null)
+        ?.getString("text"),
+      "from client",
+    )
+    var published: Uri? = null
+    check("vault publishes to MediaStore") {
+      published =
+        Uri.parse(
+          contentResolver
+            .call(NotesAuthority, "publishImage", "vault.png", null)!!
+            .getString("uri"),
+        )
+      published
+    }
+    check("MediaStore.Images: another app's picture") {
+      contentResolver
+        .query(
+          MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+          arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.OWNER_PACKAGE_NAME,
+            MediaStore.Images.Media.RELATIVE_PATH,
+          ),
+          "${MediaStore.Images.Media.DISPLAY_NAME} = ?",
+          arrayOf("vault.png"),
+          null,
+        )!!
+        .use { c ->
+          require(c.moveToFirst()) { "not found" }
+          require(c.getString(1) == VAULT) { "owner ${c.getString(1)}" }
+          val uri =
+            ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
+          val bitmap = contentResolver.openInputStream(uri)!!.use(BitmapFactory::decodeStream)
+          require(bitmap.width == 32) { "width ${bitmap.width}" }
+          "${c.getString(2)} owned by ${c.getString(1)}"
+        }
+    }
+    check("MediaStore ids agree across apps") {
+      val found =
+        contentResolver
+          .query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Images.Media._ID),
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ?",
+            arrayOf("vault.png"),
+            null,
+          )!!
+          .use { c ->
+            if (c.moveToFirst())
+              ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0))
+            else null
+          }
+      require(found == published) { "found $found, the vault inserted $published" }
+      found
+    }
+    expectThrows<SecurityException>("MediaStore: another app's picture is read-only") {
+      contentResolver.delete(published!!, null, null)
+    }
+    check("MediaStore: another app's download is hidden") {
+      val theirs =
+        Uri.parse(
+          contentResolver
+            .call(NotesAuthority, "publishDownload", "vault-note.txt", null)!!
+            .getString("uri"),
+        )
+      val seen =
+        contentResolver
+          .query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+            null,
+            null,
+            null,
+          )!!
+          .use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
+      require("vault-note.txt" !in seen && "client-note.txt" in seen) { "$seen" }
+      require(contentResolver.query(theirs, null, null, null, null)!!.use { it.count } == 0) {
+        "by id"
+      }
+      seen
+    }
+    check("MediaStore move by RELATIVE_PATH") {
+      val uri =
+        contentResolver.insert(
+          MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+          ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, "moving.txt") },
+        )!!
+      contentResolver.openOutputStream(uri)!!.use { it.write("moving".toByteArray()) }
+      contentResolver.update(
+        uri,
+        ContentValues().apply { put(MediaStore.Downloads.RELATIVE_PATH, "Documents/Moved/") },
+        null,
+        null,
+      )
+      val f =
+        File(
+          android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOCUMENTS,
+          ),
+          "Moved/moving.txt",
+        )
+      require(f.readText() == "moving") { "$f" }
+      require(contentResolver.delete(uri, null, null) == 1)
+      f.path
+    }
+    check("MediaStore.Images insert and delete own") {
+      val uri =
+        contentResolver.insert(
+          MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+          ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "client.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+          },
+        )!!
+      contentResolver.openOutputStream(uri)!!.use {
+        android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+          .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+      }
+      require(contentResolver.delete(uri, null, null) == 1) { "not deleted" }
+    }
+    done("storage")
+  }
+
+  private val openDocument =
+    registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      begin()
+      expect("SAF open document picked", uri != null, true)
+      if (uri != null) {
+        expect(
+          "SAF open document read",
+          contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() },
+          "from client",
+        )
+        check("SAF open document name") {
+          contentResolver.query(uri, null, null, null, null)!!.use { c ->
+            c.moveToFirst()
+            c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
+          }
+        }
+        expect("SAF isDocumentUri", DocumentsContract.isDocumentUri(this, uri), true)
+        check("SAF document visible to the vault") {
+          // The vault reads the same file in shared storage.
+          contentResolver
+            .call(NotesAuthority, "readShared", "client-note.txt", null)!!
+            .getString("text")!!
+        }
+      }
+      done("open")
+    }
+
+  private val createDocument =
+    registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+      begin()
+      expect("SAF create document", uri != null, true)
+      if (uri != null) {
+        check("SAF create document write") {
+          contentResolver.openOutputStream(uri)!!.use { it.write("report body".toByteArray()) }
+        }
+        expect(
+          "SAF create document read back",
+          contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() },
+          "report body",
+        )
+      }
+      done("create")
+    }
+
+  private val openTree =
+    registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+      begin()
+      expect("SAF tree picked", tree != null, true)
+      if (tree == null) return@registerForActivityResult done("tree")
+      val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+      check("SAF takePersistableUriPermission") {
+        contentResolver.takePersistableUriPermission(tree, flags)
+        require(
+          contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission },
+        ) {
+          "${contentResolver.persistedUriPermissions}"
+        }
+      }
+      val treeDoc =
+        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+      fun children(): List<String> {
+        val uri =
+          DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree,
+            DocumentsContract.getTreeDocumentId(tree),
+          )
+        return contentResolver
+          .query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)!!
+          .use { c -> generateSequence { if (c.moveToNext()) c.getString(0) else null }.toList() }
+      }
+      check("SAF tree list children") {
+        children().also { require("client-note.txt" in it) { "$it" } }
+      }
+      var made: Uri? = null
+      check("SAF tree createDocument") {
+        made =
+          DocumentsContract.createDocument(
+            contentResolver,
+            treeDoc,
+            "text/plain",
+            "made-in-tree.txt",
+          )!!
+        contentResolver.openOutputStream(made!!)!!.use { it.write("tree".toByteArray()) }
+        made
+      }
+      check("SAF tree renameDocument") {
+        made = DocumentsContract.renameDocument(contentResolver, made!!, "renamed.txt")!!
+        require("renamed.txt" in children()) { "${children()}" }
+        made
+      }
+      check("SAF tree createDocument directory") {
+        val dir =
+          DocumentsContract.createDocument(
+            contentResolver,
+            treeDoc,
+            DocumentsContract.Document.MIME_TYPE_DIR,
+            "sub",
+          )!!
+        DocumentsContract.createDocument(contentResolver, dir, "text/plain", "deep.txt")!!
+      }
+      check("SAF tree deleteDocument") {
+        require(DocumentsContract.deleteDocument(contentResolver, made!!))
+        require("renamed.txt" !in children()) { "${children()}" }
+      }
+      check("SAF tree file is in shared storage") {
+        val f =
+          File(
+            android.os.Environment.getExternalStoragePublicDirectory(
+              android.os.Environment.DIRECTORY_DOWNLOADS,
+            ),
+            "sub/deep.txt",
+          )
+        require(f.exists()) { "$f" }
+        f.path
+      }
+      done("tree")
+    }
+
+  // ---------------------------------------------------------------------------------------------
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    log = TextView(this).apply { setTextColor(Color.WHITE) }
+    fun button(text: String, action: () -> Unit) =
+      Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        setOnClickListener { action() }
+      }
+    setContentView(
+      ScrollView(this).apply {
+        setBackgroundColor(Color.rgb(20, 60, 90))
+        fitsSystemWindows = true
+        addView(
+          LinearLayout(this@ClientActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(button("Providers", ::providers))
+            addView(button("Services", ::services))
+            addView(button("Echo", ::startEcho))
+            addView(button("Pick secret", ::startPick))
+            addView(button("Storage", ::storage))
+            addView(button("Open document") { openDocument.launch(arrayOf("text/plain")) })
+            addView(button("Create document") { createDocument.launch("report.txt") })
+            addView(button("Open tree") { openTree.launch(null) })
+            addView(log)
+          },
+        )
+      },
+    )
+  }
+
+  companion object {
+    const val TAG = "Interop"
+    const val VAULT = "com.example.vault"
+    const val VAULT_BIND = "com.example.vault.action.BIND"
+    const val PICK_SECRET = "com.example.vault.action.PICK_SECRET"
+    const val NotesAuthorityName = "com.example.vault.notes"
+    val NotesAuthority: String = NotesAuthorityName
+    val NOTES: Uri = Uri.parse("content://$NotesAuthorityName/notes")
+  }
+}

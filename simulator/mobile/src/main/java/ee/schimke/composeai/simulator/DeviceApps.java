@@ -54,7 +54,8 @@ import org.robolectric.simulator.SimulatorPanelRegistry;
  * task: when it finishes, or is torn down, its result ({@code RESULT_CANCELED} without one) and
  * data come back to the caller's {@code onActivityResult}, and the caller comes back on screen, as
  * the task does on a device (each report is an {@code activityResult} event). The intent reaches
- * the other app marshalled ({@link Parcels}), its extras typed.
+ * the other app marshalled ({@link Parcels}), its extras typed, and the activity started for a
+ * result names the requester in {@code getCallingActivity()} and {@code getCallingPackage()}.
  * Runs on the main thread.
  */
 final class DeviceApps {
@@ -427,11 +428,15 @@ final class DeviceApps {
    * starts [intent] (null: resumes its task, or starts its launcher activity).
    */
   JSONObject show(String packageName, Intent intent) throws JSONException {
-    return show(packageName, intent, 0);
+    return show(packageName, intent, 0, null);
   }
 
-  /** As {@link #show(String, Intent)}; a [resultId] other than 0 asks for [intent]'s result. */
-  private JSONObject show(String packageName, Intent intent, long resultId) throws JSONException {
+  /**
+   * As {@link #show(String, Intent)}; a [resultId] other than 0 asks for [intent]'s result, which
+   * goes to [caller], the activity the other app's {@code getCallingActivity()} names.
+   */
+  private JSONObject show(String packageName, Intent intent, long resultId, ComponentName caller)
+      throws JSONException {
     if (packageName.equals(app.getPackageName())) {
       leaveSplit();
       JSONObject shown = comeForward(intent, null, null, 0);
@@ -447,6 +452,7 @@ final class DeviceApps {
             .put("to", packageName)
             .put("intent", intent == null ? null : Parcels.encode(intent))
             .put("result", resultId == 0 ? null : resultId)
+            .put("caller", resultId == 0 || caller == null ? null : caller.flattenToString())
             .put("window", window)
             .object();
     if (DeviceBus.isRunning(packageName)) {
@@ -588,7 +594,13 @@ final class DeviceApps {
       } else {
         leaveSplit();
       }
-      comeForward(sent, body.optJSONObject("window"), from, body.optLong("result"));
+      String caller = Protocol.string(body, "caller");
+      comeForward(
+          sent,
+          body.optJSONObject("window"),
+          from,
+          body.optLong("result"),
+          caller == null ? null : ComponentName.unflattenFromString(caller));
     } else if (split != null && app.getPackageName().equals(split.optString("partner"))) {
       // The first half: it stays as it is.
     } else if (onScreen) {
@@ -800,7 +812,7 @@ final class DeviceApps {
           resultId, new Pending(requester, navigator.requestOf(requester), requestCode));
     }
     try {
-      show(target, intent, resultId);
+      show(target, intent, resultId, requester == null ? null : requester.getComponentName());
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
@@ -906,6 +918,13 @@ final class DeviceApps {
    */
   private JSONObject comeForward(Intent intent, JSONObject window, String resultFrom, long resultId)
       throws JSONException {
+    return comeForward(intent, window, resultFrom, resultId, null);
+  }
+
+  /** As above; [caller] is the activity of [resultFrom] that asked for the result. */
+  private JSONObject comeForward(
+      Intent intent, JSONObject window, String resultFrom, long resultId, ComponentName caller)
+      throws JSONException {
     onScreen = true;
     showWindows(window);
     JSONObject result;
@@ -915,7 +934,7 @@ final class DeviceApps {
       if (resultId == 0) start.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       if (start.getComponent() == null) start.setPackage(app.getPackageName());
       try {
-        result = navigator.startActivity(start, -1);
+        result = navigator.startActivity(start, -1, null, null, resultId == 0 ? null : caller);
       } catch (RuntimeException e) {
         // It never started, so the caller waiting for its result gets RESULT_CANCELED.
         if (resultId != 0) sendResult(resultFrom, resultId, Activity.RESULT_CANCELED, null);

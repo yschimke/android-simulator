@@ -1,0 +1,286 @@
+package ee.schimke.composeai.simulator;
+
+import android.app.Application;
+import android.os.Binder;
+import android.os.DeadObjectException;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+import java.util.Base64;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONObject;
+import org.robolectric.res.android.NativeObjRegistry;
+import org.robolectric.shadows.ShadowParcel;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
+
+/**
+ * Binder objects inside a {@link Parcel} that crosses between the device's apps ({@link
+ * DeviceBus}): an AIDL callback passed as an argument, a {@code Messenger}'s {@code replyTo}, an
+ * interface a method returns, a {@code Messenger} in an intent's extras. On a device the binder
+ * driver hands the receiving process a proxy whose calls reach the object in the sending process;
+ * here likewise:
+ *
+ * <ul>
+ *   <li>as a parcel is marshalled, each binder in it is exported under an id and written as a token
+ *       naming this app and that id;
+ *   <li>as one is unmarshalled, each token becomes a {@link Peer}, a binder whose {@code transact}
+ *       goes over the bus to the app that exported the object, which runs it there with the
+ *       caller's uid ({@code Binder.getCallingUid()}), its own parcels crossing the same way. A
+ *       token of this app's own comes back as the object itself.
+ * </ul>
+ *
+ * The owning app runs those calls on a binder thread, not its main thread, as a device does, so a
+ * callback made while the caller waits on its own call does not deadlock. A {@code FLAG_ONEWAY}
+ * call does not wait for its answer. One binder is one {@link Peer} in each app, so a callback
+ * registered and later unregistered is recognised ({@code RemoteCallbackList}). A peer whose app
+ * has gone fails its calls with {@link DeadObjectException}.
+ *
+ * <p>Robolectric's {@link Parcel} keeps each value as an item, and cannot marshall a binder one;
+ * the tokens replace those items while the parcel is marshalled, and replace the tokens again once
+ * one is unmarshalled. A file descriptor still does not cross.
+ */
+final class BinderParcels {
+
+  static final String TRANSACT = "binderTransact";
+  private static final long TIMEOUT_S = 10;
+  private static final String TOKEN = "\u0001composeai-binder\u0001";
+
+  private static volatile Application app;
+
+  /** This app's binders the other apps hold, by id, and their ids. */
+  private static final Map<Long, IBinder> exported = new ConcurrentHashMap<>();
+
+  private static final Map<IBinder, Long> ids = new IdentityHashMap<>();
+  private static final AtomicLong nextId = new AtomicLong(1);
+
+  /** The other apps' binders this app holds, by token. */
+  private static final Map<String, Peer> peers = new ConcurrentHashMap<>();
+
+  private BinderParcels() {}
+
+  /** Runs the other apps' calls into this app's binders. */
+  static void serve(Application application) {
+    app = application;
+    DeviceBus.onBinderThread(
+        TRANSACT,
+        (from, body, reply) -> {
+          IBinder binder = exported.get(body.getLong("binder"));
+          if (binder == null) {
+            reply.send(DeviceBus.error("no binder " + body.getLong("binder")));
+            return;
+          }
+          reply.send(run(binder, from, body));
+        });
+  }
+
+  /**
+   * Runs one call another app made into [binder], its parcels from and to [body]'s base64: the
+   * answer's {@code handled} and {@code reply}.
+   */
+  static JSONObject run(IBinder binder, String from, JSONObject body) throws Exception {
+    Parcel data = Parcel.obtain();
+    Parcel out = Parcel.obtain();
+    try {
+      unmarshall(data, Base64.getDecoder().decode(body.getString("data")));
+      int flags = body.optInt("flags");
+      boolean handled =
+          app == null
+              ? binder.transact(body.getInt("code"), data, out, flags)
+              : DevicePeers.asCaller(
+                  app, from, () -> binder.transact(body.getInt("code"), data, out, flags));
+      return new Protocol.Json()
+          .put("handled", handled)
+          .put("reply", Base64.getEncoder().encodeToString(marshall(out)))
+          .object();
+    } finally {
+      data.recycle();
+      out.recycle();
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Parcels
+
+  /**
+   * [parcel]'s bytes, as {@link Parcel#marshall()} gives them, with each binder in it exported and
+   * written as a token. The parcel itself is left as it was.
+   */
+  static byte[] marshall(Parcel parcel) {
+    Object[] items = items(parcel);
+    if (items == null) return parcel.marshall();
+    Object[] original = items.clone();
+    try {
+      replace(
+          items,
+          value -> value instanceof IBinder ? token((IBinder) value) : null);
+      return parcel.marshall();
+    } finally {
+      System.arraycopy(original, 0, items, 0, items.length);
+    }
+  }
+
+  /**
+   * Replaces in [items] each item whose value [swap] gives a replacement for, at every position
+   * it takes: Robolectric's parcel holds an item at each of the byte positions it spans.
+   */
+  private static void replace(Object[] items, java.util.function.Function<Object, Object> swap) {
+    Map<Object, Object> done = new IdentityHashMap<>();
+    for (int i = 0; i < items.length; i++) {
+      Object item = items[i];
+      if (item == null) continue;
+      Object swapped = done.get(item);
+      if (swapped == null && !done.containsKey(item)) {
+        Object replacement = swap.apply(ReflectionHelpers.getField(item, "value"));
+        swapped =
+            replacement == null
+                ? null
+                : item(ReflectionHelpers.getField(item, "sizeBytes"), replacement);
+        done.put(item, swapped);
+      }
+      if (swapped != null) items[i] = swapped;
+    }
+  }
+
+  /** {@link Parcel#unmarshall}, each token in [bytes] becoming the binder it names. */
+  static void unmarshall(Parcel parcel, byte[] bytes) {
+    parcel.unmarshall(bytes, 0, bytes.length);
+    parcel.setDataPosition(0);
+    Object[] items = items(parcel);
+    if (items == null) return;
+    replace(
+        items,
+        value ->
+            value instanceof String && ((String) value).startsWith(TOKEN)
+                ? binder((String) value)
+                : null);
+  }
+
+  /** Robolectric's items of [parcel], live; null when its parcel is not the one that has them. */
+  private static Object[] items(Parcel parcel) {
+    try {
+      long pointer = ReflectionHelpers.getField(parcel, "mNativePtr");
+      NativeObjRegistry<?> registry =
+          ReflectionHelpers.getStaticField(ShadowParcel.class, "NATIVE_BYTE_BUFFER_REGISTRY");
+      Object buffer = registry.getNativeObject(pointer);
+      return ReflectionHelpers.getField(buffer, "data");
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static Object item(int sizeBytes, Object value) {
+    try {
+      return ReflectionHelpers.callConstructor(
+          Class.forName(
+              "org.robolectric.shadows.ShadowParcel$ByteBuffer$FakeEncodedItem",
+              false,
+              ShadowParcel.class.getClassLoader()),
+          ClassParameter.from(int.class, sizeBytes),
+          ClassParameter.from(Object.class, value));
+    } catch (ClassNotFoundException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Tokens
+
+  private static String token(IBinder binder) {
+    if (binder instanceof Peer) return ((Peer) binder).token;
+    long id;
+    synchronized (ids) {
+      Long known = ids.get(binder);
+      if (known == null) {
+        known = nextId.getAndIncrement();
+        ids.put(binder, known);
+        exported.put(known, binder);
+      }
+      id = known;
+    }
+    return TOKEN + String.valueOf(DeviceBus.self()) + "\u0001" + id;
+  }
+
+  private static IBinder binder(String token) {
+    String[] parts = token.substring(TOKEN.length()).split("\u0001", 2);
+    String owner = parts[0];
+    long id = Long.parseLong(parts[1]);
+    if (owner.equals(String.valueOf(DeviceBus.self()))) {
+      IBinder own = exported.get(id);
+      if (own != null) return own;
+    }
+    return peers.computeIfAbsent(token, t -> new Peer(t, owner, id));
+  }
+
+  /** Another app's binder, as this app holds it. */
+  static final class Peer extends Binder {
+    final String token;
+    private final String owner;
+    private final long id;
+
+    Peer(String token, String owner, long id) {
+      this.token = token;
+      this.owner = owner;
+      this.id = id;
+    }
+
+    @Override
+    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
+        throws RemoteException {
+      JSONObject request =
+          new Protocol.Json()
+              .put("binder", id)
+              .put("code", code)
+              .put("flags", flags)
+              .put("data", Base64.getEncoder().encodeToString(marshall(data)))
+              .object();
+      java.util.concurrent.CompletableFuture<JSONObject> answer =
+          DeviceBus.request(owner, TRANSACT, request);
+      if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
+      return answered(owner, answer, reply);
+    }
+
+    @Override
+    public boolean isBinderAlive() {
+      return DeviceBus.isRunning(owner);
+    }
+
+    @Override
+    public boolean pingBinder() {
+      return isBinderAlive();
+    }
+
+    @Override
+    public String toString() {
+      return "BinderProxy{" + owner + "#" + id + "}";
+    }
+  }
+
+  /** Waits for [answer] and writes its reply into [reply]: whether the call was handled. */
+  static boolean answered(
+      String owner, java.util.concurrent.Future<JSONObject> answer, Parcel reply)
+      throws RemoteException {
+    JSONObject body;
+    try {
+      body = answer.get(TIMEOUT_S, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new DeadObjectException(e.toString());
+    } catch (ExecutionException | TimeoutException e) {
+      throw new DeadObjectException(owner + " did not answer: " + e);
+    }
+    String error = Protocol.string(body, "busError");
+    if (error != null) throw new DeadObjectException(error);
+    String bytes = Protocol.string(body, "reply");
+    if (reply != null && bytes != null) {
+      unmarshall(reply, Base64.getDecoder().decode(bytes));
+    }
+    return body.optBoolean("handled", true);
+  }
+}

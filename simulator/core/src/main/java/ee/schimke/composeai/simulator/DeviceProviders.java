@@ -388,7 +388,7 @@ public final class DeviceProviders {
     Object before = caller == null ? null : caller.get();
     if (caller != null) caller.set(attributionSource(app, from));
     try {
-      return run(app, uri, body);
+      return DevicePeers.asCaller(app, from, () -> run(app, uri, body));
     } finally {
       if (caller != null) caller.set(before);
     }
@@ -411,12 +411,7 @@ public final class DeviceProviders {
 
   /** The calling app, [from], as the binder names it to a provider. */
   private static Object attributionSource(Application app, String from) {
-    int uid;
-    try {
-      uid = app.getPackageManager().getPackageUid(from, 0);
-    } catch (PackageManager.NameNotFoundException e) {
-      uid = android.os.Process.myUid();
-    }
+    int uid = DevicePeers.uidOf(app, from);
     return new android.content.AttributionSource.Builder(uid).setPackageName(from).build();
   }
 
@@ -470,21 +465,40 @@ public final class DeviceProviders {
           return out.put("extras", result == null ? null : Parcels.encode(result)).object();
         }
       case "openFile":
-        if (body.optBoolean("write")) {
-          byte[] bytes = Base64.getDecoder().decode(body.getString("bytes"));
-          try (java.io.OutputStream o = resolver.openOutputStream(uri, body.getString("mode"))) {
-            if (o == null) throw new FileNotFoundException(uri.toString());
-            o.write(bytes);
+        {
+          // Straight to the provider, as the binder transport hands it the call: the resolver's
+          // own transport would name this app as the caller to getCallingPackage().
+          ContentProvider provider = ShadowContentResolver.getProvider(uri);
+          if (body.optBoolean("write")) {
+            byte[] bytes = Base64.getDecoder().decode(body.getString("bytes"));
+            String mode = body.getString("mode");
+            try (java.io.OutputStream o =
+                provider != null ? output(provider, uri, mode) : resolver.openOutputStream(uri, mode)) {
+              if (o == null) throw new FileNotFoundException(uri.toString());
+              o.write(bytes);
+            }
+            return out.put("written", bytes.length).object();
           }
-          return out.put("written", bytes.length).object();
-        }
-        try (InputStream in = resolver.openInputStream(uri)) {
-          if (in == null) throw new FileNotFoundException(uri.toString());
-          return out.put("bytes", Base64.getEncoder().encodeToString(in.readAllBytes())).object();
+          try (InputStream in =
+              provider != null ? input(provider, uri) : resolver.openInputStream(uri)) {
+            if (in == null) throw new FileNotFoundException(uri.toString());
+            return out.put("bytes", Base64.getEncoder().encodeToString(in.readAllBytes())).object();
+          }
         }
       default:
         throw new IllegalArgumentException("no provider method " + body.getString("method"));
     }
+  }
+
+  private static InputStream input(ContentProvider provider, Uri uri) throws IOException {
+    android.content.res.AssetFileDescriptor file = provider.openAssetFile(uri, "r");
+    return file == null ? null : file.createInputStream();
+  }
+
+  private static java.io.OutputStream output(ContentProvider provider, Uri uri, String mode)
+      throws IOException {
+    android.content.res.AssetFileDescriptor file = provider.openAssetFile(uri, mode);
+    return file == null ? null : file.createOutputStream();
   }
 
   /** [cursor]'s columns and rows, each value typed: null, integer, float, string or blob. */

@@ -131,6 +131,36 @@ public final class DeviceBus {
     ops.put(op, handler);
   }
 
+  /** The ops whose requests run on a binder thread rather than the main one. */
+  private static final java.util.Set<String> onBinderThread = ConcurrentHashMap.newKeySet();
+
+  /**
+   * Handles requests of [op] from now on, each on a binder thread, as a device runs an incoming
+   * binder call: not the main thread, which may itself be waiting on a call of this app's.
+   */
+  static void onBinderThread(String op, Op handler) {
+    onBinderThread.add(op);
+    ops.put(op, handler);
+  }
+
+  private static final java.util.concurrent.ExecutorService binderThreads =
+      java.util.concurrent.Executors.newCachedThreadPool(
+          new java.util.concurrent.ThreadFactory() {
+            private final AtomicLong count = new AtomicLong(1);
+
+            @Override
+            public Thread newThread(Runnable r) {
+              Thread thread = new Thread(r, "binder:" + count.getAndIncrement());
+              thread.setDaemon(true);
+              return thread;
+            }
+          });
+
+  /** This app's package, as the bus knows it; null off the bus. */
+  static String self() {
+    return self;
+  }
+
   /** Hears the other apps' broadcasts of [event] from now on. */
   static void onBroadcast(String event, Listener listener) {
     listeners.put(event, listener);
@@ -239,17 +269,21 @@ public final class DeviceBus {
       reply.send(error(self + " does not handle " + op));
       return;
     }
-    // As a binder call lands on the receiving app's thread; the main one is where its
-    // components live.
-    new Handler(Looper.getMainLooper())
-        .post(
-            () -> {
-              try {
-                handler.handle(from, body == null ? new JSONObject() : body, reply);
-              } catch (Exception e) {
-                reply.send(error(String.valueOf(e)));
-              }
-            });
+    Runnable run =
+        () -> {
+          try {
+            handler.handle(from, body == null ? new JSONObject() : body, reply);
+          } catch (Exception e) {
+            reply.send(error(String.valueOf(e)));
+          }
+        };
+    if (onBinderThread.contains(op)) {
+      binderThreads.execute(run);
+    } else {
+      // As a binder call lands on the receiving app's thread; the main one is where its
+      // components live.
+      new Handler(Looper.getMainLooper()).post(run);
+    }
   }
 
   static JSONObject error(String message) {

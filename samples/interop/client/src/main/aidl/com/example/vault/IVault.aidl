@@ -1,0 +1,20 @@
+package com.example.vault;
+
+import com.example.vault.IVaultCallback;
+import com.example.vault.IVaultQuestion;
+
+/** What com.example.client calls on the vault's bound service, from its own process. */
+interface IVault {
+    int add(int a, int b);
+    String echo(String text);
+    void put(String key, in Bundle value);
+    Bundle get(String key);
+    int callingUid();
+    String callingPackage();
+    /** A binder inside a call: the vault calls [callback] back with [text]. */
+    void ping(IVaultCallback callback, String text);
+    /** The vault asks [question] back, synchronously, before it answers. */
+    String ask(IVaultQuestion question);
+    /** Registers or unregisters [callback] in a RemoteCallbackList: how many are registered. */
+    int listen(IVaultCallback callback, boolean on);
+}

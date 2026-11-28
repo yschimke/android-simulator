@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.Display;
+import ee.schimke.composeai.simulator.DevicePeers;
 import ee.schimke.composeai.simulator.TestRunnerApplication;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -23,7 +24,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  * display, and {@link Navigator} would put it on the default display. Here the caller's display is
  * written into the start's options, as {@code ActivityOptions.setLaunchDisplayId} would, unless
  * the caller named one. Also notifies {@link TestRunnerApplication} when a custom test runner calls
- * static {@code Instrumentation.newApplication(Class, Context)}. Added to the shadow map by name,
+ * static {@code Instrumentation.newApplication(Class, Context)}, and refuses a start of another of
+ * the device's apps' activities that is not exported to it ({@link DevicePeers}). Added to the shadow map by name,
  * by {@link SimulatorSandbox}.
  */
 @Implements(className = "android.app.Instrumentation")
@@ -53,6 +55,7 @@ public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
       Intent intent,
       int requestCode,
       Bundle options) {
+    DevicePeers.checkActivityStart(who, intent);
     return super.execStartActivity(
         who, contextThread, token, target, intent, requestCode, onCallersDisplay(who, options));
   }
@@ -67,6 +70,7 @@ public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
       Intent intent,
       int requestCode,
       Bundle options) {
+    DevicePeers.checkActivityStart(who, intent);
     return super.execStartActivity(
         who, contextThread, token, target, intent, requestCode, onCallersDisplay(who, options));
   }
