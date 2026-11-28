@@ -21,6 +21,17 @@ internal data class SandboxPolicy(
    * the rest (a `GITHUB_TOKEN`, cloud keys) would be the app's to read and send out.
    */
   val environment: Map<String, String> = System.getenv(),
+  /**
+   * Read-only, at another path inside (key) than outside (value): a cache the shell filled, put
+   * where the sandboxed program looks for it. Mounted last, so it may sit inside a writable
+   * directory.
+   */
+  val readAt: Map<File, File> = emptyMap(),
+  /**
+   * Loopback ports the sandboxed program listens on and connects to itself: the proxy relay's. Only
+   * a sandbox that shares the host's loopback ([Sandbox.sharesHostLoopback]) needs them named.
+   */
+  val loopbackPorts: Set<Int> = emptySet(),
 ) {
   enum class Network {
     /** The host's network, as unsandboxed. */
@@ -100,6 +111,14 @@ internal interface Sandbox {
   /** [command], run under [policy]. */
   fun wrap(command: List<String>, policy: SandboxPolicy): List<String>
 
+  /**
+   * Whether the sandboxed program's loopback is the host's (Seatbelt), not one of its own
+   * (bubblewrap's network namespace): its own listening ports must then be fixed in advance and
+   * named in [SandboxPolicy.loopbackPorts], so the profile can allow them and nothing else there.
+   */
+  val sharesHostLoopback: Boolean
+    get() = false
+
   /** No sandbox: the command as it is (`--sandbox none`). */
   object None : Sandbox {
     override val name = "none"
@@ -108,25 +127,40 @@ internal interface Sandbox {
   }
 
   companion object {
-    val MODES = listOf("auto", "bwrap", "none")
+    val MODES = listOf("auto", "bwrap", "seatbelt", "none")
 
     /** What a launch asked for, and what it got, with why when that is less. */
     data class Choice(val sandbox: Sandbox, val warning: String? = null)
 
     /**
-     * The sandbox for [mode]: `none`; `bwrap`, which must work here or the launch fails; or `auto`,
-     * bubblewrap where it works and none, with a warning saying why, where it does not (no `bwrap`,
-     * user namespaces turned off, a container that forbids them, or not Linux).
+     * The sandbox for [mode]: `none`; `bwrap` or `seatbelt`, which must work here or the launch
+     * fails; or `auto`, bubblewrap where it works and none, with a warning saying why, where it
+     * does not (no `bwrap`, user namespaces turned off, a container that forbids them, or not
+     * Linux). `auto` does not pick Seatbelt on macOS until it has been tried there: `--sandbox
+     * seatbelt` opts in.
      */
     fun choose(
       mode: String,
       osName: String = System.getProperty("os.name") ?: "",
       probe: () -> String? = Bubblewrap::probe,
+      seatbeltProbe: () -> String? = Seatbelt::probe,
     ): Choice {
       require(mode in MODES) { "--sandbox is ${MODES.joinToString(", ")}, not $mode" }
       if (mode == "none") return Choice(None)
+      val mac = osName.startsWith("Mac")
+      if (mode == "seatbelt") {
+        val problem = if (mac) seatbeltProbe() else "Seatbelt is macOS's, not $osName's"
+        check(problem == null) { "--sandbox seatbelt cannot run here: $problem" }
+        return Choice(Seatbelt())
+      }
       val linux = osName.startsWith("Linux")
-      val problem = if (linux) probe() else "no sandbox for $osName yet (Linux's bubblewrap only)"
+      val problem =
+        when {
+          linux -> probe()
+          mode == "bwrap" -> "bubblewrap is Linux's, not $osName's"
+          mac -> "no sandbox on macOS by default yet (--sandbox seatbelt tries macOS's, untested)"
+          else -> "no sandbox for $osName yet (Linux's bubblewrap only)"
+        }
       if (problem == null) return Choice(Bubblewrap())
       check(mode == "auto") { "--sandbox bwrap cannot run here: $problem" }
       return Choice(
@@ -169,6 +203,9 @@ internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
         .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
     for ((path, writable) in mounts) {
       addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    for ((inside, source) in policy.readAt.toSortedMap(compareBy { it.absolutePath })) {
+      addAll(listOf("--ro-bind-try", source.absolutePath, inside.absolutePath))
     }
     // Nothing of the launching shell's environment but what the simulator needs.
     add("--clearenv")

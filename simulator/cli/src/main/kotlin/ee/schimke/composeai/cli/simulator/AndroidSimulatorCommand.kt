@@ -8,6 +8,7 @@ import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
+import ee.schimke.composeai.cli.simulator.sandbox.RuntimeAssetCache
 import ee.schimke.composeai.cli.simulator.sandbox.Sandbox
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
 import ee.schimke.composeai.cli.simulator.sandbox.SandboxPolicy
@@ -21,6 +22,8 @@ import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.Collections
 import java.util.Optional
@@ -180,6 +183,18 @@ class AndroidSimulatorCommand(
       else args.flagValue("--sandbox") ?: if (desktop) "auto" else "none"
     val sandboxNetwork = args.flagValue("--sandbox-network") ?: "proxy"
     val allowHosts = args.flagValuesAll("--allow-host").map { it.lowercase() }.toSet()
+    // Ports of the host's own loopback the sandboxed app may reach, as 10.0.2.2.
+    val allowHostPorts =
+      args
+        .flagValue("--allow-host-ports")
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.map {
+          it.toIntOrNull()?.takeIf { port -> port in 1..65535 }
+            ?: fail("--allow-host-ports takes ports, e.g. 8080,9099; not $it")
+        }
+        ?.toSet() ?: emptySet()
     if (!desktop && (sandboxMode != "none" || args.flagValue("--sandbox-network") != null)) {
       fail("--sandbox and --sandbox-network sandbox a --desktop app; add --desktop")
     }
@@ -195,6 +210,12 @@ class AndroidSimulatorCommand(
       }
       .sandbox
     val sandboxed = sandbox !is Sandbox.None
+    if (allowHostPorts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
+      fail(
+        "--allow-host-ports opens host ports to a sandboxed app through its proxy; it needs the " +
+          "sandbox and --sandbox-network proxy",
+      )
+    }
     if (allowHosts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
       fail(
         "--allow-host lists the hosts a sandboxed app's proxy lets through; it needs the sandbox and --sandbox-network proxy",
@@ -207,12 +228,21 @@ class AndroidSimulatorCommand(
       network: SandboxPolicy.Network = SandboxPolicy.Network.NONE,
       home: File? = write.firstOrNull(),
       read: Set<File> = emptySet(),
+      readAt: Map<File, File> = emptyMap(),
+      loopbackPorts: Set<Int> = emptySet(),
     ): List<String> =
       if (!sandboxed) command
       else
         sandbox.wrap(
           command,
-          SandboxPolicy(read = read, write = write, network = network, home = home)
+          SandboxPolicy(
+              read = read,
+              write = write,
+              network = network,
+              home = home,
+              readAt = readAt,
+              loopbackPorts = loopbackPorts,
+            )
             .withPathsOf(command, System.getenv()),
         )
     if (adb && args.flagValue("--project") != null) {
@@ -720,13 +750,23 @@ class AndroidSimulatorCommand(
       if (sandboxed && desktopWork != null) {
         Files.createTempDirectory("android-simulator-inbox").toFile()
       } else null
+    val relayPort =
+      if (
+        sandboxed && desktopWork != null && sandboxNetwork == "proxy" && sandbox.sharesHostLoopback
+      )
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+      else null
     val sandboxProperties =
       if (!sandboxed || desktopWork == null) emptyMap()
       else
         buildMap {
           put("java.io.tmpdir", File(desktopWork, "tmp").also(File::mkdirs).path)
-          if (sandboxNetwork == "proxy")
+          if (sandboxNetwork == "proxy") {
             put(PROXY_SOCKET_PROPERTY, File(desktopWork, "proxy.sock").path)
+            // Where the sandbox shares the host's loopback, the profile allows the relay's port
+            // alone, so it is fixed now: a free one, left for the relay to take.
+            relayPort?.let { put(PROXY_PORT_PROPERTY, "$it") }
+          }
         }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
@@ -1121,6 +1161,9 @@ class AndroidSimulatorCommand(
     var reloadable = PHONE
     // The shell's `desktop` command answers from here (--desktop).
     var desktopSession: DesktopSession? = null
+    // Robolectric's native runtime assets, warmed once without any app and read-only to every
+    // sandboxed one (RuntimeAssetCache); set once the system package is known, below.
+    var runtimeAssets: () -> File? = { null }
     fun supervise(
       device: String?,
       conversion: Conversion,
@@ -1157,6 +1200,11 @@ class AndroidSimulatorCommand(
                 // Robolectric's android-all jars, where its resolver finds them when no
                 // provisioned directory is named: the Maven local repository's, read-only.
                 read = setOfNotNull(robolectricMavenDir(), desktopInbox),
+                readAt =
+                  runtimeAssets()?.let {
+                    mapOf(File(desktopWork, "tmp/${RuntimeAssetCache.ASSETS_DIR}") to it)
+                  } ?: emptyMap(),
+                loopbackPorts = setOfNotNull(relayPort),
               )
           },
           emit = emit,
@@ -1197,6 +1245,34 @@ class AndroidSimulatorCommand(
     }
     val systemApk =
       SystemApk.ensure(composeAiCacheDir("simulator").resolve("system"), formFactor, options.sdk)
+    if (sandboxed && desktopWork != null) {
+      val warmed by lazy {
+        RuntimeAssetCache(composeAiCacheDir("simulator").resolve("sandbox-runtime")).warm(
+          "sdk=${options.sdk};" +
+            // As Robolectric names its copies: by each jar's path, size and modification time.
+            robolectricJars.joinToString(";") {
+              "${it.absolutePath}:${it.length()}:${it.lastModified()}"
+            } +
+            ";$robolectricProperties",
+        ) { tmp ->
+          warmRuntime(
+            commandFor(
+              SimulatorSupervisor.Launch(systemApk, emptyList()),
+              // The system package has no launcher activity: boot it as `--adb` does.
+              options.copy(
+                noLaunch = true,
+                properties =
+                  options.properties.filterKeys { it !in DESKTOP_ONLY_PROPERTIES } +
+                    ("java.io.tmpdir" to tmp.path),
+              ),
+            ),
+            verbose,
+            log = File(tmp.parentFile, "warm-up.log"),
+          )
+        }
+      }
+      runtimeAssets = { warmed }
+    }
     /** The installed APK's classes, or none for the system package. */
     fun bootCommand(installed: File): List<String> =
       commandFor(
@@ -1278,6 +1354,30 @@ class AndroidSimulatorCommand(
     val effectiveHostApk = hostApk ?: systemApk
     // The normal and `--pair` launches run behind a SimulatorSupervisor (`restart`, `update`).
     val conversion = conversionOf(effectiveHostApk)
+    // What the APK uses that the simulator cannot run, or only simulates: before it starts.
+    val blockers by lazy {
+      ApkBlockers.of(
+        conversion.apk,
+        conversion.baseJar,
+        ApkBlockers.hostLibrariesIn(
+          hostNatives(conversion.apk, options).libraryPath.map(::File).filter(File::isDirectory),
+        ),
+      )
+    }
+    if ("--blockers" in args) {
+      println(
+        buildJsonObject {
+          put("apk", conversion.apk.path)
+          put("blockers", ApkBlockers.toJson(blockers))
+        }
+          .toString(),
+      )
+      finish(0)
+    }
+    if (desktop && blockers.isNotEmpty()) {
+      System.err.println("compose-preview android-simulator: before it starts, the app uses:")
+      blockers.forEach { System.err.println("  ${it.line()}") }
+    }
     // What every reload compares against: the classes this APK was built from.
     live?.recordBaseline()
     val classes = conversion.entry.classesJar
@@ -1501,6 +1601,7 @@ class AndroidSimulatorCommand(
           icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty(),
           initialTitle = launcherInfo?.label ?: desktopPackage,
           initialWidthDp = DesktopLaunch.WIDTH_DP,
+          blockers = blockers,
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
@@ -1513,7 +1614,9 @@ class AndroidSimulatorCommand(
               },
           proxy =
             sandboxProperties[PROXY_SOCKET_PROPERTY]?.let { socket ->
-              { onBlocked -> SandboxProxy(File(socket), allowHosts, onBlocked).start() }
+              { onBlocked ->
+                SandboxProxy(File(socket), allowHosts, allowHostPorts, onBlocked).start()
+              }
             },
         )
       desktopSession = session
@@ -2317,8 +2420,63 @@ class AndroidSimulatorCommand(
     /** `--sandbox-network`: the shell's proxy, no network at all, or the host's own. */
     val SANDBOX_NETWORKS = listOf("proxy", "none", "host")
 
+    /**
+     * What a desktop launch's simulator is told that the runtime warm-up's must not be: where to
+     * draw (the shell's frame file), the proxy, its temporary directory.
+     */
+    val DESKTOP_ONLY_PROPERTIES =
+      setOf(
+        "robolectric.recordVideo",
+        "robolectric.videoPath",
+        "composeai.simulator.desktop",
+        "composeai.simulator.proxySocket",
+        "composeai.simulator.proxyPort",
+        "java.io.tmpdir",
+      )
+
+    /**
+     * Runs [command], the simulator on its own system package (no app), until its session answers a
+     * `ping`, which is after Robolectric has set up its sandbox and so copied its native runtime
+     * assets; then ends it. True when it got there. (Its `ready` never comes: with no app, no
+     * activity stays on screen.)
+     */
+    fun warmRuntime(command: List<String>, verbose: Boolean, log: File): Boolean {
+      val started = System.nanoTime()
+      val builder = ProcessBuilder(command).redirectError(log)
+      SimulatorSupervisor.DISPLAY_VARIABLES.forEach(builder.environment()::remove)
+      val process = builder.start()
+      process.outputStream.write("{\"id\":\"warm\",\"cmd\":\"ping\"}\n".toByteArray())
+      process.outputStream.flush()
+      val ready = java.util.concurrent.CompletableFuture<Boolean>()
+      Thread(
+          {
+            process.inputStream.bufferedReader().useLines { lines ->
+              ready.complete(lines.any { it.contains("\"id\":\"warm\"") })
+            }
+            ready.complete(false)
+          },
+          "runtime-warm-up",
+        )
+        .apply { isDaemon = true }
+        .start()
+      val ok = runCatching { ready.get(WARM_UP_TIMEOUT_S, TimeUnit.SECONDS) }.getOrDefault(false)
+      runCatching { process.outputStream.close() }
+      if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
+      if (verbose) {
+        System.err.println(
+          "compose-preview android-simulator: warmed the sandbox's runtime assets in " +
+            "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} ms" +
+            if (ok) "" else " (it did not come up; launches copy them each time)",
+        )
+      }
+      return ok
+    }
+
+    private const val WARM_UP_TIMEOUT_S = 180L
+
     /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
     const val PROXY_SOCKET_PROPERTY = "composeai.simulator.proxySocket"
+    const val PROXY_PORT_PROPERTY = "composeai.simulator.proxyPort"
 
     /**
      * What `--network` takes (`NetworkModel.Mode` in `:simulator-host`, plus `airplane`), which the
@@ -2591,11 +2749,15 @@ class AndroidSimulatorCommand(
                               (default: the platform's data directory, android-simulator/apps/
                               <package>).
         --no-profile          With --desktop, start from nothing and keep nothing.
+        --blockers            Print what the APK uses that the simulator cannot run (native
+                              libraries without a desktop build, Play APIs it does not
+                              simulate) or only simulates, as JSON, and exit.
         --links <policy>      With --desktop, what a web link the app opens does: ask (once a
                               session; the default), open, or block.
         --sandbox <mode>      With --desktop, the app's sandbox: auto (the default: bubblewrap
                               on Linux where it runs, else none with a warning), bwrap (fail
-                              without it), or none. The app and its converter then see the
+                              without it), seatbelt (macOS's sandbox-exec; opt-in, untested),
+                              or none. The app and its converter then see the
                               system's software, their own jars and caches, the app's profile
                               and the shell's shared directory, and nothing else of yours.
         --no-sandbox          Same as --sandbox none: for a container that forbids user
@@ -2603,7 +2765,12 @@ class AndroidSimulatorCommand(
         --sandbox-network <n> With a sandbox, the app's network: proxy (the default: through
                               the shell, which records each host), none, or host (unfiltered).
         --allow-host <host>   With the proxy, a host the app may reach (repeatable; a domain
-                              takes its subdomains); without any, every host.
+                              takes its subdomains); without any, every host. Never this
+                              machine's own loopback.
+        --allow-host-ports <ports>
+                              With the proxy, ports of this machine's own loopback the app
+                              may reach as 10.0.2.2 (a local backend, the Firebase
+                              emulators), e.g. 8080,9099.
         --headless            No window (the default when there is no display).
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax

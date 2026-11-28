@@ -1744,7 +1744,15 @@ nothing else of the machine is: not `~`, not `/tmp`, not the display. The conver
 cache entry and has no network. `--sandbox auto` (the default) uses bubblewrap where it runs and
 otherwise says why and runs unsandboxed (no `bwrap`, user namespaces turned off, a container that
 forbids them, not Linux); `--sandbox bwrap` fails instead; `--no-sandbox` (`--sandbox none`) turns
-it off. macOS's Seatbelt is not done yet.
+it off.
+
+On macOS, `--sandbox seatbelt` runs the app under Seatbelt (`sandbox-exec`) with a profile that
+denies everything but the system's software, the same paths and the proxy. It has not been run on a
+Mac yet, so `auto` stays unsandboxed there and says so. It differs from bubblewrap in three ways.
+Paths are filtered, not remapped, so the runtime-asset cache is a symbolic link. There is no network
+namespace: the profile allows the proxy's socket and the relay's one loopback port, fixed before
+launch, so the host's other loopback services stay out of reach. And there is no private `/tmp`:
+the app's temporary directory is in the shared one, as on Linux.
 
 The sandboxed app's only network is the shell's proxy (`--sandbox-network proxy`): an HTTP proxy on a
 Unix socket the sandbox binds in, which the simulator's `ProxyRelay` makes the JVM's `http.proxyHost`
@@ -1752,10 +1760,32 @@ and `https.proxyHost`, so OkHttp, `HttpURLConnection` and Ktor go through it. It
 (HTTPS) and plain HTTP, goes out through the host's own proxy when the shell's JVM has one, and with
 `--allow-host` (repeatable; `example.com` takes its subdomains) refuses every other host, which the
 window's status line says. A raw socket that skips the proxy goes nowhere. `--sandbox-network none`
-has no network at all; `host` is the host's, unfiltered. The emulator's host alias, `10.0.2.2`, reaches
-the host's own services only with `host`: otherwise it is the sandbox's private loopback, so a
-sandboxed app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
+has no network at all; `host` is the host's, unfiltered. The proxy refuses the host's own loopback
+under every name (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`, and a name that resolves to one), and
+inside the sandbox `localhost` is the sandbox's own. The emulator's host alias, `10.0.2.2`, goes
+through the proxy to the host's loopback, but only on the ports `--allow-host-ports` lists
+(`--allow-host-ports 8080,9099` for a local backend or the Firebase emulator suite), so a sandboxed
+app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
 host the app reached or was refused, with counts.
+
+Robolectric unpacks about 160 MB of fonts, ICU data and hyphenation patterns into
+`java.io.tmpdir` on every start that finds them missing, and a sandbox's temporary directory is
+always new. So the first sandboxed launch boots the system image once, unsandboxed and with no app,
+into `~/.cache/composeai/simulator/sandbox-runtime/` (about 6 s; its log is `warm-up.log`
+there), and every sandboxed launch after binds that copy in read-only. An app cannot change what
+the next app reads. A different simulator build or SDK warms a new copy.
+
+`--blockers` lists what the APK uses that the simulator cannot run, and exits: native libraries
+with no desktop build, and the Google Play services and Play APIs it calls, each `unavailable`,
+`degrades` (the app's own fallback takes over: a crash reporter's NDK half, ads) or `simulated`.
+`--desktop` prints the same before the window opens, the window's status line names the
+`unavailable` ones, and the `desktop` command answers them as `blockers`.
+
+```
+android-simulator app.apk --blockers
+{"apk":"app.apk","blockers":[{"kind":"native","name":"libsqlcipher.so","status":"unavailable",
+  "detail":"no desktop build; loading it fails with UnsatisfiedLinkError"}, ...]}
+```
 
 The window's View menu shows the frame rate and how long a frame takes from capture to the
 screen. The `desktop` command answers the same, with where the window is on the screen; `size`

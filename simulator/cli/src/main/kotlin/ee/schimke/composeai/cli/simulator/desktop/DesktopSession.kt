@@ -54,6 +54,8 @@ internal class DesktopSession(
     null,
   /** The app's launcher icon at a few sizes, for the window and the dock; none for Java's. */
   icons: List<java.awt.Image> = emptyList(),
+  /** What the APK uses that the simulator cannot run or only simulates ([ApkBlockers]). */
+  private val blockers: List<ee.schimke.composeai.cli.simulator.ApkBlockers.Finding> = emptyList(),
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -142,6 +144,17 @@ internal class DesktopSession(
         // The window may have been sized by the window manager before the app was there.
         val size = window.panelSizeDp()
         if (size.width > 0 && size.height > 0) resize(size.width, size.height, window.dpi)
+        val unavailable = blockers.filter {
+          it.status == ee.schimke.composeai.cli.simulator.ApkBlockers.Status.UNAVAILABLE
+        }
+        if (unavailable.isNotEmpty()) {
+          window.notice(
+            "Won't work here: " +
+              unavailable
+                .joinToString(", ") { it.name }
+                .let { if (it.length > 90) it.take(87) + "…" else it },
+          )
+        }
       }
       "activity" ->
         (json["title"] as? JsonPrimitive)
@@ -218,6 +231,7 @@ internal class DesktopSession(
       if (saving) put("saving", true)
       lastSave?.let { put("lastSave", it) }
       put("mirrors", broker.mirrors.size)
+      put("blockers", ee.schimke.composeai.cli.simulator.ApkBlockers.toJson(blockers))
       network?.let { proxy ->
         put(
           "network",

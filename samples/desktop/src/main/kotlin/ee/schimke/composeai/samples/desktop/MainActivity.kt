@@ -217,7 +217,23 @@ class MainActivity : ComponentActivity() {
       val process = ProcessBuilder("/bin/sh", "-c", "id").start()
       check(process.waitFor() == 0)
     }
-    done("probe: home-read=$read home-write=$write http=$http raw=$raw exec=$exec")
+    // A server on the host's own loopback (the check starts one on 8765): as the emulator's host
+    // alias, and as the loopback, which inside a sandbox is the sandbox's own.
+    fun local(url: String): String =
+      try {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 5_000
+        "ok ${connection.responseCode}".also { connection.disconnect() }
+      } catch (e: Throwable) {
+        "blocked"
+      }
+    val alias = local("http://10.0.2.2:8765/")
+    val loopback = local("http://127.0.0.1:8765/")
+    done(
+      "probe: home-read=$read home-write=$write http=$http raw=$raw exec=$exec " +
+        "host-alias=$alias host-loopback=$loopback",
+    )
   }
 
   private fun describe(uri: Uri): String {

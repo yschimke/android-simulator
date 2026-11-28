@@ -209,8 +209,8 @@ is the proxy. The proxy gives:
 - the simulated network's modes (`offline`, slow `cellular`), applied where the traffic actually
   goes.
 
-`10.0.2.2` → host routing stays opt-in for developers (`--host-network`), since it exposes the
-host's own services.
+`10.0.2.2` → host routing stays opt-in for developers, port by port (`--allow-host-ports`), since
+it exposes the host's own services.
 
 ### Several apps
 
@@ -226,8 +226,9 @@ By default, two desktop apps are as separate as two apps from different develope
    press, Escape as Back and the Ctrl shortcuts. This alone makes HTTP-only apps that need no
    sign-in usable every day.
 2. **Sandbox. Built for Linux.** The bubblewrap backend, the conversion sandbox and the network
-   proxy ([Phase 2 results](#phase-2-results)). Still to do: the Seatbelt backend for macOS, and a
-   pre-launch check that lists the APK's blockers (Play services, native libraries).
+   proxy ([Phase 2 results](#phase-2-results)), the pre-launch blockers check, and `10.0.2.2`
+   through the proxy. The Seatbelt backend for macOS is written and opt-in
+   (`--sandbox seatbelt`), but has not been run on a Mac.
 3. **Links back and packaging** (rows 3 and 10): scheme registration, single instance, launcher
    entries. Apps with an OAuth sign-in start working. **Packaging built**
    ([Phase 3 packaging](#phase-3-packaging)); links back and the single instance are not.
@@ -337,10 +338,44 @@ shell's JVM has one, can be limited to `--allow-host` hosts, and records each ho
 
 The usability check passes in the sandbox as before (the picked file and the saved document go
 through the shared directory), with the same latency. The converter converted the sample in 22.8 s in
-the sandbox, as outside. A launch to `ready` takes 7.5 to 8.1 s in the sandbox against 5.6 to 6.9 s
-outside, over three runs each; that second and a half is not broken down yet. Bubblewrap also ran
-as an unprivileged user here, and where it cannot run `--sandbox auto` says why and goes on
-unsandboxed.
+the sandbox, as outside. Bubblewrap also ran as an unprivileged user here, and where it cannot run
+`--sandbox auto` says why and goes on unsandboxed.
+
+A launch to `ready` first took 7.5 to 8.1 s in the sandbox against 5.6 to 6.9 s outside. The
+startup timings put nearly all of the difference in `applicationMs`. Robolectric copies its native
+runtime's assets (about 160 MB of fonts, ICU and hyphenation data) into `java.io.tmpdir` whenever
+they are missing there, and the sandbox's is new each time. The shell now warms them once,
+unsandboxed: it boots the system image with no app (about 6 s), into a cache keyed by the
+simulator's jars and SDK. Each sandboxed launch then binds that copy in read-only, so an app cannot
+plant something the next one parses. Launch to `ready` is now 6.2 to 6.3 s sandboxed against 5.3
+to 5.6 s outside. The half second left is in `firstActivityMs` and is not broken down.
+
+Unsandboxed runs still leave a full copy of the assets in `/tmp/robolectric-nativeruntime-assets`
+for each simulator build's jar timestamp. This container had gathered about 3 GB of them. That
+predates the sandbox and is not fixed here.
+
+`10.0.2.2` and loopback, probed with a server on the host's `127.0.0.1:8765`:
+
+| | `--no-sandbox` | `--sandbox bwrap` | `--allow-host-ports 8765` |
+| --- | --- | --- | --- |
+| `http://10.0.2.2:8765/` | 200 | 403 from the proxy | 200, through the proxy |
+| `http://127.0.0.1:8765/` | 200 | refused (the sandbox's own loopback) | refused |
+
+Before this, the in-sandbox relay sent every request to the proxy, `localhost` included (an empty
+`http.nonProxyHosts`), and the proxy forwarded it to the host's loopback. A sandboxed app could
+reach anything listening on the host's `127.0.0.1`. The proxy now refuses the loopback under every
+name, including a name that resolves to it, and the relay keeps loopback inside the sandbox.
+
+Seatbelt (`--sandbox seatbelt`) is written from the same policy, a deny-by-default profile, and
+its tests check the profile's text. It has not run on a Mac, so `auto` does not choose it. Seatbelt
+filters rather than remaps, and it has no network namespace. So the asset cache is a symbolic link
+the sandbox makes before the command starts, and the proxy relay's port is fixed before launch so
+the profile can allow that one loopback port. The program can stat the directories above its paths,
+which resolving a path needs; it cannot list them.
+
+`--blockers` was tried on the sample with a fake `libsqlcipher.so` and `libsentry.so` added: the
+first is `unavailable` and the second `degrades`. A first version cut the host's library names at
+the first dot, so it reported `libandroidx.graphics.path.so` as missing although it was there.
 
 Found on the way:
 

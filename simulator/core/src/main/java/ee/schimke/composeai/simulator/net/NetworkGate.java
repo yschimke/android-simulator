@@ -143,6 +143,13 @@ public final class NetworkGate {
     open.remove(socket);
   }
 
+  /**
+   * Whether requests to the host alias go through the JVM's proxy rather than straight to {@code
+   * 127.0.0.1}: in a sandbox ({@code android-simulator --desktop}), whose own loopback is not the
+   * host's, the desktop shell's proxy takes them to the host's loopback at the ports allowed.
+   */
+  public static volatile boolean hostAliasViaProxy;
+
   /** Android Emulator (AVD) alias for the host loopback interface. */
   public static final String EMULATOR_HOST_ALIAS = "10.0.2.2";
 
@@ -281,7 +288,7 @@ public final class NetworkGate {
     public List<java.net.Proxy> select(URI uri) {
       if (delegate == null
           || unreachable(uri.getHost())
-          || isEmulatorHostAlias(uri.getHost())) {
+          || (isEmulatorHostAlias(uri.getHost()) && !hostAliasViaProxy)) {
         return Collections.singletonList(java.net.Proxy.NO_PROXY);
       }
       return delegate.select(uri);

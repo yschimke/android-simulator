@@ -1,0 +1,197 @@
+package ee.schimke.composeai.cli.simulator
+
+import java.io.File
+import java.util.zip.ZipFile
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * What in an APK the simulator cannot run, or only simulates, found before it starts: the native
+ * libraries it has no desktop build of, and the Google Play services and Play APIs it calls.
+ * `--desktop` prints these before the window opens, and `--blockers` prints them and exits, so a
+ * person learns why an app will not work before waiting for it to fail.
+ */
+internal object ApkBlockers {
+
+  enum class Status(val id: String) {
+    /** Calls fail: a native library that will not load, an API with nothing behind it. */
+    UNAVAILABLE("unavailable"),
+    /** The app's own fallback takes over: a crash reporter's native half, ads. */
+    DEGRADES("degrades"),
+    /** The simulator answers it in Play services' place. */
+    SIMULATED("simulated"),
+  }
+
+  data class Finding(val kind: String, val name: String, val status: Status, val detail: String) {
+    fun toJson(): JsonObject = buildJsonObject {
+      put("kind", kind)
+      put("name", name)
+      put("status", status.id)
+      put("detail", detail)
+    }
+
+    fun line(): String = "$kind $name: ${status.id} — $detail"
+  }
+
+  /**
+   * Native libraries known to catch their own load failure and carry on without it
+   * (design/SIMULATOR_NATIVE_LIBRARIES.md): crash reporters' NDK halves, DataStore's counter.
+   */
+  private val SELF_DEGRADING =
+    listOf("sentry", "crashlytics", "bugsnag", "datadog", "datastore_shared_counter")
+
+  /** Play APIs by their package, as the simulator stands with each. */
+  private val PLAY_APIS: List<Triple<String, String, Status>> =
+    listOf(
+      Triple("com/google/android/gms/wearable/", "Wearable Data Layer", Status.SIMULATED),
+      Triple("com/google/android/gms/auth/", "Sign-in and Identity", Status.SIMULATED),
+      Triple("com/google/android/gms/fido/", "FIDO2", Status.SIMULATED),
+      Triple("com/google/android/gms/location/", "Location", Status.SIMULATED),
+      Triple("com/google/android/gms/maps/", "Maps", Status.SIMULATED),
+      Triple("com/google/android/gms/wallet/", "Pay and Wallet", Status.SIMULATED),
+      Triple("com/google/android/gms/pay/", "Pay and Wallet", Status.SIMULATED),
+      Triple("com/google/android/gms/cast/", "Cast", Status.SIMULATED),
+      Triple("com/android/billingclient/", "Play Billing", Status.SIMULATED),
+      Triple("com/google/android/play/core/appupdate/", "Play In-App Updates", Status.SIMULATED),
+      Triple("com/google/android/play/core/review/", "Play In-App Reviews", Status.SIMULATED),
+      Triple("com/google/firebase/messaging/", "Firebase Cloud Messaging", Status.SIMULATED),
+      // Before their families' wider prefixes below: the first match names the API.
+      Triple(
+        "com/google/android/gms/nearby/connection/",
+        "Nearby Connections",
+        Status.SIMULATED,
+      ),
+      Triple("com/google/android/gms/home/", "Home and Matter", Status.SIMULATED),
+      Triple("com/google/android/gms/threadnetwork/", "Thread network", Status.SIMULATED),
+      Triple("com/google/mlkit/vision/codescanner/", "Code scanner", Status.SIMULATED),
+      Triple("com/google/mlkit/vision/documentscanner/", "Document scanner", Status.SIMULATED),
+      Triple("com/android/installreferrer/", "Play Install Referrer", Status.SIMULATED),
+      Triple("androidx/health/connect/client/", "Health Connect", Status.SIMULATED),
+      Triple("com/google/android/gms/ads/", "Mobile Ads", Status.DEGRADES),
+      Triple("com/google/android/gms/safetynet/", "SafetyNet", Status.UNAVAILABLE),
+      Triple("com/google/android/play/core/integrity/", "Play Integrity", Status.UNAVAILABLE),
+      Triple("com/google/android/play/integrity/", "Play Integrity", Status.UNAVAILABLE),
+      Triple("com/google/android/gms/fitness/", "Fit", Status.UNAVAILABLE),
+      Triple("com/google/android/gms/nearby/", "Nearby", Status.UNAVAILABLE),
+      Triple("com/google/android/gms/games/", "Play Games", Status.UNAVAILABLE),
+      Triple("com/google/android/gms/drive/", "Drive", Status.UNAVAILABLE),
+      Triple("com/google/mlkit/", "ML Kit", Status.UNAVAILABLE),
+      Triple("com/google/android/gms/vision/", "Mobile Vision", Status.UNAVAILABLE),
+    )
+
+  /**
+   * The findings for an APK carrying [nativeLibraries] (load names), of which the host has builds
+   * of [hostLibraries], and whose converted classes are [classNames] (`a/b/C.class` entries). Pure.
+   */
+  fun find(
+    nativeLibraries: Set<String>,
+    hostLibraries: Set<String>,
+    classNames: Sequence<String>,
+  ): List<Finding> {
+    val findings = mutableListOf<Finding>()
+    for (library in nativeLibraries.sorted()) {
+      if (library in hostLibraries) continue
+      val degrades = SELF_DEGRADING.any { library.contains(it, ignoreCase = true) }
+      findings +=
+        Finding(
+          "native",
+          "lib$library.so",
+          if (degrades) Status.DEGRADES else Status.UNAVAILABLE,
+          if (degrades) "no desktop build; the library carries on without it"
+          else "no desktop build; loading it fails with UnsatisfiedLinkError",
+        )
+    }
+    val apis = PLAY_APIS.map { it.first }.toSet()
+    val seen = linkedSetOf<String>()
+    for (name in classNames) {
+      if (!name.endsWith(".class")) continue
+      apis.firstOrNull { name.startsWith(it) }?.let(seen::add)
+    }
+    // Play services APIs the table does not name: none of them is simulated.
+    val others = sortedSetOf<String>()
+    for (name in classNames) {
+      if (!name.startsWith(GMS) || apis.any { name.startsWith(it) }) continue
+      val api = name.removePrefix(GMS).substringBefore('/', "")
+      if (api.isNotEmpty() && api !in GMS_PLUMBING) others += api
+    }
+    for ((prefix, label, status) in
+      PLAY_APIS.filter { it.first in seen }.distinctBy { it.second }) {
+      findings +=
+        Finding(
+          "play",
+          label,
+          status,
+          when (status) {
+            Status.SIMULATED -> "answered by the simulator in Play services' place"
+            Status.DEGRADES -> "no Play services behind it; the app should carry on without"
+            Status.UNAVAILABLE -> "not simulated; its calls fail (API_UNAVAILABLE)"
+          },
+        )
+    }
+    for (api in others) {
+      findings +=
+        Finding("play", "Play services $api", Status.UNAVAILABLE, "not simulated; its calls fail")
+    }
+    return findings.sortedBy { it.status.ordinal }
+  }
+
+  /** [find] over an APK file and its converted classes jar. */
+  fun of(apk: File, classesJar: File, hostLibraries: Set<String>): List<Finding> {
+    val natives =
+      ee.schimke.composeai.cli.HostNativesProvision.readApk(apk)?.libraries ?: emptySet()
+    val names = runCatching {
+      ZipFile(classesJar).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+    }
+      .getOrDefault(emptyList())
+    return find(natives, hostLibraries, names.asSequence())
+  }
+
+  /**
+   * The load names of the libraries in [dirs], the host builds a launch puts on its path: the file
+   * name without `lib` and its extension (`.so`, `.so.1`, `.dylib`, `.dll`). A load name can have
+   * dots of its own: `libandroidx.graphics.path.so` is `androidx.graphics.path`.
+   */
+  fun hostLibrariesIn(dirs: List<File>): Set<String> =
+    dirs
+      .flatMap { it.listFiles().orEmpty().toList() }
+      .mapNotNull { file -> LIBRARY_FILE.matchEntire(file.name)?.groupValues?.get(1) }
+      .toSet()
+
+  private val LIBRARY_FILE = Regex("""(?:lib)?(.+?)\.(?:so(?:\.\d+)*|dylib|dll)""")
+
+  fun toJson(findings: List<Finding>): JsonArray = JsonArray(findings.map { it.toJson() })
+
+  private const val GMS = "com/google/android/gms/"
+
+  /** Play services' client libraries' own plumbing, which every API pulls in. */
+  private val GMS_PLUMBING =
+    setOf(
+      "common",
+      "tasks",
+      "internal",
+      "dynamic",
+      "dynamite",
+      "flags",
+      "base",
+      "stats",
+      "measurement",
+      "measurement_base",
+      "ads_identifier",
+      "appset",
+      "cloudmessaging",
+      "iid",
+      "gcm",
+      "clearcut",
+      "phenotype",
+      "security",
+      "signin",
+      "util",
+      "actions",
+      "auth_api",
+      "basement",
+      "R",
+      "BuildConfig",
+    )
+}
