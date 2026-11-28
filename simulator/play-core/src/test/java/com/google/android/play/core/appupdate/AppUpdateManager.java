@@ -10,6 +10,11 @@ public interface AppUpdateManager {
   boolean startUpdateFlowForResult(
       AppUpdateInfo appUpdateInfo, int appUpdateType, Activity activity, int requestCode);
 
+  boolean startUpdateFlowForResult(
+      AppUpdateInfo appUpdateInfo,
+      androidx.activity.result.ActivityResultLauncher<?> launcher,
+      Object options);
+
   Task<Integer> startUpdateFlow(AppUpdateInfo appUpdateInfo, Activity activity, Object options);
 
   Task<Void> completeUpdate();

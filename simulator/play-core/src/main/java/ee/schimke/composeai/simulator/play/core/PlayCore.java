@@ -48,11 +48,15 @@ public final class PlayCore {
   public static final int INSTALL_STATUS_CANCELED = 6;
   public static final int INSTALL_STATUS_DOWNLOADED = 11;
 
+  private static final String ACTION_UPDATE_FLOW =
+      "ee.schimke.composeai.simulator.PLAY_UPDATE_FLOW";
+
   private static volatile PlayCore active;
 
   private final Application app;
   private final Executor main;
   private volatile Navigator navigator;
+  private volatile Navigator attachedNavigator;
 
   private volatile int updateAvailability = UPDATE_NOT_AVAILABLE;
   private volatile int availableVersionCode = 0;
@@ -90,6 +94,18 @@ public final class PlayCore {
     }
     if (navigator != null) {
       engine.navigator = navigator;
+      if (engine.attachedNavigator != navigator) {
+        engine.attachedNavigator = navigator;
+        navigator.addSystemUi(
+            (intent, requestCode, requester) -> {
+              if (intent == null || !ACTION_UPDATE_FLOW.equals(intent.getAction())) return false;
+              int rc = intent.getIntExtra("SIM_UPDATE_RESULT", Activity.RESULT_OK);
+              if (requester != null) {
+                navigator.deliverResult(requester, requestCode, rc, new Intent());
+              }
+              return true;
+            });
+      }
     }
     return engine;
   }
@@ -230,12 +246,18 @@ public final class PlayCore {
     int updateType = extractUpdateType(args);
     if (!isUpdateTypeAllowed(updateType)) return false;
     Activity activity = null;
+    Object launcher = null;
     int requestCode = 0;
     for (Object arg : args) {
       if (arg instanceof Activity) activity = (Activity) arg;
       else if (arg instanceof Integer) requestCode = (Integer) arg;
+      else if (isActivityResultLauncher(arg)) launcher = arg;
     }
     int resultCode = runUpdateFlow(updateType, loader);
+    if (launcher != null) {
+      launchViaActivityResultLauncher(launcher, resultCode, loader);
+      return true;
+    }
     Navigator nav = this.navigator;
     if (nav != null && activity != null) {
       Activity finalActivity = activity;
@@ -243,6 +265,110 @@ public final class PlayCore {
       main.execute(() -> nav.deliverResult(finalActivity, finalCode, resultCode, new Intent()));
     }
     return true;
+  }
+
+  private static boolean isActivityResultLauncher(Object arg) {
+    if (arg == null) return false;
+    for (Class<?> c = arg.getClass(); c != null; c = c.getSuperclass()) {
+      if ("androidx.activity.result.ActivityResultLauncher".equals(c.getName())) return true;
+    }
+    return false;
+  }
+
+  private static boolean isActivityResultRegistry(Class<?> cls) {
+    for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+      if ("androidx.activity.result.ActivityResultRegistry".equals(c.getName())) return true;
+    }
+    return false;
+  }
+
+  private boolean dispatchViaActivityResultRegistry(Object launcher, int resultCode) {
+    Object registry = null;
+    List<String> candidateKeys = new java.util.ArrayList<>();
+    for (Class<?> c = launcher.getClass(); c != null; c = c.getSuperclass()) {
+      for (Field f : c.getDeclaredFields()) {
+        try {
+          f.setAccessible(true);
+          Object val = f.get(launcher);
+          if (val == null) continue;
+          if (registry == null && isActivityResultRegistry(val.getClass())) {
+            registry = val;
+          } else if (val instanceof String) {
+            candidateKeys.add((String) val);
+          }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+      }
+    }
+    if (registry == null || candidateKeys.isEmpty()) return false;
+    Integer requestCode = findRequestCode(registry, candidateKeys);
+    if (requestCode == null) return false;
+    Object finalRegistry = registry;
+    int finalRequestCode = requestCode;
+    main.execute(
+        () -> {
+          try {
+            Method dispatch =
+                finalRegistry
+                    .getClass()
+                    .getMethod("dispatchResult", int.class, int.class, Intent.class);
+            dispatch.setAccessible(true);
+            dispatch.invoke(
+                finalRegistry, finalRequestCode, resultCode, app != null ? new Intent() : null);
+          } catch (ReflectiveOperationException | RuntimeException ignored) {
+          }
+        });
+    return true;
+  }
+
+  private static Integer findRequestCode(Object registry, List<String> keys) {
+    for (Class<?> c = registry.getClass(); c != null; c = c.getSuperclass()) {
+      for (Field f : c.getDeclaredFields()) {
+        if (!java.util.Map.class.isAssignableFrom(f.getType())) continue;
+        try {
+          f.setAccessible(true);
+          Object raw = f.get(registry);
+          if (!(raw instanceof java.util.Map<?, ?>)) continue;
+          java.util.Map<?, ?> map = (java.util.Map<?, ?>) raw;
+          for (String key : keys) {
+            Object v = map.get(key);
+            if (v instanceof Integer) return (Integer) v;
+          }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+      }
+    }
+    return null;
+  }
+
+  private void launchViaActivityResultLauncher(
+      Object launcher, int resultCode, ClassLoader loader) {
+    if (dispatchViaActivityResultRegistry(launcher, resultCode)) return;
+    if (app == null) return;
+    main.execute(
+        () -> {
+          try {
+            Intent flowIntent =
+                new Intent(ACTION_UPDATE_FLOW).putExtra("SIM_UPDATE_RESULT", resultCode);
+            android.app.PendingIntent pi =
+                android.app.PendingIntent.getActivity(
+                    app,
+                    0,
+                    flowIntent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                        | android.app.PendingIntent.FLAG_IMMUTABLE);
+            Class<?> builderCls =
+                Class.forName(
+                    "androidx.activity.result.IntentSenderRequest$Builder", false, loader);
+            Object builder =
+                builderCls.getConstructor(android.app.PendingIntent.class).newInstance(pi);
+            Object req = builderCls.getMethod("build").invoke(builder);
+            Method launch = launcher.getClass().getMethod("launch", Object.class);
+            launch.setAccessible(true);
+            launch.invoke(launcher, req);
+          } catch (ReflectiveOperationException | RuntimeException ignored) {
+          }
+        });
   }
 
   private Object handleStartUpdateFlowTask(Object[] args, ClassLoader loader) {
@@ -415,27 +541,32 @@ public final class PlayCore {
     try {
       Class<?> cls = Class.forName(className, false, loader);
       if (cls.isInterface()) {
-        return Proxy.newProxyInstance(
-            loader, new Class<?>[] {cls}, (p, m, a) -> null);
-      }
-      try {
-        Constructor<?> noArg = cls.getDeclaredConstructor();
-        noArg.setAccessible(true);
-        return noArg.newInstance();
-      } catch (NoSuchMethodException ignored) {
+        return Proxy.newProxyInstance(loader, new Class<?>[] {cls}, (p, m, a) -> null);
       }
       if (java.lang.reflect.Modifier.isAbstract(cls.getModifiers())) {
-        // Abstract ReviewInfo in play:review 2.x has a package-private subclass zza.
+        // Abstract ReviewInfo in play:review 2.x has a package-private concrete subclass zza.
         try {
           Class<?> sub = Class.forName(cls.getPackage().getName() + ".zza", false, loader);
-          if (cls.isAssignableFrom(sub)) cls = sub;
+          if (cls.isAssignableFrom(sub)
+              && !java.lang.reflect.Modifier.isAbstract(sub.getModifiers())) {
+            cls = sub;
+          }
         } catch (ClassNotFoundException ignored) {
         }
       }
-      Field f = Unsafe.class.getDeclaredField("theUnsafe");
-      f.setAccessible(true);
-      Unsafe unsafe = (Unsafe) f.get(null);
-      return unsafe.allocateInstance(cls);
+      if (!java.lang.reflect.Modifier.isAbstract(cls.getModifiers())) {
+        try {
+          Constructor<?> noArg = cls.getDeclaredConstructor();
+          noArg.setAccessible(true);
+          return noArg.newInstance();
+        } catch (NoSuchMethodException | InstantiationException ignored) {
+        }
+        Field f = Unsafe.class.getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        Unsafe unsafe = (Unsafe) f.get(null);
+        return unsafe.allocateInstance(cls);
+      }
+      return null;
     } catch (Throwable ignored) {
       return null;
     }

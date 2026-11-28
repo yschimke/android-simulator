@@ -113,4 +113,31 @@ public class PlayCoreTest {
     playCore.command(new JSONObject().put("action", "clear"));
     assertEquals(0, playCore.reviewPromptCount());
   }
+
+  @Test
+  public void startUpdateFlowForResultWithActivityResultLauncherDispatchesResult()
+      throws Exception {
+    AppUpdateManager manager = (AppUpdateManager) playCore.createAppUpdateManager(loader);
+    playCore.command(new JSONObject().put("updateAvailable", true));
+
+    Task<AppUpdateInfo> infoTask = manager.getAppUpdateInfo();
+    drain();
+    assertTrue(infoTask.isSuccessful());
+
+    androidx.activity.result.ActivityResultRegistry registry =
+        new androidx.activity.result.ActivityResultRegistry();
+    androidx.activity.result.ActivityResultLauncher<Object> launcher =
+        registry.register("update_key", 901);
+
+    assertTrue(manager.startUpdateFlowForResult(infoTask.getResult(), launcher, null));
+    drain();
+    assertEquals(901, registry.lastRequestCode());
+    assertEquals(android.app.Activity.RESULT_OK, registry.lastResultCode());
+
+    playCore.command(new JSONObject().put("updateFlowOutcome", "canceled"));
+    assertTrue(manager.startUpdateFlowForResult(infoTask.getResult(), launcher, null));
+    drain();
+    assertEquals(901, registry.lastRequestCode());
+    assertEquals(android.app.Activity.RESULT_CANCELED, registry.lastResultCode());
+  }
 }
