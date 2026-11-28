@@ -231,6 +231,42 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aRuntimeClassTheAppLacksBlocksARelocationItsSignatureWouldSplit() throws Exception {
+    // `Maker.make(): Thing` is the runtime's alone; the app has no `Maker` to move. Relocating its
+    // `Thing` (which it would, for `Thing.extra()`) would make `Maker.make()` unresolvable, so the
+    // relocation is blocked and the failing call reported instead.
+    Path runtime =
+        jar(
+            "runtime",
+            Map.of(
+                "com/google/common/b/Thing", thing(false), "com/google/common/a/Maker", maker()));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKESTATIC,
+                          "com/google/common/a/Maker",
+                          "make",
+                          "()Lcom/google/common/b/Thing;",
+                          false);
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKEVIRTUAL, "com/google/common/b/Thing", "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertTrue(result.packages.isEmpty());
+    assertTrue(result.blocked.containsKey("com/google/common/b"));
+    assertEquals(1, result.issueCount);
+  }
+
+  @Test
   public void aTypeTheSimulatorsOwnCodeExchangesKeepsItsName() throws Exception {
     // The simulator's code calls `value()` on an app's `com/google/common/Fut` (as it handles Guava's
     // ListenableFuture for the AppSearch stand-in): the package moves, `Fut` does not.

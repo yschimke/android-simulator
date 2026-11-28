@@ -393,6 +393,14 @@ public final class LibraryRelocation {
       return model.colliding.contains(name) && renamed(name).equals(name);
     }
 
+    /**
+     * Whether a reference to [name] reaches the runtime's class: a colliding one left there, or
+     * one the runtime serves that the app has no copy of at all, and which cannot move.
+     */
+    private boolean servedByRuntime(String name) {
+      return fromRuntime(name) || (!model.classes.containsKey(name) && host.defines(name));
+    }
+
     private boolean relocatable(String pkg) {
       return model.packages.contains(pkg) && !blocked.contains(pkg) && !never(pkg + "/");
     }
@@ -406,7 +414,7 @@ public final class LibraryRelocation {
         String fromPkg = pkg(renamed(from.name));
         for (Ref ref : from.refs) {
           String owner = ref.owner;
-          if (fromRuntime(owner)) {
+          if (servedByRuntime(owner)) {
             runtimeRef(from, fromPkg, ref, round);
           } else if (model.classes.containsKey(owner)) {
             // A member the app's class inherits from a runtime one resolves there.
@@ -443,7 +451,8 @@ public final class LibraryRelocation {
           problem != null
               ? problem
               : "passes the app's own " + mismatch.replace('/', '.') + " for the runtime's";
-      if (!pinned.contains(owner) && relocatable(pkg(owner))) {
+      // Only a class the app has its own copy of can move.
+      if (model.classes.containsKey(owner) && !pinned.contains(owner) && relocatable(pkg(owner))) {
         round.relocate.add(pkg(owner));
         round.why.putIfAbsent(pkg(owner), describe(from, ref) + ": " + why);
       } else if (mismatch != null) {
@@ -470,7 +479,7 @@ public final class LibraryRelocation {
       Deque<String> interfaces = new ArrayDeque<>();
       Set<String> seen = new HashSet<>();
       for (String type = owner; type != null && seen.add(type); ) {
-        if (fromRuntime(type)) return declares(type, ref, method) ? type : null;
+        if (servedByRuntime(type)) return declares(type, ref, method) ? type : null;
         AppClass app = model.classes.get(type);
         if (app == null) break;
         if ((method ? app.methodAccess : app.fieldAccess).containsKey(key)) return null;
@@ -480,7 +489,7 @@ public final class LibraryRelocation {
       while (!interfaces.isEmpty()) {
         String type = interfaces.poll();
         if (!seen.add(type)) continue;
-        if (fromRuntime(type)) {
+        if (servedByRuntime(type)) {
           if (declares(type, ref, method)) return type;
           continue;
         }
