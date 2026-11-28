@@ -198,6 +198,8 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services Nearby Connections (Nearby, ConnectionsClient).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.class);
           // Play services Home / Matter commissioning & Thread Network.
           ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult.class,
@@ -489,6 +491,7 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.NEARBY);
       builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.MATTER);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult
