@@ -210,10 +210,14 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
       ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.install(app);
     }
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
@@ -569,6 +573,8 @@ public final class Session {
       case "maps":
       case "playCore":
       case "pay":
+      case "referrer":
+      case "blockstore":
         return true;
       default:
         return false;
@@ -619,6 +625,17 @@ public final class Session {
         && "ads".equals(name)
         && ee.schimke.composeai.simulator.gms.ads.GmsAds.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
+    }
+    if (emulated == null
+        && "referrer".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
+      emulated =
+          ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current().command(c);
+    }
+    if (emulated == null
+        && "blockstore".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);

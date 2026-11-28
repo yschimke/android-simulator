@@ -197,7 +197,11 @@ public final class SimulatorSandbox {
           // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services utilities (ProviderInstaller, Trusted Time, Block Store).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class);
       // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
       if (DataLayerLink.enabled()) {
         shadows.addShadowClasses(ShadowWearable.class);
@@ -208,7 +212,11 @@ public final class SimulatorSandbox {
           // Play Core (In-App Updates and In-App Reviews).
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
-          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class);
+          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
+          // Play Install Referrer.
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.class,
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.ShadowBuilder
+              .class);
     }
     // By name: loading these classes here, outside the sandbox, would load Robolectric's shadows
     // and the framework classes they name (android.app.UiAutomation) into this class loader, and
@@ -450,6 +458,12 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.PROVIDER_INSTALLER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.TRUSTED_TIME);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.BLOCKSTORE);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       builder.addInstrumentedClass(
@@ -458,6 +472,11 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient
+              .INSTALL_REFERRER_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.BUILDER);
     }
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
