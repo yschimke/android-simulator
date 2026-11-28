@@ -26,7 +26,8 @@ of four fixes applies to it. Then it describes the mechanism that now serves hos
 - **Rive draws.** `host-natives/rive` builds `librive-android` from rive-android's sources.
   `RiveAnimationView` uses its Canvas renderer, and the simulator's `TextureView` takes the frames
   Rive draws with `Surface.lockCanvas`; the Compose API (`app.rive.Rive`) uses its GL renderer on
-  the host's own EGL ([the rive-android host build](#the-rive-android-host-build)).
+  the host's own EGL: Mesa on Linux, ANGLE (over Metal) shipped beside the library on macOS
+  ([the rive-android host build](#the-rive-android-host-build)).
 - **Several more libraries have an upstream host build at the same version**: Realm Kotlin,
   ObjectBox and ONNX Runtime. Each has an open issue for what stands in the way.
 - **Conscrypt needs nothing.** The simulator never loads the APK's `org.conscrypt` classes;
@@ -170,7 +171,7 @@ All four crash reporters degrade: the app runs, and only native crash capture is
 | Library | Natives | Load site and handler | Strategy |
 | --- | --- | --- | --- |
 | Fresco (`imagepipeline-native`, `animated-gif`, `nativeimagetranscoder` 3.9.0) | `libimagepipeline.so` and others | Through SoLoader, whose 0.12.1 `loadLibraryOnNonAndroid` calls `System.loadLibrary` | Not checked whether Fresco's default pipeline needs them |
-| Rive (`app.rive:rive-android` 11.17.0) | `librive-android.so`, `libc++_shared.so` (a dependency, never loaded by name) | `Rive.NativeLoader` logs, then rethrows `UnsatisfiedLinkError` from `Rive.init` | **C: built here** (`host-natives/rive`, Linux and macOS), Canvas renderer only |
+| Rive (`app.rive:rive-android` 11.17.0) | `librive-android.so`, `libc++_shared.so` (a dependency, never loaded by name) | `Rive.NativeLoader` logs, then rethrows `UnsatisfiedLinkError` from `Rive.init` | **C: built here** (`host-natives/rive`, Linux and macOS): the Canvas renderer, and the GL renderer (Compose API) on the host's OpenGL ES |
 | Filament (`filament-android`, `gltfio-android` 1.77.3), SceneView 4.65.0 | `libfilament-jni.so`, `libgltfio-jni.so` | `Filament.<clinit>`, no handler | Out of scope (GPU) |
 | MapLibre (`org.maplibre.gl:android-sdk` 2026.11.2-globe) | `libmaplibre.so` | `SystemLibraryLoader.load`, no handler | Out of scope (GPU) |
 | WebRTC (`io.getstream:stream-webrtc-android` 1.3.10) | `libjingle_peerconnection_so.so` | `NativeLibrary.DefaultLoader.load`, no handler | Out of scope (camera, audio) |
@@ -374,7 +375,8 @@ to Canvas wherever its GPU renderer does not start, emulators included.
   `SurfaceTexture`. The simulator's `SimulatorShadowEGL14` answers those calls with tagged tokens
   and remembers each window surface's `Surface`. The host build's EGL calls go to
   `host/HostEgl.cpp` (redirected in its stand-in `EGL/egl.h`), which loads the host's EGL (Mesa's
-  surfaceless platform where there is one), gives each token a real ES 3 context and an offscreen
+  surfaceless platform where there is one; on macOS, the `libEGL.dylib` beside the library: ANGLE
+  over Metal, the same build as Filament's, shipped as the archive's `files`), gives each token a real ES 3 context and an offscreen
   pbuffer at the window's size, and on `eglSwapBuffers` reads the frame back and hands it to
   `SimulatorShadowEGL14.present`, which draws it into the `Surface` and so the view. Mesa's
   llvmpipe is enough: Rive draws in its MSAA mode, as on a GPU without pixel-local storage. Where
@@ -384,12 +386,11 @@ to Canvas wherever its GPU renderer does not start, emulators included.
 - **Verification.** `host-natives.yml`'s `verify-rive` jobs (Linux, and macOS on arm64) add the
   fresh build to a local index and run [`samples/rive`](../../samples/rive) in the simulator
   (`simulator_smoke.py --check rive`): vector animation, embedded images and an embedded font on
-  Canvas, each checked for a drawn frame, with a screenshot kept. On Linux, with Mesa installed,
-  the same embedded-image file also draws through the Compose API on the GPU renderer; on macOS
-  the Compose API must fail cleanly with `RiveRenderException`.
+  Canvas, each checked for a drawn frame, with a screenshot kept. The same embedded-image file also
+  draws through the Compose API on the GPU renderer, and both jobs require its worker to start
+  (`--expect "PASS compose: a GPU worker started"`): on Mesa's llvmpipe on Linux, on ANGLE over
+  Metal on macOS.
 - **Not covered.**
-  - The GPU renderer on macOS, which has no EGL or OpenGL ES of its own; it would need ANGLE, as
-    Filament's macOS build ships. There the Compose API fails with `RiveRenderException`.
   - `RiveAnimationView` on the GPU renderer: it stays on Canvas, which is cheaper and needs no EGL.
   - System fallback fonts. Rive finds them by parsing `/system/etc/fonts.xml` and reading
     `/system/fonts`, which a host doesn't have, so text that needs glyphs its `.riv` doesn't embed

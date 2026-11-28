@@ -100,12 +100,13 @@ jobs:
             platform: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
             timeout: 60
-          # The runtime and the JNI layer twice (arm64, x86_64), joined with lipo.
+          # The runtime and the JNI layer twice (arm64, x86_64), joined with lipo, plus ANGLE for the
+          # GPU render context (about an hour more when its cache is cold).
           - recipe: rive
             runner: macos-latest
             platform: macos-universal
             container: ''
-            timeout: 120
+            timeout: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,15 +144,19 @@ jobs:
         run: |
           brew install ninja llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          echo "angle=$(sed -n 's/^angle_commit=//p' host-natives/filament/recipe.properties)" >> "$GITHUB_OUTPUT"
-        id: mac-toolchain
 
-      # ANGLE takes about an hour to sync and build, and changes only with its pinned commit.
+      # ANGLE takes about an hour to sync and build, and changes only with its pinned commit. Filament
+      # and Rive (its GPU render context) ship the same one, filament's recipe's angle_commit.
+      - name: ANGLE commit
+        if: (matrix.recipe == 'filament' || matrix.recipe == 'rive') && runner.os == 'macOS'
+        id: mac-toolchain
+        run: echo "angle=$(sed -n 's/^angle_commit=//p' host-natives/filament/recipe.properties)" >> "$GITHUB_OUTPUT"
+
       - name: Cache ANGLE
-        if: matrix.recipe == 'filament' && runner.os == 'macOS'
+        if: (matrix.recipe == 'filament' || matrix.recipe == 'rive') && runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: host-natives/build/filament/angle
+          path: host-natives/build/${{ matrix.recipe }}/angle
           key: angle-macos-${{ steps.mac-toolchain.outputs.angle }}-${{ hashFiles('host-natives/filament/host/build-angle.sh') }}
 
       # Rive builds with clang through its own premake (bootstrapped from source by build.sh), with
@@ -333,11 +338,13 @@ jobs:
           - runner: ubuntu-latest
             platform: linux-x86_64
             library: librive-android.so
+            files: ''
             cache: linux-x86_64
-          # The universal library's arm64 slice; the simulator picks its host's.
+          # The universal library's arm64 slice; the simulator picks its host's. ANGLE beside it.
           - runner: macos-latest
             platform: macos-universal
             library: librive-android.dylib
+            files: ./libEGL.dylib ./libGLESv2.dylib
             cache: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -345,8 +352,8 @@ jobs:
           persist-credentials: false
 
       # Rive's Compose API renders with the host's OpenGL ES (host/HostEgl.cpp): Mesa's
-      # surfaceless EGL and llvmpipe, as verify-filament. macOS has no EGL, so there the Compose
-      # API must fail cleanly instead.
+      # surfaceless EGL and llvmpipe on Linux, as verify-filament; on macOS, the ANGLE (over Metal)
+      # the build ships beside the library.
       - name: Install Mesa
         if: runner.os == 'Linux'
         run: |
@@ -372,6 +379,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           LIBRARY: ${{ matrix.library }}
           CACHE: ${{ matrix.cache }}
+          FILES: ${{ matrix.files }}
         run: |
           set -euo pipefail
           python3 host-natives/index.py add-release --dist dist
@@ -379,7 +387,8 @@ jobs:
           sha="$(shasum -a 256 "$archive" | cut -d' ' -f1)"
           files="$RUNNER_TEMP/cache/composeai/host-natives/files/$sha/$CACHE"
           mkdir -p "$files"
-          tar -xzf "$archive" -C "$files" "./$LIBRARY"
+          # shellcheck disable=SC2086 # FILES is a list.
+          tar -xzf "$archive" -C "$files" "./$LIBRARY" $FILES
           echo "XDG_CACHE_HOME=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
           echo "COMPOSE_PREVIEW_HOST_NATIVES_INDEX=$PWD/host-natives/index.json" >> "$GITHUB_ENV"
 
@@ -392,6 +401,7 @@ jobs:
           --cli simulator/cli/build/install/android-simulator/bin/android-simulator
           --apk samples/rive/build/outputs/apk/debug/rive-debug.apk
           --check rive --java "$JAVA_HOME" --out build/simulator-smoke
+          --expect "PASS compose: a GPU worker started"
 
       - name: Upload the screenshot and logs
         if: always()
