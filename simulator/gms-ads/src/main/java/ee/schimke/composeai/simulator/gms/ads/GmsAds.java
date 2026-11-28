@@ -44,7 +44,7 @@ public final class GmsAds {
 
   private static volatile GmsAds active;
 
-  private final Application app;
+  private volatile Application app;
   private final Executor main;
 
   private volatile String adId = DEFAULT_AD_ID;
@@ -67,7 +67,8 @@ public final class GmsAds {
 
   public static GmsAds install(Application app) {
     GmsAds existing = active;
-    if (existing != null && existing.app == app) {
+    if (existing != null && (existing.app == app || existing.app == null)) {
+      existing.app = app;
       return existing;
     }
     Handler handler = new Handler(Looper.getMainLooper());
