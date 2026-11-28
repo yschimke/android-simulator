@@ -45,6 +45,20 @@ class VaultService : Service() {
       override fun askAgain(question: IVaultQuestion): String =
         "again: ${question.answer("call me back")}"
 
+      override fun openReport(): android.os.ParcelFileDescriptor {
+        val report = File(filesDir, "report.txt").apply { writeText("the vault's report") }
+        return android.os.ParcelFileDescriptor.open(
+          report,
+          android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+        )
+      }
+
+      override fun writeInto(target: android.os.ParcelFileDescriptor) {
+        android.os.ParcelFileDescriptor.AutoCloseOutputStream(target).use {
+          it.write("written by vault".toByteArray())
+        }
+      }
+
       override fun listen(callback: IVaultCallback, on: Boolean): Int {
         if (on) listeners.register(callback) else listeners.unregister(callback)
         return listeners.registeredCallbackCount

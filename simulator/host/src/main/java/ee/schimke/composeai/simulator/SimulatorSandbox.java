@@ -281,6 +281,15 @@ public final class SimulatorSandbox {
     ReflectionHelpers.callInstanceMethod(
         shadows,
         "addShadowClass",
+        ClassParameter.from(String.class, "android.os.ParcelFileDescriptor"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName()
+                + ".shadows.SimulatorShadowParcelFileDescriptor"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
         ClassParameter.from(String.class, "android.os.Process"),
         ClassParameter.from(
             String.class,

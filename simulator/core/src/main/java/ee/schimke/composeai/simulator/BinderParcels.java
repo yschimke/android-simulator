@@ -45,7 +45,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  *
  * <p>Robolectric's {@link Parcel} keeps each value as an item, and cannot marshall a binder one;
  * the tokens replace those items while the parcel is marshalled, and replace the tokens again once
- * one is unmarshalled. A file descriptor still does not cross.
+ * one is unmarshalled. A {@code ParcelFileDescriptor} crosses as its file's path ({@code
+ * SimulatorShadowParcelFileDescriptor}).
  */
 final class BinderParcels {
 

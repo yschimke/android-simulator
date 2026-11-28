@@ -2476,8 +2476,10 @@ What the apps share:
   `unbindService` naming another app's service run it in that app's simulator: started there, it
   gets `onStartCommand` and is destroyed on `stopService`. Bound, the caller's connection gets a
   binder whose every `transact` the service's own binder runs in its app, the `Parcel`s marshalled
-  each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A file
-  descriptor inside a call does not cross. `onBind` sees the
+  each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A
+  `ParcelFileDescriptor` inside a call (an argument, a return value, a pipe's end) is the same
+  file in the other app, which reads what this one wrote and writes what it reads, as a descriptor
+  passed over the binder is one open file. `onBind` sees the
   bind's intent, its action included, once per distinct intent, and the last unbind calls
   `onUnbind` and destroys a service that was not started.
 - **Binders inside a call.** A binder object an app passes to another, in a service call, its

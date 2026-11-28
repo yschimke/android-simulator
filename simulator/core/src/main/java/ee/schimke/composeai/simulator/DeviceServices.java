@@ -35,7 +35,8 @@ import org.json.JSONObject;
  *       marshalled, the service's binder runs it on the owning app's main thread, and its reply
  *       comes back. AIDL interfaces and {@code Messenger}s work so; a binder object inside a call
  *       (a callback, a {@code replyTo} messenger) reaches the app it came from ({@link
- *       BinderParcels}). A file descriptor does not cross.
+ *       BinderParcels}), and a {@code ParcelFileDescriptor} is the same file there
+ *       ({@code SimulatorShadowParcelFileDescriptor}).
  * </ul>
  *
  * <p>The caller waits up to ten seconds for each answer, but not for a {@code FLAG_ONEWAY} call;

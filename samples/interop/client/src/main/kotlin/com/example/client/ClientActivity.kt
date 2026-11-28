@@ -268,6 +268,38 @@ class ClientActivity : ComponentActivity() {
               .getOrElse { it },
             "again: 42",
           )
+          check("fd: read a file the vault opened") {
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(vault.openReport()).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == "the vault's report") { text }
+            text
+          }
+          check("fd: the vault writes into the client's file") {
+            val file = File(filesDir, "from-vault.txt")
+            val pfd =
+              android.os.ParcelFileDescriptor.open(
+                file,
+                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY or
+                  android.os.ParcelFileDescriptor.MODE_CREATE or
+                  android.os.ParcelFileDescriptor.MODE_TRUNCATE,
+              )
+            vault.writeInto(pfd)
+            pfd.close()
+            require(file.readText() == "written by vault") { file.readText() }
+          }
+          check("fd: a pipe the vault writes into") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            vault.writeInto(write)
+            write.close()
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == "written by vault") { text }
+            text
+          }
           val listener =
             object : IVaultCallback.Stub() {
               override fun onPong(text: String?) {}
