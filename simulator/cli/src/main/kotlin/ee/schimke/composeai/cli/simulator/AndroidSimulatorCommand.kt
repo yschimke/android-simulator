@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
+import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
@@ -67,6 +69,11 @@ class AndroidSimulatorCommand(
     // `dwf-runtime`.
     if (args.firstOrNull() == "dwf-runtime") {
       DwfRuntimeCommand(args.drop(1), positionalsOf = environment.positionals).run()
+      return
+    }
+    // `android-simulator desktop install|uninstall|list|run`: APKs as installed desktop apps.
+    if (args.firstOrNull() == "desktop") {
+      DesktopCommand(args.drop(1), environment).run()
       return
     }
     if ("--help" in args || "-h" in args) {
@@ -1376,13 +1383,21 @@ class AndroidSimulatorCommand(
       finish(exit)
     }
     if (desktop) {
+      // The launcher's name and icon for the window, and a window class of the app's own, so a
+      // dock groups the window with the entry `desktop install` wrote rather than with "java".
+      val launcherInfo = runCatching { ApkLauncherInfo.read(effectiveHostApk) }.getOrNull()
+      val desktopPackage =
+        launcherInfo?.packageName
+          ?: ApkFormFactor.packageOf(effectiveHostApk)
+          ?: effectiveHostApk.nameWithoutExtension
+      DesktopLaunch.nameX11WindowClass(DesktopLaunch.wmClass(desktopPackage))
       val session =
         DesktopSession(
           frames = desktopFrames!!,
           profile = desktopProfile,
           links = args.flagValue("--links") ?: "ask",
-          initialTitle =
-            ApkFormFactor.packageOf(effectiveHostApk) ?: effectiveHostApk.nameWithoutExtension,
+          icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty(),
+          initialTitle = launcherInfo?.label ?: desktopPackage,
           initialWidthDp = DesktopLaunch.WIDTH_DP,
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
@@ -2373,6 +2388,7 @@ class AndroidSimulatorCommand(
       compose-preview android-simulator <app.apk> [options]
       compose-preview android-simulator [--form-factor wear] [--adb] [options]
       compose-preview android-simulator dwf-runtime [status|pull|install]
+      compose-preview android-simulator desktop [install|uninstall|list|run]
 
       (`compose-preview launch` is the same command under its original name.)
 
@@ -2398,7 +2414,8 @@ class AndroidSimulatorCommand(
       --desktop runs the app as a desktop app: a window of its own that resizes the app's display
       as you resize it, the host's browser for its links, the host's file dialogs for its pickers,
       the host's clipboard, and its data kept between launches (in --profile). Add --control
-      stdio and an agent shares the window. See docs/design/SIMULATOR_DESKTOP.md.
+      stdio and an agent shares the window. `desktop install <app.apk>` gives the app a launcher
+      in the desktop's own menu (`desktop --help`). See docs/design/SIMULATOR_DESKTOP.md.
 
       Needs Java 21+ (--java, or COMPOSE_PREVIEW_SIMULATOR_JAVA) and an Android SDK platform
       (ANDROID_HOME or local.properties sdk.dir).
