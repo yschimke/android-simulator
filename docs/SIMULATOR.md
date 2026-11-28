@@ -2248,7 +2248,9 @@ Gradle compiles instead, and the reload's `build` says why:
   compilation seen lists, and for an edit spanning more than one compilation (a library and its
   caller, which Gradle compiles in order);
 - when the compile fails, so Gradle reports the errors as they are;
-- when an edit changes what other files use: a class's declaration; a non-private member's
+- when an edit changes what other files use: a class's declaration, including Kotlin's own view of
+  it in `@kotlin.Metadata` (nullability, variance, `suspend`, which the JVM descriptors do not
+  show); a non-private member's
   signature, access or constant value, or a synthetic entry point such as a function's `$default`
   (its default arguments), removed or changed; a new abstract member, which the other files'
   implementations lack; a new enum constant, or a new class extending or implementing one of the

@@ -323,17 +323,22 @@ internal class WarmCompiler(
             }
           return@forEach
         }
+        // A Compose file's singletons and its anonymous classes are only used by the file itself,
+        // compiled with it; their declarations change with its lambdas.
+        val own =
+          name.substringAfterLast('/').startsWith("ComposableSingletons$") || anonymous(name)
+        if (own && !strict) return@forEach
         val before = Abi.of(old.readBytes(), strict)
         val after = Abi.of(file.readBytes(), strict)
         if (before.header != after.header)
-          return "${name.removeSuffix(".class")}'s declaration changed"
+          return "${name.removeSuffix(".class")}'s declaration changed (its Kotlin signatures, " +
+            "nullability included, or its JVM class header)"
         if (strict && before.members != after.members) {
           val changed = (before.members - after.members) + (after.members - before.members)
           return "${name.removeSuffix(".class")}.${changed.first().substringBefore(' ')} " +
             "changed, which an annotation processor reads"
         }
-        // A Compose file's singletons are only used by the file itself, compiled with it.
-        if (name.substringAfterLast('/').startsWith("ComposableSingletons$")) return@forEach
+        if (own) return@forEach
         (before.members - after.members).firstOrNull()?.let {
           return "${name.removeSuffix(".class")}.${it.substringBefore(' ')} changed or was removed"
         }
@@ -417,8 +422,12 @@ internal class WarmCompiler(
                 header = "$name $visible $superName ${interfaces.orEmpty().sorted()} $signature"
               }
 
+              // Kotlin's own view of the declarations (nullability, variance, `suspend`, default
+              // values) is in `@kotlin.Metadata`, not the JVM descriptors; bodies are not.
               override fun visitAnnotation(descriptor: String, visible: Boolean) =
-                if (strict) annotation(classAnnotations, descriptor) else null
+                if (strict || descriptor == KOTLIN_METADATA)
+                  annotation(classAnnotations, descriptor)
+                else null
 
               override fun visitField(
                 access: Int,
@@ -480,6 +489,8 @@ internal class WarmCompiler(
           )
         return Abi("$header$classAnnotations", members)
       }
+
+      private const val KOTLIN_METADATA = "Lkotlin/Metadata;"
 
       /** A class's superclass and interfaces. */
       fun supertypes(bytes: ByteArray): List<String> {

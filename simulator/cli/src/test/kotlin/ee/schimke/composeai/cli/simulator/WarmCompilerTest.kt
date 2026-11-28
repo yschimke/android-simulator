@@ -377,6 +377,69 @@ class WarmCompilerTest {
     assertNull(compiler.abiChange(out, module), "a library type's subtype")
   }
 
+  /** A class with a `@kotlin.Metadata` whose `d2` (Kotlin's declarations, as strings) is [d2]. */
+  private fun kotlinClass(name: String, vararg d2: String): ByteArray {
+    val writer = ClassWriter(0)
+    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null)
+    writer.visitAnnotation("Lkotlin/Metadata;", true).apply {
+      visitArray("d2").apply {
+        d2.forEach { visit(null, it) }
+        visitEnd()
+      }
+      visitEnd()
+    }
+    writer
+      .visitMethod(
+        Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC,
+        "value",
+        "()Ljava/lang/String;",
+        null,
+        null,
+      )
+      .visitEnd()
+    writer.visitEnd()
+    return writer.toByteArray()
+  }
+
+  @Test
+  fun `a nullability change, in Kotlin's metadata, goes to Gradle`() = fixture { root ->
+    val compiler = compiler(root)
+    fun check(old: ByteArray, new: ByteArray, name: String): String? {
+      File(root, "module").writeClass("$name.class", old)
+      File(root, "out").writeClass("$name.class", new)
+      return compiler.abiChange(File(root, "out"), File(root, "module")).also {
+        File(root, "module").deleteRecursively()
+        File(root, "out").deleteRecursively()
+      }
+    }
+    // `fun value(): String` to `fun value(): String?`: the same JVM descriptor.
+    val change =
+      assertNotNull(
+        check(
+          kotlinClass("app/ValueKt", "value", "", "String"),
+          kotlinClass("app/ValueKt", "value", "", "String?"),
+          "app/ValueKt",
+        ),
+      )
+    assertTrue("nullability" in change, change)
+    assertNull(
+      check(
+        kotlinClass("app/ValueKt", "value", "", "String"),
+        kotlinClass("app/ValueKt", "value", "", "String"),
+        "app/ValueKt",
+      ),
+      "a body edit leaves the metadata as it was",
+    )
+    assertNull(
+      check(
+        kotlinClass("app/ComposableSingletons\$HomeKt", "lambda-1"),
+        kotlinClass("app/ComposableSingletons\$HomeKt", "lambda-1", "lambda-2"),
+        "app/ComposableSingletons\$HomeKt",
+      ),
+      "a lambda added to a Compose file's singletons, which only that file uses",
+    )
+  }
+
   @Test
   fun `a new class compiles without a check`() = fixture { root ->
     val out =
