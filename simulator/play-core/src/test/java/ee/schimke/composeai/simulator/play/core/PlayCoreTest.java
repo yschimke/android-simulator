@@ -1,0 +1,116 @@
+package ee.schimke.composeai.simulator.play.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import com.google.android.gms.tasks.Task;
+import com.google.android.play.core.appupdate.AppUpdateInfo;
+import com.google.android.play.core.appupdate.AppUpdateManager;
+import com.google.android.play.core.install.InstallState;
+import com.google.android.play.core.review.ReviewInfo;
+import com.google.android.play.core.review.ReviewManager;
+import ee.schimke.composeai.simulator.PlayServices;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+public class PlayCoreTest {
+
+  private final Queue<Runnable> queue = new ArrayDeque<>();
+  private PlayCore playCore;
+  private ClassLoader loader;
+
+  @Before
+  public void setUp() {
+    PlayServices.set(PlayServices.State.INSTALLED);
+    playCore = PlayCore.installForTest(queue::add);
+    loader = getClass().getClassLoader();
+  }
+
+  @After
+  public void tearDown() {
+    PlayCore.resetCurrent();
+    PlayServices.set(PlayServices.State.INSTALLED);
+  }
+
+  private void drain() {
+    while (!queue.isEmpty()) queue.poll().run();
+  }
+
+  public interface TestInstallListener {
+    void onStateUpdate(InstallState state);
+  }
+
+  @Test
+  public void appUpdateFlexibleFlowNotifiesListenersAndCompletes() throws Exception {
+    AppUpdateManager manager = (AppUpdateManager) playCore.createAppUpdateManager(loader);
+    assertNotNull(manager);
+
+    playCore.command(
+        new JSONObject()
+            .put("updateAvailable", true)
+            .put("availableVersionCode", 42)
+            .put("stalenessDays", 5)
+            .put("priority", 4));
+    assertEquals(PlayCore.UPDATE_AVAILABLE, playCore.updateAvailability());
+    assertEquals(42, playCore.availableVersionCode());
+    assertEquals(Integer.valueOf(5), playCore.stalenessDays());
+    assertTrue(playCore.isUpdateTypeAllowed(PlayCore.APP_UPDATE_TYPE_FLEXIBLE));
+
+    Task<AppUpdateInfo> infoTask = manager.getAppUpdateInfo();
+    assertFalse(infoTask.isComplete());
+    drain();
+    assertTrue(infoTask.isSuccessful());
+    assertNotNull(infoTask.getResult());
+
+    List<Integer> observedStatuses = new ArrayList<>();
+    TestInstallListener listener = state -> observedStatuses.add(state.installStatus());
+    manager.registerListener(listener);
+
+    boolean started =
+        manager.startUpdateFlowForResult(
+            infoTask.getResult(), PlayCore.APP_UPDATE_TYPE_FLEXIBLE, null, 700);
+    assertTrue(started);
+    drain();
+    assertEquals(PlayCore.INSTALL_STATUS_DOWNLOADED, playCore.installStatus());
+    assertTrue(observedStatuses.contains(PlayCore.INSTALL_STATUS_DOWNLOADING));
+    assertTrue(observedStatuses.contains(PlayCore.INSTALL_STATUS_DOWNLOADED));
+
+    Task<Void> complete = manager.completeUpdate();
+    drain();
+    assertTrue(complete.isSuccessful());
+    assertEquals(PlayCore.INSTALL_STATUS_INSTALLED, playCore.installStatus());
+    assertEquals(PlayCore.UPDATE_NOT_AVAILABLE, playCore.updateAvailability());
+  }
+
+  @Test
+  public void reviewManagerRequestsAndLaunchesReviewFlow() throws Exception {
+    ReviewManager manager = (ReviewManager) playCore.createReviewManager(loader);
+    assertNotNull(manager);
+
+    Task<ReviewInfo> req = manager.requestReviewFlow();
+    drain();
+    assertTrue(req.isSuccessful());
+    assertNotNull(req.getResult());
+
+    Task<Void> launch = manager.launchReviewFlow(null, req.getResult());
+    drain();
+    assertTrue(launch.isSuccessful());
+    assertEquals(1, playCore.reviewPromptCount());
+
+    playCore.command(new JSONObject().put("reviewOutcome", "error"));
+    Task<ReviewInfo> failed = manager.requestReviewFlow();
+    drain();
+    assertFalse(failed.isSuccessful());
+
+    playCore.command(new JSONObject().put("action", "clear"));
+    assertEquals(0, playCore.reviewPromptCount());
+  }
+}

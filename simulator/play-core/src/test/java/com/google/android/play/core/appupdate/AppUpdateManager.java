@@ -1,0 +1,20 @@
+package com.google.android.play.core.appupdate;
+
+import android.app.Activity;
+import com.google.android.gms.tasks.Task;
+
+/** Test-only mirror of {@code com.google.android.play.core.appupdate.AppUpdateManager}. */
+public interface AppUpdateManager {
+  Task<AppUpdateInfo> getAppUpdateInfo();
+
+  boolean startUpdateFlowForResult(
+      AppUpdateInfo appUpdateInfo, int appUpdateType, Activity activity, int requestCode);
+
+  Task<Integer> startUpdateFlow(AppUpdateInfo appUpdateInfo, Activity activity, Object options);
+
+  Task<Void> completeUpdate();
+
+  void registerListener(Object listener);
+
+  void unregisterListener(Object listener);
+}

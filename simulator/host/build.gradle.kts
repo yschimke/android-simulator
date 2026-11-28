@@ -46,6 +46,7 @@ dependencies {
   api(project(":simulator-firebase"))
   api(project(":simulator-gms-location"))
   api(project(":simulator-play-billing"))
+  api(project(":simulator-play-core"))
   api(project(":simulator-gms-maps"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
