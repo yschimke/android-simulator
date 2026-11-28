@@ -242,6 +242,7 @@ public final class DeviceServices {
   }
 
   private static JSONObject ask(String owner, String op, JSONObject body) {
+    DeviceBus.awaitRunning(owner);
     try {
       JSONObject answer = DeviceBus.request(owner, op, body).get(TIMEOUT_S, TimeUnit.SECONDS);
       String error = Protocol.string(answer, "busError");

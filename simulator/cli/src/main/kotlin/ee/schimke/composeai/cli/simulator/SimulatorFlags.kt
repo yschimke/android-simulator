@@ -70,6 +70,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--additional-test-output-dir",
     "--android-jar",
     "--apk",
+    "--apps",
     "--build-dir",
     "--control",
     "--coverage-out",

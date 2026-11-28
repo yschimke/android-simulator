@@ -2162,6 +2162,45 @@ compose-preview android-simulator agent.apk --install probe.apk --sdk 36 --contr
 → {"id":2,"device":"phone/ee.schimke.probe","cmd":"logcat","op":"dump","filters":{"Probe":"V"}}
 ```
 
+### A directory of apps, started when needed
+
+`--apps <dir>` installs every APK in a directory on the phone, and starts none of them until
+something needs it, as a device's apps are installed but not running. A simulator JVM starts for an
+app when:
+
+- **it is opened:** a launcher's tap (the built-in home screen, or a `--home` launcher through
+  `LauncherApps`), `startActivity` of one of its activities, or `foreground`;
+- **another app calls into it:** a bind or `startService` of its service, a call into its content
+  provider, or a broadcast naming it (its manifest receiver). An implicit broadcast does not start
+  an app, as since API 26 it reaches only running apps' receivers;
+- **a command names it:** `{"device":"phone/<package>", …}`.
+
+The device's bus holds a call into an app that is not running until that app has started, up to
+three minutes (a first start converts its classes), then delivers it. The app that opens another
+stays on screen until the other can take it (an `appStarting` event, then the usual `foreground`
+events). An app that exits is started again the next time it is needed; only the apps started
+with the launch end the session.
+
+```
+compose-preview android-simulator --apps ~/apks --home fr.neamar.kiss --control stdio
+compose-preview android-simulator --apps ~/apks                  # the built-in home screen
+compose-preview android-simulator --apps ~/apks --index          # learn labels and icons, exit
+```
+
+`--home` takes a package of the directory as well as an APK path. With neither an APK nor
+`--home`, the device boots to its home screen with the directory's apps on it.
+
+**The index.** The directory keeps `.android-simulator/index.json`, brought up to date at each
+launch: an APK added is read, one replaced (another size or modification time) is read again, and
+one removed is dropped. For each APK it holds what the manifest says: package, version, and each
+activity, alias, service, receiver and provider with its intent filters' actions and categories and
+a provider's authorities. It also holds what only the running app can tell, since labels and adaptive
+icons come from its own resources: its label, its launcher activities' icons as PNGs
+(`.android-simulator/icons/<package>/`), and its label resources. An app tells them the first time
+it runs; from then on every launcher shows them without starting it. `--index` runs each app not
+yet learned once, headless and with no activity, to learn them all, and exits. Until an app has
+run, a launcher shows the default icon and its activity's name.
+
 ### Switching between them
 
 The device has one screen, and one of its apps is on it. Another comes on screen:

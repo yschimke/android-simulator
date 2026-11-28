@@ -24,8 +24,27 @@ import kotlinx.serialization.json.contentOrNull
  * The hub reads only a `hello`'s `from` and `package`, to tell the others with a `bye` when that
  * app's simulator goes away (a device of several apps, `--app`, is one node with an app per
  * simulator); everything else a frame means is the simulators' business.
+ *
+ * A device bus whose apps start on demand (`--apps <dir>`) passes [startOnDemand]: a request to an
+ * app that is not connected is held, the app is started, and what was held goes to it once it says
+ * `hello`, as the system starts an app's process for a call into it. [onFrame] sees every frame,
+ * parsed (the directory's index learns each app's label and icons from it).
  */
-public class DataLayerHub(private val log: (String) -> Unit = NO_LOG) : AutoCloseable {
+public class DataLayerHub(
+  private val log: (String) -> Unit = NO_LOG,
+  /**
+   * Called once for a package a request is addressed to that no simulator has joined as; true when
+   * it is being started, and the hub then holds its requests until it joins.
+   */
+  private val startOnDemand: ((String) -> Boolean)? = null,
+  private val onFrame: ((JsonObject) -> Unit)? = null,
+) : AutoCloseable {
+
+  /** The hub as it was before on-demand starts: kept for binary compatibility. */
+  public constructor(log: (String) -> Unit) : this(log, null, null)
+
+  /** Requests held for apps being started, by package. */
+  private val held = HashMap<String, MutableList<ByteArray>>()
 
   private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
   private val connections = CopyOnWriteArrayList<Connection>()
@@ -81,15 +100,24 @@ public class DataLayerHub(private val log: (String) -> Unit = NO_LOG) : AutoClos
           if (length < 0 || length > MAX_FRAME) throw IOException("bad frame length $length")
           val bytes = ByteArray(length)
           input.readFully(bytes)
-          if (from.node == null) {
-            val frame = parse(bytes)
-            if (frame != null && (frame["type"] as? JsonPrimitive)?.contentOrNull == "hello") {
-              from.node = (frame["from"] as? JsonPrimitive)?.contentOrNull
-              from.pkg = (frame["package"] as? JsonPrimitive)?.contentOrNull
+          val parsed =
+            if (from.node == null || startOnDemand != null || onFrame != null) parse(bytes)
+            else null
+          val type = (parsed?.get("type") as? JsonPrimitive)?.contentOrNull
+          var joined: String? = null
+          if (from.node == null && type == "hello") {
+            synchronized(held) {
+              from.node = (parsed!!["from"] as? JsonPrimitive)?.contentOrNull
+              from.pkg = (parsed["package"] as? JsonPrimitive)?.contentOrNull
             }
+            joined = from.node
           }
           if (log !== NO_LOG) log(summary(bytes))
+          parsed?.let { frame -> onFrame?.let { runCatching { it(frame) } } }
+          if (type == "request" && hold(parsed!!, bytes)) continue
           for (to in connections) if (to !== from) to.send(bytes)
+          // What was held for the app that just joined, after its hello reached the others.
+          joined?.let { node -> synchronized(held) { held.remove(node) }?.forEach(from::send) }
         }
       }
     } catch (_: EOFException) {
@@ -106,6 +134,43 @@ public class DataLayerHub(private val log: (String) -> Unit = NO_LOG) : AutoClos
         for (to in connections) to.send(bye)
       }
     }
+  }
+
+  /**
+   * Holds [bytes], a request, when its app is not connected and [startOnDemand] is starting it;
+   * false when it is to be relayed now.
+   */
+  private fun hold(frame: JsonObject, bytes: ByteArray): Boolean {
+    val start = startOnDemand ?: return false
+    val to = (frame["to"] as? JsonPrimitive)?.contentOrNull ?: return false
+    val first: Boolean
+    synchronized(held) {
+      if (connections.any { it.node == to }) return false
+      val waiting = held[to]
+      if (waiting != null) {
+        waiting += bytes
+        return true
+      }
+      first = true
+      held[to] = mutableListOf(bytes)
+    }
+    if (first && !runCatching { start(to) }.getOrDefault(false)) {
+      // Not an app this device can start: the request goes out as before, and nobody answers.
+      val dropped = synchronized(held) { held.remove(to) }.orEmpty()
+      for (each in dropped) for (connection in connections) connection.send(each)
+    }
+    return true
+  }
+
+  /**
+   * [pkg] will not join (its simulator failed to start): the requests held for it fail, as a `bye`
+   * fails what waits on an app that left.
+   */
+  public fun abandon(pkg: String) {
+    val dropped = synchronized(held) { held.remove(pkg) } ?: return
+    if (dropped.isEmpty()) return
+    val bye = """{"type":"bye","from":${Json.encodeToString(pkg)}}""".toByteArray()
+    for (connection in connections) connection.send(bye)
   }
 
   override fun close() {
