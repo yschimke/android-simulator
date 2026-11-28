@@ -98,14 +98,20 @@ final class LocationResult {
 }
 
 final class LocationAvailability {
-  private final boolean available;
+  private final int locationStatus;
 
-  public LocationAvailability(boolean available) {
-    this.available = available;
+  LocationAvailability(
+      int locationStatus,
+      int cellStatus,
+      int wifiStatus,
+      long elapsedRealtimeNs,
+      Object[] networkStatus,
+      boolean bypass) {
+    this.locationStatus = locationStatus;
   }
 
   public boolean isLocationAvailable() {
-    return available;
+    return locationStatus < 1000;
   }
 }
 

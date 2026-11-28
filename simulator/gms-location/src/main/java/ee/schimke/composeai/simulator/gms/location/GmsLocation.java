@@ -253,7 +253,10 @@ public final class GmsLocation {
     final PendingIntent pendingIntent;
     final Object rawGeofence;
     final long expirationElapsedMs; // -1 = NEVER_EXPIRE
+    final int loiteringDelayMs;
     boolean inside;
+    long enteredAtElapsedMs = Long.MIN_VALUE;
+    boolean dwelled;
 
     GeofenceEntry(
         String requestId,
@@ -263,7 +266,8 @@ public final class GmsLocation {
         int transitionTypes,
         PendingIntent pendingIntent,
         Object rawGeofence,
-        long expirationElapsedMs) {
+        long expirationElapsedMs,
+        int loiteringDelayMs) {
       this.requestId = requestId;
       this.latitude = latitude;
       this.longitude = longitude;
@@ -272,10 +276,11 @@ public final class GmsLocation {
       this.pendingIntent = pendingIntent;
       this.rawGeofence = rawGeofence;
       this.expirationElapsedMs = expirationElapsedMs;
+      this.loiteringDelayMs = Math.max(0, loiteringDelayMs);
     }
 
     boolean isExpired(long nowElapsedMs) {
-      return expirationElapsedMs > 0L && nowElapsedMs >= expirationElapsedMs;
+      return expirationElapsedMs >= 0L && nowElapsedMs >= expirationElapsedMs;
     }
   }
 
@@ -657,9 +662,17 @@ public final class GmsLocation {
                   current.getLatitude(), current.getLongitude(), entry.latitude, entry.longitude);
           if (dist <= entry.radiusMeters) {
             entry.inside = true;
+            entry.enteredAtElapsedMs = now;
+            entry.dwelled = false;
             if ((initialTrigger & GEOFENCE_TRANSITION_ENTER) != 0
                 && (entry.transitionTypes & GEOFENCE_TRANSITION_ENTER) != 0) {
               fireGeofenceTransition(entry, GEOFENCE_TRANSITION_ENTER, current);
+            }
+            if ((initialTrigger & GEOFENCE_TRANSITION_DWELL) != 0
+                && (entry.transitionTypes & GEOFENCE_TRANSITION_DWELL) != 0
+                && entry.loiteringDelayMs <= 0) {
+              entry.dwelled = true;
+              fireGeofenceTransition(entry, GEOFENCE_TRANSITION_DWELL, current);
             }
           } else if ((initialTrigger & GEOFENCE_TRANSITION_EXIT) != 0
               && (entry.transitionTypes & GEOFENCE_TRANSITION_EXIT) != 0) {
@@ -689,6 +702,7 @@ public final class GmsLocation {
 
   private void evaluateGeofences(Location fix) {
     long now = safeElapsedRealtimeMillis(SimulatorHooks.currentTimeMillis());
+    long fixElapsedMs = fixElapsedRealtimeMillis(fix, now);
     List<GeofenceEntry> snapshot = new ArrayList<>();
     synchronized (geofences) {
       Iterator<Map.Entry<String, GeofenceEntry>> it = geofences.entrySet().iterator();
@@ -707,11 +721,27 @@ public final class GmsLocation {
       boolean nowInside = distMeters <= gf.radiusMeters;
       if (nowInside && !gf.inside) {
         gf.inside = true;
+        gf.enteredAtElapsedMs = fixElapsedMs;
+        gf.dwelled = false;
         if ((gf.transitionTypes & GEOFENCE_TRANSITION_ENTER) != 0) {
           fireGeofenceTransition(gf, GEOFENCE_TRANSITION_ENTER, fix);
         }
+        if ((gf.transitionTypes & GEOFENCE_TRANSITION_DWELL) != 0 && gf.loiteringDelayMs <= 0) {
+          gf.dwelled = true;
+          fireGeofenceTransition(gf, GEOFENCE_TRANSITION_DWELL, fix);
+        }
+      } else if (nowInside && gf.inside) {
+        if (!gf.dwelled
+            && (gf.transitionTypes & GEOFENCE_TRANSITION_DWELL) != 0
+            && gf.enteredAtElapsedMs != Long.MIN_VALUE
+            && fixElapsedMs - gf.enteredAtElapsedMs >= gf.loiteringDelayMs) {
+          gf.dwelled = true;
+          fireGeofenceTransition(gf, GEOFENCE_TRANSITION_DWELL, fix);
+        }
       } else if (!nowInside && gf.inside) {
         gf.inside = false;
+        gf.dwelled = false;
+        gf.enteredAtElapsedMs = Long.MIN_VALUE;
         if ((gf.transitionTypes & GEOFENCE_TRANSITION_EXIT) != 0) {
           fireGeofenceTransition(gf, GEOFENCE_TRANSITION_EXIT, fix);
         }
@@ -722,8 +752,18 @@ public final class GmsLocation {
   public boolean triggerGeofence(String requestId, int transitionType) {
     GeofenceEntry gf = geofences.get(requestId);
     if (gf == null) return false;
-    if (transitionType == GEOFENCE_TRANSITION_ENTER) gf.inside = true;
-    else if (transitionType == GEOFENCE_TRANSITION_EXIT) gf.inside = false;
+    if (transitionType == GEOFENCE_TRANSITION_ENTER) {
+      gf.inside = true;
+      gf.enteredAtElapsedMs = safeElapsedRealtimeMillis(SimulatorHooks.currentTimeMillis());
+      gf.dwelled = false;
+    } else if (transitionType == GEOFENCE_TRANSITION_DWELL) {
+      gf.inside = true;
+      gf.dwelled = true;
+    } else if (transitionType == GEOFENCE_TRANSITION_EXIT) {
+      gf.inside = false;
+      gf.dwelled = false;
+      gf.enteredAtElapsedMs = Long.MIN_VALUE;
+    }
     fireGeofenceTransition(gf, transitionType, effectiveLastLocation());
     return true;
   }
@@ -920,18 +960,34 @@ public final class GmsLocation {
     try {
       Class<?> cls =
           Class.forName("com.google.android.gms.location.LocationAvailability", false, loader);
-      // Try constructor(int locationStatus, int cellStatus, int wifiStatus, long elapsedRealtimeNs,
-      // NetworkLocationStatus[]) or (int, int, int, long, ...) — status 0 = available, 1000 = not.
+      // play-services-location 21.x:
+      //   LocationAvailability(int locationStatus, int cellStatus, int wifiStatus,
+      //                        long elapsedRealtimeNs, NetworkLocationStatus[], boolean bypass)
+      // play-services-location 18.x-20.x:
+      //   LocationAvailability(int locationStatus, int cellStatus, int wifiStatus,
+      //                        long elapsedRealtimeNs, NetworkLocationStatus[])
+      // locationStatus < 1000 means available (0 = available, 1000 = unavailable).
       int status = available ? 0 : 1000;
+      int radioStatus = available ? 1 : 4;
+      long elapsedNs = safeElapsedRealtimeNanos();
       for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
         Class<?>[] p = ctor.getParameterTypes();
+        if (p.length == 6
+            && p[0] == int.class
+            && p[1] == int.class
+            && p[2] == int.class
+            && p[3] == long.class
+            && p[5] == boolean.class) {
+          ctor.setAccessible(true);
+          return ctor.newInstance(status, radioStatus, radioStatus, elapsedNs, null, false);
+        }
         if (p.length == 5
             && p[0] == int.class
             && p[1] == int.class
             && p[2] == int.class
             && p[3] == long.class) {
           ctor.setAccessible(true);
-          return ctor.newInstance(status, available ? 1 : 0, available ? 1 : 0, 0L, null);
+          return ctor.newInstance(status, radioStatus, radioStatus, elapsedNs, null);
         }
         if (p.length == 1 && p[0] == boolean.class) {
           ctor.setAccessible(true);
@@ -1196,7 +1252,9 @@ public final class GmsLocation {
     int transitions =
         readInt(gf, "getTransitionTypes", "zzg", GEOFENCE_TRANSITION_ENTER | GEOFENCE_TRANSITION_EXIT);
     long expiration = readLong(gf, "getExpirationTime", "zzb", -1L);
-    return new GeofenceEntry(id, lat, lng, radius, transitions, pi, gf, expiration);
+    int loiteringDelay = readInt(gf, "getLoiteringDelay", "zzi", 0);
+    return new GeofenceEntry(
+        id, lat, lng, radius, transitions, pi, gf, expiration, loiteringDelay);
   }
 
   private static long readLong(Object target, String method, String field, long fallback) {
