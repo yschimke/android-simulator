@@ -28,7 +28,8 @@ import org.json.JSONObject;
 public final class GmsPay {
 
   public static final int PAY_API_AVAILABLE = 0;
-  public static final int PAY_API_UNAVAILABLE = 1;
+  public static final int PAY_API_NOT_ELIGIBLE = 2;
+  public static final int SAVE_PASSES_ERROR = 2;
 
   static {
     PlayServices.registerSimulatedApi(GmsPay::isPayClient);
@@ -267,7 +268,7 @@ public final class GmsPay {
       return GmsPayTasks.deferredFailure(loader, main, psErr);
     }
     return GmsPayTasks.deferredResult(
-        loader, main, payApiAvailable ? PAY_API_AVAILABLE : PAY_API_UNAVAILABLE);
+        loader, main, payApiAvailable ? PAY_API_AVAILABLE : PAY_API_NOT_ELIGIBLE);
   }
 
   void handleSavePasses(Object[] args) {
@@ -275,12 +276,14 @@ public final class GmsPay {
     Activity activity = args.length > 1 && args[1] instanceof Activity ? (Activity) args[1] : null;
     int requestCode = args.length > 2 && args[2] instanceof Integer ? (Integer) args[2] : 0;
     int resultCode;
+    boolean isError = false;
     switch (savePassesOutcome) {
       case "canceled":
         resultCode = Activity.RESULT_CANCELED;
         break;
       case "error":
-        resultCode = Activity.RESULT_FIRST_USER;
+        resultCode = SAVE_PASSES_ERROR;
+        isError = true;
         break;
       default:
         savedPasses.add(payload);
@@ -290,7 +293,17 @@ public final class GmsPay {
     Navigator nav = this.navigator;
     if (nav != null && activity != null) {
       int finalResult = resultCode;
-      main.execute(() -> nav.deliverResult(activity, requestCode, finalResult, new Intent()));
+      boolean finalError = isError;
+      main.execute(
+          () -> {
+            Intent data = new Intent();
+            if (finalError) {
+              data.putExtra(
+                  "com.google.android.gms.pay.EXTRA_SAVE_PASSES_ERROR_MESSAGE",
+                  "Simulated save error");
+            }
+            nav.deliverResult(activity, requestCode, finalResult, data);
+          });
     }
   }
 

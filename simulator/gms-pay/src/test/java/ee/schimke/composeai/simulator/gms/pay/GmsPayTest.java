@@ -102,7 +102,7 @@ public class GmsPayTest {
     pay.command(new JSONObject().put("payApiAvailable", false));
     Task<Integer> unavail = client.getPayApiAvailabilityStatus(1);
     drain();
-    assertEquals(Integer.valueOf(GmsPay.PAY_API_UNAVAILABLE), unavail.getResult());
+    assertEquals(Integer.valueOf(2), unavail.getResult());
 
     client.savePasses("{\"pass\":\"loyalty\"}", null, 100);
     assertEquals(1, pay.savedPassesSnapshot().size());
