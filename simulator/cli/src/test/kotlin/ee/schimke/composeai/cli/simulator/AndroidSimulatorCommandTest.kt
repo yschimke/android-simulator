@@ -940,4 +940,42 @@ class LaunchCommandTest {
     assertEquals("com.example.watch/.AnalogFace", watchOptions.watchface)
     assertEquals(listOf(".WeatherTile"), watchOptions.tiles)
   }
+
+  @Test
+  fun `the home app is the first device's, not the paired watch's`() {
+    val phone = LaunchTopology.App("phone", File("notes.apk"))
+    val home = LaunchTopology.App("phone", File("launcher.apk"))
+    val watch = LaunchTopology.App("watch", File("watch.apk"))
+    val topology = listOf(phone, home, watch)
+    val base =
+      AndroidSimulatorCommand.Options(
+        sdk = 36,
+        qualifiers = ApkFormFactor.PHONE.qualifiers,
+        formFactor = ApkFormFactor.PHONE.id,
+        fontScale = null,
+        headless = true,
+        control = true,
+        installProviders = true,
+        properties = mapOf(AndroidSimulatorCommand.HOME_PROPERTY to "com.example.launcher"),
+      )
+    fun optionsOf(app: LaunchTopology.App) =
+      AndroidSimulatorCommand.deviceOptions(
+        options = base,
+        topology = topology,
+        primaryDevice = "phone",
+        hasWatch = true,
+        pairQualifiers = null,
+        app = app,
+      )
+    assertEquals(
+      "com.example.launcher",
+      optionsOf(phone).properties[AndroidSimulatorCommand.HOME_PROPERTY],
+    )
+    assertEquals(
+      "com.example.launcher",
+      optionsOf(home).properties[AndroidSimulatorCommand.HOME_PROPERTY],
+    )
+    assertTrue(optionsOf(home).noLaunch)
+    assertNull(optionsOf(watch).properties[AndroidSimulatorCommand.HOME_PROPERTY])
+  }
 }

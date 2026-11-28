@@ -1066,6 +1066,69 @@ under its `widget`, with their text, so `{"cmd":"tap","text":"+1"}` taps a widge
 `id` is the command's own, so a widget is `widgetId` and a shortcut `shortcutId`. The home screen
 belongs to the default display: a secondary display gets no launcher.
 
+### Another launcher as the home screen
+
+`--home <launcher.apk>` makes a launcher APK the phone's home screen, in place of the simulator's
+own (`--launcher`, which it does not combine with). The launcher is one more app on the device
+([several apps on one device](#several-apps-on-one-device)), in a simulator JVM of its own, as a
+launcher runs in a process of its own:
+
+```
+compose-preview android-simulator notes.apk --home kiss-launcher.apk --control stdio
+compose-preview android-simulator --home kiss-launcher.apk        # boots to the launcher
+```
+
+- **HOME** goes to it: `key HOME`, the navigation bar's home, the `home` command, `startActivity`
+  of `CATEGORY_HOME` (an app's or the command's), and `am start -c android.intent.category.HOME`.
+  The launcher comes on screen and its `HOME` activity is started with `NEW_TASK`; a launcher
+  declares it `singleTask`, so pressed again it hears `onNewIntent`, as on a device. The app goes
+  to the background as with any other app coming forward (`foreground` events).
+- **Back from an app's root** finishes it and brings the launcher forward, as the system shows the
+  home screen under the app's task. Finishing the launcher's own home activity starts it again.
+- **The device's apps** are the launcher's to list and open. `PackageManager` holds every app's
+  manifest (`queryIntentActivities` for `MAIN` / `LAUNCHER`), and `LauncherApps` answers from it:
+  `getActivityList`, `resolveActivity`, `isPackageEnabled`, `isActivityEnabled`,
+  `startMainActivity`, `getProfiles` and `getLauncherUserInfo` (Robolectric's shadow lists only
+  what a test added and starts nothing), and `hasShortcutHostPermission` is true for the launcher. Each
+  app tells the others its label and its launcher icons, drawn from its own resources, so
+  `loadLabel`, `loadIcon`, `getActivityIcon` and `LauncherActivityInfo.getLabel` / `getIcon` show
+  them as on a device. Opening one brings that app on screen.
+- **The HOME role** is the launcher's: `RoleManager.isRoleHeld(ROLE_HOME)` is true in it, and
+  `getRoleHolders(ROLE_HOME)` names it in every app. A role request
+  (`createRequestRoleIntent`) is answered `RESULT_OK` for a role the app holds and
+  `RESULT_CANCELED` otherwise. `android.settings.HOME_SETTINGS` and
+  `MANAGE_DEFAULT_APPS_SETTINGS` are reported as `systemUi` events and cancelled.
+- **The wallpaper** shows through any window that asks for it (`android:windowShowWallpaper`,
+  `FLAG_SHOW_WALLPAPER`), as it does behind a launcher's translucent window: the image set with
+  `WallpaperManager.setBitmap`, else the simulator home screen's gradient.
+- The status bar, shade and navigation bar are each app's, as with `--launcher`.
+
+Checked with six launchers from F-Droid, each as `--home` beside Fossify Notes: HOME brings the
+launcher forward, its app list shows Notes with its own label and icon, tapping it brings Notes on
+screen, and Back from Notes' root returns to the launcher.
+
+| Launcher | Version | UI | Where it lists apps |
+| --- | --- | --- | --- |
+| KISS (`fr.neamar.kiss`) | 3.28.1 | views | the launcher button, and search |
+| Fossify Launcher (`org.fossify.home`) | 1.10.0 | views | drawer (swipe up) |
+| Olauncher (`app.olauncher`) | v6.10.27 | views | drawer (swipe up) |
+| Discreet Launcher (`com.vincent_falzon.discreetlauncher`) | v7.8.4 | views | drawer (swipe up) |
+| TinyBit Launcher (`rocks.tbog.tblauncher`) | 43 | views | the grid button |
+| Kvaesitso (`de.mm20.launcher2.release`) | 2026091500 | Compose | search |
+
+Each found a gap in the simulator or in Robolectric, now filled: a default keyboard in
+`Settings.Secure` (KISS), a display mode (Olauncher), the HOME role (Fossify), core library
+desugaring's `java.util` access and binds made inside a service's `onCreate` (TinyBit), the primary
+storage volume, an unlocked user and the battery's properties (Kvaesitso), and `LauncherApps`
+itself (all of them).
+
+What a launcher does that is not yet simulated: **hosting another app's widgets** (its
+`AppWidgetHost` binds widgets this process's `AppWidgetManager` knows; the providers' code runs in
+their own apps), **another app's shortcuts** through `LauncherApps.getShortcuts`, live wallpapers,
+and `--home` on a watch (a Wear launcher is the watch's system UI, `--launcher`). The Robolectric
+gaps a launcher ran into, and how the simulator covers each, are in
+[`design/ROBOLECTRIC_UPSTREAM.md`](design/ROBOLECTRIC_UPSTREAM.md).
+
 ### Status bar and notification shade
 
 On a phone, `--launcher` also brings the system UI over every app: a **status bar** along the top

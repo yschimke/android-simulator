@@ -77,7 +77,10 @@ public final class Session {
   /** The home screen, with {@code --launcher}; null without. */
   private final HomeScreen home;
 
-  /** The phone's status bar and notification shade, with {@code --launcher}; null without. */
+  /** Whether the device's home screen is a home app's ({@code --home}), not {@link #home}. */
+  private final boolean homeApp;
+
+  /** The phone's status bar and notification shade, with {@code --launcher} or {@code --home}. */
   private final PhoneSystemUi phoneUi;
   private final Radios radios;
   private final SystemPrompts prompts;
@@ -171,12 +174,14 @@ public final class Session {
     this.screen = new ScreenPower(app, navigator, protocol, wear);
     this.widgets = new WidgetHost(app, navigator, protocol);
     // --launcher is the Wear system UI on a watch, the phone home screen everywhere else.
+    // A home app (--home) is the home screen in place of the simulator's own.
+    this.homeApp = DeviceHome.enabled() && wear == null;
     this.home =
-        HomeScreen.enabled() && wear == null
+        HomeScreen.enabled() && wear == null && !homeApp
             ? new HomeScreen(app, navigator, protocol, widgets)
             : null;
     this.phoneUi =
-        home != null
+        home != null || homeApp
             ? PhoneSystemUi.create(
                 app,
                 navigator,
@@ -210,6 +215,12 @@ public final class Session {
     // An activity of another of the device's apps (--app): that app comes on screen and starts it.
     this.deviceApps = new DeviceApps(app, navigator, protocol, display);
     if (home != null) deviceApps.attach(home);
+    // Role requests and the default-apps screens: the permission controller's answers.
+    navigator.addSystemUi(
+        (intent, requestCode, requester) ->
+            DeviceHome.answer(app, navigator, protocol, intent, requestCode, requester));
+    // Back from the app's root: the home app comes on screen.
+    if (homeApp) navigator.onTaskEmptied(deviceApps::taskEmptied);
     // As this app's screenshot draws it: black while its screen is off or dozing with nothing to
     // draw, as the panel shows.
     deviceApps.screenSource(
@@ -740,6 +751,7 @@ public final class Session {
         {
           Intent intent = intent(c);
           if (home != null && intent.hasCategory(Intent.CATEGORY_HOME)) return home.goHome();
+          if (homeApp && isHomeIntent(intent)) return deviceApps.goHome();
           JSONObject inOtherApp = deviceApps.startInOtherApp(intent);
           if (inOtherApp != null) return inOtherApp;
           android.os.Bundle savedState = savedState(c);
@@ -980,9 +992,18 @@ public final class Session {
     }
   }
 
+  /** An intent the system answers with the home screen: {@code HOME}, to no app's activity. */
+  private static boolean isHomeIntent(Intent intent) {
+    if (!intent.hasCategory(Intent.CATEGORY_HOME)) return false;
+    String pkg =
+        intent.getComponent() != null ? intent.getComponent().getPackageName() : intent.getPackage();
+    return pkg == null || pkg.equals(DeviceHome.packageName());
+  }
+
   /** The home screen's and widgets' commands; refused without {@code --launcher} where needed. */
   private JSONObject launcherCommand(String name, JSONObject c) throws JSONException {
     if (home != null) return home.command(name, c);
+    if (homeApp && name.equals("home")) return deviceApps.goHome();
     if (name.equals("widgets")) return widgets.command(name, c);
     if (HomeScreen.needsLauncher(name)) {
       throw new IllegalStateException(name + " needs the home screen: launch with --launcher");
@@ -1332,7 +1353,7 @@ public final class Session {
           .object();
     }
     if (code == KeyEvent.KEYCODE_HOME
-        && home != null
+        && (home != null || homeApp)
         && displayId == android.view.Display.DEFAULT_DISPLAY) {
       // The system's, as the window manager takes HOME before any app sees it.
       if (phoneUi != null && phoneUi.home()) {
@@ -1341,6 +1362,7 @@ public final class Session {
             .put("surface", phoneUi.surface())
             .object();
       }
+      if (home == null) return deviceApps.goHome().put("keyCode", code);
       home.goHome();
       return new Protocol.Json().put("keyCode", code).put("surface", home.surface()).object();
     }

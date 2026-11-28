@@ -98,7 +98,16 @@ class AndroidSimulatorCommand(
         ?.also { if (!it.isFile) fail("no such --instrument APK: $it") }
     if (instrumentApk != null) {
       val clash =
-        listOf("--control", "--scenario", "--adb", "--project", "--pair", "--install", "--app")
+        listOf(
+            "--control",
+            "--scenario",
+            "--adb",
+            "--project",
+            "--pair",
+            "--install",
+            "--app",
+            "--home",
+          )
           .filter { flag -> args.any { it == flag } }
       if (clash.isNotEmpty()) {
         fail("--instrument runs one app's tests and exits; drop ${clash.joinToString(", ")}")
@@ -137,6 +146,27 @@ class AndroidSimulatorCommand(
           .also { if (!it.apk.isFile) fail("no such APK for --app: ${it.apk}") }
       }
     val positional = environment.firstPositional(args)?.let { File(it).absoluteFile }
+    // `--home <launcher.apk>`: the device's home screen is that app's, not the simulator's.
+    val homeApk =
+      args
+        .flagValue("--home")
+        ?.let { File(it).absoluteFile }
+        ?.also { if (!it.isFile) fail("no such APK for --home: $it") }
+    if (homeApk != null) {
+      val clash =
+        listOf("--launcher", "--widget", "--adb", "--tile", "--watchface").filter { flag ->
+          args.any { it == flag }
+        }
+      if (clash.isNotEmpty()) {
+        fail(
+          "--home makes another app the home screen, in place of the simulator's own; " +
+            "drop ${clash.joinToString(", ")}",
+        )
+      }
+    }
+    val homePackage = homeApk?.let {
+      ApkFormFactor.packageOf(it) ?: fail("cannot read the package of --home $it")
+    }
     val apk =
       positional
         ?: appSpecs.firstOrNull()?.apk
@@ -147,6 +177,8 @@ class AndroidSimulatorCommand(
           val (build, built) = reload.assemble()
           built ?: fail("${reload.assembleTask} failed:\n" + build.errors.joinToString("\n"))
         }
+        // With no app of its own, the device boots to its home app, as a device boots home.
+        ?: homeApk
     if (apk != null && !apk.isFile) fail("no such APK: $apk")
     if (standby && apk == null)
       fail("--standby restarts an app: android-simulator <app.apk> --standby")
@@ -653,6 +685,7 @@ class AndroidSimulatorCommand(
         properties =
           themeFromWatchfaceProp +
             dwfPushCompilerProps +
+            listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
             instrumentProperties(
               instrumentApk,
               instrumentClasses,
@@ -1035,6 +1068,13 @@ class AndroidSimulatorCommand(
       pair?.let { add(LaunchTopology.App(WATCH, it)) }
       installs.forEach { add(LaunchTopology.App(first.device, it)) }
       addAll(if (positional == null) appSpecs.drop(1) else appSpecs)
+      // The home app is on the first device, in the background unless it is the first app.
+      if (homeApk != null && none { it.device == first.device && it.apk == homeApk }) {
+        add(LaunchTopology.App(first.device, homeApk))
+      }
+    }
+    if (homeApk != null && LaunchTopology.isWatch(topology.first().device)) {
+      fail("--home sets a phone's home app; this device is a watch")
     }
 
     val dataLayerMode = args.flagValue("--data-layer")
@@ -1654,6 +1694,9 @@ class AndroidSimulatorCommand(
 
     const val LAUNCH_MAIN = SimulatorJvm.LAUNCH_MAIN
 
+    /** The device's home app's package (`--home`), `DeviceHome.PROPERTY` in the simulator. */
+    const val HOME_PROPERTY = "composeai.simulator.device.home"
+
     /**
      * Jars whose classes the converter looks types up in after the APK's own (`ApkClassConverter`).
      */
@@ -1932,6 +1975,10 @@ class AndroidSimulatorCommand(
       app: LaunchTopology.App,
     ): Options {
       var own = options
+      if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
+        // The home app (--home) is the first device's: another device keeps its own.
+        own = own.copy(properties = own.properties - HOME_PROPERTY)
+      }
       val watch = LaunchTopology.isWatch(app.device)
       if (watch && (app.device != primaryDevice || own.formFactor != ApkFormFactor.WEAR.id)) {
         own =
@@ -2127,6 +2174,12 @@ class AndroidSimulatorCommand(
                               device's bus. The first APK is on screen; the others start
                               without an activity. With --control stdio, a command's
                               "device":"phone/<package>" (or the package) sends it to that app.
+        --home <launcher.apk> A launcher app as the phone's home screen, in place of the
+                              simulator's own (--launcher): installed beside the app, in a
+                              simulator of its own, and brought on screen by HOME, Back
+                              from an app's root and `am start -c ...HOME`. It holds the
+                              HOME role and lists and starts the device's apps. With no
+                              app, the device boots to it.
         --app <device>:<apk>  Run an app on a device (repeatable): the whole topology, as
                               --app phone:a.apk --app phone:b.apk --app watch:w.apk. A device
                               named watch (or watch-…) is a Wear OS watch, any other a phone.

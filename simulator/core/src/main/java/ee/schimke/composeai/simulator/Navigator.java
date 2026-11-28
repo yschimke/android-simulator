@@ -1295,7 +1295,23 @@ public final class Navigator {
       } else if (stack.isEmpty()) {
         protocol.event("activity", new Protocol.Json().put("state", "empty").object());
       }
+      if (before.getKey() == Display.DEFAULT_DISPLAY
+          && !hasAppActivity(Display.DEFAULT_DISPLAY)
+          && taskEmptied != null) {
+        // After this pump: what it starts (the home app) is a start of its own.
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(taskEmptied);
+      }
     }
+  }
+
+  private Runnable taskEmptied;
+
+  /**
+   * Runs [then] when the app's last activity on the default display finishes (Back from its root),
+   * after the finish: where the system would show the home screen under the task.
+   */
+  public void onTaskEmptied(Runnable then) {
+    this.taskEmptied = then;
   }
 
   /**
@@ -1660,7 +1676,9 @@ public final class Navigator {
     Intent boundIntent = new Intent(intent).setComponent(component);
     Navigator nav = current;
     IBinder binder = null;
-    if (nav != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+    if (nav != null
+        && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        && nav.creating.isEmpty()) {
       binder = nav.bindForApp(component, boundIntent);
     }
     if (binder == null) {
@@ -1704,7 +1722,7 @@ public final class Navigator {
    * [binder] as the service's own: a {@link LazyBinder} binds the service now, running its
    * creation and {@code onBind}, and returns what that gave, null included.
    */
-  static IBinder materialize(IBinder binder) {
+  public static IBinder materialize(IBinder binder) {
     return binder instanceof LazyBinder ? ((LazyBinder) binder).real() : binder;
   }
 
@@ -1880,9 +1898,35 @@ public final class Navigator {
         instantiate(
             () -> factory().instantiateService(app.getClassLoader(), component.getClassName(), start));
     running = new Running(ServiceController.of(service, start));
-    running.controller.create();
+    creating.add(component);
+    try {
+      running.controller.create();
+    } finally {
+      creating.remove(component);
+    }
     services.put(component, running);
     return running;
+  }
+
+  /**
+   * Services in their {@code onCreate}. A bind made from inside one is not bound there and then:
+   * TinyBit Launcher's provider service builds the handler that binds it and its siblings, whose
+   * own {@code onCreate} build that handler again, without end. As the system queues a bind and
+   * creates the service once the current one has returned, it is bound on first use ({@link
+   * LazyBinder}).
+   */
+  private final Set<ComponentName> creating = new HashSet<>();
+
+  /**
+   * Whether a bind made now is deferred: on the main thread while a service is in its {@code
+   * onCreate}. Its connection then gets the service's own binder when it is delivered, after the
+   * creation ({@link SimulatorShadowContextImpl}), not the stand-in registered for it.
+   */
+  public static boolean bindDeferred() {
+    Navigator nav = current;
+    return nav != null
+        && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        && !nav.creating.isEmpty();
   }
 
   private void reapStoppedServices() {

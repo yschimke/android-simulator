@@ -651,8 +651,14 @@ public final class Displays {
     Collections.reverse(roots);
     Canvas canvas = new Canvas(screen);
     Paint paint = new Paint();
+    boolean wallpaper = false;
     for (Root root : roots) {
       if (!root.visible()) continue;
+      if (!wallpaper && id == Display.DEFAULT_DISPLAY && Wallpaper.shownBehind(root.params)) {
+        // Under the lowest window that shows it, as the wallpaper window sits under a launcher's.
+        wallpaper = true;
+        Wallpaper.draw(root.view.getContext(), canvas, size.x, size.y);
+      }
       Bitmap window =
           Bitmap.createBitmap(root.view.getWidth(), root.view.getHeight(), Bitmap.Config.ARGB_8888);
       draw(window, root);

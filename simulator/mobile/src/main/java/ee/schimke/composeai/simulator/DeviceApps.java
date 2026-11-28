@@ -216,22 +216,33 @@ final class DeviceApps {
     android.content.pm.PackageManager pm = app.getPackageManager();
     CharSequence label = app.getApplicationInfo().loadLabel(pm);
     JSONObject drawn = new JSONObject();
-    Intent launcher =
-        new Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_LAUNCHER)
-            .setPackage(app.getPackageName());
-    for (ResolveInfo info : pm.queryIntentActivities(launcher, 0)) {
-      String png = png(info.loadIcon(pm));
-      if (png == null) continue;
-      try {
-        drawn.put(info.activityInfo.name, png);
-      } catch (JSONException e) {
-        throw new IllegalStateException(e);
+    // The label resources a launcher reads through PackageManager: the app's and its activities'.
+    JSONObject texts = new JSONObject();
+    try {
+      int appLabel = app.getApplicationInfo().labelRes;
+      if (appLabel != 0) texts.put(Integer.toString(appLabel), String.valueOf(label));
+      Intent launcher =
+          new Intent(Intent.ACTION_MAIN)
+              .addCategory(Intent.CATEGORY_LAUNCHER)
+              .setPackage(app.getPackageName());
+      for (ResolveInfo info : pm.queryIntentActivities(launcher, 0)) {
+        int labelRes = info.activityInfo.labelRes;
+        if (labelRes != 0) {
+          texts.put(Integer.toString(labelRes), String.valueOf(info.activityInfo.loadLabel(pm)));
+        }
+        String png = png(info.loadIcon(pm));
+        if (png != null) drawn.put(info.activityInfo.name, png);
       }
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
     }
     DeviceBus.broadcast(
         LABEL,
-        new Protocol.Json().put("label", String.valueOf(label)).put("icons", drawn).object());
+        new Protocol.Json()
+            .put("label", String.valueOf(label))
+            .put("icons", drawn)
+            .put("texts", texts)
+            .object());
   }
 
   /** The size another app's icon is drawn at: the largest a launcher shows (48dp at xxxhdpi). */
@@ -294,10 +305,45 @@ final class DeviceApps {
       }
     }
     icons.put(from, drawn);
+    JSONObject texts = body.optJSONObject("texts");
+    if (texts != null) {
+      for (java.util.Iterator<String> it = texts.keys(); it.hasNext(); ) {
+        String id = it.next();
+        DevicePeers.putText(from, Integer.parseInt(id), texts.optString(id));
+      }
+    }
+    registerIcons(from, drawn);
     if (known) return;
     // An app that joined after this one announced has not heard it yet.
     announce();
     if (home != null) home.relabel(from);
+  }
+
+  /**
+   * Another app's launcher icons in this app's {@code PackageManager}, by component and by icon
+   * resource, so {@code loadIcon}, {@code getActivityIcon} and {@code LauncherApps}' {@code
+   * getIcon} draw them in a launcher as on a device; that app's resources are in its own process.
+   */
+  private void registerIcons(String packageName, Map<String, byte[]> drawn) {
+    android.content.pm.PackageManager pm = app.getPackageManager();
+    org.robolectric.shadows.ShadowPackageManager shadow = Shadow.extract(pm);
+    for (Map.Entry<String, byte[]> icon : drawn.entrySet()) {
+      ComponentName component = new ComponentName(packageName, icon.getKey());
+      android.graphics.drawable.Drawable drawable = iconOf(app.getResources(), component);
+      if (drawable == null) continue;
+      shadow.addActivityIcon(component, drawable);
+      try {
+        android.content.pm.ActivityInfo info = pm.getActivityInfo(component, 0);
+        if (info.icon != 0) shadow.addDrawableResolution(packageName, info.icon, drawable);
+        android.content.pm.ApplicationInfo appInfo = info.applicationInfo;
+        if (appInfo != null && appInfo.icon != 0) {
+          shadow.addDrawableResolution(packageName, appInfo.icon, drawable);
+          shadow.setApplicationIcon(packageName, drawable);
+        }
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        // Not in this app's view of the device: nothing to draw it for.
+      }
+    }
   }
 
   boolean onScreen() {
@@ -450,6 +496,48 @@ final class DeviceApps {
       // The first half: it stays as it is.
     } else if (onScreen) {
       goBackground();
+    }
+  }
+
+  /**
+   * HOME with a home app on the device ({@code --home}): the home app comes on screen and starts
+   * its {@code HOME} activity, which a launcher declares {@code singleTask}, so it hears {@code
+   * onNewIntent} as on a device. Pressed in the home app itself, that activity comes back to the
+   * top of its task. A split screen ends.
+   */
+  JSONObject goHome() throws JSONException {
+    String homePackage = DeviceHome.packageName();
+    if (homePackage == null) throw new IllegalStateException("no home app on this device");
+    Intent intent = DeviceHome.intent(homePackage);
+    if (homePackage.equals(app.getPackageName())) {
+      leaveSplit();
+      JSONObject shown = comeForward(intent, null, null, 0);
+      DeviceBus.broadcast(EVENT, new Protocol.Json().put("to", homePackage).object());
+      return shown.put("surface", "home");
+    }
+    if (!isOtherApp(homePackage)) {
+      throw new IllegalStateException(
+          "the home app " + homePackage + " is not on this device; it has " + DevicePeers.packages());
+    }
+    if (app.getPackageManager().queryIntentActivities(intent, 0).isEmpty()) {
+      throw new IllegalStateException(homePackage + " has no MAIN/HOME activity to show");
+    }
+    return show(homePackage, intent).put("surface", "home");
+  }
+
+  /**
+   * The app's last activity on the default display finished (Back from its root): with a home app
+   * on the device, it comes on screen, as the system shows the home screen under the app's task.
+   * The home app's own home screen finishing is started again, as the system restarts it.
+   */
+  void taskEmptied() {
+    if (!DeviceHome.enabled() || !onScreen || side != null) return;
+    try {
+      goHome();
+    } catch (JSONException | RuntimeException e) {
+      protocol.event(
+          "error",
+          new Protocol.Json().put("kind", "home").put("message", String.valueOf(e)).object());
     }
   }
 
@@ -731,6 +819,10 @@ final class DeviceApps {
       result = home.launch();
     } else {
       result = navigator.bringAppForward();
+      if (result == null && DeviceHome.isHome(app)) {
+        // The home app's task is its home screen, which may have no launcher icon of its own.
+        result = navigator.startActivity(DeviceHome.intent(app.getPackageName()), -1);
+      }
       if (result == null) {
         Intent launcher = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
         if (launcher == null) throw new IllegalStateException("the app has no launcher activity");
