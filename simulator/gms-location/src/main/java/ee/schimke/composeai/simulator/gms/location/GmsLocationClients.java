@@ -167,31 +167,48 @@ public final class GmsLocationClients {
       }
     }
 
+    private static final long DEFAULT_CURRENT_LOCATION_MAX_AGE_MS = 60_000L;
+
     private Object handleGetCurrentLocation(Object[] args) {
-      Location cached = engine.effectiveLastLocation();
-      if (cached != null && isFreshEnough(cached, args.length > 0 ? args[0] : null)) {
-        return ok(cached);
-      }
+      Object req = args.length > 0 ? args[0] : null;
+      Object token = args.length >= 2 ? args[1] : null;
       try {
         Class<?> tcsClass =
             Class.forName("com.google.android.gms.tasks.TaskCompletionSource", false, loader);
-        Object token = args.length >= 2 ? args[1] : null;
         Object tcs = newTaskCompletionSource(tcsClass, token, loader);
         Method trySetResult = tcsClass.getMethod("trySetResult", Object.class);
         Object task = tcsClass.getMethod("getTask").invoke(tcs);
+        if (isTokenCanceled(token)) {
+          return task;
+        }
+        Location cached = engine.effectiveLastLocation();
+        if (cached != null && isFreshEnough(cached, req, DEFAULT_CURRENT_LOCATION_MAX_AGE_MS)) {
+          engine
+              .mainExecutor()
+              .execute(
+                  () -> {
+                    if (isTokenCanceled(token)) return;
+                    try {
+                      trySetResult.invoke(tcs, cached);
+                    } catch (ReflectiveOperationException ignored) {
+                    }
+                  });
+          return task;
+        }
         java.util.function.Consumer<Location> waiter =
             fix ->
                 engine
                     .mainExecutor()
                     .execute(
                         () -> {
+                          if (isTokenCanceled(token)) return;
                           try {
                             trySetResult.invoke(tcs, fix);
                           } catch (ReflectiveOperationException ignored) {
                           }
                         });
         engine.awaitNextLocation(waiter);
-        long durationMs = readDurationMillis(args.length > 0 ? args[0] : null);
+        long durationMs = readDurationMillis(req);
         if (durationMs > 0 && durationMs < Long.MAX_VALUE) {
           scheduleTimeout(
               durationMs,
@@ -227,6 +244,17 @@ public final class GmsLocationClients {
       }
     }
 
+    private static boolean isTokenCanceled(Object token) {
+      if (token == null) return false;
+      try {
+        Method m = token.getClass().getMethod("isCancellationRequested");
+        m.setAccessible(true);
+        return Boolean.TRUE.equals(m.invoke(token));
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+        return false;
+      }
+    }
+
     private static long readDurationMillis(Object request) {
       if (request == null || request instanceof Integer) return 30_000L;
       try {
@@ -250,25 +278,34 @@ public final class GmsLocationClients {
     }
 
     private static boolean isFreshEnough(Location cached, Object request) {
-      if (request == null || request instanceof Integer) return true;
-      try {
-        Method m = request.getClass().getMethod("getMaxUpdateAgeMillis");
-        m.setAccessible(true);
-        Object val = m.invoke(request);
-        if (val instanceof Number) {
-          long maxAgeMs = ((Number) val).longValue();
-          if (maxAgeMs <= 0L) return false;
-          long fixElapsedNs = cached.getElapsedRealtimeNanos();
-          long nowElapsedNs = android.os.SystemClock.elapsedRealtimeNanos();
-          if (fixElapsedNs > 0L && nowElapsedNs >= fixElapsedNs) {
-            return (nowElapsedNs - fixElapsedNs) / 1_000_000L <= maxAgeMs;
+      return isFreshEnough(cached, request, Long.MAX_VALUE);
+    }
+
+    private static boolean isFreshEnough(Location cached, Object request, long defaultMaxAgeMs) {
+      long maxAgeMs = defaultMaxAgeMs;
+      if (request != null && !(request instanceof Integer)) {
+        try {
+          Method m = request.getClass().getMethod("getMaxUpdateAgeMillis");
+          m.setAccessible(true);
+          Object val = m.invoke(request);
+          if (val instanceof Number) {
+            maxAgeMs = ((Number) val).longValue();
           }
-          long ageMs = System.currentTimeMillis() - cached.getTime();
-          return ageMs <= maxAgeMs;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
         }
-      } catch (ReflectiveOperationException | RuntimeException ignored) {
       }
-      return true;
+      if (maxAgeMs == Long.MAX_VALUE) return true;
+      if (maxAgeMs <= 0L) return false;
+      try {
+        long fixElapsedNs = cached.getElapsedRealtimeNanos();
+        long nowElapsedNs = android.os.SystemClock.elapsedRealtimeNanos();
+        if (fixElapsedNs > 0L && nowElapsedNs >= fixElapsedNs) {
+          return (nowElapsedNs - fixElapsedNs) / 1_000_000L <= maxAgeMs;
+        }
+      } catch (RuntimeException | LinkageError ignored) {
+      }
+      long ageMs = ee.schimke.composeai.simulator.SimulatorHooks.currentTimeMillis() - cached.getTime();
+      return ageMs <= maxAgeMs;
     }
 
     private static Object newTaskCompletionSource(
