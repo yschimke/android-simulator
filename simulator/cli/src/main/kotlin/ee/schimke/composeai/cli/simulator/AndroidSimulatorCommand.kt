@@ -2483,6 +2483,7 @@ class AndroidSimulatorCommand(
       gradleArguments = args.flagValuesAll("--gradle-arg"),
       stateDir = ProjectTests.stateDir(composeAiCacheDir("simulator"), project, module, variant),
       log = { System.err.println(it) },
+      warmCompile = "--no-warm-compile" !in args,
     )
   }
 
