@@ -9,6 +9,10 @@ public final class AmbientComponentState {
     return new ActivityStateRegistry();
   }
 
+  public static WatchFaceStateRegistry makeWatchFaceStateRegistry() {
+    return new WatchFaceStateRegistry();
+  }
+
   /** The activity's resumed state, which the component reports from its lifecycle. */
   public static final class ActivityStateRegistry {
     boolean resumed;
@@ -21,6 +25,20 @@ public final class AmbientComponentState {
 
     public void onPause() {
       resumed = false;
+    }
+  }
+
+  /**
+   * A watch face's visibility, which a face (Google's Declarative Watch Face runtime, from Wear OS
+   * 6) reports from its engine.
+   */
+  public static final class WatchFaceStateRegistry {
+    boolean visible = true;
+
+    WatchFaceStateRegistry() {}
+
+    public void onVisibilityChanged(boolean visible) {
+      this.visible = visible;
     }
   }
 }

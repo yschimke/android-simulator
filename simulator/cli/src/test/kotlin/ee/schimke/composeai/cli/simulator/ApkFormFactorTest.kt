@@ -9,6 +9,8 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ApkFormFactorTest {
 
@@ -199,6 +201,42 @@ class ApkFormFactorTest {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
     assertEquals(null, ApkFormFactor.byId("tv"))
     assertEquals("w227dp-h227dp-round-watch-xhdpi", ApkFormFactor.WEAR.qualifiers)
+  }
+
+  @Test
+  fun `a wff apk whose dex the platform ignores (hasCode false) is still wff, one with code is not`() {
+    val root = Files.createTempDirectory("form-factor").toFile()
+    try {
+      fun apk(name: String, hasCode: Boolean?): File =
+        File(root, name).also { file ->
+          ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+            zip.write(
+              manifest(
+                Element("manifest", mapOf("package" to "net.example.gshark")),
+                Element(
+                  "application",
+                  if (hasCode == null) emptyMap() else mapOf("hasCode" to hasCode),
+                ),
+                Element(
+                  "property",
+                  mapOf("name" to ApkFormFactor.WATCH_FACE_FORMAT_PROPERTY, "value" to "2"),
+                ),
+              ),
+            )
+            zip.closeEntry()
+            // What the Android Gradle plugin's debug build of a WFF face carries.
+            zip.putNextEntry(ZipEntry("classes.dex"))
+            zip.write("dex\n035\u0000".toByteArray())
+            zip.closeEntry()
+          }
+        }
+      assertTrue(ApkFormFactor.inspect(apk("ignored-dex.apk", hasCode = false)).isWffWatchFace)
+      assertFalse(ApkFormFactor.inspect(apk("with-code.apk", hasCode = true)).isWffWatchFace)
+      assertFalse(ApkFormFactor.inspect(apk("default.apk", hasCode = null)).isWffWatchFace)
+    } finally {
+      root.deleteRecursively()
+    }
   }
 
   @Test

@@ -1917,7 +1917,20 @@ A watch face is a Watch Face Format APK, or one with a watch face service (an
 `android.service.wallpaper.WallpaperService` in the
 `com.google.android.wearable.watchface.category.WATCH_FACE` category, as androidx's
 `WatchFaceService` declares). Options after the APK go to the launch (`--desk-clock` and
-`--form-factor wear`, set by `open`).
+`--form-factor wear`, set by `open`). A WFF APK may carry a `classes.dex` (the Android Gradle
+plugin's debug builds do) and still be one: its `android:hasCode="false"` makes the platform ignore
+it, and the simulator too.
+
+**Watch Face Format faces need Google's Declarative Watch Face runtime**
+(`DeclarativeWatchFaceRuntime.apk`, which this distribution cannot ship). `open` takes it as
+needed: cached (`android-simulator dwf-runtime status`), or else pulled once from a Wear OS
+emulator or watch on adb and cached. With neither, and no WFF compiler sidecar (`lib-rcjvm`), it
+says so and stops, rather than show the simulator's demo face in the face's place. Use a recent
+runtime: Wear OS 6.1's (`system-images;android-36.1;android-wear-signed`) runs CASINO G-SHARK and a
+minimal WFF face; Wear OS 5's (API 34, August 2024) fails as its renderer starts, for any face.
+Without an emulator that can run (no KVM, as in a container), the runtime is in the image's
+`system` partition at `/system/priv-app/DeclarativeWatchFaceRuntimePrebuilt/`, from where
+`dwf-runtime install --apk` takes it.
 
 - **The window** is the face alone (no launcher, tiles or system UI), undecorated, on top of other
   windows (`--no-on-top`; the menu toggles it) and round: antialiased where the desktop composites
@@ -1964,8 +1977,14 @@ A choice is kept in the face's profile (`desk-clock-complications.json`). `--com
 `sun`, `none`, or another APK's source as `<package>/<class>[@<type>]` (install it beside the face
 with `--install`). A data source is asked for the first of the slot's types it takes, or `<type>`
 (`SHORT_TEXT`, `RANGED_VALUE`, …). Left to their default, the slots get the face's own sources in
-order (the simulator does not read a face's default data source policy), then the desktop's
-weather, battery and sun, by position: one slot's choice never moves another's default.
+order (the simulator does not read an androidx face's default data source policy), then the
+desktop's weather, battery and sun, by position: one slot's choice never moves another's default.
+A Watch Face Format face names its slots' defaults (`DefaultProviderPolicy`), usually apps a
+desktop does not have (a weather app's, Fitbit's steps): the desktop's data stands in for the
+ones it has an equivalent for (a weather provider gets the weather, a solar or sunrise one the
+sun, a battery one the battery), and the rest keep the face's own (the runtime's fallback, fed
+the simulator's health data). The desktop's weather and sun show once there is a forecast; until
+then the slot is the face's.
 
 The watch also gets the desktop's data as a watch gets its phone's, whatever its slots show: the
 host's time zone and 12/24-hour clock (`clock`), its battery level (`battery`, so a Watch Face
