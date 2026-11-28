@@ -531,6 +531,11 @@ final class DeviceApps {
    * The home app's own home screen finishing is started again, as the system restarts it.
    */
   void taskEmptied() {
+    // The activity handed its result back to the app that asked for it, which comes on screen
+    // itself (activityResult): the home screen does not.
+    boolean resultHandedBack = handedBack;
+    handedBack = false;
+    if (resultHandedBack) return;
     if (!DeviceHome.enabled() || !onScreen || side != null) return;
     try {
       goHome();
@@ -739,7 +744,15 @@ final class DeviceApps {
   }
 
   /** Sends [resultCode] and [data] to [to]'s request [id], once this app's activity finishes. */
+  /**
+   * Whether this app's activity just sent its result to the app that started it for one: that app
+   * comes forward, so the task emptying is not a return to the home screen ({@link
+   * #taskEmptied}).
+   */
+  private boolean handedBack;
+
   private void sendResult(String to, long id, int resultCode, Intent data) {
+    if (onScreen) handedBack = true;
     JSONObject window;
     try {
       window = windowBounds();
@@ -839,6 +852,8 @@ final class DeviceApps {
   }
 
   private void goBackground() {
+    // The app its result went to is on screen now: a later empty task goes home again.
+    handedBack = false;
     if (!onScreen) return;
     leaveSplit();
     onScreen = false;
