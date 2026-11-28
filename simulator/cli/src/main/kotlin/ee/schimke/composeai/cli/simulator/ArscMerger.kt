@@ -21,7 +21,9 @@ import java.nio.charset.StandardCharsets
  * - `RES_TABLE_TYPE_SPEC` flags are joined, so a configuration a split adds marks its entries as
  *   varying by it; a type the base has no spec for takes the split's;
  * - two chunks of one type and configuration become one, the base's entries winning;
- * - a split's package with an id the base lacks (a feature module's `0x7e`) is added whole.
+ * - a split's package with an id the base lacks (a feature module's `0x7e`) is added whole;
+ * - a package's `typeIdOffset` is applied as it is read, so tables that number their types from
+ *   different offsets agree, and the merged package is written with none.
  *
  * A table it cannot read or join throws [Unsupported].
  */
@@ -42,6 +44,8 @@ internal object ArscMerger {
   private const val ENTRY_FLAG_COMPACT = 0x0008
   private const val TYPE_STRING = 0x03
   private const val NO_ENTRY = -1
+  /** `ResTable_package.typeIdOffset`, in a header of at least 288 bytes. */
+  private const val TYPE_ID_OFFSET = 284
 
   fun merge(base: ByteArray, splits: List<ByteArray>): ByteArray {
     val tables = listOf(parseTable(base)) + splits.map(::parseTable)
@@ -94,6 +98,46 @@ internal object ArscMerger {
       }
     }
     return out
+  }
+
+  /**
+   * [arsc] written again with each package's types numbered from [offset] + 1 rather than 1, as a
+   * table with that `typeIdOffset`: its type pool loses its first [offset] names. The same entries
+   * under the same resource ids; for checking that a merge reads the offset.
+   */
+  internal fun withTypeIdOffset(arsc: ByteArray, offset: Int): ByteArray {
+    val table = parseTable(arsc)
+    val packages =
+      table.packages.map { pkg ->
+        if (pkg.header.size < TYPE_ID_OFFSET + 4) throw Unsupported("a header without the field")
+        val header = pkg.header.copyOf()
+        ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).putInt(TYPE_ID_OFFSET, offset)
+        val chunks =
+          pkg.chunks.map { chunk ->
+            when (chunk) {
+              is Spec -> Spec(chunk.id - offset, chunk.res0, chunk.flags)
+              is TypeChunk ->
+                TypeChunk(
+                  chunk.id - offset,
+                  chunk.headerSize,
+                  chunk.config,
+                  chunk.entries,
+                  chunk.entryCount,
+                )
+              else -> chunk
+            }
+          }
+        if (chunks.any { (it is Spec && it.id < 1) || (it is TypeChunk && it.id < 1) }) {
+          throw Unsupported("a type below the offset $offset")
+        }
+        val pool = Pool(pkg.typePool.strings.drop(offset), pkg.typePool.utf8)
+        MergedPackage(
+            Pkg(pkg.id, header, pool, pkg.keyPool, chunks),
+            IntArray(table.pool.strings.size) { it },
+          )
+          .write()
+      }
+    return writeTable(table.pool, packages)
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -320,9 +364,25 @@ internal object ArscMerger {
     val id = b.getInt(start + 8)
     val header = ByteArray(headerSize)
     for (i in 0 until headerSize) header[i] = b.get(start + i)
-    val typePool = parsePool(b, start + b.getInt(start + 268))
+    val localTypes = parsePool(b, start + b.getInt(start + 268))
     val keyPool = parsePool(b, start + b.getInt(start + 276))
     if (keyPool.styleCount > 0) throw Unsupported("a styled key pool")
+    // A package's type ids are its chunks' plus its typeIdOffset, and its type pool starts at the
+    // first of them (LoadedArsc). Every package is read at offset 0, so that the same type has
+    // the same id and pool index in the base and in each split: the pool is led by placeholders
+    // for the types below the offset, and the chunks' ids raised by it.
+    val typeIdOffset = if (headerSize >= TYPE_ID_OFFSET + 4) b.getInt(start + TYPE_ID_OFFSET) else 0
+    if (typeIdOffset !in 0..0xfe) throw Unsupported("a type id offset of $typeIdOffset")
+    if (typeIdOffset > 0) {
+      for (i in TYPE_ID_OFFSET until TYPE_ID_OFFSET + 4) header[i] = 0
+    }
+    val typePool =
+      if (typeIdOffset == 0) localTypes
+      else
+        Pool(
+          List(typeIdOffset) { PoolString("?${it + 1}", null) } + localTypes.strings,
+          localTypes.utf8,
+        )
     val chunks = mutableListOf<Any>()
     var o = start + headerSize
     while (o + 8 <= start + size) {
@@ -334,9 +394,11 @@ internal object ArscMerger {
         RES_TABLE_TYPE_SPEC_TYPE -> {
           val count = b.getInt(o + 12)
           val flags = IntArray(count) { b.getInt(o + u16(b, o + 2) + it * 4) }
-          chunks += Spec(b.get(o + 8).toInt() and 0xff, b.get(o + 9).toInt() and 0xff, flags)
+          val id = (b.get(o + 8).toInt() and 0xff) + typeIdOffset
+          if (id > 0xff) throw Unsupported("type id $id")
+          chunks += Spec(id, b.get(o + 9).toInt() and 0xff, flags)
         }
-        RES_TABLE_TYPE_TYPE -> chunks += parseType(b, o)
+        RES_TABLE_TYPE_TYPE -> chunks += parseType(b, o, typeIdOffset)
         else -> chunks += ByteArray(chunkSize).also { for (i in it.indices) it[i] = b.get(o + i) }
       }
       o += chunkSize
@@ -344,9 +406,10 @@ internal object ArscMerger {
     return Pkg(id, header, typePool, keyPool, chunks)
   }
 
-  private fun parseType(b: ByteBuffer, o: Int): TypeChunk {
+  private fun parseType(b: ByteBuffer, o: Int, typeIdOffset: Int): TypeChunk {
     val headerSize = u16(b, o + 2)
-    val id = b.get(o + 8).toInt() and 0xff
+    val id = (b.get(o + 8).toInt() and 0xff) + typeIdOffset
+    if (id > 0xff) throw Unsupported("type id $id")
     val flags = b.get(o + 9).toInt() and 0xff
     val entryCount = b.getInt(o + 12)
     val entriesStart = b.getInt(o + 16)

@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -53,6 +54,21 @@ class SplitApksTest {
     val lines = ArscMerger.describe(merged)
     assertTrue(lines.any { "\"Hello bold world\" b:6,9" in it }, lines.joinToString("\n"))
     assertTrue(lines.any { "\"Hallo kursiv Welt\" i:6,11" in it }, lines.joinToString("\n"))
+  }
+
+  @Test
+  fun aSplitsTypeIdOffsetIsAppliedBeforeItsTypesAreJoined() {
+    // The language split has only strings: number its types from there on, as a table with a
+    // typeIdOffset does, and the merge must place its entries exactly where it did before.
+    val plain = ArscMerger.merge(arsc(base), listOf(arsc(de)))
+    val offsets =
+      (1..40).filter { runCatching { ArscMerger.withTypeIdOffset(arsc(de), it) }.isSuccess }
+    assertTrue(offsets.isNotEmpty(), "the split's types start above 1")
+    val shifted = ArscMerger.withTypeIdOffset(arsc(de), offsets.max())
+    assertNotEquals(arsc(de).toList(), shifted.toList())
+    assertEquals(ArscMerger.describe(arsc(de)), ArscMerger.describe(shifted))
+    val merged = ArscMerger.merge(arsc(base), listOf(shifted))
+    assertEquals(ArscMerger.describe(plain), ArscMerger.describe(merged))
   }
 
   @Test
