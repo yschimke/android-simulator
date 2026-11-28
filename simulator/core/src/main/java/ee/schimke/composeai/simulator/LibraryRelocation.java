@@ -404,25 +404,18 @@ public final class LibraryRelocation {
         for (Ref ref : from.refs) {
           String owner = ref.owner;
           if (fromRuntime(owner)) {
-            String problem = runtimeProblem(from, fromPkg, ref);
-            String mismatch = problem == null ? relocatedTypeIn(ref) : null;
-            if (problem == null && mismatch == null) continue;
-            String why =
-                problem != null
-                    ? problem
-                    : "passes the app's own " + mismatch.replace('/', '.') + " for the runtime's";
-            if (!pinned.contains(owner) && relocatable(pkg(owner))) {
-              round.relocate.add(pkg(owner));
-              round.why.putIfAbsent(pkg(owner), describe(from, ref) + ": " + why);
-            } else if (mismatch != null) {
-              round.block(pkg(mismatch), describe(from, ref) + ": the shared " + owner.replace('/', '.') + " " + why);
-            } else if (pkg(from.name).equals(pkg(owner)) && !fromPkg.equals(pkg(owner))) {
-              // Relocating the package moved [from] away from a shared class it used from within.
-              round.block(pkg(owner), describe(from, ref) + ": " + why + " once moved away from it");
-            } else {
-              round.issues.add(describe(from, ref) + ": " + why);
-            }
+            runtimeRef(from, fromPkg, ref, round);
           } else if (model.classes.containsKey(owner)) {
+            // A member the app's class inherits from a runtime one resolves there.
+            String declarer = runtimeDeclarer(owner, ref);
+            if (declarer != null) {
+              runtimeRef(
+                  from,
+                  fromPkg,
+                  new Ref(ref.kind, declarer, ref.name, ref.desc, ref.isStatic, ref.interfaceCall),
+                  round);
+              continue;
+            }
             // Both copies are the app's; a relocation may have put them in different packages.
             if (!pkg(from.name).equals(pkg(owner))) continue;
             if (fromPkg.equals(pkg(renamed(owner)))) continue;
@@ -435,6 +428,71 @@ public final class LibraryRelocation {
       }
       subtypes(round);
       return round;
+    }
+
+    /** [ref] from [from] (now in [fromPkg]), to a class the runtime serves: check it, and act. */
+    private void runtimeRef(AppClass from, String fromPkg, Ref ref, Round round) {
+      String owner = ref.owner;
+      String problem = runtimeProblem(from, fromPkg, ref);
+      String mismatch = problem == null ? relocatedTypeIn(ref) : null;
+      if (problem == null && mismatch == null) return;
+      String why =
+          problem != null
+              ? problem
+              : "passes the app's own " + mismatch.replace('/', '.') + " for the runtime's";
+      if (!pinned.contains(owner) && relocatable(pkg(owner))) {
+        round.relocate.add(pkg(owner));
+        round.why.putIfAbsent(pkg(owner), describe(from, ref) + ": " + why);
+      } else if (mismatch != null) {
+        round.block(
+            pkg(mismatch),
+            describe(from, ref) + ": the shared " + owner.replace('/', '.') + " " + why);
+      } else if (pkg(from.name).equals(pkg(owner)) && !fromPkg.equals(pkg(owner))) {
+        // Relocating the package moved [from] away from a shared class it used from within.
+        round.block(pkg(owner), describe(from, ref) + ": " + why + " once moved away from it");
+      } else {
+        round.issues.add(describe(from, ref) + ": " + why);
+      }
+    }
+
+    /**
+     * The runtime class a member [ref] names through the app's class [owner] resolves to, when the
+     * app's classes on the way do not declare it themselves ({@code app.Sub.make()} inherited from a
+     * runtime {@code Maker}); null when an app class declares it, or it is the platform's.
+     */
+    private String runtimeDeclarer(String owner, Ref ref) {
+      if (ref.kind != Ref.METHOD && ref.kind != Ref.FIELD) return null;
+      boolean method = ref.kind == Ref.METHOD;
+      String key = method ? ref.name + ref.desc : ref.name + ":" + ref.desc;
+      Deque<String> interfaces = new ArrayDeque<>();
+      Set<String> seen = new HashSet<>();
+      for (String type = owner; type != null && seen.add(type); ) {
+        if (fromRuntime(type)) return declares(type, ref, method) ? type : null;
+        AppClass app = model.classes.get(type);
+        if (app == null) break;
+        if ((method ? app.methodAccess : app.fieldAccess).containsKey(key)) return null;
+        Collections.addAll(interfaces, app.interfaces);
+        type = app.superName;
+      }
+      while (!interfaces.isEmpty()) {
+        String type = interfaces.poll();
+        if (!seen.add(type)) continue;
+        if (fromRuntime(type)) {
+          if (declares(type, ref, method)) return type;
+          continue;
+        }
+        AppClass app = model.classes.get(type);
+        if (app == null) continue;
+        if ((method ? app.methodAccess : app.fieldAccess).containsKey(key)) return null;
+        Collections.addAll(interfaces, app.interfaces);
+      }
+      return null;
+    }
+
+    private boolean declares(String runtimeType, Ref ref, boolean method) {
+      return method
+          ? host.findMethod(runtimeType, ref.name, ref.desc, new HashSet<>()) != null
+          : host.findField(runtimeType, ref.name, ref.desc, new HashSet<>()) != null;
     }
 
     /**

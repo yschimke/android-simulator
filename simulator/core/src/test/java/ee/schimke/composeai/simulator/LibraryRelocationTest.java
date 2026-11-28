@@ -144,6 +144,45 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aMemberInheritedFromARuntimeClassIsCheckedThere() throws Exception {
+    // `app/Sub extends a/Maker` inherits `static Thing make()`. The app's `Thing` moves (it calls
+    // `Thing.extra()`); its call `Sub.make()` resolves to the runtime's `Maker`, which returns the
+    // original `Thing`, so `Maker`'s package must move too.
+    Path runtime =
+        jar(
+            "runtime",
+            Map.of(
+                "com/google/common/b/Thing", thing(false), "com/google/common/a/Maker", maker()));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                "com/google/common/a/Maker",
+                maker(),
+                "app/Sub",
+                plain("app/Sub", "com/google/common/a/Maker"),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKESTATIC,
+                          "app/Sub",
+                          "make",
+                          "()Lcom/google/common/b/Thing;",
+                          false);
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKEVIRTUAL, "com/google/common/b/Thing", "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertEquals(Set.of("com/google/common/a", "com/google/common/b"), result.packages);
+    assertEquals(9, run(runtime, out(), "app.Main"));
+  }
+
+  @Test
   public void aTypeTheSimulatorsOwnCodeExchangesKeepsItsName() throws Exception {
     // The simulator's code calls `value()` on an app's `com/google/common/Fut` (as it handles Guava's
     // ListenableFuture for the AppSearch stand-in): the package moves, `Fut` does not.
