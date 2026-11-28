@@ -3,8 +3,8 @@ name: Host Natives
 # Builds the host (desktop) native libraries the simulator loads in place of an APK's Android-only
 # ones, on real Linux and macOS runners, and verifies them against Robolectric's native runtime on
 # the architecture each targets. Each library is a recipe, `host-natives/<recipe>/`: today
-# androidx.graphics:graphics-path's, Filament's filament-jni (on macOS over ANGLE, which its build
-# compiles from source), and rive-android's librive-android (Linux; Rive's Canvas renderer).
+# androidx.graphics:graphics-path's, Filament's filament-jni, and rive-android's librive-android; on
+# macOS the last two run over ANGLE, which angle.yml builds and publishes on its own.
 #
 # Each recipe releases on its own line, keyed by the LIBRARY's version, not this repository's:
 # `host-natives-<recipe>-<version>` (`host-natives/build.sh release-tag <recipe>`), a prerelease never
@@ -87,8 +87,8 @@ jobs:
             platform: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
             timeout: 120
-          # Plus ANGLE (OpenGL ES over Metal) from source, twice (arm64, x86_64): about an hour
-          # more when its cache is cold.
+          # Plus ANGLE (OpenGL ES over Metal), from its release (angle.yml); only before that is out,
+          # from source, which takes about an hour more.
           - recipe: filament
             runner: macos-latest
             platform: macos-universal
@@ -101,7 +101,7 @@ jobs:
             container: quay.io/pypa/manylinux_2_28_x86_64
             timeout: 60
           # The runtime and the JNI layer twice (arm64, x86_64), joined with lipo, plus ANGLE for the
-          # GPU render context (about an hour more when its cache is cold).
+          # GPU render context, as for filament.
           - recipe: rive
             runner: macos-latest
             platform: macos-universal
@@ -145,19 +145,15 @@ jobs:
           brew install ninja llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
 
-      # ANGLE takes about an hour to sync and build, and changes only with its pinned commit. Filament
-      # and Rive (its GPU render context) ship the same one, filament's recipe's angle_commit.
-      - name: ANGLE commit
-        if: (matrix.recipe == 'filament' || matrix.recipe == 'rive') && runner.os == 'macOS'
-        id: mac-toolchain
-        run: echo "angle=$(sed -n 's/^angle_commit=//p' host-natives/filament/recipe.properties)" >> "$GITHUB_OUTPUT"
-
+      # ANGLE for Filament and Rive (its GPU render context): host-natives/angle/fetch.sh downloads
+      # the build angle.yml published for the pinned commit. Only where that is not out yet (the PR
+      # that changes it) does it build from source, about an hour, which this cache keeps.
       - name: Cache ANGLE
         if: (matrix.recipe == 'filament' || matrix.recipe == 'rive') && runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: host-natives/build/${{ matrix.recipe }}/angle
-          key: angle-macos-${{ steps.mac-toolchain.outputs.angle }}-${{ hashFiles('host-natives/filament/host/build-angle.sh') }}
+          key: angle-macos-${{ hashFiles('host-natives/angle/**') }}
 
       # Rive builds with clang through its own premake (bootstrapped from source by build.sh), with
       # Ninja; glslang and SPIRV-Tools' spirv-opt compile the runtime's Vulkan shaders.

@@ -430,7 +430,9 @@ A host library loads, but these apps then need something the simulator does not 
   refuses an sRGB one, and the read-back frame is sRGB-encoded instead. The GPU (or llvmpipe) renders; the one
   readback per frame is the cost. On macOS, which has no OpenGL ES (and an Android app's materials
   are OpenGL ES only, the shader model being fixed when Filament is built), the same layer runs on
-  ANGLE, OpenGL ES over Metal: built from source at a pinned commit, and shipped beside the
+  ANGLE, OpenGL ES over Metal: built from source at the commit `host-natives/angle/angle.properties`
+  pins, once, by `angle.yml`, which publishes it as a release the macOS builds download
+  (`host-natives/angle/fetch.sh`; they build it themselves only before that is out), and shipped beside the
   library as the index entry's `files` (`libEGL.dylib`, `libGLESv2.dylib`), which a CLI extracts
   into the same directory.
 - **Unity.** The game's own code is ARM machine code (`libil2cpp.so`); no host build can stand in

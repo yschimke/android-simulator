@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds ANGLE (OpenGL ES over Metal) for macOS, arm64 + x86_64, into $1: universal libEGL.dylib and
-# libGLESv2.dylib, their headers (include/) and LICENSE. filament-jni links against them on macOS,
-# which has no OpenGL ES of its own, and ships them beside itself.
+# libGLESv2.dylib, their headers (include/) and LICENSE. filament-jni and librive-android ship them
+# beside themselves on macOS, which has no OpenGL ES of its own. .github/workflows/angle.yml runs it
+# and publishes the result; the recipes get it through fetch.sh.
 #
 #   build-angle.sh <out> <angle commit>
 #
-# From Google's ANGLE sources at <angle commit> (recipe.properties), the way kivy/angle-builder
+# From Google's ANGLE sources at <angle commit> (angle.properties), the way kivy/angle-builder
 # builds them: depot_tools, `gclient sync`, then `gn` + `autoninja` per architecture, `lipo` to
-# combine. Nothing prebuilt. Skips the build when <out> already holds this commit's libraries, so a
-# CI cache of <out> keyed on the commit saves the hour it takes.
+# combine. Nothing prebuilt. Skips the build when <out> already holds this commit's libraries.
 set -euo pipefail
 
 out="$1"
