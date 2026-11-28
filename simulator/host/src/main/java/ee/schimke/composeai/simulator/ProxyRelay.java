@@ -36,7 +36,9 @@ final class ProxyRelay {
     if (socket == null || socket.isEmpty()) return;
     ServerSocket server;
     try {
-      server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      // IPv4's loopback, which the proxy settings below name: getLoopbackAddress() is ::1 when
+      // the JVM prefers IPv6, and clients told 127.0.0.1 would find nothing listening.
+      server = new ServerSocket(0, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
     } catch (IOException e) {
       System.err.println("compose-preview: no network proxy relay: " + e);
       return;

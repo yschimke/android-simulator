@@ -113,4 +113,55 @@ class SandboxTest {
     assertIs<Sandbox.None>(Sandbox.choose("none", "Linux") { error("not probed") }.sandbox)
     assertFailsWith<IllegalArgumentException> { Sandbox.choose("podman") }
   }
+
+  @Test
+  fun `the launching shell's secrets stay out, what the simulator needs goes in`() {
+    val command =
+      Bubblewrap()
+        .wrap(
+          listOf("java"),
+          SandboxPolicy(
+            environment =
+              mapOf(
+                "PATH" to "/usr/bin",
+                "JAVA_TOOL_OPTIONS" to "-Xmx1g",
+                "COMPOSE_PREVIEW_FFMPEG" to "/usr/bin/ffmpeg",
+                "LC_ALL" to "C.UTF-8",
+                "GITHUB_TOKEN" to "ghp_secret",
+                "AWS_SECRET_ACCESS_KEY" to "secret",
+              ),
+          ),
+        )
+    assertTrue("--clearenv" in command)
+    val set = command.windowed(3).filter { it[0] == "--setenv" }.associate { it[1] to it[2] }
+    assertEquals(
+      mapOf(
+        "COMPOSE_PREVIEW_FFMPEG" to "/usr/bin/ffmpeg",
+        "JAVA_TOOL_OPTIONS" to "-Xmx1g",
+        "LC_ALL" to "C.UTF-8",
+        "PATH" to "/usr/bin",
+      ),
+      set,
+    )
+    assertFalse(command.any { "secret" in it })
+  }
+
+  @Test
+  fun `inside bubblewrap the secret is not in the environment`() {
+    org.junit.Assume.assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
+    val command =
+      Bubblewrap()
+        .wrap(
+          listOf("env"),
+          SandboxPolicy(
+            environment = System.getenv() + ("SANDBOX_TEST_SECRET" to "do-not-leak"),
+          ),
+        )
+    val process =
+      ProcessBuilder(command).apply { environment()["SANDBOX_TEST_SECRET"] = "do-not-leak" }.start()
+    val env = process.inputStream.bufferedReader().readText()
+    assertEquals(0, process.waitFor())
+    assertFalse("do-not-leak" in env, env)
+    assertTrue(env.lines().any { it.startsWith("PATH=") }, env)
+  }
 }

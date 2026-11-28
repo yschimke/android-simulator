@@ -16,6 +16,11 @@ internal data class SandboxPolicy(
   val network: Network = Network.NONE,
   /** The working directory inside, and the value of `HOME`. */
   val home: File? = null,
+  /**
+   * The environment the sandboxed command would inherit, of which only [keepsVariable]'s pass in:
+   * the rest (a `GITHUB_TOKEN`, cloud keys) would be the app's to read and send out.
+   */
+  val environment: Map<String, String> = System.getenv(),
 ) {
   enum class Network {
     /** The host's network, as unsandboxed. */
@@ -35,6 +40,20 @@ internal data class SandboxPolicy(
     )
 
   companion object {
+    /**
+     * Whether the sandbox passes the variable [name] in: what the JVM and the simulator read (the
+     * path, the locale and time zone, the user's name, the JVM's option variables, which carry a
+     * trust store or proxy settings it needs, and the simulator's own `COMPOSE_PREVIEW_` settings),
+     * and nothing else the launching shell had.
+     */
+    fun keepsVariable(name: String): Boolean =
+      name in KEPT_VARIABLES ||
+        name in JVM_OPTION_VARIABLES ||
+        name.startsWith("LC_") ||
+        name.startsWith("COMPOSE_PREVIEW_")
+
+    private val KEPT_VARIABLES = setOf("PATH", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME")
+
     /** The variables the JVM reads options from, whose paths (a trust store) it opens. */
     val JVM_OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
 
@@ -150,6 +169,11 @@ internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
         .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
     for ((path, writable) in mounts) {
       addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    // Nothing of the launching shell's environment but what the simulator needs.
+    add("--clearenv")
+    for ((name, value) in policy.environment.toSortedMap()) {
+      if (SandboxPolicy.keepsVariable(name)) addAll(listOf("--setenv", name, value))
     }
     policy.home?.let {
       addAll(listOf("--setenv", "HOME", it.absolutePath, "--chdir", it.absolutePath))
