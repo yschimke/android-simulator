@@ -173,6 +173,10 @@ public final class SimulatorSandbox {
                 // Play services Pay & Wallet (PaymentsClient, PayClient).
                 ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.class,
                 ee.schimke.composeai.simulator.shadows.gms.ShadowPay.class,
+                // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
+                ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
                 // androidx.appsearch's storages, in memory (AppSearchSessions).
                 ShadowLocalStorage.class,
                 // Cross-app App Functions calls, over the device bus of --install.
@@ -424,6 +428,12 @@ public final class SimulatorSandbox {
     builder.addInstrumentedClass(
         ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.PAYMENTS_CLIENT);
     builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowPay.PAY);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.ADVERTISING_ID_CLIENT);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);
