@@ -55,6 +55,26 @@ class ApkBlockersTest {
   }
 
   @Test
+  fun `a simulated part of a family is named before the rest of it`() {
+    val classes =
+      sequenceOf(
+        "com/google/android/gms/nearby/connection/Payload.class",
+        "com/google/android/gms/nearby/messages/Message.class",
+        "com/google/mlkit/vision/codescanner/GmsBarcodeScanning.class",
+        "com/google/mlkit/vision/label/ImageLabeling.class",
+      )
+    assertEquals(
+      mapOf(
+        "Nearby Connections" to Status.SIMULATED,
+        "Nearby" to Status.UNAVAILABLE,
+        "Code scanner" to Status.SIMULATED,
+        "ML Kit" to Status.UNAVAILABLE,
+      ),
+      statuses(ApkBlockers.find(emptySet(), emptySet(), classes)),
+    )
+  }
+
+  @Test
   fun `a host library's load name keeps its dots`() {
     val dir = Files.createTempDirectory("natives").toFile()
     listOf("libandroidx.graphics.path.so", "libzstd-jni-1.5.so.1", "librive-android.dylib", "x.txt")

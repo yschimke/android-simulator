@@ -57,6 +57,18 @@ internal object ApkBlockers {
       Triple("com/google/android/play/core/appupdate/", "Play In-App Updates", Status.SIMULATED),
       Triple("com/google/android/play/core/review/", "Play In-App Reviews", Status.SIMULATED),
       Triple("com/google/firebase/messaging/", "Firebase Cloud Messaging", Status.SIMULATED),
+      // Before their families' wider prefixes below: the first match names the API.
+      Triple(
+        "com/google/android/gms/nearby/connection/",
+        "Nearby Connections",
+        Status.SIMULATED,
+      ),
+      Triple("com/google/android/gms/home/", "Home and Matter", Status.SIMULATED),
+      Triple("com/google/android/gms/threadnetwork/", "Thread network", Status.SIMULATED),
+      Triple("com/google/mlkit/vision/codescanner/", "Code scanner", Status.SIMULATED),
+      Triple("com/google/mlkit/vision/documentscanner/", "Document scanner", Status.SIMULATED),
+      Triple("com/android/installreferrer/", "Play Install Referrer", Status.SIMULATED),
+      Triple("androidx/health/connect/client/", "Health Connect", Status.SIMULATED),
       Triple("com/google/android/gms/ads/", "Mobile Ads", Status.DEGRADES),
       Triple("com/google/android/gms/safetynet/", "SafetyNet", Status.UNAVAILABLE),
       Triple("com/google/android/play/core/integrity/", "Play Integrity", Status.UNAVAILABLE),
