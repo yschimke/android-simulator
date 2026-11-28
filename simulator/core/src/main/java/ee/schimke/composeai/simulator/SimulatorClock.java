@@ -33,7 +33,7 @@ public final class SimulatorClock {
   }
 
   /** The current time in epoch milliseconds: the override, else the simulated clock. */
-  static long nowMillis() {
+  public static long nowMillis() {
     Long pinned = override;
     if (pinned != null) return pinned.longValue();
     java.util.function.LongSupplier fallback = fallbackClock;

@@ -154,26 +154,44 @@ internal object DesktopEntries {
 
   private fun ps(value: String): String = "'" + value.replace("'", "''") + "'"
 
-  /** A Windows command line argument, quoted as the C runtime splits them. */
-  private fun winArg(value: String): String =
-    if (value.isNotEmpty() && value.none { it == ' ' || it == '\t' || it == '"' }) value
-    else "\"" + value.replace("\"", "\\\"") + "\""
+  /**
+   * One token of a `cmd` line, always double-quoted: inside quotes `&`, `|`, `<`, `>`, `^`, `(` and
+   * `)` are literal, so a path holding one is not split into commands. `%` is doubled, so it is not
+   * read as a variable, and a `"` is doubled, as batch files take it.
+   */
+  internal fun cmdArg(value: String): String =
+    "\"" + value.replace("%", "%%").replace("\"", "\"\"") + "\""
 
-  /** PowerShell that writes the Start menu shortcut [lnk]. */
+  /**
+   * The Windows launcher the shortcut runs: sets where Java and the SDK were at install (a shortcut
+   * cannot), then calls the simulator's batch file with the installed APK.
+   */
+  fun windowsLauncher(entry: DesktopInstaller.Entry): String = buildString {
+    val bat = entry.exec.first().let { if (it.endsWith(".bat")) it else "$it.bat" }
+    append("@echo off\r\n")
+    // The file is UTF-8; cmd reads a batch file a line at a time in the console's code page, so
+    // switching it first makes the paths below (a non-ASCII user name) read as written.
+    append("chcp 65001 >nul\r\n")
+    append("rem Written by `android-simulator desktop install`; removed by\r\n")
+    append("rem `android-simulator desktop uninstall ${entry.packageName}`.\r\n")
+    for ((k, v) in entry.env) append("set ${cmdArg("$k=$v")}\r\n")
+    val args = entry.exec.drop(1).joinToString(" ", transform = ::cmdArg)
+    append("call ${cmdArg(File(bat).absolutePath)} $args %*\r\n")
+  }
+
+  /** PowerShell that writes the Start menu shortcut [lnk], which runs [launcher]. */
   fun windowsShortcutScript(
     entry: DesktopInstaller.Entry,
     lnk: File,
     ico: File,
+    launcher: File,
     workingDir: File,
-  ): String {
-    val target = entry.exec.first().let { if (it.endsWith(".bat")) it else "$it.bat" }
-    val arguments = entry.exec.drop(1).joinToString(" ", transform = ::winArg)
-    return listOf(
+  ): String =
+    listOf(
         "\$ErrorActionPreference = 'Stop'",
         "\$shell = New-Object -ComObject WScript.Shell",
         "\$link = \$shell.CreateShortcut(${ps(lnk.absolutePath)})",
-        "\$link.TargetPath = ${ps(File(target).absolutePath)}",
-        "\$link.Arguments = ${ps(arguments)}",
+        "\$link.TargetPath = ${ps(launcher.absolutePath)}",
         "\$link.IconLocation = ${ps(ico.absolutePath + ",0")}",
         "\$link.WorkingDirectory = ${ps(workingDir.absolutePath)}",
         "\$link.Description = ${ps(entry.label)}",
@@ -182,5 +200,4 @@ internal object DesktopEntries {
         "\$link.Save()",
       )
       .joinToString("; ")
-  }
 }

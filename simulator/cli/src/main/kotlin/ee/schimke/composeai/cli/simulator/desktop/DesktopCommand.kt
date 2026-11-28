@@ -124,7 +124,9 @@ internal class DesktopCommand(
         ?: fail("run takes a package: android-simulator desktop run <package> [options]")
     val record = installer.record(pkg) ?: fail("$pkg is not installed")
     AndroidSimulatorCommand(
-        listOf("--desktop", record.apk) + rest.drop(1),
+        // This run's options, then the install's: a flag's first value is the one taken, so this
+        // run's win where they repeat one.
+        listOf("--desktop", record.apk) + rest.drop(1) + record.launchArgs,
         invokedAs = AndroidSimulatorCommand.NAME,
         environment = environment,
       )

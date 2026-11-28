@@ -45,6 +45,8 @@ internal data class InstallRecord(
   /** Directories written whole outside the profile (a macOS `.app`). */
   val dirs: List<String> = emptyList(),
   val installedAt: String = "",
+  /** The options every launch gets after `--desktop <apk>`; `desktop run` applies them too. */
+  val launchArgs: List<String> = emptyList(),
 )
 
 /**
@@ -144,7 +146,7 @@ internal class DesktopInstaller(
       when (os) {
         DesktopOs.LINUX -> installLinux(entry)
         DesktopOs.MAC -> installMac(entry, profile)
-        DesktopOs.WINDOWS -> installWindows(entry, profile)
+        DesktopOs.WINDOWS -> installWindows(entry, profile, previous)
       }
     // A launcher the previous install wrote that this one did not (the label changed): gone.
     if (previous != null) {
@@ -157,6 +159,7 @@ internal class DesktopInstaller(
         versionCode = info.versionCode,
         apk = stored.absolutePath,
         installedAt = Instant.now().toString(),
+        launchArgs = options.launchArgs,
       )
     recordFile(pkg).writeText(JSON.encodeToString(InstallRecord.serializer(), record))
     return record
@@ -175,6 +178,7 @@ internal class DesktopInstaller(
       record.dirs.forEach { removeBundle(File(it), packageName) }
       File(profile.dir, APK).delete()
       File(profile.dir, ICON_ICO).delete()
+      File(profile.dir, WINDOWS_LAUNCHER).delete()
       recordFile(packageName).delete()
       if (os == DesktopOs.LINUX) refreshLinux()
     }
@@ -285,14 +289,27 @@ internal class DesktopInstaller(
   // -----------------------------------------------------------------------------------------------
   // Windows
 
-  private fun installWindows(entry: Entry, profile: DesktopProfile): InstallRecord {
+  private fun installWindows(
+    entry: Entry,
+    profile: DesktopProfile,
+    previous: InstallRecord?,
+  ): InstallRecord {
     val appData = env["APPDATA"]?.let(::File) ?: File(home, "AppData/Roaming")
     val folder = File(appData, "Microsoft/Windows/Start Menu/Programs/Android Simulator")
+    val lnk = File(folder, DesktopEntries.fileName(entry.label) + ".lnk")
+    // Another package's shortcut of the same name (a release and a debug build) is not ours to
+    // replace, nor to remove on uninstall.
+    if (lnk.exists() && previous?.files?.contains(lnk.absolutePath) != true) {
+      throw IllegalStateException("$lnk exists and is another app's; install with --name")
+    }
     folder.mkdirs()
+    profile.dir.mkdirs()
     val ico = File(profile.dir, ICON_ICO)
     ico.writeBytes(IconFiles.ico { entry.icon(it, IconShape.CIRCLE) })
-    val lnk = File(folder, DesktopEntries.fileName(entry.label) + ".lnk")
-    val script = DesktopEntries.windowsShortcutScript(entry, lnk, ico, profile.dir)
+    // A shortcut cannot set environment variables: a wrapper restores the captured ones.
+    val launcher = File(profile.dir, WINDOWS_LAUNCHER)
+    launcher.writeText(DesktopEntries.windowsLauncher(entry))
+    val script = DesktopEntries.windowsShortcutScript(entry, lnk, ico, launcher, profile.dir)
     val exit = runTool(listOf("powershell", "-NoProfile", "-NonInteractive", "-Command", script))
     if (exit != 0 || !lnk.isFile) {
       throw IllegalStateException(
@@ -314,6 +331,7 @@ internal class DesktopInstaller(
     const val RECORD = "install.json"
     const val APK = "app.apk"
     const val ICON_ICO = "icon.ico"
+    const val WINDOWS_LAUNCHER = "launch.cmd"
 
     /** Passed on to the launcher when set here: Java for the CLI and the simulator, the SDK. */
     val CAPTURED_ENV =

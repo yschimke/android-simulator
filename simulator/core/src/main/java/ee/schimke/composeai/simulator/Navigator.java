@@ -1475,6 +1475,26 @@ public final class Navigator {
     systemUis.add(ui);
   }
 
+  /** Answers {@code IntentSender}s launched via {@code startIntentSenderForResult}. */
+  public interface IntentSenderHandler {
+    boolean handle(android.content.IntentSender sender, int requestCode, Activity requester);
+  }
+
+  private final List<IntentSenderHandler> intentSenderHandlers = new ArrayList<>();
+
+  /** Adds [handler] after those already added; the first to handle an IntentSender takes it. */
+  public void addIntentSenderHandler(IntentSenderHandler handler) {
+    intentSenderHandlers.add(handler);
+  }
+
+  public boolean handleIntentSender(
+      android.content.IntentSender sender, int requestCode, Activity requester) {
+    for (IntentSenderHandler handler : intentSenderHandlers) {
+      if (handler.handle(sender, requestCode, requester)) return true;
+    }
+    return false;
+  }
+
   private boolean handledBySystem(Intent intent, int requestCode, Activity requester) {
     for (SystemUi ui : systemUis) {
       if (ui.handle(intent, requestCode, requester)) return true;
