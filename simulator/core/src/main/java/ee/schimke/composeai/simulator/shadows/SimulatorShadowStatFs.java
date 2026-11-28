@@ -2,13 +2,12 @@ package ee.schimke.composeai.simulator.shadows;
 
 import java.io.File;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
-import java.util.concurrent.ConcurrentHashMap;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowStatFs;
 import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's {@code StatFs}, but a path no one registered figures for reports the host
@@ -21,25 +20,23 @@ import org.robolectric.util.ReflectionHelpers;
 @Implements(className = "android.os.StatFs", isInAndroidSdk = false)
 public class SimulatorShadowStatFs extends ShadowStatFs {
 
-  /** The paths this shadow registered, from the host; refreshed at each stat. */
-  private static final Set<String> FROM_HOST = ConcurrentHashMap.newKeySet();
-
   @Implementation
   @Override
   protected void restat(String path) {
-    String registeredAt = registeredFor(path);
-    if (registeredAt == null || FROM_HOST.contains(registeredAt)) {
-      File file = new File(path);
-      if (file.exists()) {
-        registerStats(
-            path,
-            blocks(file.getTotalSpace()),
-            blocks(file.getFreeSpace()),
-            blocks(file.getUsableSpace()));
-        FROM_HOST.add(path);
-      }
-    }
     super.restat(path);
+    File file = new File(path);
+    // Only this StatFs takes the host's figures: nothing is registered, so a test's own
+    // registration, before or after, is what every StatFs of its path reports.
+    if (registeredFor(path) == null && file.exists()) {
+      Object stats =
+          ReflectionHelpers.callConstructor(
+              ReflectionHelpers.loadClass(
+                  ShadowStatFs.class.getClassLoader(), ShadowStatFs.class.getName() + "$Stats"),
+              ClassParameter.from(int.class, blocks(file.getTotalSpace())),
+              ClassParameter.from(int.class, blocks(file.getFreeSpace())),
+              ClassParameter.from(int.class, blocks(file.getUsableSpace())));
+      ReflectionHelpers.setField(ShadowStatFs.class, this, "stat", stats);
+    }
   }
 
   /** The registered path whose figures [path] takes, as Robolectric's lookup finds it. */

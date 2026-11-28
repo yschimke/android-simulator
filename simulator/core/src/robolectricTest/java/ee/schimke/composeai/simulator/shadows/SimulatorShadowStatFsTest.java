@@ -33,6 +33,20 @@ public class SimulatorShadowStatFsTest {
   }
 
   @Test
+  public void aPathRegisteredAfterItWasStatedReportsItsRegisteredFigures() {
+    File dir = new File(RuntimeEnvironment.getApplication().getCacheDir(), "filled");
+    dir.mkdirs();
+    assertTrue(new StatFs(dir.getPath()).getAvailableBytes() > 0);
+    // A test fills the disk after the app first looked: the app's next look sees it full.
+    ShadowStatFs.registerStats(dir, 100, 0, 0);
+    StatFs stat = new StatFs(dir.getPath());
+    assertEquals(100, stat.getBlockCountLong());
+    assertEquals(0, stat.getAvailableBytes());
+    stat.restat(dir.getPath());
+    assertEquals(0, stat.getAvailableBytes());
+  }
+
+  @Test
   public void aRegisteredPathKeepsItsFigures() {
     File dir = new File(RuntimeEnvironment.getApplication().getCacheDir(), "full");
     dir.mkdirs();
