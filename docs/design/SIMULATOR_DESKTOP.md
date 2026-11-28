@@ -484,6 +484,29 @@ frames). A first click in ambient only wakes. The simulator does not read a face
 `ComplicationDataSourceService`s to the face's slots once the face is set (`--complication` names
 others).
 
+**The desktop's data.** A desk clock is a watch paired with the desktop: the shell gives it the
+host's time zone and clock format, battery and weather (`DeskClockComplications`, `HostData`,
+`OpenMeteo`) through the commands a phone's data reaches the simulator by (`clock`, `battery`,
+`weather`), and offers them as complications (inline complications, re-sent when the data
+changes). Each slot's choice, the face's own sources, the desktop's data, another APK's source or
+none, is made in the right-click menu and kept in the face's profile. The weather is Open-Meteo's,
+chosen because it needs no key or account: a desk clock should work as soon as it is opened. Its
+place defaults to the host time zone's city, so no location service or IP lookup is asked; its
+free tier is limited per IP address, and a refusal keeps the last forecast and retries in 15
+minutes. Not done: the host's calendar (next event), and steps or heart rate, which a desktop does
+not have.
+
+**Style.** The face editor's part of a watch: the face's user style settings (androidx) or
+configurations and flavors (Watch Face Format), from `watchface op:status`, set with `op:config`
+and kept per face (`DeskClockStyle`), in the right-click menu as submenus, colour swatches and
+checks. Building it found that the androidx host read no face's style schema at all: the
+schema comes back as a Parcelable (no presence flag before it), its settings and options as
+Parcelable list elements (their class name, then `ParcelImpl`), and the parser's field loop read
+past an object's last field into the next element, which Robolectric's typed `Parcel` refuses
+where a device's would read garbage and stop. `WatchFaceClient` now reads all three, so
+`watchface op:status`'s `configurations` lists an androidx face's settings everywhere, not just
+in the desk clock.
+
 **Idle.** No pointer over the face for 15 s (`--ambient-after`), the window minimized or hidden, or
 the screen locked: logind's `LockedHint` on Linux, `LogonUI.exe` running on Windows; macOS has no
 public answer without native code, and its locked screen has no pointer over the face anyway.

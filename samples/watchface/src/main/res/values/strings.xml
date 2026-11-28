@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accent">Accent</string>
+    <string name="accent_description">The ring and second hand</string>
+    <string name="amber">Amber</string>
+    <string name="teal">Teal</string>
+    <string name="rose">Rose</string>
+    <string name="ticks">Hour ticks</string>
+    <string name="ticks_description">The marks around the dial</string>
+</resources>
