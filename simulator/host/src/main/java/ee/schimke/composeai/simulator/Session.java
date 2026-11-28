@@ -652,9 +652,13 @@ public final class Session {
         && "blockstore".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
+    }
+    if (emulated == null
         && "healthConnect".equals(name)
         && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
       emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
+    }
+    if (emulated == null
         && "cast".equals(name)
         && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
