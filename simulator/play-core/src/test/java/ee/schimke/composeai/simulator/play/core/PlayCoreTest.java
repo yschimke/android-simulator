@@ -76,7 +76,10 @@ public class PlayCoreTest {
 
     boolean started =
         manager.startUpdateFlowForResult(
-            infoTask.getResult(), PlayCore.APP_UPDATE_TYPE_FLEXIBLE, null, 700);
+            infoTask.getResult(),
+            PlayCore.APP_UPDATE_TYPE_FLEXIBLE,
+            (android.app.Activity) null,
+            700);
     assertTrue(started);
     drain();
     assertEquals(PlayCore.INSTALL_STATUS_DOWNLOADED, playCore.installStatus());
@@ -139,5 +142,44 @@ public class PlayCoreTest {
     drain();
     assertEquals(901, registry.lastRequestCode());
     assertEquals(android.app.Activity.RESULT_CANCELED, registry.lastResultCode());
+  }
+
+  @Test
+  public void startUpdateFlowRejectsDisallowedUpdateType() throws Exception {
+    AppUpdateManager manager = (AppUpdateManager) playCore.createAppUpdateManager(loader);
+    Task<AppUpdateInfo> infoTask = manager.getAppUpdateInfo();
+    drain();
+
+    // No update available -> startUpdateFlow must fail without mutating installStatus.
+    Task<Integer> disallowed = manager.startUpdateFlow(infoTask.getResult(), null, null);
+    drain();
+    assertFalse(disallowed.isSuccessful());
+    assertEquals(PlayCore.INSTALL_STATUS_UNKNOWN, playCore.installStatus());
+
+    // Update available, but flexible disallowed.
+    playCore.command(new JSONObject().put("updateAvailable", true).put("allowFlexible", false));
+    Task<Integer> disallowedFlexible = manager.startUpdateFlow(infoTask.getResult(), null, null);
+    drain();
+    assertFalse(disallowedFlexible.isSuccessful());
+    assertEquals(PlayCore.INSTALL_STATUS_UNKNOWN, playCore.installStatus());
+  }
+
+  @Test
+  public void startUpdateFlowForResultInvokesIntentSenderStarter() throws Exception {
+    AppUpdateManager manager = (AppUpdateManager) playCore.createAppUpdateManager(loader);
+    playCore.command(new JSONObject().put("updateAvailable", true));
+    Task<AppUpdateInfo> infoTask = manager.getAppUpdateInfo();
+    drain();
+
+    int[] capturedRequestCode = {-1};
+    com.google.android.play.core.common.IntentSenderForResultStarter starter =
+        (intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options) ->
+            capturedRequestCode[0] = requestCode;
+
+    assertTrue(
+        manager.startUpdateFlowForResult(
+            infoTask.getResult(), PlayCore.APP_UPDATE_TYPE_FLEXIBLE, starter, 777));
+    drain();
+    assertEquals(777, capturedRequestCode[0]);
   }
 }

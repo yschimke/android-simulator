@@ -88,4 +88,16 @@ final class PlayCoreTasks {
       return new IllegalStateException("Play Services unavailable (" + status + ")");
     }
   }
+
+  static Exception installException(ClassLoader loader, int errorCode, String message) {
+    try {
+      Constructor<?> ctor =
+          Class.forName("com.google.android.play.core.install.InstallException", false, loader)
+              .getDeclaredConstructor(int.class);
+      ctor.setAccessible(true);
+      return (Exception) ctor.newInstance(errorCode);
+    } catch (ReflectiveOperationException e) {
+      return new IllegalStateException(message + " (" + errorCode + ")");
+    }
+  }
 }

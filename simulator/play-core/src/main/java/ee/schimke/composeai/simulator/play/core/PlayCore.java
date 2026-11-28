@@ -247,15 +247,21 @@ public final class PlayCore {
     if (!isUpdateTypeAllowed(updateType)) return false;
     Activity activity = null;
     Object launcher = null;
+    Object starter = null;
     int requestCode = 0;
     for (Object arg : args) {
       if (arg instanceof Activity) activity = (Activity) arg;
       else if (arg instanceof Integer) requestCode = (Integer) arg;
       else if (isActivityResultLauncher(arg)) launcher = arg;
+      else if (isIntentSenderStarter(arg)) starter = arg;
     }
     int resultCode = runUpdateFlow(updateType, loader);
     if (launcher != null) {
       launchViaActivityResultLauncher(launcher, resultCode, loader);
+      return true;
+    }
+    if (starter != null) {
+      launchViaIntentSenderStarter(starter, requestCode, resultCode);
       return true;
     }
     Navigator nav = this.navigator;
@@ -265,6 +271,55 @@ public final class PlayCore {
       main.execute(() -> nav.deliverResult(finalActivity, finalCode, resultCode, new Intent()));
     }
     return true;
+  }
+
+  private static boolean isIntentSenderStarter(Object arg) {
+    if (arg == null) return false;
+    for (Class<?> c = arg.getClass(); c != null; c = c.getSuperclass()) {
+      for (Class<?> iface : c.getInterfaces()) {
+        if ("com.google.android.play.core.common.IntentSenderForResultStarter"
+            .equals(iface.getName())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private void launchViaIntentSenderStarter(Object starter, int requestCode, int resultCode) {
+    main.execute(
+        () -> {
+          try {
+            android.content.IntentSender sender = null;
+            if (app != null) {
+              Intent flowIntent =
+                  new Intent(ACTION_UPDATE_FLOW).putExtra("SIM_UPDATE_RESULT", resultCode);
+              android.app.PendingIntent pi =
+                  android.app.PendingIntent.getActivity(
+                      app,
+                      0,
+                      flowIntent,
+                      android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                          | android.app.PendingIntent.FLAG_IMMUTABLE);
+              sender = pi.getIntentSender();
+            }
+            Method start =
+                starter
+                    .getClass()
+                    .getMethod(
+                        "startIntentSenderForResult",
+                        android.content.IntentSender.class,
+                        int.class,
+                        Intent.class,
+                        int.class,
+                        int.class,
+                        int.class,
+                        android.os.Bundle.class);
+            start.setAccessible(true);
+            start.invoke(starter, sender, requestCode, null, 0, 0, 0, null);
+          } catch (ReflectiveOperationException | RuntimeException ignored) {
+          }
+        });
   }
 
   private static boolean isActivityResultLauncher(Object arg) {
@@ -377,6 +432,12 @@ public final class PlayCore {
       return PlayCoreTasks.deferredFailure(loader, main, psErr);
     }
     int updateType = extractUpdateType(args);
+    if (!isUpdateTypeAllowed(updateType)) {
+      return PlayCoreTasks.deferredFailure(
+          loader,
+          main,
+          PlayCoreTasks.installException(loader, -4, "Update type not allowed: " + updateType));
+    }
     int resultCode = runUpdateFlow(updateType, loader);
     return PlayCoreTasks.deferredResult(loader, main, resultCode);
   }

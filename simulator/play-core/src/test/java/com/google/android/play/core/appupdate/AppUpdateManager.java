@@ -15,6 +15,12 @@ public interface AppUpdateManager {
       androidx.activity.result.ActivityResultLauncher<?> launcher,
       Object options);
 
+  boolean startUpdateFlowForResult(
+      AppUpdateInfo appUpdateInfo,
+      int appUpdateType,
+      com.google.android.play.core.common.IntentSenderForResultStarter starter,
+      int requestCode);
+
   Task<Integer> startUpdateFlow(AppUpdateInfo appUpdateInfo, Activity activity, Object options);
 
   Task<Void> completeUpdate();
