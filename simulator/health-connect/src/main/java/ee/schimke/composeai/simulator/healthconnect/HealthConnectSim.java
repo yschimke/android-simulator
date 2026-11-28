@@ -264,25 +264,66 @@ public final class HealthConnectSim {
       Set<String> dataOrigins,
       boolean ascending,
       int pageSize) {
+    return queryRecordsPage(recordType, start, end, dataOrigins, ascending, pageSize, 0).records;
+  }
+
+  private PagedRecords queryRecordsPage(
+      String recordType,
+      Instant start,
+      Instant end,
+      Set<String> dataOrigins,
+      boolean ascending,
+      int pageSize,
+      int offset) {
     String canonical = canonicalRecordType(recordType);
     List<StoredRecord> matches = new ArrayList<>();
     synchronized (recordsById) {
       for (StoredRecord r : recordsById.values()) {
         if (!canonical.isEmpty() && !canonical.equals(r.recordType)) continue;
         if (!matchesTimeRange(r, start, end)) continue;
-        if (dataOrigins != null && !dataOrigins.isEmpty() && !dataOrigins.contains(r.dataOriginPackage)) {
+        if (dataOrigins != null
+            && !dataOrigins.isEmpty()
+            && !dataOrigins.contains(r.dataOriginPackage)) {
           continue;
         }
         matches.add(r);
       }
     }
-    Comparator<StoredRecord> cmp = Comparator.comparing(r -> r.startTime);
+    Comparator<StoredRecord> cmp =
+        Comparator.comparing((StoredRecord r) -> r.startTime).thenComparing(r -> r.uid);
     if (!ascending) cmp = cmp.reversed();
     matches.sort(cmp);
-    if (pageSize > 0 && matches.size() > pageSize) {
-      return new ArrayList<>(matches.subList(0, pageSize));
+    int safeOffset = Math.max(0, offset);
+    if (safeOffset >= matches.size()) {
+      return new PagedRecords(Collections.emptyList(), false, matches.size());
     }
-    return matches;
+    if (pageSize > 0) {
+      int endIndex = (int) Math.min((long) safeOffset + pageSize, matches.size());
+      boolean hasMore = endIndex < matches.size();
+      return new PagedRecords(
+          new ArrayList<>(matches.subList(safeOffset, endIndex)), hasMore, endIndex);
+    }
+    return new PagedRecords(
+        new ArrayList<>(matches.subList(safeOffset, matches.size())), false, matches.size());
+  }
+
+  private static int parseJetpackPageOffset(String pageToken) {
+    if (pageToken == null) return 0;
+    String trimmed = pageToken.trim();
+    if (trimmed.isEmpty()) return 0;
+    if (trimmed.startsWith("hc-page-")) {
+      trimmed = trimmed.substring("hc-page-".length());
+    }
+    try {
+      int parsed = Integer.parseInt(trimmed);
+      return Math.max(0, parsed);
+    } catch (NumberFormatException e) {
+      return 0;
+    }
+  }
+
+  private static String formatJetpackPageToken(int nextOffset) {
+    return "hc-page-" + nextOffset;
   }
 
   private static boolean matchesTimeRange(StoredRecord r, Instant start, Instant end) {
@@ -513,14 +554,19 @@ public final class HealthConnectSim {
     boolean ascending = !(ascObj instanceof Boolean) || (Boolean) ascObj;
     Object pageSizeObj = HealthConnectReflect.invokeNoArg(req, "getPageSize");
     int pageSize = pageSizeObj instanceof Number ? ((Number) pageSizeObj).intValue() : 1000;
+    Object pageTokenObj = HealthConnectReflect.invokeNoArg(req, "getPageToken");
+    String pageToken = pageTokenObj instanceof String ? (String) pageTokenObj : null;
+    int offset = parseJetpackPageOffset(pageToken);
 
-    List<StoredRecord> matched = queryRecords(type, range[0], range[1], origins, ascending, pageSize);
-    List<Object> out = new ArrayList<>(matched.size());
-    for (StoredRecord r : matched) {
+    PagedRecords page =
+        queryRecordsPage(type, range[0], range[1], origins, ascending, pageSize, offset);
+    List<Object> out = new ArrayList<>(page.records.size());
+    for (StoredRecord r : page.records) {
       Object converted = HealthConnectReflect.toJetpackRecord(r, loader);
       if (converted != null) out.add(converted);
     }
-    return HealthConnectReflect.buildJetpackReadRecordsResponse(out, null, loader);
+    String nextPageToken = page.hasMore ? formatJetpackPageToken(page.nextOffset) : null;
+    return HealthConnectReflect.buildJetpackReadRecordsResponse(out, nextPageToken, loader);
   }
 
   private Object handleJetpackAggregate(Object[] args, ClassLoader loader) {
@@ -756,15 +802,17 @@ public final class HealthConnectSim {
       Executor executor,
       OutcomeReceiver<InsertRecordsResponse, HealthConnectException> callback) {
     Executor exec = executor != null ? executor : main;
+    ClassLoader loader = HealthConnectManagerLoader(callback);
     List<Record> inserted = new ArrayList<>();
     if (records != null) {
       for (Record rec : records) {
         if (rec == null) continue;
-        upsertStoredRecord(HealthConnectReflect.extractStoredRecord(rec, nextId(), true));
-        inserted.add(rec);
+        StoredRecord stored =
+            upsertStoredRecord(HealthConnectReflect.extractStoredRecord(rec, nextId(), true));
+        Object converted = HealthConnectReflect.toPlatformRecord(stored, loader);
+        inserted.add(converted instanceof Record ? (Record) converted : rec);
       }
     }
-    ClassLoader loader = HealthConnectManagerLoader(callback);
     Object resp = HealthConnectReflect.buildPlatformInsertResponse(inserted, loader);
     exec.execute(() -> callback.onResult((InsertRecordsResponse) resp));
   }
@@ -789,7 +837,9 @@ public final class HealthConnectSim {
       Executor executor,
       OutcomeReceiver<ReadRecordsResponse<T>, HealthConnectException> callback) {
     Executor exec = executor != null ? executor : main;
+    ClassLoader loader = HealthConnectManagerLoader(callback);
     List<T> out = new ArrayList<>();
+    long nextPageToken = -1L;
     if (request != null) {
       String type = HealthConnectReflect.extractRecordTypeName(request.getRecordType());
       if (request instanceof ReadRecordsRequestUsingIds<?>) {
@@ -799,26 +849,38 @@ public final class HealthConnectSim {
               f.getId() != null
                   ? findById(type, f.getId())
                   : findByClientId(type, f.getClientRecordId());
-          if (r != null && r.rawPlatformRecord != null) {
-            out.add((T) r.rawPlatformRecord);
+          if (r != null) {
+            Object converted = HealthConnectReflect.toPlatformRecord(r, loader);
+            if (converted != null) {
+              out.add((T) converted);
+            }
           }
         }
       } else if (request instanceof ReadRecordsRequestUsingFilters<?>) {
         ReadRecordsRequestUsingFilters<T> byFilters = (ReadRecordsRequestUsingFilters<T>) request;
         Instant[] range = HealthConnectReflect.extractTimeRange(byFilters.getTimeRangeFilter());
         Set<String> origins = extractDataOrigins(byFilters.getDataOrigins());
-        List<StoredRecord> matched =
-            queryRecords(
-                type, range[0], range[1], origins, byFilters.isAscending(), byFilters.getPageSize());
-        for (StoredRecord r : matched) {
-          if (r.rawPlatformRecord != null) {
-            out.add((T) r.rawPlatformRecord);
+        long incomingToken = byFilters.getPageToken();
+        int offset = incomingToken > 0 ? (int) Math.min(incomingToken, Integer.MAX_VALUE) : 0;
+        PagedRecords page =
+            queryRecordsPage(
+                type,
+                range[0],
+                range[1],
+                origins,
+                byFilters.isAscending(),
+                byFilters.getPageSize(),
+                offset);
+        for (StoredRecord r : page.records) {
+          Object converted = HealthConnectReflect.toPlatformRecord(r, loader);
+          if (converted != null) {
+            out.add((T) converted);
           }
         }
+        nextPageToken = page.hasMore ? page.nextOffset : -1L;
       }
     }
-    ClassLoader loader = HealthConnectManagerLoader(callback);
-    Object resp = HealthConnectReflect.buildPlatformReadResponse(out, -1L, loader);
+    Object resp = HealthConnectReflect.buildPlatformReadResponse(out, nextPageToken, loader);
     exec.execute(() -> callback.onResult((ReadRecordsResponse<T>) resp));
   }
 
@@ -1285,6 +1347,18 @@ public final class HealthConnectSim {
     ChangeTokenState(long sinceSeq, Set<String> recordTypes) {
       this.sinceSeq = sinceSeq;
       this.recordTypes = new LinkedHashSet<>(recordTypes);
+    }
+  }
+
+  private static final class PagedRecords {
+    final List<StoredRecord> records;
+    final boolean hasMore;
+    final int nextOffset;
+
+    PagedRecords(List<StoredRecord> records, boolean hasMore, int nextOffset) {
+      this.records = records;
+      this.hasMore = hasMore;
+      this.nextOffset = nextOffset;
     }
   }
 }

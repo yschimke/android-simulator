@@ -13,9 +13,10 @@ public final class ReadRecordsRequest<T extends Record> {
   private final Set<DataOrigin> dataOriginFilter;
   private final boolean ascendingOrder;
   private final int pageSize;
+  private final String pageToken;
 
   public ReadRecordsRequest(Class<T> recordType, TimeRangeFilter timeRangeFilter) {
-    this(recordType, timeRangeFilter, Collections.emptySet(), true, 1000);
+    this(recordType, timeRangeFilter, Collections.emptySet(), true, 1000, null);
   }
 
   public ReadRecordsRequest(
@@ -24,11 +25,22 @@ public final class ReadRecordsRequest<T extends Record> {
       Set<DataOrigin> dataOriginFilter,
       boolean ascendingOrder,
       int pageSize) {
+    this(recordType, timeRangeFilter, dataOriginFilter, ascendingOrder, pageSize, null);
+  }
+
+  public ReadRecordsRequest(
+      Class<T> recordType,
+      TimeRangeFilter timeRangeFilter,
+      Set<DataOrigin> dataOriginFilter,
+      boolean ascendingOrder,
+      int pageSize,
+      String pageToken) {
     this.recordType = recordType;
     this.timeRangeFilter = timeRangeFilter;
     this.dataOriginFilter = dataOriginFilter;
     this.ascendingOrder = ascendingOrder;
     this.pageSize = pageSize;
+    this.pageToken = pageToken;
   }
 
   public Class<T> getRecordType() {
@@ -49,5 +61,9 @@ public final class ReadRecordsRequest<T extends Record> {
 
   public int getPageSize() {
     return pageSize;
+  }
+
+  public String getPageToken() {
+    return pageToken;
   }
 }

@@ -246,11 +246,35 @@ final class HealthConnectReflect {
     return stored;
   }
 
+  private static final String PLATFORM_PKG = "android.health.connect.datatypes";
+
+  /** Returns true when {@code record}'s metadata ID already matches {@code expectedUid}. */
+  static boolean hasMatchingMetadataId(Object record, String expectedUid) {
+    if (record == null || expectedUid == null || expectedUid.isEmpty()) return false;
+    Object metadata = invokeNoArg(record, "getMetadata");
+    String id = stringOrNull(invokeNoArg(metadata, "getId"));
+    return expectedUid.equals(id);
+  }
+
   /** Converts a {@link HealthConnectSim.StoredRecord} into a Jetpack record instance. */
   static Object toJetpackRecord(HealthConnectSim.StoredRecord r, ClassLoader loader) {
-    if (r.rawJetpackRecord != null) {
+    if (r.rawJetpackRecord != null && hasMatchingMetadataId(r.rawJetpackRecord, r.uid)) {
       return r.rawJetpackRecord;
     }
+    Object reconstructed = reconstructJetpackRecord(r, loader);
+    if (reconstructed != null) {
+      return reconstructed;
+    }
+    if (r.rawJetpackRecord != null) {
+      Object metadata = createJetpackMetadata(r, loader);
+      Object copied = copyRecordWithMetadata(r.rawJetpackRecord, metadata);
+      return copied != null ? copied : r.rawJetpackRecord;
+    }
+    return null;
+  }
+
+  private static Object reconstructJetpackRecord(
+      HealthConnectSim.StoredRecord r, ClassLoader loader) {
     String className = JETPACK_PKG + ".records." + r.recordType;
     try {
       Class<?> cls = Class.forName(className, false, loader);
@@ -369,6 +393,200 @@ final class HealthConnectReflect {
           return null;
       }
     } catch (ClassNotFoundException e) {
+      return null;
+    }
+  }
+
+  private static Object copyRecordWithMetadata(Object rawRecord, Object newMetadata) {
+    if (rawRecord == null || newMetadata == null) return rawRecord;
+    Class<?> cls = rawRecord.getClass();
+    List<Object> fieldValues = new ArrayList<>();
+    boolean replaced = false;
+    for (Field f : cls.getDeclaredFields()) {
+      if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+      try {
+        f.setAccessible(true);
+        Object val = f.get(rawRecord);
+        if (!replaced
+            && (f.getType().isAssignableFrom(newMetadata.getClass())
+                || "metadata".equals(f.getName()))) {
+          fieldValues.add(newMetadata);
+          replaced = true;
+        } else {
+          fieldValues.add(val);
+        }
+      } catch (ReflectiveOperationException ignored) {
+        return rawRecord;
+      }
+    }
+    if (replaced) {
+      Object copied = instantiateByArgs(cls, fieldValues.toArray());
+      if (copied != null) return copied;
+    }
+    return rawRecord;
+  }
+
+  /**
+   * Converts a {@link HealthConnectSim.StoredRecord} into an Android platform {@code
+   * android.health.connect.datatypes.Record} instance.
+   */
+  static Object toPlatformRecord(HealthConnectSim.StoredRecord r, ClassLoader loader) {
+    if (r.rawPlatformRecord != null && hasMatchingMetadataId(r.rawPlatformRecord, r.uid)) {
+      return r.rawPlatformRecord;
+    }
+    Object metadata = createPlatformMetadata(r, loader);
+    if (metadata == null) {
+      return r.rawPlatformRecord;
+    }
+    try {
+      switch (r.recordType) {
+        case HealthConnectSim.TYPE_STEPS:
+          {
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".StepsRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(
+                    builderCls,
+                    new Object[] {metadata, r.startTime, r.endTime, Math.round(r.numericValue)});
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_HEART_RATE:
+          {
+            Class<?> sampleCls =
+                Class.forName(PLATFORM_PKG + ".HeartRateRecord$HeartRateSample", false, loader);
+            List<Object> samples = new ArrayList<>();
+            if (r.heartRateSamples.isEmpty()) {
+              Object sample =
+                  instantiateByArgs(
+                      sampleCls, new Object[] {Math.round(r.numericValue), r.startTime});
+              if (sample != null) samples.add(sample);
+            } else {
+              for (HealthConnectSim.HeartRateSampleData s : r.heartRateSamples) {
+                Object sample = instantiateByArgs(sampleCls, new Object[] {s.bpm, s.time});
+                if (sample != null) samples.add(sample);
+              }
+            }
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".HeartRateRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(
+                    builderCls, new Object[] {metadata, r.startTime, r.endTime, samples});
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_WEIGHT:
+          {
+            Object mass =
+                createUnit(
+                    PLATFORM_PKG + ".units.Mass", "fromGrams", r.numericValue * 1000.0, loader);
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".WeightRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(builderCls, new Object[] {metadata, r.startTime, mass});
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_ACTIVE_CALORIES:
+          {
+            Object energy =
+                createUnit(
+                    PLATFORM_PKG + ".units.Energy",
+                    "fromCalories",
+                    r.numericValue * 1000.0,
+                    loader);
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".ActiveCaloriesBurnedRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(
+                    builderCls, new Object[] {metadata, r.startTime, r.endTime, energy});
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_DISTANCE:
+          {
+            Object length =
+                createUnit(PLATFORM_PKG + ".units.Length", "fromMeters", r.numericValue, loader);
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".DistanceRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(
+                    builderCls, new Object[] {metadata, r.startTime, r.endTime, length});
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_SLEEP:
+          {
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".SleepSessionRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(builderCls, new Object[] {metadata, r.startTime, r.endTime});
+            if (r.title != null) {
+              invokeMethod(builder, "setTitle", new Class<?>[] {CharSequence.class}, r.title);
+            }
+            if (r.notes != null) {
+              invokeMethod(builder, "setNotes", new Class<?>[] {CharSequence.class}, r.notes);
+            }
+            return invokeNoArg(builder, "build");
+          }
+        case HealthConnectSim.TYPE_EXERCISE:
+          {
+            Class<?> builderCls =
+                Class.forName(PLATFORM_PKG + ".ExerciseSessionRecord$Builder", false, loader);
+            Object builder =
+                instantiateByArgs(
+                    builderCls, new Object[] {metadata, r.startTime, r.endTime, r.exerciseType});
+            if (r.title != null) {
+              invokeMethod(builder, "setTitle", new Class<?>[] {CharSequence.class}, r.title);
+            }
+            if (r.notes != null) {
+              invokeMethod(builder, "setNotes", new Class<?>[] {CharSequence.class}, r.notes);
+            }
+            return invokeNoArg(builder, "build");
+          }
+        default:
+          return r.rawPlatformRecord;
+      }
+    } catch (ClassNotFoundException | RuntimeException e) {
+      return r.rawPlatformRecord;
+    }
+  }
+
+  private static Object createPlatformMetadata(
+      HealthConnectSim.StoredRecord r, ClassLoader loader) {
+    try {
+      Object dataOrigin = null;
+      if (r.dataOriginPackage != null && !r.dataOriginPackage.isEmpty()) {
+        Class<?> originBuilderCls =
+            Class.forName(PLATFORM_PKG + ".DataOrigin$Builder", false, loader);
+        Object originBuilder = instantiateByArgs(originBuilderCls, new Object[0]);
+        if (originBuilder != null) {
+          invokeMethod(
+              originBuilder,
+              "setPackageName",
+              new Class<?>[] {String.class},
+              r.dataOriginPackage);
+          dataOrigin = invokeNoArg(originBuilder, "build");
+        }
+      }
+      Class<?> metaBuilderCls = Class.forName(PLATFORM_PKG + ".Metadata$Builder", false, loader);
+      Object metaBuilder = instantiateByArgs(metaBuilderCls, new Object[0]);
+      if (metaBuilder == null) return null;
+      if (r.uid != null && !r.uid.isEmpty()) {
+        invokeMethod(metaBuilder, "setId", new Class<?>[] {String.class}, r.uid);
+      }
+      if (r.clientRecordId != null && !r.clientRecordId.isEmpty()) {
+        invokeMethod(
+            metaBuilder, "setClientRecordId", new Class<?>[] {String.class}, r.clientRecordId);
+      }
+      if (dataOrigin != null) {
+        Class<?> originCls = Class.forName(PLATFORM_PKG + ".DataOrigin", false, loader);
+        invokeMethod(metaBuilder, "setDataOrigin", new Class<?>[] {originCls}, dataOrigin);
+      }
+      if (r.lastModifiedTime != null) {
+        invokeMethod(
+            metaBuilder,
+            "setLastModifiedTime",
+            new Class<?>[] {Instant.class},
+            r.lastModifiedTime);
+      }
+      return invokeNoArg(metaBuilder, "build");
+    } catch (ClassNotFoundException | RuntimeException e) {
       return null;
     }
   }
@@ -640,6 +858,19 @@ final class HealthConnectReflect {
       Method m = target.getClass().getMethod(methodName);
       m.setAccessible(true);
       return m.invoke(target);
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
+  }
+
+  /** Safely invokes a method with explicit parameter types on {@code target}. */
+  static Object invokeMethod(
+      Object target, String methodName, Class<?>[] paramTypes, Object... args) {
+    if (target == null) return null;
+    try {
+      Method m = target.getClass().getMethod(methodName, paramTypes);
+      m.setAccessible(true);
+      return m.invoke(target, args);
     } catch (ReflectiveOperationException e) {
       return null;
     }

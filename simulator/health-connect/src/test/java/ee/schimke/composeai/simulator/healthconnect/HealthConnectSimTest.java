@@ -420,6 +420,335 @@ public class HealthConnectSimTest {
                 TimeRangeFilter.between(t.minusSeconds(10), t.plusSeconds(10))));
     assertEquals(1, read.getRecords().size());
     assertEquals(0.5, read.getRecords().get(0).getLiters(), 0.001);
+    assertEquals(ins.getRecordIdsList().get(0), read.getRecords().get(0).getMetadata().getId());
+  }
+
+  @Test
+  public void readRecordsReturnsAssignedMetadataIdAndSupportsUpdateAndDeleteById() {
+    String token = client.getChangesToken(new ChangesTokenRequest(Set.of(StepsRecord.class)));
+    Instant t0 = Instant.parse("2026-06-06T08:00:00Z");
+    Instant t1 = Instant.parse("2026-06-06T09:00:00Z");
+
+    InsertRecordsResponse ins =
+        client.insertRecords(
+            List.of(
+                new StepsRecord(t0, ZoneOffset.UTC, t1, ZoneOffset.UTC, 1800L, Metadata.EMPTY)));
+    String assignedId = ins.getRecordIdsList().get(0);
+    assertTrue(assignedId.startsWith("hc-"));
+
+    // readRecords returns the assigned hc-* ID
+    ReadRecordsResponse<StepsRecord> listResp =
+        client.readRecords(
+            new ReadRecordsRequest<>(
+                StepsRecord.class,
+                TimeRangeFilter.between(t0.minusSeconds(60), t1.plusSeconds(60))));
+    assertEquals(1, listResp.getRecords().size());
+    StepsRecord returned = listResp.getRecords().get(0);
+    assertEquals(assignedId, returned.getMetadata().getId());
+
+    // readRecord returns the assigned hc-* ID
+    ReadRecordResponse<StepsRecord> singleResp = client.readRecord(StepsRecord.class, assignedId);
+    assertEquals(assignedId, singleResp.getRecord().getMetadata().getId());
+
+    // UpsertionChange returns the assigned hc-* ID
+    ChangesResponse changes = client.getChanges(token);
+    assertEquals(1, changes.getChanges().size());
+    UpsertionChange upsert = (UpsertionChange) changes.getChanges().get(0);
+    assertEquals(assignedId, upsert.getRecord().getMetadata().getId());
+
+    // Editing the returned record and calling updateRecords updates in place (no duplicate)
+    StepsRecord edited =
+        new StepsRecord(
+            returned.getStartTime(),
+            ZoneOffset.UTC,
+            returned.getEndTime(),
+            ZoneOffset.UTC,
+            2400L,
+            returned.getMetadata());
+    client.updateRecords(List.of(edited));
+    assertEquals(1, sim.recordCount());
+    StepsRecord afterUpdate = client.readRecord(StepsRecord.class, assignedId).getRecord();
+    assertEquals(assignedId, afterUpdate.getMetadata().getId());
+    assertEquals(2400L, afterUpdate.getCount());
+
+    // Deleting by the returned metadata ID removes the record
+    client.deleteRecords(
+        StepsRecord.class, List.of(afterUpdate.getMetadata().getId()), Collections.emptyList());
+    assertEquals(0, sim.recordCount());
+
+    // withUid path: inserting by clientRecordId with empty ID preserves existing hc-* UID
+    StepsRecord firstClientRec =
+        new StepsRecord(
+            t0,
+            ZoneOffset.UTC,
+            t1,
+            ZoneOffset.UTC,
+            500L,
+            new Metadata("", "client-sync-1", new DataOrigin("com.example.sync")));
+    String clientUid = client.insertRecords(List.of(firstClientRec)).getRecordIdsList().get(0);
+    StepsRecord secondClientRec =
+        new StepsRecord(
+            t0,
+            ZoneOffset.UTC,
+            t1,
+            ZoneOffset.UTC,
+            900L,
+            new Metadata("", "client-sync-1", new DataOrigin("com.example.sync")));
+    client.updateRecords(List.of(secondClientRec));
+    assertEquals(1, sim.recordCount());
+    StepsRecord reread =
+        client
+            .readRecords(
+                new ReadRecordsRequest<>(
+                    StepsRecord.class,
+                    TimeRangeFilter.between(t0.minusSeconds(60), t1.plusSeconds(60))))
+            .getRecords()
+            .get(0);
+    assertEquals(clientUid, reread.getMetadata().getId());
+    assertEquals(900L, reread.getCount());
+  }
+
+  @Test
+  public void controlCommandSeedsRecordsReadableByPlatformManager() throws Exception {
+    Instant start = Instant.parse("2026-06-07T07:00:00Z");
+    Instant end = Instant.parse("2026-06-07T08:00:00Z");
+
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "steps")
+            .put("clientRecordId", "seeded-steps-1")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("value", 4321));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "heartRate")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("value", 78));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "weight")
+            .put("time", start.toString())
+            .put("value", 70.5));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "sleep")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("title", "Deep Sleep"));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "calories")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("value", 310.0));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "distance")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("value", 3200.0));
+    sim.command(
+        new JSONObject()
+            .put("action", "addRecord")
+            .put("type", "exercise")
+            .put("start", start.toString())
+            .put("end", end.toString())
+            .put("exerciseType", 56)
+            .put("title", "Tempo Run"));
+
+    android.health.connect.TimeInstantRangeFilter all =
+        new android.health.connect.TimeInstantRangeFilter.Builder()
+            .setStartTime(start.minusSeconds(60))
+            .setEndTime(end.plusSeconds(60))
+            .build();
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.StepsRecord> steps =
+        platformRead(
+            new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                    android.health.connect.datatypes.StepsRecord.class)
+                .setTimeRangeFilter(all)
+                .build());
+    assertEquals(1, steps.getRecords().size());
+    assertEquals(4321L, steps.getRecords().get(0).getCount());
+    String seededStepsId = steps.getRecords().get(0).getMetadata().getId();
+    assertTrue(seededStepsId.startsWith("hc-"));
+
+    // Read by IDs (both UID and clientRecordId) also synthesizes seeded platform records
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.StepsRecord> byId =
+        platformRead(
+            new android.health.connect.ReadRecordsRequestUsingIds.Builder<>(
+                    android.health.connect.datatypes.StepsRecord.class)
+                .addId(seededStepsId)
+                .build());
+    assertEquals(1, byId.getRecords().size());
+    assertEquals(4321L, byId.getRecords().get(0).getCount());
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.StepsRecord>
+        byClientId =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingIds.Builder<>(
+                        android.health.connect.datatypes.StepsRecord.class)
+                    .addClientRecordId("seeded-steps-1")
+                    .build());
+    assertEquals(1, byClientId.getRecords().size());
+    assertEquals(seededStepsId, byClientId.getRecords().get(0).getMetadata().getId());
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.HeartRateRecord>
+        hr =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.HeartRateRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, hr.getRecords().size());
+    assertEquals(78L, hr.getRecords().get(0).getSamples().get(0).getBeatsPerMinute());
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.WeightRecord>
+        weight =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.WeightRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, weight.getRecords().size());
+    assertEquals(70500.0, weight.getRecords().get(0).getWeight().getInGrams(), 0.01);
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.SleepSessionRecord>
+        sleep =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.SleepSessionRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, sleep.getRecords().size());
+    assertEquals("Deep Sleep", sleep.getRecords().get(0).getTitle().toString());
+
+    android.health.connect.ReadRecordsResponse<
+            android.health.connect.datatypes.ActiveCaloriesBurnedRecord>
+        calories =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.ActiveCaloriesBurnedRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, calories.getRecords().size());
+    assertEquals(310000.0, calories.getRecords().get(0).getEnergy().getInCalories(), 0.01);
+
+    android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.DistanceRecord>
+        distance =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.DistanceRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, distance.getRecords().size());
+    assertEquals(3200.0, distance.getRecords().get(0).getDistance().getInMeters(), 0.01);
+
+    android.health.connect.ReadRecordsResponse<
+            android.health.connect.datatypes.ExerciseSessionRecord>
+        exercise =
+            platformRead(
+                new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                        android.health.connect.datatypes.ExerciseSessionRecord.class)
+                    .setTimeRangeFilter(all)
+                    .build());
+    assertEquals(1, exercise.getRecords().size());
+    assertEquals("Tempo Run", exercise.getRecords().get(0).getTitle().toString());
+    assertEquals(56, exercise.getRecords().get(0).getExerciseType());
+  }
+
+  @Test
+  public void readRecordsPaginationAcrossJetpackAndPlatform() {
+    Instant base = Instant.parse("2026-06-08T08:00:00Z");
+    for (int i = 0; i < 5; i++) {
+      Instant s = base.plusSeconds(i * 3600L);
+      Instant e = s.plusSeconds(1800L);
+      client.insertRecords(
+          List.of(
+              new StepsRecord(
+                  s, ZoneOffset.UTC, e, ZoneOffset.UTC, (i + 1) * 100L, Metadata.EMPTY)));
+    }
+
+    // Jetpack pagination: pageSize = 2 across 5 records -> pages of 2, 2, 1
+    TimeRangeFilter jetpackRange =
+        TimeRangeFilter.between(base.minusSeconds(60), base.plusSeconds(6 * 3600L));
+    List<Long> jetpackCounts = new java.util.ArrayList<>();
+    String token = null;
+    int jetpackPages = 0;
+    do {
+      ReadRecordsResponse<StepsRecord> resp =
+          client.readRecords(
+              new ReadRecordsRequest<>(
+                  StepsRecord.class, jetpackRange, Collections.emptySet(), true, 2, token));
+      for (StepsRecord r : resp.getRecords()) {
+        jetpackCounts.add(r.getCount());
+      }
+      token = resp.getPageToken();
+      jetpackPages++;
+      if (jetpackPages < 3) {
+        assertNotNull("Expected continuation pageToken on page " + jetpackPages, token);
+      } else {
+        assertNull("Expected null pageToken on final page", token);
+      }
+    } while (token != null);
+    assertEquals(3, jetpackPages);
+    assertEquals(List.of(100L, 200L, 300L, 400L, 500L), jetpackCounts);
+
+    // Platform pagination: pageSize = 2 across 5 records -> pages of 2, 2, 1
+    android.health.connect.TimeInstantRangeFilter platformRange =
+        new android.health.connect.TimeInstantRangeFilter.Builder()
+            .setStartTime(base.minusSeconds(60))
+            .setEndTime(base.plusSeconds(6 * 3600L))
+            .build();
+    List<Long> platformCounts = new java.util.ArrayList<>();
+    long platformToken = -1L;
+    int platformPages = 0;
+    do {
+      android.health.connect.ReadRecordsRequestUsingFilters.Builder<
+              android.health.connect.datatypes.StepsRecord>
+          builder =
+              new android.health.connect.ReadRecordsRequestUsingFilters.Builder<>(
+                      android.health.connect.datatypes.StepsRecord.class)
+                  .setTimeRangeFilter(platformRange)
+                  .setAscending(true)
+                  .setPageSize(2);
+      if (platformToken >= 0) {
+        builder.setPageToken(platformToken);
+      }
+      android.health.connect.ReadRecordsResponse<android.health.connect.datatypes.StepsRecord>
+          resp = platformRead(builder.build());
+      for (android.health.connect.datatypes.StepsRecord r : resp.getRecords()) {
+        platformCounts.add(r.getCount());
+      }
+      platformToken = resp.getNextPageToken();
+      platformPages++;
+      if (platformPages < 3) {
+        assertTrue(
+            "Expected non-negative nextPageToken on page " + platformPages, platformToken >= 0);
+      } else {
+        assertEquals("Expected -1 nextPageToken on final page", -1L, platformToken);
+      }
+    } while (platformToken >= 0);
+    assertEquals(3, platformPages);
+    assertEquals(List.of(100L, 200L, 300L, 400L, 500L), platformCounts);
+  }
+
+  private <T extends android.health.connect.datatypes.Record>
+      android.health.connect.ReadRecordsResponse<T> platformRead(
+          android.health.connect.ReadRecordsRequest<T> request) {
+    java.util.concurrent.atomic.AtomicReference<android.health.connect.ReadRecordsResponse<T>> ref =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    sim.platformReadRecords(request, Runnable::run, ref::set);
+    assertNotNull("Expected platformReadRecords callback to deliver a response", ref.get());
+    return ref.get();
   }
 
   public static final class CustomHydrationRecord implements Record {
