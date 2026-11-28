@@ -4,7 +4,7 @@ agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulat
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
     simulator_smoke.py --cli <android-simulator> --apk <apk> --check surface-view|host-natives|rive \\
-        [--sdk 35] [--java <JDK 21 home>] [--out <dir>]
+        [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
 the app reaches `ready`. Then, per sample:
@@ -17,6 +17,9 @@ the app reaches `ready`. Then, per sample:
   rive           samples/rive logs `RiveSample: DONE n/n passed` and no `FAIL`: each of its
                  RiveAnimationViews drew through the host build of librive-android and the
                  simulator's TextureView; a screenshot is kept beside the logs.
+
+`--expect` (repeatable) also requires its text in the log once the check passes: `--expect
+"PASS compose: a GPU worker started"` for samples/rive on a host with OpenGL ES.
 
 Exits 0 on success, 1 with the reason (and the simulator's stderr tail) otherwise. Standard
 library only: the PNG is decoded here, not with Pillow.
@@ -281,6 +284,7 @@ def main() -> int:
     ap.add_argument("--sdk", default="35")
     ap.add_argument("--java", help="a JDK 21+ home for the simulator")
     ap.add_argument("--out", default="build/simulator-smoke")
+    ap.add_argument("--expect", action="append", default=[], help="text the log must contain")
     args = ap.parse_args()
 
     out = Path(args.out).absolute()
@@ -297,6 +301,10 @@ def main() -> int:
         ready = sim.wait_for(lambda o: o.get("event") == "ready", READY_TIMEOUT_S, "ready")
         print(f"ready: {ready.get('activity')} (startup {ready.get('startup', {}).get('totalMs')} ms)")
         summary = CHECKS[args.check](sim, out)
+        log = sim.log()
+        missing = [text for text in args.expect if text not in log]
+        if missing:
+            raise SmokeFailure("the log lacks: " + "; ".join(missing))
     except SmokeFailure as failure:
         sim.close()
         tail = "\n".join(sim.log().splitlines()[-60:])

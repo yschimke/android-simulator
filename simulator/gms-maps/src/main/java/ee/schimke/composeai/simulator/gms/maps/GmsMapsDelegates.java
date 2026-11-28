@@ -77,15 +77,16 @@ public final class GmsMapsDelegates {
   private static <T> OverlayRef<T> findOverlayRef(
       Object wrapper, Map<Object, OverlayRef<T>> table) {
     if (wrapper == null) return null;
-    OverlayRef<T> direct = table.get(wrapper);
-    if (direct != null) return direct;
+    if (Proxy.isProxyClass(wrapper.getClass())) {
+      return table.get(wrapper);
+    }
     for (Class<?> c = wrapper.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
       for (Field f : c.getDeclaredFields()) {
         if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
         try {
           f.setAccessible(true);
           Object val = f.get(wrapper);
-          if (val != null) {
+          if (val != null && Proxy.isProxyClass(val.getClass())) {
             OverlayRef<T> hit = table.get(val);
             if (hit != null) return hit;
           }
@@ -853,12 +854,9 @@ public final class GmsMapsDelegates {
       Object farLeft = buildLatLng(loader, fl[0], fl[1]);
       Object farRight = buildLatLng(loader, fr[0], fr[1]);
       if (nearLeft == null || nearRight == null || farLeft == null || farRight == null) return null;
-      double minLat = Math.min(Math.min(nl[0], nr[0]), Math.min(fl[0], fr[0]));
-      double maxLat = Math.max(Math.max(nl[0], nr[0]), Math.max(fl[0], fr[0]));
-      double minLng = Math.min(Math.min(nl[1], nr[1]), Math.min(fl[1], fr[1]));
-      double maxLng = Math.max(Math.max(nl[1], nr[1]), Math.max(fl[1], fr[1]));
-      Object sw = buildLatLng(loader, minLat, minLng);
-      Object ne = buildLatLng(loader, maxLat, maxLng);
+      double[] b = engine.visibleBounds(w, h);
+      Object sw = buildLatLng(loader, b[0], b[1]);
+      Object ne = buildLatLng(loader, b[2], b[3]);
       Class<?> latLngCls = Class.forName(LAT_LNG, false, loader);
       Class<?> boundsCls = Class.forName(LAT_LNG_BOUNDS, false, loader);
       Constructor<?> boundsCtor = boundsCls.getDeclaredConstructor(latLngCls, latLngCls);

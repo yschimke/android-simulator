@@ -1,4 +1,6 @@
 [versions]
+# host-natives/verify (FilamentTest, GraphicsPathCheck) only.
+androidx-collection = "1.7.0"
 android-emulator-proto = "32.5.2"
 compose-remote = "1.0.0-alpha24"
 composeai-contracts = "3.47.0"
@@ -14,6 +16,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktfmt = "0.28.0"
 ktor = "3.6.1"
+maven-publish = "0.37.0"
 okhttp = "5.5.1"
 play-services-basement = "18.12.1"
 play-services-tasks = "18.4.1"
@@ -24,6 +27,7 @@ wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
 
 [libraries]
+androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }
 # androidx.test for `lib-robolectric/` (:simulator-cli): what an instrumented run (`--instrument`)
 # and RoboMonitoringInstrumentation load from the simulator rather than the test APK.
 androidx-test-core = { module = "androidx.test:core", version = "1.7.0" }
@@ -36,6 +40,8 @@ compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "c
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 android-emulator-proto = { module = "com.android.tools.emulator:proto", version.ref = "android-emulator-proto" }
+# Signs the APKs of :simulator-core's signing-certificate tests; its version follows AGP's.
+apksig = { module = "com.android.tools.build:apksig", version.ref = "agp" }
 asm = { module = "org.ow2.asm:asm", version = "9.11.1" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }
@@ -55,6 +61,7 @@ json-org = { module = "org.json:json", version.ref = "json-org" }
 junit = { module = "junit:junit", version.ref = "junit" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+maven-publish-gradle-plugin = { module = "com.vanniktech:gradle-maven-publish-plugin", version.ref = "maven-publish" }
 ktfmt-gradle-plugin = { module = "com.ncorti.ktfmt.gradle:plugin", version.ref = "ktfmt" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }

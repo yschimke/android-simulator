@@ -423,6 +423,39 @@ public final class GmsMaps {
     return ((toLng - fromLng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
   }
 
+  private static double normalizeLng(double lng) {
+    double n = ((lng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+    return n == -180.0 && lng > 0 ? 180.0 : n;
+  }
+
+  /**
+   * Computes {@code [swLat, swLng, neLat, neLng]} for the current viewport while preserving
+   * antimeridian wrapping ({@code swLng > neLng} when the viewport straddles ±180°).
+   */
+  double[] visibleBounds(int width, int height) {
+    double[] nl = screenToLatLng(0f, height, width, height);
+    double[] nr = screenToLatLng(width, height, width, height);
+    double[] fl = screenToLatLng(0f, 0f, width, height);
+    double[] fr = screenToLatLng(width, 0f, width, height);
+    double swLat = Math.min(Math.min(nl[0], nr[0]), Math.min(fl[0], fr[0]));
+    double neLat = Math.max(Math.max(nl[0], nr[0]), Math.max(fl[0], fr[0]));
+    double scale = 256.0 * Math.pow(2.0, cameraZoom);
+    double rad = Math.toRadians(cameraBearing);
+    double horizSpanPx = width * Math.abs(Math.cos(rad)) + height * Math.abs(Math.sin(rad));
+    if (horizSpanPx / scale * 360.0 >= 360.0) {
+      return new double[] {swLat, -180.0, neLat, 180.0};
+    }
+    double d0 = shortestDeltaLng(cameraLng, nl[1]);
+    double d1 = shortestDeltaLng(cameraLng, nr[1]);
+    double d2 = shortestDeltaLng(cameraLng, fl[1]);
+    double d3 = shortestDeltaLng(cameraLng, fr[1]);
+    double minDelta = Math.min(Math.min(d0, d1), Math.min(d2, d3));
+    double maxDelta = Math.max(Math.max(d0, d1), Math.max(d2, d3));
+    double swLng = normalizeLng(cameraLng + minDelta);
+    double neLng = normalizeLng(cameraLng + maxDelta);
+    return new double[] {swLat, swLng, neLat, neLng};
+  }
+
   /** Unprojects pixel (x, y) within (width, height) back to (lat, lng). */
   public double[] screenToLatLng(float x, float y, int width, int height) {
     double scale = 256.0 * Math.pow(2.0, cameraZoom);

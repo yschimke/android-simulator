@@ -52,6 +52,10 @@ include(":simulator-play-billing")
 
 project(":simulator-play-billing").projectDir = file("simulator/play-billing")
 
+include(":simulator-play-core")
+
+project(":simulator-play-core").projectDir = file("simulator/play-core")
+
 include(":simulator-gms-maps")
 
 project(":simulator-gms-maps").projectDir = file("simulator/gms-maps")
@@ -71,6 +75,10 @@ project(":simulator-firebase-messaging").projectDir = file("simulator/firebase-m
 include(":simulator-firebase-telemetry")
 
 project(":simulator-firebase-telemetry").projectDir = file("simulator/firebase-telemetry")
+
+include(":simulator-launch")
+
+project(":simulator-launch").projectDir = file("simulator/launch")
 
 include(":simulator-host")
 

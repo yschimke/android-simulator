@@ -72,6 +72,8 @@ public final class ApkAppLoader implements Runnable {
   @Override
   public void run() {
     Thread.currentThread().setContextClassLoader(sandbox.getRobolectricClassLoader());
+    // Its signing certificates, for the package manager (PackageSignatures).
+    System.setProperty(PackageSignatures.APK_PROPERTY, apk.toAbsolutePath().toString());
     AndroidManifest manifest =
         new AndroidManifest(null, null, null, null, null, apk) {
           private ApplicationInfo parsed;

@@ -128,9 +128,51 @@ jobs:
           gh release upload "${TAG}" --clobber
           "simulator/cli/build/distributions/android-simulator-${SIMULATOR_VERSION}.tar.gz"
 
+  publish-maven:
+    # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
+    # for hosts that link it. Needs the repository secrets MAVEN_CENTRAL_USERNAME,
+    # MAVEN_CENTRAL_PASSWORD, SIGNING_KEY, SIGNING_KEY_ID and SIGNING_KEY_PASSWORD.
+    needs: release-please
+    if: ${{ needs.release-please.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.release-please.outputs.publish_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.publish_tag }}
+          persist-credentials: false
+
+      - name: Derive version from tag
+        run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Publish to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :simulator-launch:publishAndReleaseToMavenCentral --no-configuration-cache
+
   finish-release:
-    needs: [release-please, publish-distributions]
-    if: ${{ !cancelled() && needs.publish-distributions.result == 'success' }}
+    needs: [release-please, publish-distributions, publish-maven]
+    if: >-
+      ${{ !cancelled()
+      && needs.publish-distributions.result == 'success'
+      && needs.publish-maven.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

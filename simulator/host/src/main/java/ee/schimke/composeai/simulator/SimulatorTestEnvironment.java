@@ -505,6 +505,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Logcat.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();
+      // The storage service (mount): its volumes, before the app's first StorageManager.
+      DeviceStorage.install(app);
       primaryVolume();
       // A restarted or updated simulator's data, before anything opens a file.
       int restored = AppFiles.restore(app);
@@ -528,6 +530,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       AndroidKeyStoreProvider.install();
       SystemPrompts.install(app);
       Alarms.grantExact(app);
+      // The app's signing certificates, from its APK, as an app checking its own signature reads.
+      PackageSignatures.installApp(app);
       // The other apps of the device (--install): their manifests, here; their code, elsewhere.
       DevicePeers.install(app);
       // The device's home app (--home) holds the HOME role.
@@ -584,6 +588,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           pi.applicationInfo = ai;
           pm.installPackage(pi);
         }
+        // Signed with the platform key on a device.
+        PackageSignatures.installPlatform(app, pkg);
       }
     }
   }

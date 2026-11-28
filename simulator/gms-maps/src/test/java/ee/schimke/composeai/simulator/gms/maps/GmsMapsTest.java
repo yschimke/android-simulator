@@ -203,4 +203,20 @@ public class GmsMapsTest {
     float dx = projected.get(1)[0] - projected.get(0)[0];
     assertTrue("Expected short ~1.4px segment across antimeridian, got dx=" + dx, dx > 0f && dx < 3f);
   }
+
+  @Test
+  public void visibleBoundsPreservesAntimeridianWrapping() {
+    maps.setCamera(0.0, 179.0, 5f, 0f, 0f);
+    double[] b = maps.visibleBounds(800, 800);
+    // swLng (~161.4) > neLng (~-163.4) when crossing the antimeridian.
+    assertTrue("Expected swLng > 150, got " + b[1], b[1] > 150.0);
+    assertTrue("Expected neLng < -150, got " + b[3], b[3] < -150.0);
+    assertTrue("Expected swLng > neLng for antimeridian-crossing bounds", b[1] > b[3]);
+
+    // 800x800 at zoom 2 (scale=1024) has horizontal span ~281.25 deg, not full-world.
+    maps.setCamera(0.0, 0.0, 2f, 0f, 0f);
+    double[] z2 = maps.visibleBounds(800, 800);
+    assertEquals(-140.625, z2[1], 0.5);
+    assertEquals(140.625, z2[3], 0.5);
+  }
 }

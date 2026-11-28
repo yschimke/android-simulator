@@ -67,7 +67,9 @@ public final class DevicePeers {
             manager,
             "addPackageInternal",
             ClassParameter.from(parsed.getClass(), parsed));
-        packages.add(ReflectionHelpers.getField(parsed, "packageName"));
+        String packageName = ReflectionHelpers.getField(parsed, "packageName");
+        PackageSignatures.install(app, packageName, path);
+        packages.add(packageName);
       } catch (RuntimeException e) {
         System.err.println("device: cannot install " + path + ": " + e);
       }

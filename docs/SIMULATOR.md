@@ -115,6 +115,61 @@ surfaces can evolve independently while `:simulator-host` stages them together i
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
 
+Two more run on the host, not in the simulator JVM:
+
+- `:simulator-cli` — the `android-simulator` binary itself: the supervisor, `--pair` and `--app`
+  topologies, live reload, the virtual adb device, scenarios, host natives.
+- `:simulator-launch` (published as `ee.schimke.composeai:simulator-launch`) — what launching a
+  simulator JVM takes, shared by the CLI and by hosts that launch simulators themselves: the
+  converted-APK cache (`ApkConversionCache`), the converter's invocation (`ApkConverter`), the
+  simulator JVM's command line (`SimulatorJvm`), the Data Layer hub that pairs two
+  (`DataLayerHub`), and `AppSimulatorLauncher`. No Tooling API, gRPC or Ktor, so a server can link
+  it.
+
+**From a host process.** `AppSimulatorLauncher` starts a phone, a watch, or both paired, one
+simulator JVM per device and no CLI JVM between them (the CLI's own is about 85 MB a session), and
+hands back an `AppSimulatorSession`: the same JSON-lines commands, answered by id from any thread,
+the unasked events with their device, `awaitReady`, the JVMs' pids, and `pause` / `resume`
+(`SIGSTOP` / `SIGCONT`). It runs from an `android-simulator` distribution
+(`ANDROID_SIMULATOR_HOME`, else the one over `COMPOSE_PREVIEW_SIMULATOR`'s `bin/`): its
+`lib-simulator/`, `lib-dex2jar/` and Robolectric (`lib-robolectric/`, else `lib-daemon-android/`),
+each overridable with the CLI's `-Dcomposeai.cli.lib<Name>Dir`. It converts through the same cache
+and stamp as the CLI, so a conversion either makes serves the other. What it leaves out: host
+natives, live reload, the adb device and scenarios. The preview server's simulator sessions are its
+first user. Measured on this repository's own distribution: a phone 508 MB, a watch 515 MB, a
+paired pair 1058 MB, each one JVM per device.
+
+```kotlin
+AppSimulatorLauncher.start(
+  AppSimulatorLaunch(
+    apks = mapOf(AppSimulatorDevice.PHONE to phoneApk, AppSimulatorDevice.WATCH to watchApk),
+    network = "offline",
+  ),
+) { device, event -> println("$device $event") }
+  .use { session ->
+    session.awaitReady(timeoutMillis = 120_000)
+    session.command(AppSimulatorDevice.WATCH, buildJsonObject { put("cmd", "screenshot") })
+  }
+```
+
+**Bundles.** `AppSimulatorLaunch.installs` puts more apps beside a device's app, as `--install`
+does: each in a simulator JVM of its own, on the device's bus, seeing the others in
+`PackageManager`, sharing `/sdcard`, the first on screen and the others started in the background.
+`AppSimulatorSession.apps` lists them by package; `command(device, …)` goes to the app on that
+device's screen (`onScreen`, which follows `foreground` events), and `command(app, …)` to any one.
+Events from a device of several apps carry their `app`. An installed app costs what a launched one
+does, its JVM: measured, 531 MB in the background beside 541 MB on screen. Deferring each JVM until
+its app is first started would need the launcher to answer a `foreground` for an app it has not
+started, on the bus relay it already runs; it does not yet.
+
+What one simulator JVM is made of (a phone, Java 21, Native Memory Tracking): about 165–220 MB of
+committed heap over a 110–130 MB live set, about 140 MB of class metadata, 45 MB of G1's own
+structures and 25 MB of compiled code. The Serial collector with C1 alone takes a phone from about
+490–530 MB to 410 MB, at 50 ms a screenshot against 36. A dynamic CDS archive maps Robolectric's
+sandbox classes (`android.view.View` included) but saves nothing measurable: each JVM still
+defines about 7,400 hidden `LambdaForm` classes of Robolectric's invokedynamic instrumentation,
+which no archive can hold.
+
 **Converting dex.** `ApkClassConverter` runs [dex2jar](https://github.com/ThexXTURBOXx/dex2jar)
 over every `classes*.dex`, with two repairs of its own:
 
@@ -165,6 +220,37 @@ Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a runni
 (`<sha>.inuse`, a shared lock each launch holds): after a conversion the earlier build of the same
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
 eight or 2 GB.
+
+### Release builds and the app's Guava
+
+The sandbox serves an app its own copy of each class, except Guava (see **Classes** below). An R8
+build's Guava has been rewritten for that app, and the app's code calls what only its copy has:
+before this pass Tasks.org stopped on `NoSuchFieldError: ImmutableSet … $r8$clinit`, NewPipe on
+`NoSuchMethodError: Joiner.<init>(String, int)`, and LibreTube on an `IllegalAccessError` reaching
+Guava's package-private `Splitter$Strategy` from OkHttp, into which R8 had merged it.
+
+After converting, `:simulator-core`'s `LibraryRelocation` checks every reference the app makes to a
+Guava class against the simulator's copy: that the class and member exist, are reachable with that
+access, and are static or not, an interface or not, as called. Each package with a reference that
+fails runs from the app's own copy, renamed under `composeai.relocated.` with every reference to
+it, while Robolectric keeps the simulator's. The check repeats until nothing more fails: a runtime
+method declared with a type the app now has its own copy of moves its package too. A debug APK's
+Guava passes, and nothing changes.
+
+Some Guava types are shared with the simulator's own code and keep their names — `ListenableFuture`,
+which the AppSearch stand-in returns to the app. They are found from `lib-simulator/`'s
+`ee.schimke.composeai` classes: what they shadow, extend, cast to, catch or name in a string, and
+the types of what they get from or give to such an object. A package that cannot move without
+splitting one of them from the rest stays the runtime's, and the summary says why.
+
+The decision is cached beside `classes.jar`, as `relocation-<stamp>.json`, and the relocated jar as
+`classes-relocated-<stamp>.jar`, keyed by the runtime jars' names and sizes rather than the
+converter stamp: a new simulator re-runs only this (seconds), not the conversion. The `conversion`
+event's `relocated` lists the packages. A test APK (`--instrument`) takes its app's renames as they
+are, without analysis, so its references reach the app's classes by their new names.
+`COMPOSE_PREVIEW_SIMULATOR_RELOCATION=0` turns it off. Not rewritten: Kotlin metadata, and class
+names a library builds at run time; a hot reload's overlay classes refer to the original names,
+which a release build does not reload against anyway.
 
 **Navigation.** `Navigator` drains Robolectric's recorded intents every loop turn and does what the
 system would: activities go onto a back stack through `ActivityController` (the one below is paused
@@ -244,7 +330,11 @@ manifest's content providers are created after `attachBaseContext()` and before
   on a device (Firebase Sessions binds with an action of `"0"`).
 
 **Classes** come from the APK first, except Guava, which Robolectric's own code links against: an
-app's older copy is not served to it (Now in Android's lacks `toImmutableList`). A platform class
+app's older copy is not served to it (Now in Android's lacks `toImmutableList`). A release (R8)
+APK's Guava is no older copy but a rewritten one — members added (`$r8$clinit`), constructors
+changed, an interface merged into an unrelated class — and its code calls what only that copy has;
+those packages run from the app's own copy, relocated ([below](#release-builds-and-the-apps-guava)).
+A platform class
 the simulated SDK lacks comes from the SDK's `android.jar` stub, the newest platform installed:
 apps reference newer platform classes behind `SDK_INT` checks, which ART leaves unresolved and the
 JVM's verifier does not.
@@ -472,6 +562,35 @@ certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKe
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
+
+### Signing certificates
+
+The `PackageManager` reports each package's real signing certificates, read from its APK as a
+device reads them at install, so an app that checks its own signature (or a peer's, or the
+platform's) gets an answer. Robolectric's parse of an APK collects none.
+
+- **Where they come from.** The APK Signing Block's v3.1 block, else v3, else v2, else the v1 JAR
+  signature's `META-INF/*.RSA|DSA|EC`. A v3 / v3.1 signer is the one whose SDK range covers the
+  simulated SDK, so a key rotated for Android 13+ (apksig's default) is the new key under
+  `--sdk 33` and up and the original below it. Nothing is verified: the simulator runs the APK it
+  was given. The startup log names what it found:
+  `signing: org.schabi.newpipe v3 SHA-256 cb84069b…`, the digest `apksigner verify --print-certs`
+  prints.
+- **What reports them.** `PackageInfo.signingInfo` (`GET_SIGNING_CERTIFICATES`): the current
+  signers (`getApkContentsSigners`), and with key rotation the v3 lineage, oldest first
+  (`hasPastSigningCertificates`, `getSigningCertificateHistory`). `PackageInfo.signatures`
+  (`GET_SIGNATURES`): the signers, or with rotation the original key alone, as on a device.
+  `hasSigningCertificate` (by package or uid; raw X.509 or SHA-256) matches the current signers
+  and the lineage; `checkSignatures` (by package or uid) compares the current signers.
+- **Which packages.** The app, every [`--install`ed peer](#several-apps-on-one-device), and
+  Watch Face Format APKs. The platform packages the simulator seeds (`android`, `com.android.shell`,
+  `com.android.settings`) share a fixed `CN=Android Simulator Platform` certificate standing in for
+  the platform key: a media session's `PackageValidator` (NewPipe's `PlayerService`) hashes
+  `android`'s to recognise system callers, and refuses to start without one.
+- **Unsigned APKs.** A device refuses to install one; the simulator runs it and reports a fixed
+  `CN=Android Simulator Unsigned APK` certificate, the same on every run, rather than none. It
+  never matches the platform's.
+
 ### Alarms, jobs and downloads
 
 Robolectric records what an app schedules and runs none of it; here the system's side runs, each
@@ -769,6 +888,32 @@ reads, MTU requests and subscriptions are `gatt` events — the agent plays the 
 with `bluetooth notify` (`onCharacteristicChanged`) or `disconnect`. A `connectGatt` to a device not
 in range fails with status 133, as a device's times out. Bytes are hex (`"0a1b"`), `{"text":…}`,
 `{"base64":…}` or a number array.
+
+### Storage volumes
+
+The device has one storage device, its internal storage, as most phones and watches do. The
+storage service (`mount`, `IStorageManager`) is the simulator's (`DeviceStorage`), registered
+before the app starts in place of Robolectric's, whose every answer is null. `StorageManager`'s
+own code runs on it unchanged:
+
+| Call | Answer |
+| --- | --- |
+| `getUuidForPath(file)` | `StorageManager.UUID_DEFAULT` for a path under `/data`, the app's data directory (`getFilesDir`, `getCacheDir`, …), or the shared storage (`/sdcard`, `getExternalFilesDir`, …); any other path throws `FileNotFoundException`, as on a device |
+| `getStorageVolumes()`, `getPrimaryStorageVolume()` | the one primary volume: the shared storage, emulated, not removable, mounted, described as "Internal shared storage", `getUuid()` null and `getStorageUuid()` `UUID_DEFAULT` |
+| `getStorageVolume(file)` | that volume for a file in the shared storage (an app's own external directories included), null otherwise |
+| `getAllocatableBytes(uuid)`, `allocateBytes(uuid, n)` | the free space of the host's disk under the app's data directory; `allocateBytes` fails with an `IOException` beyond it |
+| `getCacheQuotaBytes(uuid)`, `getCacheSizeBytes(uuid)` | the system's default quota, 64 MiB; what the app's cache directories hold |
+
+A UUID other than `UUID_DEFAULT` names a volume the device does not have: those calls throw an
+`IOException`. Robolectric shadows the volume list itself (`getStorageVolumes`,
+`getStorageVolume(File)`, `getVolumeList`), so a shadow of the simulator's answers those from the
+service's `getVolumeList`, as the platform asks it; volumes a test adds to Robolectric's list
+follow. Robolectric's `Environment.getDataDirectory()` is a `/data` the host does not have, so the
+app's data directory is a second root of the internal volume, and the shared storage covers both
+of Robolectric's external-storage directories where it keeps them apart (an app alone on its
+device; [`--app`](#several-apps-on-one-device) shares one `/sdcard`). `StorageStatsManager` is still
+Robolectric's.
+
 ### Google Play services
 
 The simulated device has Google Play services, as a phone or watch from a store does, so an app

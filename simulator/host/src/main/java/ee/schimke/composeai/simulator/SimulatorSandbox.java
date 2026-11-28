@@ -34,6 +34,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowSurfaceView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTextureView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTextToSpeech;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowStorageManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWifiManager;
 import com.google.common.collect.ImmutableList;
 import java.net.URLClassLoader;
@@ -137,6 +138,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowCredentialManager.class,
                 SimulatorShadowAlarmManager.class,
                 SimulatorShadowJobScheduler.class,
+                // The volume list from the device's storage service (DeviceStorage).
+                SimulatorShadowStorageManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).
                 SimulatorShadowContentResolver.class,
                 // The device's settings, shared by its apps (DeviceSettings).
@@ -161,6 +164,10 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.class,
                 ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.class,
                 ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.class,
+                // Play Core (In-App Updates and In-App Reviews).
+                ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
+                ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
+                ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
                 // androidx.appsearch's storages, in memory (AppSearchSessions).
                 ShadowLocalStorage.class,
                 // Cross-app App Functions calls, over the device bus of --install.
@@ -385,6 +392,12 @@ public final class SimulatorSandbox {
     builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.CIRCLE);
     builder.addInstrumentedClass(
         ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.CAMERA_UPDATE_FACTORY);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.FACTORY);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);
