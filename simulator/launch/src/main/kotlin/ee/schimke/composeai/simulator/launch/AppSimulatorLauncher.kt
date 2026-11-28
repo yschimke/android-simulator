@@ -629,8 +629,12 @@ public object AppSimulatorLauncher {
       (event["onScreen"] as? JsonPrimitive)?.booleanOrNull == true
   }
 
-  /** One app's JVM: its control channel, replies matched by id, events passed on. */
-  private class DeviceProcess(val app: AppSimulatorApp, val process: Process) {
+  /**
+   * One app's JVM: its control channel, replies matched by id, events passed on. Events reach
+   * [onEvent] on a thread of their own, in order, never on the reader that completes replies: a
+   * host may answer an event with a [command] to the same app.
+   */
+  internal class DeviceProcess(val app: AppSimulatorApp, val process: Process) {
     private val writer =
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
@@ -638,7 +642,16 @@ public object AppSimulatorLauncher {
     val ready = CompletableFuture<Unit>()
     private val name = "${app.device.id}/${app.packageName}"
 
+    /** Told each event first, on the reader, before any later reply: the session's screens. */
+    @Volatile var track: (JsonObject) -> Unit = {}
+
+    /** Told each event after [track], on [events]. */
     @Volatile var onEvent: (JsonObject) -> Unit = {}
+
+    private val events =
+      java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "app-simulator-$name-events").apply { isDaemon = true }
+      }
 
     fun start() {
       daemon("app-simulator-$name-out") {
@@ -676,7 +689,8 @@ public object AppSimulatorLauncher {
       }
       if (!obj.containsKey("event")) return
       if ((obj["event"] as? JsonPrimitive)?.contentOrNull == "ready") ready.complete(Unit)
-      runCatching { onEvent(obj) }
+      runCatching { track(obj) }
+      events.execute { runCatching { onEvent(obj) } }
     }
 
     fun command(id: Long, command: JsonObject, timeoutMillis: Long): JsonElement? {
@@ -726,6 +740,7 @@ public object AppSimulatorLauncher {
     }
 
     fun close() {
+      events.shutdown()
       signal("CONT")
       runCatching { synchronized(writer) { writer.close() } }
       // Closing stdin ends the simulator; whatever outlives a grace is killed with its children.
@@ -761,8 +776,8 @@ public object AppSimulatorLauncher {
         val app = process.app
         // A device of several apps tags each event with the app it came from.
         val shared = apps.count { it.device == app.device } > 1
+        process.track = { event -> screenAfter(app, event)?.let { screens[app.device] = it } }
         process.onEvent = { event ->
-          screenAfter(app, event)?.let { screens[app.device] = it }
           onEvent(
             app.device,
             if (shared) JsonObject(event + ("app" to JsonPrimitive(app.packageName))) else event,

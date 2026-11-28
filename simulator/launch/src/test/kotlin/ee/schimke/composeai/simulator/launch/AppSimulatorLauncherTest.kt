@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -569,6 +570,63 @@ class AppSimulatorLauncherTest {
       }
     File(e2e, "bundle-results.json")
       .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
+  }
+
+  /**
+   * A simulator stand-in: prints [event], then answers every command line it reads with `ok`. A
+   * callback that commands the app back must get its answer, not wait on the reader delivering it.
+   */
+  private class FakeSimulator(event: String) : Process() {
+    private val toSimulator = java.io.PipedInputStream()
+    private val fromHost = java.io.PipedOutputStream(toSimulator)
+    private val fromSimulator = java.io.PipedOutputStream()
+    private val toHost = java.io.PipedInputStream(fromSimulator)
+    @Volatile private var alive = true
+
+    init {
+      Thread {
+        fromSimulator.write("$event\n".toByteArray())
+        fromSimulator.flush()
+        toSimulator.bufferedReader().forEachLine { line ->
+          val id = kotlinx.serialization.json.Json.parseToJsonElement(line).jsonObject["id"]
+          fromSimulator.write("""{"id":$id,"ok":true,"result":"pong"}${"\n"}""".toByteArray())
+          fromSimulator.flush()
+        }
+      }
+        .apply { isDaemon = true }
+        .start()
+    }
+
+    override fun getOutputStream(): java.io.OutputStream = fromHost
+
+    override fun getInputStream(): java.io.InputStream = toHost
+
+    override fun getErrorStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+
+    override fun waitFor(): Int = 0
+
+    override fun exitValue(): Int = 0
+
+    override fun isAlive(): Boolean = alive
+
+    override fun destroy() {
+      alive = false
+    }
+  }
+
+  @Test
+  fun `an event callback can command the app that sent the event`() {
+    val process =
+      AppSimulatorLauncher.DeviceProcess(
+        AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.a"),
+        FakeSimulator("""{"event":"activity","name":"Main"}"""),
+      )
+    val answered = java.util.concurrent.CompletableFuture<JsonElement?>()
+    process.onEvent = { _ ->
+      answered.complete(runCatching { process.command(1, cmd("ping"), 5_000) }.getOrNull())
+    }
+    process.start()
+    assertEquals(JsonPrimitive("pong"), answered.get(10, TimeUnit.SECONDS))
   }
 
   @Test
