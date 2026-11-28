@@ -394,8 +394,9 @@ internal class LiveReload(
 
   /**
    * Every project module's compiler output for the variant: Kotlin (`kotlin-classes`, or AGP's
-   * built-in Kotlin), javac, and plain JVM modules' `classes/<lang>/main`. Included builds and
-   * `buildSrc` are build logic, not the app, and are skipped.
+   * built-in Kotlin), javac, plain JVM modules' `classes/<lang>/main`, and a KMP module's Android
+   * target (`classes/kotlin/android/main`). Included builds and `buildSrc` are build logic, not the
+   * app, and are skipped.
    */
   fun classDirs(): List<File> =
     moduleBuildDirs().flatMap { build ->
@@ -409,6 +410,9 @@ internal class LiveReload(
         add(File(build, "classes/kotlin/main"))
         add(File(build, "classes/java/main"))
         add(File(build, "classes/kotlin/jvm/main"))
+        // A Kotlin Multiplatform module's Android target (`androidLibrary {}`, AGP's KMP library
+        // plugin): its commonMain and androidMain compile here, with no variant in the path.
+        add(File(build, "classes/kotlin/android/main"))
       }
         .filter { it.isDirectory }
     }
