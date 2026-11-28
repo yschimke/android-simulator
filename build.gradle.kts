@@ -25,8 +25,9 @@ val ktfmtFormatAll = tasks.register("ktfmtFormat") { group = "formatting" }
 
 tasks.named("check") {
   group = "verification"
-  // Each subproject's own check, where it has one: `:samples` only groups `:samples:rive`.
-  subprojects.forEach { sub -> dependsOn(sub.tasks.matching { it.name == "check" }) }
+  subprojects
+    .filter { it.buildFile.exists() && !it.path.startsWith(":samples:") }
+    .forEach { sub -> dependsOn("${sub.path}:check") }
 }
 
 subprojects {
