@@ -1742,7 +1742,7 @@ class AndroidSimulatorCommand(
               val slot = spec.substringBefore('=').toIntOrNull()
               val component = spec.substringAfter('=', "")
               if (slot == null || component.isEmpty()) {
-                fail("--complication takes <slot>=<package>/<class>, not $spec")
+                fail("--complication takes <slot>=<package>/<class>[@<type>], not $spec")
               }
               slot to component
             },

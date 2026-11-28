@@ -63,7 +63,10 @@ internal class DesktopSession(
   windowFactory: ((DesktopInput) -> ShellWindow)? = null,
   /** The desk clock's face: its own complication sources are bound to its slots once it is set. */
   private val deskClock: DeskClock.Face? = null,
-  /** `--complication <slot>=<component>`: these in place of the face's own sources. */
+  /**
+   * `--complication <slot>=<component>[@<type>]`: these in place of the face's own sources; without
+   * a type, the first of the slot's types the binding takes.
+   */
   private val complications: List<Pair<Int, String>> = emptyList(),
 ) : DesktopInput {
 
@@ -199,43 +202,65 @@ internal class DesktopSession(
    */
   private fun bindComplications() {
     val face = deskClock ?: return
-    fun bind(slot: Int, component: String): Boolean = runCatching {
+    if (complications.isEmpty() && face.complicationSources.isEmpty()) return
+    // Each slot's supported wire types, in the face's order: a binding asks for one of them, as
+    // the host otherwise asks for short text, which a slot that takes only (say) ranged values
+    // refuses.
+    val status = runCatching {
+      send(
+          buildJsonObject {
+            put("cmd", "watchface")
+            put("op", "status")
+          },
+        )
+        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+      .getOrNull()
+    val slotTypes: Map<Int, List<Int>> =
+      (status?.get("slots") as? kotlinx.serialization.json.JsonArray)
+        .orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .filter { it["enabled"]?.jsonPrimitive?.booleanOrNull != false }
+        .mapNotNull { slot ->
+          val id = slot["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+          id to
+            (slot["supportedTypes"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull {
+              it.jsonPrimitive.intOrNull
+            }
+        }
+        .toMap()
+    fun bindAs(slot: Int, component: String, type: JsonPrimitive?): Boolean = runCatching {
       send(
           buildJsonObject {
             put("cmd", "watchface")
             put("op", "complication")
             put("slot", slot)
             put("component", component)
+            type?.let { put("type", it) }
           },
         )
         .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
     }
-      .onFailure { log("android-simulator: complication $component in slot $slot: ${it.message}") }
       .isSuccess
+    /** [component] in [slot] as [type], else as the first of the slot's types it takes. */
+    fun bind(slot: Int, component: String, type: String? = null): Boolean {
+      val types =
+        type?.let { listOf(it.toIntOrNull()?.let(::JsonPrimitive) ?: JsonPrimitive(it)) }
+          ?: slotTypes[slot]?.takeIf { it.isNotEmpty() }?.map(::JsonPrimitive)
+          ?: listOf(null)
+      return types
+        .any { bindAs(slot, component, it) }
+        .also { if (!it) log("android-simulator: no complication $component in slot $slot") }
+    }
     if (complications.isNotEmpty()) {
-      for ((slot, component) in complications) bind(slot, component)
+      // `<package>/<class>[@<type>]`.
+      for ((slot, spec) in complications) {
+        bind(slot, spec.substringBefore('@'), spec.substringAfter('@', "").ifEmpty { null })
+      }
       return
     }
-    if (face.complicationSources.isEmpty()) return
-    val status =
-      runCatching {
-        send(
-            buildJsonObject {
-              put("cmd", "watchface")
-              put("op", "status")
-            },
-          )
-          .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-      }
-        .getOrNull() ?: return
-    val slots =
-      (status["slots"] as? kotlinx.serialization.json.JsonArray)
-        .orEmpty()
-        .mapNotNull { it as? JsonObject }
-        .filter { it["enabled"]?.jsonPrimitive?.booleanOrNull != false }
-        .mapNotNull { it["id"]?.jsonPrimitive?.intOrNull }
     val remaining = face.complicationSources.toMutableList()
-    for (slot in slots) {
+    for (slot in slotTypes.keys) {
       val source = remaining.firstOrNull { bind(slot, qualified(face.packageName, it)) } ?: continue
       remaining.remove(source)
       if (remaining.isEmpty()) break

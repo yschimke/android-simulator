@@ -102,7 +102,7 @@ class DeskClockTest {
     DeskClock.Face(DeskClock.Kind.SERVICE, "com.example.face", "com.example.face.F")
 
   private fun plan(face: DeskClock.Face?, request: Screensaver.Request?, vararg options: String) =
-    OpenCommand.plan(apk, face, request, options.toList()) { Dimension(1000, 500) }
+    OpenCommand.plan(apk, face, request, options.toList(), xWindowSize = { Dimension(1000, 500) })
 
   @Test
   fun `open runs an app as a desktop app and a face as a desk clock, options after`() {
@@ -132,6 +132,12 @@ class DeskClockTest {
     // Four fifths of the window's shorter side.
     assertEquals("400", args[args.indexOf("--still-size") + 1])
     assertTrue("--still-awake" in args)
+    // Each launch its own still: several instances (a monitor each) must not share one.
+    val one =
+      OpenCommand.plan(apk, face, Screensaver.Request.XWindow("1"), emptyList(), { null }) {
+        File("/tmp/a.png")
+      } as OpenCommand.Plan.Launch
+    assertEquals("/tmp/a.png", one.args[one.args.indexOf("--still") + 1])
   }
 
   @Test

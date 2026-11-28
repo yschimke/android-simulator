@@ -1893,7 +1893,8 @@ A watch face is a Watch Face Format APK, or one with a watch face service (an
   click in ambient only wakes, as a watch's first touch does. Escape goes back to the face from
   whatever a tap action opened. The face's own complication data sources are bound to its slots
   (the simulator does not read a face's default data source policy);
-  `--complication <slot>=<package>/<class>` (repeatable) binds others.
+  `--complication <slot>=<package>/<class>[@<type>]` (repeatable) binds others. A binding asks for
+  the first of the slot's types it takes, or `<type>` (`SHORT_TEXT`, `RANGED_VALUE`, …).
 - **`--tray`** adds a tray / menu-bar icon with the face drawn small, to show or hide the window.
 
 The `desktop` command answers for the desk clock too, with `deskClock`, `sizePt`, `screen`
