@@ -53,6 +53,18 @@ public object SimulatorJvm {
   public const val PROPERTY_DATALAYER_NODE: String = "composeai.simulator.datalayer.node"
   public const val PROPERTY_DATALAYER_NAME: String = "composeai.simulator.datalayer.name"
 
+  /** The device bus the apps of one device share (`DeviceBus`): its relay's port. */
+  public const val PROPERTY_DEVICE_BUS: String = "composeai.simulator.device.bus"
+
+  /** The device's other apps' APKs, path-separated: each app reads the others' manifests. */
+  public const val PROPERTY_DEVICE_PEERS: String = "composeai.simulator.device.peers"
+
+  /** The `/sdcard` directory the apps of one device share. */
+  public const val PROPERTY_DEVICE_SDCARD: String = "composeai.simulator.device.sdcard"
+
+  /** Set for each app but a device's first: it starts in the background (`DeviceApps`). */
+  public const val PROPERTY_DEVICE_BACKGROUND: String = "composeai.simulator.device.background"
+
   /**
    * The simulator's heap when the caller sets none: an eighth of the machine, between 768 MB and 2
    * GB. The JVM's own default, a quarter of the machine, lets G1 grow far past an app's live set

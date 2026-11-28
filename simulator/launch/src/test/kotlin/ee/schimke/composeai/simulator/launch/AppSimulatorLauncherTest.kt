@@ -426,6 +426,152 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `a bundle is each device's app, then its installs`() {
+    val launch =
+      AppSimulatorLaunch(
+        mapOf(
+          AppSimulatorDevice.WATCH to File("/w.apk"),
+          AppSimulatorDevice.PHONE to File("/p.apk"),
+        ),
+        installs = mapOf(AppSimulatorDevice.PHONE to listOf(File("/p2.apk"), File("/p3.apk"))),
+      )
+    assertEquals(
+      listOf(
+        AppSimulatorDevice.PHONE to File("/p.apk"),
+        AppSimulatorDevice.PHONE to File("/p2.apk"),
+        AppSimulatorDevice.PHONE to File("/p3.apk"),
+        AppSimulatorDevice.WATCH to File("/w.apk"),
+      ),
+      launch.bundle,
+    )
+    assertFalse(
+      runCatching {
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File("/p.apk")),
+          installs = mapOf(AppSimulatorDevice.WATCH to listOf(File("/w.apk"))),
+        )
+      }
+        .isSuccess,
+      "an install needs its device's app",
+    )
+  }
+
+  @Test
+  fun `an installed app joins its device's bus, in the background unless it is first`() {
+    val first =
+      AppSimulatorLauncher.deviceBusProperties(
+        busPort = 4200,
+        peers = listOf(File("/b.apk"), File("/c.apk")),
+        sdcard = File("/sd"),
+        background = false,
+      )
+    assertEquals(
+      mapOf(
+        SimulatorJvm.PROPERTY_DEVICE_BUS to "4200",
+        SimulatorJvm.PROPERTY_DEVICE_PEERS to "/b.apk${File.pathSeparator}/c.apk",
+        SimulatorJvm.PROPERTY_DEVICE_SDCARD to "/sd",
+      ),
+      first,
+    )
+    val other =
+      AppSimulatorLauncher.deviceBusProperties(4200, listOf(File("/a.apk")), File("/sd"), true)
+    assertEquals("true", other[SimulatorJvm.PROPERTY_NO_LAUNCH])
+    assertEquals("true", other[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND])
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        AppSimulatorLaunch(mapOf(AppSimulatorDevice.PHONE to File("/a.apk"))),
+        AppSimulatorDevice.PHONE,
+        File("/b.apk"),
+        File("/c.jar"),
+        hubPort = null,
+        robolectricProperties = emptyMap(),
+        deviceProperties = other,
+      )
+    assertEquals("4200", properties(command)[SimulatorJvm.PROPERTY_DEVICE_BUS])
+    assertEquals("true", properties(command)[SimulatorJvm.PROPERTY_NO_LAUNCH])
+  }
+
+  @Test
+  fun `a foreground event on screen moves the device's screen to its app`() {
+    val app = AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.b")
+    fun event(onScreen: Boolean) = buildJsonObject {
+      put("event", "foreground")
+      put("package", "com.example.b")
+      put("onScreen", onScreen)
+    }
+    assertEquals(app, AppSimulatorLauncher.screenAfter(app, event(true)))
+    assertNull(AppSimulatorLauncher.screenAfter(app, event(false)), "the app going to the back")
+    assertNull(AppSimulatorLauncher.screenAfter(app, buildJsonObject { put("event", "ready") }))
+  }
+
+  @Test
+  fun `an apk without a manifest has no package`() {
+    val apk = tmp.newFile("empty.apk")
+    java.util.zip.ZipOutputStream(apk.outputStream()).use {
+      it.putNextEntry(java.util.zip.ZipEntry("x"))
+    }
+    assertNull(ApkPackage.name(apk))
+    assertNull(ApkPackage.name(File("/no/such.apk")))
+  }
+
+  /**
+   * A bundle on the real simulator: `phone.apk` on screen with `pairphone.apk` installed beside it,
+   * each in its own JVM. Off unless `APP_SIMULATOR_E2E_DIR` is set (see the paired test). Writes
+   * `bundle-results.json`: each app's JVM RSS, on screen and in the background.
+   */
+  @Test
+  fun `a bundle runs two apps on one phone and switches between them`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue("APP_SIMULATOR_E2E_DIR not set", e2e != null && File(e2e!!, "phone.apk").isFile)
+    assertEquals("com.example.simphone", ApkPackage.name(File(e2e, "phone.apk")))
+    val results = linkedMapOf<String, String>()
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "phone.apk")),
+          network = "offline",
+          launcher = true,
+          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "pairphone.apk"))),
+        ),
+      )
+      .use { session ->
+        assertTrue(
+          session.awaitReady(180_000),
+          "never ready: ${session.apps.associateWith { session.stderrTail(it).takeLast(5) }}",
+        )
+        assertEquals(
+          listOf("com.example.simphone", "com.example.pair"),
+          session.apps.map { it.packageName },
+        )
+        val first = session.apps[0]
+        val second = session.apps[1]
+        assertEquals(first, session.onScreen(AppSimulatorDevice.PHONE))
+        Thread.sleep(5_000)
+        fun rss(app: AppSimulatorApp) = session.pids(app).sumOf { rssKb(it) } / 1024
+        results["onScreenMb"] = "${rss(first)}"
+        results["backgroundMb"] = "${rss(second)}"
+        session.command(
+          AppSimulatorDevice.PHONE,
+          buildJsonObject {
+            put("cmd", "foreground")
+            put("package", second.packageName)
+          },
+        )
+        awaitTrue("the second app never came on screen") {
+          session.onScreen(AppSimulatorDevice.PHONE) == second
+        }
+        val shot = session.command(AppSimulatorDevice.PHONE, cmd("screenshot")) as JsonObject
+        File(e2e, "bundle-second.png")
+          .writeBytes(Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content))
+        Thread.sleep(5_000)
+        results["afterSwitchFirstMb"] = "${rss(first)}"
+        results["afterSwitchSecondMb"] = "${rss(second)}"
+      }
+    File(e2e, "bundle-results.json")
+      .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
+  }
+
+  @Test
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
   }

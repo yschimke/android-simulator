@@ -150,6 +150,24 @@ AppSimulatorLauncher.start(
   }
 ```
 
+**Bundles.** `AppSimulatorLaunch.installs` puts more apps beside a device's app, as `--install`
+does: each in a simulator JVM of its own, on the device's bus, seeing the others in
+`PackageManager`, sharing `/sdcard`, the first on screen and the others started in the background.
+`AppSimulatorSession.apps` lists them by package; `command(device, …)` goes to the app on that
+device's screen (`onScreen`, which follows `foreground` events), and `command(app, …)` to any one.
+Events from a device of several apps carry their `app`. An installed app costs what a launched one
+does, its JVM: measured, 531 MB in the background beside 541 MB on screen. Deferring each JVM until
+its app is first started would need the launcher to answer a `foreground` for an app it has not
+started, on the bus relay it already runs; it does not yet.
+
+What one simulator JVM is made of (a phone, Java 21, Native Memory Tracking): about 165–220 MB of
+committed heap over a 110–130 MB live set, about 140 MB of class metadata, 45 MB of G1's own
+structures and 25 MB of compiled code. The Serial collector with C1 alone takes a phone from about
+490–530 MB to 410 MB, at 50 ms a screenshot against 36. A dynamic CDS archive maps Robolectric's
+sandbox classes (`android.view.View` included) but saves nothing measurable: each JVM still
+defines about 7,400 hidden `LambdaForm` classes of Robolectric's invokedynamic instrumentation,
+which no archive can hold.
+
 **Converting dex.** `ApkClassConverter` runs [dex2jar](https://github.com/ThexXTURBOXx/dex2jar)
 over every `classes*.dex`, with two repairs of its own:
 

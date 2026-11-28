@@ -51,10 +51,31 @@ public data class AppSimulatorLaunch(
   public val sdk: Int = DEFAULT_SDK,
   /** More system properties for every simulator JVM, after the launcher's own. */
   public val properties: Map<String, String> = emptyMap(),
+  /**
+   * More apps installed beside each device's [apks] entry, as `android-simulator <app.apk>
+   * --install <other.apk>`: a bundle. Each runs in a simulator JVM of its own, as each app runs in
+   * a process of its own; the apps of a device share a device bus, see each other in
+   * `PackageManager`, start each other's activities, and share `/sdcard`. The [apks] entry is on
+   * screen; the others start in the background without an activity, and come on screen when started
+   * (their icon on the home screen, an intent, or the `foreground` command).
+   */
+  public val installs: Map<AppSimulatorDevice, List<File>> = emptyMap(),
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
+    require(installs.keys.all { it in apks }) {
+      "installs go beside a device's app: ${installs.keys - apks.keys} has no entry in apks"
+    }
   }
+
+  /** Every app of the launch: each device's [apks] entry, then its [installs], device by device. */
+  public val bundle: List<Pair<AppSimulatorDevice, File>>
+    get() =
+      apks.entries
+        .sortedBy { it.key.ordinal }
+        .flatMap { (device, apk) ->
+          listOf(device to apk) + installs[device].orEmpty().map { device to it }
+        }
 
   public companion object {
     /** The lowest API level the simulator runs: its real draw traversals need API 33. */
@@ -93,13 +114,28 @@ public class AppSimulatorHost(
   public val processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
 )
 
+/** One app of an [AppSimulatorSession]: its device and its package. */
+public data class AppSimulatorApp(
+  public val device: AppSimulatorDevice,
+  public val packageName: String,
+)
+
 /**
- * Running simulators, one JVM per device, each a JSON-lines control channel (the commands are
+ * Running simulators, one JVM per app, each a JSON-lines control channel (the commands are
  * `compose-preview android-simulator --control stdio`'s, `docs/SIMULATOR.md`). Thread-safe:
  * commands from several threads are answered by id.
  */
 public interface AppSimulatorSession : AutoCloseable {
   public val devices: List<AppSimulatorDevice>
+
+  /** Every app, each in a JVM of its own: one per device, or a device's bundle. */
+  public val apps: List<AppSimulatorApp>
+
+  /**
+   * The app [device] shows: its launch app, until another is started
+   * ([AppSimulatorLaunch.installs]).
+   */
+  public fun onScreen(device: AppSimulatorDevice): AppSimulatorApp
 
   /** True while every device's JVM runs. */
   public val alive: Boolean
@@ -112,7 +148,8 @@ public interface AppSimulatorSession : AutoCloseable {
   public fun awaitReady(timeoutMillis: Long): Boolean
 
   /**
-   * Send [command] (`{"cmd":…, …}`) to [device] and wait for its answer.
+   * Send [command] (`{"cmd":…, …}`) to the app on [device]'s screen ([onScreen]) and wait for its
+   * answer: a touch, a key or a screenshot goes where the user sees it.
    *
    * @return the response's `result`, or null when it carries none.
    * @throws IllegalStateException on `ok: false` (with the simulator's `error`), a timeout, or the
@@ -124,8 +161,22 @@ public interface AppSimulatorSession : AutoCloseable {
     timeoutMillis: Long = 30_000,
   ): JsonElement?
 
-  /** The OS process ids of every device's JVM, for measuring the session. */
+  /**
+   * Send [command] to [app], on screen or not, and wait for its answer.
+   *
+   * @throws IllegalArgumentException when [app] is not one of [apps].
+   */
+  public fun command(
+    app: AppSimulatorApp,
+    command: JsonObject,
+    timeoutMillis: Long = 30_000,
+  ): JsonElement?
+
+  /** The OS process ids of every app's JVM, for measuring the session. */
   public fun pids(): List<Long>
+
+  /** The OS process ids of [app]'s JVM, for measuring what each app of a bundle costs. */
+  public fun pids(app: AppSimulatorApp): List<Long>
 
   /**
    * Freeze every JVM (`SIGSTOP`): no CPU while nobody uses it, memory kept. [resume] undoes it.
@@ -135,8 +186,11 @@ public interface AppSimulatorSession : AutoCloseable {
 
   public fun resume()
 
-  /** The last lines [device]'s JVM wrote to stderr, for diagnosing a failed start. */
+  /** The last lines the JVM of [device]'s app on screen wrote to stderr, for diagnosing it. */
   public fun stderrTail(device: AppSimulatorDevice): List<String>
+
+  /** The last lines [app]'s JVM wrote to stderr. */
+  public fun stderrTail(app: AppSimulatorApp): List<String>
 }
 
 /**
@@ -397,37 +451,77 @@ public object AppSimulatorLauncher {
     val cache = cache(host)
     val held = mutableListOf<Closeable>()
     val processes = mutableListOf<DeviceProcess>()
-    var hub: DataLayerHub? = null
+    val hubs = mutableListOf<DataLayerHub>()
+    val sdcards = mutableListOf<File>()
     try {
+      val bundle = launch.bundle
+      val apps = bundle.map { (device, apk) -> AppSimulatorApp(device, packageOf(apk)) }
+      for (device in launch.apks.keys) {
+        apps
+          .filter { it.device == device }
+          .groupBy { it.packageName }
+          .filterValues { it.size > 1 }
+          .keys
+          .firstOrNull()
+          ?.let {
+            throw IllegalArgumentException("$it is on ${device.id} twice: one package per app")
+          }
+      }
       // Each entry is held as soon as it is converted, and for the session's life: converting the
       // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
       // conversion sharing the cache, leaving the simulator a deleted classes jar.
-      val conversions =
-        launch.apks.mapValues { (_, apk) ->
-          convert(environment, host, cache, apk).also { held += cache.use(it) }
+      val conversions = bundle.map { (_, apk) ->
+        convert(environment, host, cache, apk).also { held += cache.use(it) }
+      }
+      // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
+      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().also { hubs += it } else null
+      val buses =
+        launch.installs
+          .filterValues { it.isNotEmpty() }
+          .keys
+          .associateWith { DataLayerHub().start().also { hubs += it } }
+      val sdcardOf =
+        buses.keys.associateWith {
+          java.nio.file.Files.createTempDirectory("app-simulator-${it.id}-sdcard").toFile().also {
+            sdcards += it
+          }
         }
-      val paired = launch.apks.size > 1
-      hub = if (paired) DataLayerHub().start() else null
       val robolectric = robolectricProperties(environment, host, launch.sdk)
-      for ((device, apk) in launch.apks.entries.sortedBy { it.key.ordinal }) {
+      for ((i, entry) in bundle.withIndex()) {
+        val (device, apk) = entry
+        val first = bundle.indexOfFirst { it.first == device } == i
+        val deviceProperties =
+          buses[device]?.let { bus ->
+            deviceBusProperties(
+              busPort = bus.port,
+              peers =
+                bundle
+                  .filterIndexed { j, other -> j != i && other.first == device }
+                  .map { it.second },
+              sdcard = sdcardOf.getValue(device),
+              background = !first,
+            )
+          } ?: emptyMap()
         val command =
           command(
             environment = environment,
             launch = launch,
             device = device,
             apk = apk,
-            classes = conversions.getValue(device).classesJar,
-            hubPort = hub?.port,
+            classes = conversions[i].classesJar,
+            hubPort = dataLayer?.port,
             robolectricProperties = robolectric,
+            deviceProperties = deviceProperties,
           )
         val process =
           host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
-        processes += DeviceProcess(device, process, onEvent)
+        processes += DeviceProcess(apps[i], process)
       }
-      return Session(processes.toList(), hub, held.toList())
+      return Session(processes.toList(), hubs.toList(), sdcards.toList(), held.toList(), onEvent)
     } catch (e: Throwable) {
       processes.forEach { it.close() }
-      hub?.close()
+      hubs.forEach { it.close() }
+      sdcards.forEach { it.deleteRecursively() }
       held.forEach { runCatching { it.close() } }
       throw e
     }
@@ -466,6 +560,7 @@ public object AppSimulatorLauncher {
     hubPort: Int?,
     robolectricProperties: Map<String, String>,
     physicalMemoryBytes: Long? = physicalMemoryBytes(),
+    deviceProperties: Map<String, String> = emptyMap(),
   ): List<String> {
     val properties =
       SimulatorJvm.baseProperties(launch.sdk, device.qualifiers, device.formFactor).apply {
@@ -474,6 +569,7 @@ public object AppSimulatorLauncher {
         launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
         if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
         hubPort?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
+        putAll(deviceProperties)
         putAll(launch.properties)
         putAll(robolectricProperties)
       }
@@ -489,6 +585,29 @@ public object AppSimulatorLauncher {
     )
   }
 
+  /**
+   * What joins an app to its device's other apps, as the CLI's `--install`: the bus they talk over,
+   * their APKs (each reads the others' manifests), the `/sdcard` they share, and, for all but the
+   * app on screen, a start in the background with no activity. Pure, for tests.
+   */
+  internal fun deviceBusProperties(
+    busPort: Int,
+    peers: List<File>,
+    sdcard: File,
+    background: Boolean,
+  ): Map<String, String> = buildMap {
+    put(SimulatorJvm.PROPERTY_DEVICE_BUS, busPort.toString())
+    put(SimulatorJvm.PROPERTY_DEVICE_PEERS, peers.joinToString(File.pathSeparator) { it.path })
+    put(SimulatorJvm.PROPERTY_DEVICE_SDCARD, sdcard.path)
+    if (background) {
+      put(SimulatorJvm.PROPERTY_NO_LAUNCH, "true")
+      put(SimulatorJvm.PROPERTY_DEVICE_BACKGROUND, "true")
+    }
+  }
+
+  /** [apk]'s package, from its binary manifest; the file's name when it has none to read. */
+  private fun packageOf(apk: File): String = ApkPackage.name(apk) ?: apk.nameWithoutExtension
+
   private fun physicalMemoryBytes(): Long? =
     (java.lang.management.ManagementFactory.getOperatingSystemMXBean()
         as? com.sun.management.OperatingSystemMXBean)
@@ -501,29 +620,37 @@ public object AppSimulatorLauncher {
   internal fun commandLine(id: Long, command: JsonObject): String =
     JsonObject(command + ("id" to JsonPrimitive(id))).toString()
 
-  /** One device's JVM: its control channel, replies matched by id, events passed on. */
-  private class DeviceProcess(
-    val device: AppSimulatorDevice,
-    val process: Process,
-    private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
-  ) {
+  /**
+   * Which app [device] shows after [event] from [app]'s JVM: the app a `foreground` event puts on
+   * screen (`onScreen: true`); otherwise unchanged. Pure, for tests.
+   */
+  internal fun screenAfter(app: AppSimulatorApp, event: JsonObject): AppSimulatorApp? = app.takeIf {
+    (event["event"] as? JsonPrimitive)?.contentOrNull == "foreground" &&
+      (event["onScreen"] as? JsonPrimitive)?.booleanOrNull == true
+  }
+
+  /** One app's JVM: its control channel, replies matched by id, events passed on. */
+  private class DeviceProcess(val app: AppSimulatorApp, val process: Process) {
     private val writer =
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
     private val stderr = ArrayDeque<String>()
     val ready = CompletableFuture<Unit>()
+    private val name = "${app.device.id}/${app.packageName}"
 
-    init {
-      daemon("app-simulator-${device.id}-out") {
+    @Volatile var onEvent: (JsonObject) -> Unit = {}
+
+    fun start() {
+      daemon("app-simulator-$name-out") {
         process.inputStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
           lines.forEach(::onLine)
         }
-        val ended = IllegalStateException("the ${device.id} simulator exited (${exit()})")
+        val ended = IllegalStateException("the $name simulator exited (${exit()})")
         pending.values.forEach { it.completeExceptionally(ended) }
         pending.clear()
         ready.completeExceptionally(ended)
       }
-      daemon("app-simulator-${device.id}-err") {
+      daemon("app-simulator-$name-err") {
         process.errorStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
           lines.forEach { line ->
             synchronized(stderr) {
@@ -549,11 +676,11 @@ public object AppSimulatorLauncher {
       }
       if (!obj.containsKey("event")) return
       if ((obj["event"] as? JsonPrimitive)?.contentOrNull == "ready") ready.complete(Unit)
-      runCatching { onEvent(device, obj) }
+      runCatching { onEvent(obj) }
     }
 
     fun command(id: Long, command: JsonObject, timeoutMillis: Long): JsonElement? {
-      check(process.isAlive) { "the ${device.id} simulator is not running" }
+      check(process.isAlive) { "the $name simulator is not running" }
       val future = CompletableFuture<JsonObject>()
       pending[id] = future
       val line = commandLine(id, command)
@@ -565,21 +692,21 @@ public object AppSimulatorLauncher {
         }
       } catch (e: java.io.IOException) {
         pending.remove(id)
-        throw IllegalStateException("the ${device.id} simulator is not accepting commands", e)
+        throw IllegalStateException("the $name simulator is not accepting commands", e)
       }
-      val name = (command["cmd"] as? JsonPrimitive)?.contentOrNull ?: "command"
+      val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull ?: "command"
       val reply =
         try {
           future.get(timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
           pending.remove(id)
-          throw IllegalStateException("$name on ${device.id} timed out after ${timeoutMillis}ms")
+          throw IllegalStateException("$cmd on $name timed out after ${timeoutMillis}ms")
         } catch (e: ExecutionException) {
           throw (e.cause as? IllegalStateException) ?: IllegalStateException("${e.cause}")
         }
       if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
         val error = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: "unknown error"
-        throw IllegalStateException("$name on ${device.id}: $error")
+        throw IllegalStateException("$cmd on $name: $error")
       }
       return reply["result"]
     }
@@ -613,25 +740,57 @@ public object AppSimulatorLauncher {
 
   private class Session(
     private val processes: List<DeviceProcess>,
-    private val hub: DataLayerHub?,
+    private val hubs: List<DataLayerHub>,
+    private val sdcards: List<File>,
     private val held: List<Closeable>,
+    onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
   ) : AppSimulatorSession {
     private val ids = AtomicLong(1)
     @Volatile private var paused = false
 
-    override val devices: List<AppSimulatorDevice> = processes.map { it.device }
+    override val apps: List<AppSimulatorApp> = processes.map { it.app }
+
+    override val devices: List<AppSimulatorDevice> = apps.map { it.device }.distinct()
+
+    /** Each device's app on screen: its first, until a `foreground` event moves it. */
+    private val screens =
+      ConcurrentHashMap(devices.associateWith { d -> apps.first { it.device == d } })
+
+    init {
+      for (process in processes) {
+        val app = process.app
+        // A device of several apps tags each event with the app it came from.
+        val shared = apps.count { it.device == app.device } > 1
+        process.onEvent = { event ->
+          screenAfter(app, event)?.let { screens[app.device] = it }
+          onEvent(
+            app.device,
+            if (shared) JsonObject(event + ("app" to JsonPrimitive(app.packageName))) else event,
+          )
+        }
+        process.start()
+      }
+    }
 
     override val alive: Boolean
       get() = processes.all { it.process.isAlive }
 
-    private fun of(device: AppSimulatorDevice): DeviceProcess =
-      processes.firstOrNull { it.device == device }
+    override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
+      screens[device]
         ?: throw IllegalArgumentException(
           "this session runs ${devices.map { it.id }}, not ${device.id}",
         )
 
+    private fun of(app: AppSimulatorApp): DeviceProcess =
+      processes.firstOrNull { it.app == app }
+        ?: throw IllegalArgumentException(
+          "this session runs ${apps.map { it.packageName }}, not $app",
+        )
+
+    /** Ready once each device's first app, the one it boots on screen, has its activity up. */
     override fun awaitReady(timeoutMillis: Long): Boolean = runCatching {
-      CompletableFuture.allOf(*processes.map { it.ready }.toTypedArray())
+      val firsts = devices.map { d -> processes.first { it.app.device == d } }
+      CompletableFuture.allOf(*firsts.map { it.ready }.toTypedArray())
         .get(timeoutMillis, TimeUnit.MILLISECONDS)
       true
     }
@@ -641,9 +800,17 @@ public object AppSimulatorLauncher {
       device: AppSimulatorDevice,
       command: JsonObject,
       timeoutMillis: Long,
-    ): JsonElement? = of(device).command(ids.getAndIncrement(), command, timeoutMillis)
+    ): JsonElement? = command(onScreen(device), command, timeoutMillis)
+
+    override fun command(
+      app: AppSimulatorApp,
+      command: JsonObject,
+      timeoutMillis: Long,
+    ): JsonElement? = of(app).command(ids.getAndIncrement(), command, timeoutMillis)
 
     override fun pids(): List<Long> = processes.flatMap { it.pids() }
+
+    override fun pids(app: AppSimulatorApp): List<Long> = of(app).pids()
 
     override fun pause() {
       processes.forEach { it.signal("STOP") }
@@ -655,11 +822,14 @@ public object AppSimulatorLauncher {
       paused = false
     }
 
-    override fun stderrTail(device: AppSimulatorDevice): List<String> = of(device).stderrTail()
+    override fun stderrTail(device: AppSimulatorDevice): List<String> = stderrTail(onScreen(device))
+
+    override fun stderrTail(app: AppSimulatorApp): List<String> = of(app).stderrTail()
 
     override fun close() {
       processes.forEach { runCatching { it.close() } }
-      hub?.close()
+      hubs.forEach { it.close() }
+      sdcards.forEach { runCatching { it.deleteRecursively() } }
       held.forEach { runCatching { it.close() } }
     }
   }
