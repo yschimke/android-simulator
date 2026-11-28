@@ -217,19 +217,24 @@ public final class DevicePeers {
 
   /**
    * Runs [call] as the binder runs another app's call into this one: {@code
-   * Binder.getCallingUid()} is [from]'s uid meanwhile, so the framework's own checks of the caller
-   * ({@code ContentProvider.getCallingPackage()}'s {@code checkPackage}) pass as on a device.
+   * Binder.getCallingUid()} is [from]'s uid meanwhile, on this thread alone (calls run concurrently
+   * on binder threads), so the framework's own checks of the caller ({@code
+   * ContentProvider.getCallingPackage()}'s {@code checkPackage}) pass as on a device.
    */
   static <T> T asCaller(Application app, String from, java.util.concurrent.Callable<T> call)
       throws Exception {
-    Object before =
-        ReflectionHelpers.getStaticField(org.robolectric.shadows.ShadowBinder.class, "callingUid");
-    org.robolectric.shadows.ShadowBinder.setCallingUid(uidOf(app, from));
+    int uid = uidOf(app, from);
+    org.robolectric.shadows.ShadowBinder.CallingIdentity before =
+        org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(
+            org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder()
+                .setUid(uid)
+                .setPid(android.os.Process.myPid())
+                .setUserHandle(android.os.UserHandle.getUserHandleForUid(uid))
+                .build());
     try {
       return call.call();
     } finally {
-      ReflectionHelpers.setStaticField(
-          org.robolectric.shadows.ShadowBinder.class, "callingUid", before);
+      org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(before);
     }
   }
 

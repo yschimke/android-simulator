@@ -131,15 +131,26 @@ public final class DeviceBus {
     ops.put(op, handler);
   }
 
-  /** The ops whose requests run on a binder thread rather than the main one. */
-  private static final java.util.Set<String> onBinderThread = ConcurrentHashMap.newKeySet();
+  /**
+   * The ops whose requests run on a binder thread rather than the main one, each with what orders
+   * them: requests with the same key run one at a time, in the order they arrived.
+   */
+  private static final Map<String, java.util.function.Function<JSONObject, Object>> onBinderThread =
+      new ConcurrentHashMap<>();
+
+  /** Per key, the last request queued in that order ({@link #onBinderThread}). */
+  private static final Map<Object, java.util.concurrent.CompletableFuture<Void>> serial =
+      new ConcurrentHashMap<>();
 
   /**
    * Handles requests of [op] from now on, each on a binder thread, as a device runs an incoming
-   * binder call: not the main thread, which may itself be waiting on a call of this app's.
+   * binder call: not the main thread, which may itself be waiting on a call of this app's. Requests
+   * [order] gives the same non-null key run one after another in the order they arrived (a
+   * binder's oneway calls); the others run as they come.
    */
-  static void onBinderThread(String op, Op handler) {
-    onBinderThread.add(op);
+  static void onBinderThread(
+      String op, Op handler, java.util.function.Function<JSONObject, Object> order) {
+    onBinderThread.put(op, order);
     ops.put(op, handler);
   }
 
@@ -277,8 +288,19 @@ public final class DeviceBus {
             reply.send(error(String.valueOf(e)));
           }
         };
-    if (onBinderThread.contains(op)) {
-      binderThreads.execute(run);
+    java.util.function.Function<JSONObject, Object> order = onBinderThread.get(op);
+    if (order != null) {
+      // Frames arrive on one reader thread, so queueing here keeps their order.
+      Object key = order.apply(body == null ? new JSONObject() : body);
+      if (key == null) {
+        binderThreads.execute(run);
+      } else {
+        serial.compute(
+            key,
+            (k, last) ->
+                (last == null ? java.util.concurrent.CompletableFuture.<Void>completedFuture(null) : last)
+                    .thenRunAsync(run, binderThreads));
+      }
     } else {
       // As a binder call lands on the receiving app's thread; the main one is where its
       // components live.

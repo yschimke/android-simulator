@@ -38,7 +38,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  *
  * The owning app runs those calls on a binder thread, not its main thread, as a device does, so a
  * callback made while the caller waits on its own call does not deadlock. A {@code FLAG_ONEWAY}
- * call does not wait for its answer. One binder is one {@link Peer} in each app, so a callback
+ * call does not wait for its answer, and a binder's oneway calls run in the order they were made.
+ * One binder is one {@link Peer} in each app, so a callback
  * registered and later unregistered is recognised ({@code RemoteCallbackList}). A peer whose app
  * has gone fails its calls with {@link DeadObjectException}.
  *
@@ -77,7 +78,13 @@ final class BinderParcels {
             return;
           }
           reply.send(run(binder, from, body));
-        });
+        },
+        // A binder's oneway calls run one at a time, in order, as the binder driver serialises
+        // them; its other calls, and other binders', run concurrently.
+        body ->
+            (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
+                ? "oneway:" + body.optLong("binder")
+                : null);
   }
 
   /**
