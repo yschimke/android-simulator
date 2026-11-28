@@ -66,6 +66,34 @@ public data class AppSimulatorLaunch(
 }
 
 /**
+ * Where a host's simulators come from and how their JVMs are started. The defaults are what the
+ * environment says ([AppSimulatorLauncher.HOME_ENV], [AppSimulatorLauncher.JAVA_ENV], the shared
+ * cache); a server that runs untrusted APKs passes [processBuilder] to give every child JVM a clean
+ * environment, a working directory, or a jail.
+ */
+public class AppSimulatorHost(
+  /**
+   * The `android-simulator` distribution; null is [AppSimulatorLauncher.HOME_ENV] or the binary's.
+   */
+  public val home: File? = null,
+  /** A Java 21+ home or `java` binary; null is [AppSimulatorLauncher.JAVA_ENV], else this JVM. */
+  public val java: File? = null,
+  /** The converted-APK cache; null is the one the CLI shares, `<cache>/composeai/simulator`. */
+  public val cacheDir: File? = null,
+  /**
+   * Robolectric's provisioned `android-all` directory; null is `-Drobolectric.dependency.dir`,
+   * `COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR`, else `<cache>/composeai/robolectric-deps`.
+   */
+  public val robolectricDepsDir: File? = null,
+  /**
+   * Builds the process for each child JVM's command line: the APK converter's and every
+   * simulator's. The launcher redirects only stderr on what it returns, so the builder's
+   * environment, directory and any prefix to the command are the host's to set.
+   */
+  public val processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
+)
+
+/**
  * Running simulators, one JVM per device, each a JSON-lines control channel (the commands are
  * `compose-preview android-simulator --control stdio`'s, `docs/SIMULATOR.md`). Thread-safe:
  * commands from several threads are answered by id.
@@ -160,17 +188,19 @@ public object AppSimulatorLauncher {
   )
 
   /** Why a simulator cannot start on this host, or null when it can. */
-  public fun unavailableReason(): String? = resolveEnvironment().second
+  public fun unavailableReason(host: AppSimulatorHost = AppSimulatorHost()): String? =
+    resolveEnvironment(host = host).second
 
   internal fun resolveEnvironment(
     env: (String) -> String? = System::getenv,
     property: (String) -> String? = System::getProperty,
+    host: AppSimulatorHost = AppSimulatorHost(),
   ): Pair<Environment?, String?> {
     val java =
-      javaBinary(env)
+      javaBinary(host.java, env)
         ?: return null to
           "the simulator needs Java $MIN_JAVA+ (set \$$JAVA_ENV to a JDK $MIN_JAVA home, or run on one)"
-    val home = distribution(env)
+    val home = host.home ?: distribution(env)
     val simulatorJars = sidecarJars(home, "lib-simulator", property)
     if (simulatorJars.none { it.name.startsWith(SimulatorJvm.HOST_JAR_PREFIX) }) {
       return null to "the simulator needs `lib-simulator/` (${searched(home, "lib-simulator")})"
@@ -272,10 +302,17 @@ public object AppSimulatorLauncher {
     return composeAiCacheDir("robolectric-deps").takeIf(File::isDirectory)
   }
 
-  /** `$JAVA_ENV` (a home or a binary), else this JVM's own, when it is Java [MIN_JAVA]+. */
-  internal fun javaBinary(env: (String) -> String? = System::getenv): File? {
+  /**
+   * [explicit], else `$JAVA_ENV` (a home or a binary), else this JVM's own: the first that is Java
+   * [MIN_JAVA]+.
+   */
+  internal fun javaBinary(
+    explicit: File? = null,
+    env: (String) -> String? = System::getenv,
+  ): File? {
     val candidates =
       listOfNotNull(
+        explicit,
         env(JAVA_ENV)?.takeIf { it.isNotBlank() }?.let(::File),
         File(System.getProperty("java.home")),
       )
@@ -309,21 +346,27 @@ public object AppSimulatorLauncher {
    *
    * @throws IllegalStateException when the simulator is unavailable or the conversion fails.
    */
-  public fun prepare(apk: File): File {
-    val (environment, reason) = resolveEnvironment()
+  public fun prepare(apk: File, host: AppSimulatorHost = AppSimulatorHost()): File {
+    val (environment, reason) = resolveEnvironment(host = host)
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
-    return convert(environment, apk).classesJar
+    return convert(environment, host, cache(host), apk).classesJar
   }
 
-  private fun cache(): ApkConversionCache = ApkConversionCache(composeAiCacheDir("simulator"))
+  private fun cache(host: AppSimulatorHost): ApkConversionCache =
+    ApkConversionCache(host.cacheDir ?: composeAiCacheDir("simulator"))
 
-  private fun convert(environment: Environment, apk: File): ApkConversionCache.Entry {
+  private fun convert(
+    environment: Environment,
+    host: AppSimulatorHost,
+    cache: ApkConversionCache,
+    apk: File,
+  ): ApkConversionCache.Entry {
     val converterJars =
       ApkConverter.converterJars(environment.simulatorJars, environment.dex2jarJars)
     val provided = ApkConverter.providedJars(environment.robolectricJars)
     // The CLI's stamp exactly, so an APK either converts serves the other.
     val stamp = ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
-    return cache().ensure(apk, stamp) { out, previous ->
+    return cache.ensure(apk, stamp) { out, previous ->
       ApkConverter.convert(
         environment.java,
         converterJars,
@@ -332,6 +375,7 @@ public object AppSimulatorLauncher {
         environment.androidJar,
         previous,
         provided = provided,
+        processBuilder = host.processBuilder,
       )
     }
   }
@@ -345,11 +389,12 @@ public object AppSimulatorLauncher {
    */
   public fun start(
     launch: AppSimulatorLaunch,
+    host: AppSimulatorHost = AppSimulatorHost(),
     onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
   ): AppSimulatorSession {
-    val (environment, reason) = resolveEnvironment()
+    val (environment, reason) = resolveEnvironment(host = host)
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
-    val cache = cache()
+    val cache = cache(host)
     val held = mutableListOf<Closeable>()
     val processes = mutableListOf<DeviceProcess>()
     var hub: DataLayerHub? = null
@@ -359,11 +404,11 @@ public object AppSimulatorLauncher {
       // conversion sharing the cache, leaving the simulator a deleted classes jar.
       val conversions =
         launch.apks.mapValues { (_, apk) ->
-          convert(environment, apk).also { held += cache.use(it) }
+          convert(environment, host, cache, apk).also { held += cache.use(it) }
         }
       val paired = launch.apks.size > 1
       hub = if (paired) DataLayerHub().start() else null
-      val robolectric = robolectricProperties(environment, launch.sdk)
+      val robolectric = robolectricProperties(environment, host, launch.sdk)
       for ((device, apk) in launch.apks.entries.sortedBy { it.key.ordinal }) {
         val command =
           command(
@@ -375,7 +420,8 @@ public object AppSimulatorLauncher {
             hubPort = hub?.port,
             robolectricProperties = robolectric,
           )
-        val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
+        val process =
+          host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
         processes += DeviceProcess(device, process, onEvent)
       }
       return Session(processes.toList(), hub, held.toList())
@@ -392,9 +438,13 @@ public object AppSimulatorLauncher {
    * `android-all` (a directory with another level's would leave the simulator unable to start);
    * otherwise nothing, and Robolectric resolves the jar through Maven as it does by default.
    */
-  private fun robolectricProperties(environment: Environment, sdk: Int): Map<String, String> =
+  private fun robolectricProperties(
+    environment: Environment,
+    host: AppSimulatorHost,
+    sdk: Int,
+  ): Map<String, String> =
     offlineProperties(
-      robolectricDepsDir(),
+      host.robolectricDepsDir?.absoluteFile?.takeIf(File::isDirectory) ?: robolectricDepsDir(),
       RobolectricAndroidAll.fileName(environment.robolectricJars, sdk),
     )
 

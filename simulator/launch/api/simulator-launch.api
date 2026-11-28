@@ -45,8 +45,8 @@ public final class ee/schimke/composeai/simulator/launch/ApkConverter {
 	public final fun carriesAndroidxTest (Ljava/io/File;)Z
 	public final fun command (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
-	public final fun convert (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;)Ljava/lang/String;
-	public static synthetic fun convert$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun convert (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;)Ljava/lang/String;
+	public static synthetic fun convert$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun converterJars (Ljava/util/List;Ljava/util/List;)Ljava/util/List;
 	public final fun getHEAPS ()Ljava/util/List;
 	public final fun providedJars (Ljava/util/List;)Ljava/util/List;
@@ -61,6 +61,17 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorDevice : ja
 	public final fun getQualifiers ()Ljava/lang/String;
 	public static fun valueOf (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public static fun values ()[Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
+	public fun <init> ()V
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getHome ()Ljava/io/File;
+	public final fun getJava ()Ljava/io/File;
+	public final fun getProcessBuilder ()Lkotlin/jvm/functions/Function1;
+	public final fun getRobolectricDepsDir ()Ljava/io/File;
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
@@ -97,10 +108,12 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLauncher {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;
 	public static final field JAVA_ENV Ljava/lang/String;
 	public static final field MIN_JAVA I
-	public final fun prepare (Ljava/io/File;)Ljava/io/File;
-	public final fun start (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lkotlin/jvm/functions/Function2;)Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
-	public static synthetic fun start$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
-	public final fun unavailableReason ()Ljava/lang/String;
+	public final fun prepare (Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Ljava/io/File;
+	public static synthetic fun prepare$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;ILjava/lang/Object;)Ljava/io/File;
+	public final fun start (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;Lkotlin/jvm/functions/Function2;)Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
+	public static synthetic fun start$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
+	public final fun unavailableReason (Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Ljava/lang/String;
+	public static synthetic fun unavailableReason$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public abstract interface class ee/schimke/composeai/simulator/launch/AppSimulatorSession : java/lang/AutoCloseable {

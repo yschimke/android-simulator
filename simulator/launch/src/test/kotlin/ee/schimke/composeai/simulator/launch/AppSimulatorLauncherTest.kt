@@ -179,6 +179,15 @@ class AppSimulatorLauncherTest {
       val t0 = System.nanoTime()
       AppSimulatorLauncher.start(
           AppSimulatorLaunch(apks.mapValues { File(e2e, it.value) }, network = "offline"),
+          // As a server runs them: every child JVM on a clean environment, nothing inherited.
+          AppSimulatorHost(
+            processBuilder = { command ->
+              ProcessBuilder(command).also {
+                it.environment().clear()
+                it.environment()["PATH"] = "/usr/bin:/bin"
+              }
+            },
+          ),
         ) { device, event ->
           events += "${device.id}:${event["event"]}"
         }
@@ -356,15 +365,52 @@ class AppSimulatorLauncherTest {
       }
     }
     fun robolectric() =
-      AppSimulatorLauncher.resolveEnvironment(env) { null }.first!!.robolectricJars.map { it.name }
+      AppSimulatorLauncher.resolveEnvironment(env, { null }).first!!.robolectricJars.map { it.name }
     assertEquals(listOf("robolectric-old.jar"), robolectric())
     File(home, "lib-robolectric").mkdirs()
     File(home, "lib-robolectric/robolectric-4.jar").writeText("x")
     assertEquals(listOf("robolectric-4.jar"), robolectric())
     assertEquals(
       File(sdk, "platforms/android-36/android.jar"),
-      AppSimulatorLauncher.resolveEnvironment(env) { null }.first!!.androidJar,
+      AppSimulatorLauncher.resolveEnvironment(env, { null }).first!!.androidJar,
     )
+  }
+
+  @Test
+  fun `a host's home and java win over the environment`() {
+    val home = tmp.newFolder("host-home")
+    File(home, "lib-simulator").mkdirs()
+    File(home, "lib-simulator/simulator-host-1.jar").writeText("x")
+    File(home, "lib-dex2jar").mkdirs()
+    File(home, "lib-dex2jar/dex-tools.jar").writeText("x")
+    File(home, "lib-robolectric").mkdirs()
+    File(home, "lib-robolectric/robolectric-4.jar").writeText("x")
+    val sdk = tmp.newFolder("host-sdk")
+    File(sdk, "platforms/android-36").mkdirs()
+    File(sdk, "platforms/android-36/android.jar").writeText("x")
+    val jdk = tmp.newFolder("host-jdk")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    val env = { name: String ->
+      when (name) {
+        AppSimulatorLauncher.HOME_ENV -> "/elsewhere"
+        "ANDROID_HOME" -> sdk.path
+        else -> null
+      }
+    }
+    val resolved =
+      AppSimulatorLauncher.resolveEnvironment(
+          env,
+          { null },
+          AppSimulatorHost(home = home, java = jdk),
+        )
+        .first!!
+    assertEquals(File(jdk, "bin/java"), resolved.java)
+    assertEquals(listOf("simulator-host-1.jar"), resolved.simulatorJars.map { it.name })
   }
 
   @Test

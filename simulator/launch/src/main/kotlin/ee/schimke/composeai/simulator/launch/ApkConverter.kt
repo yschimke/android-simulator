@@ -120,12 +120,14 @@ public object ApkConverter {
     previous: File? = null,
     context: List<File> = emptyList(),
     provided: List<File> = emptyList(),
+    /** Builds the converter's process from its command line: a host's environment or jail. */
+    processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
     stderr: ProcessBuilder.Redirect = ProcessBuilder.Redirect.INHERIT,
     onRetry: (ranOut: String, next: String) -> Unit = { _, _ -> },
   ): String {
     for ((attempt, heap) in HEAPS.withIndex()) {
       val process =
-        ProcessBuilder(
+        processBuilder(
             command(java, converterJars, apk, out, androidJar, heap, previous, context, provided),
           )
           .redirectError(stderr)
