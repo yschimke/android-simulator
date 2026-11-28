@@ -68,6 +68,10 @@ include(":simulator-gms-ads")
 
 project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")
 
+include(":simulator-gms-cast")
+
+project(":simulator-gms-cast").projectDir = file("simulator/gms-cast")
+
 include(":simulator-firebase")
 
 project(":simulator-firebase").projectDir = file("simulator/firebase")
