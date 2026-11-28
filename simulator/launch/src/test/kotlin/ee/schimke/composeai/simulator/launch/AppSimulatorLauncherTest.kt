@@ -154,10 +154,11 @@ class AppSimulatorLauncherTest {
 
   /**
    * Phone, watch and a pair on the real simulator. Off unless `APP_SIMULATOR_E2E_DIR` holds
-   * `phone.apk`, `watch.apk` and a same-package pair `pairphone.apk` / `pairwatch.apk` (the phone's
-   * button messages every connected node; the watch shows "Watch got hi 1"), and the sidecars are
-   * found as on a server (`ANDROID_SIMULATOR_HOME`, or `-Dcomposeai.cli.lib…Dir`). Writes
-   * `launcher-results.json` there: time to ready, RSS of each session's JVMs.
+   * `phone.apk`, `watch.apk` and a same-package pair `pairphone.apk` / `pairwatch.apk`, built from
+   * `samples/datalayer` (the phone's button messages every connected node; the watch shows "Watch
+   * got hi 1"; that README has the commands), and the sidecars are found as on a server
+   * (`ANDROID_SIMULATOR_HOME`, or `-Dcomposeai.cli.lib…Dir`). Writes `launcher-results.json` there:
+   * time to ready, RSS of each session's JVMs.
    */
   @Test
   fun `phone, watch and paired sessions run on the real simulator`() {

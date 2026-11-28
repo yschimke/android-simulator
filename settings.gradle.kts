@@ -125,3 +125,13 @@ include(":samples:rive")
 
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
+
+// A phone app and a watch app of one package, paired over the Wearable Data Layer: the fixtures for
+// the paired and bundle tests (`AppSimulatorLauncherTest`), not part of the published simulator.
+include(":samples:datalayer-phone")
+
+project(":samples:datalayer-phone").projectDir = file("samples/datalayer/phone")
+
+include(":samples:datalayer-watch")
+
+project(":samples:datalayer-watch").projectDir = file("samples/datalayer/watch")
