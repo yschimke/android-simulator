@@ -198,6 +198,11 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services Home / Matter commissioning & Thread Network.
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials.class);
           // Play services utilities (ProviderInstaller, Trusted Time, Block Store).
           ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
@@ -484,6 +489,15 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.MATTER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult
+              .COMMISSIONING_RESULT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.THREAD_NETWORK);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials
+              .THREAD_NETWORK_CREDENTIALS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.PROVIDER_INSTALLER);
       builder.addInstrumentedClass(

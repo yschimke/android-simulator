@@ -50,6 +50,7 @@ dependencies {
   api(project(":simulator-gms-maps"))
   api(project(":simulator-gms-pay"))
   api(project(":simulator-gms-ads"))
+  api(project(":simulator-gms-home"))
   api(project(":simulator-gms-utilities"))
   api(project(":simulator-health-connect"))
   api(project(":simulator-gms-cast"))
