@@ -248,7 +248,11 @@ public final class DeviceServices {
       if (!binding.owner.equals(gone)) continue;
       ServiceConnection connection = e.getKey();
       Remote remote = binding.remote;
-      if (remote != null) BinderParcels.died(remote);
+      if (remote != null) {
+        // Dead before its recipients hear it: isBinderAlive() and a call on it say so from now.
+        remote.dead = true;
+        BinderParcels.died(remote);
+      }
       ComponentName component = binding.component;
       binding.deliver.execute(
           () -> {

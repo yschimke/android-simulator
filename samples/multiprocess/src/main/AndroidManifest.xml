@@ -22,9 +22,10 @@
             android:authorities="com.example.multi.remote"
             android:exported="false"
             android:process=":remote" />
+        <!-- Exported: another app's explicit broadcast reaches it, in :remote. -->
         <receiver
             android:name=".RemoteReceiver"
-            android:exported="false"
+            android:exported="true"
             android:process=":remote" />
 
         <!-- The main process's own, for comparison. -->

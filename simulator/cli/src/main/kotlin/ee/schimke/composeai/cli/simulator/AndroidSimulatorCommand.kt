@@ -1977,16 +1977,14 @@ class AndroidSimulatorCommand(
     fun optionsOf(app: LaunchTopology.App): Options {
       var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
       processData[app.device to app.apk]?.let { data ->
-        val processes = LaunchTopology.processesOf(topology, app)
         own =
           own.copy(
             properties =
               own.properties +
                 mapOf(
+                  // Its default process first, as the manifest names it.
                   "composeai.simulator.processes" to
-                    processes.joinToString(",") {
-                      it.process ?: ApkFormFactor.packageOf(it.apk).orEmpty()
-                    },
+                    ApkFormFactor.processesOf(app.apk).joinToString(","),
                   "composeai.simulator.process.data" to data.path,
                 ) +
                 (app.process?.let { mapOf("composeai.simulator.process" to it) } ?: emptyMap()),

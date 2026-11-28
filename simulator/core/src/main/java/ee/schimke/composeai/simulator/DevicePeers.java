@@ -52,7 +52,9 @@ public final class DevicePeers {
   /** Before {@code Application.onCreate()}. */
   static void install(Application app) {
     String peers = System.getProperty(DeviceBus.PEERS_PROPERTY);
-    if (peers == null || peers.isEmpty()) return;
+    // An app of several processes alone on its device still needs one uid across them.
+    if ((peers == null || peers.isEmpty()) && !AppProcesses.multi()) return;
+    if (peers == null) peers = "";
     ShadowPackageManager manager = Shadow.extract(app.getPackageManager());
     for (String path : peers.split(File.pathSeparator)) {
       if (path.isEmpty()) continue;

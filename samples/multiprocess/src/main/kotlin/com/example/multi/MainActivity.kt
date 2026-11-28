@@ -91,6 +91,16 @@ class MainActivity : Activity() {
             pid
           }
           expect("statics are per process", runCatching { remote.counter() }.getOrElse { it }, 0)
+          expect(
+            "one uid across processes",
+            runCatching { remote.uid() }.getOrElse { it },
+            Process.myUid(),
+          )
+          expect(
+            "the caller's uid, as :remote sees it",
+            runCatching { remote.callerUid() }.getOrElse { it },
+            Process.myUid(),
+          )
           check("an in argument is copied") {
             val note = Note("mine")
             val back = remote.edit(note)

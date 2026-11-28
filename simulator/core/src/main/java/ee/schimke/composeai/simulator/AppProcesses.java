@@ -60,10 +60,27 @@ public final class AppProcesses {
     return Arrays.asList(all.split(","));
   }
 
-  /** This simulator's process name. */
+  /**
+   * This simulator's process name: its {@link #PROCESS_PROPERTY}, else the app's default process
+   * (the package, unless {@code <application android:process>} names another).
+   */
   public static String current() {
     String process = System.getProperty(PROCESS_PROPERTY);
-    return process != null && !process.isEmpty() ? process : packageName;
+    if (process != null && !process.isEmpty()) return process;
+    return multi() ? all().get(0) : packageName;
+  }
+
+  /**
+   * Where [process], one of the app's, is on the device's bus: the default process at the package,
+   * as an app alone; each other at its name.
+   */
+  static String address(String process) {
+    return multi() && process.equals(all().get(0)) ? packageName : process;
+  }
+
+  /** This simulator's address on the device's bus. */
+  public static String busAddress() {
+    return isMain() ? packageName : current();
   }
 
   /** Whether this simulator runs the app's default process. */
@@ -92,7 +109,7 @@ public final class AppProcesses {
       return null;
     }
     String process = processOf(info);
-    return process.equals(current()) || !all().contains(process) ? null : process;
+    return process.equals(current()) || !all().contains(process) ? null : address(process);
   }
 
   /** The package of [address], a bus address: a package, or one of its processes. */
@@ -176,9 +193,10 @@ public final class AppProcesses {
       return true;
     }
     String process = DeviceBus.addressOf(pid);
-    if (process == null || packageName == null || !process.startsWith(packageName + ":")) {
-      return false;
-    }
+    if (process == null || packageName == null || process.equals(packageName)) return false;
+    boolean ours = false;
+    for (String each : all()) ours |= address(each).equals(process);
+    if (!ours) return false;
     DeviceBus.request(process, EXIT, new org.json.JSONObject());
     return true;
   }
@@ -211,15 +229,16 @@ public final class AppProcesses {
     List<ActivityManager.RunningAppProcessInfo> processes = new ArrayList<>();
     for (String process : all()) {
       boolean here = process.equals(current());
-      if (!here && !DeviceBus.isRunning(process)) continue;
+      String address = address(process);
+      if (!here && !DeviceBus.isRunning(address)) continue;
       ActivityManager.RunningAppProcessInfo info =
           new ActivityManager.RunningAppProcessInfo(
               process,
-              here ? android.os.Process.myPid() : DeviceBus.pidOf(process),
+              here ? android.os.Process.myPid() : DeviceBus.pidOf(address),
               new String[] {app.getPackageName()});
       info.uid = android.os.Process.myUid();
       info.importance =
-          process.equals(packageName)
+          address.equals(packageName)
               ? ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
               : ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
       processes.add(info);

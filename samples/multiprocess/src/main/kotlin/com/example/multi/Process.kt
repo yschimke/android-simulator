@@ -66,6 +66,10 @@ class RemoteService : Service() {
 
       override fun readLog(): String = File(filesDir, "processes.log").readText()
 
+      override fun uid() = Process.myUid()
+
+      override fun callerUid() = android.os.Binder.getCallingUid()
+
       override fun die() {
         Process.killProcess(Process.myPid())
       }
@@ -116,7 +120,9 @@ class RemoteProvider : ContentProvider() {
 /** In `:remote`: notes the broadcast in the shared log. */
 class RemoteReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    log(context, "RemoteReceiver ${Application.getProcessName()} ${intent.getStringExtra("text")}")
+    val line = "RemoteReceiver ${Application.getProcessName()} ${intent.getStringExtra("text")}"
+    Log.i("Multi", line)
+    log(context, line)
   }
 }
 
@@ -133,6 +139,10 @@ class LocalService : Service() {
       override fun edit(note: Note): Note = note.also { it.text += " (edited locally)" }
 
       override fun readLog(): String = ""
+
+      override fun uid() = Process.myUid()
+
+      override fun callerUid() = android.os.Binder.getCallingUid()
 
       override fun die() {}
     }

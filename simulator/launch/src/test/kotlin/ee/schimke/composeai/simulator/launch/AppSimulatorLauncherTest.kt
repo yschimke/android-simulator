@@ -739,6 +739,28 @@ class AppSimulatorLauncherTest {
         )
         tap(client, "Broadcasts")
         done("broadcasts")
+        // The client's explicit broadcast to the third app's receiver, declared in its :remote
+        // process: that process started for it and heard it.
+        session.apps
+          .firstOrNull { it.process == "com.example.multi:remote" }
+          ?.let { remote ->
+            awaitTrue("the :remote receiver never heard the client", timeoutMillis = 90_000) {
+              val dump =
+                session.command(
+                  remote,
+                  buildJsonObject {
+                    put("cmd", "logcat")
+                    put("op", "dump")
+                    put("filters", buildJsonObject { put("Multi", "V") })
+                    put("default", "S")
+                  },
+                ) as JsonObject
+              (dump["entries"] as JsonArray).any {
+                (it.jsonObject["message"] as JsonPrimitive).content ==
+                  "RemoteReceiver com.example.multi:remote from client"
+              }
+            }
+          }
         tap(client, "Open document")
         pick(listOf("/sdcard/Download/client-note.txt"))
         done("open")

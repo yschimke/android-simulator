@@ -290,8 +290,10 @@ public final class DeviceBroadcasts {
   // -----------------------------------------------------------------------------------------------
   // Receiving
 
-  private static void heard(String from, JSONObject body) {
+  private static void heard(String relay, JSONObject body) {
     Application self = app;
+    // Passed on by another of this app's processes: from the app that sent it.
+    String from = body.has("origin") ? body.optString("origin") : relay;
     String to = Protocol.string(body, "to");
     // Addressed to this app's process: its package, or another of its processes' name.
     if (self == null || (to != null && !to.equals(DeviceBus.self()))) return;
@@ -311,6 +313,8 @@ public final class DeviceBroadcasts {
       event(from, intent, "sticky");
       return;
     }
+    // A named broadcast reaches each of this app's processes that runs one of its receivers.
+    if (to != null && !body.has("origin")) passOn(self, intent, body, from);
     List<Target> targets = targets(intent, to != null, own);
     // The URIs an implicit broadcast grants are this app's to open when a receiver of its gets it.
     if (to == null && !own && !targets.isEmpty()) DeviceProviders.claim(from, intent);
@@ -326,6 +330,39 @@ public final class DeviceBroadcasts {
             .put("intent", Intents.toJson(intent))
             .put("delivered", delivered)
             .object());
+  }
+
+  /**
+   * [intent], named to this app by [from], passed on to each other process of this app's that
+   * runs a manifest receiver it reaches, as the system starts a receiver's own process for it.
+   */
+  private static void passOn(Application self, Intent intent, JSONObject body, String from) {
+    if (!AppProcesses.multi()) return;
+    java.util.Set<String> processes = new java.util.LinkedHashSet<>();
+    ComponentName component = intent.getComponent();
+    for (ResolveInfo info : self.getPackageManager().queryBroadcastReceivers(intent, 0)) {
+      if (info.activityInfo == null
+          || !self.getPackageName().equals(info.activityInfo.packageName)
+          || (component != null && !component.getClassName().equals(info.activityInfo.name))) {
+        continue;
+      }
+      String process = AppProcesses.elsewhere(info.activityInfo);
+      if (process != null) processes.add(process);
+    }
+    for (String process : processes) {
+      JSONObject forwarded;
+      try {
+        forwarded = new JSONObject(body.toString()).put("to", process).put("origin", from);
+      } catch (org.json.JSONException e) {
+        continue;
+      }
+      if (DeviceBus.isRunning(process)) {
+        DeviceBus.broadcast(EVENT, forwarded);
+      } else {
+        // Its process starts for it, as for a manifest receiver of an app not running.
+        DeviceBus.whenRunning(process).thenRun(() -> DeviceBus.broadcast(EVENT, forwarded));
+      }
+    }
   }
 
   private static void event(String from, Intent intent, String kind) {

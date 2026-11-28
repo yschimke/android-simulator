@@ -553,6 +553,12 @@ class ClientActivity : ComponentActivity() {
     sendBroadcast(Intent("com.example.interop.PRIVATE"))
     sendBroadcast(Intent("com.example.vault.PING").putExtra("how", "implicit"))
     sendBroadcast(Intent("com.example.vault.PING").setPackage(VAULT).putExtra("how", "explicit"))
+    // A third app's receiver in its :remote process (the e2e run checks it heard).
+    sendBroadcast(
+      Intent()
+        .setComponent(ComponentName("com.example.multi", "com.example.multi.RemoteReceiver"))
+        .putExtra("text", "from client"),
+    )
     @Suppress("DEPRECATION")
     sendStickyBroadcast(Intent("com.example.interop.STICKY").putExtra("text", "stuck"))
     // The client's own ordered receiver, below the vault's (priority 10).
