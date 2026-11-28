@@ -281,6 +281,24 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowSystemClock"),
         ClassParameter.from(boolean.class, false));
+    // StatFs of a path no one registered reports the host's filesystem, not an empty one.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.os.StatFs"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowStatFs"),
+        ClassParameter.from(boolean.class, false));
+    // VMStack's caller lookups answer as ART's (Flogger names a logger's class from them).
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "dalvik.system.VMStack"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowVMStack"),
+        ClassParameter.from(boolean.class, false));
     // Injected input (Espresso's touches and keys) reaches the simulator's windows.
     ReflectionHelpers.callInstanceMethod(
         shadows,
