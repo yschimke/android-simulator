@@ -2,7 +2,6 @@ package ee.schimke.composeai.simulator;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,7 +22,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import java.util.zip.ZipOutputStream;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -1437,12 +1435,13 @@ public final class LibraryRelocation {
         };
     Path partial = out.resolveSibling(out.getFileName() + ".partial");
     Set<String> written = new HashSet<>();
+    int level = Integer.getInteger(ZIP_LEVEL_PROPERTY, java.util.zip.Deflater.DEFAULT_COMPRESSION);
+    boolean stored = level == 0;
+    // A class written as it was (unchanged, or as the previous build relocated it) is copied as
+    // stored, not inflated and deflated again.
     try (Previous closing = previous;
-        OutputStream file = Files.newOutputStream(partial);
-        ZipOutputStream zip = new ZipOutputStream(file)) {
-      int level = Integer.getInteger(ZIP_LEVEL_PROPERTY, java.util.zip.Deflater.DEFAULT_COMPRESSION);
-      zip.setLevel(level);
-      boolean stored = level == 0;
+        RawZip.Reader appRaw = new RawZip.Reader(Paths.get(app.getName()));
+        RawZip.Writer zip = new RawZip.Writer(partial, level)) {
       Enumeration<? extends ZipEntry> entries = app.entries();
       while (entries.hasMoreElements()) {
         ZipEntry entry = entries.nextElement();
@@ -1452,9 +1451,9 @@ public final class LibraryRelocation {
         if (isClass && previous != null) {
           String className = name.substring(0, name.length() - ".class".length());
           String outName = remapper.map(className) + ".class";
-          byte[] earlier = previous.unchanged(entry, outName);
-          if (earlier != null) {
-            put(zip, written, outName, earlier, stored);
+          RawZip.Entry earlier = previous.unchanged(entry, outName);
+          if (earlier != null && (earlier.method == RawZip.STORED) == stored) {
+            if (written.add(outName)) zip.copy(previous.outRaw, earlier, outName);
             result.reusedClasses++;
             continue;
           }
@@ -1465,7 +1464,12 @@ public final class LibraryRelocation {
         }
         if (isClass && !mentions(bytes, needles)) {
           // Nothing in it names a relocated package: the remapper would change nothing.
-          put(zip, written, name, bytes, stored);
+          RawZip.Entry raw = appRaw.get(name);
+          if (raw != null && (raw.method == RawZip.STORED) == stored) {
+            if (written.add(name)) zip.copy(appRaw, raw);
+          } else {
+            put(zip, written, name, bytes);
+          }
           result.unchangedClasses++;
         } else if (isClass) {
           ClassReader reader = new ClassReader(bytes);
@@ -1475,8 +1479,7 @@ public final class LibraryRelocation {
               zip,
               written,
               remapper.map(reader.getClassName()) + ".class",
-              writer.toByteArray(),
-              stored);
+              writer.toByteArray());
         } else if (name.startsWith("META-INF/services/")) {
           String service = name.substring("META-INF/services/".length());
           String mappedService = dotted.getOrDefault(service, service);
@@ -1512,27 +1515,9 @@ public final class LibraryRelocation {
     Files.move(partial, out, StandardCopyOption.REPLACE_EXISTING);
   }
 
-  private static void put(ZipOutputStream zip, Set<String> written, String name, byte[] bytes)
+  private static void put(RawZip.Writer zip, Set<String> written, String name, byte[] bytes)
       throws IOException {
-    put(zip, written, name, bytes, false);
-  }
-
-  private static void put(
-      ZipOutputStream zip, Set<String> written, String name, byte[] bytes, boolean stored)
-      throws IOException {
-    if (!written.add(name)) return;
-    ZipEntry entry = new ZipEntry(name);
-    if (stored) {
-      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-      crc.update(bytes);
-      entry.setMethod(ZipEntry.STORED);
-      entry.setSize(bytes.length);
-      entry.setCompressedSize(bytes.length);
-      entry.setCrc(crc.getValue());
-    }
-    zip.putNextEntry(entry);
-    zip.write(bytes);
-    zip.closeEntry();
+    if (written.add(name)) zip.add(name, bytes);
   }
 
   static Path renamesFile(Path relocatedJar) {
@@ -1561,11 +1546,11 @@ public final class LibraryRelocation {
    */
   static final class Previous implements java.io.Closeable {
     private final ZipFile in;
-    private final ZipFile out;
+    final RawZip.Reader outRaw;
 
-    private Previous(ZipFile in, ZipFile out) {
+    private Previous(ZipFile in, RawZip.Reader outRaw) {
       this.in = in;
-      this.out = out;
+      this.outRaw = outRaw;
     }
 
     /** [paths] is (converted jar, relocated jar); null unless both exist with the same renames. */
@@ -1584,7 +1569,7 @@ public final class LibraryRelocation {
         if (!earlier.equals(renamesDigest(renames))) return null;
         ZipFile in = new ZipFile(inJar.toFile());
         try {
-          return new Previous(in, new ZipFile(outJar.toFile()));
+          return new Previous(in, new RawZip.Reader(outJar));
         } catch (IOException e) {
           in.close();
           throw e;
@@ -1596,8 +1581,8 @@ public final class LibraryRelocation {
       }
     }
 
-    /** [outName]'s bytes from the previous relocated jar, if [entry] is unchanged since then. */
-    byte[] unchanged(ZipEntry entry, String outName) throws IOException {
+    /** [outName] in the previous relocated jar, if [entry] is unchanged since then. */
+    RawZip.Entry unchanged(ZipEntry entry, String outName) {
       ZipEntry before = in.getEntry(entry.getName());
       if (before == null
           || entry.getCrc() < 0
@@ -1605,11 +1590,7 @@ public final class LibraryRelocation {
           || before.getSize() != entry.getSize()) {
         return null;
       }
-      ZipEntry relocated = out.getEntry(outName);
-      if (relocated == null) return null;
-      try (InputStream stream = out.getInputStream(relocated)) {
-        return stream.readAllBytes();
-      }
+      return outRaw.get(outName);
     }
 
     @Override
@@ -1617,7 +1598,7 @@ public final class LibraryRelocation {
       try {
         in.close();
       } finally {
-        out.close();
+        outRaw.close();
       }
     }
   }

@@ -219,6 +219,13 @@ matches and whose lookups still resolve the same way, and translates the rest. P
 `classesN.dex`, because D8 reshuffles dex files between builds. A three-class edit to Now in Android
 reconverts in 31 s instead of 115 s.
 
+A copied class keeps the bytes the previous jar stored it as, deflated, so only the classes
+translated again are compressed; the relocation pass below copies its unchanged classes the same
+way. Every entry has the same fixed time, so the same classes make the same jar. For Cadence
+(56,446 classes), a two-class edit reconverts in 7 s instead of 15 s, and relocates in 4.3 s
+instead of 12 s; a first conversion takes 84 s instead of 91 s, since dex2jar's intermediate jar
+is no longer compressed.
+
 Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a running simulator uses
 (`<sha>.inuse`, a shared lock each launch holds): after a conversion the earlier build of the same
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
