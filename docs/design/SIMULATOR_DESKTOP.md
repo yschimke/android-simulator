@@ -223,7 +223,8 @@ By default, two desktop apps are as separate as two apps from different develope
    pickers (4), resize (5) and the clipboard (6), and from row 7 the wheel, right-click as a long
    press, Escape as Back and the Ctrl shortcuts. This alone makes HTTP-only apps that need no
    sign-in usable every day.
-2. **Sandbox.** The bwrap and Seatbelt backends, the conversion sandbox, the network proxy, and a
+2. **Sandbox. Built for Linux.** The bubblewrap backend, the conversion sandbox and the network
+   proxy ([Phase 2 results](#phase-2-results)). Still to do: the Seatbelt backend for macOS, and a
    pre-launch check that lists the APK's blockers (Play services, native libraries).
 3. **Links back and packaging** (rows 3 and 10): scheme registration, single instance, launcher
    entries. Apps with an OAuth sign-in start working.
@@ -303,6 +304,53 @@ Not in phase 1, or not yet checked:
   Linux was run;
 - a CI job: the usability check needs a display and JDK 21, which the `ci.yml` build does not set
   up.
+
+## Phase 2 results
+
+`--desktop` runs the simulator JVM and the APK converter in bubblewrap by default (`--sandbox auto`),
+with the mount table [above](#threat-model): the system's software read-only; the JDK, the jars, the
+APK and Robolectric's `android-all` jars read-only at their own paths (the sandbox reads every path
+the command line names); the profile and a directory shared with the shell writable; a private
+`/tmp`; and nothing else of the home directory. The shared directory holds the frames, the
+simulator's `java.io.tmpdir` (so its data directory and `/sdcard` are where the shell can copy a saved
+document out), the files picked in the host's dialogs (copied in, since the app cannot read them where
+they are), the proxy's socket and a restart's snapshot. The converter writes only its cache entry and
+has no network.
+
+The app's network is the shell's proxy: an HTTP proxy (`CONNECT` and plain HTTP) on a Unix socket in
+the shared directory, which `:simulator-host`'s `ProxyRelay` serves inside the sandbox on a loopback
+port and makes the JVM's `http(s).proxyHost`. It goes out through the host's own proxy when the
+shell's JVM has one, can be limited to `--allow-host` hosts, and records each host.
+
+`samples/desktop`'s "Probe the host" row tries what a hostile app would. On this container:
+
+| | `--no-sandbox` | `--sandbox bwrap` | `--allow-host maven.org` | `--sandbox-network none` |
+| --- | --- | --- | --- | --- |
+| read a canary in `~` | ok | blocked | blocked | blocked |
+| write into `~` (seen on the host) | yes | no | no | no |
+| HTTPS through the client | 200 | 200, through the proxy | 200; Compose's font fetches refused | refused |
+| a raw socket past the proxy | ok | blocked | blocked | blocked |
+| run `/bin/sh` | ok, as the user | ok, inside the sandbox | inside | inside |
+
+The usability check passes in the sandbox as before (the picked file and the saved document go
+through the shared directory), with the same latency. The converter converted the sample in 22.8 s in
+the sandbox, as outside. A launch to `ready` takes 7.5 to 8.1 s in the sandbox against 5.6 to 6.9 s
+outside, over three runs each; that second and a half is not broken down yet. Bubblewrap also ran
+as an unprivileged user here, and where it cannot run `--sandbox auto` says why and goes on
+unsandboxed.
+
+Found on the way:
+
+- **A read-only bind inside a writable one hid it.** `java.io.tmpdir` names a directory inside the
+  shared one, so it was on the read list too, and its read-only bind (deeper, so later) made the
+  simulator's temporary files unwritable. A path inside a writable directory now stays writable.
+- **A TLS handshake through the relay stalled.** `Channels.newInputStream` and `newOutputStream` on
+  one Unix-domain channel both hold its blocking lock while they block, so a thread waiting to read
+  the server's reply kept the other from sending the client's: plain requests worked and every
+  HTTPS request timed out. Both ends now read and write the channel directly.
+- **Robolectric looks for `android-all` in the Maven local repository** when no provisioned
+  directory is named, a path no command line names: the sandbox lends it `~/.m2/repository/org/robolectric`,
+  read-only.
 
 ## Open questions
 

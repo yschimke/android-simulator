@@ -64,6 +64,10 @@ internal class SimulatorSupervisor(
    * says.
    */
   private val hideDisplay: Boolean = false,
+  /**
+   * Where a restart's snapshot of the app's data goes; the system's temporary directory if null.
+   */
+  private val scratch: File? = null,
 ) {
 
   /**
@@ -241,7 +245,10 @@ internal class SimulatorSupervisor(
     orphanedData?.takeIf { it != snapshot }?.deleteRecursively()
     orphanedData = null
     if (keepData && snapshot == null && old != null && old.process.isAlive) {
-      val dir = Files.createTempDirectory("compose-preview-data").toFile()
+      val dir =
+        (scratch?.let { Files.createTempDirectory(it.toPath(), "compose-preview-data") }
+            ?: Files.createTempDirectory("compose-preview-data"))
+          .toFile()
       val t = System.nanoTime()
       val saved =
         old.request(

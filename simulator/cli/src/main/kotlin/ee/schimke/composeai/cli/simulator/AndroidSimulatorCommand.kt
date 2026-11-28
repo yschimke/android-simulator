@@ -6,6 +6,9 @@ import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
+import ee.schimke.composeai.cli.simulator.sandbox.Sandbox
+import ee.schimke.composeai.cli.simulator.sandbox.SandboxPolicy
+import ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.ApkConverter
@@ -160,6 +163,50 @@ class AndroidSimulatorCommand(
         }
       }
     }
+    // The desktop app's sandbox (phase 2 of design/SIMULATOR_DESKTOP.md): the simulator JVM and the
+    // APK's converter see the system's software, their own jars and caches, the shell's shared
+    // directory and the app's profile, and nothing else of this machine; the app's network is the
+    // shell's proxy. `auto` falls back to none, with a warning, where bubblewrap cannot run.
+    val sandboxMode =
+      if ("--no-sandbox" in args) "none"
+      else args.flagValue("--sandbox") ?: if (desktop) "auto" else "none"
+    val sandboxNetwork = args.flagValue("--sandbox-network") ?: "proxy"
+    val allowHosts = args.flagValuesAll("--allow-host").map { it.lowercase() }.toSet()
+    if (!desktop && (sandboxMode != "none" || args.flagValue("--sandbox-network") != null)) {
+      fail("--sandbox and --sandbox-network sandbox a --desktop app; add --desktop")
+    }
+    if (sandboxNetwork !in SANDBOX_NETWORKS) {
+      fail("--sandbox-network is ${SANDBOX_NETWORKS.joinToString(", ")}, not $sandboxNetwork")
+    }
+    val sandbox = runCatching {
+      Sandbox.choose(sandboxMode)
+    }
+      .getOrElse { fail(it.message ?: "$it") }
+      .also { choice ->
+        choice.warning?.let { System.err.println("compose-preview android-simulator: $it") }
+      }
+      .sandbox
+    val sandboxed = sandbox !is Sandbox.None
+    if (allowHosts.isNotEmpty() && (!sandboxed || sandboxNetwork != "proxy")) {
+      fail(
+        "--allow-host lists the hosts a sandboxed app's proxy lets through; it needs the sandbox and --sandbox-network proxy",
+      )
+    }
+    /** [command] in the sandbox, reading what it names and writing only [write]. */
+    fun sandboxed(
+      command: List<String>,
+      write: Set<File>,
+      network: SandboxPolicy.Network = SandboxPolicy.Network.NONE,
+      home: File? = write.firstOrNull(),
+      read: Set<File> = emptySet(),
+    ): List<String> =
+      if (!sandboxed) command
+      else
+        sandbox.wrap(
+          command,
+          SandboxPolicy(read = read, write = write, network = network, home = home)
+            .withPathsOf(command, System.getenv()),
+        )
     if (adb && args.flagValue("--project") != null) {
       fail("--project reloads a supervised simulator; --adb runs its own device: drop one")
     }
@@ -425,15 +472,19 @@ class AndroidSimulatorCommand(
         ) { out ->
           val process =
             ProcessBuilder(
-                LibraryRelocations.command(
-                  java.binary,
-                  converterJars,
-                  entry.classesJar,
-                  out,
-                  androidJar,
-                  runtime = relocationRuntime,
-                  boundary = simulatorJars,
-                  context = contextJar,
+                // The APK's classes are parsed here too: in the sandbox, writing only beside them.
+                sandboxed(
+                  LibraryRelocations.command(
+                    java.binary,
+                    converterJars,
+                    entry.classesJar,
+                    out,
+                    androidJar,
+                    runtime = relocationRuntime,
+                    boundary = simulatorJars,
+                    context = contextJar,
+                  ),
+                  write = setOf(out.absoluteFile.parentFile),
                 ),
               )
               .redirectError(ProcessBuilder.Redirect.INHERIT)
@@ -476,6 +527,9 @@ class AndroidSimulatorCommand(
             previous,
             contextJars,
             providedTestJars,
+            // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
+            // writing only its cache entry.
+            processBuilder = { ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile))) },
           )
         }
       // Once per entry: a second lock on the same file from this process throws
@@ -640,6 +694,19 @@ class AndroidSimulatorCommand(
           File(it, "frames").also(File::deleteOnExit)
         }
       } else null
+    // The directory the shell and a sandboxed simulator share: the frames, the simulator's
+    // temporary
+    // files (its data directory and /sdcard among them, so the shell can copy out what the app
+    // saves), files picked on the host, the proxy's socket, restart snapshots.
+    val desktopWork = desktopFrames?.parentFile
+    val sandboxProperties =
+      if (!sandboxed || desktopWork == null) emptyMap()
+      else
+        buildMap {
+          put("java.io.tmpdir", File(desktopWork, "tmp").also(File::mkdirs).path)
+          if (sandboxNetwork == "proxy")
+            put(PROXY_SOCKET_PROPERTY, File(desktopWork, "proxy.sock").path)
+        }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
       when {
@@ -786,6 +853,7 @@ class AndroidSimulatorCommand(
         properties =
           themeFromWatchfaceProp +
             (desktopFrames?.let(DesktopLaunch::properties) ?: emptyMap()) +
+            sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
             instrumentProperties(
@@ -1051,7 +1119,22 @@ class AndroidSimulatorCommand(
       return SimulatorSupervisor(
           device = device,
           initial = launch,
-          command = { commandFor(it, options) },
+          command = { launch ->
+            val command = commandFor(launch, options)
+            if (desktopWork == null) command
+            else
+              sandboxed(
+                command,
+                write = setOfNotNull(desktopWork, desktopProfile?.dir?.also(File::mkdirs)),
+                network =
+                  if (sandboxNetwork == "host") SandboxPolicy.Network.HOST
+                  else SandboxPolicy.Network.NONE,
+                home = File(desktopWork, "home").also(File::mkdirs),
+                // Robolectric's android-all jars, where its resolver finds them when no
+                // provisioned directory is named: the Maven local repository's, read-only.
+                read = setOfNotNull(robolectricMavenDir()),
+              )
+          },
           emit = emit,
           log = PairedLaunch::log,
           control = control != null,
@@ -1080,6 +1163,8 @@ class AndroidSimulatorCommand(
           // The watch of a pair is not what reloads: no second JVM waiting for it.
           standby = standby && control != null && (device == null || device == reloadable),
           hideDisplay = desktop,
+          // A restart's snapshot of the app's data, where a sandboxed simulator can write it.
+          scratch = desktopWork?.takeIf { sandboxed },
         )
         .also {
           bases[it] = conversion
@@ -1387,6 +1472,11 @@ class AndroidSimulatorCommand(
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
+          sandboxShare = desktopWork?.takeIf { sandboxed },
+          proxy =
+            sandboxProperties[PROXY_SOCKET_PROPERTY]?.let { socket ->
+              { onBlocked -> SandboxProxy(File(socket), allowHosts, onBlocked).start() }
+            },
         )
       desktopSession = session
       // The data the app had when it last closed, put back before its Application starts.
@@ -1815,6 +1905,7 @@ class AndroidSimulatorCommand(
     previous: File?,
     context: List<File> = emptyList(),
     provided: List<File> = emptyList(),
+    processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
   ): String =
     ApkConverter.convert(
       java.binary,
@@ -1825,6 +1916,7 @@ class AndroidSimulatorCommand(
       previous,
       context,
       provided,
+      processBuilder = processBuilder,
       onRetry = { heap, next ->
         System.err.println(
           "compose-preview android-simulator: the converter ran out of its $heap heap; retrying with $next",
@@ -2170,6 +2262,23 @@ class AndroidSimulatorCommand(
     val DEVICES = listOf("phone", "foldable", "foldable-folded", "tablet", "desktop")
 
     /**
+     * Robolectric's part of the Maven local repository (`maven.repo.local`, else
+     * `~/.m2/repository`), where its resolver looks for `android-all` jars; null when there is
+     * none.
+     */
+    fun robolectricMavenDir(): File? =
+      (System.getProperty("maven.repo.local")?.let(::File)
+          ?: File(System.getProperty("user.home") ?: ".", ".m2/repository"))
+        .resolve("org/robolectric")
+        .takeIf { it.isDirectory }
+
+    /** `--sandbox-network`: the shell's proxy, no network at all, or the host's own. */
+    val SANDBOX_NETWORKS = listOf("proxy", "none", "host")
+
+    /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
+    const val PROXY_SOCKET_PROPERTY = "composeai.simulator.proxySocket"
+
+    /**
      * What `--network` takes (`NetworkModel.Mode` in `:simulator-host`, plus `airplane`), which the
      * control channel's `network` command switches between at run time.
      */
@@ -2416,6 +2525,17 @@ class AndroidSimulatorCommand(
         --no-profile          With --desktop, start from nothing and keep nothing.
         --links <policy>      With --desktop, what a web link the app opens does: ask (once a
                               session; the default), open, or block.
+        --sandbox <mode>      With --desktop, the app's sandbox: auto (the default: bubblewrap
+                              on Linux where it runs, else none with a warning), bwrap (fail
+                              without it), or none. The app and its converter then see the
+                              system's software, their own jars and caches, the app's profile
+                              and the shell's shared directory, and nothing else of yours.
+        --no-sandbox          Same as --sandbox none: for a container that forbids user
+                              namespaces, or your own debug builds.
+        --sandbox-network <n> With a sandbox, the app's network: proxy (the default: through
+                              the shell, which records each host), none, or host (unfiltered).
+        --allow-host <host>   With the proxy, a host the app may reach (repeatable; a domain
+                              takes its subdomains); without any, every host.
         --headless            No window (the default when there is no display).
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax

@@ -140,6 +140,11 @@ class MainActivity : ComponentActivity() {
             report("paste: $text")
           }
         }
+        Action("Probe the host") {
+          report("probe: running")
+          // What a hostile app would try, for the sandbox to stop (design/SIMULATOR_DESKTOP.md).
+          Thread { probeHost { runOnUiThread { report(it) } } }.start()
+        }
         Spinner()
       }
     }
@@ -171,6 +176,49 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun clipboard() = getSystemService(ClipboardManager::class.java)
+
+  /**
+   * Tries to reach outside the app the way a hostile app could under the simulator, which runs its
+   * code as ordinary JVM bytecode: read a file in the user's home directory (a canary the check
+   * plants), write one there, fetch a page through the HTTP client, open a raw socket that skips
+   * any proxy, and run a host program. Each answers `ok` or `blocked`.
+   */
+  private fun probeHost(done: (String) -> Unit) {
+    fun attempt(body: () -> Any?): String =
+      try {
+        body()
+        "ok"
+      } catch (e: Throwable) {
+        "blocked"
+      }
+    val home = System.getProperty("user.home") ?: "/"
+    val read = attempt { java.io.File(home, "sandbox-canary.txt").readText() }
+    val write = attempt {
+      java.io.File(home, "sandbox-written.txt").writeText("written by the app")
+    }
+    var http = "blocked"
+    try {
+      val connection =
+        java.net.URL("https://repo1.maven.org/maven2/").openConnection()
+          as java.net.HttpURLConnection
+      connection.connectTimeout = 10_000
+      connection.readTimeout = 10_000
+      http = "ok ${connection.responseCode}"
+      connection.disconnect()
+    } catch (e: Throwable) {
+      http = "blocked (${e.javaClass.simpleName}: ${e.message?.take(60)})"
+    }
+    val raw = attempt {
+      java.net.Socket(java.net.Proxy.NO_PROXY).use {
+        it.connect(java.net.InetSocketAddress("1.1.1.1", 443), 5_000)
+      }
+    }
+    val exec = attempt {
+      val process = ProcessBuilder("/bin/sh", "-c", "id").start()
+      check(process.waitFor() == 0)
+    }
+    done("probe: home-read=$read home-write=$write http=$http raw=$raw exec=$exec")
+  }
 
   private fun describe(uri: Uri): String {
     var name = uri.lastPathSegment ?: "$uri"

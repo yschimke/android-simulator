@@ -40,6 +40,15 @@ internal class DesktopSession(
   private val log: (String) -> Unit,
   /** How often the app's data is saved while it runs; 0 for only on close. */
   private val saveIntervalMs: Long = DEFAULT_SAVE_INTERVAL_MS,
+  /**
+   * With a sandboxed simulator, the directory it shares with the shell: files picked on the host
+   * are copied in there, since the simulator cannot read them where they are. Null unsandboxed.
+   */
+  private val sandboxShare: File? = null,
+  /** The sandboxed app's network: the shell's proxy, started with the session. */
+  private val proxy:
+    ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy)? =
+    null,
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -58,7 +67,20 @@ internal class DesktopSession(
       link,
       links = links,
       appName = { title },
+      stage = ::stage,
     )
+  private val staged = AtomicLong()
+  private val network = proxy?.invoke { host ->
+    window.notice("Blocked the app's connection to $host")
+  }
+
+  /** A picked host file, where the simulator can read it ([sandboxShare]). */
+  private fun stage(file: File): File {
+    val share = sandboxShare ?: return file
+    val dir = File(share, "picked/${staged.incrementAndGet()}").also(File::mkdirs)
+    return File(dir, file.name).also { file.copyTo(it, overwrite = true) }
+  }
+
   private val saver = Executors.newSingleThreadScheduledExecutor { r ->
     Thread(r, "desktop-profile").apply { isDaemon = true }
   }
@@ -183,6 +205,22 @@ internal class DesktopSession(
       if (saving) put("saving", true)
       lastSave?.let { put("lastSave", it) }
       put("mirrors", broker.mirrors.size)
+      network?.let { proxy ->
+        put(
+          "network",
+          buildJsonObject {
+            for ((host, stats) in proxy.hosts.toSortedMap()) {
+              put(
+                host,
+                buildJsonObject {
+                  put("connections", stats.connections.get())
+                  put("refused", stats.refused.get())
+                },
+              )
+            }
+          },
+        )
+      }
     }
   }
 
@@ -296,6 +334,7 @@ internal class DesktopSession(
         {
           if (ready && profile != null) save()
           broker.close()
+          network?.close()
           saver.shutdownNow()
           window.close()
           end()

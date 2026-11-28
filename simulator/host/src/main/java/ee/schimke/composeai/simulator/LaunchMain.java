@@ -38,6 +38,9 @@ public final class LaunchMain {
     }
     // Before any app code builds an HTTP client: the simulated network decides what its traffic
     // reaches (NetworkSim drives it). Online and untouched until then.
+    // In a sandbox with no network of its own: the app's traffic goes through the desktop shell's
+    // proxy. Set before NetworkGate and any client reads the proxy settings.
+    ProxyRelay.install();
     ee.schimke.composeai.simulator.net.NetworkGate.install();
     // The app's crash reporter (Crashlytics, for one) installs its own handler and chains to the
     // one it found, so set ours first: an app crash is printed instead of ending the process

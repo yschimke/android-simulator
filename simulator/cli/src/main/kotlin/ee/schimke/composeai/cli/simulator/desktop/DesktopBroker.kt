@@ -46,6 +46,12 @@ internal class DesktopBroker(
   /** `ask` (once a session), `open`, or `block`: what an http(s) link from the app does. */
   private val links: String = "ask",
   private val appName: () -> String = { "The app" },
+  /**
+   * Where a host file the person picked goes before the app gets it: as it is, or (a sandboxed
+   * simulator, which cannot read the host's files) a copy in the directory the shell shares with
+   * it.
+   */
+  private val stage: (File) -> File = { it },
 ) : AutoCloseable {
 
   private val worker = Executors.newSingleThreadExecutor { r ->
@@ -200,7 +206,7 @@ internal class DesktopBroker(
             buildJsonObject {
               put("cmd", "pick")
               put("answer", id)
-              putJsonArray("files") { files.forEach { add(JsonPrimitive(it.absolutePath)) } }
+              putJsonArray("files") { files.forEach { add(JsonPrimitive(stage(it).absolutePath)) } }
             }
         }
         "create" -> {
