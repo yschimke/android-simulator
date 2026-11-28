@@ -25,14 +25,7 @@ internal object SimulatorRuntimeSupport {
    * + the `--add-opens` set for JDK 17+ / SDK 36 sandboxes).
    */
   fun robolectricJvmArgs(): List<String> =
-    listOf(
-      "--enable-native-access=ALL-UNNAMED",
-      "--add-opens=java.base/java.io=ALL-UNNAMED",
-      "--add-opens=java.base/java.lang=ALL-UNNAMED",
-      "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
-      "--add-opens=java.base/java.nio=ALL-UNNAMED",
-      "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
-    )
+    ee.schimke.composeai.simulator.launch.SimulatorJvm.ROBOLECTRIC_JVM_ARGS
 
   /**
    * The highest-versioned `platforms/android-N/android.jar` under the SDK named by `sdk.dir` in

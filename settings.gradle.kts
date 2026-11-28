@@ -54,6 +54,10 @@ include(":simulator-firebase-telemetry")
 
 project(":simulator-firebase-telemetry").projectDir = file("simulator/firebase-telemetry")
 
+include(":simulator-launch")
+
+project(":simulator-launch").projectDir = file("simulator/launch")
+
 include(":simulator-host")
 
 project(":simulator-host").projectDir = file("simulator/host")

@@ -30,6 +30,9 @@ val simulatorDex2jar =
   }
 
 dependencies {
+  // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
+  // `AppSimulatorLauncher` for hosts that launch simulators themselves.
+  implementation(project(":simulator-launch"))
   implementation(libs.composeai.common.io)
 
   implementation(libs.kotlinx.serialization.json)
