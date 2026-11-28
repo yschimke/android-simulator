@@ -84,7 +84,13 @@ internal class FrameReader(private val file: File) : AutoCloseable {
       return it
     }
     if (!file.isFile || file.length() < HEADER) return null
-    val opened = FileChannel.open(file.toPath(), StandardOpenOption.READ)
+    // Not through a link: the file is in a directory a sandboxed app can write.
+    val opened =
+      FileChannel.open(
+        file.toPath(),
+        StandardOpenOption.READ,
+        java.nio.file.LinkOption.NOFOLLOW_LINKS,
+      )
     channel = opened
     val size = opened.size()
     return opened.map(FileChannel.MapMode.READ_ONLY, 0, size).also {

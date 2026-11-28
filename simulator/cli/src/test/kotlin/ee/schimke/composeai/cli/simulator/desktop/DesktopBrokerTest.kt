@@ -193,4 +193,19 @@ class DesktopBrokerTest {
     }
     assertEquals("from the host", host.clipboard)
   }
+
+  @Test
+  fun `a saved document that is a link is not copied out`() {
+    val dir = Files.createTempDirectory("mirror-link").toFile()
+    val secret = File(dir, "secret.txt").apply { writeText("secret") }
+    val inDevice = File(dir, "device/Download/notes.txt").apply { parentFile.mkdirs() }
+    Files.createSymbolicLink(inDevice.toPath(), secret.toPath())
+    val target = File(dir, "host/notes.txt")
+    broker().use { broker ->
+      broker.mirrors[inDevice] = DesktopBroker.Mirror(inDevice, target)
+      broker.syncMirrors()
+    }
+    assertTrue(!target.exists())
+    dir.deleteRecursively()
+  }
 }

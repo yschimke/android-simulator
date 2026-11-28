@@ -46,6 +46,18 @@ internal class DesktopBroker(
   /** `ask` (once a session), `open`, or `block`: what an http(s) link from the app does. */
   private val links: String = "ask",
   private val appName: () -> String = { "The app" },
+  /**
+   * Where a host file the person picked goes before the app gets it: as it is, or (a sandboxed
+   * simulator, which cannot read the host's files) a copy in the directory the shell shares with
+   * it.
+   */
+  private val stage: (File) -> File = { it },
+  /**
+   * Copies a file of the app's (a shared or saved document, in the app's storage) to the host: as
+   * it is, or (a sandboxed app, which could have made it a link to anything) through a reader in
+   * the app's sandbox.
+   */
+  private val copyOut: (source: File, target: File) -> Unit = ::copyAtomically,
 ) : AutoCloseable {
 
   private val worker = Executors.newSingleThreadExecutor { r ->
@@ -168,7 +180,7 @@ internal class DesktopBroker(
     if (files.isNotEmpty()) {
       for (file in files) {
         val target = host.chooseSaveFile("Save shared file", file.name) ?: continue
-        copyAtomically(file, target)
+        copyOut(file, target)
         host.notice("Saved ${target.name}")
       }
       return
@@ -200,7 +212,7 @@ internal class DesktopBroker(
             buildJsonObject {
               put("cmd", "pick")
               put("answer", id)
-              putJsonArray("files") { files.forEach { add(JsonPrimitive(it.absolutePath)) } }
+              putJsonArray("files") { files.forEach { add(JsonPrimitive(stage(it).absolutePath)) } }
             }
         }
         "create" -> {
@@ -245,10 +257,19 @@ internal class DesktopBroker(
   fun syncMirrors() {
     for (mirror in mirrors.values) {
       val source = mirror.source
-      if (!source.isFile) continue
-      val stamp = source.lastModified() to source.length()
+      // The link itself, if the app made one: never what it points to.
+      val attributes = runCatching {
+        java.nio.file.Files.readAttributes(
+          source.toPath(),
+          java.nio.file.attribute.BasicFileAttributes::class.java,
+          java.nio.file.LinkOption.NOFOLLOW_LINKS,
+        )
+      }
+        .getOrNull()
+      if (attributes == null || !attributes.isRegularFile) continue
+      val stamp = attributes.lastModifiedTime().toMillis() to attributes.size()
       if (stamp == mirror.copiedStamp) continue
-      copyAtomically(source, mirror.target)
+      copyOut(source, mirror.target)
       mirror.copiedStamp = stamp
     }
   }

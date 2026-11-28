@@ -40,6 +40,18 @@ internal class DesktopSession(
   private val log: (String) -> Unit,
   /** How often the app's data is saved while it runs; 0 for only on close. */
   private val saveIntervalMs: Long = DEFAULT_SAVE_INTERVAL_MS,
+  /**
+   * With a sandboxed simulator, where files picked on the host are copied for it to read, since it
+   * cannot read them where they are: a directory only the shell writes, read-only in the sandbox,
+   * so the app cannot plant a link for the shell to write through. Null unsandboxed.
+   */
+  private val inbox: File? = null,
+  /** How a file of the app's is copied out to the host ([DesktopBroker]'s `copyOut`). */
+  private val copyOut: ((File, File) -> Unit)? = null,
+  /** The sandboxed app's network: the shell's proxy, started with the session. */
+  private val proxy:
+    ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy)? =
+    null,
   /** The app's launcher icon at a few sizes, for the window and the dock; none for Java's. */
   icons: List<java.awt.Image> = emptyList(),
 ) : DesktopInput {
@@ -61,7 +73,27 @@ internal class DesktopSession(
       link,
       links = links,
       appName = { title },
+      stage = ::stage,
+      copyOut = copyOut ?: DesktopBroker::copyAtomically,
     )
+  private val staged = AtomicLong()
+  private val network = proxy?.invoke { host ->
+    window.notice("Blocked the app's connection to $host")
+  }
+
+  /** A picked host file, where the simulator can read it ([inbox]). */
+  private fun stage(file: File): File {
+    val inbox = inbox ?: return file
+    val dir = File(inbox, "${staged.incrementAndGet()}").also(File::mkdirs)
+    return File(dir, file.name).also {
+      java.nio.file.Files.copy(
+        file.toPath(),
+        it.toPath(),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+      )
+    }
+  }
+
   private val saver = Executors.newSingleThreadScheduledExecutor { r ->
     Thread(r, "desktop-profile").apply { isDaemon = true }
   }
@@ -186,6 +218,22 @@ internal class DesktopSession(
       if (saving) put("saving", true)
       lastSave?.let { put("lastSave", it) }
       put("mirrors", broker.mirrors.size)
+      network?.let { proxy ->
+        put(
+          "network",
+          buildJsonObject {
+            for ((host, stats) in proxy.hosts.toSortedMap()) {
+              put(
+                host,
+                buildJsonObject {
+                  put("connections", stats.connections.get())
+                  put("refused", stats.refused.get())
+                },
+              )
+            }
+          },
+        )
+      }
     }
   }
 
@@ -299,6 +347,7 @@ internal class DesktopSession(
         {
           if (ready && profile != null) save()
           broker.close()
+          network?.close()
           saver.shutdownNow()
           window.close()
           end()

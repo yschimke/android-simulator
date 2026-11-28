@@ -11,6 +11,7 @@ the desktop shell brokers between an Android app and the host it runs on:
 | Share text | `ACTION_SEND` through the chooser |
 | Open file, Save file | `OpenDocument` and `CreateDocument`, reading and writing the document |
 | Text field, Copy, Paste | typing, the Ctrl shortcuts, and the clipboard both ways |
+| Probe the host | what a hostile app would try: read a canary in `~`, write there, fetch a page, open a raw socket past the proxy, run a host program; each `ok` or `blocked` (the sandbox's check) |
 | Spinner | always animating, so a frame-rate measurement has frames |
 | Row 0 … 99 | a list for the mouse wheel |
 

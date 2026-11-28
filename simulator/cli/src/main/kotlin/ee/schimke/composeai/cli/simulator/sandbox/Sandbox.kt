@@ -1,0 +1,248 @@
+package ee.schimke.composeai.cli.simulator.sandbox
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * What a sandboxed JVM may touch: the files it may read, the directories it may write, and its
+ * network. The rest of the host's file system is not there at all, and the user's home directory
+ * least of all: an APK's code runs as ordinary JVM bytecode and could otherwise read `~/.ssh`.
+ */
+internal data class SandboxPolicy(
+  /** Read-only, at the same paths inside: the JDK, the jars, the APK, caches. */
+  val read: Set<File> = emptySet(),
+  /** Read-write, at the same paths inside: the profile, the shell's shared directory. */
+  val write: Set<File> = emptySet(),
+  val network: Network = Network.NONE,
+  /** The working directory inside, and the value of `HOME`. */
+  val home: File? = null,
+  /**
+   * The environment the sandboxed command would inherit, of which only [keepsVariable]'s pass in:
+   * the rest (a `GITHUB_TOKEN`, cloud keys) would be the app's to read and send out.
+   */
+  val environment: Map<String, String> = System.getenv(),
+) {
+  enum class Network {
+    /** The host's network, as unsandboxed. */
+    HOST,
+    /** None: a loopback interface of its own, and whatever reaches the shell's proxy socket. */
+    NONE,
+  }
+
+  /** [read] and [write] plus every absolute path [command] names: its jars, its `-D` paths. */
+  fun withPathsOf(command: List<String>, env: Map<String, String> = emptyMap()): SandboxPolicy =
+    copy(
+      read =
+        read +
+          pathsIn(command) +
+          // An option variable is one string of options, unlike a command's own arguments.
+          pathsIn(JVM_OPTION_VARIABLES.mapNotNull { env[it] }.flatMap { it.split(Regex("\\s+")) }),
+    )
+
+  companion object {
+    /**
+     * Whether the sandbox passes the variable [name] in: what the JVM and the simulator read (the
+     * path, the locale and time zone, the user's name, the JVM's option variables, which carry a
+     * trust store or proxy settings it needs, and the simulator's own `COMPOSE_PREVIEW_` settings),
+     * and nothing else the launching shell had.
+     */
+    fun keepsVariable(name: String): Boolean =
+      name in KEPT_VARIABLES ||
+        name in JVM_OPTION_VARIABLES ||
+        name.startsWith("LC_") ||
+        name.startsWith("COMPOSE_PREVIEW_")
+
+    private val KEPT_VARIABLES = setOf("PATH", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME")
+
+    /** The variables the JVM reads options from, whose paths (a trust store) it opens. */
+    val JVM_OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
+
+    /**
+     * The existing absolute paths a command line names: whole arguments, `-cp` lists, the values of
+     * `-Dkey=value` and `-javaagent:`, split on the path separator. The java binary is followed to
+     * its JDK, through symlinks.
+     */
+    fun pathsIn(arguments: List<String>): Set<File> {
+      val found = linkedSetOf<File>()
+      // Each argument whole: `/home/me/My Apps/app.apk` is one path, as ProcessBuilder passes it.
+      for (argument in arguments) {
+        val value =
+          when {
+            argument.startsWith("-D") -> argument.substringAfter('=', "")
+            argument.startsWith("-javaagent:") -> argument.removePrefix("-javaagent:")
+            argument.startsWith("-") -> ""
+            else -> argument
+          }
+        for (part in value.split(File.pathSeparatorChar)) {
+          if (!part.startsWith("/")) continue
+          val file = File(part)
+          if (file.exists()) found += file.absoluteFile
+        }
+      }
+      // The JDK behind the java binary (bin/java → its home), as it really is.
+      arguments
+        .firstOrNull()
+        ?.let { File(it) }
+        ?.takeIf { it.isFile }
+        ?.let { java ->
+          val home = java.canonicalFile.parentFile?.parentFile
+          if (home != null && File(home, "lib").isDirectory) found += home
+        }
+      return found
+    }
+  }
+}
+
+/** Runs a command inside a sandbox: rewrites its command line. */
+internal interface Sandbox {
+  val name: String
+
+  /** [command], run under [policy]. */
+  fun wrap(command: List<String>, policy: SandboxPolicy): List<String>
+
+  /** No sandbox: the command as it is (`--sandbox none`). */
+  object None : Sandbox {
+    override val name = "none"
+
+    override fun wrap(command: List<String>, policy: SandboxPolicy) = command
+  }
+
+  companion object {
+    val MODES = listOf("auto", "bwrap", "none")
+
+    /** What a launch asked for, and what it got, with why when that is less. */
+    data class Choice(val sandbox: Sandbox, val warning: String? = null)
+
+    /**
+     * The sandbox for [mode]: `none`; `bwrap`, which must work here or the launch fails; or `auto`,
+     * bubblewrap where it works and none, with a warning saying why, where it does not (no `bwrap`,
+     * user namespaces turned off, a container that forbids them, or not Linux).
+     */
+    fun choose(
+      mode: String,
+      osName: String = System.getProperty("os.name") ?: "",
+      probe: () -> String? = Bubblewrap::probe,
+    ): Choice {
+      require(mode in MODES) { "--sandbox is ${MODES.joinToString(", ")}, not $mode" }
+      if (mode == "none") return Choice(None)
+      val linux = osName.startsWith("Linux")
+      val problem = if (linux) probe() else "no sandbox for $osName yet (Linux's bubblewrap only)"
+      if (problem == null) return Choice(Bubblewrap())
+      check(mode == "auto") { "--sandbox bwrap cannot run here: $problem" }
+      return Choice(
+        None,
+        "running the app unsandboxed: $problem. It can read and write what you can; " +
+          "pass --no-sandbox to say that is intended",
+      )
+    }
+  }
+}
+
+/**
+ * [Sandbox] on bubblewrap (`bwrap`), Flatpak's sandbox: new user, mount, PID, IPC, UTS and network
+ * namespaces, a root file system of the system's read-only directories and the policy's paths at
+ * their own places, a private `/tmp`, and nothing of the user's home but what the policy names. It
+ * dies with its parent, in a session of its own (so it cannot type into the terminal).
+ */
+internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
+  override val name = "bwrap"
+
+  override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = buildList {
+    add(binary)
+    addAll(listOf("--die-with-parent", "--new-session", "--unshare-all"))
+    if (policy.network == SandboxPolicy.Network.HOST) add("--share-net")
+    addAll(listOf("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"))
+    for (dir in SYSTEM_DIRS) addAll(listOf("--ro-bind-try", dir, dir))
+    for (file in SYSTEM_ETC) addAll(listOf("--ro-bind-try", file, file))
+    // Parents before children, and a write inside a read-only parent after it, so it stays
+    // writable.
+    val write = policy.write.map { it.absolutePath }
+    // Inside a writable directory, a path stays writable: a read-only bind there would hide it.
+    val read =
+      policy.read
+        .map { it.absolutePath }
+        .filterNot(::coveredBySystem)
+        .filterNot { path -> write.any { path == it || path.startsWith("$it/") } }
+    val mounts =
+      (read.map { it to false } + write.map { it to true })
+        .distinctBy { it.first }
+        .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
+    for ((path, writable) in mounts) {
+      addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    // Nothing of the launching shell's environment but what the simulator needs.
+    add("--clearenv")
+    for ((name, value) in policy.environment.toSortedMap()) {
+      if (SandboxPolicy.keepsVariable(name)) addAll(listOf("--setenv", name, value))
+    }
+    policy.home?.let {
+      addAll(listOf("--setenv", "HOME", it.absolutePath, "--chdir", it.absolutePath))
+    }
+    add("--")
+    addAll(command)
+  }
+
+  private fun coveredBySystem(path: String): Boolean = SYSTEM_DIRS.any {
+    path == it || path.startsWith("$it/")
+  }
+
+  companion object {
+    /** The system's software, read-only: the JDK and the libraries the simulator loads. */
+    val SYSTEM_DIRS = listOf("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/nix")
+
+    /**
+     * What a JVM reads from `/etc`: the time zone, name resolution, fonts, certificates, and a
+     * distribution JDK's own configuration (`/usr/lib/jvm/…/conf` links into `/etc/java-*`). Not
+     * the rest of it.
+     */
+    val SYSTEM_ETC =
+      listOf(
+        "/etc/localtime",
+        "/etc/timezone",
+        "/etc/hosts",
+        "/etc/nsswitch.conf",
+        "/etc/resolv.conf",
+        "/etc/passwd",
+        "/etc/group",
+        "/etc/fonts",
+        "/etc/ssl",
+        "/etc/ca-certificates",
+        "/etc/pki",
+        "/etc/alternatives",
+      ) +
+        (File("/etc").listFiles { f -> f.name.startsWith("java") }?.map { it.path } ?: emptyList())
+
+    /**
+     * Null when bubblewrap runs here; otherwise why not, in a few words. Runs `true` in the same
+     * namespaces a launch uses, which is what fails where user namespaces are off or a container
+     * forbids them.
+     */
+    fun probe(binary: String = "bwrap"): String? {
+      val process =
+        try {
+          ProcessBuilder(
+              binary,
+              "--ro-bind",
+              "/",
+              "/",
+              "--unshare-all",
+              "--die-with-parent",
+              "true",
+            )
+            .redirectErrorStream(true)
+            .start()
+        } catch (_: java.io.IOException) {
+          return "bubblewrap (bwrap) is not installed"
+        }
+      if (!process.waitFor(PROBE_TIMEOUT_S, TimeUnit.SECONDS)) {
+        process.destroyForcibly()
+        return "bubblewrap did not start in ${PROBE_TIMEOUT_S}s"
+      }
+      if (process.exitValue() == 0) return null
+      val said = process.inputStream.bufferedReader().readText().trim().lineSequence().lastOrNull()
+      return "bubblewrap cannot make its namespaces here" + (said?.let { " ($it)" } ?: "")
+    }
+
+    private const val PROBE_TIMEOUT_S = 10L
+  }
+}

@@ -1736,6 +1736,27 @@ channel as an agent does.
   closes. Closing the control channel's input closes the window the same way, saving first.
   `--no-profile` keeps nothing.
 
+**The sandbox.** An APK's code runs as ordinary JVM bytecode, so `--desktop` runs it, and the
+converter that parses its dex, in a sandbox: on Linux, [bubblewrap](https://github.com/containers/bubblewrap)
+(`bwrap`, Flatpak's). Inside, the system's software is read-only, the simulator's own jars and caches
+are there at their paths, the app's profile and a directory shared with the shell are writable, and
+nothing else of the machine is: not `~`, not `/tmp`, not the display. The converter writes only its
+cache entry and has no network. `--sandbox auto` (the default) uses bubblewrap where it runs and
+otherwise says why and runs unsandboxed (no `bwrap`, user namespaces turned off, a container that
+forbids them, not Linux); `--sandbox bwrap` fails instead; `--no-sandbox` (`--sandbox none`) turns
+it off. macOS's Seatbelt is not done yet.
+
+The sandboxed app's only network is the shell's proxy (`--sandbox-network proxy`): an HTTP proxy on a
+Unix socket the sandbox binds in, which the simulator's `ProxyRelay` makes the JVM's `http.proxyHost`
+and `https.proxyHost`, so OkHttp, `HttpURLConnection` and Ktor go through it. It takes `CONNECT`
+(HTTPS) and plain HTTP, goes out through the host's own proxy when the shell's JVM has one, and with
+`--allow-host` (repeatable; `example.com` takes its subdomains) refuses every other host, which the
+window's status line says. A raw socket that skips the proxy goes nowhere. `--sandbox-network none`
+has no network at all; `host` is the host's, unfiltered. The emulator's host alias, `10.0.2.2`, reaches
+the host's own services only with `host`: otherwise it is the sandbox's private loopback, so a
+sandboxed app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
+host the app reached or was refused, with counts.
+
 The window's View menu shows the frame rate and how long a frame takes from capture to the
 screen. The `desktop` command answers the same, with where the window is on the screen; `size`
 (`widthDp`, `heightDp`) sizes it, `save` saves the app's data, `close` closes it.

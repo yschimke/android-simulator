@@ -124,8 +124,15 @@ internal class DesktopWindow(
     SwingUtilities.invokeLater {
       frame.pack()
       frame.setLocationRelativeTo(null)
+      val placed = frame.location
       frame.isVisible = true
       panel.requestFocusInWindow()
+      // Placed again once shown: without a window manager (Xvfb), the first configure event can
+      // leave Java believing the window is at (0, 0) when it is where it was put, and every click
+      // the panel's position is worked out from would miss. A no-op where the two agree.
+      Timer(SETTLE_PLACEMENT_MS) { if (frame.location != placed) frame.location = placed }
+        .apply { isRepeats = false }
+        .start()
     }
     Thread(::pollFrames, "desktop-frames").apply {
       isDaemon = true
@@ -395,6 +402,7 @@ internal class DesktopWindow(
   companion object {
     const val DEFAULT_DPI = 160
     const val RESIZE_DEBOUNCE_MS = 150
+    private const val SETTLE_PLACEMENT_MS = 300
     private const val NOTICE_MS = 4_000
     private const val BUSY_POLL_MS = 2L
     private const val IDLE_POLL_MS = 8L
