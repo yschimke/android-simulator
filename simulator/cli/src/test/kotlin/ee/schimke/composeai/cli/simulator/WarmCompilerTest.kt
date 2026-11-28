@@ -239,6 +239,85 @@ class WarmCompilerTest {
     assertTrue(java.name == "java" || java.name == "java.exe", java.path)
   }
 
+  /** A DAO-like interface whose `query` method carries `@Query(value = [sql])`. */
+  private fun dao(sql: String, privateHelper: Boolean = false): ByteArray {
+    val writer = ClassWriter(0)
+    writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, "app/Dao", null, "java/lang/Object", null)
+    val mv =
+      writer.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_ABSTRACT, "query", "()V", null, null)
+    mv.visitAnnotation("Landroidx/room/Query;", false).apply {
+      visit("value", sql)
+      visitEnd()
+    }
+    mv.visitEnd()
+    if (privateHelper) {
+      writer.visitField(Opcodes.ACC_PRIVATE, "cache", "I", null, null).visitEnd()
+    }
+    writer.visitEnd()
+    return writer.toByteArray()
+  }
+
+  @Test
+  fun `a module an annotation processor reads keeps its declarations and annotations`() =
+    fixture { root ->
+      val compiler = compiler(root)
+      fun check(old: ByteArray, new: ByteArray, strict: Boolean): String? {
+        File(root, "module").writeClass("app/Dao.class", old)
+        File(root, "out").writeClass("app/Dao.class", new)
+        return compiler.abiChange(File(root, "out"), File(root, "module"), strict)
+      }
+      val before = dao("SELECT * FROM a")
+
+      assertNull(check(before, dao("SELECT * FROM a"), strict = true), "unchanged")
+      // Room's SQL changed: the generated DAO would change with it.
+      val sql = assertNotNull(check(before, dao("SELECT * FROM b"), strict = true))
+      assertTrue("annotation processor" in sql, sql)
+      assertNull(check(before, dao("SELECT * FROM b"), strict = false), "no processor reads it")
+      assertNotNull(
+        check(before, dao("SELECT * FROM a", privateHelper = true), strict = true),
+        "a private field, which a processor sees too",
+      )
+    }
+
+  @Test
+  fun `a compilation with KSP or kapt output is processed`() {
+    fun compilation(vararg sources: String) =
+      WarmCompiler.Compilation(File("/out"), emptyList(), sources.map(::File).toSet(), "2.4.21")
+
+    assertTrue(
+      compilation(
+          "/p/app/src/main/kotlin/Dao.kt",
+          "/p/app/build/generated/ksp/debug/kotlin/Dao_Impl.kt",
+        )
+        .processed,
+    )
+    assertTrue(compilation("/p/app/build/tmp/kapt3/stubs/debug/Dao.java").processed)
+    assertFalse(
+      compilation("/p/app/src/main/kotlin/Dao.kt", "/p/shared/build/generated/source/wire/Msg.kt")
+        .processed,
+    )
+  }
+
+  @Test
+  fun `build logic is part of the build`() = fixture { project ->
+    project.write("settings.gradle.kts", "")
+    project.write("app/build.gradle.kts", "")
+    val convention = project.write("buildSrc/src/main/kotlin/Convention.kt", "")
+    val included = project.write("build-logic/convention/src/main/kotlin/Android.kt", "")
+    project.write("build-logic/settings.gradle.kts", "")
+    project.write("buildSrc/build/classes/Convention.class", "")
+    project.write("app/src/main/kotlin/App.kt", "")
+
+    val files =
+      WarmCompiler.buildScripts(project).map { it.relativeTo(project).invariantSeparatorsPath }
+
+    assertTrue(convention.relativeTo(project).invariantSeparatorsPath in files, files.toString())
+    assertTrue(included.relativeTo(project).invariantSeparatorsPath in files, files.toString())
+    assertTrue("app/build.gradle.kts" in files)
+    assertFalse(files.any { it.contains("/build/") }, "outputs are not inputs: $files")
+    assertFalse("app/src/main/kotlin/App.kt" in files, "the app's own sources")
+  }
+
   @Test
   fun `a new class compiles without a check`() = fixture { root ->
     val out =

@@ -294,38 +294,16 @@ internal class ProjectTests(
   /** Closes the Gradle connections; this run's files stay until the process exits. */
   /**
    * What the APKs' dependencies are declared in: every build script, version catalog and
-   * `gradle.properties` in the build (included builds and `buildSrc` among them), by content. Any
-   * change rebuilds the base, which also catches a dependency the compile would not notice.
+   * `gradle.properties`, and the build logic of `buildSrc` and included builds
+   * ([WarmCompiler.buildScripts]), by content. Any change rebuilds the base, which also catches a
+   * dependency the compile would not notice.
    */
-  fun buildStamp(): String {
-    val files = mutableListOf<File>()
-    fun visit(dir: File, depth: Int) {
-      val children = dir.listFiles() ?: return
-      for (child in children.sortedBy { it.name }) {
-        val name = child.name
-        if (child.isDirectory) {
-          if (
-            depth < MAX_SCRIPT_DEPTH && !name.startsWith(".") && name != "build" && name != "src"
-          ) {
-            visit(child, depth + 1)
-          }
-        } else if (
-          name.endsWith(".gradle.kts") ||
-            name.endsWith(".gradle") ||
-            name.endsWith(".versions.toml") ||
-            name == "gradle.properties"
-        ) {
-          files += child
-        }
-      }
-    }
-    visit(projectDir, 0)
-    return digest(
-      files.joinToString("\n") {
+  fun buildStamp(): String =
+    digest(
+      WarmCompiler.buildScripts(projectDir).joinToString("\n") {
         "${it.relativeTo(projectDir).invariantSeparatorsPath}:${LiveReload.crc(it)}"
       },
     )
-  }
 
   override fun close() {
     app.close()
@@ -335,9 +313,6 @@ internal class ProjectTests(
   companion object {
     /** Overlays and merged jars kept per kind: a few recent edits, for `--pool` and reruns. */
     const val KEEP = 4
-
-    /** How deep [buildStamp] looks for build scripts: modules nested a few levels down. */
-    private const val MAX_SCRIPT_DEPTH = 5
 
     /** The [stateDir] for a project's module and variant, under [cacheDir]. */
     fun stateDir(cacheDir: File, projectDir: File, module: String, variant: String): File =

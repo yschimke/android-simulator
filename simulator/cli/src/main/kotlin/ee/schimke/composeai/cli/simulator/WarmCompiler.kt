@@ -6,6 +6,7 @@ import java.io.File
 import java.io.OutputStream
 import java.io.Writer
 import java.util.concurrent.TimeUnit
+import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.FieldVisitor
@@ -59,7 +60,14 @@ internal class WarmCompiler(
     val arguments: List<String>,
     val sources: Set<File>,
     val kotlinVersion: String?,
-  )
+  ) {
+    /**
+     * Whether an annotation processor (KSP, kapt) generates part of it: its sources include their
+     * output. A processor reads declarations and their annotations, never function bodies.
+     */
+    val processed: Boolean
+      get() = sources.any { file -> PROCESSOR_OUTPUTS.any { it in file.invariantSeparatorsPath } }
+  }
 
   /** What [compile] did. */
   sealed interface Result {
@@ -206,7 +214,7 @@ internal class WarmCompiler(
         val first = messages.firstOrNull { it.contains("error:") || it.startsWith("e:") }
         return Result.Fallback("the compile failed (${first?.trim() ?: answer})")
       }
-      abiChange(out, compilation.outputDir)?.let {
+      abiChange(out, compilation.outputDir, strict = compilation.processed)?.let {
         return Result.Fallback(it)
       }
       val gone = removedClasses(out, compilation.outputDir, files)
@@ -282,19 +290,27 @@ internal class WarmCompiler(
 
   /**
    * Why classes compiled into [out] cannot replace those in [outputDir] without other files being
-   * compiled too, or null when they can.
+   * compiled too, or null when they can. [strict], for a module an annotation processor reads:
+   * every declaration (private ones too) and its annotations' values must be as they were, since
+   * the processor's output would change with them (Room's `@Query` SQL, a new `@Inject`
+   * constructor); only function bodies may change.
    */
-  internal fun abiChange(out: File, outputDir: File): String? {
+  internal fun abiChange(out: File, outputDir: File, strict: Boolean = false): String? {
     out
       .walkTopDown()
       .filter { it.isFile && it.name.endsWith(".class") }
       .forEach { file ->
         val name = file.relativeTo(out).invariantSeparatorsPath
         val old = File(outputDir, name).takeIf { it.isFile } ?: return@forEach
-        val before = Abi.of(old.readBytes())
-        val after = Abi.of(file.readBytes())
+        val before = Abi.of(old.readBytes(), strict)
+        val after = Abi.of(file.readBytes(), strict)
         if (before.header != after.header)
           return "${name.removeSuffix(".class")}'s declaration changed"
+        if (strict && before.members != after.members) {
+          val changed = (before.members - after.members) + (after.members - before.members)
+          return "${name.removeSuffix(".class")}.${changed.first().substringBefore(' ')} " +
+            "changed, which an annotation processor reads"
+        }
         // A Compose file's singletons are only used by the file itself, compiled with it.
         if (name.substringAfterLast('/').startsWith("ComposableSingletons$")) return@forEach
         (before.members - after.members).firstOrNull()?.let {
@@ -338,13 +354,18 @@ internal class WarmCompiler(
        * call, such as a function's `$default` (its default arguments) and a constructor taking a
        * `DefaultConstructorMarker`, so they count.
        */
-      private fun hidden(access: Int, name: String): Boolean =
-        access and Opcodes.ACC_PRIVATE != 0 ||
+      private fun hidden(access: Int, name: String, strict: Boolean): Boolean =
+        (!strict && access and Opcodes.ACC_PRIVATE != 0) ||
           (access and Opcodes.ACC_SYNTHETIC != 0 &&
             (name.startsWith("access$") || name.startsWith("lambda$") || name.contains("\$lambda")))
 
-      fun of(bytes: ByteArray): Abi {
+      /**
+       * [bytes]'s ABI; [strict] adds private members and every annotation with its values (on the
+       * class, its members and their parameters), as an annotation processor reads them.
+       */
+      fun of(bytes: ByteArray, strict: Boolean = false): Abi {
         var header = ""
+        val classAnnotations = StringBuilder()
         val members = HashSet<String>()
         ClassReader(bytes)
           .accept(
@@ -361,6 +382,9 @@ internal class WarmCompiler(
                 header = "$name $visible $superName ${interfaces.orEmpty().sorted()} $signature"
               }
 
+              override fun visitAnnotation(descriptor: String, visible: Boolean) =
+                if (strict) annotation(classAnnotations, descriptor) else null
+
               override fun visitField(
                 access: Int,
                 name: String,
@@ -369,8 +393,20 @@ internal class WarmCompiler(
                 value: Any?,
               ): FieldVisitor? {
                 // A constant's value is copied into the classes that read it.
-                if (!hidden(access, name)) members += "$name $descriptor $access $signature $value"
-                return null
+                if (hidden(access, name, strict)) return null
+                val member = StringBuilder("$name $descriptor $access $signature $value")
+                if (!strict) {
+                  members += member.toString()
+                  return null
+                }
+                return object : FieldVisitor(Opcodes.ASM9) {
+                  override fun visitAnnotation(descriptor: String, visible: Boolean) =
+                    annotation(member, descriptor)
+
+                  override fun visitEnd() {
+                    members += member.toString()
+                  }
+                }
               }
 
               override fun visitMethod(
@@ -380,14 +416,72 @@ internal class WarmCompiler(
                 signature: String?,
                 exceptions: Array<out String>?,
               ): MethodVisitor? {
-                if (!hidden(access, name)) members += "$name$descriptor $access $signature"
-                return null
+                if (hidden(access, name, strict)) return null
+                val member = StringBuilder("$name$descriptor $access $signature")
+                if (!strict) {
+                  members += member.toString()
+                  return null
+                }
+                return object : MethodVisitor(Opcodes.ASM9) {
+                  override fun visitAnnotation(descriptor: String, visible: Boolean) =
+                    annotation(member, descriptor)
+
+                  override fun visitParameterAnnotation(
+                    parameter: Int,
+                    descriptor: String,
+                    visible: Boolean,
+                  ) = annotation(member.append(" p$parameter"), descriptor)
+
+                  override fun visitAnnotationDefault() =
+                    AnnotationText(member.append(" default="), "")
+
+                  override fun visitEnd() {
+                    members += member.toString()
+                  }
+                }
               }
             },
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
           )
-        return Abi(header, members)
+        return Abi("$header$classAnnotations", members)
       }
+
+      private fun annotation(into: StringBuilder, descriptor: String): AnnotationVisitor =
+        AnnotationText(into.append(" @$descriptor("), ")")
+    }
+  }
+
+  /** An annotation's values, written into [into] as they are visited, and [close] at the end. */
+  private class AnnotationText(private val into: StringBuilder, private val close: String) :
+    AnnotationVisitor(Opcodes.ASM9) {
+    override fun visit(name: String?, value: Any?) {
+      val text =
+        when (value) {
+          is IntArray -> value.contentToString()
+          is LongArray -> value.contentToString()
+          is ByteArray -> value.contentToString()
+          is ShortArray -> value.contentToString()
+          is CharArray -> value.contentToString()
+          is BooleanArray -> value.contentToString()
+          is FloatArray -> value.contentToString()
+          is DoubleArray -> value.contentToString()
+          else -> value.toString()
+        }
+      into.append("$name=$text;")
+    }
+
+    override fun visitEnum(name: String?, descriptor: String?, value: String?) {
+      into.append("$name=$descriptor.$value;")
+    }
+
+    override fun visitAnnotation(name: String?, descriptor: String?): AnnotationVisitor =
+      AnnotationText(into.append("$name=@$descriptor("), ");")
+
+    override fun visitArray(name: String?): AnnotationVisitor =
+      AnnotationText(into.append("$name=["), "];")
+
+    override fun visitEnd() {
+      into.append(close)
     }
   }
 
@@ -568,17 +662,36 @@ internal class WarmCompiler(
       )
     }
 
-    /** Build scripts, version catalogs and `gradle.properties`, outside `build/` and `src/`. */
+    /** Where annotation processors write the sources a compilation then includes. */
+    private val PROCESSOR_OUTPUTS =
+      listOf("/build/generated/ksp/", "/build/generated/source/kapt", "/build/tmp/kapt3/")
+
+    /**
+     * What the build itself is made of: build scripts, version catalogs and `gradle.properties`
+     * (outside `build/` and `src/`), and every file of its build logic, `buildSrc/` and included
+     * builds (a directory with its own settings file) such as `build-logic/`, sources included.
+     */
     fun buildScripts(projectDir: File): List<File> {
       val files = mutableListOf<File>()
+      fun all(dir: File) {
+        dir
+          .walkTopDown()
+          .onEnter { it.name != "build" && it.name != "node_modules" && !it.name.startsWith(".") }
+          .filter { it.isFile }
+          .sortedBy { it.path }
+          .forEach { files += it }
+      }
       fun visit(dir: File, depth: Int) {
         val children = dir.listFiles() ?: return
         for (child in children.sortedBy { it.name }) {
           val name = child.name
           if (child.isDirectory) {
-            if (depth < 5 && !name.startsWith(".") && name != "build" && name != "src") {
-              visit(child, depth + 1)
-            }
+            if (name.startsWith(".") || name == "build") continue
+            val logic =
+              name == "buildSrc" ||
+                File(child, "settings.gradle.kts").isFile ||
+                File(child, "settings.gradle").isFile
+            if (logic) all(child) else if (depth < 5 && name != "src") visit(child, depth + 1)
           } else if (
             name.endsWith(".gradle.kts") ||
               name.endsWith(".gradle") ||
