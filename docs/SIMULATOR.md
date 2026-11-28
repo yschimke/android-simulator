@@ -2721,6 +2721,45 @@ APKs and scanning their dex for the form factor on every launch; those facts are
 under `<cache>/simulator/facts/`, keyed by path and checked against each file's size, modification
 time and inode, so only a rebuilt APK is read again.
 
+### From a project
+
+For an app being edited, `--project <dir> --android-test` runs the module's `androidTest` suite
+from what the compiler wrote, as [live reload](#live-reload) runs an edit: nothing is dexed,
+packaged or converted after the first run. `--module` and `--variant` are as for live reload, and
+`--tests`, `--test-json`, `--test-report`, `--shards` and `--pool` as for `--instrument`.
+
+```sh
+android-simulator --project . --module app --android-test --tests com.example.LoginTest
+```
+
+- The first run builds the app and test APKs (`assemble<Variant>`, `assemble<Variant>AndroidTest`)
+  and converts both, as `--instrument` would. They are the run's base, and the fingerprint of the
+  class directories they were built from is kept beside it, under `<cache>/simulator/project-tests/`.
+- Each later run compiles the app and its tests in one Gradle build
+  (`compile<Variant>JavaWithJavac`, `compile<Variant>AndroidTestJavaWithJavac`) and diffs both
+  against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
+  relinked resources too, when they changed), and the tests' changed classes over the converted
+  test APK's in one jar, which the runner reads its tests from.
+- What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
+  it becomes the new base; so does an APK another build rewrote since, and any change to the
+  build's scripts, version catalogs or `gradle.properties`, where its dependencies are declared (a
+  library upgraded without an API or resource change compiles exactly as before).
+- Overlays are named by their content, so a run with nothing new has the last run's command, and
+  `--pool` finds the standby it left.
+
+The overlaid classes are the compiler's, not D8's, with [live reload's
+limits](#live-reload): an app using core library desugaring passes `java.time` where unchanged
+classes expect `j$.time`, and a changed class is not relocated off the simulator's Guava
+([Release builds and the app's Guava](#release-builds-and-the-apps-guava)), which matters only to
+a changed class that calls into a relocated package itself.
+
+Cadence (13 tests), after a one-line edit to a composable in its KMP `shared` module: 85 s, of
+which 39 s is the Gradle compile (Kotlin rebuilds all of `shared` for a common-source edit) and 33
+s the tests. Rebuilding both APKs and running `--instrument` took about 127 s. A test added and an
+app function changed in one edit ran from the overlays alone: a new test method, calling a new
+function, passed; changing what the function returns failed it. With nothing changed since the
+base, a run takes 12 s.
+
 ### Sharding
 
 `--shards N` (Gradle: `-PcomposePreview.simulatorShards=N`) runs one suite across N simulators at
@@ -2905,7 +2944,8 @@ Not yet:
   simulator does not provide).
 - A crash on the main thread ends the simulator, as it ends the process on a device; the run then
   reports no summary.
-- `--instrument` is not combined with `--control`, `--pair`, `--install`, `--app` or `--project`.
+- `--instrument` is not combined with `--control`, `--pair`, `--install` or `--app`; with
+  `--project`, `--android-test` takes its place ([below](#from-a-project)).
 
 ## Audio files and codecs
 
