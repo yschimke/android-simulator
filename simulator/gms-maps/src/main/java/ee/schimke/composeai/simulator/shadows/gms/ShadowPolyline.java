@@ -104,4 +104,21 @@ public class ShadowPolyline {
     GmsMapsDelegates.OverlayRef<GmsMaps.PolylineRecord> r = ref();
     if (r != null) r.engine.removePolyline(r.record.id);
   }
+
+  @Override
+  @Implementation
+  public boolean equals(Object other) {
+    if (realPolyline == other) return true;
+    if (other == null || other.getClass() != realPolyline.getClass()) return false;
+    GmsMapsDelegates.OverlayRef<GmsMaps.PolylineRecord> a = ref();
+    GmsMapsDelegates.OverlayRef<GmsMaps.PolylineRecord> b = GmsMapsDelegates.polylineRefFor(other);
+    return a != null && b != null && a.engine == b.engine && a.record.id.equals(b.record.id);
+  }
+
+  @Override
+  @Implementation
+  public int hashCode() {
+    GmsMapsDelegates.OverlayRef<GmsMaps.PolylineRecord> r = ref();
+    return r != null ? r.record.id.hashCode() : System.identityHashCode(realPolyline);
+  }
 }
