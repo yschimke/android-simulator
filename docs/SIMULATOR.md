@@ -1764,6 +1764,59 @@ screen. The `desktop` command answers the same, with where the window is on the 
 `samples/desktop` is an app with one row for each of these, and the check that drives it with
 real desktop input.
 
+### Installing an app
+
+`desktop install` makes an APK an app of the desktop, for the current user and without root: an
+entry in its menu, dock, Launchpad or Start menu, with the app's own name and icon, that opens it
+with `--desktop`.
+
+```
+android-simulator desktop install app.apk                    # convert, read its label and icon, write its launcher
+android-simulator desktop install app.apk -- --links open    # options every launch gets
+android-simulator desktop list                               # package, label, version, launcher
+android-simulator desktop run com.example.app                # what the launcher does
+android-simulator desktop uninstall com.example.app          # the launcher and APK; the data stays
+android-simulator desktop uninstall com.example.app --purge  # the data too
+```
+
+Install converts the APK first (`--prepare`; `--no-prepare` leaves it to the first launch), so a
+launch from the menu starts in seconds, and a failed conversion installs nothing. Split APKs
+(`.apks`, `.apkm`, `.xapk`) are merged first. The label and icon are the launcher activity's
+(`MAIN` and `LAUNCHER`), else the application's, in the default language. An adaptive icon is
+drawn from its layers: its background and foreground (vector paths, colours, linear and radial
+gradients, insets, layer lists, shapes), the middle 72 of their 108 dp, in a circle (macOS: the
+rounded square of Apple's icon grid). When it uses something that cannot be drawn here (a theme
+attribute, a sweep gradient), the densest bitmap of at least 96 px is used instead; with neither,
+the label's first letter. WebP bitmaps need an ImageIO WebP reader on the classpath.
+
+What it writes, per OS:
+
+| | Launcher | Icon |
+|---|---|---|
+| Linux | `$XDG_DATA_HOME/applications/android-simulator-<package>.desktop` (`desktop-file-validate` clean) | `$XDG_DATA_HOME/icons/hicolor/<n>x<n>/apps/android-simulator-<package>.png`, 48 to 512 px |
+| macOS | `~/Applications/<Label>.app`: `Info.plist` with bundle id `ee.schimke.androidsimulator.<package>`, `CFBundleShortVersionString` and `CFBundleVersion` from `versionName` and `versionCode`, and a launcher script | `Contents/Resources/AppIcon.icns`, 16 to 1024 px |
+| Windows | `Start menu/Programs/Android Simulator/<Label>.lnk`, made with PowerShell's `WScript.Shell` | `icon.ico` in the profile |
+
+The launcher runs `bin/android-simulator --desktop <installed APK>` of the distribution that
+installed it (`--command` names another), with `JAVA_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA`,
+`ANDROID_HOME` and `ANDROID_SDK_ROOT` as they were at install, since an app opened from a menu or
+the Finder does not get the shell's environment. On macOS it also names the Dock's title and icon
+(`-Xdock:name`, `-Xdock:icon`).
+
+The installed APK (`app.apk`) and what install wrote (`install.json`) sit in the app's profile
+directory, beside its data, so `uninstall` removes exactly those files and keeps the data unless
+`--purge`. Installing again (a newer APK) replaces the APK and the launcher and keeps the data.
+
+**One app, one window class.** `--desktop` sets the window's X11 `WM_CLASS` to
+`android-simulator-<package>`, the `.desktop` entry's `StartupWMClass` and file name, so a dock
+(GNOME, KDE, and XWayland generally) shows the running app under its own launcher and icon, not
+as `java`. The window's icon is the app's launcher icon on every OS. The start script opens
+`sun.awt.X11` to set it (`--add-opens`, on Linux only); a JVM started otherwise keeps AWT's class.
+
+Not yet: a URL scheme registered for the app (links back into it, the design's row 3), file
+associations, a single running instance per app, and signing: the bundle is unsigned, which macOS
+allows for a bundle written locally. The Windows shortcut has not been run on Windows.
+
 ## As a device: adb and Android Studio
 
 `compose-preview android-simulator` with no APK boots the device itself: the system UI with nothing installed,

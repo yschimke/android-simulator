@@ -52,6 +52,8 @@ internal class DesktopSession(
   private val proxy:
     ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy)? =
     null,
+  /** The app's launcher icon at a few sizes, for the window and the dock; none for Java's. */
+  icons: List<java.awt.Image> = emptyList(),
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -63,7 +65,8 @@ internal class DesktopSession(
   private val replies = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
   private val link = DeviceLink(::send)
   @Volatile private var title = initialTitle
-  private val window = DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this)
+  private val window =
+    DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons)
   private val broker =
     DesktopBroker(
       AwtDesktopHost({ window.frame }, window::notice),

@@ -23,6 +23,42 @@ internal object DesktopLaunch {
    */
   val JVM_OPTIONS = listOf("-XX:G1PeriodicGCInterval=1000")
 
+  /**
+   * The X11 `WM_CLASS` of [packageName]'s window, and the name of its installed launcher entry
+   * (`android-simulator-<package>.desktop`, whose `StartupWMClass` it is): a dock matches a running
+   * window to its launcher by it, so each app gets its own icon rather than all being "java".
+   */
+  fun wmClass(packageName: String): String = "android-simulator-$packageName"
+
+  /**
+   * Names this process's X11 windows' class (the `res_class` of `WM_CLASS`) [name], as cadence
+   * does: AWT takes it from `XToolkit.awtAppClassName` when it creates each window, so it must be
+   * set before the window is shown. The field is in `sun.awt.X11`, which the `android-simulator`
+   * start script opens (`--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED`) on Linux; without that,
+   * or on another toolkit, nothing changes. True when it was set.
+   */
+  fun nameX11WindowClass(name: String): Boolean = runCatching {
+    val toolkit = java.awt.Toolkit.getDefaultToolkit()
+    if (toolkit.javaClass.name != "sun.awt.X11.XToolkit") return false
+    toolkit.javaClass.getDeclaredField("awtAppClassName").apply {
+      isAccessible = true
+      set(null, name)
+    }
+    true
+  }
+    .getOrDefault(false)
+
+  /**
+   * The window's icons from the app's launcher icon: a few sizes, drawn once at the largest. On
+   * macOS the Dock gets the rounded square the installed bundle's icon has.
+   */
+  fun windowIcons(info: ApkLauncherInfo): List<java.awt.Image> = runCatching {
+    val shape = if (DesktopOs.of() == DesktopOs.MAC) IconShape.MAC else IconShape.CIRCLE
+    val large = ApkIcon.render(info, 256, shape)
+    listOf(16, 32, 48, 64, 128).map { ApkIcon.scaled(large, it, it) } + large
+  }
+    .getOrDefault(emptyList())
+
   /** `--links`: what an http(s) link the app opens does. */
   val LINK_POLICIES = listOf("ask", "open", "block")
 

@@ -25,6 +25,14 @@ simulator/cli/build/install/android-simulator/bin/android-simulator --desktop \
     samples/desktop/build/outputs/apk/debug/desktop-debug.apk
 ```
 
+Or install it, so it has a launcher with its icon (`res/mipmap-anydpi-v26/ic_launcher.xml`) in the
+desktop's menu, and run it from there:
+
+```
+simulator/cli/build/install/android-simulator/bin/android-simulator desktop install \
+    samples/desktop/build/outputs/apk/debug/desktop-debug.apk
+```
+
 ## The usability check
 
 [`usability/`](usability) drives the app in its window with real desktop input (`java.awt.Robot` on

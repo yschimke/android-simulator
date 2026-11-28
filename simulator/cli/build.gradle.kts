@@ -149,6 +149,27 @@ distributions {
   }
 }
 
+// `--desktop` names its window's X11 class (WM_CLASS) per app, so docks group the window with the
+// launcher `desktop install` writes (DesktopLaunch.nameX11WindowClass, as cadence does). The field
+// is in `sun.awt.X11`, which only Linux's `java.desktop` has: the Unix start script opens it on
+// Linux alone, so a macOS JDK prints no warning about a package it lacks.
+tasks.named<CreateStartScripts>("startScripts") {
+  doLast {
+    val script = unixScript
+    val marker = "DEFAULT_JVM_OPTS=\"\"\n"
+    val text = script.readText()
+    check(marker in text) { "the start script no longer sets DEFAULT_JVM_OPTS" }
+    script.writeText(
+      text.replaceFirst(
+        marker,
+        marker +
+          "case \"\$( uname )\" in Linux*) " +
+          "DEFAULT_JVM_OPTS=\"--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED\" ;; esac\n",
+      ),
+    )
+  }
+}
+
 tasks.named<Tar>("distTar") {
   compression = Compression.GZIP
   archiveExtension.set("tar.gz")

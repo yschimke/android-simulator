@@ -396,9 +396,14 @@ final class SoftKeyboard {
     if (decor == null || !decor.isAttachedToWindow()) return false;
     // A text editor focused by a tap: an EditText, or Compose's view while a text field has an
     // input session, which on a device is what brings the IME up when the field is tapped. Focus
-    // a window takes by default (Robolectric does not start in touch mode) does not.
+    // a window takes by default (Robolectric does not start in touch mode) does not, and nor does
+    // a tap on a TextView that turned showSoftInputOnFocus off (a calculator's display, which
+    // takes its input from its own keypad).
     View focused = decor.findFocus();
-    boolean editor = focused != null && focused.onCheckIsTextEditor();
+    boolean editor =
+        focused != null
+            && focused.onCheckIsTextEditor()
+            && !(focused instanceof android.widget.TextView text && !text.getShowSoftInputOnFocus());
     if (!editor) {
       tappedEditor = false;
     } else if (Displays.lastAppTouch > seenTouch) {
