@@ -17,7 +17,7 @@ class LibraryRelocationsTest {
   @Test
   fun aDecisionIsReusedForTheSameRuntime() {
     var runs = 0
-    val relocate: (File) -> String = { out ->
+    val relocate: (File, List<File>) -> String = { out, _ ->
       runs++
       out.writeText("relocated")
       """{"relocated":["com/google/common/base"],"relocatedClasses":3}"""
@@ -36,11 +36,11 @@ class LibraryRelocationsTest {
   fun nothingRelocatedRunsFromTheConvertedJarAndIsRemembered() {
     var runs = 0
     val outcome =
-      LibraryRelocations.ensure(classesJar, "bbbb") {
+      LibraryRelocations.ensure(classesJar, "bbbb") { _, _ ->
         runs++
         """{"relocated":[],"relocatedClasses":0}"""
       }
-    LibraryRelocations.ensure(classesJar, "bbbb") {
+    LibraryRelocations.ensure(classesJar, "bbbb") { _, _ ->
       runs++
       "{}"
     }
@@ -54,12 +54,12 @@ class LibraryRelocationsTest {
   @Test
   fun anotherRuntimesDecisionStaysWhileInUseAndGoesOnceStale() {
     val start = 1_000_000_000_000L
-    LibraryRelocations.ensure(classesJar, "old0", now = start) { out ->
+    LibraryRelocations.ensure(classesJar, "old0", now = start) { out, _ ->
       out.writeText("x")
       """{"relocated":["lib"]}"""
     }
     // Another simulator version, launching at the same time: the old variant may be in use.
-    LibraryRelocations.ensure(classesJar, "new0", now = start) { """{"relocated":[]}""" }
+    LibraryRelocations.ensure(classesJar, "new0", now = start) { _, _ -> """{"relocated":[]}""" }
     assertTrue(File(dir, "relocation-old0.json").exists())
     assertTrue(File(dir, "classes-relocated-old0.jar").exists())
 
@@ -67,12 +67,54 @@ class LibraryRelocationsTest {
     File(dir, "relocation-old0.json").setLastModified(start)
     File(dir, "classes-relocated-old0.jar").setLastModified(start)
     val later = start + LibraryRelocations.STALE_MS + 1
-    LibraryRelocations.ensure(classesJar, "new0", now = later) { error("decided already") }
+    LibraryRelocations.ensure(classesJar, "new0", now = later) { _, _ -> error("decided already") }
 
     assertFalse(File(dir, "relocation-old0.json").exists())
     assertFalse(File(dir, "classes-relocated-old0.jar").exists())
     assertTrue(File(dir, "relocation-new0.json").exists())
     assertTrue(classesJar.exists())
+  }
+
+  @Test
+  fun thePreviousBuildsRelocationIsHandedOverAndThenRemoved() {
+    // The previous build's entry, relocated with its renames' digest beside the jar.
+    val before = Files.createTempDirectory("previous-build").toFile()
+    val previousClasses = File(before, "classes.jar").apply { writeText("old classes") }
+    File(before, "classes-relocated-cccc.jar").writeText("old relocated")
+    File(before, "classes-relocated-cccc.jar.renames").writeText("digest")
+
+    LibraryRelocations.keepPrevious(previousClasses, dir)
+    var handed: List<File> = emptyList()
+    val outcome =
+      LibraryRelocations.ensure(classesJar, "cccc") { out, previous ->
+        handed = previous
+        assertEquals(listOf("old classes", "old relocated"), previous.map { it.readText() })
+        out.writeText("relocated")
+        File(out.path + LibraryRelocations.RENAMES_SUFFIX).writeText("digest")
+        """{"relocated":["com/google/common/base"]}"""
+      }
+
+    assertEquals(
+      listOf("previous-classes.jar", "previous-classes-relocated-cccc.jar"),
+      handed.map { it.name },
+    )
+    assertEquals("relocated", outcome.jar!!.readText())
+    assertEquals("digest", File(dir, "classes-relocated-cccc.jar.renames").readText())
+    assertTrue(dir.listFiles().orEmpty().none { it.name.startsWith("previous-") })
+  }
+
+  @Test
+  fun withoutTheRenamesDigestNothingIsHandedOver() {
+    val before = Files.createTempDirectory("previous-build").toFile()
+    val previousClasses = File(before, "classes.jar").apply { writeText("old classes") }
+    File(before, "classes-relocated-dddd.jar").writeText("old relocated")
+
+    LibraryRelocations.keepPrevious(previousClasses, dir)
+    LibraryRelocations.ensure(classesJar, "dddd") { _, previous ->
+      assertTrue(previous.isEmpty())
+      """{"relocated":[]}"""
+    }
+    assertTrue(dir.listFiles().orEmpty().none { it.name.startsWith("previous-") })
   }
 
   @Test
@@ -99,8 +141,14 @@ class LibraryRelocationsTest {
         runtime = listOf(File("guava.jar")),
         boundary = listOf(File("simulator-core.jar")),
         context = File("app-relocated.jar"),
+        previous = listOf(File("previous-classes.jar"), File("previous-relocated.jar")),
       )
 
+    assertTrue(
+      "-D${LibraryRelocations.PREVIOUS_PROPERTY}=previous-classes.jar" +
+        File.pathSeparator +
+        "previous-relocated.jar" in command,
+    )
     assertTrue("-D${LibraryRelocations.RUNTIME_PROPERTY}=guava.jar" in command)
     assertTrue("-D${LibraryRelocations.BOUNDARY_PROPERTY}=simulator-core.jar" in command)
     assertTrue("-D${LibraryRelocations.CONTEXT_PROPERTY}=app-relocated.jar" in command)
