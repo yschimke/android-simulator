@@ -30,7 +30,22 @@ public final class GmsMapsDelegates {
   private static final String IUI_SETTINGS_DELEGATE =
       "com.google.android.gms.maps.internal.IUiSettingsDelegate";
   private static final String LAT_LNG = "com.google.android.gms.maps.model.LatLng";
+  private static final String LAT_LNG_BOUNDS = "com.google.android.gms.maps.model.LatLngBounds";
+  private static final String VISIBLE_REGION = "com.google.android.gms.maps.model.VisibleRegion";
   private static final String CAMERA_POSITION = "com.google.android.gms.maps.model.CameraPosition";
+  private static final String BITMAP_DESCRIPTOR_FACTORY =
+      "com.google.android.gms.maps.model.BitmapDescriptorFactory";
+  private static final String OBJECT_WRAPPER = "com.google.android.gms.dynamic.ObjectWrapper";
+
+  public static final class OverlayRef<T> {
+    public final GmsMaps engine;
+    public final T record;
+
+    OverlayRef(GmsMaps engine, T record) {
+      this.engine = engine;
+      this.record = record;
+    }
+  }
 
   private static final Map<ViewGroup, GmsMaps> enginesByView =
       Collections.synchronizedMap(new WeakHashMap<>());
@@ -38,8 +53,117 @@ public final class GmsMapsDelegates {
       Collections.synchronizedMap(new WeakHashMap<>());
   private static final Map<Object, Consumer<GmsMaps>> cameraUpdates =
       Collections.synchronizedMap(new WeakHashMap<>());
+  private static final Map<Object, OverlayRef<GmsMaps.MarkerRecord>> markerRefsByDelegate =
+      Collections.synchronizedMap(new WeakHashMap<>());
+  private static final Map<Object, OverlayRef<GmsMaps.PolylineRecord>> polylineRefsByDelegate =
+      Collections.synchronizedMap(new WeakHashMap<>());
+  private static final Map<Object, OverlayRef<GmsMaps.CircleRecord>> circleRefsByDelegate =
+      Collections.synchronizedMap(new WeakHashMap<>());
 
   private GmsMapsDelegates() {}
+
+  public static OverlayRef<GmsMaps.MarkerRecord> markerRefFor(Object wrapper) {
+    return findOverlayRef(wrapper, markerRefsByDelegate);
+  }
+
+  public static OverlayRef<GmsMaps.PolylineRecord> polylineRefFor(Object wrapper) {
+    return findOverlayRef(wrapper, polylineRefsByDelegate);
+  }
+
+  public static OverlayRef<GmsMaps.CircleRecord> circleRefFor(Object wrapper) {
+    return findOverlayRef(wrapper, circleRefsByDelegate);
+  }
+
+  private static <T> OverlayRef<T> findOverlayRef(
+      Object wrapper, Map<Object, OverlayRef<T>> table) {
+    if (wrapper == null) return null;
+    OverlayRef<T> direct = table.get(wrapper);
+    if (direct != null) return direct;
+    for (Class<?> c = wrapper.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+      for (Field f : c.getDeclaredFields()) {
+        if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+        try {
+          f.setAccessible(true);
+          Object val = f.get(wrapper);
+          if (val != null) {
+            OverlayRef<T> hit = table.get(val);
+            if (hit != null) return hit;
+          }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ensures {@code BitmapDescriptorFactory}'s internal delegate is initialized so calls like {@code
+   * BitmapDescriptorFactory.defaultMarker(hue)} or {@code fromBitmap(bitmap)} succeed after {@code
+   * MapsInitializer.initialize} or {@code onMapReady}.
+   */
+  public static void ensureBitmapDescriptorFactoryInitialized(ClassLoader loader) {
+    if (loader == null) return;
+    try {
+      Class<?> factoryCls = Class.forName(BITMAP_DESCRIPTOR_FACTORY, false, loader);
+      for (Method m : factoryCls.getDeclaredMethods()) {
+        if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
+            && m.getParameterCount() == 1
+            && m.getReturnType() == void.class
+            && m.getParameterTypes()[0].isInterface()) {
+          Class<?> delegateIface = m.getParameterTypes()[0];
+          Object proxy =
+              Proxy.newProxyInstance(
+                  loader,
+                  new Class<?>[] {delegateIface},
+                  (p, method, args) -> {
+                    if (IOBJECT_WRAPPER.equals(method.getReturnType().getName())) {
+                      Object payload = (args != null && args.length > 0 && args[0] != null)
+                          ? args[0]
+                          : new Object();
+                      return wrapObject(loader, payload);
+                    }
+                    return defaultReturn(method.getReturnType());
+                  });
+          m.setAccessible(true);
+          m.invoke(null, proxy);
+          return;
+        }
+      }
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+    }
+  }
+
+  private static Object wrapObject(ClassLoader loader, Object value) {
+    try {
+      Class<?> wrapperCls = Class.forName(OBJECT_WRAPPER, false, loader);
+      Method wrap = wrapperCls.getMethod("wrap", Object.class);
+      wrap.setAccessible(true);
+      return wrap.invoke(null, value);
+    } catch (ReflectiveOperationException ignored) {
+    }
+    try {
+      Class<?> iface = Class.forName(IOBJECT_WRAPPER, false, loader);
+      if (iface.isInterface()) {
+        return Proxy.newProxyInstance(
+            loader, new Class<?>[] {iface}, (p, m, a) -> defaultReturn(m.getReturnType()));
+      }
+    } catch (ClassNotFoundException ignored) {
+    }
+    return null;
+  }
+
+  private static Object unwrapObject(ClassLoader loader, Object wrapper) {
+    if (wrapper == null) return null;
+    try {
+      Class<?> wrapperCls = Class.forName(OBJECT_WRAPPER, false, loader);
+      Class<?> iface = Class.forName(IOBJECT_WRAPPER, false, loader);
+      Method unwrap = wrapperCls.getMethod("unwrap", iface);
+      unwrap.setAccessible(true);
+      return unwrap.invoke(null, wrapper);
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+    }
+    return null;
+  }
 
   /** Returns the dedicated {@link GmsMaps} engine for {@code mapView}, creating one if needed. */
   static GmsMaps engineFor(ViewGroup mapView) {
@@ -60,6 +184,13 @@ public final class GmsMapsDelegates {
   public static int initialize(Context context, Object callback) {
     int status = PlayServices.status(0);
     GmsMaps engine = GmsMaps.getOrCreate();
+    if (status == PlayServices.SUCCESS) {
+      ClassLoader loader =
+          callback != null
+              ? callback.getClass().getClassLoader()
+              : (context != null ? context.getClassLoader() : GmsMapsDelegates.class.getClassLoader());
+      ensureBitmapDescriptorFactoryInitialized(loader);
+    }
     if (status == PlayServices.SUCCESS && callback != null) {
       ClassLoader loader = callback.getClass().getClassLoader();
       engine
@@ -237,6 +368,7 @@ public final class GmsMapsDelegates {
 
   /** Constructs a {@code GoogleMap} backed by a simulated {@code IGoogleMapDelegate} proxy. */
   public static Object createGoogleMap(GmsMaps engine, ClassLoader loader) {
+    ensureBitmapDescriptorFactoryInitialized(loader);
     try {
       Class<?> delegateIface = Class.forName(IGOOGLE_MAP_DELEGATE, false, loader);
       Object delegate =
@@ -298,6 +430,8 @@ public final class GmsMapsDelegates {
           return null;
         case "getUiSettings":
           return uiSettingsProxy;
+        case "getProjection":
+          return createProjectionProxy(method.getReturnType(), engine, loader);
         case "addMarker":
           return handleAddMarker(method.getReturnType(), safeArgs);
         case "addPolyline":
@@ -407,6 +541,7 @@ public final class GmsMapsDelegates {
                 }
               });
       markerDelegates.put(rec.id, markerProxy);
+      markerRefsByDelegate.put(markerProxy, new OverlayRef<>(engine, rec));
       return markerProxy;
     }
 
@@ -427,63 +562,66 @@ public final class GmsMapsDelegates {
         engine.notifyChanged();
       }
       if (!returnType.isInterface()) return null;
-      return Proxy.newProxyInstance(
-          loader,
-          new Class<?>[] {returnType},
-          (p, m, a) -> {
-            switch (m.getName()) {
-              case "getId":
-                return rec.id;
-              case "getPoints":
-                {
-                  List<Object> out = new ArrayList<>();
-                  synchronized (rec.points) {
-                    for (double[] ll : rec.points) {
-                      out.add(buildLatLng(loader, ll[0], ll[1]));
+      Object polylineProxy =
+          Proxy.newProxyInstance(
+              loader,
+              new Class<?>[] {returnType},
+              (p, m, a) -> {
+                switch (m.getName()) {
+                  case "getId":
+                    return rec.id;
+                  case "getPoints":
+                    {
+                      List<Object> out = new ArrayList<>();
+                      synchronized (rec.points) {
+                        for (double[] ll : rec.points) {
+                          out.add(buildLatLng(loader, ll[0], ll[1]));
+                        }
+                      }
+                      return out;
                     }
-                  }
-                  return out;
+                  case "setPoints":
+                    if (a != null && a.length > 0 && a[0] instanceof List<?>) {
+                      synchronized (rec.points) {
+                        rec.points.clear();
+                        for (Object item : (List<?>) a[0]) rec.points.add(readLatLng(item));
+                      }
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "getColor":
+                    return rec.color;
+                  case "setColor":
+                    if (a != null && a.length > 0 && a[0] instanceof Integer) {
+                      rec.color = (Integer) a[0];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "getWidth":
+                    return rec.width;
+                  case "setWidth":
+                    if (a != null && a.length > 0 && a[0] instanceof Number) {
+                      rec.width = ((Number) a[0]).floatValue();
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "remove":
+                    engine.removePolyline(rec.id);
+                    return null;
+                  case "isVisible":
+                    return rec.visible;
+                  case "setVisible":
+                    if (a != null && a.length > 0 && a[0] instanceof Boolean) {
+                      rec.visible = (Boolean) a[0];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  default:
+                    return defaultReturn(m.getReturnType());
                 }
-              case "setPoints":
-                if (a != null && a.length > 0 && a[0] instanceof List<?>) {
-                  synchronized (rec.points) {
-                    rec.points.clear();
-                    for (Object item : (List<?>) a[0]) rec.points.add(readLatLng(item));
-                  }
-                  engine.notifyChanged();
-                }
-                return null;
-              case "getColor":
-                return rec.color;
-              case "setColor":
-                if (a != null && a.length > 0 && a[0] instanceof Integer) {
-                  rec.color = (Integer) a[0];
-                  engine.notifyChanged();
-                }
-                return null;
-              case "getWidth":
-                return rec.width;
-              case "setWidth":
-                if (a != null && a.length > 0 && a[0] instanceof Number) {
-                  rec.width = ((Number) a[0]).floatValue();
-                  engine.notifyChanged();
-                }
-                return null;
-              case "remove":
-                engine.removePolyline(rec.id);
-                return null;
-              case "isVisible":
-                return rec.visible;
-              case "setVisible":
-                if (a != null && a.length > 0 && a[0] instanceof Boolean) {
-                  rec.visible = (Boolean) a[0];
-                  engine.notifyChanged();
-                }
-                return null;
-              default:
-                return defaultReturn(m.getReturnType());
-            }
-          });
+              });
+      polylineRefsByDelegate.put(polylineProxy, new OverlayRef<>(engine, rec));
+      return polylineProxy;
     }
 
     private Object handleAddCircle(Class<?> returnType, Object[] args) {
@@ -500,62 +638,65 @@ public final class GmsMapsDelegates {
         engine.notifyChanged();
       }
       if (!returnType.isInterface()) return null;
-      return Proxy.newProxyInstance(
-          loader,
-          new Class<?>[] {returnType},
-          (p, m, a) -> {
-            switch (m.getName()) {
-              case "getId":
-                return rec.id;
-              case "getCenter":
-                return buildLatLng(loader, rec.lat, rec.lng);
-              case "setCenter":
-                if (a != null && a.length > 0) {
-                  double[] pos = readLatLng(a[0]);
-                  rec.lat = pos[0];
-                  rec.lng = pos[1];
-                  engine.notifyChanged();
+      Object circleProxy =
+          Proxy.newProxyInstance(
+              loader,
+              new Class<?>[] {returnType},
+              (p, m, a) -> {
+                switch (m.getName()) {
+                  case "getId":
+                    return rec.id;
+                  case "getCenter":
+                    return buildLatLng(loader, rec.lat, rec.lng);
+                  case "setCenter":
+                    if (a != null && a.length > 0) {
+                      double[] pos = readLatLng(a[0]);
+                      rec.lat = pos[0];
+                      rec.lng = pos[1];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "getRadius":
+                    return rec.radiusMeters;
+                  case "setRadius":
+                    if (a != null && a.length > 0 && a[0] instanceof Number) {
+                      rec.radiusMeters = ((Number) a[0]).doubleValue();
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "getStrokeColor":
+                    return rec.strokeColor;
+                  case "setStrokeColor":
+                    if (a != null && a.length > 0 && a[0] instanceof Integer) {
+                      rec.strokeColor = (Integer) a[0];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "getFillColor":
+                    return rec.fillColor;
+                  case "setFillColor":
+                    if (a != null && a.length > 0 && a[0] instanceof Integer) {
+                      rec.fillColor = (Integer) a[0];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  case "remove":
+                    engine.removeCircle(rec.id);
+                    return null;
+                  case "isVisible":
+                    return rec.visible;
+                  case "setVisible":
+                    if (a != null && a.length > 0 && a[0] instanceof Boolean) {
+                      rec.visible = (Boolean) a[0];
+                      engine.notifyChanged();
+                    }
+                    return null;
+                  default:
+                    return defaultReturn(m.getReturnType());
                 }
-                return null;
-              case "getRadius":
-                return rec.radiusMeters;
-              case "setRadius":
-                if (a != null && a.length > 0 && a[0] instanceof Number) {
-                  rec.radiusMeters = ((Number) a[0]).doubleValue();
-                  engine.notifyChanged();
-                }
-                return null;
-              case "getStrokeColor":
-                return rec.strokeColor;
-              case "setStrokeColor":
-                if (a != null && a.length > 0 && a[0] instanceof Integer) {
-                  rec.strokeColor = (Integer) a[0];
-                  engine.notifyChanged();
-                }
-                return null;
-              case "getFillColor":
-                return rec.fillColor;
-              case "setFillColor":
-                if (a != null && a.length > 0 && a[0] instanceof Integer) {
-                  rec.fillColor = (Integer) a[0];
-                  engine.notifyChanged();
-                }
-                return null;
-              case "remove":
-                engine.removeCircle(rec.id);
-                return null;
-              case "isVisible":
-                return rec.visible;
-              case "setVisible":
-                if (a != null && a.length > 0 && a[0] instanceof Boolean) {
-                  rec.visible = (Boolean) a[0];
-                  engine.notifyChanged();
-                }
-                return null;
-              default:
-                return defaultReturn(m.getReturnType());
-            }
-          });
+              });
+      circleRefsByDelegate.put(circleProxy, new OverlayRef<>(engine, rec));
+      return circleProxy;
     }
 
     private void handleSetMapClickListener(Object listener) {
@@ -662,7 +803,78 @@ public final class GmsMapsDelegates {
     }
   }
 
-  private static Object buildLatLng(ClassLoader loader, double lat, double lng) {
+  private static Object createProjectionProxy(
+      Class<?> returnType, GmsMaps engine, ClassLoader loader) {
+    if (returnType == null || !returnType.isInterface()) return null;
+    return Proxy.newProxyInstance(
+        loader,
+        new Class<?>[] {returnType},
+        (p, m, a) -> {
+          String name = m.getName();
+          Object[] safeArgs = a == null ? new Object[0] : a;
+          int w = engine.viewportWidth();
+          int h = engine.viewportHeight();
+          if ("fromScreenLocation".equals(name)
+              || (safeArgs.length == 1 && LAT_LNG.equals(m.getReturnType().getName()))) {
+            Object unwrapped =
+                safeArgs.length > 0
+                    ? (safeArgs[0] instanceof android.graphics.Point
+                        ? safeArgs[0]
+                        : unwrapObject(loader, safeArgs[0]))
+                    : null;
+            float x = unwrapped instanceof android.graphics.Point ? ((android.graphics.Point) unwrapped).x : w / 2f;
+            float y = unwrapped instanceof android.graphics.Point ? ((android.graphics.Point) unwrapped).y : h / 2f;
+            double[] ll = engine.screenToLatLng(x, y, w, h);
+            return buildLatLng(loader, ll[0], ll[1]);
+          }
+          if ("toScreenLocation".equals(name)
+              || (safeArgs.length == 1 && IOBJECT_WRAPPER.equals(m.getReturnType().getName()))) {
+            double[] ll = safeArgs.length > 0 ? readLatLng(safeArgs[0]) : new double[] {0.0, 0.0};
+            float[] px = engine.latLngToScreen(ll[0], ll[1], w, h);
+            android.graphics.Point pt = new android.graphics.Point(Math.round(px[0]), Math.round(px[1]));
+            return IOBJECT_WRAPPER.equals(m.getReturnType().getName()) ? wrapObject(loader, pt) : pt;
+          }
+          if ("getVisibleRegion".equals(name)
+              || (safeArgs.length == 0 && VISIBLE_REGION.equals(m.getReturnType().getName()))) {
+            return buildVisibleRegion(loader, engine, w, h);
+          }
+          return defaultReturn(m.getReturnType());
+        });
+  }
+
+  private static Object buildVisibleRegion(ClassLoader loader, GmsMaps engine, int w, int h) {
+    try {
+      double[] nl = engine.screenToLatLng(0f, h, w, h);
+      double[] nr = engine.screenToLatLng(w, h, w, h);
+      double[] fl = engine.screenToLatLng(0f, 0f, w, h);
+      double[] fr = engine.screenToLatLng(w, 0f, w, h);
+      Object nearLeft = buildLatLng(loader, nl[0], nl[1]);
+      Object nearRight = buildLatLng(loader, nr[0], nr[1]);
+      Object farLeft = buildLatLng(loader, fl[0], fl[1]);
+      Object farRight = buildLatLng(loader, fr[0], fr[1]);
+      if (nearLeft == null || nearRight == null || farLeft == null || farRight == null) return null;
+      double minLat = Math.min(Math.min(nl[0], nr[0]), Math.min(fl[0], fr[0]));
+      double maxLat = Math.max(Math.max(nl[0], nr[0]), Math.max(fl[0], fr[0]));
+      double minLng = Math.min(Math.min(nl[1], nr[1]), Math.min(fl[1], fr[1]));
+      double maxLng = Math.max(Math.max(nl[1], nr[1]), Math.max(fl[1], fr[1]));
+      Object sw = buildLatLng(loader, minLat, minLng);
+      Object ne = buildLatLng(loader, maxLat, maxLng);
+      Class<?> latLngCls = Class.forName(LAT_LNG, false, loader);
+      Class<?> boundsCls = Class.forName(LAT_LNG_BOUNDS, false, loader);
+      Constructor<?> boundsCtor = boundsCls.getDeclaredConstructor(latLngCls, latLngCls);
+      boundsCtor.setAccessible(true);
+      Object bounds = boundsCtor.newInstance(sw, ne);
+      Class<?> vrCls = Class.forName(VISIBLE_REGION, false, loader);
+      Constructor<?> vrCtor =
+          vrCls.getDeclaredConstructor(latLngCls, latLngCls, latLngCls, latLngCls, boundsCls);
+      vrCtor.setAccessible(true);
+      return vrCtor.newInstance(nearLeft, nearRight, farLeft, farRight, bounds);
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
+  }
+
+  public static Object buildLatLng(ClassLoader loader, double lat, double lng) {
     try {
       Class<?> cls = Class.forName(LAT_LNG, false, loader);
       Constructor<?> ctor = cls.getDeclaredConstructor(double.class, double.class);
@@ -688,7 +900,7 @@ public final class GmsMapsDelegates {
     }
   }
 
-  private static double[] readLatLng(Object latLng) {
+  public static double[] readLatLng(Object latLng) {
     if (latLng == null) return new double[] {0.0, 0.0};
     try {
       Field latF = latLng.getClass().getField("latitude");

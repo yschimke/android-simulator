@@ -182,7 +182,7 @@ public final class GmsMaps {
     invalidateListeners.remove(listener);
   }
 
-  void notifyChanged() {
+  public void notifyChanged() {
     for (Runnable r : invalidateListeners) {
       main.execute(r);
     }
@@ -241,6 +241,14 @@ public final class GmsMaps {
   void setViewportSize(int width, int height) {
     if (width > 0) this.viewportWidth = width;
     if (height > 0) this.viewportHeight = height;
+  }
+
+  int viewportWidth() {
+    return viewportWidth;
+  }
+
+  int viewportHeight() {
+    return viewportHeight;
   }
 
   public void fitBounds(
