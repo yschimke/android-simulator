@@ -335,11 +335,28 @@ public final class LibraryRelocation {
     private final Set<String> relocated = new HashSet<>();
     private final Set<String> blocked = new HashSet<>();
 
+    /** The runtime-first classes the app references that only the runtime has. */
+    private final Set<String> runtimeOnly = new HashSet<>();
+
     Analysis(Model model, Types host, Set<String> pinned, Result result) {
       this.model = model;
       this.host = host;
       this.pinned = pinned;
       this.result = result;
+      for (AppClass cls : model.classes.values()) {
+        for (Ref ref : cls.refs) {
+          addRuntimeOnly(ref.owner);
+          if (ref.desc != null) {
+            for (String type : typesOf(ref.desc, ref.kind == Ref.METHOD)) addRuntimeOnly(type);
+          }
+        }
+      }
+    }
+
+    private void addRuntimeOnly(String name) {
+      if (name != null && !model.classes.containsKey(name) && host.defines(name)) {
+        runtimeOnly.add(name);
+      }
     }
 
     Set<String> run() {
@@ -513,6 +530,16 @@ public final class LibraryRelocation {
      * not extend. It moves too, or the relocation it would split from is blocked.
      */
     private void subtypes(Round round) {
+      // A class only the runtime has, which the app uses, keeps the runtime's supertypes: an app
+      // supertype among them cannot move without it, and it cannot move.
+      for (String name : runtimeOnly) {
+        String moved = relocatedRuntimeSupertype(name, new HashSet<>());
+        if (moved != null) {
+          round.block(
+              pkg(moved),
+              "the runtime's " + name.replace('/', '.') + " extends " + moved.replace('/', '.'));
+        }
+      }
       for (String name : model.colliding) {
         if (!fromRuntime(name)) continue;
         String moved = relocatedSupertype(name, new HashSet<>());
@@ -531,6 +558,22 @@ public final class LibraryRelocation {
               "the shared " + name.replace('/', '.') + " extends " + moved.replace('/', '.'));
         }
       }
+    }
+
+    /** A relocated app class among [name]'s supertypes as the runtime declares them, or null. */
+    private String relocatedRuntimeSupertype(String name, Set<String> seen) {
+      if (name == null || !seen.add(name)) return null;
+      Info info = host.info(name);
+      if (info == null) return null;
+      List<String> supers = new ArrayList<>();
+      if (info.superName != null) supers.add(info.superName);
+      Collections.addAll(supers, info.interfaces);
+      for (String type : supers) {
+        if (model.classes.containsKey(type) && !renamed(type).equals(type)) return type;
+        String deeper = relocatedRuntimeSupertype(type, seen);
+        if (deeper != null) return deeper;
+      }
+      return null;
     }
 
     /** A relocated supertype of [name], as the app's classes declare them, or null. */
@@ -563,7 +606,9 @@ public final class LibraryRelocation {
         String desc = descriptorOf(method);
         for (String type : runtimeSupers) {
           if (host.findMethod(type, name, desc, new HashSet<>()) == null) continue;
-          if (!pinned.contains(type) && relocatable(pkg(type))) {
+          if (model.classes.containsKey(type)
+              && !pinned.contains(type)
+              && relocatable(pkg(type))) {
             round.relocate.add(pkg(type));
             round.why.putIfAbsent(
                 pkg(type),
@@ -580,7 +625,7 @@ public final class LibraryRelocation {
 
     private void collectRuntimeSupers(String name, List<String> out, Set<String> seen) {
       if (name == null || !seen.add(name)) return;
-      if (fromRuntime(name)) {
+      if (servedByRuntime(name)) {
         out.add(name);
         return;
       }
@@ -778,7 +823,8 @@ public final class LibraryRelocation {
           new AppClass(reader.getClassName(), reader.getSuperName(), reader.getInterfaces());
       ArrayList<Ref> refs = new ArrayList<>();
       java.util.function.Predicate<String> interesting =
-          type -> type != null && collidingPackages.contains(pkg(type));
+          type ->
+              type != null && (collidingPackages.contains(pkg(type)) || runtimeFirst(type));
       java.util.function.Predicate<String> descInteresting =
           desc -> {
             if (desc == null) return false;

@@ -267,6 +267,67 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void anImplementationOfARuntimeOnlyInterfaceBlocksMovingItsParameterType()
+      throws Exception {
+    // The app implements the runtime's `Func.apply(Thing)`, an interface it has no copy of; moving
+    // `Thing` would leave its `apply` overriding nothing, so `b` is blocked.
+    String func = "com/google/common/f/Func";
+    Path runtime =
+        jar("runtime", Map.of("com/google/common/b/Thing", thing(false), func, funcIface(func)));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                "app/Impl",
+                applyImpl("app/Impl", func),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitInsn(Opcodes.ACONST_NULL);
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKEVIRTUAL, "com/google/common/b/Thing", "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertTrue(result.packages.isEmpty());
+    assertTrue(result.blocked.containsKey("com/google/common/b"));
+  }
+
+  @Test
+  public void aRuntimeOnlySubclassBlocksMovingItsSuperclass() throws Exception {
+    // The runtime's `Sub extends Thing`, which the app has no copy of, is passed where the app's
+    // `Thing` is expected: moving `Thing` would leave `Sub` unassignable, so `b` is blocked.
+    String sub = "com/google/common/c/Sub";
+    Path runtime =
+        jar(
+            "runtime",
+            Map.of("com/google/common/b/Thing", thing(false), sub, plain(sub, "com/google/common/b/Thing")));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitTypeInsn(Opcodes.NEW, sub);
+                      mv.visitInsn(Opcodes.DUP);
+                      mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sub, "<init>", "()V", false);
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKEVIRTUAL, "com/google/common/b/Thing", "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertTrue(result.packages.isEmpty());
+    assertTrue(result.blocked.containsKey("com/google/common/b"));
+  }
+
+  @Test
   public void aTypeTheSimulatorsOwnCodeExchangesKeepsItsName() throws Exception {
     // The simulator's code calls `value()` on an app's `com/google/common/Fut` (as it handles Guava's
     // ListenableFuture for the AppSearch stand-in): the package moves, `Fut` does not.
@@ -492,6 +553,19 @@ public class LibraryRelocationTest {
     mv.visitMaxs(0, 0);
     mv.visitEnd();
     if (withG) staticInt(cw, "g", 42);
+    return cw.toByteArray();
+  }
+
+  /** `public class [name] implements [iface]` with `int apply(Thing)` returning 1. */
+  private static byte[] applyImpl(String name, String iface) {
+    ClassWriter cw = classWriter(name, "java/lang/Object", new String[] {iface}, Opcodes.ACC_PUBLIC);
+    MethodVisitor mv =
+        cw.visitMethod(Opcodes.ACC_PUBLIC, "apply", "(Lcom/google/common/b/Thing;)I", null, null);
+    mv.visitCode();
+    mv.visitInsn(Opcodes.ICONST_1);
+    mv.visitInsn(Opcodes.IRETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
     return cw.toByteArray();
   }
 
