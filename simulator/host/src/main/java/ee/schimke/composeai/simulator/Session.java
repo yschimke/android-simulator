@@ -196,6 +196,7 @@ public final class Session {
     if (DataLayerLink.enabled()) DataLayer.attach(protocol);
     ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
     ee.schimke.composeai.simulator.gms.location.GmsLocation.install(app);
+    ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
@@ -530,6 +531,7 @@ public final class Session {
       case "sysprops":
       case "auth":
       case "gmsLocation":
+      case "billing":
         return true;
       default:
         return false;
@@ -555,6 +557,11 @@ public final class Session {
         && "gmsLocation".equals(name)
         && ee.schimke.composeai.simulator.gms.location.GmsLocation.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.location.GmsLocation.current().command(c);
+    }
+    if (emulated == null
+        && "billing".equals(name)
+        && ee.schimke.composeai.simulator.play.billing.PlayBillingService.current() != null) {
+      emulated = ee.schimke.composeai.simulator.play.billing.PlayBillingService.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);
