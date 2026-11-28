@@ -689,6 +689,66 @@ class AppSimulatorLauncherTest {
     )
   }
 
+  /**
+   * A lazy bundle on the real simulator: `phone.apk` on screen, `pairphone.apk` installed but not
+   * started until the first app brings it forward. Off unless `APP_SIMULATOR_E2E_DIR` is set.
+   * Writes `lazy-bundle-results.json`: the RSS before and after the second app is needed.
+   */
+  @Test
+  fun `a lazy install starts only when it is needed`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue("APP_SIMULATOR_E2E_DIR not set", e2e != null && File(e2e!!, "phone.apk").isFile)
+    val results = linkedMapOf<String, String>()
+    val events = CopyOnWriteArrayList<String>()
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "phone.apk")),
+          network = "offline",
+          launcher = true,
+          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "pairphone.apk"))),
+          lazyInstalls = true,
+        ),
+      ) { _, event ->
+        events += "${event["app"]}:${event["event"]}"
+      }
+      .use { session ->
+        assertTrue(session.awaitReady(180_000), "never ready")
+        val (first, second) = session.apps
+        assertTrue(session.isRunning(first))
+        assertFalse(session.isRunning(second), "an install waits to be needed")
+        assertEquals(1, session.pids().size, "one JVM, the launch app's")
+        Thread.sleep(3_000)
+        results["beforeMb"] = "${session.pids().sumOf { rssKb(it) } / 1024}"
+        // The first app opens the second, which is not running: the bus holds the request and the
+        // launcher starts it.
+        val t0 = System.nanoTime()
+        session.command(
+          AppSimulatorDevice.PHONE,
+          buildJsonObject {
+            put("cmd", "foreground")
+            put("package", second.packageName)
+          },
+        )
+        val until = System.currentTimeMillis() + 120_000
+        while (session.onScreen(AppSimulatorDevice.PHONE) != second) {
+          check(System.currentTimeMillis() < until) {
+            "the second app never came on screen: $events ${session.stderrTail(second).takeLast(8)}"
+          }
+          Thread.sleep(250)
+        }
+        results["startedOnScreenMs"] = "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)}"
+        assertTrue(session.isRunning(second))
+        val shot = session.command(AppSimulatorDevice.PHONE, cmd("screenshot")) as JsonObject
+        File(e2e, "lazy-bundle-second.png")
+          .writeBytes(Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content))
+        Thread.sleep(3_000)
+        results["afterMb"] = "${session.pids().sumOf { rssKb(it) } / 1024}"
+        results["events"] = events.filter { "appStarting" in it || "foreground" in it }.toString()
+      }
+    File(e2e, "lazy-bundle-results.json")
+      .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
+  }
+
   @Test
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)

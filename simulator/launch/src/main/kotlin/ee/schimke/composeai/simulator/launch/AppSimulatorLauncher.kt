@@ -60,6 +60,15 @@ public data class AppSimulatorLaunch(
    * (their icon on the home screen, an intent, or the `foreground` command).
    */
   public val installs: Map<AppSimulatorDevice, List<File>> = emptyMap(),
+  /**
+   * Start [installs] only when needed, as `--apps` does, rather than all at launch: an installed
+   * app costs no JVM until it is opened (a launcher's tap, `startActivity` of one of its
+   * activities, `foreground`), called into (a bind or `startService` of its service, its content
+   * provider, a broadcast naming it), or named by [AppSimulatorSession.command]. The device's bus
+   * holds a call into it until it has started. An app that exits starts again the next time it is
+   * needed. Until an app has run, a launcher shows its activity's name and the default icon.
+   */
+  public val lazyInstalls: Boolean = false,
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
@@ -128,8 +137,14 @@ public data class AppSimulatorApp(
 public interface AppSimulatorSession : AutoCloseable {
   public val devices: List<AppSimulatorDevice>
 
-  /** Every app, each in a JVM of its own: one per device, or a device's bundle. */
+  /** Every app, each in a JVM of its own when running: one per device, or a device's bundle. */
   public val apps: List<AppSimulatorApp>
+
+  /**
+   * Whether [app]'s JVM runs: always for each device's launch app, and for an install unless
+   * [AppSimulatorLaunch.lazyInstalls] left it waiting to be needed.
+   */
+  public fun isRunning(app: AppSimulatorApp): Boolean
 
   /**
    * The app [device] shows: its launch app, until another is started
@@ -162,7 +177,8 @@ public interface AppSimulatorSession : AutoCloseable {
   ): JsonElement?
 
   /**
-   * Send [command] to [app], on screen or not, and wait for its answer.
+   * Send [command] to [app], on screen or not, and wait for its answer; an app not running is
+   * started first ([AppSimulatorLaunch.lazyInstalls]).
    *
    * @throws IllegalArgumentException when [app] is not one of [apps].
    */
@@ -461,7 +477,7 @@ public object AppSimulatorLauncher {
     val (environment, reason) = resolveEnvironment(host = host)
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
     val cache = cache(host)
-    val held = mutableListOf<Closeable>()
+    val held = java.util.concurrent.CopyOnWriteArrayList<Closeable>()
     val processes = mutableListOf<DeviceProcess>()
     val hubs = mutableListOf<DataLayerHub>()
     val sdcards = mutableListOf<File>()
@@ -480,19 +496,26 @@ public object AppSimulatorLauncher {
             throw IllegalArgumentException("$it is on ${device.id} twice: one package per app")
           }
       }
-      // Each entry is held as soon as it is converted, and for the session's life: converting the
-      // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
-      // conversion sharing the cache, leaving the simulator a deleted classes jar.
-      val conversions = bundle.map { (_, apk) ->
-        convert(environment, host, cache, apk).also { held += cache.use(it) }
-      }
+      val firsts =
+        bundle.indices.filter { i -> bundle.indexOfFirst { it.first == bundle[i].first } == i }
+      // Each device's launch app starts now; an install too, unless it waits to be needed.
+      val eager = if (launch.lazyInstalls) firsts else bundle.indices.toList()
+      val session = java.util.concurrent.atomic.AtomicReference<Session?>()
       // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
       val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().also { hubs += it } else null
       val buses =
         launch.installs
           .filterValues { it.isNotEmpty() }
           .keys
-          .associateWith { DataLayerHub().start().also { hubs += it } }
+          .associateWith { device ->
+            DataLayerHub(
+                startOnDemand =
+                  if (!launch.lazyInstalls) null
+                  else { pkg -> session.get()?.startOnDemand(device, pkg) ?: false },
+              )
+              .start()
+              .also { hubs += it }
+          }
       val sdcardOf =
         buses.keys.associateWith {
           java.nio.file.Files.createTempDirectory("app-simulator-${it.id}-sdcard").toFile().also {
@@ -500,9 +523,20 @@ public object AppSimulatorLauncher {
           }
         }
       val robolectric = robolectricProperties(environment, host, launch.sdk)
-      for ((i, entry) in bundle.withIndex()) {
-        val (device, apk) = entry
-        val first = bundle.indexOfFirst { it.first == device } == i
+      // Each conversion is held as soon as it is made, and for the session's life: converting the
+      // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
+      // conversion sharing the cache, leaving the simulator a deleted classes jar.
+      val conversions = arrayOfNulls<ApkConversionCache.Entry>(bundle.size)
+      fun conversion(i: Int): ApkConversionCache.Entry =
+        synchronized(conversions) {
+          conversions[i]
+            ?: convert(environment, host, cache, bundle[i].second).also {
+              held += cache.use(it)
+              conversions[i] = it
+            }
+        }
+      fun launchApp(i: Int): DeviceProcess {
+        val (device, apk) = bundle[i]
         val deviceProperties =
           buses[device]?.let { bus ->
             deviceBusProperties(
@@ -512,7 +546,7 @@ public object AppSimulatorLauncher {
                   .filterIndexed { j, other -> j != i && other.first == device }
                   .map { it.second },
               sdcard = sdcardOf.getValue(device),
-              background = !first,
+              background = i !in firsts,
             )
           } ?: emptyMap()
         val command =
@@ -521,16 +555,29 @@ public object AppSimulatorLauncher {
             launch = launch,
             device = device,
             apk = apk,
-            classes = conversions[i].classesJar,
+            classes = conversion(i).classesJar,
             hubPort = dataLayer?.port,
             robolectricProperties = robolectric,
             deviceProperties = deviceProperties,
           )
         val process =
           host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
-        processes += DeviceProcess(apps[i], process)
+        return DeviceProcess(apps[i], process)
       }
-      return Session(processes.toList(), hubs.toList(), sdcards.toList(), held.toList(), onEvent)
+      // Converted before any JVM starts, so a slow conversion holds up no running simulator.
+      eager.forEach(::conversion)
+      for (i in eager) processes += launchApp(i)
+      return Session(
+          apps = apps,
+          started = processes.toList(),
+          launchApp = { app -> launchApp(apps.indexOf(app)) },
+          buses = buses,
+          hubs = hubs.toList(),
+          sdcards = sdcards.toList(),
+          held = held,
+          onEvent = onEvent,
+        )
+        .also { session.set(it) }
     } catch (e: Throwable) {
       processes.forEach { it.close() }
       hubs.forEach { it.close() }
@@ -767,16 +814,25 @@ public object AppSimulatorLauncher {
   }
 
   private class Session(
-    private val processes: List<DeviceProcess>,
+    override val apps: List<AppSimulatorApp>,
+    started: List<DeviceProcess>,
+    /** Starts [AppSimulatorApp]'s JVM: an install that waited to be needed, or one that exited. */
+    private val launchApp: (AppSimulatorApp) -> DeviceProcess,
+    private val buses: Map<AppSimulatorDevice, DataLayerHub>,
     private val hubs: List<DataLayerHub>,
     private val sdcards: List<File>,
     private val held: List<Closeable>,
-    onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
+    private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
   ) : AppSimulatorSession {
     private val ids = AtomicLong(1)
     @Volatile private var paused = false
+    @Volatile private var closed = false
 
-    override val apps: List<AppSimulatorApp> = processes.map { it.app }
+    /** Each app's JVM while it has one; an install not yet needed has none. */
+    private val processes = ConcurrentHashMap<AppSimulatorApp, DeviceProcess>()
+
+    /** The JVMs started with the launch: the session lives while they do. */
+    private val launched = started.map { it.app }
 
     override val devices: List<AppSimulatorDevice> = apps.map { it.device }.distinct()
 
@@ -785,23 +841,70 @@ public object AppSimulatorLauncher {
       ConcurrentHashMap(devices.associateWith { d -> apps.first { it.device == d } })
 
     init {
-      for (process in processes) {
-        val app = process.app
-        // A device of several apps tags each event with the app it came from.
-        val shared = apps.count { it.device == app.device } > 1
-        process.track = { event -> screenAfter(app, event)?.let { screens[app.device] = it } }
-        process.onEvent = { event ->
-          onEvent(
-            app.device,
-            if (shared) JsonObject(event + ("app" to JsonPrimitive(app.packageName))) else event,
-          )
+      started.forEach(::run)
+    }
+
+    /** Wires [process]'s events and starts reading it. */
+    private fun run(process: DeviceProcess) {
+      val app = process.app
+      // A device of several apps tags each event with the app it came from.
+      val shared = apps.count { it.device == app.device } > 1
+      process.track = { event -> screenAfter(app, event)?.let { screens[app.device] = it } }
+      process.onEvent = { event ->
+        onEvent(
+          app.device,
+          if (shared) JsonObject(event + ("app" to JsonPrimitive(app.packageName))) else event,
+        )
+      }
+      processes[app] = process
+      process.start()
+    }
+
+    override fun isRunning(app: AppSimulatorApp): Boolean = processes[app]?.process?.isAlive == true
+
+    /** [app]'s running JVM, starting it first when it has none or its last one exited. */
+    private fun ensure(app: AppSimulatorApp): DeviceProcess {
+      require(app in apps) { "this session runs ${apps.map { it.packageName }}, not $app" }
+      processes[app]
+        ?.takeIf { it.process.isAlive }
+        ?.let {
+          return it
         }
-        process.start()
+      synchronized(app) {
+        processes[app]
+          ?.takeIf { it.process.isAlive }
+          ?.let {
+            return it
+          }
+        check(!closed) { "the session is closed" }
+        processes.remove(app)?.close()
+        val process =
+          try {
+            launchApp(app)
+          } catch (e: Exception) {
+            // What the device's bus held for it will never be answered.
+            buses[app.device]?.abandon(app.packageName)
+            throw IllegalStateException("${app.packageName} could not start: ${e.message}", e)
+          }
+        run(process)
+        return process
       }
     }
 
+    /**
+     * The hub asks for [pkg], an app a call was addressed to that is not on [device]'s bus: true
+     * when it is one of this session's and is being started (off the hub's thread: a first start
+     * converts its APK).
+     */
+    fun startOnDemand(device: AppSimulatorDevice, pkg: String): Boolean {
+      val app = apps.firstOrNull { it.device == device && it.packageName == pkg } ?: return false
+      if (closed) return false
+      daemon("app-simulator-start-$pkg") { ensure(app) }
+      return true
+    }
+
     override val alive: Boolean
-      get() = processes.all { it.process.isAlive }
+      get() = launched.all { processes[it]?.process?.isAlive == true }
 
     override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
       screens[device]
@@ -809,15 +912,9 @@ public object AppSimulatorLauncher {
           "this session runs ${devices.map { it.id }}, not ${device.id}",
         )
 
-    private fun of(app: AppSimulatorApp): DeviceProcess =
-      processes.firstOrNull { it.app == app }
-        ?: throw IllegalArgumentException(
-          "this session runs ${apps.map { it.packageName }}, not $app",
-        )
-
     /** Ready once each device's first app, the one it boots on screen, has its activity up. */
     override fun awaitReady(timeoutMillis: Long): Boolean = runCatching {
-      val firsts = devices.map { d -> processes.first { it.app.device == d } }
+      val firsts = devices.map { d -> processes.getValue(apps.first { it.device == d }) }
       CompletableFuture.allOf(*firsts.map { it.ready }.toTypedArray())
         .get(timeoutMillis, TimeUnit.MILLISECONDS)
       true
@@ -834,28 +931,30 @@ public object AppSimulatorLauncher {
       app: AppSimulatorApp,
       command: JsonObject,
       timeoutMillis: Long,
-    ): JsonElement? = of(app).command(ids.getAndIncrement(), command, timeoutMillis)
+    ): JsonElement? = ensure(app).command(ids.getAndIncrement(), command, timeoutMillis)
 
-    override fun pids(): List<Long> = processes.flatMap { it.pids() }
+    override fun pids(): List<Long> = processes.values.flatMap { it.pids() }
 
-    override fun pids(app: AppSimulatorApp): List<Long> = of(app).pids()
+    override fun pids(app: AppSimulatorApp): List<Long> = processes[app]?.pids().orEmpty()
 
     override fun pause() {
-      processes.forEach { it.signal("STOP") }
+      processes.values.forEach { it.signal("STOP") }
       paused = true
     }
 
     override fun resume() {
-      if (paused) processes.forEach { it.signal("CONT") }
+      if (paused) processes.values.forEach { it.signal("CONT") }
       paused = false
     }
 
     override fun stderrTail(device: AppSimulatorDevice): List<String> = stderrTail(onScreen(device))
 
-    override fun stderrTail(app: AppSimulatorApp): List<String> = of(app).stderrTail()
+    override fun stderrTail(app: AppSimulatorApp): List<String> =
+      processes[app]?.stderrTail().orEmpty()
 
     override fun close() {
-      processes.forEach { runCatching { it.close() } }
+      closed = true
+      processes.values.forEach { runCatching { it.close() } }
       hubs.forEach { it.close() }
       sdcards.forEach { runCatching { it.deleteRecursively() } }
       held.forEach { runCatching { it.close() } }
