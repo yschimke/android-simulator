@@ -21,7 +21,8 @@ license=('LicenseRef-unknown')
 # Java 21 runs both the CLI and the simulator; a full runtime (not headless) for the --desktop window.
 depends=('java-runtime>=21' 'sh' 'findutils')
 optdepends=('android-sdk: the platform android.jar the simulator links against (or set ANDROID_HOME)'
-            'desktop-file-utils: refreshes the menu after android-simulator desktop install')
+            'desktop-file-utils: refreshes the menu after android-simulator desktop install'
+            'bubblewrap: sandboxes --desktop apps (--sandbox auto)')
 provides=("$_name")
 conflicts=("$_name")
 options=('!strip' '!debug')
