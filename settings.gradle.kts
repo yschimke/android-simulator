@@ -36,6 +36,10 @@ include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
 
+include(":simulator-car")
+
+project(":simulator-car").projectDir = file("simulator/car")
+
 include(":simulator-wear")
 
 project(":simulator-wear").projectDir = file("simulator/wear")
@@ -128,6 +132,10 @@ include(":samples:desktop")
 
 // A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
 include(":samples:watchface")
+
+// A Car App Library app for the car form factor (`--form-factor car`), not part of the published
+// simulator.
+include(":samples:car")
 
 // A phone app and a watch app of one package, paired over the Wearable Data Layer: the fixtures for
 // the paired and bundle tests (`AppSimulatorLauncherTest`), not part of the published simulator.

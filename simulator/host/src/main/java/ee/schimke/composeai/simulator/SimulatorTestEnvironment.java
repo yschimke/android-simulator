@@ -86,6 +86,25 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * The features a car or an XR headset reports, which Robolectric leaves out whatever the
+   * qualifiers say: {@code android.hardware.type.automotive} in the {@code car} UI mode (Android
+   * Automotive OS; the Car App Library and apps branch on it), and on an {@code xr} launch the
+   * Jetpack XR features ({@code android.software.xr.api.spatial}, {@code openxr}), which
+   * {@code LocalSpatialConfiguration.hasXrSpatialFeature} reads to offer full space.
+   */
+  static void formFactorFeatures(Application app) {
+    ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
+    int type = app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+    if (type == Configuration.UI_MODE_TYPE_CAR || FormFactor.current() == FormFactor.CAR) {
+      shadow.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
+    }
+    if (FormFactor.current() == FormFactor.XR) {
+      shadow.setSystemFeature("android.software.xr.api.spatial", true);
+      shadow.setSystemFeature("android.software.xr.api.openxr", true);
+    }
+  }
+
+  /**
    * A device always has a keyboard chosen: {@code Settings.Secure.DEFAULT_INPUT_METHOD} and {@code
    * ENABLED_INPUT_METHODS} name it. Robolectric leaves both unset, and launchers that tune their
    * search field to the keyboard (KISS reads the default's id and lower-cases it) throw on the
@@ -515,6 +534,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Permissions.grantInstallTime(app);
       bluetoothOn(app);
       watchFeature(app);
+      formFactorFeatures(app);
       inputMethod(app);
       displayModes(app);
       userUnlocked(app);

@@ -42,6 +42,7 @@ dependencies {
   api(project(":simulator-wearable"))
   api(project(":simulator-mobile"))
   api(project(":simulator-wear"))
+  api(project(":simulator-car"))
   api(project(":simulator-gms-ads"))
   api(project(":simulator-gms-auth"))
   api(project(":simulator-gms-cast"))

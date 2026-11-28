@@ -808,6 +808,8 @@ class AndroidSimulatorCommand(
     // the projected one runs. Without one (a launcher that is itself projected, or a forced
     // `--form-factor glimmer`), the launcher does.
     val launchActivity = detected.projectedActivity.takeIf { formFactor == ApkFormFactor.GLIMMER }
+    // Launched as a phone, a glasses app's phone half has its glasses connected to project onto.
+    val projectedGlasses = detected.projectedActivity != null && formFactor == ApkFormFactor.PHONE
     if (formFactor != ApkFormFactor.PHONE) {
       System.err.println(
         "compose-preview android-simulator: ${formFactor.id} ${if (hostApk == null) "device" else "app"}; " +
@@ -967,6 +969,7 @@ class AndroidSimulatorCommand(
         formFactor = formFactor.id,
         globalStatusBar = globalStatusBar,
         launchActivity = launchActivity,
+        projectedGlasses = projectedGlasses,
         device = device,
         network = network,
         image = image,
@@ -2183,6 +2186,10 @@ class AndroidSimulatorCommand(
     val globalStatusBar: Boolean = false,
     /** The activity to start instead of the launcher: a Glimmer app's projected activity. */
     val launchActivity: String? = null,
+    /**
+     * Connect a pair of AI glasses (a projected display) to the phone: a glasses app's phone half.
+     */
+    val projectedGlasses: Boolean = false,
     val fontScale: String?,
     val headless: Boolean,
     val control: Boolean,
@@ -2895,6 +2902,7 @@ class AndroidSimulatorCommand(
       val properties =
         SimulatorJvm.baseProperties(options.sdk, options.qualifiers, options.formFactor)
       options.launchActivity?.let { properties["composeai.simulator.launchActivity"] = it }
+      if (options.projectedGlasses) properties["composeai.simulator.projectedGlasses"] = "true"
       options.device?.let { properties["composeai.simulator.device"] = it }
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
@@ -2966,6 +2974,7 @@ class AndroidSimulatorCommand(
             qualifiers = pairQualifiers ?: ApkFormFactor.WEAR.qualifiers,
             formFactor = ApkFormFactor.WEAR.id,
             launchActivity = null,
+            projectedGlasses = false,
             device = null,
             displays = emptyList(),
             widgets = emptyList(),
@@ -3097,10 +3106,12 @@ class AndroidSimulatorCommand(
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
-        --form-factor <f>     phone | wear | glimmer | xr; detected from the APK when absent.
+        --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.
                               phone ${ApkFormFactor.PHONE.qualifiers}, wear ${ApkFormFactor.WEAR.qualifiers}
                               (drawn round), glimmer ${ApkFormFactor.GLIMMER.qualifiers},
-                              xr ${ApkFormFactor.XR.qualifiers} (a home-space panel).
+                              xr ${ApkFormFactor.XR.qualifiers} (a home-space panel),
+                              car ${ApkFormFactor.CAR.qualifiers} (a Car App Library
+                              app's templates, drawn by the simulator's car host).
         --device <preset>     Start as phone, foldable (open, with its fold), foldable-folded,
                               tablet or desktop, at hdpi; in place of --qualifiers.
         --network <mode>      Start on wifi (default), cellular (metered), ethernet, vpn,

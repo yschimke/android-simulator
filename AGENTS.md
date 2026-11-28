@@ -1,7 +1,7 @@
 # AGENTS.md
 
 This repository owns `android-simulator`: the Robolectric-backed Android app simulator runtime
-(`simulator/core`, `simulator/wearable`, `simulator/mobile`, `simulator/wear`,
+(`simulator/core`, `simulator/wearable`, `simulator/mobile`, `simulator/wear`, `simulator/car`,
 `simulator/gms-auth`, `simulator/firebase*`, `simulator/host`), its host controller and virtual
 ADB/gRPC device CLI (`simulator/cli`), and the desktop `host-natives/` library recipes. Extracted
 from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
