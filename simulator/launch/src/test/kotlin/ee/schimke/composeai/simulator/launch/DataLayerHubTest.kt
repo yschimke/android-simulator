@@ -48,4 +48,52 @@ class DataLayerHubTest {
     assertEquals("com.w", DataLayerHub.helloPackage(hello))
     assertEquals(null, DataLayerHub.helloPackage("""{"type":"message"}""".toByteArray()))
   }
+
+  @Test
+  fun `a request to an app not running starts it and reaches it once it joins`() {
+    val started = java.util.concurrent.CopyOnWriteArrayList<String>()
+    DataLayerHub(
+        startOnDemand = { pkg ->
+          started += pkg
+          pkg == "com.b"
+        },
+      )
+      .start()
+      .use { hub ->
+        val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val aOut = DataOutputStream(a.getOutputStream())
+        send(aOut, """{"type":"hello","from":"com.a"}""")
+        val request = """{"type":"request","from":"com.a","to":"com.b","id":1,"op":"ping"}"""
+        send(aOut, request)
+        send(aOut, """{"type":"request","from":"com.a","to":"com.b","id":2,"op":"ping"}""")
+        while (started.isEmpty()) Thread.sleep(10)
+        // Asked once, however many requests wait.
+        assertEquals(listOf("com.b"), started.toList())
+        val b = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        val bIn = DataInputStream(b.getInputStream())
+        send(DataOutputStream(b.getOutputStream()), """{"type":"hello","from":"com.b"}""")
+        assertEquals(request, read(bIn))
+        assertEquals(
+          """{"type":"request","from":"com.a","to":"com.b","id":2,"op":"ping"}""",
+          read(bIn),
+        )
+        a.close()
+        b.close()
+      }
+  }
+
+  @Test
+  fun `a request to an app the device cannot start goes out as before`() {
+    DataLayerHub(startOnDemand = { false }).start().use { hub ->
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val c = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val cIn = DataInputStream(c.getInputStream())
+      while (hub.connected < 2) Thread.sleep(10)
+      val request = """{"type":"request","from":"com.a","to":"com.x","id":1,"op":"ping"}"""
+      send(DataOutputStream(a.getOutputStream()), request)
+      assertEquals(request, read(cIn))
+      a.close()
+      c.close()
+    }
+  }
 }

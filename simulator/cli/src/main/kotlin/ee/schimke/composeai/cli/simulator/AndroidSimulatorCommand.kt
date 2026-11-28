@@ -107,6 +107,7 @@ class AndroidSimulatorCommand(
             "--install",
             "--app",
             "--home",
+            "--apps",
           )
           .filter { flag -> args.any { it == flag } }
       if (clash.isNotEmpty()) {
@@ -146,12 +147,25 @@ class AndroidSimulatorCommand(
           .also { if (!it.apk.isFile) fail("no such APK for --app: ${it.apk}") }
       }
     val positional = environment.firstPositional(args)?.let { File(it).absoluteFile }
-    // `--home <launcher.apk>`: the device's home screen is that app's, not the simulator's.
+    // `--apps <dir>`: every APK in it installed on the phone, each started only when needed.
+    val appDir = args.flagValue("--apps")?.let { AppDirectory(File(it).absoluteFile) }
+    val dirApps =
+      appDir
+        ?.let { dir ->
+          runCatching {
+            dir.refresh { System.err.println("compose-preview android-simulator: --apps: $it") }
+          }
+            .getOrElse { fail(it.message ?: "$it") }
+        }
+        .orEmpty()
+    // `--home <launcher.apk>`: the device's home screen is that app's, not the simulator's. With
+    // `--apps`, a package of the directory names its APK.
     val homeApk =
-      args
-        .flagValue("--home")
-        ?.let { File(it).absoluteFile }
-        ?.also { if (!it.isFile) fail("no such APK for --home: $it") }
+      args.flagValue("--home")?.let { home ->
+        File(home).absoluteFile.takeIf { it.isFile }
+          ?: dirApps.firstOrNull { it.packageName == home }?.let { appDir!!.apk(it).absoluteFile }
+          ?: fail("no such APK for --home: $home")
+      }
     if (homeApk != null) {
       val clash =
         listOf("--launcher", "--widget", "--adb", "--tile", "--watchface").filter { flag ->
@@ -1038,7 +1052,13 @@ class AndroidSimulatorCommand(
         DeviceHost(virtual, grpcPort, control = control != null, initialApk = hostApk).run(),
       )
     }
-    if (hostApk == null && scenarioFile == null && installs.isEmpty() && appSpecs.isEmpty()) {
+    if (
+      hostApk == null &&
+        scenarioFile == null &&
+        installs.isEmpty() &&
+        appSpecs.isEmpty() &&
+        appDir == null
+    ) {
       val command = bootCommand(systemApk)
       if (verbose)
         System.err.println("compose-preview android-simulator: ${command.joinToString(" ")}")
@@ -1059,6 +1079,10 @@ class AndroidSimulatorCommand(
         "--pair pairs a watch with a phone app; this is a Wear app (use --app to say which is which)",
       )
     }
+    // `--apps <dir> --index`: each app the index has not seen run, started on its own, headless
+    // and without an activity, long enough to tell its label and launcher icons; then exit.
+    if (appDir != null && "--index" in args)
+      finish(indexApps(appDir, options, ::conversionOf, ::supervise))
     val topology = buildList {
       add(
         if (positional == null && appSpecs.isNotEmpty()) appSpecs.first()
@@ -1072,6 +1096,15 @@ class AndroidSimulatorCommand(
       if (homeApk != null && none { it.device == first.device && it.apk == homeApk }) {
         add(LaunchTopology.App(first.device, homeApk))
       }
+      // The directory's other apps: installed on the first device, none of them started.
+      val present = filter { it.device == first.device }.map { ApkFormFactor.packageOf(it.apk) }
+      for (app in dirApps) {
+        if (app.packageName in present) continue
+        add(LaunchTopology.App(first.device, appDir!!.apk(app).absoluteFile, lazy = true))
+      }
+    }
+    if (appDir != null && LaunchTopology.isWatch(topology.first().device)) {
+      fail("--apps installs a phone's apps; this device is a watch")
     }
     if (homeApk != null && LaunchTopology.isWatch(topology.first().device)) {
       fail("--home sets a phone's home app; this device is a watch")
@@ -1147,7 +1180,7 @@ class AndroidSimulatorCommand(
     }
 
     // A lone --app still names its device, which a plain launch would call the phone.
-    if (topology.size > 1 || appSpecs.isNotEmpty()) {
+    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
       val exit =
         if (scenarioFile != null) {
           ScenarioRunner.runWithPairedSession(
@@ -1167,6 +1200,7 @@ class AndroidSimulatorCommand(
               onPrimary = { if (live != null && liveWatch) watch(live, it) },
               input = input,
               output = output,
+              appDir = appDir,
             )
           }
         } else {
@@ -1179,6 +1213,7 @@ class AndroidSimulatorCommand(
             supervise = { name, conv, own, emit -> supervise(name, conv, own, emit) },
             onNames = { first -> reloadable = first },
             onPrimary = { if (live != null && liveWatch) watch(live, it) },
+            appDir = appDir,
           )
         }
       live?.close()
@@ -1269,6 +1304,8 @@ class AndroidSimulatorCommand(
     onPrimary: (SimulatorSupervisor) -> Unit,
     input: java.io.Reader = System.`in`.reader(Charsets.UTF_8),
     output: (String) -> Unit = PairedLaunch::emit,
+    /** `--apps`: the directory whose apps are [topology]'s lazy ones, and their index. */
+    appDir: AppDirectory? = null,
   ): Int {
     val (names, aliases) =
       runCatching {
@@ -1280,17 +1317,33 @@ class AndroidSimulatorCommand(
     val devices = LaunchTopology.devices(topology)
     val primaryDevice = topology.first().device
     val dataLayer = if (devices.size > 1) DataLayerHub().start() else null
+    // Set once the session is made: the hub starts a lazy app through it.
+    var session: PairedLaunch? = null
+    val packages = topology.map { ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension }
     val buses =
       devices
         .filter { device -> topology.count { it.device == device } > 1 }
-        .associateWith { DataLayerHub().start() }
+        .associateWith { device ->
+          val lazy = topology.indices.filter { topology[it].device == device && topology[it].lazy }
+          if (lazy.isEmpty()) return@associateWith DataLayerHub().start()
+          DataLayerHub(
+              startOnDemand = { pkg ->
+                val i = lazy.firstOrNull { packages[it] == pkg }
+                // Started off the hub's thread: a first start converts the APK's classes.
+                if (i != null) Thread({ session?.ensure(names[i]) }, "start-$pkg").start()
+                i != null
+              },
+              onFrame = { frame -> appDir?.let { learnFrom(it, frame) } },
+            )
+            .start()
+        }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
       buses.keys.associateWith {
         java.nio.file.Files.createTempDirectory("compose-preview-$it-sdcard").toFile()
       }
     val hasWatch = devices.any(LaunchTopology::isWatch)
-    val supervisors = topology.mapIndexed { i, app ->
+    fun optionsOf(app: LaunchTopology.App): Options {
       var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
@@ -1305,31 +1358,152 @@ class AndroidSimulatorCommand(
                       it.apk.path
                     },
                   "composeai.simulator.device.sdcard" to sdcards.getValue(app.device).path,
-                ),
+                ) +
+                // What the device's lazy apps told when they last ran: their labels and icons.
+                (if (appDir != null && topology.any { it.device == app.device && it.lazy })
+                  mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)
+                else emptyMap()),
           )
       }
-      val emit = { line: String ->
-        screens.follow(line)
-        output(line)
-      }
-      names[i] to supervise(names[i], if (i == 0) first else conversionOf(app.apk), own, emit)
+      return own
     }
+    val emit = { line: String ->
+      screens.follow(line)
+      output(line)
+    }
+    val supervisors =
+      topology.indices
+        .filter { !topology[it].lazy }
+        .map { i ->
+          names[i] to
+            supervise(
+              names[i],
+              if (i == 0) first else conversionOf(topology[i].apk),
+              optionsOf(topology[i]),
+              emit,
+            )
+        }
+    val onDemand =
+      topology.indices
+        .filter { topology[it].lazy }
+        .associate { i ->
+          names[i] to
+            {
+              System.err.println("compose-preview android-simulator: starting ${packages[i]}")
+              supervise(names[i], conversionOf(topology[i].apk), optionsOf(topology[i]), emit)
+            }
+        }
     onPrimary(supervisors.first().second)
-    val exit =
+    val paired =
       PairedLaunch(
-          supervisors,
-          control = options.control,
-          aliases = screens.aliases,
-          // The first device's screen, whichever of its apps shows.
-          primary = primaryDevice.takeIf { it in screens.aliases } ?: names.first(),
-          input = input,
-          output = output,
-        )
-        .run()
+        supervisors,
+        control = options.control,
+        aliases = screens.aliases,
+        // The first device's screen, whichever of its apps shows.
+        primary = primaryDevice.takeIf { it in screens.aliases } ?: names.first(),
+        input = input,
+        output = output,
+        onDemand = onDemand,
+        onDemandEnded = { name ->
+          val i = names.indexOf(name)
+          if (i >= 0) buses[topology[i].device]?.abandon(packages[i])
+        },
+      )
+    session = paired
+    val exit = paired.run()
     dataLayer?.close()
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
     return exit
+  }
+
+  /**
+   * `--apps <dir> --index`: runs each of [appDir]'s apps not yet learned, one at a time, on a
+   * device bus of its own with nothing started, until it tells its label and icons (or
+   * [INDEX_TIMEOUT_S] passes), and keeps them in the index. 0 when every app with a launcher
+   * activity is learned.
+   */
+  private fun indexApps(
+    appDir: AppDirectory,
+    options: Options,
+    conversionOf: (File) -> Conversion,
+    supervise: (String, Conversion, Options, (String) -> Unit) -> SimulatorSupervisor,
+  ): Int {
+    val todo = appDir.apps().filter { it.label == null && it.launchers.isNotEmpty() }
+    System.err.println(
+      "compose-preview android-simulator: indexing ${todo.size} of ${appDir.apps().size} apps in ${appDir.dir}",
+    )
+    var missed = 0
+    for (app in todo) {
+      val learned = java.util.concurrent.CompletableFuture<Unit>()
+      val hub =
+        DataLayerHub(
+            onFrame = { frame ->
+              learnFrom(appDir, frame)
+              if (
+                (frame["from"] as? JsonPrimitive)?.contentOrNull == app.packageName &&
+                  (frame["event"] as? JsonPrimitive)?.contentOrNull == "label"
+              ) {
+                learned.complete(Unit)
+              }
+            },
+          )
+          .start()
+      val own =
+        options.copy(
+          noLaunch = true,
+          launcher = false,
+          headless = true,
+          control = false,
+          widgets = emptyList(),
+          properties =
+            options.properties - HOME_PROPERTY +
+              mapOf(
+                "composeai.simulator.device.bus" to hub.port.toString(),
+                "composeai.simulator.device.peers" to "",
+              ),
+        )
+      val supervisor = supervise(app.packageName, conversionOf(appDir.apk(app)), own) {}
+      supervisor.start()
+      val ok = runCatching {
+        learned.get(INDEX_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
+      }
+        .isSuccess
+      supervisor.destroy()
+      hub.close()
+      val label = appDir.apps().firstOrNull { it.packageName == app.packageName }?.label
+      if (ok) {
+        System.err.println("compose-preview android-simulator: indexed ${app.packageName}: $label")
+      } else {
+        missed++
+        System.err.println(
+          "compose-preview android-simulator: ${app.packageName} told no label within ${INDEX_TIMEOUT_S}s",
+        )
+      }
+    }
+    return if (missed == 0) 0 else 1
+  }
+
+  /**
+   * A device bus frame [appDir]'s index learns from: an app's `label` broadcast, its label and
+   * launcher icons as it draws them.
+   */
+  private fun learnFrom(appDir: AppDirectory, frame: JsonObject) {
+    fun str(o: JsonObject?, key: String) = (o?.get(key) as? JsonPrimitive)?.contentOrNull
+    if (str(frame, "type") != "broadcast" || str(frame, "event") != "label") return
+    val from = str(frame, "from") ?: return
+    val body = frame["body"] as? JsonObject
+    val icons =
+      (body?.get("icons") as? JsonObject)
+        ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+        ?.toMap()
+        .orEmpty()
+    val texts =
+      (body?.get("texts") as? JsonObject)
+        ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+        ?.toMap()
+        .orEmpty()
+    appDir.learn(from, str(body, "label"), icons, texts)
   }
 
   /** An APK's converted classes, and what getting them cost: a cache hit, or a conversion. */
@@ -1696,6 +1870,12 @@ class AndroidSimulatorCommand(
 
     /** The device's home app's package (`--home`), `DeviceHome.PROPERTY` in the simulator. */
     const val HOME_PROPERTY = "composeai.simulator.device.home"
+
+    /** `--apps`'s index, from which a device's apps preload what its lazy apps last told. */
+    const val DEVICE_INDEX_PROPERTY = "composeai.simulator.device.index"
+
+    /** How long `--index` waits for each app to tell its label and icons. */
+    const val INDEX_TIMEOUT_S = 180L
 
     /**
      * Jars whose classes the converter looks types up in after the APK's own (`ApkClassConverter`).
@@ -2180,6 +2360,15 @@ class AndroidSimulatorCommand(
                               from an app's root and `am start -c ...HOME`. It holds the
                               HOME role and lists and starts the device's apps. With no
                               app, the device boots to it.
+        --apps <dir>          Install every APK in <dir> on the phone, none started until
+                              needed: a launcher's tap, another app's call into one (a
+                              service, provider, broadcast or activity), or a command to
+                              "phone/<package>". The index in <dir>/.android-simulator keeps
+                              their manifests and, once each has run, its label and icons,
+                              and follows APKs added, replaced or removed. With no APK or
+                              --home, the device boots to its home screen. With --index,
+                              each app not yet indexed runs once, headless, to tell its
+                              label and icons, and the command exits.
         --app <device>:<apk>  Run an app on a device (repeatable): the whole topology, as
                               --app phone:a.apk --app phone:b.apk --app watch:w.apk. A device
                               named watch (or watch-…) is a Wear OS watch, any other a phone.

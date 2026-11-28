@@ -172,6 +172,7 @@ final class DeviceApps {
           public void onActivityDestroyed(Activity activity) {}
         });
     navigator.addSystemUi(this::handle);
+    preloadIndex();
     DeviceBus.onBroadcast(EVENT, this::heard);
     DeviceBus.onBroadcast(LABEL, this::heardLabel);
     DeviceBus.on(
@@ -292,10 +293,76 @@ final class DeviceApps {
     return labels.get(packageName);
   }
 
+  /** {@code --apps}'s index: what the device's apps told when they last ran ({@link #preloadIndex}). */
+  static final String INDEX_PROPERTY = "composeai.simulator.device.index";
+
+  /** Apps whose label and icons came from the index: each tells its own when it runs. */
+  private static final Set<String> preloaded = ConcurrentHashMap.newKeySet();
+
+  /**
+   * The labels, launcher icons and label resources each of the device's other apps told when it
+   * last ran, from {@code --apps}'s index: a launcher (this app's {@link HomeScreen}, or a launcher
+   * app's {@code PackageManager} and {@code LauncherApps}) shows them before the app has started.
+   */
+  private void preloadIndex() {
+    String path = System.getProperty(INDEX_PROPERTY);
+    if (path == null || path.isEmpty()) return;
+    java.io.File index = new java.io.File(path);
+    JSONObject root;
+    try {
+      root = new JSONObject(new String(java.nio.file.Files.readAllBytes(index.toPath())));
+    } catch (java.io.IOException | JSONException e) {
+      System.err.println("device: cannot read the app index " + index + ": " + e);
+      return;
+    }
+    org.json.JSONArray apps = root.optJSONArray("apps");
+    if (apps == null) return;
+    java.io.File base = index.getParentFile();
+    for (int i = 0; i < apps.length(); i++) {
+      JSONObject entry = apps.optJSONObject(i);
+      if (entry == null) continue;
+      String pkg = entry.optString("package");
+      if (pkg.isEmpty() || pkg.equals(app.getPackageName()) || !DevicePeers.isPeer(pkg)) continue;
+      JSONObject texts = entry.optJSONObject("texts");
+      if (texts != null) {
+        for (java.util.Iterator<String> it = texts.keys(); it.hasNext(); ) {
+          String id = it.next();
+          try {
+            DevicePeers.putText(pkg, Integer.parseInt(id), texts.optString(id));
+          } catch (NumberFormatException e) {
+            // Not a resource id: left out.
+          }
+        }
+      }
+      Map<String, byte[]> drawn = new java.util.HashMap<>();
+      JSONObject files = entry.optJSONObject("icons");
+      if (files != null) {
+        for (java.util.Iterator<String> it = files.keys(); it.hasNext(); ) {
+          String activity = it.next();
+          try {
+            drawn.put(
+                activity,
+                java.nio.file.Files.readAllBytes(
+                    new java.io.File(base, files.optString(activity)).toPath()));
+          } catch (java.io.IOException e) {
+            // A missing icon: the default one shows until the app runs.
+          }
+        }
+      }
+      String label = entry.isNull("label") ? null : entry.optString("label", null);
+      if (label == null && drawn.isEmpty()) continue;
+      if (label != null) labels.put(pkg, label);
+      icons.put(pkg, drawn);
+      preloaded.add(pkg);
+      registerIcons(pkg, drawn);
+    }
+  }
+
   private void heardLabel(String from, JSONObject body) {
     String label = body.isNull("label") ? null : body.optString("label");
     if (label == null) return;
-    boolean known = label.equals(labels.put(from, label)) && icons.containsKey(from);
+    boolean known =
+        label.equals(labels.put(from, label)) && icons.containsKey(from) && !preloaded.remove(from);
     Map<String, byte[]> drawn = new java.util.HashMap<>();
     JSONObject sent = body.optJSONObject("icons");
     if (sent != null) {
@@ -375,16 +442,46 @@ final class DeviceApps {
     // The URIs the intent grants, the other app may now open (DeviceProviders).
     DeviceProviders.grantFrom(intent, packageName);
     JSONObject window = windowBounds();
-    goBackground();
-    DeviceBus.broadcast(
-        EVENT,
+    JSONObject handOver =
         new Protocol.Json()
             .put("to", packageName)
             .put("intent", intent == null ? null : Parcels.encode(intent))
             .put("result", resultId == 0 ? null : resultId)
             .put("window", window)
-            .object());
-    return new Protocol.Json().put("package", packageName).put("onScreen", true).object();
+            .object();
+    if (DeviceBus.isRunning(packageName)) {
+      goBackground();
+      DeviceBus.broadcast(EVENT, handOver);
+      return new Protocol.Json().put("package", packageName).put("onScreen", true).object();
+    }
+    // Installed but not running (--apps): started now, as the system starts an app's process
+    // for an activity of it. This app stays on screen until the other can take it.
+    protocol.event(
+        "appStarting", new Protocol.Json().put("package", packageName).object());
+    android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    DeviceBus.whenRunning(packageName)
+        .whenComplete(
+            (answer, failure) ->
+                main.post(
+                    () -> {
+                      if (failure != null) {
+                        protocol.event(
+                            "error",
+                            new Protocol.Json()
+                                .put("kind", "appStart")
+                                .put("package", packageName)
+                                .put("message", String.valueOf(failure))
+                                .object());
+                        return;
+                      }
+                      goBackground();
+                      DeviceBus.broadcast(EVENT, handOver);
+                    }));
+    return new Protocol.Json()
+        .put("package", packageName)
+        .put("onScreen", false)
+        .put("starting", true)
+        .object();
   }
 
   /**

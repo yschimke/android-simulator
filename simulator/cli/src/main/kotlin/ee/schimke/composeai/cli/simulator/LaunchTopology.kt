@@ -16,8 +16,11 @@ import kotlinx.serialization.json.booleanOrNull
  */
 internal object LaunchTopology {
 
-  /** One app of the topology, on [device]. */
-  data class App(val device: String, val apk: File)
+  /**
+   * One app of the topology, on [device]. A [lazy] app (`--apps`) is installed but its simulator is
+   * started only when something needs it.
+   */
+  data class App(val device: String, val apk: File, val lazy: Boolean = false)
 
   /** A device name: lower case, a letter first; `watch` or `watch-…` is a Wear OS watch. */
   private val DEVICE = Regex("[a-z][a-z0-9-]*")
