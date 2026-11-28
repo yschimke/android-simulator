@@ -200,22 +200,13 @@ val tileRendererRJar =
     from(tileRendererR.output)
   }
 
-val simulatorJvmLibs =
-  configurations.create("simulatorJvmLibs") {
-    isCanBeResolved = true
-    isCanBeConsumed = false
-    isTransitive = false
-  }
-
-dependencies { add("simulatorJvmLibs", libs.compose.remote.core) }
-
 dependencies {
   runtimeOnly(
     files(unpackTileRenderer.flatMap { it.jars }.map { dir -> dir.asFileTree.files.sorted() })
       .builtBy(unpackTileRenderer),
   )
   runtimeOnly(files(tileRendererRJar.flatMap { it.archiveFile }).builtBy(tileRendererRJar))
-  runtimeOnly(files(simulatorJvmLibs))
+  runtimeOnly(libs.compose.remote.core) { isTransitive = false }
 }
 
 @CacheableTask

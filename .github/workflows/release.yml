@@ -1,0 +1,176 @@
+name: Release
+
+# release-please cuts a DRAFT release; the distribution lane attaches the tarball; only then is
+# the release published. A failed build never leaves a tag whose distribution asset does not exist.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish_tag:
+        description: >-
+          Run the distribution lane for an EXISTING release tag (e.g. v0.2.0) instead of cutting a
+          new release, to recover a release whose upload died. Leave empty for the normal run.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "release-${{ github.ref }}-${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(main): release ') && github.sha || 'updates' }}"
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      publish: ${{ steps.plan.outputs.publish }}
+      publish_tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        if: ${{ !inputs.publish_tag }}
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-pull-request: true
+
+      - name: Ensure the release tag exists for the draft
+        if: ${{ !cancelled() && steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/{owner}/{repo}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "tag ${TAG} already exists"
+            exit 0
+          fi
+          gh api --method POST "repos/{owner}/{repo}/git/refs" \
+            -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" >/dev/null
+
+      - name: Plan what this run publishes
+        id: plan
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PUBLISH_TAG: ${{ inputs.publish_tag }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PUBLISH_TAG}" ]; then
+            gh release view "${PUBLISH_TAG}" --json isDraft >/dev/null || {
+              echo "::error::no release for tag ${PUBLISH_TAG}"
+              exit 1
+            }
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${PUBLISH_TAG}" >> "$GITHUB_OUTPUT"
+          elif [ "${RELEASE_CREATED}" = "true" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-distributions:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.publish_tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.publish_tag }}
+          persist-credentials: false
+
+      - name: Derive version from tag
+        run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Build the distribution
+        run: ./gradlew :simulator-cli:distTar
+
+      - name: Upload the distribution
+        run: >-
+          gh release upload "${TAG}" --clobber
+          "simulator/cli/build/distributions/android-simulator-${SIMULATOR_VERSION}.tar.gz"
+
+  finish-release:
+    needs: [release-please, publish-distributions]
+    if: ${{ !cancelled() && needs.publish-distributions.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the draft GitHub release
+        run: gh release edit "${{ needs.release-please.outputs.publish_tag }}" --draft=false --latest
+
+  update-release-pr:
+    needs: [release-please, finish-release]
+    if: >-
+      ${{ !cancelled()
+      && !inputs.publish_tag
+      && (needs.release-please.outputs.release_created != 'true'
+      || needs.finish-release.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release-pr
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true
+
+      - name: Run the release PR's checks
+        if: ${{ steps.release-pr.outputs.pr != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_PR_JSON: ${{ steps.release-pr.outputs.pr }}
+        run: |
+          set -euo pipefail
+          RELEASE_BRANCH="$(jq -r .headBranchName <<<"$RELEASE_PR_JSON")"
+          RELEASE_PR="$(jq -r .number <<<"$RELEASE_PR_JSON")"
+          gh workflow run ci.yml --ref "$RELEASE_BRANCH"
+          gh workflow run pr-title.yml --ref "$RELEASE_BRANCH" -f pr="$RELEASE_PR"
+          gh workflow run no-agent-attribution.yml --ref "$RELEASE_BRANCH" -f pr="$RELEASE_PR"
