@@ -96,19 +96,19 @@ internal object SimulatorRuntimeSupport {
   const val LIB_DAEMON_ANDROID = "lib-daemon-android"
 
   /**
-   * The Robolectric runtime the simulator runs apps on. An explicit
-   * `-Dcomposeai.cli.libDaemonAndroidDir` wins, as compose-preview passes it; then the
-   * distribution's own `lib-robolectric/`; then `lib-daemon-android/`, after [ensureDaemonSidecar]
-   * has had the chance to provision it. Empty when none has jars.
+   * The Robolectric runtime the simulator runs apps on. Prefers the distribution's own
+   * `lib-robolectric/` (or an explicit `-Dcomposeai.cli.libRobolectricDir` override) so the
+   * simulator always runs against the Robolectric version it was built with, even when an older
+   * `compose-preview` launcher forwards `-Dcomposeai.cli.libDaemonAndroidDir`. Falls back to
+   * `lib-daemon-android/` (after [ensureDaemonSidecar] has had the chance to provision it) when no
+   * `lib-robolectric/` is present. Empty when none has jars.
    */
   fun locateRobolectricJars(ensureDaemonSidecar: () -> Boolean): List<File> {
-    if (System.getProperty(sidecarSysprop(LIB_DAEMON_ANDROID)).isNullOrBlank()) {
-      locateSidecarJars(LIB_ROBOLECTRIC)
-        .takeIf { it.isNotEmpty() }
-        ?.let {
-          return it
-        }
-    }
+    locateSidecarJars(LIB_ROBOLECTRIC)
+      .takeIf { it.isNotEmpty() }
+      ?.let {
+        return it
+      }
     if (!ensureDaemonSidecar()) return emptyList()
     return locateSidecarJars(LIB_DAEMON_ANDROID)
   }

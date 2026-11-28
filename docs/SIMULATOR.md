@@ -82,8 +82,8 @@ compose-preview android-simulator app.apk
      classpath: lib-simulator/  (Robolectric simulator + :simulator-host, :simulator-core,
                                  :simulator-wearable, :simulator-mobile, :simulator-wear)
                 lib-robolectric/  (Robolectric 4.x + native graphics, androidx.test; staged by
-                                   :simulator-cli, or compose-preview's lib-daemon-android/ when it
-                                   passes -Dcomposeai.cli.libDaemonAndroidDir)
+                                   :simulator-cli, with compose-preview's lib-daemon-android/ as
+                                   fallback when lib-robolectric/ is absent)
                 android.jar
      LaunchMain ─► SimulatorMain app.apk classes.jar
                      └─ SimulatorControl (RemoteControl)
