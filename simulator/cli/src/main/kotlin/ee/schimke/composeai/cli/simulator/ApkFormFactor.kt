@@ -98,7 +98,7 @@ internal enum class ApkFormFactor(
      * cannot be read.
      */
     fun inspect(apk: File): Detected =
-      decode(FileFacts.remember(apk, "form-factor-4") { encode(inspectNow(apk)) })
+      decode(FileFacts.remember(apk, "form-factor-5") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
 
     /** [Detected] as one line of `key=value` pairs, for [FileFacts]. */
