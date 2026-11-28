@@ -519,6 +519,25 @@ class WarmCompilerTest {
   }
 
   @Test
+  fun `a source configured outside src is watched too`() = fixture { project ->
+    project.write("shared/src/commonMain/kotlin/Home.kt", "fun Home() {}")
+    val outside = project.write("shared-code/Shared.kt", "fun shared() {}")
+    val warm = compiler(project)
+    warm.captured(
+      "w: Kotlin compiler args: -classpath /libs/a.jar -d ${project.path}/shared/build/classes " +
+        "-module-name App:shared ${outside.path} " +
+        "-Xplugin=/cache/kotlin-scripting-compiler-embeddable-2.4.21.jar",
+    )
+    warm.built()
+
+    outside.writeText("fun shared() { println() }")
+
+    // Seen as an edit: it goes on to compile, and finds no compiler in the (empty) Gradle cache.
+    val result = assertIs<WarmCompiler.Result.Fallback>(warm.compile())
+    assertTrue("no kotlin-compiler-embeddable" in result.reason, result.reason)
+  }
+
+  @Test
   fun `a file no compilation lists goes to Gradle`() = fixture { project ->
     project.write("shared/src/commonMain/kotlin/Home.kt", "fun Home() {}")
     val other = project.write("shared/src/jvmMain/kotlin/Desktop.kt", "fun desktop() {}")
