@@ -2442,14 +2442,27 @@ class AndroidSimulatorCommand(
       (args.flagValue("--module") ?: "app").let { if (it.startsWith(":")) it else ":$it" }
     val workDir = java.nio.file.Files.createTempDirectory("compose-preview-live").toFile()
     Runtime.getRuntime().addShutdownHook(Thread { workDir.deleteRecursively() })
-    return LiveReload(
-      projectDir = project,
-      module = module,
-      variant = args.flagValue("--variant") ?: "debug",
-      gradleArguments = args.flagValuesAll("--gradle-arg"),
-      workDir = workDir,
-      log = { System.err.println(it) },
-    )
+    lateinit var live: LiveReload
+    val warm =
+      if ("--no-warm-compile" in args) null
+      else
+        WarmCompiler(
+          projectDir = project,
+          workDir = File(workDir, "warm"),
+          log = { System.err.println(it) },
+          sourceDirs = { live.sourceDirs() },
+        )
+    live =
+      LiveReload(
+        projectDir = project,
+        module = module,
+        variant = args.flagValue("--variant") ?: "debug",
+        gradleArguments = args.flagValuesAll("--gradle-arg"),
+        workDir = workDir,
+        log = { System.err.println(it) },
+        warm = warm,
+      )
+    return live
   }
 
   /**
@@ -3223,6 +3236,10 @@ class AndroidSimulatorCommand(
         --module <name>       With --project: the app module (default app).
         --variant <name>      With --project: the variant (default debug).
         --live                With --project: reload after every edit to the sources.
+        --no-warm-compile     With --project: compile every reload with Gradle. By default an
+                              edit to .kt files alone compiles those files in a warm Kotlin
+                              compiler (the project's own version, from the Gradle cache), and
+                              Gradle compiles whatever that cannot.
         --gradle-arg <arg>    With --project: a Gradle argument (repeatable), e.g.
                               --max-workers=2 or --configuration-cache.
         --standby             Keep a second simulator JVM prepared up to the app's own code,
