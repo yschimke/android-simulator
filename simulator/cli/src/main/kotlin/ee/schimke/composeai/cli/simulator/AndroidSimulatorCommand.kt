@@ -510,7 +510,7 @@ class AndroidSimulatorCommand(
         LibraryRelocations.ensure(
           entry.classesJar,
           LibraryRelocations.stamp(relocationRuntime, contextJar),
-        ) { out ->
+        ) { out, previous ->
           val process =
             ProcessBuilder(
                 // The APK's classes are parsed here too: in the sandbox, writing only beside them.
@@ -524,6 +524,7 @@ class AndroidSimulatorCommand(
                     runtime = relocationRuntime,
                     boundary = simulatorJars,
                     context = contextJar,
+                    previous = previous,
                   ),
                   write = setOf(out.absoluteFile.parentFile),
                 ),
@@ -560,18 +561,27 @@ class AndroidSimulatorCommand(
               else ")"),
           )
           convert(
-            java,
-            converterJars,
-            apk,
-            out,
-            androidJar,
-            previous,
-            contextJars,
-            providedTestJars,
-            // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
-            // writing only its cache entry.
-            processBuilder = { ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile))) },
-          )
+              java,
+              converterJars,
+              apk,
+              out,
+              androidJar,
+              previous,
+              contextJars,
+              providedTestJars,
+              // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
+              // writing only its cache entry.
+              processBuilder = {
+                ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile)))
+              },
+            )
+            .also {
+              // The previous build's relocation, for this one to copy its unchanged classes from:
+              // kept now, while that entry is held, since the cache prunes it after this.
+              if (previous != null && relocationEnabled && context == null) {
+                LibraryRelocations.keepPrevious(previous, out.absoluteFile.parentFile)
+              }
+            }
         }
       // Once per entry: a second lock on the same file from this process throws
       // (OverlappingFileLockException), as an update to an APK already running would.

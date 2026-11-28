@@ -24,6 +24,9 @@ import kotlinx.serialization.json.jsonPrimitive
  *   classes.jar                          the converted classes (and the incremental index's input)
  *   relocation-<stamp>.json              what the relocation decided, for these runtime jars
  *   classes-relocated-<stamp>.jar        the jar the simulator runs, when anything was relocated
+ *   classes-relocated-<stamp>.jar.renames  the digest of the renames that jar was written with
+ *   previous-*                           the previous build's jars, between its conversion and
+ *                                        this relocation, which copies its unchanged classes
  * ```
  *
  * Kept out of the converter stamp on purpose: the decision depends on the simulator's own jars,
@@ -35,6 +38,11 @@ internal object LibraryRelocations {
   const val RUNTIME_PROPERTY = "composeai.simulator.relocation.runtime"
   const val BOUNDARY_PROPERTY = "composeai.simulator.relocation.boundary"
   const val CONTEXT_PROPERTY = "composeai.simulator.relocation.context"
+  const val PREVIOUS_PROPERTY = "composeai.simulator.relocation.previous"
+
+  /** Names the previous build's jars take in the new entry's directory. */
+  const val PREVIOUS_PREFIX = "previous-"
+  const val RENAMES_SUFFIX = ".renames"
 
   /** `0` turns relocation off: the app runs against the runtime's copies, as before. */
   const val ENV = "COMPOSE_PREVIEW_SIMULATOR_RELOCATION"
@@ -68,6 +76,7 @@ internal object LibraryRelocations {
     runtime: List<File>,
     boundary: List<File>,
     context: File?,
+    previous: List<File> = emptyList(),
   ): List<String> =
     listOfNotNull(
       java.path,
@@ -76,6 +85,11 @@ internal object LibraryRelocations {
       "-D$RUNTIME_PROPERTY=" + runtime.joinToString(File.pathSeparator) { it.path },
       "-D$BOUNDARY_PROPERTY=" + boundary.joinToString(File.pathSeparator) { it.path },
       context?.let { "-D$CONTEXT_PROPERTY=" + it.path },
+      previous
+        .takeIf { it.isNotEmpty() }
+        ?.let { jars ->
+          "-D$PREVIOUS_PROPERTY=" + jars.joinToString(File.pathSeparator) { it.path }
+        },
       "-cp",
       classpath.joinToString(File.pathSeparator) { it.path },
       MAIN,
@@ -85,17 +99,65 @@ internal object LibraryRelocations {
     )
 
   /**
+   * Keeps the previous build's converted jar and its relocations beside the new entry's [entryDir],
+   * as hard links where it can, before the cache prunes that build: [ensure] hands them to the
+   * relocation and then removes them.
+   */
+  fun keepPrevious(previousClassesJar: File, entryDir: File) {
+    val from = previousClassesJar.absoluteFile.parentFile
+    val names =
+      listOf(previousClassesJar.name) +
+        from
+          .listFiles { f -> f.name.startsWith("classes-relocated-") && f.isFile }
+          .orEmpty()
+          .map { it.name }
+          .filterNot { it.contains(".partial") }
+    for (name in names) {
+      val source = File(from, name)
+      val target = File(entryDir, PREVIOUS_PREFIX + name)
+      runCatching {
+        Files.deleteIfExists(target.toPath())
+        try {
+          Files.createLink(target.toPath(), source.toPath())
+        } catch (e: Exception) {
+          Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+      }
+        .onFailure { target.delete() }
+    }
+  }
+
+  /** The previous build's jars [keepPrevious] left in [dir]. */
+  fun clearPrevious(dir: File) {
+    dir.listFiles { f -> f.name.startsWith(PREVIOUS_PREFIX) }.orEmpty().forEach { it.delete() }
+  }
+
+  /**
    * [classesJar]'s relocation for [stamp], reusing the decision recorded beside it; otherwise [run]
    * writes the relocated jar to the file it is given (only when something moves) and returns
-   * `LibraryRelocation`'s summary line.
+   * `LibraryRelocation`'s summary line. [run] is also given the previous build's converted and
+   * relocated jars, when [keepPrevious] left both, for it to copy the classes that did not change.
    */
   fun ensure(
     classesJar: File,
     stamp: String,
     now: Long = System.currentTimeMillis(),
-    run: (out: File) -> String,
+    run: (out: File, previous: List<File>) -> String,
   ): Outcome {
     val dir = classesJar.absoluteFile.parentFile
+    try {
+      return ensureIn(dir, stamp, now, run)
+    } finally {
+      clearPrevious(dir)
+    }
+  }
+
+  private fun ensureIn(
+    dir: File,
+    stamp: String,
+    now: Long,
+    run: (out: File, previous: List<File>) -> String,
+  ): Outcome {
     val decision = File(dir, "relocation-$stamp.json")
     val relocated = File(dir, "classes-relocated-$stamp.jar")
     if (decision.isFile) {
@@ -109,20 +171,41 @@ internal object LibraryRelocations {
       }
     }
     val partial = File(dir, "${relocated.name}.partial-${ProcessHandle.current().pid()}")
+    val partialRenames = File(dir, partial.name + RENAMES_SUFFIX)
     partial.delete()
+    partialRenames.delete()
+    val previous =
+      listOf(
+          File(dir, "${PREVIOUS_PREFIX}classes.jar"),
+          File(dir, PREVIOUS_PREFIX + relocated.name),
+        )
+        .takeIf { files ->
+          files.all { it.isFile } &&
+            File(dir, PREVIOUS_PREFIX + relocated.name + RENAMES_SUFFIX).isFile
+        }
+        .orEmpty()
     val summary =
       try {
-        run(partial).trim()
+        run(partial, previous).trim()
       } catch (e: Exception) {
         partial.delete()
+        partialRenames.delete()
         throw e
       }
     val packages = parse(summary)
     if (packages.isNotEmpty()) {
       check(partial.isFile) { "the relocation named packages but wrote no jar" }
+      if (partialRenames.isFile) {
+        Files.move(
+          partialRenames.toPath(),
+          File(dir, relocated.name + RENAMES_SUFFIX).toPath(),
+          StandardCopyOption.REPLACE_EXISTING,
+        )
+      }
       Files.move(partial.toPath(), relocated.toPath(), StandardCopyOption.REPLACE_EXISTING)
     } else {
       partial.delete()
+      partialRenames.delete()
     }
     val partialDecision = File(dir, "${decision.name}.partial-${ProcessHandle.current().pid()}")
     partialDecision.writeText(summary + "\n")

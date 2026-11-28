@@ -587,6 +587,88 @@ public class LibraryRelocationTest {
 
   // -----------------------------------------------------------------------------------------------
 
+  @Test
+  public void aClassNamingNoRelocatedPackageIsWrittenAsItIs() throws Exception {
+    Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
+    byte[] other = util("app/Other", 3, false);
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/Util", util(42, true),
+                "app/Main", main(callStatic("com/google/common/Util", "g")),
+                "app/Other", other));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertEquals(Set.of("com/google/common"), result.packages);
+    assertEquals(1, result.unchangedClasses);
+    assertTrue(java.util.Arrays.equals(other, classes(out()).get("app/Other")));
+    assertTrue(Files.isRegularFile(LibraryRelocation.renamesFile(out())));
+    assertEquals(42, run(runtime, out(), "app.Main"));
+  }
+
+  @Test
+  public void anUnchangedClassIsCopiedFromThePreviousBuildsRelocation() throws Exception {
+    Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
+    Path first =
+        jar(
+            "first",
+            Map.of(
+                "com/google/common/Util", util(42, true),
+                "app/Main", main(callStatic("com/google/common/Util", "g")),
+                "app/Other", util("app/Other", 3, false)));
+    Path firstOut = temp.getRoot().toPath().resolve("first-relocated.jar");
+    LibraryRelocation.relocate(first, firstOut, null, List.of(runtime), List.of(), null);
+
+    // The next build edits only app/Other: Util and Main are copied from the first relocation.
+    Path second =
+        jar(
+            "second",
+            Map.of(
+                "com/google/common/Util", util(42, true),
+                "app/Main", main(callStatic("com/google/common/Util", "g")),
+                "app/Other", util("app/Other", 4, false)));
+    LibraryRelocation.Result result =
+        LibraryRelocation.relocate(
+            second, out(), null, List.of(runtime), List.of(), null, List.of(first, firstOut));
+
+    assertEquals(2, result.reusedClasses);
+    assertEquals(1, result.unchangedClasses);
+    Map<String, byte[]> before = classes(firstOut);
+    Map<String, byte[]> after = classes(out());
+    assertTrue(
+        java.util.Arrays.equals(
+            before.get("composeai/relocated/com/google/common/Util"),
+            after.get("composeai/relocated/com/google/common/Util")));
+    assertEquals(42, run(runtime, out(), "app.Main"));
+
+    // Other renames (here, a digest that no longer matches): nothing is copied.
+    Files.writeString(LibraryRelocation.renamesFile(firstOut), "another");
+    Path again = temp.getRoot().toPath().resolve("again.jar");
+    LibraryRelocation.Result fresh =
+        LibraryRelocation.relocate(
+            second, again, null, List.of(runtime), List.of(), null, List.of(first, firstOut));
+    assertEquals(0, fresh.reusedClasses);
+    assertEquals(42, run(runtime, again, "app.Main"));
+  }
+
+  @Test
+  public void mentionsFindsANameInAnyUtf8Constant() {
+    byte[] main = main(callStatic("com/google/common/Util", "g"));
+    assertTrue(
+        LibraryRelocation.mentions(
+            main, LibraryRelocation.needles(List.of("com/google/common/"), false)));
+    assertFalse(
+        LibraryRelocation.mentions(
+            main, LibraryRelocation.needles(List.of("com/google/thirdparty/"), true)));
+    assertFalse(LibraryRelocation.mentions(main, new byte[0][]));
+    // Unreadable bytes answer true: copying them unchanged would be the unsafe answer.
+    assertTrue(
+        LibraryRelocation.mentions(
+            new byte[] {1, 2, 3}, LibraryRelocation.needles(List.of("x/"), false)));
+  }
+
   private Path out() {
     return temp.getRoot().toPath().resolve("out.jar");
   }

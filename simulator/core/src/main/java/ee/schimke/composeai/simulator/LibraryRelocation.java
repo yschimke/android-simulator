@@ -82,6 +82,20 @@ public final class LibraryRelocation {
    */
   public static final String CONTEXT_PROPERTY = "composeai.simulator.relocation.context";
 
+  /**
+   * The previous build's converted jar and its relocated jar, path-separated: classes whose input
+   * is byte-for-byte the previous build's, under the same renames, are copied from the previous
+   * output instead of rewritten. Its renames are read from the relocated jar's {@value
+   * #RENAMES_SUFFIX} file.
+   */
+  public static final String PREVIOUS_PROPERTY = "composeai.simulator.relocation.previous";
+
+  /** Beside a relocated jar: the digest of the renames it was written with. */
+  public static final String RENAMES_SUFFIX = ".renames";
+
+  /** Deflate level of the relocated jar, as the converter's: 0 stores the classes. */
+  public static final String ZIP_LEVEL_PROPERTY = "composeai.converter.zipLevel";
+
   /** The bootstrap of a lambda or method reference. */
   static final String LAMBDA_METAFACTORY = "java/lang/invoke/LambdaMetafactory";
 
@@ -166,7 +180,8 @@ public final class LibraryRelocation {
             Optional.ofNullable(System.getProperty(CONTEXT_PROPERTY))
                 .filter(value -> !value.isEmpty())
                 .map(Paths::get)
-                .orElse(null));
+                .orElse(null),
+            paths(System.getProperty(PREVIOUS_PROPERTY)));
     System.out.println(result.toJson());
   }
 
@@ -191,6 +206,12 @@ public final class LibraryRelocation {
 
     /** App classes renamed. */
     public int relocatedClasses;
+
+    /** Classes written as they were: nothing in them names a relocated package. */
+    public int unchangedClasses;
+
+    /** Classes copied from the previous build's relocated jar. */
+    public int reusedClasses;
 
     /** References the analysis could not make work, by relocating or otherwise. */
     public final List<String> issues = new ArrayList<>();
@@ -233,6 +254,8 @@ public final class LibraryRelocation {
       }
       json.append(']');
       json.append(",\"relocatedClasses\":").append(relocatedClasses);
+      json.append(",\"unchangedClasses\":").append(unchangedClasses);
+      json.append(",\"reusedClasses\":").append(reusedClasses);
       json.append(",\"collisions\":").append(collisions);
       json.append(",\"issueCount\":").append(issueCount);
       json.append(",\"issues\":[");
@@ -251,6 +274,22 @@ public final class LibraryRelocation {
    */
   public static Result relocate(
       Path in, Path out, Path platform, List<Path> runtime, List<Path> boundary, Path context)
+      throws IOException {
+    return relocate(in, out, platform, runtime, boundary, context, List.of());
+  }
+
+  /**
+   * As above; [previous], when it names the previous build's converted and relocated jars, lets
+   * the classes that did not change be copied from that relocated jar.
+   */
+  public static Result relocate(
+      Path in,
+      Path out,
+      Path platform,
+      List<Path> runtime,
+      List<Path> boundary,
+      Path context,
+      List<Path> previous)
       throws IOException {
     if (context != null) return relocateLike(in, out, context);
     Result result = new Result();
@@ -277,7 +316,7 @@ public final class LibraryRelocation {
           }
         }
         result.relocatedClasses = renames.size();
-        write(app, out, renames, relocated);
+        write(app, out, renames, relocated, Previous.open(previous, renames), result);
       }
     }
     return result;
@@ -319,7 +358,7 @@ public final class LibraryRelocation {
           result.relocatedClasses++;
         }
       }
-      write(test, out, renames, result.packages);
+      write(test, out, renames, result.packages, null, result);
     }
     return result;
   }
@@ -831,18 +870,24 @@ public final class LibraryRelocation {
       // class in it, or naming such a type.
       Set<String> collidingPackages = new HashSet<>();
       for (String name : model.colliding) collidingPackages.add(pkg(name));
+      // A class whose constant pool names none of those packages has no reference to keep: only
+      // its declarations are read, not its code.
+      List<String> prefixes = new ArrayList<>();
+      for (String pkg : collidingPackages) prefixes.add(pkg + "/");
+      Collections.addAll(prefixes, RUNTIME_FIRST);
+      byte[][] needles = needles(prefixes, false);
       for (ZipEntry entry : entries) {
         byte[] bytes;
         try (InputStream in = app.getInputStream(entry)) {
           bytes = in.readAllBytes();
         }
-        AppClass cls = scan(bytes, collidingPackages);
+        AppClass cls = scan(bytes, collidingPackages, mentions(bytes, needles));
         model.classes.put(cls.name, cls);
       }
       return model;
     }
 
-    private static AppClass scan(byte[] bytes, Set<String> collidingPackages) {
+    private static AppClass scan(byte[] bytes, Set<String> collidingPackages, boolean code) {
       ClassReader reader = new ClassReader(bytes);
       AppClass cls =
           new AppClass(reader.getClassName(), reader.getSuperName(), reader.getInterfaces());
@@ -978,7 +1023,9 @@ public final class LibraryRelocation {
               };
             }
           },
-          ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+          ClassReader.SKIP_DEBUG
+              | ClassReader.SKIP_FRAMES
+              | (code ? 0 : ClassReader.SKIP_CODE));
       refs.trimToSize();
       cls.refs.addAll(refs);
       return cls;
@@ -1346,6 +1393,25 @@ public final class LibraryRelocation {
   /** [app] with [renames] applied, into [out]. */
   static void write(ZipFile app, Path out, Map<String, String> renames, Set<String> packages)
       throws IOException {
+    write(app, out, renames, packages, null, new Result());
+  }
+
+  /**
+   * [app] with [renames] applied, into [out], and their digest beside it. A class whose constant
+   * pool names no relocated package is written as it is; with [previous], one unchanged since the
+   * previous build is copied from its relocated jar.
+   */
+  static void write(
+      ZipFile app,
+      Path out,
+      Map<String, String> renames,
+      Set<String> packages,
+      Previous previous,
+      Result result)
+      throws IOException {
+    List<String> prefixes = new ArrayList<>();
+    for (String pkg : packages) prefixes.add(pkg + "/");
+    byte[][] needles = needles(prefixes, true);
     Map<String, String> dotted = new HashMap<>();
     for (Map.Entry<String, String> rename : renames.entrySet()) {
       dotted.put(rename.getKey().replace('/', '.'), rename.getValue().replace('/', '.'));
@@ -1371,22 +1437,46 @@ public final class LibraryRelocation {
         };
     Path partial = out.resolveSibling(out.getFileName() + ".partial");
     Set<String> written = new HashSet<>();
-    try (OutputStream file = Files.newOutputStream(partial);
+    try (Previous closing = previous;
+        OutputStream file = Files.newOutputStream(partial);
         ZipOutputStream zip = new ZipOutputStream(file)) {
+      int level = Integer.getInteger(ZIP_LEVEL_PROPERTY, java.util.zip.Deflater.DEFAULT_COMPRESSION);
+      zip.setLevel(level);
+      boolean stored = level == 0;
       Enumeration<? extends ZipEntry> entries = app.entries();
       while (entries.hasMoreElements()) {
         ZipEntry entry = entries.nextElement();
         if (entry.isDirectory()) continue;
         String name = entry.getName();
+        boolean isClass = name.endsWith(".class") && !name.startsWith("META-INF/");
+        if (isClass && previous != null) {
+          String className = name.substring(0, name.length() - ".class".length());
+          String outName = remapper.map(className) + ".class";
+          byte[] earlier = previous.unchanged(entry, outName);
+          if (earlier != null) {
+            put(zip, written, outName, earlier, stored);
+            result.reusedClasses++;
+            continue;
+          }
+        }
         byte[] bytes;
         try (InputStream in = app.getInputStream(entry)) {
           bytes = in.readAllBytes();
         }
-        if (name.endsWith(".class") && !name.startsWith("META-INF/")) {
+        if (isClass && !mentions(bytes, needles)) {
+          // Nothing in it names a relocated package: the remapper would change nothing.
+          put(zip, written, name, bytes, stored);
+          result.unchangedClasses++;
+        } else if (isClass) {
           ClassReader reader = new ClassReader(bytes);
           ClassWriter writer = new ClassWriter(0);
           reader.accept(new ClassRemapper(writer, remapper), 0);
-          put(zip, written, remapper.map(reader.getClassName()) + ".class", writer.toByteArray());
+          put(
+              zip,
+              written,
+              remapper.map(reader.getClassName()) + ".class",
+              writer.toByteArray(),
+              stored);
         } else if (name.startsWith("META-INF/services/")) {
           String service = name.substring("META-INF/services/".length());
           String mappedService = dotted.getOrDefault(service, service);
@@ -1418,15 +1508,185 @@ public final class LibraryRelocation {
         }
       }
     }
+    Files.write(renamesFile(out), renamesDigest(renames).getBytes(StandardCharsets.UTF_8));
     Files.move(partial, out, StandardCopyOption.REPLACE_EXISTING);
   }
 
   private static void put(ZipOutputStream zip, Set<String> written, String name, byte[] bytes)
       throws IOException {
+    put(zip, written, name, bytes, false);
+  }
+
+  private static void put(
+      ZipOutputStream zip, Set<String> written, String name, byte[] bytes, boolean stored)
+      throws IOException {
     if (!written.add(name)) return;
-    zip.putNextEntry(new ZipEntry(name));
+    ZipEntry entry = new ZipEntry(name);
+    if (stored) {
+      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+      crc.update(bytes);
+      entry.setMethod(ZipEntry.STORED);
+      entry.setSize(bytes.length);
+      entry.setCompressedSize(bytes.length);
+      entry.setCrc(crc.getValue());
+    }
+    zip.putNextEntry(entry);
     zip.write(bytes);
     zip.closeEntry();
+  }
+
+  static Path renamesFile(Path relocatedJar) {
+    return relocatedJar.resolveSibling(relocatedJar.getFileName() + RENAMES_SUFFIX);
+  }
+
+  /** A digest of [renames], order-independent. */
+  static String renamesDigest(Map<String, String> renames) {
+    try {
+      java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+      for (Map.Entry<String, String> rename : new java.util.TreeMap<>(renames).entrySet()) {
+        digest.update((rename.getKey() + "=" + rename.getValue() + "\n").getBytes(StandardCharsets.UTF_8));
+      }
+      StringBuilder hex = new StringBuilder();
+      for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+      return hex.toString();
+    } catch (java.security.NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * The previous build's converted jar and its relocated jar, usable only when that relocation was
+   * written with the same renames: then a class whose converted bytes are unchanged (same CRC and
+   * size in both converted jars) relocates to what it did before.
+   */
+  static final class Previous implements java.io.Closeable {
+    private final ZipFile in;
+    private final ZipFile out;
+
+    private Previous(ZipFile in, ZipFile out) {
+      this.in = in;
+      this.out = out;
+    }
+
+    /** [paths] is (converted jar, relocated jar); null unless both exist with the same renames. */
+    static Previous open(List<Path> paths, Map<String, String> renames) {
+      if (paths == null || paths.size() != 2) return null;
+      Path inJar = paths.get(0);
+      Path outJar = paths.get(1);
+      Path renamesFile = renamesFile(outJar);
+      try {
+        if (!Files.isRegularFile(inJar)
+            || !Files.isRegularFile(outJar)
+            || !Files.isRegularFile(renamesFile)) {
+          return null;
+        }
+        String earlier = new String(Files.readAllBytes(renamesFile), StandardCharsets.UTF_8).trim();
+        if (!earlier.equals(renamesDigest(renames))) return null;
+        ZipFile in = new ZipFile(inJar.toFile());
+        try {
+          return new Previous(in, new ZipFile(outJar.toFile()));
+        } catch (IOException e) {
+          in.close();
+          throw e;
+        }
+      } catch (IOException e) {
+        // Nothing reusable only means everything is written again.
+        System.err.println("LibraryRelocation: not reusing " + outJar + ": " + e);
+        return null;
+      }
+    }
+
+    /** [outName]'s bytes from the previous relocated jar, if [entry] is unchanged since then. */
+    byte[] unchanged(ZipEntry entry, String outName) throws IOException {
+      ZipEntry before = in.getEntry(entry.getName());
+      if (before == null
+          || entry.getCrc() < 0
+          || before.getCrc() != entry.getCrc()
+          || before.getSize() != entry.getSize()) {
+        return null;
+      }
+      ZipEntry relocated = out.getEntry(outName);
+      if (relocated == null) return null;
+      try (InputStream stream = out.getInputStream(relocated)) {
+        return stream.readAllBytes();
+      }
+    }
+
+    @Override
+    public void close() throws IOException {
+      try {
+        in.close();
+      } finally {
+        out.close();
+      }
+    }
+  }
+
+  /** [prefixes] as byte strings to find in a constant pool, with their dotted forms if [dotted]. */
+  static byte[][] needles(List<String> prefixes, boolean dotted) {
+    List<byte[]> out = new ArrayList<>();
+    for (String prefix : prefixes) {
+      out.add(prefix.getBytes(StandardCharsets.UTF_8));
+      if (dotted) out.add(prefix.replace('/', '.').getBytes(StandardCharsets.UTF_8));
+    }
+    return out.toArray(new byte[0][]);
+  }
+
+  /**
+   * Whether a UTF-8 constant of [classBytes] contains any of [needles]: every name, descriptor,
+   * signature and string a class uses is one. True for anything this cannot read, so a false
+   * answer is always safe.
+   */
+  static boolean mentions(byte[] classBytes, byte[][] needles) {
+    if (needles.length == 0) return false;
+    // Only positions holding a needle's first byte are compared.
+    boolean[] first = new boolean[256];
+    for (byte[] needle : needles) {
+      if (needle.length == 0) return true;
+      first[needle[0] & 0xff] = true;
+    }
+    try {
+      int count = ((classBytes[8] & 0xff) << 8) | (classBytes[9] & 0xff);
+      int at = 10;
+      for (int i = 1; i < count; i++) {
+        int tag = classBytes[at] & 0xff;
+        switch (tag) {
+          case 1 -> {
+            int length = ((classBytes[at + 1] & 0xff) << 8) | (classBytes[at + 2] & 0xff);
+            int start = at + 3;
+            int end = start + length;
+            for (int k = start; k < end; k++) {
+              if (!first[classBytes[k] & 0xff]) continue;
+              for (byte[] needle : needles) {
+                if (startsWith(classBytes, k, end, needle)) return true;
+              }
+            }
+            at = end;
+          }
+          case 7, 8, 16, 19, 20 -> at += 3;
+          case 15 -> at += 4;
+          case 3, 4, 9, 10, 11, 12, 17, 18 -> at += 5;
+          case 5, 6 -> {
+            at += 9;
+            i++;
+          }
+          default -> {
+            return true;
+          }
+        }
+      }
+      return false;
+    } catch (ArrayIndexOutOfBoundsException e) {
+      return true;
+    }
+  }
+
+  private static boolean startsWith(byte[] haystack, int at, int end, byte[] needle) {
+    if (end - at < needle.length) return false;
+    for (int j = 0; j < needle.length; j++) {
+      if (haystack[at + j] != needle[j]) return false;
+    }
+    return true;
   }
 
   // -----------------------------------------------------------------------------------------------
