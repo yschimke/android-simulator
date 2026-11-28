@@ -221,7 +221,10 @@ internal class SandboxProxy(
     if (!tunnel) return Upstream(socket, true)
     // HTTPS through the host's proxy: tunnel there too, and pass the tunnel on.
     val out = socket.getOutputStream()
-    out.write("CONNECT $host:$port HTTP/1.1\r\nHost: $host:$port\r\n\r\n".toByteArray())
+    out.write(
+      "CONNECT ${authority(host, port)} HTTP/1.1\r\nHost: ${authority(host, port)}\r\n\r\n"
+        .toByteArray(),
+    )
     out.flush()
     val status = readHead(socket.getInputStream())?.lineSequence()?.firstOrNull().orEmpty()
     if (!status.matches(Regex("HTTP/1\\.[01] 200.*"))) {
@@ -246,6 +249,10 @@ internal class SandboxProxy(
     private const val LOOPBACK_REFUSAL =
       "the host's own services are not the app's to reach (with --allow-host-ports, a port is, " +
         "as 10.0.2.2)"
+
+    /** `host:port`, with an IPv6 address in brackets again, as an authority must have it. */
+    fun authority(host: String, port: Int): String =
+      if (':' in host) "[$host]:$port" else "$host:$port"
 
     /** Whether [host] names the host's loopback without a lookup: `localhost`, or an address. */
     fun isLoopback(host: String): Boolean {

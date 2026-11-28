@@ -252,6 +252,8 @@ class SandboxProxyTest {
         }
       }
     assertEquals(6, blocked.size)
+    assertEquals("[2001:db8::1]:443", SandboxProxy.authority("2001:db8::1", 443))
+    assertEquals("example.com:443", SandboxProxy.authority("example.com", 443))
     assertTrue(SandboxProxy.isLoopback("LOCALHOST."))
     assertTrue(!SandboxProxy.isLoopback("example.com"))
     assertTrue(!SandboxProxy.isLoopback("192.168.1.10"), "the LAN stays reachable")
