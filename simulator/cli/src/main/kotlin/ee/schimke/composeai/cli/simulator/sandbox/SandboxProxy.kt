@@ -152,6 +152,11 @@ internal class SandboxProxy(
         back.start()
         copyBody(headers, input, remote.output)
         remote.output.flush()
+        back.join()
+        // Whatever else the client sent (a pipelined request) is read and dropped until it closes,
+        // as `Connection: close` asks it to: closing with it unread would reset the connection,
+        // and the client could lose the response it had not yet read.
+        runCatching { input.copyTo(OutputStream.nullOutputStream()) }
       }
       back.join()
     }
