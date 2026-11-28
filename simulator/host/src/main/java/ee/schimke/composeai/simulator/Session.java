@@ -210,6 +210,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+      ee.schimke.composeai.simulator.gms.nearby.GmsNearby.install(app);
       ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
@@ -579,6 +580,7 @@ public final class Session {
       case "maps":
       case "playCore":
       case "pay":
+      case "nearby":
       case "gmsHome":
       case "referrer":
       case "blockstore":
@@ -643,6 +645,9 @@ public final class Session {
       emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
     }
     if (emulated == null
+        && "nearby".equals(name)
+        && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
         && "referrer".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
       emulated =
