@@ -315,8 +315,12 @@ internal class SimulatorSupervisor(
         kept = JsonPrimitive(true)
       }
     }
+    // Restoring from the data a failed restore kept (`restore` `from` that directory): it is the
+    // only copy, so it is neither cleaned up first nor lost if this attempt fails too.
+    val retryingOrphan =
+      restoreFrom != null && orphanedData?.canonicalFile == restoreFrom.canonicalFile
     orphanedData
-      ?.takeIf { it != snapshot }
+      ?.takeIf { it != snapshot && !retryingOrphan }
       ?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
     orphanedData = null
     if (keepData && snapshot == null && old != null && old.process.isAlive) {
@@ -376,7 +380,7 @@ internal class SimulatorSupervisor(
         destroyTree(child.process)
         current = null
         // Kept for the next restart, update or reload: the app it came from is gone.
-        orphanedData = snapshot
+        orphanedData = snapshot ?: restoreFrom?.takeIf { retryingOrphan }
         throw IllegalStateException("${lastFailure}\n${tail()}")
       }
     lastFailure = null
@@ -384,7 +388,9 @@ internal class SimulatorSupervisor(
     // the next restart (and say so), instead of deleting it.
     val restoreError =
       ((ready["startup"] as? JsonObject)?.get("restoreError") as? JsonPrimitive)?.contentOrNull
-    if (restoreError != null && snapshot != null) {
+    if (restoreError != null && retryingOrphan) {
+      orphanedData = restoreFrom
+    } else if (restoreError != null && snapshot != null) {
       orphanedData = snapshot
       kept = JsonPrimitive(false)
       log(
@@ -392,6 +398,9 @@ internal class SimulatorSupervisor(
       )
     } else {
       snapshot?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
+      // A retry from a kept restore's data succeeded: that temporary copy is done with.
+      if (retryingOrphan)
+        restoreFrom?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
     }
     launch = next
     val startMs = elapsed(spawnStart)
