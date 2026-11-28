@@ -36,11 +36,13 @@ class RobolectricRuntimeTest {
   }
 
   @Test
-  fun `an explicit lib-daemon-android, as compose-preview passes it, wins over lib-robolectric`() {
+  fun `lib-robolectric wins even when lib-daemon-android is also set`() {
     System.setProperty("composeai.cli.libRobolectricDir", sidecar("robolectric").path)
     System.setProperty("composeai.cli.libDaemonAndroidDir", sidecar("daemon").path)
-    val jars = SimulatorRuntimeSupport.locateRobolectricJars { true }
-    assertEquals(listOf("daemon.jar"), jars.map { it.name })
+    var provisioned = false
+    val jars = SimulatorRuntimeSupport.locateRobolectricJars { true.also { provisioned = true } }
+    assertEquals(listOf("robolectric.jar"), jars.map { it.name })
+    assertFalse(provisioned)
   }
 
   @Test
