@@ -5,8 +5,8 @@
 #
 # Linux runs Filament's OpenGL backend on headless EGL over Mesa. macOS has no OpenGL ES, and an
 # Android app's materials are OpenGL ES only (Filament fixes the shader model when it is built), so
-# here Filament runs on ANGLE, OpenGL ES over Metal, built from source by host/build-angle.sh and
-# shipped beside the library (libEGL.dylib, libGLESv2.dylib; host-natives.properties `extra`).
+# here Filament runs on ANGLE, OpenGL ES over Metal, host-natives/angle's (its release, or built from
+# source) and shipped beside the library (libEGL.dylib, libGLESv2.dylib; host-natives.properties `extra`).
 #
 # Same Filament, JNI layer and host stand-ins as Linux (see build.sh), plus host/macos-egl.patch:
 # Filament's headless EGL platform, otherwise Linux-only, on macOS, OpenGL rather than Metal as
@@ -25,9 +25,8 @@ jobs="${HOST_NATIVES_JOBS:-$(sysctl -n hw.ncpu)}"
 work="$(cd "$out/.." && pwd)"
 min_macos=11.0
 
-angle_commit="$(sed -n 's/^angle_commit=//p' "$here/recipe.properties")"
 angle="$work/angle"
-"$here/host/build-angle.sh" "$angle" "$angle_commit"
+"$here/../angle/fetch.sh" "$angle"
 
 objcopy="$(command -v llvm-objcopy || true)"
 if [[ -z "$objcopy" ]]; then
