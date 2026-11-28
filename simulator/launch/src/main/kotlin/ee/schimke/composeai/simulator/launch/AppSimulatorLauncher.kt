@@ -478,7 +478,6 @@ public object AppSimulatorLauncher {
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
     val cache = cache(host)
     val held = java.util.concurrent.CopyOnWriteArrayList<Closeable>()
-    val processes = mutableListOf<DeviceProcess>()
     val hubs = mutableListOf<DataLayerHub>()
     val sdcards = mutableListOf<File>()
     try {
@@ -575,10 +574,12 @@ public object AppSimulatorLauncher {
       }
       // Converted before any JVM starts, so a slow conversion holds up no running simulator.
       eager.forEach(::conversion)
-      for (i in eager) processes += launchApp(i)
-      return Session(
+      // The session exists, and answers the hubs, before any JVM starts: the first can call a lazy
+      // install while the next is still starting.
+      val created =
+        Session(
           apps = apps,
-          started = processes.toList(),
+          launched = eager.map { apps[it] },
           launchApp = { app -> launchApp(apps.indexOf(app)) },
           buses = buses,
           hubs = hubs.toList(),
@@ -587,9 +588,15 @@ public object AppSimulatorLauncher {
           onEvent = onEvent,
           closedFlag = closed,
         )
-        .also { session.set(it) }
+      session.set(created)
+      try {
+        for (i in eager) created.ensure(apps[i])
+      } catch (e: Throwable) {
+        created.close()
+        throw e
+      }
+      return created
     } catch (e: Throwable) {
-      processes.forEach { it.close() }
       hubs.forEach { it.close() }
       sdcards.forEach { it.deleteRecursively() }
       held.forEach { runCatching { it.close() } }
@@ -825,7 +832,8 @@ public object AppSimulatorLauncher {
 
   internal class Session(
     override val apps: List<AppSimulatorApp>,
-    started: List<DeviceProcess>,
+    /** The apps started with the launch, by [ensure]: the session lives while they do. */
+    private val launched: List<AppSimulatorApp>,
     /** Starts [AppSimulatorApp]'s JVM: an install that waited to be needed, or one that exited. */
     private val launchApp: (AppSimulatorApp) -> DeviceProcess,
     private val buses: Map<AppSimulatorDevice, DataLayerHub>,
@@ -848,18 +856,17 @@ public object AppSimulatorLauncher {
     /** Each app's JVM while it has one; an install not yet needed has none. */
     private val processes = ConcurrentHashMap<AppSimulatorApp, DeviceProcess>()
 
-    /** The JVMs started with the launch: the session lives while they do. */
-    private val launched = started.map { it.app }
+    /**
+     * One lock per app, the session's own: callers' equal [AppSimulatorApp]s are different objects,
+     * and two of them must not start an app twice.
+     */
+    private val starting = apps.associateWith { Any() }
 
     override val devices: List<AppSimulatorDevice> = apps.map { it.device }.distinct()
 
     /** Each device's app on screen: its first, until a `foreground` event moves it. */
     private val screens =
       ConcurrentHashMap(devices.associateWith { d -> apps.first { it.device == d } })
-
-    init {
-      started.forEach(::run)
-    }
 
     /** Wires [process]'s events and starts reading it. */
     private fun run(process: DeviceProcess) {
@@ -886,14 +893,18 @@ public object AppSimulatorLauncher {
     override fun isRunning(app: AppSimulatorApp): Boolean = processes[app]?.process?.isAlive == true
 
     /** [app]'s running JVM, starting it first when it has none or its last one exited. */
-    private fun ensure(app: AppSimulatorApp): DeviceProcess {
-      require(app in apps) { "this session runs ${apps.map { it.packageName }}, not $app" }
+    internal fun ensure(app: AppSimulatorApp): DeviceProcess {
+      val lock =
+        starting[app]
+          ?: throw IllegalArgumentException(
+            "this session runs ${apps.map { it.packageName }}, not $app",
+          )
       processes[app]
         ?.takeIf { it.process.isAlive }
         ?.let {
           return it
         }
-      synchronized(app) {
+      synchronized(lock) {
         processes[app]
           ?.takeIf { it.process.isAlive }
           ?.let {

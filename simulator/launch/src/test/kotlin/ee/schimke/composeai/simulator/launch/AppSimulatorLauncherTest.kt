@@ -784,19 +784,23 @@ class AppSimulatorLauncherTest {
     launch: (AppSimulatorApp) -> AppSimulatorLauncher.DeviceProcess,
   ) =
     AppSimulatorLauncher.Session(
-      apps = listOf(phoneApp, lazyApp),
-      started =
-        listOf(
-          AppSimulatorLauncher.DeviceProcess(phoneApp, FakeSimulator("""{"event":"ready"}""")),
-        ),
-      launchApp = launch,
-      buses = mapOf(AppSimulatorDevice.PHONE to hub),
-      hubs = listOf(hub),
-      sdcards = emptyList(),
-      held = emptyList(),
-      onEvent = { _, _ -> },
-      closedFlag = closed,
-    )
+        apps = listOf(phoneApp, lazyApp),
+        launched = listOf(phoneApp),
+        launchApp = { app ->
+          if (app == phoneApp) {
+            AppSimulatorLauncher.DeviceProcess(phoneApp, FakeSimulator("""{"event":"ready"}"""))
+          } else {
+            launch(app)
+          }
+        },
+        buses = mapOf(AppSimulatorDevice.PHONE to hub),
+        hubs = listOf(hub),
+        sdcards = emptyList(),
+        held = emptyList(),
+        onEvent = { _, _ -> },
+        closedFlag = closed,
+      )
+      .also { it.ensure(phoneApp) }
 
   @Test
   fun `a lazy app that ends before it joins fails the call held for it`() {
@@ -865,6 +869,62 @@ class AppSimulatorLauncherTest {
       assertTrue(error is IllegalStateException && "closed" in error.message.orEmpty(), "$error")
       assertTrue(late.stdinClosed, "the JVM started after close is closed, not kept")
       assertFalse(session.isRunning(lazyApp))
+    }
+  }
+
+  @Test
+  fun `two callers naming a lazy app with equal objects start it once`() {
+    val hub = DataLayerHub().start()
+    hub.use {
+      val launches = java.util.concurrent.atomic.AtomicInteger()
+      val bothWaiting = java.util.concurrent.CountDownLatch(2)
+      val session =
+        lazySession(hub, java.util.concurrent.atomic.AtomicBoolean()) { app ->
+          launches.incrementAndGet()
+          Thread.sleep(500)
+          AppSimulatorLauncher.DeviceProcess(app, FakeSimulator("""{"event":"ready"}"""))
+        }
+      val threads =
+        (1..2).map {
+          Thread {
+            // Equal to the session's app, but not the same object.
+            val app = AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.b")
+            bothWaiting.countDown()
+            bothWaiting.await()
+            runCatching { session.command(app, cmd("ping"), 5_000) }
+          }
+            .apply { start() }
+        }
+      threads.forEach { it.join(10_000) }
+      assertEquals(1, launches.get(), "one JVM for the app, not one per caller")
+      session.close()
+    }
+  }
+
+  @Test
+  fun `a lazy app is started for a call that comes before the launch's own JVMs run`() {
+    val hub = DataLayerHub().start()
+    hub.use {
+      val started = java.util.concurrent.CompletableFuture<AppSimulatorApp>()
+      val session =
+        AppSimulatorLauncher.Session(
+          apps = listOf(phoneApp, lazyApp),
+          launched = listOf(phoneApp),
+          launchApp = { app ->
+            started.complete(app)
+            AppSimulatorLauncher.DeviceProcess(app, FakeSimulator("""{"event":"ready"}"""))
+          },
+          buses = mapOf(AppSimulatorDevice.PHONE to hub),
+          hubs = listOf(hub),
+          sdcards = emptyList(),
+          held = emptyList(),
+          onEvent = { _, _ -> },
+          closedFlag = java.util.concurrent.atomic.AtomicBoolean(),
+        )
+      // The launch has not started its own app yet; a call to the lazy one is still answered.
+      assertTrue(session.startOnDemand(AppSimulatorDevice.PHONE, "com.example.b"))
+      assertEquals(lazyApp, started.get(10, TimeUnit.SECONDS))
+      session.close()
     }
   }
 
