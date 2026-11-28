@@ -36,5 +36,8 @@ if [[ "${HOST_NATIVES_ANGLE_SOURCE:-}" != 1 ]]; then
   fi
   echo "host-natives: no release $tag yet; building ANGLE from source" >&2
 fi
+# build.sh reuses <out> by commit alone; a new revision of the same commit has to build again.
+rm -f "$out/.angle-commit"
+mkdir -p "$(dirname "$out")"
 "$here/build.sh" "$out" "$commit"
 echo "$tag" >"$out/.angle-tag"

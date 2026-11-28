@@ -67,6 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           commit="$(sed -n 's/^commit=//p' host-natives/angle/angle.properties)"
+          mkdir -p build
           host-natives/angle/build.sh "$PWD/build/angle" "$commit"
           mkdir -p dist
           tar -czf dist/angle-macos-universal.tar.gz -C build/angle \
