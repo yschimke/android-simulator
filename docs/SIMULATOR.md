@@ -1749,7 +1749,9 @@ and `https.proxyHost`, so OkHttp, `HttpURLConnection` and Ktor go through it. It
 (HTTPS) and plain HTTP, goes out through the host's own proxy when the shell's JVM has one, and with
 `--allow-host` (repeatable; `example.com` takes its subdomains) refuses every other host, which the
 window's status line says. A raw socket that skips the proxy goes nowhere. `--sandbox-network none`
-has no network at all; `host` is the host's, unfiltered. The `desktop` command's `network` lists each
+has no network at all; `host` is the host's, unfiltered. The emulator's host alias, `10.0.2.2`, reaches
+the host's own services only with `host`: otherwise it is the sandbox's private loopback, so a
+sandboxed app cannot see what listens on the host unless asked. The `desktop` command's `network` lists each
 host the app reached or was refused, with counts.
 
 The window's View menu shows the frame rate and how long a frame takes from capture to the
