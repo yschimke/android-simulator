@@ -85,6 +85,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--form-factor",
     "--gradle-arg",
     "--grpc-port",
+    "--home",
     "--install",
     "--instrument",
     "--jar",

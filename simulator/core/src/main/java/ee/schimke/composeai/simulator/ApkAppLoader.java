@@ -160,6 +160,14 @@ public final class ApkAppLoader implements Runnable {
         System.err.println("No activity " + requested + " in the manifest; starting the launcher");
       }
     }
+    if (DeviceHome.isHome(application)) {
+      // The device's home app (--home) boots to its home screen, as a device does.
+      List<ResolveInfo> home =
+          application
+              .getPackageManager()
+              .queryIntentActivities(DeviceHome.intent(application.getPackageName()), 0);
+      if (!home.isEmpty()) return home.get(0).activityInfo;
+    }
     // The app's own: a paired phone also has the simulator's Wear OS companion app installed.
     Intent launcher =
         new Intent(Intent.ACTION_MAIN)

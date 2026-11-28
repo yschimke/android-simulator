@@ -85,6 +85,96 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     shadow.setSystemFeature(PackageManager.FEATURE_WATCH, true);
   }
 
+  /**
+   * A device always has a keyboard chosen: {@code Settings.Secure.DEFAULT_INPUT_METHOD} and {@code
+   * ENABLED_INPUT_METHODS} name it. Robolectric leaves both unset, and launchers that tune their
+   * search field to the keyboard (KISS reads the default's id and lower-cases it) throw on the
+   * null. The id is the AOSP keyboard's, as an emulator image has it; the keys are drawn by {@code
+   * SoftKeyboard}.
+   */
+  static void inputMethod(Application app) {
+    android.content.ContentResolver resolver = app.getContentResolver();
+    String ime = "com.android.inputmethod.latin/.LatinIME";
+    if (android.provider.Settings.Secure.getString(
+            resolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)
+        == null) {
+      android.provider.Settings.Secure.putString(
+          resolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD, ime);
+    }
+    if (android.provider.Settings.Secure.getString(
+            resolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS)
+        == null) {
+      android.provider.Settings.Secure.putString(
+          resolver, android.provider.Settings.Secure.ENABLED_INPUT_METHODS, ime);
+    }
+  }
+
+  /**
+   * A device's panel has at least one display mode, its size at its refresh rate. Robolectric's
+   * default display reports none, and apps that pick the highest refresh rate ({@code
+   * getSupportedModes().maxOf { it.refreshRate }}, as Olauncher does) throw on the empty array.
+   */
+  static void displayModes(Application app) {
+    android.view.Display display =
+        app.getSystemService(android.hardware.display.DisplayManager.class)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY);
+    if (display == null || display.getSupportedModes().length > 0) return;
+    android.graphics.Point size = new android.graphics.Point();
+    display.getRealSize(size);
+    float rate = display.getRefreshRate() > 0 ? display.getRefreshRate() : 60f;
+    try {
+      java.lang.reflect.Method modeOf =
+          org.robolectric.shadows.ShadowDisplayManager.class.getDeclaredMethod(
+              "displayModeOf", int.class, int.class, int.class, float.class);
+      modeOf.setAccessible(true);
+      android.view.Display.Mode mode =
+          (android.view.Display.Mode)
+              modeOf.invoke(null, 1, Math.min(size.x, size.y), Math.max(size.x, size.y), rate);
+      org.robolectric.shadows.ShadowDisplayManager.setSupportedModes(
+          android.view.Display.DEFAULT_DISPLAY, mode);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("display: cannot set the display's modes: " + e);
+    }
+  }
+
+  /**
+   * A device's primary shared volume is always among the user's external directories: {@code
+   * Environment.isExternalStorageManager()} and {@code getExternalStorageDirectory} read the
+   * first. Robolectric reports the directory but leaves the list empty unless a test adds one, so
+   * {@code isExternalStorageManager()} throws {@code ArrayIndexOutOfBoundsException} (Kvaesitso
+   * calls it at startup). After {@link DevicePeers#shareStorage}, which may move the volume.
+   */
+  @SuppressWarnings("unchecked")
+  static void primaryVolume() {
+    try {
+      java.lang.reflect.Field field =
+          org.robolectric.shadows.ShadowEnvironment.class.getDeclaredField("externalDirs");
+      field.setAccessible(true);
+      java.util.List<java.io.File> dirs = (java.util.List<java.io.File>) field.get(null);
+      if (!dirs.isEmpty()) return;
+      java.io.File root = android.os.Environment.getExternalStorageDirectory();
+      if (root == null) return;
+      root.mkdirs();
+      dirs.add(root);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("storage: cannot list the primary volume: " + e);
+    }
+  }
+
+  /**
+   * The device's user is running and unlocked, as {@code isUserUnlocked()} already reports.
+   * Robolectric's {@code isUserUnlocked(UserHandle)} reads a per-user state it leaves unset, so
+   * for the same user it answers locked; Kvaesitso then loads no apps for it.
+   */
+  static void userUnlocked(Application app) {
+    android.os.UserManager users = app.getSystemService(android.os.UserManager.class);
+    if (users == null) return;
+    org.robolectric.shadows.ShadowUserManager shadow = Shadow.extract(users);
+    shadow.setUserState(
+        android.os.Process.myUserHandle(),
+        org.robolectric.shadows.ShadowUserManager.UserState.STATE_RUNNING_UNLOCKED);
+  }
+
   static final String FINGERPRINT_PROPERTY = "composeai.simulator.fingerprint";
 
   /**
@@ -415,6 +505,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Logcat.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();
+      primaryVolume();
       // A restarted or updated simulator's data, before anything opens a file.
       int restored = AppFiles.restore(app);
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
@@ -422,6 +513,9 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Permissions.grantInstallTime(app);
       bluetoothOn(app);
       watchFeature(app);
+      inputMethod(app);
+      displayModes(app);
+      userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default
       // does, and a connection that unbinds in onServiceDisconnected (androidx.wear's
       // BridgingManager) then loops forever.
@@ -436,6 +530,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Alarms.grantExact(app);
       // The other apps of the device (--install): their manifests, here; their code, elsewhere.
       DevicePeers.install(app);
+      // The device's home app (--home) holds the HOME role.
+      DeviceHome.install(app);
       // Watch Face Format resource APKs hosted by DeclarativeWatchFaceRuntime (--dwf-runtime).
       WffWatchFaces.install(app);
       // ...and their content providers, each call forwarded to the app that owns it.

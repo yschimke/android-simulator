@@ -74,6 +74,26 @@ public final class DevicePeers {
     }
   }
 
+  /**
+   * Another app's strings by package and resource id, as it told them: its label and its launcher
+   * activities' labels, which only its own resources hold. {@code PackageManager.getText} answers
+   * from these, so {@code loadLabel} on its components reads as on a device.
+   */
+  private static final java.util.Map<String, java.util.Map<Integer, CharSequence>> texts =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
+  static void putText(String packageName, int resId, CharSequence text) {
+    if (resId == 0 || text == null) return;
+    texts.computeIfAbsent(packageName, k -> new java.util.concurrent.ConcurrentHashMap<>())
+        .put(resId, text);
+  }
+
+  /** Another app's string [resId], as it told it; null when it has not. */
+  public static CharSequence text(String packageName, int resId) {
+    java.util.Map<Integer, CharSequence> own = texts.get(packageName);
+    return own == null ? null : own.get(resId);
+  }
+
   public static boolean isPeer(String packageName) {
     return packages.contains(packageName);
   }

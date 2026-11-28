@@ -154,10 +154,7 @@ public class PhoneHome extends Activity {
   }
 
   private Drawable wallpaper() {
-    GradientDrawable wallpaper =
-        new GradientDrawable(
-            GradientDrawable.Orientation.TL_BR, new int[] {0xFF1A2A6C, 0xFF2E6F8E, 0xFF5FA8A0});
-    return wallpaper;
+    return Wallpaper.drawable(this);
   }
 
   // ---------------------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppFunctionManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppWidgetHostView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppWidgetHost;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowAppWidgetManager;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowLauncherApps;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothGatt;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCompanionDeviceManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowConnectivityManager;
@@ -119,6 +120,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowAppWidgetManager.class,
                 SimulatorShadowAppWidgetHost.class,
                 SimulatorShadowAppWidgetHostView.class,
+                // LauncherApps from the package manager: a launcher APK lists and opens apps.
+                SimulatorShadowLauncherApps.class,
                 // SurfaceView with a surface its app can draw into, shown on screen.
                 SimulatorShadowSurfaceView.class,
                 // TextureView with a texture its app can draw into (Rive's Canvas renderer), and

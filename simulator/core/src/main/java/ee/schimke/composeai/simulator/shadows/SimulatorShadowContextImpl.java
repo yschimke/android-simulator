@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.IBinder;
 import android.os.UserHandle;
 import java.util.concurrent.Executor;
 import org.robolectric.RuntimeEnvironment;
@@ -38,7 +39,7 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindService(service, connection, flags);
+    return super.bindService(service, deferred(connection), flags);
   }
 
   @Implementation(minSdk = Build.VERSION_CODES.Q)
@@ -50,14 +51,18 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindService(service, flags, executor, connection);
+    return super.bindService(service, flags, executor, deferred(connection));
   }
 
   @Implementation
   @Override
   protected void unbindService(ServiceConnection connection) {
     if (DeviceServices.unbind(connection)) return;
-    super.unbindService(connection);
+    ServiceConnection wrapper;
+    synchronized (DEFERRED) {
+      wrapper = DEFERRED.remove(connection);
+    }
+    super.unbindService(wrapper != null ? wrapper : connection);
   }
 
   /** Another of the device's apps' service is started in that app ({@link DeviceServices}). */
@@ -226,6 +231,47 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindServiceAsUser(service, connection, flags, user);
+    return super.bindServiceAsUser(service, deferred(connection), flags, user);
+  }
+
+  /** The wrappers of deferred binds' connections, by the app's own, for {@code unbindService}. */
+  private static final java.util.Map<ServiceConnection, ServiceConnection> DEFERRED =
+      new java.util.IdentityHashMap<>();
+
+  /**
+   * [connection], or, for a bind made while a service is in its {@code onCreate} ({@link
+   * Navigator#bindDeferred}), a wrapper handing it the service's own binder when Robolectric
+   * delivers the connection, by then created, as a device delivers it after the creation. An
+   * in-process service's binder is often cast to its own class ({@code LocalBinder}), which the
+   * stand-in registered for the bind is not.
+   */
+  private static ServiceConnection deferred(ServiceConnection connection) {
+    if (connection == null || !Navigator.bindDeferred()) return connection;
+    ServiceConnection wrapper =
+        new ServiceConnection() {
+          @Override
+          public void onServiceConnected(android.content.ComponentName name, IBinder binder) {
+            connection.onServiceConnected(name, Navigator.materialize(binder));
+          }
+
+          @Override
+          public void onServiceDisconnected(android.content.ComponentName name) {
+            connection.onServiceDisconnected(name);
+          }
+
+          @Override
+          public void onBindingDied(android.content.ComponentName name) {
+            connection.onBindingDied(name);
+          }
+
+          @Override
+          public void onNullBinding(android.content.ComponentName name) {
+            connection.onNullBinding(name);
+          }
+        };
+    synchronized (DEFERRED) {
+      DEFERRED.put(connection, wrapper);
+    }
+    return wrapper;
   }
 }

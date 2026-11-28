@@ -36,6 +36,14 @@ final class DeviceState {
   DeviceState(Application app, Navigator navigator) {
     this.app = app;
     this.navigator = navigator;
+    // As a device has from boot: BatteryManager's properties (Robolectric's are unset, so
+    // BATTERY_PROPERTY_CAPACITY reads Integer.MIN_VALUE, as Kvaesitso's clock showed) and the
+    // sticky ACTION_BATTERY_CHANGED, at the level the status bar draws.
+    try {
+      battery(new JSONObject());
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */

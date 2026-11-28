@@ -1,6 +1,8 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import ee.schimke.composeai.simulator.DevicePeers;
 import ee.schimke.composeai.simulator.WffWatchFaces;
+import android.content.pm.ApplicationInfo;
 import android.content.ComponentName;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -13,7 +15,8 @@ import org.robolectric.shadows.ShadowApplicationPackageManager;
  * Extends Robolectric's {@code ApplicationPackageManager} shadow to serve manifest {@code
  * <property>} tags indexed by {@link WffWatchFaces} (Robolectric 4.17's {@code getProperty} throws
  * {@code NameNotFoundException("unsupported")}, which prevents {@code DeclarativeWatchFaceRuntime}
- * from reading {@code com.google.wear.watchface.format.version}).
+ * from reading {@code com.google.wear.watchface.format.version}), and another app's strings, which
+ * only its own process has, as it told them ({@link DevicePeers#text}).
  */
 @Implements(className = "android.app.ApplicationPackageManager", isInAndroidSdk = false)
 public class SimulatorShadowPackageManager extends ShadowApplicationPackageManager {
@@ -37,5 +40,12 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
             componentName.getPackageName(), componentName.getClassName(), propertyName);
     if (property != null) return property;
     throw new PackageManager.NameNotFoundException(propertyName);
+  }
+
+  @Implementation
+  @Override
+  protected CharSequence getText(String packageName, int resId, ApplicationInfo appInfo) {
+    CharSequence told = DevicePeers.text(packageName, resId);
+    return told != null ? told : super.getText(packageName, resId, appInfo);
   }
 }

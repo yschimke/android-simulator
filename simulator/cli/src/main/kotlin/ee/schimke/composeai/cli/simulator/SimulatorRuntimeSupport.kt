@@ -31,6 +31,10 @@ internal object SimulatorRuntimeSupport {
       "--add-opens=java.base/java.lang=ALL-UNNAMED",
       "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
       "--add-opens=java.base/java.nio=ALL-UNNAMED",
+      // Core library desugaring's j$.util.DesugarCollections reads the synchronized collections'
+      // `mutex` by reflection, as ART allows; an APK desugared for API < 24 (TinyBit Launcher)
+      // fails its class initialisation without it.
+      "--add-opens=java.base/java.util=ALL-UNNAMED",
       "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     )
 
