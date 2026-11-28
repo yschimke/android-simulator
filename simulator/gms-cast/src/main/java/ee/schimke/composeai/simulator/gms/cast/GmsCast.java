@@ -1,0 +1,1044 @@
+package ee.schimke.composeai.simulator.gms.cast;
+
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+import ee.schimke.composeai.simulator.PlayServices;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import sun.misc.Unsafe;
+
+/**
+ * Stateful simulation engine for Google Cast ({@code play-services-cast} and {@code
+ * play-services-cast-framework}).
+ *
+ * <p>Pre-populates a default {@code "Living Room TV"} virtual receiver so media apps immediately
+ * unlock Cast buttons, route pickers, mini-controllers, and expanded casting UI. Controlled via the
+ * simulator {@code cast} command.
+ */
+public final class GmsCast {
+
+  // com.google.android.gms.cast.framework.CastState constants
+  public static final int CAST_STATE_NO_DEVICES_AVAILABLE = 1;
+  public static final int CAST_STATE_NOT_CONNECTED = 2;
+  public static final int CAST_STATE_CONNECTING = 3;
+  public static final int CAST_STATE_CONNECTED = 4;
+
+  // com.google.android.gms.cast.MediaStatus player state constants
+  public static final int PLAYER_STATE_UNKNOWN = 0;
+  public static final int PLAYER_STATE_IDLE = 1;
+  public static final int PLAYER_STATE_PLAYING = 2;
+  public static final int PLAYER_STATE_PAUSED = 3;
+  public static final int PLAYER_STATE_BUFFERING = 4;
+  public static final int PLAYER_STATE_LOADING = 5;
+
+  // com.google.android.gms.cast.MediaSeekOptions resume state constants
+  public static final int RESUME_STATE_UNCHANGED = 0;
+  public static final int RESUME_STATE_PLAY = 1;
+  public static final int RESUME_STATE_PAUSE = 2;
+
+  public static final String DEFAULT_DEVICE_ID = "sim-cast-living-room-tv";
+  public static final String DEFAULT_FRIENDLY_NAME = "Living Room TV";
+  public static final String DEFAULT_MODEL_NAME = "Chromecast";
+  public static final String DEFAULT_DEVICE_VERSION = "1.56";
+
+  private static final String CAST_CONTEXT_CLASS =
+      "com.google.android.gms.cast.framework.CastContext";
+  private static final String SESSION_MANAGER_CLASS =
+      "com.google.android.gms.cast.framework.SessionManager";
+  private static final String CAST_SESSION_CLASS =
+      "com.google.android.gms.cast.framework.CastSession";
+  private static final String CAST_DEVICE_CLASS = "com.google.android.gms.cast.CastDevice";
+  private static final String REMOTE_MEDIA_CLIENT_CLASS =
+      "com.google.android.gms.cast.framework.media.RemoteMediaClient";
+
+  static {
+    PlayServices.registerSimulatedApi(GmsCast::isCastClient);
+  }
+
+  static boolean isCastClient(Object api) {
+    if (api == null) return false;
+    String cls = api.getClass().getName();
+    return cls.startsWith("com.google.android.gms.cast.");
+  }
+
+  /** Immutable metadata describing a virtual Cast receiver. */
+  public static final class VirtualDevice {
+    private final String deviceId;
+    private final String friendlyName;
+    private final String modelName;
+    private final String deviceVersion;
+
+    public VirtualDevice(
+        String deviceId, String friendlyName, String modelName, String deviceVersion) {
+      this.deviceId = deviceId;
+      this.friendlyName = friendlyName;
+      this.modelName = modelName;
+      this.deviceVersion = deviceVersion;
+    }
+
+    public String deviceId() {
+      return deviceId;
+    }
+
+    public String friendlyName() {
+      return friendlyName;
+    }
+
+    public String modelName() {
+      return modelName;
+    }
+
+    public String deviceVersion() {
+      return deviceVersion;
+    }
+
+    JSONObject toJson() throws JSONException {
+      return new JSONObject()
+          .put("deviceId", deviceId)
+          .put("friendlyName", friendlyName)
+          .put("modelName", modelName)
+          .put("deviceVersion", deviceVersion);
+    }
+  }
+
+  private static final class SessionListenerEntry {
+    final Object listener;
+    final Class<?> sessionClass;
+
+    SessionListenerEntry(Object listener, Class<?> sessionClass) {
+      this.listener = listener;
+      this.sessionClass = sessionClass;
+    }
+
+    boolean matches(Object session) {
+      if (sessionClass == null || session == null) return true;
+      return sessionClass.isInstance(session);
+    }
+  }
+
+  private static volatile GmsCast active;
+
+  private final Application app;
+  private final Executor main;
+  private final AtomicInteger sessionCounter = new AtomicInteger();
+
+  private final List<VirtualDevice> devices = Collections.synchronizedList(new ArrayList<>());
+  private final Map<Object, VirtualDevice> deviceBindings =
+      Collections.synchronizedMap(new WeakHashMap<>());
+
+  private final List<Object> castStateListeners = new CopyOnWriteArrayList<>();
+  private final List<SessionListenerEntry> sessionManagerListeners = new CopyOnWriteArrayList<>();
+  private final List<Object> mediaCallbacks = new CopyOnWriteArrayList<>();
+  private final List<Object> progressListeners = new CopyOnWriteArrayList<>();
+
+  private volatile ClassLoader lastLoader;
+  private volatile Object castContextInstance;
+  private volatile Object sessionManagerInstance;
+  private volatile Object remoteMediaClientInstance;
+
+  private volatile int castState = CAST_STATE_NOT_CONNECTED;
+  private volatile boolean connecting = false;
+  private volatile boolean connected = false;
+  private volatile boolean disconnecting = false;
+  private volatile boolean suspended = false;
+  private volatile String activeSessionId = null;
+  private volatile VirtualDevice activeDevice = null;
+  private volatile Object activeCastSession = null;
+  private volatile Object activeCastDeviceObject = null;
+
+  private volatile double volume = 0.5;
+  private volatile boolean mute = false;
+
+  private volatile Object currentMediaInfo = null;
+  private volatile String contentId = null;
+  private volatile String mediaTitle = null;
+  private volatile int playerState = PLAYER_STATE_IDLE;
+  private volatile long streamPositionMs = 0L;
+  private volatile long streamDurationMs = 0L;
+
+  private GmsCast(Application app, Executor main) {
+    this.app = app;
+    this.main = main;
+    this.devices.add(defaultDevice());
+  }
+
+  private static VirtualDevice defaultDevice() {
+    return new VirtualDevice(
+        DEFAULT_DEVICE_ID, DEFAULT_FRIENDLY_NAME, DEFAULT_MODEL_NAME, DEFAULT_DEVICE_VERSION);
+  }
+
+  public static GmsCast install(Application app) {
+    GmsCast existing = active;
+    if (existing != null && existing.app == app) {
+      return existing;
+    }
+    Handler handler = new Handler(Looper.getMainLooper());
+    GmsCast engine = new GmsCast(app, handler::post);
+    active = engine;
+    return engine;
+  }
+
+  static GmsCast installForTest(Executor main) {
+    GmsCast engine = new GmsCast(null, main);
+    active = engine;
+    return engine;
+  }
+
+  public static GmsCast current() {
+    return active;
+  }
+
+  public static void resetCurrent() {
+    active = null;
+  }
+
+  public static GmsCast getOrCreate() {
+    GmsCast cur = active;
+    if (cur != null) return cur;
+    GmsCast created = new GmsCast(null, defaultMainExecutor());
+    active = created;
+    return created;
+  }
+
+  private static Executor defaultMainExecutor() {
+    try {
+      Looper mainLooper = Looper.getMainLooper();
+      if (mainLooper != null) {
+        Handler h = new Handler(mainLooper);
+        return h::post;
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+    }
+    return Runnable::run;
+  }
+
+  private ClassLoader resolveLoader(ClassLoader candidate) {
+    if (candidate != null) {
+      lastLoader = candidate;
+      return candidate;
+    }
+    if (lastLoader != null) return lastLoader;
+    if (app != null && app.getClassLoader() != null) return app.getClassLoader();
+    return getClass().getClassLoader();
+  }
+
+  // ---- CastContext & SessionManager accessors ----
+
+  public Object getSharedInstance(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    if (PlayServices.status(0) != PlayServices.SUCCESS) {
+      throw new IllegalStateException("Play Services unavailable (" + PlayServices.status(0) + ")");
+    }
+    Object instance = castContextInstance;
+    if (instance == null || !isSameLoader(instance, resolved)) {
+      instance = allocateInstance(CAST_CONTEXT_CLASS, resolved);
+      castContextInstance = instance;
+    }
+    return instance;
+  }
+
+  public Object getSharedInstanceAsync(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    Exception psErr = GmsCastTasks.playServicesError(resolved);
+    if (psErr != null) {
+      return GmsCastTasks.deferredFailure(resolved, main, psErr);
+    }
+    Object instance = getSharedInstance(resolved);
+    return GmsCastTasks.deferredResult(resolved, main, instance);
+  }
+
+  public Object getSessionManager(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    Object instance = sessionManagerInstance;
+    if (instance == null || !isSameLoader(instance, resolved)) {
+      instance = allocateInstance(SESSION_MANAGER_CLASS, resolved);
+      sessionManagerInstance = instance;
+    }
+    return instance;
+  }
+
+  public Object getCurrentSession() {
+    return connected || connecting ? activeCastSession : null;
+  }
+
+  public Object getCurrentCastSession() {
+    return connected || connecting ? activeCastSession : null;
+  }
+
+  public int getCastState() {
+    return castState;
+  }
+
+  public boolean isConnected() {
+    return connected;
+  }
+
+  public boolean isConnecting() {
+    return connecting;
+  }
+
+  public boolean isDisconnected() {
+    return !connected && !connecting;
+  }
+
+  public boolean isDisconnecting() {
+    return disconnecting;
+  }
+
+  public boolean isSuspended() {
+    return suspended;
+  }
+
+  public String getSessionId() {
+    return activeSessionId;
+  }
+
+  public double getVolume() {
+    return volume;
+  }
+
+  public void setVolume(double newVolume) {
+    double clamped = Math.max(0.0, Math.min(1.0, newVolume));
+    this.volume = clamped;
+  }
+
+  public boolean isMute() {
+    return mute;
+  }
+
+  public void setMute(boolean mute) {
+    this.mute = mute;
+  }
+
+  public Object getActiveCastDevice(ClassLoader loader) {
+    VirtualDevice dev = activeDevice;
+    if (dev == null) return null;
+    ClassLoader resolved = resolveLoader(loader);
+    Object existing = activeCastDeviceObject;
+    if (existing != null && isSameLoader(existing, resolved)) {
+      return existing;
+    }
+    Object allocated = allocateInstance(CAST_DEVICE_CLASS, resolved);
+    if (allocated != null) {
+      deviceBindings.put(allocated, dev);
+      activeCastDeviceObject = allocated;
+    }
+    return allocated;
+  }
+
+  public VirtualDevice deviceFor(Object castDeviceObject) {
+    if (castDeviceObject != null) {
+      VirtualDevice bound = deviceBindings.get(castDeviceObject);
+      if (bound != null) return bound;
+    }
+    VirtualDevice current = activeDevice;
+    if (current != null) return current;
+    synchronized (devices) {
+      return devices.isEmpty() ? null : devices.get(0);
+    }
+  }
+
+  public Object getRemoteMediaClient(ClassLoader loader) {
+    if (!connected && !connecting) return null;
+    ClassLoader resolved = resolveLoader(loader);
+    Object instance = remoteMediaClientInstance;
+    if (instance == null || !isSameLoader(instance, resolved)) {
+      instance = allocateInstance(REMOTE_MEDIA_CLIENT_CLASS, resolved);
+      remoteMediaClientInstance = instance;
+    }
+    return instance;
+  }
+
+  public List<VirtualDevice> devicesSnapshot() {
+    synchronized (devices) {
+      return new ArrayList<>(devices);
+    }
+  }
+
+  public VirtualDevice activeDevice() {
+    return activeDevice;
+  }
+
+  // ---- Listeners ----
+
+  public void addCastStateListener(Object listener) {
+    if (listener != null && !castStateListeners.contains(listener)) {
+      castStateListeners.add(listener);
+    }
+  }
+
+  public void removeCastStateListener(Object listener) {
+    if (listener != null) {
+      castStateListeners.remove(listener);
+    }
+  }
+
+  public void addSessionManagerListener(Object listener, Class<?> sessionClass) {
+    if (listener == null) return;
+    for (SessionListenerEntry entry : sessionManagerListeners) {
+      if (entry.listener == listener && entry.sessionClass == sessionClass) {
+        return;
+      }
+    }
+    sessionManagerListeners.add(new SessionListenerEntry(listener, sessionClass));
+  }
+
+  public void removeSessionManagerListener(Object listener, Class<?> sessionClass) {
+    if (listener == null) return;
+    sessionManagerListeners.removeIf(
+        entry ->
+            entry.listener == listener
+                && (sessionClass == null || entry.sessionClass == sessionClass));
+  }
+
+  public void registerMediaCallback(Object callback) {
+    if (callback != null && !mediaCallbacks.contains(callback)) {
+      mediaCallbacks.add(callback);
+    }
+  }
+
+  public void unregisterMediaCallback(Object callback) {
+    if (callback != null) {
+      mediaCallbacks.remove(callback);
+    }
+  }
+
+  public boolean addProgressListener(Object listener) {
+    if (listener == null) return false;
+    if (!progressListeners.contains(listener)) {
+      progressListeners.add(listener);
+    }
+    return true;
+  }
+
+  public void removeProgressListener(Object listener) {
+    if (listener != null) {
+      progressListeners.remove(listener);
+    }
+  }
+
+  // ---- Device & session lifecycle ----
+
+  public VirtualDevice addDevice(
+      String deviceId, String friendlyName, String modelName, String deviceVersion) {
+    String name =
+        friendlyName != null && !friendlyName.trim().isEmpty()
+            ? friendlyName.trim()
+            : DEFAULT_FRIENDLY_NAME;
+    String id =
+        deviceId != null && !deviceId.trim().isEmpty()
+            ? deviceId.trim()
+            : "sim-cast-" + slugify(name);
+    String model =
+        modelName != null && !modelName.trim().isEmpty() ? modelName.trim() : DEFAULT_MODEL_NAME;
+    String version =
+        deviceVersion != null && !deviceVersion.trim().isEmpty()
+            ? deviceVersion.trim()
+            : DEFAULT_DEVICE_VERSION;
+    VirtualDevice dev = new VirtualDevice(id, name, model, version);
+    synchronized (devices) {
+      devices.removeIf(d -> d.deviceId.equalsIgnoreCase(id));
+      devices.add(dev);
+    }
+    if (!connected && !connecting) {
+      setCastState(CAST_STATE_NOT_CONNECTED);
+    }
+    return dev;
+  }
+
+  public boolean removeDevice(String query) {
+    if (query == null || query.trim().isEmpty()) return false;
+    String target = query.trim();
+    VirtualDevice removed = null;
+    synchronized (devices) {
+      for (int i = 0; i < devices.size(); i++) {
+        VirtualDevice d = devices.get(i);
+        if (d.deviceId.equalsIgnoreCase(target) || d.friendlyName.equalsIgnoreCase(target)) {
+          removed = devices.remove(i);
+          break;
+        }
+      }
+    }
+    if (removed == null) return false;
+    if (activeDevice != null && activeDevice.deviceId.equalsIgnoreCase(removed.deviceId)) {
+      disconnect(true, null);
+    } else if (!connected && !connecting && devices.isEmpty()) {
+      setCastState(CAST_STATE_NO_DEVICES_AVAILABLE);
+    }
+    return true;
+  }
+
+  public void clearDevices() {
+    if (connected || connecting) {
+      disconnect(true, null);
+    }
+    devices.clear();
+    setCastState(CAST_STATE_NO_DEVICES_AVAILABLE);
+  }
+
+  public void connect(String deviceQuery, ClassLoader loader) {
+    VirtualDevice target = findDevice(deviceQuery);
+    if (connected || connecting) {
+      disconnect(true, loader);
+    }
+    ClassLoader resolved = resolveLoader(loader);
+    Object session = allocateInstance(CAST_SESSION_CLASS, resolved);
+    Object castDeviceObj = allocateInstance(CAST_DEVICE_CLASS, resolved);
+    if (castDeviceObj != null) {
+      deviceBindings.put(castDeviceObj, target);
+    }
+    String sessionId = "sim-cast-session-" + sessionCounter.incrementAndGet();
+
+    activeDevice = target;
+    activeCastSession = session;
+    activeCastDeviceObject = castDeviceObj;
+    activeSessionId = sessionId;
+    connecting = true;
+    connected = false;
+    disconnecting = false;
+    suspended = false;
+
+    setCastState(CAST_STATE_CONNECTING);
+    notifySessionLifecycle("onSessionStarting", session);
+
+    connecting = false;
+    connected = true;
+    setCastState(CAST_STATE_CONNECTED);
+    notifySessionLifecycle("onSessionStarted", session, sessionId);
+  }
+
+  public void disconnect(boolean stopCasting, ClassLoader loader) {
+    if (!connected && !connecting) return;
+    Object prevSession = activeCastSession;
+    disconnecting = true;
+    notifySessionLifecycle("onSessionEnding", prevSession);
+
+    connected = false;
+    connecting = false;
+    disconnecting = false;
+    suspended = false;
+    activeDevice = null;
+    activeCastSession = null;
+    activeCastDeviceObject = null;
+    activeSessionId = null;
+
+    if (stopCasting) {
+      playerState = PLAYER_STATE_IDLE;
+      streamPositionMs = 0L;
+      currentMediaInfo = null;
+      contentId = null;
+      mediaTitle = null;
+      streamDurationMs = 0L;
+    }
+
+    setCastState(devices.isEmpty() ? CAST_STATE_NO_DEVICES_AVAILABLE : CAST_STATE_NOT_CONNECTED);
+    notifySessionLifecycle("onSessionEnded", prevSession, 0);
+  }
+
+  public void suspendSession(int reason) {
+    if (!connected || suspended) return;
+    suspended = true;
+    notifySessionLifecycle("onSessionSuspended", activeCastSession, reason);
+  }
+
+  public void resumeSession() {
+    if (!connected || !suspended) return;
+    suspended = false;
+    notifySessionLifecycle("onSessionResumed", activeCastSession, true);
+  }
+
+  private VirtualDevice findDevice(String query) {
+    synchronized (devices) {
+      if (devices.isEmpty()) {
+        throw new IllegalStateException("No Cast devices available");
+      }
+      if (query == null || query.trim().isEmpty()) {
+        return devices.get(0);
+      }
+      String trimmed = query.trim();
+      for (VirtualDevice d : devices) {
+        if (d.deviceId.equalsIgnoreCase(trimmed) || d.friendlyName.equalsIgnoreCase(trimmed)) {
+          return d;
+        }
+      }
+      throw new IllegalArgumentException("Cast device not found: " + trimmed);
+    }
+  }
+
+  private void setCastState(int newState) {
+    if (this.castState == newState) return;
+    this.castState = newState;
+    for (Object listener : castStateListeners) {
+      main.execute(() -> invokeCastStateListener(listener, newState));
+    }
+  }
+
+  private static void invokeCastStateListener(Object listener, int newState) {
+    try {
+      Method m = listener.getClass().getMethod("onCastStateChanged", int.class);
+      m.setAccessible(true);
+      m.invoke(listener, newState);
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+    }
+  }
+
+  private void notifySessionLifecycle(String methodName, Object session, Object... extraArgs) {
+    for (SessionListenerEntry entry : sessionManagerListeners) {
+      if (!entry.matches(session)) continue;
+      main.execute(() -> invokeSessionListener(entry.listener, methodName, session, extraArgs));
+    }
+  }
+
+  private static void invokeSessionListener(
+      Object listener, String methodName, Object session, Object... extraArgs) {
+    int expectedParams = 1 + extraArgs.length;
+    Object[] callArgs = new Object[expectedParams];
+    callArgs[0] = session;
+    System.arraycopy(extraArgs, 0, callArgs, 1, extraArgs.length);
+    for (Method m : listener.getClass().getMethods()) {
+      if (!methodName.equals(m.getName()) || m.getParameterCount() != expectedParams) continue;
+      try {
+        m.setAccessible(true);
+        m.invoke(listener, callArgs);
+        return;
+      } catch (ReflectiveOperationException | IllegalArgumentException ignored) {
+      }
+    }
+  }
+
+  // ---- RemoteMediaClient operations ----
+
+  public Object loadMediaRequest(Object mediaLoadRequestData, ClassLoader loader) {
+    Object mediaInfo = invokeNoArg(mediaLoadRequestData, "getMediaInfo");
+    Boolean autoplayObj = asBoolean(invokeNoArg(mediaLoadRequestData, "getAutoplay"));
+    boolean autoplay = autoplayObj == null || autoplayObj;
+    Long currentTime = asLong(invokeNoArg(mediaLoadRequestData, "getCurrentTime"));
+    long pos = currentTime != null && currentTime >= 0 ? currentTime : 0L;
+    return loadMedia(mediaInfo, autoplay, pos, loader);
+  }
+
+  public Object loadMediaWithOptions(Object mediaInfo, Object mediaLoadOptions, ClassLoader loader) {
+    Boolean autoplayObj = asBoolean(invokeNoArg(mediaLoadOptions, "getAutoplay"));
+    boolean autoplay = autoplayObj == null || autoplayObj;
+    Long playPos = asLong(invokeNoArg(mediaLoadOptions, "getPlayPosition"));
+    long pos = playPos != null && playPos >= 0 ? playPos : 0L;
+    return loadMedia(mediaInfo, autoplay, pos, loader);
+  }
+
+  public Object loadMedia(
+      Object mediaInfo, boolean autoplay, long playPositionMs, ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    this.currentMediaInfo = mediaInfo;
+    extractMediaInfo(mediaInfo);
+    this.streamPositionMs = clampPosition(playPositionMs);
+    this.playerState = autoplay ? PLAYER_STATE_PLAYING : PLAYER_STATE_PAUSED;
+    notifyMediaCallbacks("onMetadataUpdated");
+    notifyMediaCallbacks("onStatusUpdated");
+    notifyProgressListeners();
+    return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+  }
+
+  public Object playMedia(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    this.playerState = PLAYER_STATE_PLAYING;
+    notifyMediaCallbacks("onStatusUpdated");
+    return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+  }
+
+  public Object pauseMedia(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    this.playerState = PLAYER_STATE_PAUSED;
+    notifyMediaCallbacks("onStatusUpdated");
+    return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+  }
+
+  public Object stopMedia(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    this.playerState = PLAYER_STATE_IDLE;
+    this.streamPositionMs = 0L;
+    notifyMediaCallbacks("onStatusUpdated");
+    notifyProgressListeners();
+    return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+  }
+
+  public Object seekMedia(long positionMs, int resumeState, ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    this.streamPositionMs = clampPosition(positionMs);
+    if (resumeState == RESUME_STATE_PLAY) {
+      this.playerState = PLAYER_STATE_PLAYING;
+    } else if (resumeState == RESUME_STATE_PAUSE) {
+      this.playerState = PLAYER_STATE_PAUSED;
+    }
+    notifyMediaCallbacks("onStatusUpdated");
+    notifyProgressListeners();
+    return GmsCastTasks.mediaChannelPendingResult(resolved, true);
+  }
+
+  public Object seekMediaWithOptions(Object seekOptions, ClassLoader loader) {
+    Long position = asLong(invokeNoArg(seekOptions, "getPosition"));
+    Integer resume = asInt(invokeNoArg(seekOptions, "getResumeState"));
+    return seekMedia(
+        position != null ? position : streamPositionMs,
+        resume != null ? resume : RESUME_STATE_UNCHANGED,
+        loader);
+  }
+
+  public Object togglePlayback(ClassLoader loader) {
+    return isPlaying() ? pauseMedia(loader) : playMedia(loader);
+  }
+
+  public long getApproximateStreamPosition() {
+    return streamPositionMs;
+  }
+
+  public long getStreamDuration() {
+    return streamDurationMs;
+  }
+
+  public boolean isPlaying() {
+    return playerState == PLAYER_STATE_PLAYING;
+  }
+
+  public boolean isPaused() {
+    return playerState == PLAYER_STATE_PAUSED;
+  }
+
+  public boolean isBuffering() {
+    return playerState == PLAYER_STATE_BUFFERING;
+  }
+
+  public boolean hasMediaSession() {
+    return connected && playerState != PLAYER_STATE_IDLE && playerState != PLAYER_STATE_UNKNOWN;
+  }
+
+  public int getPlayerState() {
+    return playerState;
+  }
+
+  public Object getMediaInfo() {
+    return currentMediaInfo;
+  }
+
+  private long clampPosition(long positionMs) {
+    long pos = Math.max(0L, positionMs);
+    long dur = streamDurationMs;
+    if (dur > 0L && pos > dur) {
+      pos = dur;
+    }
+    return pos;
+  }
+
+  private void extractMediaInfo(Object mediaInfo) {
+    if (mediaInfo == null) {
+      this.contentId = null;
+      this.mediaTitle = null;
+      return;
+    }
+    Object cid = invokeNoArg(mediaInfo, "getContentId");
+    this.contentId = cid instanceof String ? (String) cid : null;
+    Long dur = asLong(invokeNoArg(mediaInfo, "getStreamDuration"));
+    if (dur != null && dur > 0L) {
+      this.streamDurationMs = dur;
+    }
+    Object metadata = invokeNoArg(mediaInfo, "getMetadata");
+    if (metadata != null) {
+      try {
+        Method getString = metadata.getClass().getMethod("getString", String.class);
+        getString.setAccessible(true);
+        Object title = getString.invoke(metadata, "com.google.android.gms.cast.metadata.TITLE");
+        this.mediaTitle = title instanceof String ? (String) title : null;
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+        this.mediaTitle = null;
+      }
+    } else {
+      this.mediaTitle = null;
+    }
+  }
+
+  private void notifyMediaCallbacks(String methodName) {
+    for (Object cb : mediaCallbacks) {
+      main.execute(
+          () -> {
+            try {
+              Method m = cb.getClass().getMethod(methodName);
+              m.setAccessible(true);
+              m.invoke(cb);
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+            }
+          });
+    }
+  }
+
+  private void notifyProgressListeners() {
+    long pos = streamPositionMs;
+    long dur = streamDurationMs;
+    for (Object listener : progressListeners) {
+      main.execute(
+          () -> {
+            try {
+              Method m =
+                  listener.getClass().getMethod("onProgressUpdated", long.class, long.class);
+              m.setAccessible(true);
+              m.invoke(listener, pos, dur);
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+            }
+          });
+    }
+  }
+
+  // ---- Reflection & allocation helpers ----
+
+  private static boolean isSameLoader(Object instance, ClassLoader loader) {
+    if (instance == null || loader == null) return false;
+    return instance.getClass().getClassLoader() == loader;
+  }
+
+  private static Object allocateInstance(String className, ClassLoader loader) {
+    if (loader == null) return null;
+    try {
+      Class<?> cls = Class.forName(className, false, loader);
+      if (cls.isInterface()) {
+        return Proxy.newProxyInstance(loader, new Class<?>[] {cls}, (p, m, a) -> null);
+      }
+      if (!Modifier.isAbstract(cls.getModifiers())) {
+        try {
+          Constructor<?> noArg = cls.getDeclaredConstructor();
+          noArg.setAccessible(true);
+          return noArg.newInstance();
+        } catch (NoSuchMethodException | InstantiationException ignored) {
+        }
+        Field f = Unsafe.class.getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        Unsafe unsafe = (Unsafe) f.get(null);
+        return unsafe.allocateInstance(cls);
+      }
+      return null;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private static Object invokeNoArg(Object target, String methodName) {
+    if (target == null) return null;
+    try {
+      Method m = target.getClass().getMethod(methodName);
+      m.setAccessible(true);
+      return m.invoke(target);
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+      return null;
+    }
+  }
+
+  private static Boolean asBoolean(Object value) {
+    return value instanceof Boolean ? (Boolean) value : null;
+  }
+
+  private static Long asLong(Object value) {
+    return value instanceof Number ? ((Number) value).longValue() : null;
+  }
+
+  private static Integer asInt(Object value) {
+    return value instanceof Number ? ((Number) value).intValue() : null;
+  }
+
+  private static String slugify(String input) {
+    String lower = input.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-");
+    lower = lower.replaceAll("^-+|-+$", "");
+    return lower.isEmpty() ? "device" : lower;
+  }
+
+  // ---- Control command ----
+
+  /**
+   * Handles the simulator {@code cast} control command:
+   *
+   * <ul>
+   *   <li>{@code action: "connect"} (optional {@code device} / {@code deviceId} / {@code name})
+   *   <li>{@code action: "disconnect"} (optional {@code stopCasting}, default {@code true})
+   *   <li>{@code action: "suspend"} (optional {@code reason}) / {@code action: "resume"}
+   *   <li>{@code action: "addDevice"} ({@code name}/{@code friendlyName}, optional {@code
+   *       deviceId}/{@code id}, {@code modelName}/{@code model})
+   *   <li>{@code action: "removeDevice"} ({@code device}/{@code deviceId}/{@code name})
+   *   <li>{@code action: "clearDevices"}
+   *   <li>{@code action: "play"} / {@code "pause"} / {@code "stop"} / {@code "seek"} ({@code
+   *       position}/{@code positionMs})
+   *   <li>{@code action: "volume"} ({@code volume}) / {@code action: "mute"} ({@code mute})
+   *   <li>{@code action: "clear"} resets defaults and restores {@code "Living Room TV"}
+   *   <li>{@code action: "state"} returns current state snapshot
+   * </ul>
+   */
+  public JSONObject command(JSONObject c) throws JSONException {
+    String action = c.optString("action", "").trim().toLowerCase(Locale.ROOT);
+    switch (action) {
+      case "clear":
+        resetToDefaults();
+        return describe();
+      case "state":
+        return describe();
+      case "connect":
+        connect(extractDeviceQuery(c), null);
+        return describe();
+      case "disconnect":
+        disconnect(c.optBoolean("stopCasting", true), null);
+        return describe();
+      case "suspend":
+        suspendSession(c.optInt("reason", 0));
+        return describe();
+      case "resume":
+        resumeSession();
+        return describe();
+      case "adddevice":
+      case "add_device":
+        addDevice(
+            c.has("deviceId") ? c.optString("deviceId", "") : c.optString("id", ""),
+            c.has("friendlyName") ? c.optString("friendlyName", "") : c.optString("name", ""),
+            c.has("modelName") ? c.optString("modelName", "") : c.optString("model", ""),
+            c.optString("deviceVersion", ""));
+        return describe();
+      case "removedevice":
+      case "remove_device":
+        removeDevice(extractDeviceQuery(c));
+        return describe();
+      case "cleardevices":
+      case "clear_devices":
+        clearDevices();
+        return describe();
+      case "play":
+        if (c.has("durationMs")) streamDurationMs = Math.max(0L, c.getLong("durationMs"));
+        if (c.has("duration")) streamDurationMs = Math.max(0L, c.getLong("duration"));
+        playMedia(null);
+        return describe();
+      case "pause":
+        pauseMedia(null);
+        return describe();
+      case "stop":
+        stopMedia(null);
+        return describe();
+      case "seek":
+        long pos = c.has("positionMs") ? c.getLong("positionMs") : c.optLong("position", 0L);
+        seekMedia(pos, RESUME_STATE_UNCHANGED, null);
+        return describe();
+      case "volume":
+        if (c.has("volume")) setVolume(c.getDouble("volume"));
+        return describe();
+      case "mute":
+        setMute(c.optBoolean("mute", true));
+        return describe();
+      case "":
+        // Allow direct property updates without an explicit action.
+        if (c.has("volume")) setVolume(c.getDouble("volume"));
+        if (c.has("mute")) setMute(c.getBoolean("mute"));
+        if (c.has("durationMs")) streamDurationMs = Math.max(0L, c.getLong("durationMs"));
+        if (c.has("duration")) streamDurationMs = Math.max(0L, c.getLong("duration"));
+        if (c.has("positionMs")) {
+          seekMedia(c.getLong("positionMs"), RESUME_STATE_UNCHANGED, null);
+        } else if (c.has("position")) {
+          seekMedia(c.getLong("position"), RESUME_STATE_UNCHANGED, null);
+        }
+        return describe();
+      default:
+        throw new IllegalArgumentException("Unknown cast action: " + action);
+    }
+  }
+
+  private static String extractDeviceQuery(JSONObject c) {
+    if (c.has("device")) return c.optString("device", "");
+    if (c.has("deviceId")) return c.optString("deviceId", "");
+    if (c.has("friendlyName")) return c.optString("friendlyName", "");
+    if (c.has("name")) return c.optString("name", "");
+    return "";
+  }
+
+  private void resetToDefaults() {
+    if (connected || connecting) {
+      disconnect(true, null);
+    }
+    synchronized (devices) {
+      devices.clear();
+      devices.add(defaultDevice());
+    }
+    volume = 0.5;
+    mute = false;
+    currentMediaInfo = null;
+    contentId = null;
+    mediaTitle = null;
+    playerState = PLAYER_STATE_IDLE;
+    streamPositionMs = 0L;
+    streamDurationMs = 0L;
+    setCastState(CAST_STATE_NOT_CONNECTED);
+  }
+
+  public JSONObject describe() throws JSONException {
+    JSONArray devicesArr = new JSONArray();
+    synchronized (devices) {
+      for (VirtualDevice d : devices) {
+        devicesArr.put(d.toJson());
+      }
+    }
+    VirtualDevice curDev = activeDevice;
+    return new JSONObject()
+        .put("castState", castState)
+        .put("castStateName", castStateName(castState))
+        .put("connected", connected)
+        .put("suspended", suspended)
+        .put("sessionId", activeSessionId == null ? JSONObject.NULL : activeSessionId)
+        .put("activeDevice", curDev == null ? JSONObject.NULL : curDev.toJson())
+        .put("devices", devicesArr)
+        .put("volume", volume)
+        .put("mute", mute)
+        .put("playerState", playerState)
+        .put("playerStateName", playerStateName(playerState))
+        .put("streamPositionMs", streamPositionMs)
+        .put("streamDurationMs", streamDurationMs)
+        .put("contentId", contentId == null ? JSONObject.NULL : contentId)
+        .put("mediaTitle", mediaTitle == null ? JSONObject.NULL : mediaTitle);
+  }
+
+  private static String castStateName(int state) {
+    switch (state) {
+      case CAST_STATE_NO_DEVICES_AVAILABLE:
+        return "NO_DEVICES_AVAILABLE";
+      case CAST_STATE_NOT_CONNECTED:
+        return "NOT_CONNECTED";
+      case CAST_STATE_CONNECTING:
+        return "CONNECTING";
+      case CAST_STATE_CONNECTED:
+        return "CONNECTED";
+      default:
+        return "UNKNOWN";
+    }
+  }
+
+  private static String playerStateName(int state) {
+    switch (state) {
+      case PLAYER_STATE_IDLE:
+        return "IDLE";
+      case PLAYER_STATE_PLAYING:
+        return "PLAYING";
+      case PLAYER_STATE_PAUSED:
+        return "PAUSED";
+      case PLAYER_STATE_BUFFERING:
+        return "BUFFERING";
+      case PLAYER_STATE_LOADING:
+        return "LOADING";
+      default:
+        return "UNKNOWN";
+    }
+  }
+}

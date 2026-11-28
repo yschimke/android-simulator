@@ -197,7 +197,16 @@ public final class SimulatorSandbox {
           // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services Cast (CastContext, CastButtonFactory, SessionManager, CastSession,
+          // CastDevice, RemoteMediaClient).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastButtonFactory.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowSessionManager.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowSession.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastSession.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.class);
       // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
       if (DataLayerLink.enabled()) {
         shadows.addShadowClasses(ShadowWearable.class);
@@ -450,6 +459,19 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.CAST_CONTEXT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastButtonFactory.CAST_BUTTON_FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowSessionManager.SESSION_MANAGER);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowSession.SESSION);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastSession.CAST_SESSION);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.CAST_DEVICE);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       builder.addInstrumentedClass(
