@@ -388,4 +388,133 @@ public class GmsNearbyTest {
       assertTrue(t.getException() instanceof ApiException);
     }
   }
+
+  @Test
+  public void disconnectCancelsQueuedConnectionInitiation() throws Exception {
+    List<String> initiated = new ArrayList<>();
+    ConnectionLifecycleCallback lifecycle =
+        new ConnectionLifecycleCallback() {
+          @Override
+          public void onConnectionInitiated(String endpointId, ConnectionInfo info) {
+            initiated.add(endpointId);
+          }
+
+          @Override
+          public void onConnectionResult(String endpointId, ConnectionResolution result) {}
+
+          @Override
+          public void onDisconnected(String endpointId) {}
+        };
+
+    Task<Void> req = client.requestConnection("MyPhone", "ep-cancel", lifecycle);
+    // Cancel before the main looper drains the queued onConnectionInitiated callback.
+    client.disconnectFromEndpoint("ep-cancel");
+    drain();
+
+    assertTrue(req.isSuccessful());
+    assertTrue(initiated.isEmpty());
+    assertEquals(0, nearby.describe().getJSONArray("pendingConnections").length());
+  }
+
+  @Test
+  public void stopAllEndpointsClearsDiscoveredEndpoints() throws Exception {
+    List<String> firstFound = new ArrayList<>();
+    EndpointDiscoveryCallback firstCb =
+        new EndpointDiscoveryCallback() {
+          @Override
+          public void onEndpointFound(String endpointId, DiscoveredEndpointInfo info) {
+            firstFound.add(endpointId);
+          }
+
+          @Override
+          public void onEndpointLost(String endpointId) {}
+        };
+
+    DiscoveryOptions options =
+        new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
+    client.startDiscovery("com.example.mesh", firstCb, options);
+    drain();
+    nearby.command(
+        new JSONObject()
+            .put("action", "discoverEndpoint")
+            .put("endpointId", "ep-stale")
+            .put("endpointName", "StalePeer")
+            .put("serviceId", "com.example.mesh"));
+    drain();
+    assertEquals(Arrays.asList("ep-stale"), firstFound);
+    assertEquals(1, nearby.describe().getJSONArray("discoveredEndpoints").length());
+
+    client.stopDiscovery();
+    client.stopAllEndpoints();
+    assertEquals(0, nearby.describe().getJSONArray("discoveredEndpoints").length());
+
+    List<String> secondFound = new ArrayList<>();
+    EndpointDiscoveryCallback secondCb =
+        new EndpointDiscoveryCallback() {
+          @Override
+          public void onEndpointFound(String endpointId, DiscoveredEndpointInfo info) {
+            secondFound.add(endpointId);
+          }
+
+          @Override
+          public void onEndpointLost(String endpointId) {}
+        };
+    client.startDiscovery("com.example.mesh", secondCb, options);
+    drain();
+    assertTrue(secondFound.isEmpty());
+  }
+
+  @Test
+  public void sendPayloadListDeliversToConnectedAndSkipsDisconnected() throws Exception {
+    List<String> updatedEndpoints = new ArrayList<>();
+    PayloadCallback payloadCb =
+        new PayloadCallback() {
+          @Override
+          public void onPayloadReceived(String endpointId, Payload payload) {}
+
+          @Override
+          public void onPayloadTransferUpdate(String endpointId, PayloadTransferUpdate update) {
+            updatedEndpoints.add(endpointId);
+          }
+        };
+    ConnectionLifecycleCallback lifecycle =
+        new ConnectionLifecycleCallback() {
+          @Override
+          public void onConnectionInitiated(String endpointId, ConnectionInfo info) {}
+
+          @Override
+          public void onConnectionResult(String endpointId, ConnectionResolution result) {}
+
+          @Override
+          public void onDisconnected(String endpointId) {}
+        };
+
+    client.requestConnection("Local", "ep-connected", lifecycle);
+    drain();
+    client.acceptConnection("ep-connected", payloadCb);
+    nearby.command(new JSONObject().put("action", "accept").put("endpointId", "ep-connected"));
+    drain();
+
+    byte[] msg = "partial-broadcast".getBytes(StandardCharsets.UTF_8);
+    Task<Void> send =
+        client.sendPayload(
+            Arrays.asList("ep-connected", "ep-disconnected"), Payload.fromBytes(msg));
+    drain();
+    assertTrue(send.isSuccessful());
+    assertEquals(Arrays.asList("ep-connected"), updatedEndpoints);
+
+    JSONArray sent = nearby.describe().getJSONArray("sentPayloads");
+    assertEquals(1, sent.length());
+    assertEquals("ep-connected", sent.getJSONObject(0).getString("endpointId"));
+
+    // Fails with STATUS_ENDPOINT_UNKNOWN only when no requested endpoints are connected.
+    Task<Void> noneConnected =
+        client.sendPayload(
+            Arrays.asList("ep-disconnected", "ep-missing"), Payload.fromBytes(msg));
+    drain();
+    assertFalse(noneConnected.isSuccessful());
+    assertEquals(
+        GmsNearbyTasks.STATUS_ENDPOINT_UNKNOWN,
+        ((ApiException) noneConnected.getException()).getStatusCode());
+  }
 }

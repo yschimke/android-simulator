@@ -289,6 +289,7 @@ public final class GmsNearby {
 
     String remoteName;
     String authDigits = "1234";
+    PendingConnection pending;
     synchronized (lock) {
       if (connectedEndpoints.containsKey(endpointId)) {
         return GmsNearbyTasks.deferredFailure(
@@ -301,11 +302,10 @@ public final class GmsNearby {
       }
       DiscoveredEndpoint discovered = discoveredEndpoints.get(endpointId);
       remoteName = discovered != null ? discovered.endpointName : endpointId;
-      PendingConnection pending =
-          new PendingConnection(endpointId, remoteName, false, authDigits, callback, loader);
+      pending = new PendingConnection(endpointId, remoteName, false, authDigits, callback, loader);
       pendingConnections.put(endpointId, pending);
     }
-    dispatchConnectionInitiated(loader, callback, endpointId, remoteName, authDigits, false);
+    dispatchConnectionInitiated(loader, callback, pending);
     return GmsNearbyTasks.deferredResult(loader, main, null);
   }
 
@@ -395,6 +395,7 @@ public final class GmsNearby {
     synchronized (lock) {
       connectedEndpoints.clear();
       pendingConnections.clear();
+      discoveredEndpoints.clear();
     }
   }
 
@@ -423,14 +424,16 @@ public final class GmsNearby {
     synchronized (lock) {
       for (String id : targetIds) {
         ConnectedEndpoint ep = connectedEndpoints.get(id);
-        if (ep == null) {
-          return GmsNearbyTasks.deferredFailure(
-              loader,
-              main,
-              GmsNearbyTasks.apiException(
-                  loader, GmsNearbyTasks.STATUS_ENDPOINT_UNKNOWN, "Endpoint not connected: " + id));
+        if (ep != null) {
+          targets.add(ep);
         }
-        targets.add(ep);
+      }
+      if (targets.isEmpty()) {
+        return GmsNearbyTasks.deferredFailure(
+            loader,
+            main,
+            GmsNearbyTasks.apiException(
+                loader, GmsNearbyTasks.STATUS_ENDPOINT_UNKNOWN, "No connected target endpoints"));
       }
       for (ConnectedEndpoint ep : targets) {
         sentPayloads.add(
@@ -614,16 +617,16 @@ public final class GmsNearby {
     boolean autoAccept = c.optBoolean("autoAccept", false);
     Object cb;
     ClassLoader loader;
+    PendingConnection pending;
     synchronized (lock) {
       cb = advertisingCallback;
       loader = advertisingLoader;
-      PendingConnection pending =
-          new PendingConnection(endpointId, endpointName, true, authDigits, cb, loader);
+      pending = new PendingConnection(endpointId, endpointName, true, authDigits, cb, loader);
       pending.remoteAccepted = autoAccept;
       pendingConnections.put(endpointId, pending);
     }
     if (cb != null) {
-      dispatchConnectionInitiated(loader, cb, endpointId, endpointName, authDigits, true);
+      dispatchConnectionInitiated(loader, cb, pending);
     }
   }
 
@@ -924,22 +927,24 @@ public final class GmsNearby {
   }
 
   private void dispatchConnectionInitiated(
-      ClassLoader loader,
-      Object callback,
-      String endpointId,
-      String endpointName,
-      String authDigits,
-      boolean incoming) {
-    if (callback == null) return;
+      ClassLoader loader, Object callback, PendingConnection pending) {
+    if (callback == null || pending == null) return;
     main.execute(
         () -> {
+          synchronized (lock) {
+            if (pendingConnections.get(pending.endpointId) != pending) {
+              return;
+            }
+          }
           try {
-            Object info = newConnectionInfo(loader, endpointName, authDigits, incoming);
+            Object info =
+                newConnectionInfo(
+                    loader, pending.endpointName, pending.authDigits, pending.incoming);
             if (info == null) return;
             Method m = findMethod(callback.getClass(), "onConnectionInitiated", 2);
             if (m != null) {
               m.setAccessible(true);
-              m.invoke(callback, endpointId, info);
+              m.invoke(callback, pending.endpointId, info);
             }
           } catch (ReflectiveOperationException ignored) {
           }
