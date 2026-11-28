@@ -1315,6 +1315,30 @@ class AndroidSimulatorCommand(
     val effectiveHostApk = hostApk ?: systemApk
     // The normal and `--pair` launches run behind a SimulatorSupervisor (`restart`, `update`).
     val conversion = conversionOf(effectiveHostApk)
+    // What the APK uses that the simulator cannot run, or only simulates: before it starts.
+    val blockers by lazy {
+      ApkBlockers.of(
+        conversion.apk,
+        conversion.baseJar,
+        ApkBlockers.hostLibrariesIn(
+          hostNatives(conversion.apk, options).libraryPath.map(::File).filter(File::isDirectory),
+        ),
+      )
+    }
+    if ("--blockers" in args) {
+      println(
+        buildJsonObject {
+          put("apk", conversion.apk.path)
+          put("blockers", ApkBlockers.toJson(blockers))
+        }
+          .toString(),
+      )
+      finish(0)
+    }
+    if (desktop && blockers.isNotEmpty()) {
+      System.err.println("compose-preview android-simulator: before it starts, the app uses:")
+      blockers.forEach { System.err.println("  ${it.line()}") }
+    }
     // What every reload compares against: the classes this APK was built from.
     live?.recordBaseline()
     val classes = conversion.entry.classesJar
@@ -1538,6 +1562,7 @@ class AndroidSimulatorCommand(
           icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty(),
           initialTitle = launcherInfo?.label ?: desktopPackage,
           initialWidthDp = DesktopLaunch.WIDTH_DP,
+          blockers = blockers,
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
@@ -2681,6 +2706,9 @@ class AndroidSimulatorCommand(
                               (default: the platform's data directory, android-simulator/apps/
                               <package>).
         --no-profile          With --desktop, start from nothing and keep nothing.
+        --blockers            Print what the APK uses that the simulator cannot run (native
+                              libraries without a desktop build, Play APIs it does not
+                              simulate) or only simulates, as JSON, and exit.
         --links <policy>      With --desktop, what a web link the app opens does: ask (once a
                               session; the default), open, or block.
         --sandbox <mode>      With --desktop, the app's sandbox: auto (the default: bubblewrap
