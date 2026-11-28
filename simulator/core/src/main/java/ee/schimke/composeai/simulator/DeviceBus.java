@@ -81,7 +81,49 @@ public final class DeviceBus {
       System.err.println("device bus: cannot connect: " + e);
       return;
     }
+    // Answered as soon as this app is on the bus: an app that waits for another to be running
+    // (one the CLI starts on demand, --apps) asks it this first.
+    ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
     send(new Protocol.Json().put("type", "hello").put("from", packageName).object());
+  }
+
+  /** The apps heard from on the bus, and not gone since: those running now. */
+  private static final java.util.Set<String> running = ConcurrentHashMap.newKeySet();
+
+  /** Whether [packageName] is known to be running: heard from on the bus, and not gone since. */
+  static boolean isRunning(String packageName) {
+    return running.contains(packageName);
+  }
+
+  /** How long a call into an app that is not running waits for it to start. */
+  static final long START_TIMEOUT_S = 180;
+
+  /**
+   * Waits, up to {@link #START_TIMEOUT_S}, for [packageName] to be running, starting it if it is
+   * installed but not running ({@code --apps}); at once when it is. Then a call into it waits only
+   * as long as a running app has to answer.
+   */
+  static void awaitRunning(String packageName) {
+    if (isRunning(packageName) || link == null) return;
+    try {
+      whenRunning(packageName).get(START_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS);
+      running.add(packageName);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+      // The call that follows fails as it would have, saying why.
+    }
+  }
+
+  /** The request every app answers once it has joined: {@link #whenRunning}. */
+  static final String PING = "ping";
+
+  /**
+   * Completes once [packageName] is on the bus, at once for one already running; the CLI's hub
+   * holds the request while it starts an app installed but not running ({@code --apps}).
+   */
+  static CompletableFuture<JSONObject> whenRunning(String packageName) {
+    return request(packageName, PING, new JSONObject());
   }
 
   /** Handles requests of [op] from now on. */
@@ -144,6 +186,7 @@ public final class DeviceBus {
     String type = frame.optString("type");
     if (type.equals("bye")) {
       String gone = frame.optString("from");
+      running.remove(gone);
       for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
         if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
           e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
@@ -151,6 +194,9 @@ public final class DeviceBus {
       }
       return;
     }
+    // Whoever sent it is on the bus: each app's label broadcast as it joins, and its answers since.
+    String sender = frame.optString("from", null);
+    if (sender != null && !sender.isEmpty()) running.add(sender);
     if (type.equals("broadcast")) {
       Listener listener = listeners.get(frame.optString("event"));
       if (listener == null) return;

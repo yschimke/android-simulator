@@ -29,13 +29,68 @@ internal class PairedLaunch(
   private val input: java.io.Reader = System.`in`.reader(Charsets.UTF_8),
   /** Outbound JSON-lines sink (defaults to stdout). */
   private val output: (String) -> Unit = Companion::emit,
+  /**
+   * Apps installed but not started (`--apps`), by name: each simulator is made and started the
+   * first time something needs it ([ensure]), a command naming it or a call into it from another
+   * app (the device bus's hub).
+   */
+  private val onDemand: Map<String, () -> SimulatorSupervisor> = emptyMap(),
+  /** An on-demand app's simulator ended: it is started again when next needed. */
+  private val onDemandEnded: (String) -> Unit = {},
 ) {
 
+  private val supervisors = java.util.concurrent.ConcurrentHashMap(devices.toMap())
+
+  /** Completes with the exit code of the first simulator to end, which ends the session. */
+  private val ended = java.util.concurrent.CompletableFuture<Int>()
+
+  /**
+   * The simulator named [name], started now if it is one of [onDemand]'s not yet running; null when
+   * no app has that name.
+   */
+  fun ensure(name: String): SimulatorSupervisor? {
+    supervisors[name]?.let {
+      return it
+    }
+    val make = onDemand[name] ?: return null
+    synchronized(this) {
+      supervisors[name]?.let {
+        return it
+      }
+      val supervisor =
+        try {
+          make().also {
+            supervisors[name] = it
+            if (!ended.isDone) it.start()
+          }
+        } catch (e: Exception) {
+          // Its conversion or JVM failed: what waits on it fails, and the next need retries.
+          supervisors.remove(name)
+          log("compose-preview android-simulator: cannot start $name: $e")
+          onDemandEnded(name)
+          return null
+        }
+      if (!ended.isDone) {
+        // As an app's process dying leaves the device running: forgotten, and started again
+        // the next time it is needed.
+        java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
+          .thenRun {
+            supervisors.remove(name, supervisor)
+            onDemandEnded(name)
+          }
+      }
+      return supervisor
+    }
+  }
+
   fun run(): Int {
-    devices.forEach { (_, supervisor) -> supervisor.start() }
-    val hook = Thread { devices.forEach { (_, supervisor) -> supervisor.destroy() } }
+    devices.forEach { (_, supervisor) ->
+      supervisor.start()
+      java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
+        .thenAccept { ended.complete(it) }
+    }
+    val hook = Thread { supervisors.values.forEach { it.destroy() } }
     Runtime.getRuntime().addShutdownHook(hook)
-    val supervisors = devices.toMap()
     if (control) {
       daemon("paired-in") {
         java.io.BufferedReader(input).useLines { lines ->
@@ -43,8 +98,8 @@ internal class PairedLaunch(
             if (line.isBlank()) continue
             // A lone simulator takes every command, whatever device it names.
             val target =
-              if (devices.size == 1) devices.single().second
-              else (deviceOf(line) ?: primary).let { supervisors[it] ?: supervisors[aliases[it]] }
+              if (devices.size == 1 && onDemand.isEmpty()) devices.single().second
+              else (deviceOf(line) ?: primary).let { ensure(it) ?: aliases[it]?.let(::ensure) }
             if (target == null) {
               val json = runCatching {
                 kotlinx.serialization.json.Json.parseToJsonElement(line)
@@ -59,7 +114,9 @@ internal class PairedLaunch(
                     put(
                       "error",
                       kotlinx.serialization.json.JsonPrimitive(
-                        "no device ${deviceOf(line)}; ${supervisors.keys} are running",
+                        "no device ${deviceOf(line)}; ${supervisors.keys} are running" +
+                          (if (onDemand.isEmpty()) ""
+                          else ", ${onDemand.keys - supervisors.keys} installed"),
                       ),
                     )
                   }
@@ -70,21 +127,13 @@ internal class PairedLaunch(
             target.submit(line)
           }
         }
-        devices.forEach { (_, supervisor) -> supervisor.close() }
+        supervisors.values.forEach { it.close() }
       }
     }
 
     // The first simulator to end ends the pair.
-    val exit =
-      java.util.concurrent.CompletableFuture.anyOf(
-          *devices
-            .map { (_, supervisor) ->
-              java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
-            }
-            .toTypedArray(),
-        )
-        .get() as Int
-    devices.forEach { (_, supervisor) -> supervisor.destroy() }
+    val exit = ended.get()
+    supervisors.values.forEach { it.destroy() }
     try {
       Runtime.getRuntime().removeShutdownHook(hook)
     } catch (_: IllegalStateException) {
