@@ -211,10 +211,20 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
       ee.schimke.composeai.simulator.gms.nearby.GmsNearby.install(app);
+      ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
+      ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
+      ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
       ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.install(app);
+    }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.install(app);
     }
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
@@ -571,6 +581,11 @@ public final class Session {
       case "playCore":
       case "pay":
       case "nearby":
+      case "gmsHome":
+      case "referrer":
+      case "blockstore":
+      case "healthConnect":
+      case "scanner":
         return true;
       default:
         return false;
@@ -582,6 +597,13 @@ public final class Session {
     if (emulated == null) emulated = state.command(name, c);
     if (emulated == null) emulated = displays.command(name, c);
     if (emulated == null) emulated = screen.command(name, c);
+    if (emulated == null
+        && ("gmsHome".equals(name)
+            || ("home".equals(name)
+                && ee.schimke.composeai.simulator.gms.home.GmsHome.isHomeControlPayload(c)))
+        && ee.schimke.composeai.simulator.gms.home.GmsHome.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.home.GmsHome.current().command(c);
+    }
     if (emulated == null && wear != null) emulated = wear.command(name, c);
     if (emulated == null && wearStatusBar != null) emulated = wearStatusBar.command(name, c);
     if (emulated == null && "whs".equals(name) && WearHealthServices.current() != null) {
@@ -626,6 +648,26 @@ public final class Session {
         && "nearby".equals(name)
         && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
+        && "referrer".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
+      emulated =
+          ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current().command(c);
+    }
+    if (emulated == null
+        && "blockstore".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
+        && "healthConnect".equals(name)
+        && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
+        && "cast".equals(name)
+        && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
+    }
+    if (emulated == null
+        && "scanner".equals(name)
+        && ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);

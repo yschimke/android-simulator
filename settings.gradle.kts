@@ -71,6 +71,24 @@ project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")
 include(":simulator-gms-nearby")
 
 project(":simulator-gms-nearby").projectDir = file("simulator/gms-nearby")
+include(":simulator-gms-home")
+
+project(":simulator-gms-home").projectDir = file("simulator/gms-home")
+include(":simulator-gms-utilities")
+
+project(":simulator-gms-utilities").projectDir = file("simulator/gms-utilities")
+
+include(":simulator-health-connect")
+
+project(":simulator-health-connect").projectDir = file("simulator/health-connect")
+
+include(":simulator-gms-cast")
+
+project(":simulator-gms-cast").projectDir = file("simulator/gms-cast")
+
+include(":simulator-gms-scanner")
+
+project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")
 
 include(":simulator-firebase")
 
