@@ -623,7 +623,10 @@ services on every API level, and the simulated Play services answers them: one r
 (a create replaces it), a discoverable P-256 credential whose registration and assertion responses
 verify (the assertion's `userHandle` is the `user.id` it was created with, its origin the app's
 `android:apk-key-hash:`), `NoCredentialException` when the app has none, and
-`E2eeUnavailableException` for `isCloudBackupEnabled = true` while `blockstore` `e2ee` is off. A request
+`E2eeUnavailableException` for `isCloudBackupEnabled = true` on a device without a screen lock or
+while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` starts with one (the
+way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
+sets one while the app runs. A request
 without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
 (`clearData`) deletes the app's key, as on a device.
 
@@ -3282,8 +3285,8 @@ What does not, or not yet:
   but a key/value `BackupAgent`'s `onBackup` / `onRestore` are not run, `bmgr` is not mapped, and a
   backup is taken when asked, not on the device's daily schedule. Whether Block Store keeps an entry
   stored without `setShouldBackupToCloud` across an uninstall is not modelled: a `reinstall` keeps only
-  the cloud's. E2EE availability (`blockstore` `e2ee`) and the screen lock (`biometric` `secure`) are
-  set separately, though a device ties them together.
+  the cloud's. Block Store's E2EE (`blockstore` `e2ee`) does not follow the screen lock, as a device's
+  does; Restore Credentials and the backup rules do.
 - **Background work.** Alarms, jobs and downloads run ([above](#alarms-jobs-and-downloads)), but
   there is no Doze, App Standby bucket or battery optimisation deferring them; a job's
   battery-not-low, storage-not-low and content-URI triggers are not checked, and a

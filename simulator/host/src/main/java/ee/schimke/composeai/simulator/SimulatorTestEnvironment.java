@@ -509,6 +509,14 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       DeviceStorage.install(app);
       primaryVolume();
       // A restarted or updated simulator's data, before anything opens a file.
+      // --screen-lock: before the app or a restore's backup agent asks the keyguard.
+      if (Boolean.getBoolean("composeai.simulator.screenLock")) {
+        org.robolectric.shadows.ShadowKeyguardManager keyguard =
+            org.robolectric.shadow.api.Shadow.extract(
+                app.getSystemService(android.app.KeyguardManager.class));
+        keyguard.setIsDeviceSecure(true);
+        keyguard.setIsKeyguardSecure(true);
+      }
       int restored = AppFiles.restore(app);
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
       NetworkSim.connect(app);

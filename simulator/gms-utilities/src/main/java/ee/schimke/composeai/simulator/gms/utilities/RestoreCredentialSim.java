@@ -30,8 +30,8 @@ import org.json.JSONObject;
  * assertion whose {@code userHandle} is the {@code user.id} it was created with, and a get with no
  * key is {@code NoCredentialException}. A create with {@code isCloudBackupEnabled} fails with
  * {@code RESTORE_CREDENTIAL_E2EE_UNAVAILABLE} ({@code E2eeUnavailableException}) when end-to-end
- * encrypted backup is unavailable (the {@code blockstore} command's {@code e2ee}, shared with Block
- * Store). Where the key goes when the app's data moves is {@link #save}: kept on a restart, kept on
+ * encrypted backup is unavailable: no screen lock, or the {@code blockstore} command's {@code
+ * e2ee} off (shared with Block Store). Where the key goes when the app's data moves is {@link #save}: kept on a restart, kept on
  * a device-to-device transfer, kept on a cloud restore only when it was created for the cloud and
  * E2EE was available, and deleted by an uninstall and by {@code pm clear}.
  */
@@ -118,9 +118,27 @@ public final class RestoreCredentialSim {
     active = null;
   }
 
-  private static boolean e2eeAvailable() {
+  /**
+   * Whether a restore key can be backed up to the cloud: Play services' end-to-end encryption
+   * (the {@code blockstore} command's {@code e2ee}) and, as the Restore Credentials guide requires,
+   * a screen lock ({@code --screen-lock}, or {@code biometric} {@code secure}).
+   */
+  private boolean e2eeAvailable() {
     BlockStoreSim blockStore = BlockStoreSim.current();
-    return blockStore == null || blockStore.isEndToEndEncryptionAvailable();
+    boolean e2ee = blockStore == null || blockStore.isEndToEndEncryptionAvailable();
+    return e2ee && screenLock();
+  }
+
+  /** The device's screen lock; a plain-JVM test has no keyguard, and counts as locked. */
+  private boolean screenLock() {
+    if (app == null) return true;
+    try {
+      android.app.KeyguardManager keyguard =
+          app.getSystemService(android.app.KeyguardManager.class);
+      return keyguard != null && keyguard.isDeviceSecure();
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   private String defaultPackage() {
@@ -412,6 +430,7 @@ public final class RestoreCredentialSim {
     }
     return new JSONObject()
         .put("e2eeAvailable", e2eeAvailable())
+        .put("screenLock", screenLock())
         .put("packages", packages)
         .put("history", new org.json.JSONArray(history));
   }
