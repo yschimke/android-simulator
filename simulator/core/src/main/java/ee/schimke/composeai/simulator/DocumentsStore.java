@@ -191,6 +191,11 @@ public final class DocumentsStore extends DocumentsProvider {
     return DocumentsContract.buildTreeDocumentUri(AUTHORITY, idOf(dir));
   }
 
+  /** The file behind a document URI of this store's. */
+  static File fileOf(Uri document) throws FileNotFoundException {
+    return fileOf(DocumentsContract.getDocumentId(document));
+  }
+
   static File root() {
     return Environment.getExternalStorageDirectory();
   }
