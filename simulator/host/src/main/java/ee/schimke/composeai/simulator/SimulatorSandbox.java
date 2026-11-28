@@ -170,6 +170,9 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
                 ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
                 ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
+                // Play services Pay & Wallet (PaymentsClient, PayClient).
+                ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.class,
+                ee.schimke.composeai.simulator.shadows.gms.ShadowPay.class,
                 // androidx.appsearch's storages, in memory (AppSearchSessions).
                 ShadowLocalStorage.class,
                 // Cross-app App Functions calls, over the device bus of --install.
@@ -400,6 +403,9 @@ public final class SimulatorSandbox {
         ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
     builder.addInstrumentedClass(
         ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+    builder.addInstrumentedClass(
+        ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.PAYMENTS_CLIENT);
+    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowPay.PAY);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);
