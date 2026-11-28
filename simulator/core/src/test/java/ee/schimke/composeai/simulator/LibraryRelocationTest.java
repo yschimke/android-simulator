@@ -297,6 +297,38 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void anInheritedImplementationOfARuntimeOnlyInterfaceIsCheckedToo() throws Exception {
+    // `Sub extends Base implements Func`: `Base` declares `apply(Thing)` but not `Func`, so the
+    // implementation `Sub` gives the runtime's `Func` is inherited. Moving `Thing` is blocked.
+    String func = "com/google/common/f/Func";
+    Path runtime =
+        jar("runtime", Map.of("com/google/common/b/Thing", thing(false), func, funcIface(func)));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "com/google/common/b/Thing",
+                thing(true),
+                "app/Base",
+                applyImpl("app/Base", null),
+                "app/Sub",
+                classWriter("app/Sub", "app/Base", new String[] {func}, Opcodes.ACC_PUBLIC)
+                    .toByteArray(),
+                "app/Main",
+                main(
+                    mv -> {
+                      mv.visitInsn(Opcodes.ACONST_NULL);
+                      mv.visitMethodInsn(
+                          Opcodes.INVOKEVIRTUAL, "com/google/common/b/Thing", "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertTrue(result.packages.isEmpty());
+    assertTrue(result.blocked.containsKey("com/google/common/b"));
+  }
+
+  @Test
   public void aRuntimeOnlySubclassBlocksMovingItsSuperclass() throws Exception {
     // The runtime's `Sub extends Thing`, which the app has no copy of, is passed where the app's
     // `Thing` is expected: moving `Thing` would leave `Sub` unassignable, so `b` is blocked.
@@ -558,7 +590,9 @@ public class LibraryRelocationTest {
 
   /** `public class [name] implements [iface]` with `int apply(Thing)` returning 1. */
   private static byte[] applyImpl(String name, String iface) {
-    ClassWriter cw = classWriter(name, "java/lang/Object", new String[] {iface}, Opcodes.ACC_PUBLIC);
+    ClassWriter cw =
+        classWriter(
+            name, "java/lang/Object", iface == null ? null : new String[] {iface}, Opcodes.ACC_PUBLIC);
     MethodVisitor mv =
         cw.visitMethod(Opcodes.ACC_PUBLIC, "apply", "(Lcom/google/common/b/Thing;)I", null, null);
     mv.visitCode();

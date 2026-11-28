@@ -15,6 +15,7 @@ import java.util.Deque;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -599,7 +600,11 @@ public final class LibraryRelocation {
       List<String> runtimeSupers = new ArrayList<>();
       collectRuntimeSupers(from.name, runtimeSupers, new HashSet<>());
       if (runtimeSupers.isEmpty()) return;
-      for (String method : from.methods) {
+      // Its own methods and those it inherits from the app's classes: an implementation of a runtime
+      // interface may come from an app superclass that does not itself implement it.
+      Set<String> methods = new LinkedHashSet<>();
+      collectAppMethods(from.name, methods, new HashSet<>());
+      for (String method : methods) {
         String mismatch = relocatedTypeIn(descriptorOf(method), true);
         if (mismatch == null) continue;
         String name = method.substring(0, method.indexOf('('));
@@ -621,6 +626,16 @@ public final class LibraryRelocation {
           }
         }
       }
+    }
+
+    /** The overridable methods [name] and its app ancestors declare. */
+    private void collectAppMethods(String name, Set<String> out, Set<String> seen) {
+      if (name == null || !seen.add(name) || servedByRuntime(name)) return;
+      AppClass app = model.classes.get(name);
+      if (app == null) return;
+      out.addAll(app.methods);
+      collectAppMethods(app.superName, out, seen);
+      for (String iface : app.interfaces) collectAppMethods(iface, out, seen);
     }
 
     private void collectRuntimeSupers(String name, List<String> out, Set<String> seen) {
