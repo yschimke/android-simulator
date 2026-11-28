@@ -113,21 +113,27 @@ public class GmsHomeTest {
     assertTrue(PlayServices.isSimulatedApi(client));
 
     byte[] agentId1 = new byte[] {0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
+    byte[] agentId2 = new byte[] {0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18};
     byte[] dataset1 = new byte[] {0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
     byte[] dataset2 = new byte[] {0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02};
     ThreadBorderAgent agent1 = new ThreadBorderAgent(agentId1);
+    ThreadBorderAgent agent2 = new ThreadBorderAgent(agentId2);
     ThreadNetworkCredentials creds1 = new ThreadNetworkCredentials(dataset1, "HomeThread");
     ThreadNetworkCredentials creds2 = new ThreadNetworkCredentials(dataset2, "GuestThread");
 
+    // No preferred credentials stored yet -> PREFERRED_CREDENTIALS_NOT_FOUND (-1).
     Task<Integer> beforeAdd = client.isPreferredCredentials(creds1);
     drain();
     assertTrue(beforeAdd.isSuccessful());
+    assertEquals(Integer.valueOf(-1), beforeAdd.getResult());
     assertEquals(
-        Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_NOT_MATCHED), beforeAdd.getResult());
+        Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_NOT_FOUND), beforeAdd.getResult());
 
     Task<Void> added = client.addCredentials(agent1, creds1);
+    Task<Void> addedSecond = client.addCredentials(agent2, creds2);
     drain();
     assertTrue(added.isSuccessful());
+    assertTrue(addedSecond.isSuccessful());
     assertArrayEquals(dataset1, home.preferredThreadDatasetCopy());
 
     Task<IntentSenderResult> prefTask = client.getPreferredCredentials();
@@ -138,24 +144,111 @@ public class GmsHomeTest {
     Task<Integer> isPref1 = client.isPreferredCredentials(creds1);
     Task<Integer> isPref2 = client.isPreferredCredentials(creds2);
     drain();
+    assertEquals(Integer.valueOf(1), isPref1.getResult());
     assertEquals(Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_MATCHED), isPref1.getResult());
+    assertEquals(Integer.valueOf(0), isPref2.getResult());
     assertEquals(Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_NOT_MATCHED), isPref2.getResult());
 
     Task<List<ThreadNetworkCredentials>> allTask = client.getAllCredentials();
     drain();
     assertTrue(allTask.isSuccessful());
-    assertEquals(1, allTask.getResult().size());
+    assertEquals(2, allTask.getResult().size());
     assertArrayEquals(dataset1, allTask.getResult().get(0).getActiveOperationalDataset());
 
+    // Removing the first border agent removes its entry but preserves preferred credentials.
     Task<Void> removed = client.removeCredentials(agent1);
     drain();
     assertTrue(removed.isSuccessful());
-    assertNull(home.preferredThreadDatasetCopy());
+    assertEquals(1, home.threadCredentialsSnapshot().size());
+    assertArrayEquals(dataset1, home.preferredThreadDatasetCopy());
 
-    Task<Integer> afterRemove = client.isPreferredCredentials(creds1);
+    Task<Integer> afterRemoveFirst = client.isPreferredCredentials(creds1);
+    Task<Integer> afterRemoveSecond = client.isPreferredCredentials(creds2);
     drain();
+    assertEquals(Integer.valueOf(1), afterRemoveFirst.getResult());
+    assertEquals(Integer.valueOf(0), afterRemoveSecond.getResult());
+
+    // Removing the last border agent also leaves preferred credentials intact.
+    Task<Void> removedLast = client.removeCredentials(agent2);
+    drain();
+    assertTrue(removedLast.isSuccessful());
+    assertTrue(home.threadCredentialsSnapshot().isEmpty());
+    assertArrayEquals(dataset1, home.preferredThreadDatasetCopy());
+
+    Task<Integer> afterRemoveAll = client.isPreferredCredentials(creds1);
+    drain();
+    assertEquals(Integer.valueOf(1), afterRemoveAll.getResult());
+
+    // Explicit clearThreadCredentials clears preferred credentials -> NOT_FOUND (-1).
+    home.command(new JSONObject().put("action", "clearThreadCredentials"));
+    assertNull(home.preferredThreadDatasetCopy());
+    Task<Integer> afterClear = client.isPreferredCredentials(creds1);
+    drain();
+    assertEquals(Integer.valueOf(-1), afterClear.getResult());
     assertEquals(
-        Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_NOT_MATCHED), afterRemove.getResult());
+        Integer.valueOf(GmsHome.PREFERRED_CREDENTIALS_NOT_FOUND), afterClear.getResult());
+  }
+
+  @Test
+  public void threadIntentSenderResultDataParsesSimulatedDataset() throws Exception {
+    byte[] dataset = new byte[] {0x0e, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
+    android.content.Intent withDataset = fakeIntent(GmsHome.EXTRA_THREAD_DATASET, dataset);
+
+    ThreadNetworkCredentials parsed =
+        (ThreadNetworkCredentials)
+            invokeShadowFromIntentSenderResultData(withDataset);
+    assertNotNull(parsed);
+    assertArrayEquals(dataset, parsed.getActiveOperationalDataset());
+
+    try {
+      invokeShadowFromIntentSenderResultData(null);
+      fail("Expected IllegalArgumentException for null intent");
+    } catch (IllegalArgumentException expected) {
+    }
+
+    android.content.Intent withoutDataset = fakeIntent("other_extra", dataset);
+    try {
+      invokeShadowFromIntentSenderResultData(withoutDataset);
+      fail("Expected IllegalArgumentException when dataset extra is missing");
+    } catch (IllegalArgumentException expected) {
+    }
+  }
+
+  private static Object invokeShadowFromIntentSenderResultData(android.content.Intent intent)
+      throws Exception {
+    java.lang.reflect.Method m =
+        ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials.class
+            .getDeclaredMethod("fromIntentSenderResultData", android.content.Intent.class);
+    m.setAccessible(true);
+    try {
+      return m.invoke(null, intent);
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      if (e.getCause() instanceof RuntimeException) {
+        throw (RuntimeException) e.getCause();
+      }
+      throw e;
+    }
+  }
+
+  private static android.content.Intent fakeIntent(String key, byte[] value) throws Exception {
+    java.lang.reflect.Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+    f.setAccessible(true);
+    sun.misc.Unsafe unsafe = (sun.misc.Unsafe) f.get(null);
+    FakeByteExtraIntent intent =
+        (FakeByteExtraIntent) unsafe.allocateInstance(FakeByteExtraIntent.class);
+    intent.key = key;
+    intent.value = value;
+    return intent;
+  }
+
+  private static final class FakeByteExtraIntent extends android.content.Intent {
+    String key;
+    byte[] value;
+
+    @Override
+    public byte[] getByteArrayExtra(String name) {
+      return key != null && key.equals(name) ? value : null;
+    }
   }
 
   @Test

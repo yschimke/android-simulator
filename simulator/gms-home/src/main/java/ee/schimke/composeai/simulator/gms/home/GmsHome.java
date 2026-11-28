@@ -35,6 +35,7 @@ import org.json.JSONObject;
  */
 public final class GmsHome {
 
+  public static final int PREFERRED_CREDENTIALS_NOT_FOUND = -1;
   public static final int PREFERRED_CREDENTIALS_NOT_MATCHED = 0;
   public static final int PREFERRED_CREDENTIALS_MATCHED = 1;
 
@@ -666,14 +667,9 @@ public final class GmsHome {
     }
     String key = toHex(agentId);
     synchronized (lock) {
-      ThreadCredential removed = threadCredentials.remove(key);
-      if (removed != null && Arrays.equals(preferredThreadDataset, removed.dataset)) {
-        // Fall back to another stored credential if present, otherwise clear preferred.
-        preferredThreadDataset =
-            threadCredentials.isEmpty()
-                ? null
-                : threadCredentials.values().iterator().next().datasetCopy();
-      }
+      // Removing a border agent deletes its stored entry while keeping preferred credentials
+      // intact, matching the Play services Thread credential lifecycle.
+      threadCredentials.remove(key);
     }
     return GmsHomeTasks.deferredResult(loader, main, null);
   }
@@ -684,17 +680,51 @@ public final class GmsHome {
       return GmsHomeTasks.deferredFailure(loader, main, psErr);
     }
     byte[] dataset = invokeBytes(credentials, "getActiveOperationalDataset");
-    boolean matched;
+    int result;
     synchronized (lock) {
-      matched =
-          preferredThreadDataset != null
-              && dataset != null
-              && Arrays.equals(preferredThreadDataset, dataset);
+      if (preferredThreadDataset == null) {
+        result = PREFERRED_CREDENTIALS_NOT_FOUND;
+      } else if (dataset != null && Arrays.equals(preferredThreadDataset, dataset)) {
+        result = PREFERRED_CREDENTIALS_MATCHED;
+      } else {
+        result = PREFERRED_CREDENTIALS_NOT_MATCHED;
+      }
     }
-    return GmsHomeTasks.deferredResult(
-        loader,
-        main,
-        matched ? PREFERRED_CREDENTIALS_MATCHED : PREFERRED_CREDENTIALS_NOT_MATCHED);
+    return GmsHomeTasks.deferredResult(loader, main, result);
+  }
+
+  /**
+   * Builds a {@code ThreadNetworkCredentials} instance from a simulated preferred-credentials
+   * activity result ({@code ThreadNetworkCredentials.fromIntentSenderResultData(Intent)}).
+   */
+  public Object fromThreadIntentSenderResultData(ClassLoader loader, Intent data) {
+    if (data == null) {
+      throw new IllegalArgumentException("Intent data must not be null");
+    }
+    byte[] dataset = data.getByteArrayExtra(EXTRA_THREAD_DATASET);
+    if (dataset == null || dataset.length == 0) {
+      throw new IllegalArgumentException("Intent does not contain Thread network credentials");
+    }
+    try {
+      Class<?> credCls = Class.forName(THREAD_NETWORK_CREDENTIALS, false, loader);
+      Method factory = credCls.getMethod("fromActiveOperationalDataset", byte[].class);
+      Object cred = factory.invoke(null, (Object) dataset);
+      if (cred != null) {
+        return cred;
+      }
+    } catch (java.lang.reflect.InvocationTargetException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof IllegalArgumentException) {
+        throw (IllegalArgumentException) cause;
+      }
+      throw new IllegalArgumentException(
+          "Invalid Thread operational dataset in intent result", cause);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalArgumentException(
+          "Unable to construct ThreadNetworkCredentials from intent result", e);
+    }
+    throw new IllegalArgumentException(
+        "Unable to construct ThreadNetworkCredentials from intent result");
   }
 
   Object handleGetAllCredentials(ClassLoader loader) {
