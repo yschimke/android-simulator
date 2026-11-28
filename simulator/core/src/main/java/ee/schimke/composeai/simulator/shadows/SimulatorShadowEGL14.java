@@ -13,7 +13,6 @@ import android.opengl.EGLSurface;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
-import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Map;
@@ -78,22 +77,26 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
   private static final int EGL_OPENGL_ES3_BIT = 0x40;
 
   private static final class SurfaceRecord {
-    /** The app's window: it keeps it for as long as it draws into it. */
-    final WeakReference<Surface> window;
+    /**
+     * The window, held until the EGL surface is destroyed, as a device's EGL holds the native
+     * window: an app may keep only the {@code EGLSurface} and drop its {@code Surface}. Null for a
+     * pbuffer.
+     */
+    final Surface window;
 
     /**
-     * A window this made ({@code eglCreateWindowSurface} given a {@code SurfaceTexture}): only this
-     * holds it, until the EGL surface is destroyed.
+     * Whether this made the window ({@code eglCreateWindowSurface} given a {@code SurfaceTexture}),
+     * and so releases it with the EGL surface.
      */
-    final Surface owned;
+    final boolean owned;
 
     final int width;
     final int height;
     Bitmap frame;
 
     SurfaceRecord(Surface window, boolean owned, int width, int height) {
-      this.window = new WeakReference<>(window);
-      this.owned = owned ? window : null;
+      this.window = window;
+      this.owned = owned;
       this.width = width;
       this.height = height;
     }
@@ -269,7 +272,7 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
   protected static boolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface) {
     SurfaceRecord record = SURFACES.remove(surface.getNativeHandle());
     if (record != null) {
-      if (record.owned != null) record.owned.release();
+      if (record.owned) record.window.release();
       released(surface.getNativeHandle());
     }
     return true;
@@ -333,7 +336,7 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
   public static boolean present(long surfaceToken, ByteBuffer rgba, int width, int height) {
     SurfaceRecord record = SURFACES.get(surfaceToken);
     if (record == null || width <= 0 || height <= 0) return false;
-    Surface surface = record.window.get();
+    Surface surface = record.window;
     if (surface == null || !surface.isValid()) return false;
     synchronized (record) {
       if (record.frame == null
