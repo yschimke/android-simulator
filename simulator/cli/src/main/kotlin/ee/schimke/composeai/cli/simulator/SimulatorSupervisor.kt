@@ -270,6 +270,8 @@ internal class SimulatorSupervisor(
       ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
       throw IllegalStateException("the backup failed: $backup")
     }
+    // The old simulator is stopped by now: until the new one has the data, the backup set is the
+    // only copy. Kept, as a failed restart's snapshot is, for the next restart to restore from.
     val restarted =
       try {
         restart(
@@ -279,9 +281,17 @@ internal class SimulatorSupervisor(
           settle = json.boolean("settle") != false,
           restoreFrom = dir,
         )
-      } finally {
-        ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+      } catch (e: Exception) {
+        orphanedData = dir
+        throw IllegalStateException("${e.message}\nthe backup set is kept at $dir", e)
       }
+    if (restarted["restoreError"] != null) {
+      orphanedData = dir
+      return JsonObject(
+        restarted + ("backup" to backup.result) + ("backupSet" to JsonPrimitive(dir.path)),
+      )
+    }
+    ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
     return JsonObject(restarted + ("backup" to backup.result))
   }
 

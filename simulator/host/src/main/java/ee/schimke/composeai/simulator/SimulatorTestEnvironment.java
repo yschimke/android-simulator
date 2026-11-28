@@ -575,6 +575,16 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           // The app has no wear-phone-interactions.
         }
       }
+      // Play services' Block Store and Restore Credentials, with what a restart or restore carried,
+      // before a backup agent or the app's startup reads them.
+      if (SystemImageProfile.current()
+          .supports(SystemImageProfile.Capability.GMS, android.os.Build.VERSION.SDK_INT)) {
+        ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
+        ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+      }
+      // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
+      // backup manager calls it, with the keystore and the app's signatures in place.
+      AppFiles.runRestoreAgent(app);
       Startup.mark(Startup.PROVIDERS);
       Providers.installBeforeOnCreate(app);
       // Wire Firebase emulators and FCM IPC right after FirebaseInitProvider and before

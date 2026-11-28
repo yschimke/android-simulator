@@ -642,8 +642,10 @@ read from the manifest:
 - `<include>` limits the set to what it names, `<exclude>` takes away, `requireFlags`
   (`clientSideEncryption`, `deviceToDeviceTransfer`) keeps an include only on such a transport; the
   `file`, `database` (with `-wal`, `-shm`, `-journal`), `sharedpref`, `root` and `external` domains.
-- Never: `cache/`, `code_cache/`, `no_backup/` (`noBackupFilesDir`), `lib/`, external `cache/`. A cloud
-  set over 25 MB is refused, as the transport refuses it.
+- Never: `cache/`, `code_cache/`, `no_backup/` (`noBackupFilesDir`), `lib/`. The `external` domain is
+  `getExternalFilesDir(null)` (the set's `external-files/`), so the external cache beside it is never
+  in a set. A cloud set over
+  25 MB is refused, as the transport refuses it.
 - A key/value `android:backupAgent` (without `fullBackupOnly`) is the app's own code; the reply says
   it is not run, and backs up no files.
 
@@ -658,7 +660,9 @@ uninstall), the cloud's Block Store entries and no restore key, since an uninsta
 (an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before
 the application starts, and, for an app with a full-backup `android:backupAgent`, its
 `onRestoreFinished` called first, where the Restore Credentials guide reads the restore key (the
-reply's `startup.restoreAgent`). Without `from`, `restore` takes a backup now (`transport`) and
+reply's `startup.restoreAgent`), once the keystore and Play services' Block Store and Restore
+Credentials are ready. A restore without `from` that fails to start keeps its backup set, and the
+next `restart` restores from it. Without `from`, `restore` takes a backup now (`transport`) and
 restores from it. A `restart` keeps Play services' data too, as the same device does.
 
 ```

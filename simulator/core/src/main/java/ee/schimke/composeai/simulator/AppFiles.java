@@ -202,11 +202,11 @@ final class AppFiles {
       int files =
           DataSnapshots.restoreInto(
               new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
-      // A backup set (not a restart's snapshot): the backup agent's onRestoreFinished, as a
-      // restored phone's backup manager calls it before the app starts.
-      if (app instanceof android.app.Application) {
-        String agent = AppBackup.runRestoreAgent((android.app.Application) app, new File(from));
-        if (agent != null) System.setProperty(Startup.RESTORE_AGENT_PROPERTY, agent);
+      // A backup set's external domain, which is getExternalFilesDir(null).
+      File externalFiles = new File(from, AppBackup.EXTERNAL_FILES);
+      File target = app.getExternalFilesDir(null);
+      if (externalFiles.isDirectory() && target != null) {
+        files += DataSnapshots.restoreInto(externalFiles, target);
       }
       return files;
     } catch (IOException | RuntimeException e) {
@@ -215,6 +215,20 @@ final class AppFiles {
       System.setProperty(Startup.RESTORE_ERROR_PROPERTY, String.valueOf(e));
       return 0;
     }
+  }
+
+  /**
+   * After {@link #restore} from a backup set (not a restart's snapshot), once the platform services
+   * it needs are installed and before the application starts: the app's backup agent's {@code
+   * onRestoreFinished}, as a restored phone's backup manager calls it.
+   */
+  static void runRestoreAgent(android.app.Application app) {
+    String from = System.getProperty(RESTORE_PROPERTY);
+    if (from == null || from.isEmpty() || System.getProperty(Startup.RESTORE_ERROR_PROPERTY) != null) {
+      return;
+    }
+    String agent = AppBackup.runRestoreAgent(app, new File(from));
+    if (agent != null) System.setProperty(Startup.RESTORE_AGENT_PROPERTY, agent);
   }
 
   /** Deletes everything in the app's data and external storage: {@code pm clear}. */

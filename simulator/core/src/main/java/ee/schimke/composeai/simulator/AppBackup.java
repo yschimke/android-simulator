@@ -4,7 +4,6 @@ import android.app.Application;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.res.XmlResourceParser;
-import android.os.Environment;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -37,7 +36,7 @@ import org.robolectric.util.ReflectionHelpers;
  *       screen lock ({@code biometric} {@code secure}).
  *   <li>Otherwise {@code android:fullBackupContent}: its rules for both ({@code "false"}: none).
  *   <li>Never: {@code cache/}, {@code code_cache/}, {@code no_backup/} ({@code noBackupFilesDir}),
- *       {@code lib/}, external {@code cache/}. A cloud backup over 25 MB is refused, as Android's
+ *       {@code lib/}; the {@code external} domain is {@code getExternalFilesDir(null)} alone. A cloud backup over 25 MB is refused, as Android's
  *       transport refuses it.
  *   <li>A key/value {@code android:backupAgent} (without {@code fullBackupOnly}) is the app's own
  *       code to run; that is not simulated, and the command says so.
@@ -50,6 +49,9 @@ import org.robolectric.util.ReflectionHelpers;
 final class AppBackup {
 
   static final String MANIFEST = "backup.json";
+
+  /** The set's copy of the external domain, {@code getExternalFilesDir(null)}. */
+  static final String EXTERNAL_FILES = "external-files";
   private static final String ANDROID = "http://schemas.android.com/apk/res/android";
   static final long CLOUD_QUOTA_BYTES = 25L * 1024 * 1024;
 
@@ -123,6 +125,8 @@ final class AppBackup {
             .put("allowBackup", m.allowBackup)
             .put("targetSdk", m.targetSdk)
             .put("deviceSecure", secure);
+    File externalFiles = app.getExternalFilesDir(null);
+    if (externalFiles != null) result.put("externalFilesDir", externalFiles.getPath());
     if (m.backupAgent != null) result.put("backupAgent", m.backupAgent);
 
     // Which rules, or why there is no app data in the set.
@@ -289,17 +293,13 @@ final class AppBackup {
               : null;
       out.add(new Candidate(domain, path, file, "data/" + rel, never));
     }
-    // The external domain: the app's own directory of external storage, Android/data/<pkg>/.
-    File storage = Environment.getExternalStorageDirectory();
-    File externalFiles = app.getExternalFilesDir(null);
-    File external = externalFiles == null ? null : externalFiles.getParentFile();
-    if (storage != null && external != null && external.isDirectory()) {
+    // The external domain: getExternalFilesDir(null), its paths relative to it, kept in the set's
+    // EXTERNAL_FILES and put back there (AppFiles.restore). The app's external cache is not in it.
+    File external = app.getExternalFilesDir(null);
+    if (external != null && external.isDirectory()) {
       for (File file : walk(external)) {
         String rel = external.toPath().relativize(file.toPath()).toString().replace('\\', '/');
-        String never = rel.startsWith("cache/") ? "external cache/ is never backed up" : null;
-        String setPath =
-            "external/" + storage.toPath().relativize(file.toPath()).toString().replace('\\', '/');
-        out.add(new Candidate("external", rel, file, setPath, never));
+        out.add(new Candidate("external", rel, file, EXTERNAL_FILES + "/" + rel, null));
       }
     }
     return out;
