@@ -61,3 +61,6 @@ project(":simulator-host").projectDir = file("simulator/host")
 include(":simulator-cli")
 
 project(":simulator-cli").projectDir = file("simulator/cli")
+
+// An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
+include(":samples:rive")
