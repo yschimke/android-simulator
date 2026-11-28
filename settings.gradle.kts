@@ -42,6 +42,10 @@ include(":simulator-gms-location")
 
 project(":simulator-gms-location").projectDir = file("simulator/gms-location")
 
+include(":simulator-play-billing")
+
+project(":simulator-play-billing").projectDir = file("simulator/play-billing")
+
 include(":simulator-firebase")
 
 project(":simulator-firebase").projectDir = file("simulator/firebase")
