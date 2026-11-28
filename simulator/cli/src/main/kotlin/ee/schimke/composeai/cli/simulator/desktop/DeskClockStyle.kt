@@ -57,7 +57,9 @@ internal class DeskClockStyle(
     executor
       .submit {
         val flavorChoice = launchFlavor ?: saved.flavor
-        val values = saved.values + launchValues
+        // A launch's flavor sets the settings, as choosing one does: the menu's earlier
+        // settings no longer apply, the launch's own `--style` still do.
+        val values = if (launchFlavor != null) launchValues else saved.values + launchValues
         if (flavorChoice != null || values.isNotEmpty()) {
           config(
             buildJsonObject {

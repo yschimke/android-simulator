@@ -114,4 +114,26 @@ class DeskClockStyleTest {
     assertEquals("""{"values":{}}""", state.readText())
     style.close()
   }
+
+  @Test
+  fun `a launch's flavor drops the menu's settings, keeping the launch's own`() {
+    val state = File(root, "launch-flavor.json")
+    state.writeText("""{"values":{"accent":"amber","ticks":"false"}}""")
+    val watch = Watch(status)
+    DeskClockStyle(
+        watch::send,
+        {},
+        launchValues = mapOf("ticks" to "true"),
+        launchFlavor = "night",
+        stateFile = state,
+      )
+      .apply { start() }
+      .close()
+    val config = watch.configs().single()
+    assertEquals("night", config["flavor"]!!.jsonPrimitive.content)
+    assertEquals(
+      mapOf("ticks" to "true"),
+      config["values"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content },
+    )
+  }
 }

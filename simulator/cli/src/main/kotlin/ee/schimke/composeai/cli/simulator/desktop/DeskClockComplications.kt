@@ -177,6 +177,9 @@ internal class DeskClockComplications(
       val want = effective[slot.id] ?: NONE
       if (applied[slot.id] == want && want !in HOST) continue
       if (applied[slot.id] != want && applied[slot.id] != null) unbind(slot)
+      // A slot chosen empty is cleared the first time too: the face may fill it itself (a WFF
+      // face's default provider, a flavor). One left to an empty default is left to the face.
+      if (want == NONE && applied[slot.id] == null && choice(slot.id) == NONE) unbind(slot)
       val ok =
         when (want) {
           NONE -> true

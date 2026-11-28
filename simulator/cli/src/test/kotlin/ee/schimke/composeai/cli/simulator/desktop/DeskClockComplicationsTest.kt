@@ -369,4 +369,14 @@ class DeskClockComplicationsTest {
     eventually { weatherSent() }
     c.close()
   }
+
+  @Test
+  fun `a slot chosen empty is cleared at once, one left to an empty default is not`() {
+    val watch = Watch()
+    val c = started(complications(watch, launch = mapOf(2 to "none"), battery = null, place = null))
+    eventually { watch.sentAny { it.str("op") == "uncomplication" && it.str("slot") == "2" } }
+    // Slot 3's default is empty here (no weather, no battery): the face keeps whatever it shows.
+    assertFalse(watch.sentAny { it.str("op") == "uncomplication" && it.str("slot") == "3" })
+    c.close()
+  }
 }
