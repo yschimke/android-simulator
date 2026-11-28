@@ -109,4 +109,21 @@ public class ShadowCircle {
     GmsMapsDelegates.OverlayRef<GmsMaps.CircleRecord> r = ref();
     if (r != null) r.engine.removeCircle(r.record.id);
   }
+
+  @Override
+  @Implementation
+  public boolean equals(Object other) {
+    if (realCircle == other) return true;
+    if (other == null || other.getClass() != realCircle.getClass()) return false;
+    GmsMapsDelegates.OverlayRef<GmsMaps.CircleRecord> a = ref();
+    GmsMapsDelegates.OverlayRef<GmsMaps.CircleRecord> b = GmsMapsDelegates.circleRefFor(other);
+    return a != null && b != null && a.engine == b.engine && a.record.id.equals(b.record.id);
+  }
+
+  @Override
+  @Implementation
+  public int hashCode() {
+    GmsMapsDelegates.OverlayRef<GmsMaps.CircleRecord> r = ref();
+    return r != null ? r.record.id.hashCode() : System.identityHashCode(realCircle);
+  }
 }

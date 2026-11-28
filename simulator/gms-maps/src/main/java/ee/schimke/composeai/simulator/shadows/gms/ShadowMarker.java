@@ -95,4 +95,21 @@ public class ShadowMarker {
     GmsMapsDelegates.OverlayRef<GmsMaps.MarkerRecord> r = ref();
     if (r != null) r.engine.removeMarker(r.record.id);
   }
+
+  @Override
+  @Implementation
+  public boolean equals(Object other) {
+    if (realMarker == other) return true;
+    if (other == null || other.getClass() != realMarker.getClass()) return false;
+    GmsMapsDelegates.OverlayRef<GmsMaps.MarkerRecord> a = ref();
+    GmsMapsDelegates.OverlayRef<GmsMaps.MarkerRecord> b = GmsMapsDelegates.markerRefFor(other);
+    return a != null && b != null && a.engine == b.engine && a.record.id.equals(b.record.id);
+  }
+
+  @Override
+  @Implementation
+  public int hashCode() {
+    GmsMapsDelegates.OverlayRef<GmsMaps.MarkerRecord> r = ref();
+    return r != null ? r.record.id.hashCode() : System.identityHashCode(realMarker);
+  }
 }
