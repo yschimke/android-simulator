@@ -345,4 +345,202 @@ public class GmsCastTest {
     assertEquals("NOT_CONNECTED", afterRemove.getString("castStateName"));
     assertEquals(1, afterRemove.getJSONArray("devices").length());
   }
+
+  @Test
+  public void progressListenerFiresPeriodicallyWhilePlayingAndStopsOnPauseStopEndAndRemoval()
+      throws Exception {
+    FakeScheduler fakeScheduler = new FakeScheduler();
+    GmsCast timedCast = GmsCast.installForTest(fakeScheduler);
+    timedCast.connect("", loader);
+    fakeScheduler.drainPosted();
+
+    List<String> updates = new ArrayList<>();
+    RemoteMediaClient.ProgressListener listener = (pos, dur) -> updates.add(pos + "/" + dur);
+
+    assertFalse(timedCast.addProgressListener(listener, 0L));
+    assertFalse(timedCast.addProgressListener(listener, -500L));
+    assertTrue(timedCast.addProgressListener(listener, 500L));
+
+    MediaInfo info = new MediaInfo("https://example.com/clip.mp4", 3_000L, new MediaMetadata());
+    timedCast.loadMedia(info, true, 1_000L, loader);
+    fakeScheduler.drainPosted();
+    assertEquals(Arrays.asList("1000/3000"), updates);
+
+    // Advance while playing: position advances and periodic callbacks fire at 500ms intervals.
+    fakeScheduler.advanceBy(500L);
+    assertEquals(Arrays.asList("1000/3000", "1500/3000"), updates);
+    assertEquals(1_500L, timedCast.getApproximateStreamPosition());
+
+    fakeScheduler.advanceBy(500L);
+    assertEquals(Arrays.asList("1000/3000", "1500/3000", "2000/3000"), updates);
+    assertEquals(2_000L, timedCast.getApproximateStreamPosition());
+
+    // Pausing stops periodic updates and freezes position.
+    timedCast.pauseMedia(loader);
+    fakeScheduler.drainPosted();
+    fakeScheduler.advanceBy(2_000L);
+    assertEquals(3, updates.size());
+    assertEquals(2_000L, timedCast.getApproximateStreamPosition());
+
+    // Resuming restarts periodic updates until playback reaches the end of the stream.
+    timedCast.playMedia(loader);
+    fakeScheduler.drainPosted();
+    fakeScheduler.advanceBy(500L);
+    assertEquals(4, updates.size());
+    assertEquals("2500/3000", updates.get(3));
+
+    fakeScheduler.advanceBy(500L);
+    fakeScheduler.drainPosted();
+    assertEquals(5, updates.size());
+    assertEquals("3000/3000", updates.get(4));
+    assertEquals(GmsCast.PLAYER_STATE_IDLE, timedCast.getPlayerState());
+
+    // No further updates after playback ends.
+    fakeScheduler.advanceBy(2_000L);
+    assertEquals(5, updates.size());
+
+    // Removing the listener stops further updates while playing.
+    updates.clear();
+    timedCast.loadMedia(info, true, 0L, loader);
+    fakeScheduler.drainPosted();
+    fakeScheduler.advanceBy(500L);
+    assertEquals(Arrays.asList("0/3000", "500/3000"), updates);
+
+    timedCast.removeProgressListener(listener);
+    fakeScheduler.advanceBy(1_500L);
+    assertEquals(2, updates.size());
+
+    // Stopping playback stops further updates for a newly registered listener.
+    updates.clear();
+    assertTrue(timedCast.addProgressListener(listener, 500L));
+    timedCast.stopMedia(loader);
+    fakeScheduler.drainPosted();
+    assertEquals(Arrays.asList("0/3000"), updates);
+    fakeScheduler.advanceBy(2_000L);
+    assertEquals(1, updates.size());
+  }
+
+  @Test
+  public void loadingUnknownDurationMediaResetsPreviousDurationAndDoesNotClampSeek()
+      throws Exception {
+    cast.connect("", loader);
+    drain();
+
+    List<String> progressEvents = new ArrayList<>();
+    RemoteMediaClient.ProgressListener pl = (pos, dur) -> progressEvents.add(pos + "/" + dur);
+    assertTrue(cast.addProgressListener(pl, 1_000L));
+
+    // Load a finite-duration item first.
+    MediaInfo finite = new MediaInfo("https://example.com/finite.mp4", 60_000L, new MediaMetadata());
+    cast.loadMedia(finite, true, 0L, loader);
+    drain();
+    assertEquals(60_000L, cast.getStreamDuration());
+
+    // Seeking past the finite duration clamps to 60_000L.
+    cast.seekMedia(120_000L, GmsCast.RESUME_STATE_UNCHANGED, loader);
+    drain();
+    assertEquals(60_000L, cast.getApproximateStreamPosition());
+
+    // Load a live / unknown-duration item (-1L): previous duration must not remain stale.
+    MediaInfo unknownNeg =
+        new MediaInfo("https://example.com/live-neg.m3u8", -1L, new MediaMetadata());
+    cast.loadMedia(unknownNeg, true, 0L, loader);
+    drain();
+    assertEquals(0L, cast.getStreamDuration());
+
+    // Seeking past the old 60_000L duration must not be clamped.
+    cast.seekMedia(120_000L, GmsCast.RESUME_STATE_UNCHANGED, loader);
+    drain();
+    assertEquals(120_000L, cast.getApproximateStreamPosition());
+
+    // Load another finite item, then a 0-duration item.
+    cast.loadMedia(
+        new MediaInfo("https://example.com/short.mp4", 30_000L, new MediaMetadata()),
+        true,
+        0L,
+        loader);
+    drain();
+    assertEquals(30_000L, cast.getStreamDuration());
+
+    cast.loadMedia(
+        new MediaInfo("https://example.com/live-zero.m3u8", 0L, new MediaMetadata()),
+        true,
+        90_000L,
+        loader);
+    drain();
+    assertEquals(0L, cast.getStreamDuration());
+    assertEquals(90_000L, cast.getApproximateStreamPosition());
+
+    assertEquals(
+        Arrays.asList(
+            "0/60000", "60000/60000", "0/0", "120000/0", "0/30000", "90000/0"),
+        progressEvents);
+  }
+
+  private static final class FakeScheduler implements GmsCast.Scheduler {
+    private static final class ScheduledTask implements Comparable<ScheduledTask> {
+      final long runAtMs;
+      final long seq;
+      final Runnable task;
+      boolean cancelled;
+
+      ScheduledTask(long runAtMs, long seq, Runnable task) {
+        this.runAtMs = runAtMs;
+        this.seq = seq;
+        this.task = task;
+      }
+
+      @Override
+      public int compareTo(ScheduledTask other) {
+        int cmp = Long.compare(this.runAtMs, other.runAtMs);
+        return cmp != 0 ? cmp : Long.compare(this.seq, other.seq);
+      }
+    }
+
+    private final Queue<Runnable> posted = new ArrayDeque<>();
+    private final java.util.PriorityQueue<ScheduledTask> delayed = new java.util.PriorityQueue<>();
+    private long nowMs = 0L;
+    private long seq = 0L;
+
+    @Override
+    public void post(Runnable task) {
+      posted.add(task);
+    }
+
+    @Override
+    public GmsCast.Cancellable scheduleDelayed(Runnable task, long delayMs) {
+      ScheduledTask entry = new ScheduledTask(nowMs + Math.max(0L, delayMs), ++seq, task);
+      delayed.add(entry);
+      return () -> entry.cancelled = true;
+    }
+
+    @Override
+    public long nowMs() {
+      return nowMs;
+    }
+
+    void drainPosted() {
+      while (!posted.isEmpty()) {
+        posted.poll().run();
+      }
+    }
+
+    void advanceBy(long deltaMs) {
+      long targetMs = nowMs + deltaMs;
+      while (!delayed.isEmpty()) {
+        ScheduledTask next = delayed.peek();
+        if (next.cancelled) {
+          delayed.poll();
+          continue;
+        }
+        if (next.runAtMs > targetMs) {
+          break;
+        }
+        delayed.poll();
+        nowMs = next.runAtMs;
+        next.task.run();
+      }
+      nowMs = targetMs;
+    }
+  }
 }

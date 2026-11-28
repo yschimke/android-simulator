@@ -186,7 +186,7 @@ public class ShadowRemoteMediaClient {
   @Implementation
   protected boolean addProgressListener(
       @ClassName(PROGRESS_LISTENER) Object listener, long intervalMs) {
-    return GmsCast.getOrCreate().addProgressListener(listener);
+    return GmsCast.getOrCreate().addProgressListener(listener, intervalMs);
   }
 
   @Implementation

@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.gms.cast;
 import android.app.Application;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import ee.schimke.composeai.simulator.PlayServices;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -117,6 +118,40 @@ public final class GmsCast {
     }
   }
 
+  public static final long DEFAULT_PROGRESS_INTERVAL_MS = 1000L;
+
+  interface Cancellable {
+    void cancel();
+  }
+
+  interface Scheduler {
+    void post(Runnable task);
+
+    Cancellable scheduleDelayed(Runnable task, long delayMs);
+
+    long nowMs();
+  }
+
+  private static final class ProgressListenerEntry {
+    final Object listener;
+    final long intervalMs;
+    long generation;
+    Cancellable scheduled;
+
+    ProgressListenerEntry(Object listener, long intervalMs) {
+      this.listener = listener;
+      this.intervalMs = intervalMs;
+    }
+
+    void cancel() {
+      generation++;
+      if (scheduled != null) {
+        scheduled.cancel();
+        scheduled = null;
+      }
+    }
+  }
+
   private static final class SessionListenerEntry {
     final Object listener;
     final Class<?> sessionClass;
@@ -135,8 +170,10 @@ public final class GmsCast {
   private static volatile GmsCast active;
 
   private final Application app;
+  private final Scheduler scheduler;
   private final Executor main;
   private final AtomicInteger sessionCounter = new AtomicInteger();
+  private final Object progressLock = new Object();
 
   private final List<VirtualDevice> devices = Collections.synchronizedList(new ArrayList<>());
   private final Map<Object, VirtualDevice> deviceBindings =
@@ -145,7 +182,7 @@ public final class GmsCast {
   private final List<Object> castStateListeners = new CopyOnWriteArrayList<>();
   private final List<SessionListenerEntry> sessionManagerListeners = new CopyOnWriteArrayList<>();
   private final List<Object> mediaCallbacks = new CopyOnWriteArrayList<>();
-  private final List<Object> progressListeners = new CopyOnWriteArrayList<>();
+  private final List<ProgressListenerEntry> progressListeners = new CopyOnWriteArrayList<>();
 
   private volatile ClassLoader lastLoader;
   private volatile Object castContextInstance;
@@ -171,10 +208,12 @@ public final class GmsCast {
   private volatile int playerState = PLAYER_STATE_IDLE;
   private volatile long streamPositionMs = 0L;
   private volatile long streamDurationMs = 0L;
+  private volatile long playbackAnchorMs = -1L;
 
-  private GmsCast(Application app, Executor main) {
+  private GmsCast(Application app, Scheduler scheduler) {
     this.app = app;
-    this.main = main;
+    this.scheduler = scheduler;
+    this.main = scheduler::post;
     this.devices.add(defaultDevice());
   }
 
@@ -189,13 +228,21 @@ public final class GmsCast {
       return existing;
     }
     Handler handler = new Handler(Looper.getMainLooper());
-    GmsCast engine = new GmsCast(app, handler::post);
+    GmsCast engine = new GmsCast(app, handlerScheduler(handler));
     active = engine;
     return engine;
   }
 
   static GmsCast installForTest(Executor main) {
-    GmsCast engine = new GmsCast(null, main);
+    return installForTest(executorScheduler(main));
+  }
+
+  static GmsCast installForTest(Scheduler scheduler) {
+    GmsCast prev = active;
+    if (prev != null) {
+      prev.cancelAllProgressTimers();
+    }
+    GmsCast engine = new GmsCast(null, scheduler);
     active = engine;
     return engine;
   }
@@ -205,27 +252,73 @@ public final class GmsCast {
   }
 
   public static void resetCurrent() {
+    GmsCast prev = active;
+    if (prev != null) {
+      prev.cancelAllProgressTimers();
+    }
     active = null;
   }
 
   public static GmsCast getOrCreate() {
     GmsCast cur = active;
     if (cur != null) return cur;
-    GmsCast created = new GmsCast(null, defaultMainExecutor());
+    GmsCast created = new GmsCast(null, defaultScheduler());
     active = created;
     return created;
   }
 
-  private static Executor defaultMainExecutor() {
+  private static Scheduler defaultScheduler() {
     try {
       Looper mainLooper = Looper.getMainLooper();
       if (mainLooper != null) {
-        Handler h = new Handler(mainLooper);
-        return h::post;
+        return handlerScheduler(new Handler(mainLooper));
       }
     } catch (RuntimeException | LinkageError ignored) {
     }
-    return Runnable::run;
+    return executorScheduler(Runnable::run);
+  }
+
+  private static Scheduler handlerScheduler(Handler handler) {
+    return new Scheduler() {
+      @Override
+      public void post(Runnable task) {
+        handler.post(task);
+      }
+
+      @Override
+      public Cancellable scheduleDelayed(Runnable task, long delayMs) {
+        handler.postDelayed(task, delayMs);
+        return () -> handler.removeCallbacks(task);
+      }
+
+      @Override
+      public long nowMs() {
+        try {
+          return SystemClock.uptimeMillis();
+        } catch (RuntimeException | LinkageError ignored) {
+          return System.currentTimeMillis();
+        }
+      }
+    };
+  }
+
+  private static Scheduler executorScheduler(Executor executor) {
+    return new Scheduler() {
+      @Override
+      public void post(Runnable task) {
+        executor.execute(task);
+      }
+
+      @Override
+      public Cancellable scheduleDelayed(Runnable task, long delayMs) {
+        return () -> {};
+      }
+
+      @Override
+      public long nowMs() {
+        return 0L;
+      }
+    };
   }
 
   private ClassLoader resolveLoader(ClassLoader candidate) {
@@ -420,16 +513,35 @@ public final class GmsCast {
   }
 
   public boolean addProgressListener(Object listener) {
-    if (listener == null) return false;
-    if (!progressListeners.contains(listener)) {
-      progressListeners.add(listener);
+    return addProgressListener(listener, DEFAULT_PROGRESS_INTERVAL_MS);
+  }
+
+  public boolean addProgressListener(Object listener, long intervalMs) {
+    if (listener == null || intervalMs <= 0L) return false;
+    synchronized (progressLock) {
+      removeProgressListenerLocked(listener);
+      ProgressListenerEntry entry = new ProgressListenerEntry(listener, intervalMs);
+      progressListeners.add(entry);
+      if (playerState == PLAYER_STATE_PLAYING) {
+        scheduleProgressEntryLocked(entry);
+      }
     }
     return true;
   }
 
   public void removeProgressListener(Object listener) {
-    if (listener != null) {
-      progressListeners.remove(listener);
+    if (listener == null) return;
+    synchronized (progressLock) {
+      removeProgressListenerLocked(listener);
+    }
+  }
+
+  private void removeProgressListenerLocked(Object listener) {
+    for (ProgressListenerEntry entry : progressListeners) {
+      if (entry.listener == listener || entry.listener.equals(listener)) {
+        entry.cancel();
+        progressListeners.remove(entry);
+      }
     }
   }
 
@@ -538,13 +650,19 @@ public final class GmsCast {
     activeCastDeviceObject = null;
     activeSessionId = null;
 
-    if (stopCasting) {
-      playerState = PLAYER_STATE_IDLE;
-      streamPositionMs = 0L;
-      currentMediaInfo = null;
-      contentId = null;
-      mediaTitle = null;
-      streamDurationMs = 0L;
+    synchronized (progressLock) {
+      if (stopCasting) {
+        playerState = PLAYER_STATE_IDLE;
+        streamPositionMs = 0L;
+        currentMediaInfo = null;
+        contentId = null;
+        mediaTitle = null;
+        streamDurationMs = 0L;
+      } else if (playerState == PLAYER_STATE_PLAYING) {
+        streamPositionMs = currentStreamPositionMsLocked();
+      }
+      playbackAnchorMs = -1L;
+      cancelAllProgressTimersLocked();
     }
 
     setCastState(devices.isEmpty() ? CAST_STATE_NO_DEVICES_AVAILABLE : CAST_STATE_NOT_CONNECTED);
@@ -644,10 +762,19 @@ public final class GmsCast {
   public Object loadMedia(
       Object mediaInfo, boolean autoplay, long playPositionMs, ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
-    this.currentMediaInfo = mediaInfo;
-    extractMediaInfo(mediaInfo);
-    this.streamPositionMs = clampPosition(playPositionMs);
-    this.playerState = autoplay ? PLAYER_STATE_PLAYING : PLAYER_STATE_PAUSED;
+    synchronized (progressLock) {
+      this.currentMediaInfo = mediaInfo;
+      extractMediaInfo(mediaInfo);
+      this.streamPositionMs = clampPosition(playPositionMs);
+      this.playerState = autoplay ? PLAYER_STATE_PLAYING : PLAYER_STATE_PAUSED;
+      if (autoplay) {
+        this.playbackAnchorMs = scheduler.nowMs();
+        rescheduleAllProgressTimersLocked();
+      } else {
+        this.playbackAnchorMs = -1L;
+        cancelAllProgressTimersLocked();
+      }
+    }
     notifyMediaCallbacks("onMetadataUpdated");
     notifyMediaCallbacks("onStatusUpdated");
     notifyProgressListeners();
@@ -656,22 +783,40 @@ public final class GmsCast {
 
   public Object playMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
-    this.playerState = PLAYER_STATE_PLAYING;
+    synchronized (progressLock) {
+      if (this.playerState == PLAYER_STATE_PLAYING) {
+        this.streamPositionMs = currentStreamPositionMsLocked();
+      }
+      this.playerState = PLAYER_STATE_PLAYING;
+      this.playbackAnchorMs = scheduler.nowMs();
+      rescheduleAllProgressTimersLocked();
+    }
     notifyMediaCallbacks("onStatusUpdated");
     return GmsCastTasks.mediaChannelPendingResult(resolved, true);
   }
 
   public Object pauseMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
-    this.playerState = PLAYER_STATE_PAUSED;
+    synchronized (progressLock) {
+      if (this.playerState == PLAYER_STATE_PLAYING) {
+        this.streamPositionMs = currentStreamPositionMsLocked();
+      }
+      this.playbackAnchorMs = -1L;
+      this.playerState = PLAYER_STATE_PAUSED;
+      cancelAllProgressTimersLocked();
+    }
     notifyMediaCallbacks("onStatusUpdated");
     return GmsCastTasks.mediaChannelPendingResult(resolved, true);
   }
 
   public Object stopMedia(ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
-    this.playerState = PLAYER_STATE_IDLE;
-    this.streamPositionMs = 0L;
+    synchronized (progressLock) {
+      this.playbackAnchorMs = -1L;
+      this.playerState = PLAYER_STATE_IDLE;
+      this.streamPositionMs = 0L;
+      cancelAllProgressTimersLocked();
+    }
     notifyMediaCallbacks("onStatusUpdated");
     notifyProgressListeners();
     return GmsCastTasks.mediaChannelPendingResult(resolved, true);
@@ -679,11 +824,20 @@ public final class GmsCast {
 
   public Object seekMedia(long positionMs, int resumeState, ClassLoader loader) {
     ClassLoader resolved = resolveLoader(loader);
-    this.streamPositionMs = clampPosition(positionMs);
-    if (resumeState == RESUME_STATE_PLAY) {
-      this.playerState = PLAYER_STATE_PLAYING;
-    } else if (resumeState == RESUME_STATE_PAUSE) {
-      this.playerState = PLAYER_STATE_PAUSED;
+    synchronized (progressLock) {
+      this.streamPositionMs = clampPosition(positionMs);
+      if (resumeState == RESUME_STATE_PLAY) {
+        this.playerState = PLAYER_STATE_PLAYING;
+      } else if (resumeState == RESUME_STATE_PAUSE) {
+        this.playerState = PLAYER_STATE_PAUSED;
+      }
+      if (this.playerState == PLAYER_STATE_PLAYING) {
+        this.playbackAnchorMs = scheduler.nowMs();
+        rescheduleAllProgressTimersLocked();
+      } else {
+        this.playbackAnchorMs = -1L;
+        cancelAllProgressTimersLocked();
+      }
     }
     notifyMediaCallbacks("onStatusUpdated");
     notifyProgressListeners();
@@ -694,7 +848,7 @@ public final class GmsCast {
     Long position = asLong(invokeNoArg(seekOptions, "getPosition"));
     Integer resume = asInt(invokeNoArg(seekOptions, "getResumeState"));
     return seekMedia(
-        position != null ? position : streamPositionMs,
+        position != null ? position : getApproximateStreamPosition(),
         resume != null ? resume : RESUME_STATE_UNCHANGED,
         loader);
   }
@@ -704,7 +858,9 @@ public final class GmsCast {
   }
 
   public long getApproximateStreamPosition() {
-    return streamPositionMs;
+    synchronized (progressLock) {
+      return currentStreamPositionMsLocked();
+    }
   }
 
   public long getStreamDuration() {
@@ -735,6 +891,14 @@ public final class GmsCast {
     return currentMediaInfo;
   }
 
+  private long currentStreamPositionMsLocked() {
+    if (playerState == PLAYER_STATE_PLAYING && playbackAnchorMs >= 0L) {
+      long elapsed = Math.max(0L, scheduler.nowMs() - playbackAnchorMs);
+      return clampPosition(streamPositionMs + elapsed);
+    }
+    return streamPositionMs;
+  }
+
   private long clampPosition(long positionMs) {
     long pos = Math.max(0L, positionMs);
     long dur = streamDurationMs;
@@ -748,14 +912,13 @@ public final class GmsCast {
     if (mediaInfo == null) {
       this.contentId = null;
       this.mediaTitle = null;
+      this.streamDurationMs = 0L;
       return;
     }
     Object cid = invokeNoArg(mediaInfo, "getContentId");
     this.contentId = cid instanceof String ? (String) cid : null;
     Long dur = asLong(invokeNoArg(mediaInfo, "getStreamDuration"));
-    if (dur != null && dur > 0L) {
-      this.streamDurationMs = dur;
-    }
+    this.streamDurationMs = dur != null && dur > 0L ? dur : 0L;
     Object metadata = invokeNoArg(mediaInfo, "getMetadata");
     if (metadata != null) {
       try {
@@ -786,19 +949,88 @@ public final class GmsCast {
   }
 
   private void notifyProgressListeners() {
-    long pos = streamPositionMs;
-    long dur = streamDurationMs;
-    for (Object listener : progressListeners) {
-      main.execute(
-          () -> {
-            try {
-              Method m =
-                  listener.getClass().getMethod("onProgressUpdated", long.class, long.class);
-              m.setAccessible(true);
-              m.invoke(listener, pos, dur);
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-            }
-          });
+    long pos;
+    long dur;
+    synchronized (progressLock) {
+      pos = currentStreamPositionMsLocked();
+      dur = streamDurationMs;
+    }
+    for (ProgressListenerEntry entry : progressListeners) {
+      main.execute(() -> invokeProgressListener(entry.listener, pos, dur));
+    }
+  }
+
+  private static void invokeProgressListener(Object listener, long pos, long dur) {
+    try {
+      Method m = listener.getClass().getMethod("onProgressUpdated", long.class, long.class);
+      m.setAccessible(true);
+      m.invoke(listener, pos, dur);
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+    }
+  }
+
+  private void cancelAllProgressTimers() {
+    synchronized (progressLock) {
+      cancelAllProgressTimersLocked();
+    }
+  }
+
+  private void cancelAllProgressTimersLocked() {
+    for (ProgressListenerEntry entry : progressListeners) {
+      entry.cancel();
+    }
+  }
+
+  private void rescheduleAllProgressTimersLocked() {
+    for (ProgressListenerEntry entry : progressListeners) {
+      scheduleProgressEntryLocked(entry);
+    }
+  }
+
+  private void scheduleProgressEntryLocked(ProgressListenerEntry entry) {
+    entry.cancel();
+    long gen = entry.generation;
+    entry.scheduled =
+        scheduler.scheduleDelayed(() -> onProgressTick(entry, gen), entry.intervalMs);
+  }
+
+  private void onProgressTick(ProgressListenerEntry entry, long gen) {
+    long pos;
+    long dur;
+    boolean reachedEnd;
+    synchronized (progressLock) {
+      if (entry.generation != gen
+          || !progressListeners.contains(entry)
+          || playerState != PLAYER_STATE_PLAYING) {
+        return;
+      }
+      long now = scheduler.nowMs();
+      if (playbackAnchorMs >= 0L) {
+        long elapsed = Math.max(0L, now - playbackAnchorMs);
+        streamPositionMs = clampPosition(streamPositionMs + elapsed);
+      }
+      playbackAnchorMs = now;
+      pos = streamPositionMs;
+      dur = streamDurationMs;
+      reachedEnd = dur > 0L && pos >= dur;
+      if (reachedEnd) {
+        playerState = PLAYER_STATE_IDLE;
+        playbackAnchorMs = -1L;
+        cancelAllProgressTimersLocked();
+      }
+    }
+    invokeProgressListener(entry.listener, pos, dur);
+    if (reachedEnd) {
+      notifyMediaCallbacks("onStatusUpdated");
+      return;
+    }
+    synchronized (progressLock) {
+      if (entry.generation == gen
+          && progressListeners.contains(entry)
+          && playerState == PLAYER_STATE_PLAYING) {
+        entry.scheduled =
+            scheduler.scheduleDelayed(() -> onProgressTick(entry, gen), entry.intervalMs);
+      }
     }
   }
 
@@ -975,12 +1207,16 @@ public final class GmsCast {
     }
     volume = 0.5;
     mute = false;
-    currentMediaInfo = null;
-    contentId = null;
-    mediaTitle = null;
-    playerState = PLAYER_STATE_IDLE;
-    streamPositionMs = 0L;
-    streamDurationMs = 0L;
+    synchronized (progressLock) {
+      currentMediaInfo = null;
+      contentId = null;
+      mediaTitle = null;
+      playerState = PLAYER_STATE_IDLE;
+      streamPositionMs = 0L;
+      streamDurationMs = 0L;
+      playbackAnchorMs = -1L;
+      cancelAllProgressTimersLocked();
+    }
     setCastState(CAST_STATE_NOT_CONNECTED);
   }
 
@@ -1004,7 +1240,7 @@ public final class GmsCast {
         .put("mute", mute)
         .put("playerState", playerState)
         .put("playerStateName", playerStateName(playerState))
-        .put("streamPositionMs", streamPositionMs)
+        .put("streamPositionMs", getApproximateStreamPosition())
         .put("streamDurationMs", streamDurationMs)
         .put("contentId", contentId == null ? JSONObject.NULL : contentId)
         .put("mediaTitle", mediaTitle == null ? JSONObject.NULL : mediaTitle);
