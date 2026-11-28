@@ -1,0 +1,170 @@
+package com.example.multi
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Process
+import android.util.Log
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.io.File
+
+/**
+ * The main process's checks of what a device guarantees across an app's processes. Each logs `PASS
+ * <name>` or `FAIL <name>: <why>` under the tag `Multi`; the run ends with `DONE remote
+ * <passed>/<total>`.
+ */
+class MainActivity : Activity() {
+  private val main = Handler(Looper.getMainLooper())
+  private lateinit var log: TextView
+  private var passed = 0
+  private var total = 0
+
+  private fun report(ok: Boolean, name: String, detail: Any?) {
+    total++
+    if (ok) passed++
+    val line = if (ok) "PASS $name" else "FAIL $name: $detail"
+    Log.i(TAG, line + if (ok && detail != null) " ($detail)" else "")
+    log.append(line + "\n")
+  }
+
+  private fun expect(name: String, actual: Any?, expected: Any?) =
+    report(actual == expected, name, "expected <$expected> but was <$actual>")
+
+  private fun check(name: String, block: () -> Any?) {
+    try {
+      report(true, name, block())
+    } catch (t: Throwable) {
+      report(false, name, t.toString())
+    }
+  }
+
+  private fun run() {
+    passed = 0
+    total = 0
+    val remoteName = "$packageName:remote"
+    expect("main process name", Application.getProcessName(), packageName)
+    Statics.counter = 42
+    val provider = Uri.parse("content://com.example.multi.remote")
+    check("provider in :remote") {
+      val answer = contentResolver.call(provider, "where", null, null)!!
+      require(answer.getString("process") == remoteName) {
+        "process ${answer.getString("process")}"
+      }
+      require(answer.getInt("pid") != Process.myPid()) { "same pid ${Process.myPid()}" }
+      require(answer.getInt("counter") == 0) { "statics shared: ${answer.getInt("counter")}" }
+      require(answer.getInt("applicationCreated") == 1) {
+        "Application.onCreate ran ${answer.getInt("applicationCreated")} times there"
+      }
+      answer.getString("process")
+    }
+    sendBroadcast(
+      Intent(this, RemoteReceiver::class.java).putExtra("text", "hello :remote"),
+    )
+    bindService(
+      Intent(this, RemoteService::class.java),
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          val remote = IRemote.Stub.asInterface(binder)
+          check("service is a proxy, not the object") {
+            require(remote !is IRemote.Stub) { "Stub.asInterface returned the local Stub" }
+          }
+          expect(
+            "service process name",
+            runCatching { remote.processName() }.getOrElse { it },
+            remoteName,
+          )
+          check("service pid differs") {
+            val pid = remote.pid()
+            require(pid != Process.myPid()) { "same pid $pid" }
+            pid
+          }
+          expect("statics are per process", runCatching { remote.counter() }.getOrElse { it }, 0)
+          check("an in argument is copied") {
+            val note = Note("mine")
+            val back = remote.edit(note)
+            require(note.text == "mine") { "the caller's note became <${note.text}>" }
+            require(back.text == "mine (edited in $remoteName)") { "came back <${back.text}>" }
+            back.text
+          }
+          check("Application.onCreate in each process") {
+            val lines = File(filesDir, "processes.log").readLines()
+            require("onCreate $packageName" in lines && "onCreate $remoteName" in lines) {
+              "$lines"
+            }
+            require("RemoteService.onCreate $remoteName" in lines) { "$lines" }
+            lines.size
+          }
+          check("files directory shared") {
+            File(filesDir, "from-main.txt").writeText("main wrote this")
+            val there = remote.readLog()
+            require("onCreate $packageName" in there) { there }
+          }
+          check("running processes") {
+            val names =
+              getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().map {
+                it.processName
+              }
+            require(names.sorted() == listOf(packageName, remoteName)) { "$names" }
+            names
+          }
+          main.postDelayed(
+            {
+              check("receiver in :remote") {
+                val lines = File(filesDir, "processes.log").readLines()
+                require("RemoteReceiver $remoteName hello :remote" in lines) { "$lines" }
+              }
+              unbindService(this)
+              val line = "DONE remote $passed/$total"
+              Log.i(TAG, line)
+              log.append(line + "\n")
+            },
+            1500,
+          )
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      },
+      BIND_AUTO_CREATE,
+    )
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    log = TextView(this).apply { setTextColor(Color.WHITE) }
+    setContentView(
+      ScrollView(this).apply {
+        setBackgroundColor(Color.rgb(40, 70, 40))
+        fitsSystemWindows = true
+        addView(
+          LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(
+              Button(this@MainActivity).apply {
+                text = "Run"
+                isAllCaps = false
+                setOnClickListener { run() }
+              },
+            )
+            addView(log)
+          },
+        )
+      },
+    )
+  }
+
+  companion object {
+    const val TAG = "Multi"
+  }
+}

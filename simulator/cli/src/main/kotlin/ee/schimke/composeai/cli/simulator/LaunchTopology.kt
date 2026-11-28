@@ -18,9 +18,32 @@ internal object LaunchTopology {
 
   /**
    * One app of the topology, on [device]. A [lazy] app (`--apps`) is installed but its simulator is
-   * started only when something needs it.
+   * started only when something needs it. A [process] is one of an app's processes other than its
+   * default one (`android:process=":remote"`, fully named): a simulator of the same APK that runs
+   * only that process's components, started when something calls into them.
    */
-  data class App(val device: String, val apk: File, val lazy: Boolean = false)
+  data class App(
+    val device: String,
+    val apk: File,
+    val lazy: Boolean = false,
+    val process: String? = null,
+  )
+
+  /**
+   * [apps] with each app's other processes ([processesOf]: its default process first, then the
+   * others) after it, each a lazy [App.process] of the same APK.
+   */
+  fun withProcesses(apps: List<App>, processesOf: (File) -> List<String>): List<App> =
+    apps.flatMap { app ->
+      if (app.process != null) return@flatMap listOf(app)
+      listOf(app) +
+        processesOf(app.apk).drop(1).map { App(app.device, app.apk, lazy = true, process = it) }
+    }
+
+  /** The apps' [App.process]es of [app]'s APK on its device, [app] among them: its processes. */
+  fun processesOf(apps: List<App>, app: App): List<App> = apps.filter {
+    it.device == app.device && it.apk == app.apk
+  }
 
   /** A device name: lower case, a letter first; `watch` or `watch-…` is a Wear OS watch. */
   private val DEVICE = Regex("[a-z][a-z0-9-]*")
@@ -43,9 +66,9 @@ internal object LaunchTopology {
   /** The devices of [apps], in the order their first app appears. */
   fun devices(apps: List<App>): List<String> = apps.map { it.device }.distinct()
 
-  /** The apps sharing [app]'s device, itself excluded. */
+  /** The other apps sharing [app]'s device: neither itself nor its own processes. */
   fun deviceMates(apps: List<App>, app: App): List<App> = apps.filter {
-    it.device == app.device && it !== app
+    it.device == app.device && it.apk != app.apk && it.process == null
   }
 
   /** Whether [app] is its device's first, the one on screen. */
@@ -58,7 +81,8 @@ internal object LaunchTopology {
    * sharing one are `<device>/<package>`, and the device's name is its first app.
    */
   fun names(apps: List<App>, packageOf: (File) -> String): Pair<List<String>, Map<String, String>> {
-    val packages = apps.map { packageOf(it.apk) }
+    // An app's other processes are named by their process name: `<device>/<package>:remote`.
+    val packages = apps.map { it.process ?: packageOf(it.apk) }
     for (device in devices(apps)) {
       val onDevice = apps.indices.filter { apps[it].device == device }.map { packages[it] }
       onDevice

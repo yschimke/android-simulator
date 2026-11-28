@@ -137,9 +137,10 @@ public final class DeviceBroadcasts {
    * here.
    */
   public static boolean send(Intent intent, String receiverPermission) {
-    if (!crosses(intent)) return false;
-    grant(intent);
-    String target = target(intent);
+    String process = otherProcess(intent);
+    if (process == null && !crosses(intent)) return false;
+    if (process == null) grant(intent);
+    String target = process != null ? process : target(intent);
     JSONObject body =
         new Protocol.Json()
             .put("to", target)
@@ -154,6 +155,22 @@ public final class DeviceBroadcasts {
       DeviceBus.broadcast(EVENT, body);
     }
     return target != null;
+  }
+
+  /**
+   * The process [intent] names when it names one of the app's own receivers that another of its
+   * processes runs ({@code android:process}); null otherwise.
+   */
+  private static String otherProcess(Intent intent) {
+    Application self = app;
+    ComponentName component = intent.getComponent();
+    if (self == null || receiving || component == null || !AppProcesses.multi()) return null;
+    if (!component.getPackageName().equals(self.getPackageName())) return null;
+    try {
+      return AppProcesses.elsewhere(self.getPackageManager().getReceiverInfo(component, 0));
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return null;
+    }
   }
 
   /** The app's {@code sendStickyBroadcast} of [intent]: every other app keeps it too. */
@@ -276,7 +293,10 @@ public final class DeviceBroadcasts {
   private static void heard(String from, JSONObject body) {
     Application self = app;
     String to = Protocol.string(body, "to");
-    if (self == null || (to != null && !to.equals(self.getPackageName()))) return;
+    // Addressed to this app's process: its package, or another of its processes' name.
+    if (self == null || (to != null && !to.equals(DeviceBus.self()))) return;
+    // From another of this app's own processes: its receivers not exported hear it too.
+    boolean own = self.getPackageName().equals(AppProcesses.packageOf(from));
     if (!holds(Protocol.string(body, "permission"))) return;
     Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
     if (intent == null) return;
@@ -291,9 +311,9 @@ public final class DeviceBroadcasts {
       event(from, intent, "sticky");
       return;
     }
-    List<Target> targets = targets(intent, to != null);
+    List<Target> targets = targets(intent, to != null, own);
     // The URIs an implicit broadcast grants are this app's to open when a receiver of its gets it.
-    if (to == null && !targets.isEmpty()) DeviceProviders.claim(from, intent);
+    if (to == null && !own && !targets.isEmpty()) DeviceProviders.claim(from, intent);
     JSONArray delivered = new JSONArray();
     for (Target target : targets) {
       deliver(target, intent, new Result(0, null, null, false), false);
@@ -377,8 +397,10 @@ public final class DeviceBroadcasts {
       for (ResolveInfo info : app.getPackageManager().queryBroadcastReceivers(intent, 0)) {
         if (info.activityInfo == null
             || !app.getPackageName().equals(info.activityInfo.packageName)
-            || !info.activityInfo.exported
-            || (component != null && !component.getClassName().equals(info.activityInfo.name))) {
+            || (!own && !info.activityInfo.exported)
+            || (component != null && !component.getClassName().equals(info.activityInfo.name))
+            // Only the receivers this process runs: another of the app's processes has its own.
+            || AppProcesses.elsewhere(info.activityInfo) != null) {
           continue;
         }
         out.add(new Target(info.priority, null, app, info.activityInfo.name));

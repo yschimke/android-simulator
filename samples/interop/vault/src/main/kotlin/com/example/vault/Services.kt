@@ -110,3 +110,27 @@ class HiddenService : Service() {
 class LockedService : Service() {
   override fun onBind(intent: Intent): IBinder = Binder()
 }
+
+/**
+ * Sends the `PendingIntent` in its start's `pending` extra, as the app that made it would be sent
+ * one by another app: with a fill-in intent naming who sent it and who made it.
+ */
+class FireService : Service() {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val pending = intent?.getParcelableExtra("pending", android.app.PendingIntent::class.java)
+    Log.i(NotesProvider.TAG, "fire $pending from ${pending?.creatorPackage}")
+    try {
+      pending?.send(
+        this,
+        intent.getIntExtra("code", 0),
+        Intent().putExtra("firedBy", packageName).putExtra("creator", pending.creatorPackage),
+      )
+    } catch (e: android.app.PendingIntent.CanceledException) {
+      Log.w(NotesProvider.TAG, "fire: cancelled", e)
+    }
+    stopSelf(startId)
+    return START_NOT_STICKY
+  }
+
+  override fun onBind(intent: Intent): IBinder? = null
+}

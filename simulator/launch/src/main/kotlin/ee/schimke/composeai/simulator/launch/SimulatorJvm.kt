@@ -63,6 +63,15 @@ public object SimulatorJvm {
   /** The device's other apps' APKs, path-separated: each app reads the others' manifests. */
   public const val PROPERTY_DEVICE_PEERS: String = "composeai.simulator.device.peers"
 
+  /** The app's processes, comma-separated, its default one first, when it has several. */
+  public const val PROPERTY_PROCESSES: String = "composeai.simulator.processes"
+
+  /** This JVM's process name, when it is one of an app's processes other than its default one. */
+  public const val PROPERTY_PROCESS: String = "composeai.simulator.process"
+
+  /** The data directory an app's processes share. */
+  public const val PROPERTY_PROCESS_DATA: String = "composeai.simulator.process.data"
+
   /** The `/sdcard` directory the apps of one device share. */
   public const val PROPERTY_DEVICE_SDCARD: String = "composeai.simulator.device.sdcard"
 

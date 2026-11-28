@@ -716,6 +716,8 @@ class AppSimulatorLauncherTest {
         assertEquals(client, session.onScreen(AppSimulatorDevice.PHONE))
         tap(client, "Storage")
         done("storage")
+        tap(client, "Pending intents")
+        done("pending")
         tap(client, "Open document")
         pick(listOf("/sdcard/Download/client-note.txt"))
         done("open")
@@ -730,8 +732,72 @@ class AppSimulatorLauncherTest {
         File(e2e, "interop-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
         val groups = results.filter { it.startsWith("DONE ") }
-        assertEquals(9, groups.size, "$groups")
+        assertEquals(10, groups.size, "$groups")
         assertTrue(results.count { it.startsWith("PASS") } >= 80, "$results")
+      }
+  }
+
+  /**
+   * One app of two processes on the real simulator: `multiprocess.apk`, built from
+   * `samples/multiprocess` (that README has the commands), whose service, provider and receiver run
+   * in `android:process=":remote"`. Its Run button checks what a device guarantees across them
+   * (separate statics, pids, process names and `Application.onCreate`, copied AIDL arguments, the
+   * shared data directory), each check logged under the tag `Multi`. Off unless
+   * `APP_SIMULATOR_E2E_DIR` holds it. Writes `multiprocess-results.txt` there.
+   */
+  @Test
+  fun `an app's other process runs in a JVM of its own`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue(
+      "APP_SIMULATOR_E2E_DIR not set",
+      e2e != null && File(e2e!!, "multiprocess.apk").isFile,
+    )
+    assertEquals(
+      listOf("com.example.multi", "com.example.multi:remote"),
+      ApkPackage.processes(File(e2e, "multiprocess.apk")),
+    )
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "multiprocess.apk")),
+          network = "offline",
+        ),
+      )
+      .use { session ->
+        assertTrue(session.awaitReady(180_000), "never ready")
+        val (main, remote) = session.apps
+        assertEquals("com.example.multi:remote", remote.process)
+        assertFalse(session.isRunning(remote), "another process starts when it is needed")
+        fun lines(): List<String> {
+          val dump =
+            session.command(
+              main,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Multi", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          return (dump["entries"] as JsonArray).map {
+            (it.jsonObject["message"] as JsonPrimitive).content
+          }
+        }
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("text", "Run")
+          },
+        )
+        awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
+          lines().any { it.startsWith("DONE remote ") }
+        }
+        val results = lines()
+        File(e2e, "multiprocess-results.txt").writeText(results.joinToString("\n"))
+        assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
+        assertTrue(results.count { it.startsWith("PASS") } >= 11, "$results")
+        assertTrue(session.isRunning(remote), "the call into :remote started it")
+        assertEquals(2, session.pids().size, "two JVMs, one per process")
       }
   }
 

@@ -84,7 +84,24 @@ public final class DeviceBus {
     // Answered as soon as this app is on the bus: an app that waits for another to be running
     // (one the CLI starts on demand, --apps) asks it this first.
     ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
-    send(new Protocol.Json().put("type", "hello").put("from", packageName).object());
+    send(
+        new Protocol.Json()
+            .put("type", "hello")
+            .put("from", packageName)
+            .put("pid", PID)
+            .object());
+  }
+
+  /** This JVM's pid, which each request carries: its {@code Binder.getCallingPid()} elsewhere. */
+  private static final int PID = (int) ProcessHandle.current().pid();
+
+  /** The pids of the apps and processes heard from, by address. */
+  private static final Map<String, Integer> pids = new ConcurrentHashMap<>();
+
+  /** The pid of [address], as its frames said; 0 when it has not been heard from. */
+  static int pidOf(String address) {
+    Integer pid = pids.get(address);
+    return pid == null ? 0 : pid;
   }
 
   /** The apps heard from on the bus, and not gone since: those running now. */
@@ -204,6 +221,7 @@ public final class DeviceBus {
         new Protocol.Json()
             .put("type", "request")
             .put("from", self)
+            .put("pid", PID)
             .put("to", to)
             .put("id", id)
             .put("op", op)
@@ -228,6 +246,8 @@ public final class DeviceBus {
     if (type.equals("bye")) {
       String gone = frame.optString("from");
       running.remove(gone);
+      pids.remove(gone);
+      AppProcesses.refresh();
       for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
         if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
           e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
@@ -237,7 +257,10 @@ public final class DeviceBus {
     }
     // Whoever sent it is on the bus: each app's label broadcast as it joins, and its answers since.
     String sender = frame.optString("from", null);
-    if (sender != null && !sender.isEmpty()) running.add(sender);
+    if (sender != null && !sender.isEmpty()) {
+      if (frame.has("pid")) pids.put(sender, frame.optInt("pid"));
+      if (running.add(sender)) AppProcesses.refresh();
+    }
     if (type.equals("broadcast")) {
       Listener listener = listeners.get(frame.optString("event"));
       if (listener == null) return;

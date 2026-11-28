@@ -402,7 +402,7 @@ class ClientActivity : ComponentActivity() {
           android.content.pm.PackageManager.GET_PROVIDERS or
             android.content.pm.PackageManager.GET_SERVICES,
         )
-      require(info.services!!.size == 5) { "services ${info.services?.map { it.name }}" }
+      require(info.services!!.size == 6) { "services ${info.services?.map { it.name }}" }
       require(packageManager.resolveContentProvider("com.example.vault.notes", 0) != null) {
         "no notes provider"
       }
@@ -476,6 +476,83 @@ class ClientActivity : ComponentActivity() {
   private fun startPick() {
     begin()
     pickSecret.launch(Intent(PICK_SECRET).putExtra("name", "door"))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // PendingIntents handed to another app
+
+  private fun fire(pending: android.app.PendingIntent, code: Int = 0) {
+    startService(vaultIntent("FireService").putExtra("pending", pending).putExtra("code", code))
+  }
+
+  private fun pendingIntents() {
+    begin()
+    Callbacks.broadcast = null
+    Callbacks.activity = null
+    Callbacks.result = null
+    val flags =
+      android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+    check("PendingIntent broadcast handed over") {
+      fire(
+        android.app.PendingIntent.getBroadcast(
+          this,
+          1,
+          Intent(this, CallbackReceiver::class.java).putExtra("mine", "kept"),
+          flags,
+        ),
+      )
+    }
+    check("PendingIntent activity handed over") {
+      fire(
+        android.app.PendingIntent.getActivity(
+          this,
+          2,
+          Intent(this, CallbackActivity::class.java).putExtra("mine", "kept"),
+          flags,
+        ),
+      )
+    }
+    check("createPendingResult handed over") {
+      fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
+    }
+    main.postDelayed(
+      {
+        val broadcast = Callbacks.broadcast
+        expect(
+          "PendingIntent broadcast sent by the vault",
+          broadcast?.getStringExtra("firedBy"),
+          VAULT,
+        )
+        expect(
+          "PendingIntent broadcast keeps its extras",
+          broadcast?.getStringExtra("mine"),
+          "kept",
+        )
+        expect(
+          "PendingIntent creator seen by the vault",
+          broadcast?.getStringExtra("creator"),
+          packageName,
+        )
+        val activity = Callbacks.activity
+        expect(
+          "PendingIntent activity started by the vault",
+          activity?.getStringExtra("firedBy"),
+          VAULT,
+        )
+        expect("PendingIntent activity keeps its extras", activity?.getStringExtra("mine"), "kept")
+        val result = Callbacks.result
+        expect("createPendingResult code", result?.first, RESULT_OK)
+        expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
+        done("pending")
+      },
+      2500,
+    )
+  }
+
+  @Deprecated("createPendingResult answers through onActivityResult")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == PENDING_RESULT) Callbacks.result = resultCode to data
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -806,6 +883,7 @@ class ClientActivity : ComponentActivity() {
             addView(button("Echo", ::startEcho))
             addView(button("Pick secret", ::startPick))
             addView(button("Storage", ::storage))
+            addView(button("Pending intents", ::pendingIntents))
             addView(button("Open document") { openDocument.launch(arrayOf("text/plain")) })
             addView(button("Create document") { createDocument.launch("report.txt") })
             addView(button("Open tree") { openTree.launch(null) })
@@ -818,6 +896,7 @@ class ClientActivity : ComponentActivity() {
 
   companion object {
     const val TAG = "Interop"
+    const val PENDING_RESULT = 77
     const val VAULT = "com.example.vault"
     const val VAULT_BIND = "com.example.vault.action.BIND"
     const val PICK_SECRET = "com.example.vault.action.PICK_SECRET"

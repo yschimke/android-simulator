@@ -281,6 +281,22 @@ public final class SimulatorSandbox {
     ReflectionHelpers.callInstanceMethod(
         shadows,
         "addShadowClass",
+        ClassParameter.from(String.class, "android.app.PendingIntent"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowPendingIntent"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.app.ActivityManager"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowActivityManager"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
         ClassParameter.from(String.class, "android.widget.Toast"),
         ClassParameter.from(
             String.class,

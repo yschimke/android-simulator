@@ -1,0 +1,133 @@
+package com.example.multi
+
+import android.app.Application
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.database.Cursor
+import android.net.Uri
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Parcel
+import android.os.Parcelable
+import android.os.Process
+import android.util.Log
+import java.io.File
+
+/** State a process keeps to itself: each process has its own copy of every static. */
+object Statics {
+  @Volatile var counter = 0
+  @Volatile var applicationCreated = 0
+}
+
+/** Writes one line per process to the files directory the app's processes share. */
+fun log(context: Context, line: String) {
+  synchronized(Statics) { File(context.filesDir, "processes.log").appendText("$line\n") }
+}
+
+class MultiApp : Application() {
+  override fun onCreate() {
+    super.onCreate()
+    Statics.applicationCreated++
+    Log.i("Multi", "Application.onCreate in ${getProcessName()} pid ${Process.myPid()}")
+    log(this, "onCreate ${getProcessName()}")
+  }
+}
+
+class Note(var text: String) : Parcelable {
+  override fun writeToParcel(dest: Parcel, flags: Int) = dest.writeString(text)
+
+  override fun describeContents() = 0
+
+  companion object CREATOR : Parcelable.Creator<Note> {
+    override fun createFromParcel(source: Parcel) = Note(source.readString()!!)
+
+    override fun newArray(size: Int) = arrayOfNulls<Note>(size)
+  }
+}
+
+/** In `:remote`. */
+class RemoteService : Service() {
+  private val binder =
+    object : IRemote.Stub() {
+      override fun processName(): String = Application.getProcessName()
+
+      override fun pid() = Process.myPid()
+
+      override fun counter() = Statics.counter
+
+      override fun edit(note: Note): Note {
+        note.text = "${note.text} (edited in ${Application.getProcessName()})"
+        return note
+      }
+
+      override fun readLog(): String = File(filesDir, "processes.log").readText()
+    }
+
+  override fun onCreate() {
+    super.onCreate()
+    log(this, "RemoteService.onCreate ${Application.getProcessName()}")
+  }
+
+  override fun onBind(intent: Intent): IBinder = binder
+}
+
+/** In `:remote`: answers which process it is in. */
+class RemoteProvider : ContentProvider() {
+  override fun onCreate() = true
+
+  override fun call(method: String, arg: String?, extras: Bundle?): Bundle =
+    Bundle().apply {
+      putString("process", Application.getProcessName())
+      putInt("pid", Process.myPid())
+      putInt("counter", Statics.counter)
+      putInt("applicationCreated", Statics.applicationCreated)
+    }
+
+  override fun query(
+    uri: Uri,
+    projection: Array<out String>?,
+    selection: String?,
+    selectionArgs: Array<out String>?,
+    sortOrder: String?,
+  ): Cursor? = null
+
+  override fun getType(uri: Uri): String? = null
+
+  override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+
+  override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+
+  override fun update(
+    uri: Uri,
+    values: ContentValues?,
+    selection: String?,
+    selectionArgs: Array<out String>?,
+  ) = 0
+}
+
+/** In `:remote`: notes the broadcast in the shared log. */
+class RemoteReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    log(context, "RemoteReceiver ${Application.getProcessName()} ${intent.getStringExtra("text")}")
+  }
+}
+
+/** In the main process. */
+class LocalService : Service() {
+  override fun onBind(intent: Intent): IBinder =
+    object : IRemote.Stub() {
+      override fun processName(): String = Application.getProcessName()
+
+      override fun pid() = Process.myPid()
+
+      override fun counter() = Statics.counter
+
+      override fun edit(note: Note): Note = note.also { it.text += " (edited locally)" }
+
+      override fun readLog(): String = ""
+    }
+}

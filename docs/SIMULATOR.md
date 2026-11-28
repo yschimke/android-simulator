@@ -2488,6 +2488,14 @@ What the apps share:
   its own call does not deadlock. One object is one proxy in each app, so `RemoteCallbackList`
   recognises a callback registered twice or unregistered; a proxy whose app has gone fails with
   `DeadObjectException`.
+- **PendingIntents.** A `PendingIntent` an app hands another (in an intent's extras, a service
+  call, a result) reaches it as a stand-in whose `getCreatorPackage()` and `getCreatorUid()` name
+  the app that made it; each `send` goes back to that app, which sends its own as the system sends
+  one on its creator's behalf (an activity started, a broadcast to its receivers, those not
+  exported among them, a service started), with the sender's fill-in intent. Robolectric's own
+  parcelling of one is an index into its JVM's list, which another app's simulator could not read.
+  `Activity.createPendingResult` gives one that, sent by any app, delivers its result code and
+  data to the activity's `onActivityResult`.
 - **Clipboard and settings.** The device has one clipboard: a primary clip one app sets, or a
   command to it sets, every app reads, marshalled with its URIs and intents, and their
   `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. Likewise
@@ -2515,6 +2523,28 @@ compose-preview android-simulator agent.apk --install probe.apk --sdk 36 --contr
     the probe's service runs with callingPackage ee.schimke.agent, and the agent's receiver gets 42)
 → {"id":2,"device":"phone/ee.schimke.probe","cmd":"logcat","op":"dump","filters":{"Probe":"V"}}
 ```
+
+### An app's other processes
+
+A component an app declares in another process (`android:process=":remote"`, or a full process
+name) runs in a simulator JVM of its own, as it runs in a process of its own on a device. The app's
+default process starts with the launch; each other one starts the first time something calls into
+it: a start or bind of its service, a call into its content provider, or a broadcast naming its
+receiver. Each process:
+
+- runs `Application.onCreate()`, and has its own statics, its own `Process.myPid()` (its JVM's) and
+  `Application.getProcessName()` (`<package>:remote`), and the app's uid;
+- opens the app's one data directory: what one process writes to its files, preferences or
+  databases, another reads, with no more coordination than on a device;
+- runs only its own components. A service, provider or receiver of another process is reached over
+  the device's bus, as the binder reaches it: its AIDL arguments are marshalled (an `in` argument
+  is a copy), `Stub.asInterface` gives a proxy, and `Binder.getCallingPid()` is the caller's.
+
+`ActivityManager.getRunningAppProcesses()` lists the app's processes running now. Activities stay in
+the default process, whatever `android:process` they declare. With `--control stdio` each other
+process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
+`AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before.
+`samples/multiprocess` checks all of this.
 
 ### A directory of apps, started when needed
 

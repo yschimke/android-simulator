@@ -53,6 +53,8 @@
         <service android:name=".MessengerService" android:exported="true" />
         <service android:name=".JournalService" android:exported="true" />
         <service android:name=".HiddenService" android:exported="false" />
+        <!-- Fires the PendingIntent it is handed, as a system service or another app does. -->
+        <service android:name=".FireService" android:exported="true" />
         <service
             android:name=".LockedService"
             android:exported="true"

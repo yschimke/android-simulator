@@ -1,0 +1,198 @@
+package ee.schimke.composeai.simulator;
+
+import android.app.ActivityManager;
+import android.app.Application;
+import android.content.pm.ComponentInfo;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.robolectric.shadows.ShadowApplication;
+import org.robolectric.shadows.ShadowProcess;
+
+/**
+ * An app's processes ({@code android:process}), each a simulator JVM of its own on the device bus,
+ * as each is a process of its own on a device. The CLI starts one for the app's default process and
+ * one, when something first calls into it, for each other process its components declare:
+ *
+ * <ul>
+ *   <li>each runs {@code Application.onCreate()}, has its own statics, its own {@code
+ *       Process.myPid()} (its JVM's) and {@code Application.getProcessName()} ({@code
+ *       <package>:remote}), and the same uid;
+ *   <li>all of them open the app's one data directory ({@link #DATA_PROPERTY}): files, preferences
+ *       and databases one process writes, another reads, as on a device;
+ *   <li>a service, content provider or receiver runs only in its own process: a start, bind, call
+ *       or broadcast from another goes over the bus to it ({@link DeviceServices}, {@link
+ *       DeviceProviders}, {@link DeviceBroadcasts}), its parcels marshalled as the binder does.
+ * </ul>
+ *
+ * Each process is on the bus at its process name; the default one at the package, as an app alone.
+ */
+public final class AppProcesses {
+
+  /** This JVM's process name, when it is one of the app's other processes. */
+  static final String PROCESS_PROPERTY = "composeai.simulator.process";
+
+  /** The app's processes, comma-separated, its default one first: set when it has several. */
+  static final String PROCESSES_PROPERTY = "composeai.simulator.processes";
+
+  /** The data directory the app's processes share. */
+  static final String DATA_PROPERTY = "composeai.simulator.process.data";
+
+  private static volatile String packageName;
+  private static volatile Application app;
+
+  private AppProcesses() {}
+
+  /** Whether the app runs in several processes, each a simulator of its own. */
+  public static boolean multi() {
+    String all = System.getProperty(PROCESSES_PROPERTY);
+    return all != null && all.contains(",");
+  }
+
+  /** The app's processes, its default one first; just the package when it has one. */
+  static List<String> all() {
+    String all = System.getProperty(PROCESSES_PROPERTY);
+    if (all == null || all.isEmpty()) return List.of(String.valueOf(packageName));
+    return Arrays.asList(all.split(","));
+  }
+
+  /** This simulator's process name. */
+  public static String current() {
+    String process = System.getProperty(PROCESS_PROPERTY);
+    return process != null && !process.isEmpty() ? process : packageName;
+  }
+
+  /** Whether this simulator runs the app's default process. */
+  public static boolean isMain() {
+    String process = System.getProperty(PROCESS_PROPERTY);
+    return process == null || process.isEmpty();
+  }
+
+  /** [info]'s process, fully named: its {@code android:process}, else the app's default. */
+  static String processOf(ComponentInfo info) {
+    String declared = info.processName;
+    String pkg = info.packageName;
+    if (declared == null || declared.isEmpty()) {
+      declared = info.applicationInfo != null ? info.applicationInfo.processName : null;
+    }
+    if (declared == null || declared.isEmpty()) return pkg;
+    return declared.startsWith(":") ? pkg + declared : declared;
+  }
+
+  /**
+   * The process [info], one of this app's components, runs in when that is another of the app's
+   * running simulators; null when it runs here, or the app has one process.
+   */
+  public static String elsewhere(ComponentInfo info) {
+    if (info == null || !multi() || packageName == null || !packageName.equals(info.packageName)) {
+      return null;
+    }
+    String process = processOf(info);
+    return process.equals(current()) || !all().contains(process) ? null : process;
+  }
+
+  /** The package of [address], a bus address: a package, or one of its processes. */
+  static String packageOf(String address) {
+    if (address == null) return null;
+    int colon = address.indexOf(':');
+    return colon < 0 ? address : address.substring(0, colon);
+  }
+
+  /**
+   * Before the app opens a file: this process's name and pid, and the app's shared data directory.
+   * A no-op for an app of one process.
+   */
+  public static void install(Application app) {
+    AppProcesses.app = app;
+    packageName = app.getPackageName();
+    if (!multi()) return;
+    String name = current();
+    ShadowProcess.setProcessName(name);
+    ShadowApplication.setProcessName(name);
+    // The JVM's own pid: each process has one, where Robolectric's is 0 for all.
+    ShadowProcess.setPid((int) ProcessHandle.current().pid());
+    shareData(app);
+    running(app);
+  }
+
+  /**
+   * The app's data directory, which Robolectric makes afresh per JVM, becomes a link to the one its
+   * processes share, so they read and write the same files.
+   */
+  private static void shareData(Application app) {
+    String shared = System.getProperty(DATA_PROPERTY);
+    if (shared == null || shared.isEmpty()) return;
+    Path own = app.getDataDir().toPath();
+    Path target = Path.of(shared);
+    try {
+      Files.createDirectories(target);
+      if (Files.isSymbolicLink(own)) return;
+      if (Files.exists(own)) {
+        // What Robolectric made already (files/, cache/, ...) moves into the shared directory.
+        try (var children = Files.list(own)) {
+          for (Path child : (Iterable<Path>) children::iterator) {
+            Path there = target.resolve(child.getFileName());
+            if (!Files.exists(there)) Files.move(child, there);
+          }
+        }
+        deleteTree(own.toFile());
+      }
+      Files.createSymbolicLink(own, target);
+    } catch (IOException | UnsupportedOperationException | SecurityException e) {
+      System.err.println(
+          "process " + current() + ": cannot share the data directory " + target + ": " + e);
+    }
+  }
+
+  private static void deleteTree(File file) {
+    File[] children = file.listFiles();
+    if (children != null) for (File child : children) deleteTree(child);
+    file.delete();
+  }
+
+  /**
+   * {@code ActivityManager.getRunningAppProcesses()}: the app's processes running now, as a device
+   * lists an app's own. Updated as they join and leave the bus.
+   */
+  /** The running processes again, after one joined or left the bus. */
+  static void refresh() {
+    Application current = app;
+    if (current != null && multi()) running(current);
+  }
+
+  /** The app's running processes, as {@link #running} last listed them; null for one process. */
+  private static volatile List<ActivityManager.RunningAppProcessInfo> running;
+
+  /**
+   * What {@code ActivityManager.getRunningAppProcesses()} answers for an app of several processes
+   * ({@code SimulatorShadowActivityManager}); null to let Robolectric answer.
+   */
+  public static List<ActivityManager.RunningAppProcessInfo> runningProcesses() {
+    List<ActivityManager.RunningAppProcessInfo> list = running;
+    return list == null ? null : new ArrayList<>(list);
+  }
+
+  static synchronized void running(Application app) {
+    List<ActivityManager.RunningAppProcessInfo> processes = new ArrayList<>();
+    for (String process : all()) {
+      boolean here = process.equals(current());
+      if (!here && !DeviceBus.isRunning(process)) continue;
+      ActivityManager.RunningAppProcessInfo info =
+          new ActivityManager.RunningAppProcessInfo(
+              process,
+              here ? android.os.Process.myPid() : DeviceBus.pidOf(process),
+              new String[] {app.getPackageName()});
+      info.uid = android.os.Process.myUid();
+      info.importance =
+          process.equals(packageName)
+              ? ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+              : ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
+      processes.add(info);
+    }
+    running = processes;
+  }
+}

@@ -243,6 +243,8 @@ public final class DeviceProviders {
    * needs holding, or a grant.
    */
   private static void checkAccess(ProviderInfo provider, String from, Uri uri, JSONObject body) {
+    // Another of the app's own processes: the same uid, so nothing is refused.
+    if (provider.packageName.equals(AppProcesses.packageOf(from))) return;
     boolean write;
     switch (body.optString("method")) {
       case "query":
@@ -321,6 +323,29 @@ public final class DeviceProviders {
   /** Before {@code Application.onCreate()}: the other apps' authorities, forwarded. */
   static void install(Application app) {
     if (!DeviceBus.enabled()) return;
+    // The app's own providers that another of its processes runs (android:process).
+    if (AppProcesses.multi()) {
+      try {
+        PackageInfo own =
+            app.getPackageManager()
+                .getPackageInfo(
+                    app.getPackageName(),
+                    PackageManager.GET_PROVIDERS | PackageManager.GET_META_DATA);
+        if (own.providers != null) {
+          for (ProviderInfo provider : own.providers) {
+            String process = AppProcesses.elsewhere(provider);
+            if (process == null || provider.authority == null) continue;
+            for (String authority : provider.authority.split(";")) {
+              Forwarding forwarding = new Forwarding(process, authority, provider);
+              forwarding.attachInfo(app, provider);
+              ShadowContentResolver.registerProviderInternal(authority, forwarding);
+            }
+          }
+        }
+      } catch (PackageManager.NameNotFoundException e) {
+        // Not this app's: nothing to forward.
+      }
+    }
     for (String peer : DevicePeers.packages()) {
       PackageInfo info;
       try {
@@ -421,7 +446,9 @@ public final class DeviceProviders {
   /** The calling app, [from], as the binder names it to a provider. */
   private static Object attributionSource(Application app, String from) {
     int uid = DevicePeers.uidOf(app, from);
-    return new android.content.AttributionSource.Builder(uid).setPackageName(from).build();
+    return new android.content.AttributionSource.Builder(uid)
+        .setPackageName(AppProcesses.packageOf(from))
+        .build();
   }
 
   private static JSONObject run(Application app, Uri uri, JSONObject body) throws Exception {

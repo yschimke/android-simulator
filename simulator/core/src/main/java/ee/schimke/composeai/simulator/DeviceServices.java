@@ -89,7 +89,23 @@ public final class DeviceServices {
     if (app == null || !DeviceBus.enabled() || service == null) return null;
     ComponentName component = service.getComponent();
     String pkg = component != null ? component.getPackageName() : service.getPackage();
-    return pkg != null && !pkg.equals(app.getPackageName()) && DevicePeers.isPeer(pkg) ? pkg : null;
+    if (pkg != null && pkg.equals(app.getPackageName())) {
+      // One of the app's own services, declared in another of its processes (android:process).
+      return AppProcesses.multi() ? AppProcesses.elsewhere(serviceInfo(service)) : null;
+    }
+    return pkg != null && DevicePeers.isPeer(pkg) ? pkg : null;
+  }
+
+  /** The manifest's entry for the service [service] names or resolves to; null when none. */
+  private static android.content.pm.ServiceInfo serviceInfo(Intent service) {
+    android.content.pm.PackageManager pm = app.getPackageManager();
+    try {
+      if (service.getComponent() != null) return pm.getServiceInfo(service.getComponent(), 0);
+      android.content.pm.ResolveInfo resolved = pm.resolveService(service, 0);
+      return resolved == null ? null : resolved.serviceInfo;
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return null;
+    }
   }
 
   /**
@@ -109,7 +125,8 @@ public final class DeviceServices {
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
       // Not in its manifest: the owning app answers that.
     }
-    if (info == null) return;
+    // Another of the app's own processes: the same uid, so nothing is refused.
+    if (info == null || info.packageName.equals(app.getPackageName())) return;
     String name = info.packageName + "/" + info.name;
     if (!info.exported) {
       throw new SecurityException(
@@ -258,6 +275,7 @@ public final class DeviceServices {
   static void serve(Application app) {
     DeviceServices.app = app;
     BinderParcels.serve(app);
+    PendingIntentTokens.serve(app);
     DeviceBus.on(
         START,
         (from, body, reply) -> {

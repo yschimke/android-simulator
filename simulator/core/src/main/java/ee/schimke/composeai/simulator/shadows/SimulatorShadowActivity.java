@@ -54,4 +54,16 @@ public class SimulatorShadowActivity extends ShadowActivity {
       navigator.handleIntentSender(intent, requestCode, realActivity);
     }
   }
+
+  /**
+   * {@code createPendingResult}, which Robolectric leaves to an {@code ActivityManager} that answers
+   * null: a PendingIntent that, sent by this app or another, delivers its result to this activity's
+   * {@code onActivityResult} ({@link ee.schimke.composeai.simulator.PendingIntentTokens}).
+   */
+  @Implementation
+  protected android.app.PendingIntent createPendingResult(
+      int requestCode, android.content.Intent data, int flags) {
+    return ee.schimke.composeai.simulator.PendingIntentTokens.createPendingResult(
+        realActivity, requestCode, data, flags);
+  }
 }

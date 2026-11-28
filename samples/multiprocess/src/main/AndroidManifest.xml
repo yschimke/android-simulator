@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:name=".MultiApp"
+        android:label="Multi"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- In a process of their own, as a sync engine, player or keyboard often is. -->
+        <service
+            android:name=".RemoteService"
+            android:exported="false"
+            android:process=":remote" />
+        <provider
+            android:name=".RemoteProvider"
+            android:authorities="com.example.multi.remote"
+            android:exported="false"
+            android:process=":remote" />
+        <receiver
+            android:name=".RemoteReceiver"
+            android:exported="false"
+            android:process=":remote" />
+
+        <!-- The main process's own, for comparison. -->
+        <service android:name=".LocalService" android:exported="false" />
+    </application>
+</manifest>

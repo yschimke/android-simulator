@@ -209,7 +209,8 @@ public final class DevicePeers {
   /** [pkg]'s uid, as [app]'s package manager knows the device's apps; its own when unknown. */
   static int uidOf(Application app, String pkg) {
     try {
-      return app.getPackageManager().getPackageUid(pkg, 0);
+      // One of an app's processes (`<package>:remote`) has the app's uid.
+      return app.getPackageManager().getPackageUid(AppProcesses.packageOf(pkg), 0);
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
       return android.os.Process.myUid();
     }
@@ -228,7 +229,7 @@ public final class DevicePeers {
         org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(
             org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder()
                 .setUid(uid)
-                .setPid(android.os.Process.myPid())
+                .setPid(DeviceBus.pidOf(from))
                 .setUserHandle(android.os.UserHandle.getUserHandleForUid(uid))
                 .build());
     try {

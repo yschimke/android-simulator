@@ -51,6 +51,12 @@ final class Providers {
     for (ProviderInfo provider : providers) {
       Protocol.Json row =
           new Protocol.Json().put("provider", provider.name).put("authority", provider.authority);
+      // Another of the app's processes creates it; this one reaches it there (DeviceProviders).
+      String elsewhere = AppProcesses.elsewhere(provider);
+      if (elsewhere != null) {
+        result.put(row.put("installed", false).put("process", elsewhere).object());
+        continue;
+      }
       try {
         ContentProvider instance = factory.instantiateProvider(app.getClassLoader(), provider.name);
         instance.attachInfo(app, provider);

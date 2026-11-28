@@ -214,7 +214,8 @@ final class DeviceApps {
    * from its own resources as PNGs, once the bus is joined.
    */
   void announce() {
-    if (!DeviceBus.enabled()) return;
+    // Another of the app's processes (android:process) is not an app of its own on the home screen.
+    if (!DeviceBus.enabled() || !AppProcesses.isMain()) return;
     android.content.pm.PackageManager pm = app.getPackageManager();
     CharSequence label = app.getApplicationInfo().loadLabel(pm);
     JSONObject drawn = new JSONObject();
@@ -580,6 +581,8 @@ final class DeviceApps {
   }
 
   private void heard(String from, JSONObject body) throws JSONException {
+    // The app's screen is its default process's; another of its processes runs no activity.
+    if (!AppProcesses.isMain()) return;
     String to = body.optString("to");
     JSONObject split = body.optJSONObject("split");
     if (to.equals(app.getPackageName())) {

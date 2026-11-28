@@ -1505,7 +1505,7 @@ class AndroidSimulatorCommand(
     // and without an activity, long enough to tell its label and launcher icons; then exit.
     if (appDir != null && "--index" in args)
       finish(indexApps(appDir, options, ::conversionOf, ::supervise))
-    val topology = buildList {
+    val apps = buildList {
       add(
         if (positional == null && appSpecs.isNotEmpty()) appSpecs.first()
         else LaunchTopology.App(primaryDevice, effectiveHostApk),
@@ -1525,6 +1525,11 @@ class AndroidSimulatorCommand(
         add(LaunchTopology.App(first.device, appDir!!.apk(app).absoluteFile, lazy = true))
       }
     }
+    // Each app's other processes (android:process), each a simulator of its own started when
+    // something calls into it; --one-process runs every component in the app's one simulator.
+    val topology =
+      if ("--one-process" in args) apps
+      else LaunchTopology.withProcesses(apps) { ApkFormFactor.processesOf(it) }
     if (appDir != null && LaunchTopology.isWatch(topology.first().device)) {
       fail("--apps installs a phone's apps; this device is a watch")
     }
@@ -1535,7 +1540,7 @@ class AndroidSimulatorCommand(
     val dataLayerMode = args.flagValue("--data-layer")
     if (dataLayerMode != null) {
       if (dataLayerMode != "agent") fail("--data-layer supports only `agent`")
-      if (topology.size > 1) {
+      if (topology.count { it.process == null } > 1) {
         fail("--data-layer agent plays the paired device itself; drop --pair, --install and --app")
       }
       if (control == null) fail("--data-layer agent needs --control stdio: the agent is the peer")
@@ -1934,7 +1939,10 @@ class AndroidSimulatorCommand(
     val dataLayer = if (devices.size > 1) DataLayerHub().start() else null
     // Set once the session is made: the hub starts a lazy app through it.
     var session: PairedLaunch? = null
-    val packages = topology.map { ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension }
+    // Each simulator's address on its device's bus: its package, or the process it runs.
+    val packages = topology.map {
+      it.process ?: ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension
+    }
     val buses =
       devices
         .filter { device -> topology.count { it.device == device } > 1 }
@@ -1957,9 +1965,48 @@ class AndroidSimulatorCommand(
       buses.keys.associateWith {
         java.nio.file.Files.createTempDirectory("compose-preview-$it-sdcard").toFile()
       }
+    // An app of several processes keeps one data directory, which each of its processes opens.
+    val processData =
+      topology
+        .filter { app -> app.process == null && LaunchTopology.processesOf(topology, app).size > 1 }
+        .associate { app ->
+          (app.device to app.apk) to
+            java.nio.file.Files.createTempDirectory("compose-preview-process-data").toFile()
+        }
     val hasWatch = devices.any(LaunchTopology::isWatch)
     fun optionsOf(app: LaunchTopology.App): Options {
       var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+      processData[app.device to app.apk]?.let { data ->
+        val processes = LaunchTopology.processesOf(topology, app)
+        own =
+          own.copy(
+            properties =
+              own.properties +
+                mapOf(
+                  "composeai.simulator.processes" to
+                    processes.joinToString(",") {
+                      it.process ?: ApkFormFactor.packageOf(it.apk).orEmpty()
+                    },
+                  "composeai.simulator.process.data" to data.path,
+                ) +
+                (app.process?.let { mapOf("composeai.simulator.process" to it) } ?: emptyMap()),
+          )
+        // Another process of the app: its components alone, no activity, nothing on screen.
+        if (app.process != null) {
+          own =
+            own.copy(
+              noLaunch = true,
+              launcher = false,
+              headless = true,
+              launchActivity = null,
+              widgets = emptyList(),
+              tiles = emptyList(),
+              watchface = null,
+              displays = emptyList(),
+              properties = own.properties + ("composeai.simulator.device.background" to "true"),
+            )
+        }
+      }
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
         own =
@@ -2034,6 +2081,7 @@ class AndroidSimulatorCommand(
     dataLayer?.close()
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
+    processData.values.forEach { it.deleteRecursively() }
     return exit
   }
 
@@ -3199,6 +3247,10 @@ class AndroidSimulatorCommand(
                               "datalayer" event of kind "send"; {"cmd":"dataLayer","action":...}
                               connects, disconnects, puts, deletes, messages and replies.
         --pair-qualifiers <q> The paired watch's display (default ${ApkFormFactor.WEAR.qualifiers}).
+        --one-process         Run all of an app's components in its one simulator, whatever
+                              android:process they declare. By default each other process
+                              (":remote") is a simulator of its own, started when something
+                              calls into it, sharing the app's data directory.
         --install <other.apk> Install another app on the same device (repeatable), in a
                               simulator of its own: each app's PackageManager lists the
                               others, and calls between them (App Functions) cross over the

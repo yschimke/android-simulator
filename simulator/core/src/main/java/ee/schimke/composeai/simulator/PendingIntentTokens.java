@@ -1,0 +1,231 @@
+package ee.schimke.composeai.simulator;
+
+import android.app.Activity;
+import android.app.Application;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcel;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONObject;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowPendingIntent;
+
+/**
+ * {@code PendingIntent}s that cross between the device's apps and processes ({@link DeviceBus}),
+ * and {@code Activity.createPendingResult}, which Robolectric leaves unimplemented.
+ *
+ * <p>Robolectric parcels a {@code PendingIntent} as an index into a list of its JVM's, which means
+ * nothing in another app's simulator (it threw there). On a device of several apps or processes a
+ * {@code PendingIntent} is parcelled instead as a token naming the app that made it and an id, and
+ * one unparcelled in another app becomes a stand-in: {@code getCreatorPackage()} and {@code
+ * getCreatorUid()} name that app, and every {@code send} goes back to it, which sends its own
+ * {@code PendingIntent} as the system sends one on its creator's behalf: an activity started, a
+ * broadcast to its receivers (those not exported among them), a service started, with the
+ * sender's fill-in intent and result code. Within its own app a token comes back as the {@code
+ * PendingIntent} itself.
+ *
+ * <p>{@code createPendingResult} gives a {@code PendingIntent} that, sent by anyone, delivers its
+ * result code and data (filled into the activity's own) to the activity's {@code onActivityResult}.
+ */
+public final class PendingIntentTokens {
+
+  /** Written before a token in place of Robolectric's index: "PiTk". */
+  public static final int MAGIC = 0x5069546b;
+
+  private static final String SEND = "pendingSend";
+
+  /** The broadcast a stand-in or a pending result wraps; nothing receives it. */
+  private static final String ACTION = "ee.schimke.composeai.simulator.PENDING_INTENT";
+
+  private static volatile Application app;
+
+  /** This app's PendingIntents the others hold, by id, and their ids. */
+  private static final Map<Long, PendingIntent> exported = new ConcurrentHashMap<>();
+
+  private static final Map<PendingIntent, Long> ids = new IdentityHashMap<>();
+  private static final AtomicLong nextId = new AtomicLong(1);
+
+  /** The stand-ins for the other apps' PendingIntents, by token, and their tokens. */
+  private static final Map<String, PendingIntent> standIns = new ConcurrentHashMap<>();
+
+  private static final Map<PendingIntent, String> tokens =
+      Collections.synchronizedMap(new IdentityHashMap<>());
+
+  /** {@code createPendingResult}'s PendingIntents, and the result each delivers. */
+  private static final Map<PendingIntent, PendingResult> results =
+      Collections.synchronizedMap(new IdentityHashMap<>());
+
+  private static final AtomicInteger requestCodes = new AtomicInteger(0x5e000000);
+
+  private PendingIntentTokens() {}
+
+  private static final class PendingResult {
+    final Activity activity;
+    final Intent request;
+    final int requestCode;
+    final Intent data;
+
+    PendingResult(Activity activity, Intent request, int requestCode, Intent data) {
+      this.activity = activity;
+      this.request = request;
+      this.requestCode = requestCode;
+      this.data = data;
+    }
+  }
+
+  /** Answers the other apps' sends of this app's PendingIntents. */
+  static void serve(Application application) {
+    app = application;
+    DeviceBus.on(
+        SEND,
+        (from, body, reply) -> {
+          PendingIntent pending = exported.get(body.getLong("id"));
+          if (pending == null) {
+            reply.send(new Protocol.Json().put("canceled", true).object());
+            return;
+          }
+          Intent fillIn = Parcels.decode(Protocol.string(body, "fillIn"), Intent.CREATOR);
+          sendHere(pending, body.optInt("code"), fillIn);
+          reply.send(new JSONObject());
+        });
+  }
+
+  /** Whether PendingIntents are parcelled as tokens: on a device of several apps or processes. */
+  public static boolean tokenize() {
+    return DeviceBus.enabled();
+  }
+
+  /** Writes [pending] as a token. */
+  public static void write(PendingIntent pending, Parcel out) {
+    out.writeInt(MAGIC);
+    out.writeString(tokenOf(pending));
+  }
+
+  private static String tokenOf(PendingIntent pending) {
+    String standIn = tokens.get(pending);
+    if (standIn != null) return standIn;
+    long id;
+    synchronized (ids) {
+      Long known = ids.get(pending);
+      if (known == null) {
+        known = nextId.getAndIncrement();
+        ids.put(pending, known);
+        exported.put(known, pending);
+      }
+      id = known;
+    }
+    return DeviceBus.self() + "\u0001" + id;
+  }
+
+  /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
+  public static PendingIntent read(String token) {
+    int split = token.lastIndexOf('\u0001');
+    String owner = token.substring(0, split);
+    long id = Long.parseLong(token.substring(split + 1));
+    if (owner.equals(DeviceBus.self())) {
+      PendingIntent own = exported.get(id);
+      if (own != null) return own;
+    }
+    return standIns.computeIfAbsent(token, t -> standIn(t, owner));
+  }
+
+  private static PendingIntent standIn(String token, String owner) {
+    Application context = app;
+    if (context == null) throw new IllegalStateException("no app to hold " + token);
+    PendingIntent pending =
+        PendingIntent.getBroadcast(
+            context,
+            requestCodes.getAndIncrement(),
+            new Intent(ACTION).setPackage(context.getPackageName()).putExtra("token", token),
+            PendingIntent.FLAG_IMMUTABLE);
+    ShadowPendingIntent shadow = Shadow.extract(pending);
+    String creator = AppProcesses.packageOf(owner);
+    shadow.setCreatorPackage(creator);
+    shadow.setCreatorUid(DevicePeers.uidOf(context, creator));
+    tokens.put(pending, token);
+    return pending;
+  }
+
+  /** {@code Activity.createPendingResult}: a PendingIntent that delivers [activity]'s result. */
+  public static PendingIntent createPendingResult(
+      Activity activity, int requestCode, Intent data, int flags) {
+    PendingIntent pending =
+        PendingIntent.getBroadcast(
+            activity.getApplicationContext(),
+            requestCodes.getAndIncrement(),
+            new Intent(ACTION).setPackage(activity.getPackageName()),
+            PendingIntent.FLAG_IMMUTABLE);
+    Navigator navigator = Navigator.current();
+    results.put(
+        pending,
+        new PendingResult(
+            activity,
+            navigator == null ? null : navigator.requestOf(activity),
+            requestCode,
+            data == null ? null : new Intent(data)));
+    return pending;
+  }
+
+  /**
+   * A {@code send} of [pending], which this handles when it is another app's stand-in or a pending
+   * result: true when it did, false to let Robolectric send it.
+   */
+  public static boolean send(PendingIntent pending, int code, Intent fillIn) {
+    String token = tokens.get(pending);
+    if (token != null) {
+      int split = token.lastIndexOf('\u0001');
+      DeviceBus.request(
+          token.substring(0, split),
+          SEND,
+          new Protocol.Json()
+              .put("id", Long.parseLong(token.substring(split + 1)))
+              .put("code", code)
+              .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
+              .object());
+      return true;
+    }
+    if (results.containsKey(pending)) {
+      sendHere(pending, code, fillIn);
+      return true;
+    }
+    return false;
+  }
+
+  /** Sends [pending], this app's own, as the system does on its behalf. */
+  private static void sendHere(PendingIntent pending, int code, Intent fillIn) {
+    new Handler(Looper.getMainLooper())
+        .post(
+            () -> {
+              Navigator navigator = Navigator.current();
+              PendingResult result = results.get(pending);
+              if (result != null) {
+                if (navigator == null) return;
+                Activity requester =
+                    navigator.isRunning(result.activity)
+                        ? result.activity
+                        : result.request == null ? null : navigator.runningFor(result.request);
+                if (requester == null) return;
+                Intent data = result.data == null ? fillIn : new Intent(result.data);
+                if (result.data != null && fillIn != null) data.fillIn(fillIn, 0);
+                navigator.deliverResult(requester, result.requestCode, code, data);
+                return;
+              }
+              try {
+                if (navigator != null) {
+                  PendingIntents.send(pending, fillIn, navigator);
+                } else {
+                  pending.send(app, code, fillIn);
+                }
+              } catch (RuntimeException | PendingIntent.CanceledException e) {
+                System.err.println("PendingIntent: cannot send " + pending + ": " + e);
+              }
+            });
+  }
+}
