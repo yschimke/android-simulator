@@ -447,6 +447,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       CalendarProvider.install(app);
       seedSystemPackages(app);
       WearPlatformServices.install(app);
+      ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app);
       Navigator.registerBindableServices(app);
       // The host's audio codecs (ffmpeg), in MediaCodecList before the app looks.
       HostCodecs.install();

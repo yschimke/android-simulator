@@ -239,18 +239,29 @@ public final class PlayBillingService {
     return install(app, null);
   }
 
+  private volatile ee.schimke.composeai.simulator.Navigator attachedNavigator;
+
   /**
    * Installs the {@code IInAppBillingService} binder and registers a {@link
    * ee.schimke.composeai.simulator.Navigator.SystemUi} handler for {@code BUY_INTENT} activity
    * launches so {@code ProxyBillingActivity} receives {@code Activity.RESULT_OK} with purchase
-   * data.
+   * data. If an instance was already installed at startup for {@code app}, it is preserved and
+   * {@code navigator} is attached to it.
    */
   public static PlayBillingService install(
       Application app, ee.schimke.composeai.simulator.Navigator navigator) {
-    Handler handler = new Handler(Looper.getMainLooper());
-    PlayBillingService service = new PlayBillingService(app, handler::post);
-    service.registerWithRobolectric();
-    if (navigator != null) {
+    PlayBillingService existing = active;
+    PlayBillingService service;
+    if (existing != null && existing.app == app) {
+      service = existing;
+    } else {
+      Handler handler = new Handler(Looper.getMainLooper());
+      service = new PlayBillingService(app, handler::post);
+      service.registerWithRobolectric();
+      active = service;
+    }
+    if (navigator != null && service.attachedNavigator != navigator) {
+      service.attachedNavigator = navigator;
       navigator.addSystemUi(
           (intent, requestCode, requester) -> {
             if (intent == null || !ACTION_PURCHASE_FLOW.equals(intent.getAction())) return false;
@@ -278,7 +289,6 @@ public final class PlayBillingService {
             return true;
           });
     }
-    active = service;
     return service;
   }
 
@@ -341,6 +351,13 @@ public final class PlayBillingService {
 
   public PurchaseRecord grantPurchase(
       String packageName, String productId, String type, boolean acknowledged, boolean pending) {
+    PurchaseRecord record = recordPurchase(packageName, productId, type, acknowledged, pending);
+    broadcastPurchaseUpdate(RESULT_OK, record);
+    return record;
+  }
+
+  private PurchaseRecord recordPurchase(
+      String packageName, String productId, String type, boolean acknowledged, boolean pending) {
     String pkg = packageName != null ? packageName : (app != null ? app.getPackageName() : "app");
     String normalizedType = "subs".equalsIgnoreCase(type) ? "subs" : "inapp";
     String token = "sim-purchase-" + UUID.randomUUID().toString().substring(0, 8);
@@ -357,7 +374,6 @@ public final class PlayBillingService {
             acknowledged,
             "subs".equals(normalizedType));
     purchases.put(token, record);
-    broadcastPurchaseUpdate(RESULT_OK, record);
     return record;
   }
 
@@ -447,7 +463,7 @@ public final class PlayBillingService {
         }
       }
     }
-    grantPurchase(packageName, sku, type, false, nextPurchasePending);
+    recordPurchase(packageName, sku, type, false, nextPurchasePending);
     return RESULT_OK;
   }
 
