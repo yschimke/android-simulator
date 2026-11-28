@@ -128,6 +128,16 @@ class DesktopInstallerTest {
   }
 
   @Test
+  fun `cmd tokens are always quoted, so metacharacters in a path stay literal`() {
+    assertEquals(
+      "\"C:\\Tools&Apps (x86)\\bin\"",
+      DesktopEntries.cmdArg("C:\\Tools&Apps (x86)\\bin"),
+    )
+    assertEquals("\"100%%\"", DesktopEntries.cmdArg("100%"))
+    assertEquals("\"say \"\"hi\"\"\"", DesktopEntries.cmdArg("say \"hi\""))
+  }
+
+  @Test
   fun `exec arguments are quoted as the desktop entry spec says`() {
     assertEquals("plain/path", DesktopEntries.execArg("plain/path"))
     assertEquals("\"a b\"", DesktopEntries.execArg("a b"))
@@ -242,7 +252,10 @@ class DesktopInstallerTest {
     // The wrapper sets the captured environment, which a shortcut cannot.
     val cmd = launcher.readText()
     assertTrue("set \"ANDROID_HOME=C:\\sdk %%x\"\r\n" in cmd, cmd)
-    assertTrue("call ${command.absolutePath}.bat --desktop ${record.apk} %*\r\n" in cmd, cmd)
+    assertTrue(
+      "call \"${command.absolutePath}.bat\" \"--desktop\" \"${record.apk}\" %*\r\n" in cmd,
+      cmd,
+    )
     val ico = File(profile, DesktopInstaller.ICON_ICO)
     val bytes = ico.readBytes()
     assertEquals(listOf<Byte>(0, 0, 1, 0), bytes.take(4))

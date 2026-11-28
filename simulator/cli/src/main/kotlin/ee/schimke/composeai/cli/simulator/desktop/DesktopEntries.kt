@@ -154,13 +154,13 @@ internal object DesktopEntries {
 
   private fun ps(value: String): String = "'" + value.replace("'", "''") + "'"
 
-  /** A Windows command line argument, quoted as the C runtime splits them. */
-  private fun winArg(value: String): String =
-    if (value.isNotEmpty() && value.none { it == ' ' || it == '\t' || it == '"' }) value
-    else "\"" + value.replace("\"", "\\\"") + "\""
-
-  /** A `cmd` value: `%` doubled, so a path is not read as a variable. */
-  private fun cmd(value: String): String = value.replace("%", "%%")
+  /**
+   * One token of a `cmd` line, always double-quoted: inside quotes `&`, `|`, `<`, `>`, `^`, `(` and
+   * `)` are literal, so a path holding one is not split into commands. `%` is doubled, so it is not
+   * read as a variable, and a `"` is doubled, as batch files take it.
+   */
+  internal fun cmdArg(value: String): String =
+    "\"" + value.replace("%", "%%").replace("\"", "\"\"") + "\""
 
   /**
    * The Windows launcher the shortcut runs: sets where Java and the SDK were at install (a shortcut
@@ -171,9 +171,9 @@ internal object DesktopEntries {
     append("@echo off\r\n")
     append("rem Written by `android-simulator desktop install`; removed by\r\n")
     append("rem `android-simulator desktop uninstall ${entry.packageName}`.\r\n")
-    for ((k, v) in entry.env) append("set \"$k=${cmd(v)}\"\r\n")
-    val args = entry.exec.drop(1).joinToString(" ") { cmd(winArg(it)) }
-    append("call ${cmd(winArg(File(bat).absolutePath))} $args %*\r\n")
+    for ((k, v) in entry.env) append("set ${cmdArg("$k=$v")}\r\n")
+    val args = entry.exec.drop(1).joinToString(" ", transform = ::cmdArg)
+    append("call ${cmdArg(File(bat).absolutePath)} $args %*\r\n")
   }
 
   /** PowerShell that writes the Start menu shortcut [lnk], which runs [launcher]. */
