@@ -169,6 +169,9 @@ internal object DesktopEntries {
   fun windowsLauncher(entry: DesktopInstaller.Entry): String = buildString {
     val bat = entry.exec.first().let { if (it.endsWith(".bat")) it else "$it.bat" }
     append("@echo off\r\n")
+    // The file is UTF-8; cmd reads a batch file a line at a time in the console's code page, so
+    // switching it first makes the paths below (a non-ASCII user name) read as written.
+    append("chcp 65001 >nul\r\n")
     append("rem Written by `android-simulator desktop install`; removed by\r\n")
     append("rem `android-simulator desktop uninstall ${entry.packageName}`.\r\n")
     for ((k, v) in entry.env) append("set ${cmdArg("$k=$v")}\r\n")
