@@ -1,0 +1,696 @@
+package ee.schimke.composeai.simulator.launch
+
+import java.io.File
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+
+class AppSimulatorLauncherTest {
+  @get:Rule val tmp = TemporaryFolder()
+
+  private val environment =
+    AppSimulatorLauncher.Environment(
+      java = File("/jdk/bin/java"),
+      simulatorJars =
+        listOf(
+          File("/lib-simulator/simulator-host-1.jar"),
+          File("/lib-simulator/simulator-core-1.jar"),
+        ),
+      robolectricJars = listOf(File("/lib-robolectric/robolectric-4.jar")),
+      dex2jarJars = listOf(File("/lib-dex2jar/dex-tools.jar")),
+      androidJar = File("/sdk/platforms/android-36/android.jar"),
+    )
+
+  private fun properties(command: List<String>): Map<String, String> =
+    command
+      .filter { it.startsWith("-D") }
+      .associate { it.removePrefix("-D").substringBefore('=') to it.substringAfter('=') }
+
+  @Test
+  fun `a phone runs one simulator JVM with a control channel and no launcher JVM`() {
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File("/apps/phone.apk")),
+          network = "offline",
+        ),
+        AppSimulatorDevice.PHONE,
+        File("/apps/phone.apk"),
+        File("/cache/classes.jar"),
+        hubPort = null,
+        robolectricProperties = mapOf("robolectric.offline" to "true"),
+        physicalMemoryBytes = 16L shl 30,
+      )
+    assertEquals("/jdk/bin/java", command.first())
+    assertTrue("-Xmx2048m" in command, "an eighth of 16 GB, capped at 2 GB")
+    assertTrue("-javaagent:/lib-simulator/simulator-host-1.jar" in command)
+    assertEquals(
+      listOf(SimulatorJvm.LAUNCH_MAIN, "/apps/phone.apk", "/cache/classes.jar"),
+      command.takeLast(3),
+    )
+    val props = properties(command)
+    assertEquals("stdio", props[SimulatorJvm.PROPERTY_CONTROL])
+    assertEquals("phone", props[SimulatorJvm.PROPERTY_FORM_FACTOR])
+    assertEquals("w360dp-h640dp-hdpi", props[SimulatorJvm.PROPERTY_QUALIFIERS])
+    assertEquals("offline", props[SimulatorJvm.PROPERTY_NETWORK])
+    assertEquals("true", props["robolectric.offline"])
+    assertNull(props[SimulatorJvm.PROPERTY_DATALAYER_HUB], "a lone phone is not paired")
+    assertNull(props[SimulatorJvm.PROPERTY_LAUNCHER])
+    assertTrue("-Djava.awt.headless=true" in command)
+  }
+
+  @Test
+  fun `a paired watch joins the hub as the watch node, round`() {
+    val launch =
+      AppSimulatorLaunch(
+        mapOf(
+          AppSimulatorDevice.PHONE to File("/apps/phone.apk"),
+          AppSimulatorDevice.WATCH to File("/apps/watch.apk"),
+        ),
+        launcher = true,
+        maxHeap = "1g",
+      )
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        launch,
+        AppSimulatorDevice.WATCH,
+        File("/apps/watch.apk"),
+        File("/cache/w.jar"),
+        hubPort = 41234,
+        robolectricProperties = emptyMap(),
+      )
+    val props = properties(command)
+    assertEquals("wear", props[SimulatorJvm.PROPERTY_FORM_FACTOR])
+    assertEquals("w227dp-h227dp-round-watch-xhdpi", props[SimulatorJvm.PROPERTY_QUALIFIERS])
+    assertEquals("41234", props[SimulatorJvm.PROPERTY_DATALAYER_HUB])
+    assertEquals("watch-sim", props[SimulatorJvm.PROPERTY_DATALAYER_NODE])
+    assertEquals("Simulated Watch", props[SimulatorJvm.PROPERTY_DATALAYER_NAME])
+    assertEquals("true", props[SimulatorJvm.PROPERTY_LAUNCHER])
+    assertTrue("-Xmx1g" in command)
+  }
+
+  @Test
+  fun `a launch's own properties win over the launcher's`() {
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File("/a.apk")),
+          properties = mapOf(SimulatorJvm.PROPERTY_QUALIFIERS to "w411dp-h891dp-xxhdpi"),
+        ),
+        AppSimulatorDevice.PHONE,
+        File("/a.apk"),
+        File("/c.jar"),
+        hubPort = null,
+        robolectricProperties = emptyMap(),
+      )
+    assertEquals("w411dp-h891dp-xxhdpi", properties(command)[SimulatorJvm.PROPERTY_QUALIFIERS])
+  }
+
+  @Test
+  fun `java is found by its release file and must be 21 or newer`() {
+    fun jdk(name: String, version: String): File =
+      File(tmp.root, name).apply {
+        File(this, "bin").mkdirs()
+        File(this, "bin/java").apply {
+          writeText("#!/bin/sh\n")
+          setExecutable(true)
+        }
+        File(this, "release").writeText("IMPLEMENTOR=\"x\"\nJAVA_VERSION=\"$version\"\n")
+      }
+    val old = jdk("jdk17", "17.0.9")
+    val new = jdk("jdk21", "21.0.2")
+    assertEquals(17, AppSimulatorLauncher.featureVersion(old))
+    assertEquals(
+      File(new, "bin/java"),
+      AppSimulatorLauncher.javaBinary {
+        if (it == AppSimulatorLauncher.JAVA_ENV) new.path else null
+      },
+    )
+    assertEquals(
+      File(new, "bin/java"),
+      AppSimulatorLauncher.javaBinary {
+        if (it == AppSimulatorLauncher.JAVA_ENV) File(new, "bin/java").path else null
+      },
+    )
+  }
+
+  /**
+   * Phone, watch and a pair on the real simulator. Off unless `APP_SIMULATOR_E2E_DIR` holds
+   * `phone.apk`, `watch.apk` and a same-package pair `pairphone.apk` / `pairwatch.apk` (the phone's
+   * button messages every connected node; the watch shows "Watch got hi 1"), and the sidecars are
+   * found as on a server (`ANDROID_SIMULATOR_HOME`, or `-Dcomposeai.cli.lib…Dir`). Writes
+   * `launcher-results.json` there: time to ready, RSS of each session's JVMs.
+   */
+  @Test
+  fun `phone, watch and paired sessions run on the real simulator`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue("APP_SIMULATOR_E2E_DIR not set", e2e != null && File(e2e!!, "phone.apk").isFile)
+    val reason = AppSimulatorLauncher.unavailableReason()
+    assertNull(reason, reason)
+    val results = linkedMapOf<String, String>()
+    for ((label, apks) in
+      listOf(
+        "phone" to mapOf(AppSimulatorDevice.PHONE to "phone.apk"),
+        "watch" to mapOf(AppSimulatorDevice.WATCH to "watch.apk"),
+        "paired" to
+          mapOf(
+            AppSimulatorDevice.PHONE to "pairphone.apk",
+            AppSimulatorDevice.WATCH to "pairwatch.apk",
+          ),
+      )) {
+      val events = CopyOnWriteArrayList<String>()
+      val t0 = System.nanoTime()
+      AppSimulatorLauncher.start(
+          AppSimulatorLaunch(apks.mapValues { File(e2e, it.value) }, network = "offline"),
+          // As a server runs them: every child JVM on a clean environment, nothing inherited.
+          AppSimulatorHost(
+            processBuilder = { command ->
+              ProcessBuilder(command).also {
+                it.environment().clear()
+                it.environment()["PATH"] = "/usr/bin:/bin"
+              }
+            },
+          ),
+        ) { device, event ->
+          events += "${device.id}:${event["event"]}"
+        }
+        .use { session ->
+          assertTrue(
+            session.awaitReady(180_000),
+            "$label never ready: ${session.devices.associateWith { session.stderrTail(it).takeLast(5) }}",
+          )
+          val readyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)
+          for (device in session.devices) {
+            val shot = session.command(device, cmd("screenshot")) as JsonObject
+            val png = Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content)
+            File(e2e, "launcher-$label-${device.id}.png").writeBytes(png)
+            if (device == AppSimulatorDevice.WATCH) {
+              assertEquals(JsonPrimitive(454), shot["width"])
+            }
+          }
+          if (label == "paired") {
+            awaitTrue("the pair never connected") {
+              ((session.command(AppSimulatorDevice.PHONE, cmd("dataLayer")) as JsonObject)["peers"]
+                  as JsonArray)
+                .isNotEmpty()
+            }
+            awaitTrue("the watch never got the phone's message") {
+              session.command(AppSimulatorDevice.PHONE, tap())
+              texts(session, AppSimulatorDevice.WATCH).any { it.startsWith("Watch got hi") }
+            }
+          } else {
+            val device = session.devices.single()
+            val label0 = if (device == AppSimulatorDevice.WATCH) "Watch" else "Phone"
+            awaitTrue("no tap reached the app") {
+              session.command(device, tap())
+              texts(session, device).none { it == "$label0: 0 taps" }
+            }
+          }
+          Thread.sleep(3_000)
+          val rssMb = session.pids().sumOf { rssKb(it) } / 1024
+          session.pause()
+          session.resume()
+          assertTrue(session.command(session.devices.first(), cmd("ping")) != null)
+          results[label] = "ready ${readyMs}ms, ${session.pids().size} JVM(s), ${rssMb} MB"
+        }
+    }
+    File(e2e, "launcher-results.json")
+      .writeText(
+        JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString(),
+      )
+  }
+
+  private fun cmd(name: String) = buildJsonObject { put("cmd", name) }
+
+  private fun tap() = buildJsonObject {
+    put("cmd", "tap")
+    put("text", "TAP ME")
+  }
+
+  private fun texts(session: AppSimulatorSession, device: AppSimulatorDevice): List<String> {
+    val tree =
+      session.command(
+        device,
+        buildJsonObject {
+          put("cmd", "hierarchy")
+          put("flat", true)
+        },
+      ) as JsonObject
+    return (tree["nodes"] as JsonArray).mapNotNull {
+      (it.jsonObject["text"] as? JsonPrimitive)?.content
+    }
+  }
+
+  private fun awaitTrue(why: String, condition: () -> Boolean) {
+    val until = System.currentTimeMillis() + 30_000
+    while (System.currentTimeMillis() < until) {
+      if (runCatching(condition).getOrDefault(false)) return
+      Thread.sleep(500)
+    }
+    throw AssertionError(why)
+  }
+
+  private fun rssKb(pid: Long): Long = runCatching {
+    File("/proc/$pid/status")
+      .readLines()
+      .first { it.startsWith("VmRSS:") }
+      .split(Regex("\\s+"))[1]
+      .toLong()
+  }
+    .getOrDefault(0L)
+
+  @Test
+  fun `the launcher's id is the one sent, whatever the command carried`() {
+    val line =
+      AppSimulatorLauncher.commandLine(
+        7,
+        buildJsonObject {
+          put("id", 1)
+          put("cmd", "tap")
+        },
+      )
+    assertEquals(
+      buildJsonObject {
+        put("id", 7)
+        put("cmd", "tap")
+      },
+      kotlinx.serialization.json.Json.parseToJsonElement(line).jsonObject,
+    )
+  }
+
+  @Test
+  fun `offline only with the requested level's own android-all`() {
+    val deps = File(tmp.root, "deps").apply { mkdirs() }
+    File(deps, "android-all-instrumented-15-robolectric-1-i7.jar").writeText("x")
+    assertEquals(
+      mapOf("robolectric.offline" to "true", "robolectric.dependency.dir" to deps.absolutePath),
+      AppSimulatorLauncher.offlineProperties(
+        deps,
+        "android-all-instrumented-15-robolectric-1-i7.jar",
+      ),
+    )
+    assertEquals(
+      emptyMap(),
+      AppSimulatorLauncher.offlineProperties(
+        deps,
+        "android-all-instrumented-16-robolectric-1-i7.jar",
+      ),
+      "another level's jar is not enough: Robolectric resolves through Maven instead",
+    )
+    assertEquals(emptyMap(), AppSimulatorLauncher.offlineProperties(deps, null))
+    assertEquals(emptyMap(), AppSimulatorLauncher.offlineProperties(null, "x.jar"))
+  }
+
+  @Test
+  fun `the distribution is the home, else the directory over the binary's bin`() {
+    assertEquals(
+      File("/opt/sim"),
+      AppSimulatorLauncher.distribution {
+        if (it == AppSimulatorLauncher.HOME_ENV) "/opt/sim" else "/other/bin/android-simulator"
+      },
+    )
+    assertEquals(
+      File("/opt/as"),
+      AppSimulatorLauncher.distribution {
+        if (it == AppSimulatorLauncher.BINARY_ENV) "/opt/as/bin/android-simulator" else null
+      },
+    )
+    assertNull(AppSimulatorLauncher.distribution { null })
+  }
+
+  @Test
+  fun `lib-robolectric comes first, lib-daemon-android is the fallback`() {
+    val home = tmp.newFolder("dist")
+    File(home, "lib-simulator").mkdirs()
+    File(home, "lib-simulator/simulator-host-1.jar").writeText("x")
+    File(home, "lib-dex2jar").mkdirs()
+    File(home, "lib-dex2jar/dex-tools.jar").writeText("x")
+    File(home, "lib-daemon-android").mkdirs()
+    File(home, "lib-daemon-android/robolectric-old.jar").writeText("x")
+    val sdk = tmp.newFolder("sdk")
+    File(sdk, "platforms/android-35").mkdirs()
+    File(sdk, "platforms/android-35/android.jar").writeText("x")
+    File(sdk, "platforms/android-36").mkdirs()
+    File(sdk, "platforms/android-36/android.jar").writeText("x")
+    val jdk = tmp.newFolder("jdk21")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    val env = { name: String ->
+      when (name) {
+        AppSimulatorLauncher.JAVA_ENV -> jdk.path
+        AppSimulatorLauncher.HOME_ENV -> home.path
+        "ANDROID_HOME" -> sdk.path
+        else -> null
+      }
+    }
+    fun robolectric() =
+      AppSimulatorLauncher.resolveEnvironment(env, { null }).first!!.robolectricJars.map { it.name }
+    assertEquals(listOf("robolectric-old.jar"), robolectric())
+    File(home, "lib-robolectric").mkdirs()
+    File(home, "lib-robolectric/robolectric-4.jar").writeText("x")
+    assertEquals(listOf("robolectric-4.jar"), robolectric())
+    assertEquals(
+      File(sdk, "platforms/android-36/android.jar"),
+      AppSimulatorLauncher.resolveEnvironment(env, { null }).first!!.androidJar,
+    )
+  }
+
+  @Test
+  fun `a host's home and java win over the environment`() {
+    val home = tmp.newFolder("host-home")
+    File(home, "lib-simulator").mkdirs()
+    File(home, "lib-simulator/simulator-host-1.jar").writeText("x")
+    File(home, "lib-dex2jar").mkdirs()
+    File(home, "lib-dex2jar/dex-tools.jar").writeText("x")
+    File(home, "lib-robolectric").mkdirs()
+    File(home, "lib-robolectric/robolectric-4.jar").writeText("x")
+    val sdk = tmp.newFolder("host-sdk")
+    File(sdk, "platforms/android-36").mkdirs()
+    File(sdk, "platforms/android-36/android.jar").writeText("x")
+    val jdk = tmp.newFolder("host-jdk")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    val env = { name: String ->
+      when (name) {
+        AppSimulatorLauncher.HOME_ENV -> "/elsewhere"
+        "ANDROID_HOME" -> sdk.path
+        else -> null
+      }
+    }
+    val resolved =
+      AppSimulatorLauncher.resolveEnvironment(
+          env,
+          { null },
+          AppSimulatorHost(home = home, java = jdk),
+        )
+        .first!!
+    assertEquals(File(jdk, "bin/java"), resolved.java)
+    assertEquals(listOf("simulator-host-1.jar"), resolved.simulatorJars.map { it.name })
+  }
+
+  @Test
+  fun `every path a child JVM is given is absolute, whatever the host passed`() {
+    val cwd = File("").absoluteFile
+    val home = File(tmp.root, "rel-home")
+    for ((dir, jar) in
+      listOf(
+        "lib-simulator" to "simulator-host-1.jar",
+        "lib-dex2jar" to "dex-tools.jar",
+        "lib-robolectric" to "robolectric-4.jar",
+      )) {
+      File(home, dir).mkdirs()
+      File(home, "$dir/$jar").writeText("x")
+    }
+    val sdk = tmp.newFolder("rel-sdk")
+    File(sdk, "platforms/android-36").mkdirs()
+    File(sdk, "platforms/android-36/android.jar").writeText("x")
+    val jdk = tmp.newFolder("rel-jdk")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    fun relative(f: File) = File(f.absoluteFile.toRelativeString(cwd))
+    val resolved =
+      AppSimulatorLauncher.resolveEnvironment(
+          { if (it == "ANDROID_HOME") relative(sdk).path else null },
+          { null },
+          AppSimulatorHost(home = relative(home), java = relative(jdk)),
+        )
+        .first!!
+    val paths =
+      listOf(resolved.java, resolved.androidJar) +
+        resolved.simulatorJars +
+        resolved.dex2jarJars +
+        resolved.robolectricJars
+    assertTrue(paths.all { it.isAbsolute }, "$paths")
+  }
+
+  @Test
+  fun `the CLI's sidecar overrides are honoured`() {
+    assertEquals(
+      "composeai.cli.libSimulatorDir",
+      AppSimulatorLauncher.sidecarProperty("lib-simulator"),
+    )
+    assertEquals(
+      "composeai.cli.libDaemonAndroidDir",
+      AppSimulatorLauncher.sidecarProperty("lib-daemon-android"),
+    )
+  }
+
+  @Test
+  fun `a bundle is each device's app, then its installs`() {
+    val launch =
+      AppSimulatorLaunch(
+        mapOf(
+          AppSimulatorDevice.WATCH to File("/w.apk"),
+          AppSimulatorDevice.PHONE to File("/p.apk"),
+        ),
+        installs = mapOf(AppSimulatorDevice.PHONE to listOf(File("/p2.apk"), File("/p3.apk"))),
+      )
+    assertEquals(
+      listOf(
+        AppSimulatorDevice.PHONE to File("/p.apk"),
+        AppSimulatorDevice.PHONE to File("/p2.apk"),
+        AppSimulatorDevice.PHONE to File("/p3.apk"),
+        AppSimulatorDevice.WATCH to File("/w.apk"),
+      ),
+      launch.bundle,
+    )
+    assertFalse(
+      runCatching {
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File("/p.apk")),
+          installs = mapOf(AppSimulatorDevice.WATCH to listOf(File("/w.apk"))),
+        )
+      }
+        .isSuccess,
+      "an install needs its device's app",
+    )
+  }
+
+  @Test
+  fun `an installed app joins its device's bus, in the background unless it is first`() {
+    val first =
+      AppSimulatorLauncher.deviceBusProperties(
+        busPort = 4200,
+        peers = listOf(File("/b.apk"), File("/c.apk")),
+        sdcard = File("/sd"),
+        background = false,
+      )
+    assertEquals(
+      mapOf(
+        SimulatorJvm.PROPERTY_DEVICE_BUS to "4200",
+        SimulatorJvm.PROPERTY_DEVICE_PEERS to "/b.apk${File.pathSeparator}/c.apk",
+        SimulatorJvm.PROPERTY_DEVICE_SDCARD to "/sd",
+      ),
+      first,
+    )
+    val other =
+      AppSimulatorLauncher.deviceBusProperties(4200, listOf(File("/a.apk")), File("/sd"), true)
+    assertEquals("true", other[SimulatorJvm.PROPERTY_NO_LAUNCH])
+    assertEquals("true", other[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND])
+    val command =
+      AppSimulatorLauncher.command(
+        environment,
+        AppSimulatorLaunch(mapOf(AppSimulatorDevice.PHONE to File("/a.apk"))),
+        AppSimulatorDevice.PHONE,
+        File("/b.apk"),
+        File("/c.jar"),
+        hubPort = null,
+        robolectricProperties = emptyMap(),
+        deviceProperties = other,
+      )
+    assertEquals("4200", properties(command)[SimulatorJvm.PROPERTY_DEVICE_BUS])
+    assertEquals("true", properties(command)[SimulatorJvm.PROPERTY_NO_LAUNCH])
+  }
+
+  @Test
+  fun `a foreground event on screen moves the device's screen to its app`() {
+    val app = AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.b")
+    fun event(onScreen: Boolean) = buildJsonObject {
+      put("event", "foreground")
+      put("package", "com.example.b")
+      put("onScreen", onScreen)
+    }
+    assertEquals(app, AppSimulatorLauncher.screenAfter(app, event(true)))
+    assertNull(AppSimulatorLauncher.screenAfter(app, event(false)), "the app going to the back")
+    assertNull(AppSimulatorLauncher.screenAfter(app, buildJsonObject { put("event", "ready") }))
+  }
+
+  @Test
+  fun `an apk without a manifest has no package`() {
+    val apk = tmp.newFile("empty.apk")
+    java.util.zip.ZipOutputStream(apk.outputStream()).use {
+      it.putNextEntry(java.util.zip.ZipEntry("x"))
+    }
+    assertNull(ApkPackage.name(apk))
+    assertNull(ApkPackage.name(File("/no/such.apk")))
+  }
+
+  /**
+   * A bundle on the real simulator: `phone.apk` on screen with `pairphone.apk` installed beside it,
+   * each in its own JVM. Off unless `APP_SIMULATOR_E2E_DIR` is set (see the paired test). Writes
+   * `bundle-results.json`: each app's JVM RSS, on screen and in the background.
+   */
+  @Test
+  fun `a bundle runs two apps on one phone and switches between them`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue("APP_SIMULATOR_E2E_DIR not set", e2e != null && File(e2e!!, "phone.apk").isFile)
+    assertEquals("com.example.simphone", ApkPackage.name(File(e2e, "phone.apk")))
+    val results = linkedMapOf<String, String>()
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "phone.apk")),
+          network = "offline",
+          launcher = true,
+          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "pairphone.apk"))),
+        ),
+      )
+      .use { session ->
+        assertTrue(
+          session.awaitReady(180_000),
+          "never ready: ${session.apps.associateWith { session.stderrTail(it).takeLast(5) }}",
+        )
+        assertEquals(
+          listOf("com.example.simphone", "com.example.pair"),
+          session.apps.map { it.packageName },
+        )
+        val first = session.apps[0]
+        val second = session.apps[1]
+        assertEquals(first, session.onScreen(AppSimulatorDevice.PHONE))
+        Thread.sleep(5_000)
+        fun rss(app: AppSimulatorApp) = session.pids(app).sumOf { rssKb(it) } / 1024
+        results["onScreenMb"] = "${rss(first)}"
+        results["backgroundMb"] = "${rss(second)}"
+        session.command(
+          AppSimulatorDevice.PHONE,
+          buildJsonObject {
+            put("cmd", "foreground")
+            put("package", second.packageName)
+          },
+        )
+        awaitTrue("the second app never came on screen") {
+          session.onScreen(AppSimulatorDevice.PHONE) == second
+        }
+        val shot = session.command(AppSimulatorDevice.PHONE, cmd("screenshot")) as JsonObject
+        File(e2e, "bundle-second.png")
+          .writeBytes(Base64.getDecoder().decode((shot["png"] as JsonPrimitive).content))
+        Thread.sleep(5_000)
+        results["afterSwitchFirstMb"] = "${rss(first)}"
+        results["afterSwitchSecondMb"] = "${rss(second)}"
+      }
+    File(e2e, "bundle-results.json")
+      .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
+  }
+
+  /**
+   * A simulator stand-in: prints [event], then answers every command line it reads with `ok`. A
+   * callback that commands the app back must get its answer, not wait on the reader delivering it.
+   */
+  private class FakeSimulator(event: String) : Process() {
+    private val toSimulator = java.io.PipedInputStream()
+    private val fromHost = java.io.PipedOutputStream(toSimulator)
+    private val fromSimulator = java.io.PipedOutputStream()
+    private val toHost = java.io.PipedInputStream(fromSimulator)
+    @Volatile private var alive = true
+
+    init {
+      Thread {
+        fromSimulator.write("$event\n".toByteArray())
+        fromSimulator.flush()
+        toSimulator.bufferedReader().forEachLine { line ->
+          val id = kotlinx.serialization.json.Json.parseToJsonElement(line).jsonObject["id"]
+          fromSimulator.write("""{"id":$id,"ok":true,"result":"pong"}${"\n"}""".toByteArray())
+          fromSimulator.flush()
+        }
+      }
+        .apply { isDaemon = true }
+        .start()
+    }
+
+    override fun getOutputStream(): java.io.OutputStream = fromHost
+
+    override fun getInputStream(): java.io.InputStream = toHost
+
+    override fun getErrorStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+
+    override fun waitFor(): Int = 0
+
+    override fun exitValue(): Int = 0
+
+    override fun isAlive(): Boolean = alive
+
+    override fun destroy() {
+      alive = false
+    }
+  }
+
+  @Test
+  fun `an event callback can command the app that sent the event`() {
+    val process =
+      AppSimulatorLauncher.DeviceProcess(
+        AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.a"),
+        FakeSimulator("""{"event":"activity","name":"Main"}"""),
+      )
+    val answered = java.util.concurrent.CompletableFuture<JsonElement?>()
+    process.onEvent = { _ ->
+      answered.complete(runCatching { process.command(1, cmd("ping"), 5_000) }.getOrNull())
+    }
+    process.start()
+    assertEquals(JsonPrimitive("pong"), answered.get(10, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun `a java binary behind a symlink is judged by the JDK it points into`() {
+    val jdk = tmp.newFolder("linked-jdk21")
+    File(jdk, "bin").mkdirs()
+    val binary =
+      File(jdk, "bin/java").apply {
+        writeText("#!/bin/sh\n")
+        setExecutable(true)
+      }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    val usrBin = tmp.newFolder("usr", "bin")
+    val link = File(usrBin, "java")
+    java.nio.file.Files.createSymbolicLink(link.toPath(), binary.toPath())
+    assertEquals(
+      binary.canonicalFile,
+      AppSimulatorLauncher.javaBinary {
+        if (it == AppSimulatorLauncher.JAVA_ENV) link.path else null
+      },
+    )
+  }
+
+  @Test
+  fun `a launch needs an apk`() {
+    assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
+  }
+}

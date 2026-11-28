@@ -115,6 +115,61 @@ surfaces can evolve independently while `:simulator-host` stages them together i
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
 
+Two more run on the host, not in the simulator JVM:
+
+- `:simulator-cli` — the `android-simulator` binary itself: the supervisor, `--pair` and `--app`
+  topologies, live reload, the virtual adb device, scenarios, host natives.
+- `:simulator-launch` (published as `ee.schimke.composeai:simulator-launch`) — what launching a
+  simulator JVM takes, shared by the CLI and by hosts that launch simulators themselves: the
+  converted-APK cache (`ApkConversionCache`), the converter's invocation (`ApkConverter`), the
+  simulator JVM's command line (`SimulatorJvm`), the Data Layer hub that pairs two
+  (`DataLayerHub`), and `AppSimulatorLauncher`. No Tooling API, gRPC or Ktor, so a server can link
+  it.
+
+**From a host process.** `AppSimulatorLauncher` starts a phone, a watch, or both paired, one
+simulator JVM per device and no CLI JVM between them (the CLI's own is about 85 MB a session), and
+hands back an `AppSimulatorSession`: the same JSON-lines commands, answered by id from any thread,
+the unasked events with their device, `awaitReady`, the JVMs' pids, and `pause` / `resume`
+(`SIGSTOP` / `SIGCONT`). It runs from an `android-simulator` distribution
+(`ANDROID_SIMULATOR_HOME`, else the one over `COMPOSE_PREVIEW_SIMULATOR`'s `bin/`): its
+`lib-simulator/`, `lib-dex2jar/` and Robolectric (`lib-robolectric/`, else `lib-daemon-android/`),
+each overridable with the CLI's `-Dcomposeai.cli.lib<Name>Dir`. It converts through the same cache
+and stamp as the CLI, so a conversion either makes serves the other. What it leaves out: host
+natives, live reload, the adb device and scenarios. The preview server's simulator sessions are its
+first user. Measured on this repository's own distribution: a phone 508 MB, a watch 515 MB, a
+paired pair 1058 MB, each one JVM per device.
+
+```kotlin
+AppSimulatorLauncher.start(
+  AppSimulatorLaunch(
+    apks = mapOf(AppSimulatorDevice.PHONE to phoneApk, AppSimulatorDevice.WATCH to watchApk),
+    network = "offline",
+  ),
+) { device, event -> println("$device $event") }
+  .use { session ->
+    session.awaitReady(timeoutMillis = 120_000)
+    session.command(AppSimulatorDevice.WATCH, buildJsonObject { put("cmd", "screenshot") })
+  }
+```
+
+**Bundles.** `AppSimulatorLaunch.installs` puts more apps beside a device's app, as `--install`
+does: each in a simulator JVM of its own, on the device's bus, seeing the others in
+`PackageManager`, sharing `/sdcard`, the first on screen and the others started in the background.
+`AppSimulatorSession.apps` lists them by package; `command(device, …)` goes to the app on that
+device's screen (`onScreen`, which follows `foreground` events), and `command(app, …)` to any one.
+Events from a device of several apps carry their `app`. An installed app costs what a launched one
+does, its JVM: measured, 531 MB in the background beside 541 MB on screen. Deferring each JVM until
+its app is first started would need the launcher to answer a `foreground` for an app it has not
+started, on the bus relay it already runs; it does not yet.
+
+What one simulator JVM is made of (a phone, Java 21, Native Memory Tracking): about 165–220 MB of
+committed heap over a 110–130 MB live set, about 140 MB of class metadata, 45 MB of G1's own
+structures and 25 MB of compiled code. The Serial collector with C1 alone takes a phone from about
+490–530 MB to 410 MB, at 50 ms a screenshot against 36. A dynamic CDS archive maps Robolectric's
+sandbox classes (`android.view.View` included) but saves nothing measurable: each JVM still
+defines about 7,400 hidden `LambdaForm` classes of Robolectric's invokedynamic instrumentation,
+which no archive can hold.
+
 **Converting dex.** `ApkClassConverter` runs [dex2jar](https://github.com/ThexXTURBOXx/dex2jar)
 over every `classes*.dex`, with two repairs of its own:
 

@@ -1,0 +1,870 @@
+package ee.schimke.composeai.simulator.launch
+
+import ee.schimke.composeai.io.composeAiCacheDir
+import java.io.BufferedWriter
+import java.io.Closeable
+import java.io.File
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+
+/** A device of an [AppSimulatorSession]: its form factor and display. */
+public enum class AppSimulatorDevice(
+  /** The control channel's and `compose-preview android-simulator --pair`'s name for it. */
+  public val id: String,
+  /** `composeai.simulator.formFactor`. */
+  public val formFactor: String,
+  /** The display, as Robolectric qualifiers (the CLI's defaults for the form factor). */
+  public val qualifiers: String,
+) {
+  PHONE("phone", "phone", "w360dp-h640dp-hdpi"),
+  WATCH("watch", "wear", "w227dp-h227dp-round-watch-xhdpi"),
+}
+
+/**
+ * What to run: one app on a phone or a watch, or both, paired over the simulated Wearable Data
+ * Layer (as `compose-preview android-simulator phone.apk --pair watch.apk`). The Data Layer
+ * delivers only between apps of the same package, as on devices.
+ */
+public data class AppSimulatorLaunch(
+  /** The APK for each device to run: one entry, or [AppSimulatorDevice.PHONE] and `WATCH` both. */
+  public val apks: Map<AppSimulatorDevice, File>,
+  /** `--network`: `wifi`, `cellular`, `ethernet`, `vpn`, `captive` or `offline`; null is wifi. */
+  public val network: String? = null,
+  /** `--launcher`: a home screen (phone) or the watch face and system UI (watch) under the app. */
+  public val launcher: Boolean = false,
+  /** Each simulator JVM's `-Xmx`; null is [SimulatorJvm.defaultMaxHeap]. */
+  public val maxHeap: String? = null,
+  /** The Android API level simulated. */
+  public val sdk: Int = DEFAULT_SDK,
+  /** More system properties for every simulator JVM, after the launcher's own. */
+  public val properties: Map<String, String> = emptyMap(),
+  /**
+   * More apps installed beside each device's [apks] entry, as `android-simulator <app.apk>
+   * --install <other.apk>`: a bundle. Each runs in a simulator JVM of its own, as each app runs in
+   * a process of its own; the apps of a device share a device bus, see each other in
+   * `PackageManager`, start each other's activities, and share `/sdcard`. The [apks] entry is on
+   * screen; the others start in the background without an activity, and come on screen when started
+   * (their icon on the home screen, an intent, or the `foreground` command).
+   */
+  public val installs: Map<AppSimulatorDevice, List<File>> = emptyMap(),
+) {
+  init {
+    require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
+    require(installs.keys.all { it in apks }) {
+      "installs go beside a device's app: ${installs.keys - apks.keys} has no entry in apks"
+    }
+  }
+
+  /** Every app of the launch: each device's [apks] entry, then its [installs], device by device. */
+  public val bundle: List<Pair<AppSimulatorDevice, File>>
+    get() =
+      apks.entries
+        .sortedBy { it.key.ordinal }
+        .flatMap { (device, apk) ->
+          listOf(device to apk) + installs[device].orEmpty().map { device to it }
+        }
+
+  public companion object {
+    /** The lowest API level the simulator runs: its real draw traversals need API 33. */
+    public const val MIN_SDK: Int = 33
+
+    /** The level `android-simulator` simulates when not told otherwise. */
+    public const val DEFAULT_SDK: Int = 36
+  }
+}
+
+/**
+ * Where a host's simulators come from and how their JVMs are started. The defaults are what the
+ * environment says ([AppSimulatorLauncher.HOME_ENV], [AppSimulatorLauncher.JAVA_ENV], the shared
+ * cache); a server that runs untrusted APKs passes [processBuilder] to give every child JVM a clean
+ * environment, a working directory, or a jail.
+ */
+public class AppSimulatorHost(
+  /**
+   * The `android-simulator` distribution; null is [AppSimulatorLauncher.HOME_ENV] or the binary's.
+   */
+  public val home: File? = null,
+  /** A Java 21+ home or `java` binary; null is [AppSimulatorLauncher.JAVA_ENV], else this JVM. */
+  public val java: File? = null,
+  /** The converted-APK cache; null is the one the CLI shares, `<cache>/composeai/simulator`. */
+  public val cacheDir: File? = null,
+  /**
+   * Robolectric's provisioned `android-all` directory; null is `-Drobolectric.dependency.dir`,
+   * `COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR`, else `<cache>/composeai/robolectric-deps`.
+   */
+  public val robolectricDepsDir: File? = null,
+  /**
+   * Builds the process for each child JVM's command line: the APK converter's and every
+   * simulator's. The launcher redirects only stderr on what it returns, so the builder's
+   * environment, directory and any prefix to the command are the host's to set.
+   */
+  public val processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
+)
+
+/** One app of an [AppSimulatorSession]: its device and its package. */
+public data class AppSimulatorApp(
+  public val device: AppSimulatorDevice,
+  public val packageName: String,
+)
+
+/**
+ * Running simulators, one JVM per app, each a JSON-lines control channel (the commands are
+ * `compose-preview android-simulator --control stdio`'s, `docs/SIMULATOR.md`). Thread-safe:
+ * commands from several threads are answered by id.
+ */
+public interface AppSimulatorSession : AutoCloseable {
+  public val devices: List<AppSimulatorDevice>
+
+  /** Every app, each in a JVM of its own: one per device, or a device's bundle. */
+  public val apps: List<AppSimulatorApp>
+
+  /**
+   * The app [device] shows: its launch app, until another is started
+   * ([AppSimulatorLaunch.installs]).
+   */
+  public fun onScreen(device: AppSimulatorDevice): AppSimulatorApp
+
+  /** True while every device's JVM runs. */
+  public val alive: Boolean
+
+  /**
+   * Wait until every device has reported `ready` (its app's first activity is up).
+   *
+   * @return false when [timeoutMillis] passed or a JVM exited first.
+   */
+  public fun awaitReady(timeoutMillis: Long): Boolean
+
+  /**
+   * Send [command] (`{"cmd":…, …}`) to the app on [device]'s screen ([onScreen]) and wait for its
+   * answer: a touch, a key or a screenshot goes where the user sees it.
+   *
+   * @return the response's `result`, or null when it carries none.
+   * @throws IllegalStateException on `ok: false` (with the simulator's `error`), a timeout, or the
+   *   JVM having exited.
+   */
+  public fun command(
+    device: AppSimulatorDevice,
+    command: JsonObject,
+    timeoutMillis: Long = 30_000,
+  ): JsonElement?
+
+  /**
+   * Send [command] to [app], on screen or not, and wait for its answer.
+   *
+   * @throws IllegalArgumentException when [app] is not one of [apps].
+   */
+  public fun command(
+    app: AppSimulatorApp,
+    command: JsonObject,
+    timeoutMillis: Long = 30_000,
+  ): JsonElement?
+
+  /** The OS process ids of every app's JVM, for measuring the session. */
+  public fun pids(): List<Long>
+
+  /** The OS process ids of [app]'s JVM, for measuring what each app of a bundle costs. */
+  public fun pids(app: AppSimulatorApp): List<Long>
+
+  /**
+   * Freeze every JVM (`SIGSTOP`): no CPU while nobody uses it, memory kept. [resume] undoes it.
+   * Never call while a [command] is waiting: its answer cannot arrive until resumed.
+   */
+  public fun pause()
+
+  public fun resume()
+
+  /** The last lines the JVM of [device]'s app on screen wrote to stderr, for diagnosing it. */
+  public fun stderrTail(device: AppSimulatorDevice): List<String>
+
+  /** The last lines [app]'s JVM wrote to stderr. */
+  public fun stderrTail(app: AppSimulatorApp): List<String>
+}
+
+/**
+ * Launches the Robolectric simulator on registered APKs in this process's own children — a phone, a
+ * watch, or both paired — for a host that drives it (the preview server's simulator sessions)
+ * rather than going through the `android-simulator` binary. One simulator JVM per device and no
+ * launcher JVM: the CLI's own costs about 85 MB a session.
+ *
+ * What it shares with the CLI: the converted-APK cache (`<cache>/composeai/simulator/`, keyed by
+ * APK content and converter, so a conversion either makes serves the other), the converter's
+ * invocation, the simulator JVM's command line, and the Data Layer hub that pairs two.
+ *
+ * It runs from an `android-simulator` distribution ([HOME_ENV], else the install [BINARY_ENV]
+ * names), reading its `lib-simulator/`, `lib-dex2jar/` and Robolectric (`lib-robolectric/`, else
+ * `lib-daemon-android/`); `-Dcomposeai.cli.lib<Name>Dir` overrides any one of them, as for the CLI.
+ * `android.jar` comes from `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
+ *
+ * Not carried over from the CLI: host builds of an app's native libraries, live reload, the virtual
+ * adb device and scenario runs. Pass `java.library.path` in [AppSimulatorLaunch.properties] for an
+ * app whose native code must load.
+ */
+public object AppSimulatorLauncher {
+  /** `COMPOSE_PREVIEW_SIMULATOR_JAVA`: a Java 21+ home or `java` binary for the simulator JVMs. */
+  public const val JAVA_ENV: String = "COMPOSE_PREVIEW_SIMULATOR_JAVA"
+
+  public const val MIN_JAVA: Int = 21
+
+  /** `ANDROID_SIMULATOR_HOME`: an `android-simulator` distribution (the directory over `bin/`). */
+  public const val HOME_ENV: String = "ANDROID_SIMULATOR_HOME"
+
+  /**
+   * `COMPOSE_PREVIEW_SIMULATOR`: the `android-simulator` binary `compose-preview` execs; its
+   * distribution is the directory over its `bin/`.
+   */
+  public const val BINARY_ENV: String = "COMPOSE_PREVIEW_SIMULATOR"
+
+  private const val ROBOLECTRIC_DEPS_DIR_ENV = "COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR"
+
+  private val JSON = Json { ignoreUnknownKeys = true }
+  private const val STDERR_LINES = 60
+  private const val CLOSE_GRACE_SECONDS = 5L
+
+  internal data class Environment(
+    val java: File,
+    val simulatorJars: List<File>,
+    val robolectricJars: List<File>,
+    val dex2jarJars: List<File>,
+    val androidJar: File,
+  )
+
+  /** Why a simulator cannot start on this host, or null when it can. */
+  public fun unavailableReason(host: AppSimulatorHost = AppSimulatorHost()): String? =
+    resolveEnvironment(host = host).second
+
+  internal fun resolveEnvironment(
+    env: (String) -> String? = System::getenv,
+    property: (String) -> String? = System::getProperty,
+    host: AppSimulatorHost = AppSimulatorHost(),
+  ): Pair<Environment?, String?> {
+    val java =
+      javaBinary(host.java, env)
+        ?: return null to
+          "the simulator needs Java $MIN_JAVA+ (set \$$JAVA_ENV to a JDK $MIN_JAVA home, or run on one)"
+    val home = host.home ?: distribution(env)
+    val simulatorJars = sidecarJars(home, "lib-simulator", property)
+    if (simulatorJars.none { it.name.startsWith(SimulatorJvm.HOST_JAR_PREFIX) }) {
+      return null to "the simulator needs `lib-simulator/` (${searched(home, "lib-simulator")})"
+    }
+    val robolectricJars =
+      sidecarJars(home, "lib-robolectric", property).ifEmpty {
+        sidecarJars(home, "lib-daemon-android", property)
+      }
+    if (robolectricJars.isEmpty()) {
+      return null to
+        "the simulator needs Robolectric: `lib-robolectric/` or `lib-daemon-android/` " +
+          "(${searched(home, "lib-robolectric")})"
+    }
+    val dex2jarJars = sidecarJars(home, "lib-dex2jar", property)
+    if (dex2jarJars.isEmpty()) {
+      return null to
+        "the simulator needs `lib-dex2jar/` to convert APKs (${searched(home, "lib-dex2jar")})"
+    }
+    val androidJar =
+      androidJar(env)
+        ?: return null to
+          "the simulator needs an Android SDK platform's android.jar (set ANDROID_HOME or ANDROID_SDK_ROOT)"
+    // Absolute, as every path a child JVM is given must be: a host's processBuilder may start it in
+    // another directory.
+    return Environment(
+      java.absoluteFile,
+      simulatorJars.map { it.absoluteFile },
+      robolectricJars.map { it.absoluteFile },
+      dex2jarJars.map { it.absoluteFile },
+      androidJar.absoluteFile,
+    ) to null
+  }
+
+  /** The `android-simulator` distribution: [HOME_ENV], else the one over [BINARY_ENV]'s `bin/`. */
+  internal fun distribution(env: (String) -> String? = System::getenv): File? {
+    env(HOME_ENV)
+      ?.takeIf { it.isNotBlank() }
+      ?.let {
+        return File(it)
+      }
+    val binary = env(BINARY_ENV)?.takeIf { it.isNotBlank() }?.let(::File) ?: return null
+    return binary.absoluteFile.parentFile?.parentFile
+  }
+
+  /** `-Dcomposeai.cli.lib<Name>Dir` for a sidecar: the CLI's override, honoured here too. */
+  internal fun sidecarProperty(name: String): String =
+    "composeai.cli." +
+      name
+        .split('-')
+        .mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar(Char::uppercase) }
+        .joinToString("") +
+      "Dir"
+
+  /** The jars of sidecar [name]: its property's directory if set, else [home]'s. */
+  internal fun sidecarJars(
+    home: File?,
+    name: String,
+    property: (String) -> String? = System::getProperty,
+  ): List<File> {
+    val dir =
+      property(sidecarProperty(name))?.takeIf { it.isNotBlank() }?.let(::File)
+        ?: home?.let { File(it, name) }
+        ?: return emptyList()
+    return dir
+      .listFiles { f -> f.isFile && f.name.endsWith(".jar") }
+      ?.sortedBy { it.name }
+      .orEmpty()
+  }
+
+  private fun searched(home: File?, name: String): String =
+    listOfNotNull(
+        "-D${sidecarProperty(name)}",
+        home?.let { File(it, name).path } ?: "\$$HOME_ENV or \$$BINARY_ENV unset",
+      )
+      .joinToString(", ", prefix = "looked in ")
+
+  /** The highest `platforms/android-N/android.jar` under `ANDROID_HOME` / `ANDROID_SDK_ROOT`. */
+  internal fun androidJar(env: (String) -> String? = System::getenv): File? {
+    val root =
+      listOf("ANDROID_HOME", "ANDROID_SDK_ROOT")
+        .firstNotNullOfOrNull { env(it)?.takeIf(String::isNotBlank) }
+        ?.let(::File) ?: return null
+    return File(root, "platforms")
+      .listFiles { f -> f.isDirectory && f.name.startsWith("android-") }
+      .orEmpty()
+      .mapNotNull { platform ->
+        val jar = File(platform, "android.jar").takeIf(File::isFile) ?: return@mapNotNull null
+        val level =
+          Regex("""android-(\d+)(?:\.(\d+))?""").matchEntire(platform.name)?.let {
+            it.groupValues[1].toInt() * 1_000 + (it.groupValues[2].toIntOrNull() ?: 0)
+          } ?: return@mapNotNull null
+        level to jar
+      }
+      .maxByOrNull { it.first }
+      ?.second
+  }
+
+  /**
+   * Robolectric's provisioned `android-all` directory: `-Drobolectric.dependency.dir`, else
+   * `COMPOSE_PREVIEW_ROBOLECTRIC_DEPS_DIR`, else the shared `<cache>/composeai/robolectric-deps`.
+   */
+  private fun robolectricDepsDir(): File? {
+    val explicit =
+      System.getProperty("robolectric.dependency.dir")?.takeIf { it.isNotBlank() }
+        ?: System.getenv(ROBOLECTRIC_DEPS_DIR_ENV)?.takeIf { it.isNotBlank() }
+    if (explicit != null) return File(explicit).absoluteFile.takeIf(File::isDirectory)
+    return composeAiCacheDir("robolectric-deps").takeIf(File::isDirectory)
+  }
+
+  /**
+   * [explicit], else `$JAVA_ENV` (a home or a binary), else this JVM's own: the first that is Java
+   * [MIN_JAVA]+.
+   */
+  internal fun javaBinary(
+    explicit: File? = null,
+    env: (String) -> String? = System::getenv,
+  ): File? {
+    val candidates =
+      listOfNotNull(
+        explicit,
+        env(JAVA_ENV)?.takeIf { it.isNotBlank() }?.let(::File),
+        File(System.getProperty("java.home")),
+      )
+    for (given in candidates) {
+      // A binary through a symlink (`/usr/bin/java`) has its JDK where the link points, not
+      // beside the link.
+      val candidate =
+        if (given.isFile) runCatching { given.canonicalFile }.getOrDefault(given) else given
+      val home = if (candidate.isFile) candidate.parentFile?.parentFile else candidate
+      val binary = if (candidate.isFile) candidate else File(candidate, "bin/java")
+      if (!binary.canExecute() || home == null) continue
+      val feature = featureVersion(home) ?: continue
+      if (feature >= MIN_JAVA) return binary
+    }
+    return null
+  }
+
+  /** The feature version a JDK's `release` file names (`JAVA_VERSION="21.0.2"`), or null. */
+  internal fun featureVersion(javaHome: File): Int? = runCatching {
+    File(javaHome, "release")
+      .readLines()
+      .first { it.startsWith("JAVA_VERSION=") }
+      .substringAfter('=')
+      .trim('"')
+      .split('.', '-', '+')
+      .first()
+      .toInt()
+  }
+    .getOrNull()
+
+  /**
+   * [apk]'s converted classes, converting it now if no entry for it exists. Start-up does this
+   * itself; calling it ahead (when an APK is registered) moves a first conversion, which can take a
+   * minute, off the first session's path.
+   *
+   * @throws IllegalStateException when the simulator is unavailable or the conversion fails.
+   */
+  public fun prepare(apk: File, host: AppSimulatorHost = AppSimulatorHost()): File {
+    val (environment, reason) = resolveEnvironment(host = host)
+    checkNotNull(environment) { reason ?: "the simulator is unavailable" }
+    return convert(environment, host, cache(host), apk.absoluteFile).classesJar
+  }
+
+  private fun cache(host: AppSimulatorHost): ApkConversionCache =
+    ApkConversionCache(host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile)
+
+  private fun convert(
+    environment: Environment,
+    host: AppSimulatorHost,
+    cache: ApkConversionCache,
+    apk: File,
+  ): ApkConversionCache.Entry {
+    val converterJars =
+      ApkConverter.converterJars(environment.simulatorJars, environment.dex2jarJars)
+    val provided = ApkConverter.providedJars(environment.robolectricJars)
+    // The CLI's stamp exactly, so an APK either converts serves the other.
+    val stamp = ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
+    return cache.ensure(apk, stamp) { out, previous ->
+      ApkConverter.convert(
+        environment.java,
+        converterJars,
+        apk,
+        out,
+        environment.androidJar,
+        previous,
+        provided = provided,
+        processBuilder = host.processBuilder,
+      )
+    }
+  }
+
+  /**
+   * Start [launch]'s simulators and return once every JVM runs (not once its app is up: see
+   * [AppSimulatorSession.awaitReady]). [onEvent] receives each line a simulator prints unasked —
+   * `ready`, `activity`, `notification`, … — with the device it came from, on a reader thread.
+   *
+   * @throws IllegalStateException when the simulator is unavailable or an APK cannot be converted.
+   */
+  public fun start(
+    launch: AppSimulatorLaunch,
+    host: AppSimulatorHost = AppSimulatorHost(),
+    onEvent: (AppSimulatorDevice, JsonObject) -> Unit = { _, _ -> },
+  ): AppSimulatorSession {
+    val (environment, reason) = resolveEnvironment(host = host)
+    checkNotNull(environment) { reason ?: "the simulator is unavailable" }
+    val cache = cache(host)
+    val held = mutableListOf<Closeable>()
+    val processes = mutableListOf<DeviceProcess>()
+    val hubs = mutableListOf<DataLayerHub>()
+    val sdcards = mutableListOf<File>()
+    try {
+      // Absolute: a host's processBuilder may start each JVM in a directory of its own.
+      val bundle = launch.bundle.map { (device, apk) -> device to apk.absoluteFile }
+      val apps = bundle.map { (device, apk) -> AppSimulatorApp(device, packageOf(apk)) }
+      for (device in launch.apks.keys) {
+        apps
+          .filter { it.device == device }
+          .groupBy { it.packageName }
+          .filterValues { it.size > 1 }
+          .keys
+          .firstOrNull()
+          ?.let {
+            throw IllegalArgumentException("$it is on ${device.id} twice: one package per app")
+          }
+      }
+      // Each entry is held as soon as it is converted, and for the session's life: converting the
+      // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
+      // conversion sharing the cache, leaving the simulator a deleted classes jar.
+      val conversions = bundle.map { (_, apk) ->
+        convert(environment, host, cache, apk).also { held += cache.use(it) }
+      }
+      // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
+      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().also { hubs += it } else null
+      val buses =
+        launch.installs
+          .filterValues { it.isNotEmpty() }
+          .keys
+          .associateWith { DataLayerHub().start().also { hubs += it } }
+      val sdcardOf =
+        buses.keys.associateWith {
+          java.nio.file.Files.createTempDirectory("app-simulator-${it.id}-sdcard").toFile().also {
+            sdcards += it
+          }
+        }
+      val robolectric = robolectricProperties(environment, host, launch.sdk)
+      for ((i, entry) in bundle.withIndex()) {
+        val (device, apk) = entry
+        val first = bundle.indexOfFirst { it.first == device } == i
+        val deviceProperties =
+          buses[device]?.let { bus ->
+            deviceBusProperties(
+              busPort = bus.port,
+              peers =
+                bundle
+                  .filterIndexed { j, other -> j != i && other.first == device }
+                  .map { it.second },
+              sdcard = sdcardOf.getValue(device),
+              background = !first,
+            )
+          } ?: emptyMap()
+        val command =
+          command(
+            environment = environment,
+            launch = launch,
+            device = device,
+            apk = apk,
+            classes = conversions[i].classesJar,
+            hubPort = dataLayer?.port,
+            robolectricProperties = robolectric,
+            deviceProperties = deviceProperties,
+          )
+        val process =
+          host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
+        processes += DeviceProcess(apps[i], process)
+      }
+      return Session(processes.toList(), hubs.toList(), sdcards.toList(), held.toList(), onEvent)
+    } catch (e: Throwable) {
+      processes.forEach { it.close() }
+      hubs.forEach { it.close() }
+      sdcards.forEach { it.deleteRecursively() }
+      held.forEach { runCatching { it.close() } }
+      throw e
+    }
+  }
+
+  /**
+   * Robolectric pointed at a provisioned directory, offline, only when it holds [sdk]'s own
+   * `android-all` (a directory with another level's would leave the simulator unable to start);
+   * otherwise nothing, and Robolectric resolves the jar through Maven as it does by default.
+   */
+  private fun robolectricProperties(
+    environment: Environment,
+    host: AppSimulatorHost,
+    sdk: Int,
+  ): Map<String, String> =
+    offlineProperties(
+      host.robolectricDepsDir?.absoluteFile?.takeIf(File::isDirectory) ?: robolectricDepsDir(),
+      RobolectricAndroidAll.fileName(environment.robolectricJars, sdk),
+    )
+
+  /** Offline properties for [dir] when it holds [fileName]; none otherwise. Pure, for tests. */
+  internal fun offlineProperties(dir: File?, fileName: String?): Map<String, String> =
+    if (dir != null && fileName != null && File(dir, fileName).isFile) {
+      mapOf("robolectric.offline" to "true", "robolectric.dependency.dir" to dir.absolutePath)
+    } else {
+      emptyMap()
+    }
+
+  /** [device]'s JVM command line. Pure, for tests. */
+  internal fun command(
+    environment: Environment,
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    apk: File,
+    classes: File,
+    hubPort: Int?,
+    robolectricProperties: Map<String, String>,
+    physicalMemoryBytes: Long? = physicalMemoryBytes(),
+    deviceProperties: Map<String, String> = emptyMap(),
+  ): List<String> {
+    val properties =
+      SimulatorJvm.baseProperties(launch.sdk, device.qualifiers, device.formFactor).apply {
+        put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
+        put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
+        launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
+        if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+        hubPort?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
+        putAll(deviceProperties)
+        putAll(launch.properties)
+        putAll(robolectricProperties)
+      }
+    return SimulatorJvm.command(
+      java = environment.java,
+      classpath = environment.simulatorJars + environment.robolectricJars + environment.androidJar,
+      apk = apk,
+      classes = listOf(classes),
+      robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,
+      properties = properties,
+      maxHeap = launch.maxHeap ?: SimulatorJvm.defaultMaxHeap(physicalMemoryBytes),
+      headless = true,
+    )
+  }
+
+  /**
+   * What joins an app to its device's other apps, as the CLI's `--install`: the bus they talk over,
+   * their APKs (each reads the others' manifests), the `/sdcard` they share, and, for all but the
+   * app on screen, a start in the background with no activity. Pure, for tests.
+   */
+  internal fun deviceBusProperties(
+    busPort: Int,
+    peers: List<File>,
+    sdcard: File,
+    background: Boolean,
+  ): Map<String, String> = buildMap {
+    put(SimulatorJvm.PROPERTY_DEVICE_BUS, busPort.toString())
+    put(SimulatorJvm.PROPERTY_DEVICE_PEERS, peers.joinToString(File.pathSeparator) { it.path })
+    put(SimulatorJvm.PROPERTY_DEVICE_SDCARD, sdcard.path)
+    if (background) {
+      put(SimulatorJvm.PROPERTY_NO_LAUNCH, "true")
+      put(SimulatorJvm.PROPERTY_DEVICE_BACKGROUND, "true")
+    }
+  }
+
+  /** [apk]'s package, from its binary manifest; the file's name when it has none to read. */
+  private fun packageOf(apk: File): String = ApkPackage.name(apk) ?: apk.nameWithoutExtension
+
+  private fun physicalMemoryBytes(): Long? =
+    (java.lang.management.ManagementFactory.getOperatingSystemMXBean()
+        as? com.sun.management.OperatingSystemMXBean)
+      ?.totalMemorySize
+
+  /**
+   * [command] as the line sent, with [id] as its correlation id: written last, so an `id` the
+   * caller left in the command can never stand in for it and misroute the reply. Pure, for tests.
+   */
+  internal fun commandLine(id: Long, command: JsonObject): String =
+    JsonObject(command + ("id" to JsonPrimitive(id))).toString()
+
+  /**
+   * Which app [device] shows after [event] from [app]'s JVM: the app a `foreground` event puts on
+   * screen (`onScreen: true`); otherwise unchanged. Pure, for tests.
+   */
+  internal fun screenAfter(app: AppSimulatorApp, event: JsonObject): AppSimulatorApp? = app.takeIf {
+    (event["event"] as? JsonPrimitive)?.contentOrNull == "foreground" &&
+      (event["onScreen"] as? JsonPrimitive)?.booleanOrNull == true
+  }
+
+  /**
+   * One app's JVM: its control channel, replies matched by id, events passed on. Events reach
+   * [onEvent] on a thread of their own, in order, never on the reader that completes replies: a
+   * host may answer an event with a [command] to the same app.
+   */
+  internal class DeviceProcess(val app: AppSimulatorApp, val process: Process) {
+    private val writer =
+      BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
+    private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
+    private val stderr = ArrayDeque<String>()
+    val ready = CompletableFuture<Unit>()
+    private val name = "${app.device.id}/${app.packageName}"
+
+    /** Told each event first, on the reader, before any later reply: the session's screens. */
+    @Volatile var track: (JsonObject) -> Unit = {}
+
+    /** Told each event after [track], on [events]. */
+    @Volatile var onEvent: (JsonObject) -> Unit = {}
+
+    private val events =
+      java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "app-simulator-$name-events").apply { isDaemon = true }
+      }
+
+    fun start() {
+      daemon("app-simulator-$name-out") {
+        process.inputStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+          lines.forEach(::onLine)
+        }
+        val ended = IllegalStateException("the $name simulator exited (${exit()})")
+        pending.values.forEach { it.completeExceptionally(ended) }
+        pending.clear()
+        ready.completeExceptionally(ended)
+      }
+      daemon("app-simulator-$name-err") {
+        process.errorStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+          lines.forEach { line ->
+            synchronized(stderr) {
+              if (stderr.size == STDERR_LINES) stderr.removeFirst()
+              stderr.addLast(line.take(2_000))
+            }
+          }
+        }
+      }
+    }
+
+    private fun exit(): String =
+      if (process.isAlive) "its output closed" else "exit ${process.waitFor()}"
+
+    private fun onLine(line: String) {
+      val trimmed = line.trim()
+      if (!trimmed.startsWith("{")) return
+      val obj = runCatching { JSON.parseToJsonElement(trimmed).jsonObject }.getOrNull() ?: return
+      val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+      if (id != null && obj.containsKey("ok")) {
+        pending.remove(id)?.complete(obj)
+        return
+      }
+      if (!obj.containsKey("event")) return
+      if ((obj["event"] as? JsonPrimitive)?.contentOrNull == "ready") ready.complete(Unit)
+      runCatching { track(obj) }
+      events.execute { runCatching { onEvent(obj) } }
+    }
+
+    fun command(id: Long, command: JsonObject, timeoutMillis: Long): JsonElement? {
+      check(process.isAlive) { "the $name simulator is not running" }
+      val future = CompletableFuture<JsonObject>()
+      pending[id] = future
+      val line = commandLine(id, command)
+      try {
+        synchronized(writer) {
+          writer.write(line)
+          writer.newLine()
+          writer.flush()
+        }
+      } catch (e: java.io.IOException) {
+        pending.remove(id)
+        throw IllegalStateException("the $name simulator is not accepting commands", e)
+      }
+      val cmd = (command["cmd"] as? JsonPrimitive)?.contentOrNull ?: "command"
+      val reply =
+        try {
+          future.get(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+          pending.remove(id)
+          throw IllegalStateException("$cmd on $name timed out after ${timeoutMillis}ms")
+        } catch (e: ExecutionException) {
+          throw (e.cause as? IllegalStateException) ?: IllegalStateException("${e.cause}")
+        }
+      if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
+        val error = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: "unknown error"
+        throw IllegalStateException("$cmd on $name: $error")
+      }
+      return reply["result"]
+    }
+
+    fun stderrTail(): List<String> = synchronized(stderr) { stderr.toList() }
+
+    fun pids(): List<Long> = listOf(process.pid()) + process.descendants().map { it.pid() }.toList()
+
+    fun signal(sig: String) {
+      if (!process.isAlive) return
+      runCatching {
+        ProcessBuilder(listOf("kill", "-$sig") + pids().map { it.toString() })
+          .redirectErrorStream(true)
+          .start()
+          .waitFor(5, TimeUnit.SECONDS)
+      }
+    }
+
+    fun close() {
+      events.shutdown()
+      signal("CONT")
+      runCatching { synchronized(writer) { writer.close() } }
+      // Closing stdin ends the simulator; whatever outlives a grace is killed with its children.
+      if (
+        !runCatching { process.waitFor(CLOSE_GRACE_SECONDS, TimeUnit.SECONDS) }.getOrDefault(false)
+      ) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
+      }
+    }
+  }
+
+  private class Session(
+    private val processes: List<DeviceProcess>,
+    private val hubs: List<DataLayerHub>,
+    private val sdcards: List<File>,
+    private val held: List<Closeable>,
+    onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
+  ) : AppSimulatorSession {
+    private val ids = AtomicLong(1)
+    @Volatile private var paused = false
+
+    override val apps: List<AppSimulatorApp> = processes.map { it.app }
+
+    override val devices: List<AppSimulatorDevice> = apps.map { it.device }.distinct()
+
+    /** Each device's app on screen: its first, until a `foreground` event moves it. */
+    private val screens =
+      ConcurrentHashMap(devices.associateWith { d -> apps.first { it.device == d } })
+
+    init {
+      for (process in processes) {
+        val app = process.app
+        // A device of several apps tags each event with the app it came from.
+        val shared = apps.count { it.device == app.device } > 1
+        process.track = { event -> screenAfter(app, event)?.let { screens[app.device] = it } }
+        process.onEvent = { event ->
+          onEvent(
+            app.device,
+            if (shared) JsonObject(event + ("app" to JsonPrimitive(app.packageName))) else event,
+          )
+        }
+        process.start()
+      }
+    }
+
+    override val alive: Boolean
+      get() = processes.all { it.process.isAlive }
+
+    override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
+      screens[device]
+        ?: throw IllegalArgumentException(
+          "this session runs ${devices.map { it.id }}, not ${device.id}",
+        )
+
+    private fun of(app: AppSimulatorApp): DeviceProcess =
+      processes.firstOrNull { it.app == app }
+        ?: throw IllegalArgumentException(
+          "this session runs ${apps.map { it.packageName }}, not $app",
+        )
+
+    /** Ready once each device's first app, the one it boots on screen, has its activity up. */
+    override fun awaitReady(timeoutMillis: Long): Boolean = runCatching {
+      val firsts = devices.map { d -> processes.first { it.app.device == d } }
+      CompletableFuture.allOf(*firsts.map { it.ready }.toTypedArray())
+        .get(timeoutMillis, TimeUnit.MILLISECONDS)
+      true
+    }
+      .getOrDefault(false)
+
+    override fun command(
+      device: AppSimulatorDevice,
+      command: JsonObject,
+      timeoutMillis: Long,
+    ): JsonElement? = command(onScreen(device), command, timeoutMillis)
+
+    override fun command(
+      app: AppSimulatorApp,
+      command: JsonObject,
+      timeoutMillis: Long,
+    ): JsonElement? = of(app).command(ids.getAndIncrement(), command, timeoutMillis)
+
+    override fun pids(): List<Long> = processes.flatMap { it.pids() }
+
+    override fun pids(app: AppSimulatorApp): List<Long> = of(app).pids()
+
+    override fun pause() {
+      processes.forEach { it.signal("STOP") }
+      paused = true
+    }
+
+    override fun resume() {
+      if (paused) processes.forEach { it.signal("CONT") }
+      paused = false
+    }
+
+    override fun stderrTail(device: AppSimulatorDevice): List<String> = stderrTail(onScreen(device))
+
+    override fun stderrTail(app: AppSimulatorApp): List<String> = of(app).stderrTail()
+
+    override fun close() {
+      processes.forEach { runCatching { it.close() } }
+      hubs.forEach { it.close() }
+      sdcards.forEach { runCatching { it.deleteRecursively() } }
+      held.forEach { runCatching { it.close() } }
+    }
+  }
+
+  private fun daemon(name: String, body: () -> Unit) =
+    Thread({ runCatching(body) }, name).apply {
+      isDaemon = true
+      start()
+    }
+}
