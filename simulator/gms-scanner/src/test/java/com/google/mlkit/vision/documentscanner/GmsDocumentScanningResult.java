@@ -4,8 +4,8 @@ import android.net.Uri;
 import java.util.List;
 
 /**
- * Test-only mirror of abstract {@code GmsDocumentScanningResult} (with concrete AutoValue-style
- * package-private subclasses matching the real ML Kit AAR).
+ * Test-only mirror of abstract {@code GmsDocumentScanningResult} with concrete AutoValue-style
+ * package-private subclasses storing and returning real fields (matching the real ML Kit AAR).
  */
 public abstract class GmsDocumentScanningResult {
   public GmsDocumentScanningResult() {}
@@ -30,38 +30,54 @@ public abstract class GmsDocumentScanningResult {
 }
 
 final class AutoValue_GmsDocumentScanningResult extends GmsDocumentScanningResult {
-  AutoValue_GmsDocumentScanningResult(Object unused) {}
+  private final List<Page> pages;
+  private final Pdf pdf;
+
+  AutoValue_GmsDocumentScanningResult(List<Page> pages, Pdf pdf) {
+    this.pages = pages;
+    this.pdf = pdf;
+  }
 
   @Override
   public List<Page> getPages() {
-    return null;
+    return pages;
   }
 
   @Override
   public Pdf getPdf() {
-    return null;
+    return pdf;
   }
 }
 
 final class AutoValue_GmsDocumentScanningResult_Page extends GmsDocumentScanningResult.Page {
-  AutoValue_GmsDocumentScanningResult_Page(Object unused) {}
+  private final Uri imageUri;
+
+  AutoValue_GmsDocumentScanningResult_Page(Uri imageUri) {
+    this.imageUri = imageUri;
+  }
 
   @Override
   public Uri getImageUri() {
-    return null;
+    return imageUri;
   }
 }
 
 final class AutoValue_GmsDocumentScanningResult_Pdf extends GmsDocumentScanningResult.Pdf {
-  AutoValue_GmsDocumentScanningResult_Pdf(Object unused) {}
+  private final Uri uri;
+  private final int pageCount;
+
+  AutoValue_GmsDocumentScanningResult_Pdf(Uri uri, int pageCount) {
+    this.uri = uri;
+    this.pageCount = pageCount;
+  }
 
   @Override
   public Uri getUri() {
-    return null;
+    return uri;
   }
 
   @Override
   public int getPageCount() {
-    return 0;
+    return pageCount;
   }
 }

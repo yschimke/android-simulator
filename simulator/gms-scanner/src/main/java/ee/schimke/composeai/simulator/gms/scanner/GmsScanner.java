@@ -148,12 +148,8 @@ public final class GmsScanner {
 
   private volatile String documentOutcome = "ok"; // ok, canceled, error
   private volatile int documentErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
-  private final List<String> documentPages =
-      Collections.synchronizedList(
-          new ArrayList<>(
-              Collections.singletonList("content://ee.schimke.composeai.simulator.scanner/page-1.jpg")));
-  private volatile String documentPdfUri =
-      "content://ee.schimke.composeai.simulator.scanner/document.pdf";
+  private final List<String> documentPages = Collections.synchronizedList(new ArrayList<>());
+  private volatile String documentPdfUri;
   private volatile int documentPageCount = 0;
 
   private final AtomicInteger scanCount = new AtomicInteger();
@@ -172,6 +168,79 @@ public final class GmsScanner {
   private GmsScanner(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    resetDefaultDocumentFixtures();
+  }
+
+  private void resetDefaultDocumentFixtures() {
+    String jpegUri = ensureDefaultJpegFixture();
+    String pdfUri = ensureDefaultPdfFixture();
+    synchronized (documentPages) {
+      documentPages.clear();
+      documentPages.add(jpegUri);
+    }
+    documentPdfUri = pdfUri;
+  }
+
+  private java.io.File fixtureDir() {
+    java.io.File base = null;
+    if (app != null) {
+      try {
+        base = app.getCacheDir();
+      } catch (RuntimeException ignored) {
+      }
+    }
+    if (base == null) {
+      base = new java.io.File(System.getProperty("java.io.tmpdir", "/tmp"));
+    }
+    java.io.File dir = new java.io.File(base, "sim-scanner");
+    dir.mkdirs();
+    return dir;
+  }
+
+  private String ensureDefaultJpegFixture() {
+    // Minimal valid 1x1 JPEG image (SOI + APP0 + DQT + SOF0 + DHT + SOS + EOI).
+    byte[] jpeg =
+        new byte[] {
+          (byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46,
+          0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, (byte) 0xFF, (byte) 0xDB,
+          0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x04,
+          0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04, 0x05, 0x0A, 0x07, 0x07, 0x06,
+          0x08, 0x0C, 0x0A, 0x0C, 0x0C, 0x0B, 0x0A, 0x0B, 0x0B, 0x0D, 0x0E, 0x12, 0x10, 0x0D,
+          0x0E, 0x11, 0x0E, 0x0B, 0x0B, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14, 0x15, 0x15, 0x15,
+          0x0C, 0x0F, 0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, (byte) 0xFF,
+          (byte) 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00,
+          (byte) 0xFF, (byte) 0xC4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09, (byte) 0xFF, (byte) 0xC4,
+          0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, (byte) 0xFF, (byte) 0xDA, 0x00, 0x08, 0x01, 0x01,
+          0x00, 0x00, 0x3F, 0x00, 0x37, (byte) 0xFF, (byte) 0xD9
+        };
+    return writeFixture("page-1.jpg", jpeg);
+  }
+
+  private String ensureDefaultPdfFixture() {
+    byte[] pdf =
+        ("%PDF-1.4\n"
+                + "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                + "2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n"
+                + "3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R>>endobj\n"
+                + "trailer<</Root 1 0 R>>\n"
+                + "%%EOF\n")
+            .getBytes(StandardCharsets.US_ASCII);
+    return writeFixture("document.pdf", pdf);
+  }
+
+  private String writeFixture(String name, byte[] bytes) {
+    java.io.File out = new java.io.File(fixtureDir(), name);
+    try {
+      if (!out.isFile() || out.length() == 0) {
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+          fos.write(bytes);
+        }
+      }
+    } catch (java.io.IOException ignored) {
+    }
+    return out.toURI().toString();
   }
 
   public static GmsScanner install(Application app, Navigator navigator) {
@@ -472,11 +541,15 @@ public final class GmsScanner {
   public Object buildDocumentScanningResult(int resultId, ClassLoader loader) {
     DocumentResultData data = documentResultsById.get(resultId);
     if (data == null) return null;
+    List<Object> pages = buildPagesList(data, loader);
+    Object pdf = buildPdfInstance(data, loader);
     Object result =
-        allocateConcrete(
+        constructConcreteResult(
             "com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult",
             new String[] {"AutoValue_GmsDocumentScanningResult", "zzd", "zze", "zzf", "zzg", "zza"},
-            loader);
+            loader,
+            pages,
+            pdf);
     if (result != null) {
       resultInstances.put(result, data);
     }
@@ -486,15 +559,27 @@ public final class GmsScanner {
   public List<Object> pagesForResult(Object resultInstance, ClassLoader loader) {
     DocumentResultData data = resultInstances.get(resultInstance);
     if (data == null || data.pageUris == null) return null;
+    return buildPagesList(data, loader);
+  }
+
+  public Object pdfForResult(Object resultInstance, ClassLoader loader) {
+    DocumentResultData data = resultInstances.get(resultInstance);
+    if (data == null || data.pdfUri == null) return null;
+    return buildPdfInstance(data, loader);
+  }
+
+  private List<Object> buildPagesList(DocumentResultData data, ClassLoader loader) {
+    if (data.pageUris == null) return null;
     List<Object> pages = new ArrayList<>(data.pageUris.size());
     for (String uri : data.pageUris) {
       Object page =
-          allocateConcrete(
+          constructConcretePage(
               "com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult$Page",
               new String[] {
                 "AutoValue_GmsDocumentScanningResult_Page", "zzb", "zzc", "zzd", "zze", "zzf"
               },
-              loader);
+              loader,
+              parseUriSafe(uri));
       if (page != null) {
         pageInstances.put(page, uri);
         pages.add(page);
@@ -503,25 +588,35 @@ public final class GmsScanner {
     return pages;
   }
 
-  public Object pdfForResult(Object resultInstance, ClassLoader loader) {
-    DocumentResultData data = resultInstances.get(resultInstance);
-    if (data == null || data.pdfUri == null) return null;
+  private Object buildPdfInstance(DocumentResultData data, ClassLoader loader) {
+    if (data.pdfUri == null) return null;
     Object pdf =
-        allocateConcrete(
+        constructConcretePdf(
             "com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult$Pdf",
             new String[] {
               "AutoValue_GmsDocumentScanningResult_Pdf", "zzc", "zzd", "zze", "zzf", "zzg"
             },
-            loader);
+            loader,
+            parseUriSafe(data.pdfUri),
+            data.pdfPageCount);
     if (pdf != null) {
       pdfInstances.put(pdf, data);
     }
     return pdf;
   }
 
+  private static Uri parseUriSafe(String uri) {
+    if (uri == null) return null;
+    try {
+      return Uri.parse(uri);
+    } catch (RuntimeException ignored) {
+      return null;
+    }
+  }
+
   public Uri pageImageUri(Object pageInstance) {
     String uri = pageInstances.get(pageInstance);
-    return uri != null ? Uri.parse(uri) : null;
+    return parseUriSafe(uri);
   }
 
   public String pageImageUriString(Object pageInstance) {
@@ -530,7 +625,7 @@ public final class GmsScanner {
 
   public Uri pdfUri(Object pdfInstance) {
     DocumentResultData data = pdfInstances.get(pdfInstance);
-    return data != null && data.pdfUri != null ? Uri.parse(data.pdfUri) : null;
+    return data != null ? parseUriSafe(data.pdfUri) : null;
   }
 
   public String pdfUriString(Object pdfInstance) {
@@ -578,38 +673,136 @@ public final class GmsScanner {
     return new DocumentScanOptions(includeJpeg, includePdf, pageLimit);
   }
 
-  private static Object allocateConcrete(
+  private static Class<?> resolveConcreteClass(
       String baseClassName, String[] candidateSimpleNames, ClassLoader loader) {
     try {
       Class<?> base = Class.forName(baseClassName, false, loader);
-      Class<?> target = base;
-      if (Modifier.isAbstract(base.getModifiers())) {
-        String pkg = base.getPackage() != null ? base.getPackage().getName() + "." : "";
-        for (String simple : candidateSimpleNames) {
-          try {
-            Class<?> sub = Class.forName(pkg + simple, false, loader);
-            if (base.isAssignableFrom(sub) && !Modifier.isAbstract(sub.getModifiers())) {
-              target = sub;
-              break;
+      if (!Modifier.isAbstract(base.getModifiers())) return base;
+      String pkg = base.getPackage() != null ? base.getPackage().getName() + "." : "";
+      for (String simple : candidateSimpleNames) {
+        try {
+          Class<?> sub = Class.forName(pkg + simple, false, loader);
+          if (base.isAssignableFrom(sub) && !Modifier.isAbstract(sub.getModifiers())) {
+            return sub;
+          }
+        } catch (ClassNotFoundException ignored) {
+        }
+      }
+    } catch (Throwable ignored) {
+    }
+    return null;
+  }
+
+  private static Object constructConcreteResult(
+      String baseClassName,
+      String[] candidates,
+      ClassLoader loader,
+      List<Object> pages,
+      Object pdf) {
+    Class<?> target = resolveConcreteClass(baseClassName, candidates, loader);
+    if (target == null) return null;
+    try {
+      for (Constructor<?> ctor : target.getDeclaredConstructors()) {
+        Class<?>[] pts = ctor.getParameterTypes();
+        if (pts.length == 2 && List.class.isAssignableFrom(pts[0])) {
+          ctor.setAccessible(true);
+          return ctor.newInstance(pages, pdf);
+        }
+      }
+      Object inst = allocateUninit(target);
+      if (inst != null) {
+        for (Class<?> c = target; c != null; c = c.getSuperclass()) {
+          for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            f.setAccessible(true);
+            if (List.class.isAssignableFrom(f.getType())) {
+              f.set(inst, pages);
+            } else if (pdf != null && f.getType().isInstance(pdf)) {
+              f.set(inst, pdf);
             }
-          } catch (ClassNotFoundException ignored) {
           }
         }
       }
-      if (Modifier.isAbstract(target.getModifiers())) return null;
-      try {
-        Constructor<?> noArg = target.getDeclaredConstructor();
-        noArg.setAccessible(true);
-        return noArg.newInstance();
-      } catch (NoSuchMethodException | InstantiationException ignored) {
-      }
-      Field f = Unsafe.class.getDeclaredField("theUnsafe");
-      f.setAccessible(true);
-      Unsafe unsafe = (Unsafe) f.get(null);
-      return unsafe.allocateInstance(target);
+      return inst;
     } catch (Throwable ignored) {
       return null;
     }
+  }
+
+  private static Object constructConcretePage(
+      String baseClassName, String[] candidates, ClassLoader loader, Uri uri) {
+    Class<?> target = resolveConcreteClass(baseClassName, candidates, loader);
+    if (target == null) return null;
+    try {
+      for (Constructor<?> ctor : target.getDeclaredConstructors()) {
+        Class<?>[] pts = ctor.getParameterTypes();
+        if (pts.length == 1 && Uri.class.isAssignableFrom(pts[0])) {
+          ctor.setAccessible(true);
+          return ctor.newInstance(uri);
+        }
+      }
+      Object inst = allocateUninit(target);
+      if (inst != null) {
+        for (Class<?> c = target; c != null; c = c.getSuperclass()) {
+          for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            if (Uri.class.isAssignableFrom(f.getType())) {
+              f.setAccessible(true);
+              f.set(inst, uri);
+              break;
+            }
+          }
+        }
+      }
+      return inst;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private static Object constructConcretePdf(
+      String baseClassName, String[] candidates, ClassLoader loader, Uri uri, int pageCount) {
+    Class<?> target = resolveConcreteClass(baseClassName, candidates, loader);
+    if (target == null) return null;
+    try {
+      for (Constructor<?> ctor : target.getDeclaredConstructors()) {
+        Class<?>[] pts = ctor.getParameterTypes();
+        if (pts.length == 2 && Uri.class.isAssignableFrom(pts[0]) && pts[1] == int.class) {
+          ctor.setAccessible(true);
+          return ctor.newInstance(uri, pageCount);
+        }
+      }
+      Object inst = allocateUninit(target);
+      if (inst != null) {
+        for (Class<?> c = target; c != null; c = c.getSuperclass()) {
+          for (Field f : c.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())) continue;
+            f.setAccessible(true);
+            if (Uri.class.isAssignableFrom(f.getType())) {
+              f.set(inst, uri);
+            } else if (f.getType() == int.class) {
+              f.setInt(inst, pageCount);
+            }
+          }
+        }
+      }
+      return inst;
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private static Object allocateUninit(Class<?> target) throws Exception {
+    try {
+      Constructor<?> noArg = target.getDeclaredConstructor();
+      noArg.setAccessible(true);
+      return noArg.newInstance();
+    } catch (NoSuchMethodException | InstantiationException ignored) {
+    }
+    Field f = Unsafe.class.getDeclaredField("theUnsafe");
+    f.setAccessible(true);
+    Unsafe unsafe = (Unsafe) f.get(null);
+    return unsafe.allocateInstance(target);
   }
 
   // ---------------------------------------------------------------------------
@@ -629,11 +822,7 @@ public final class GmsScanner {
       barcodeErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
       documentOutcome = "ok";
       documentErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
-      synchronized (documentPages) {
-        documentPages.clear();
-        documentPages.add("content://ee.schimke.composeai.simulator.scanner/page-1.jpg");
-      }
-      documentPdfUri = "content://ee.schimke.composeai.simulator.scanner/document.pdf";
+      resetDefaultDocumentFixtures();
       documentPageCount = 0;
       scanCount.set(0);
       pendingDocumentScans.clear();

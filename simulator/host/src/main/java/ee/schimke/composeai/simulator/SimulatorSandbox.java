@@ -477,7 +477,8 @@ public final class SimulatorSandbox {
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.CAST_DEVICE);
       builder.addInstrumentedClass(
-          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT);
+      builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowGmsBarcodeScanning.GMS_BARCODE_SCANNING);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanning

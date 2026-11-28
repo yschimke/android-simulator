@@ -110,40 +110,49 @@ public class GmsScannerTest {
     assertNotNull(client);
     assertTrue(PlayServices.isSimulatedApi(client));
 
+    // Default document fixtures must point to real, readable JPEG and PDF files.
+    JSONObject initialState = scanner.stateJson();
+    String defaultPageUri = initialState.getJSONArray("documentPages").getString(0);
+    String defaultPdfUri = initialState.getString("documentPdf");
+    java.io.File jpegFile = new java.io.File(java.net.URI.create(defaultPageUri));
+    java.io.File pdfFile = new java.io.File(java.net.URI.create(defaultPdfUri));
+    assertTrue(jpegFile.isFile() && jpegFile.length() > 0);
+    assertTrue(pdfFile.isFile() && pdfFile.length() > 0);
+
     scanner.command(
         new JSONObject()
             .put("action", "setDocument")
             .put(
                 "pages",
                 new JSONArray()
-                    .put("content://sim/p1.jpg")
-                    .put("content://sim/p2.jpg")
-                    .put("content://sim/p3.jpg"))
-            .put("pdf", "content://sim/doc.pdf"));
+                    .put("file:///tmp/p1.jpg")
+                    .put("file:///tmp/p2.jpg")
+                    .put("file:///tmp/p3.jpg"))
+            .put("pdf", "file:///tmp/doc.pdf"));
 
-    // JPEG-only with pageLimit=2
+    // JPEG-only with pageLimit=2, verified directly through SDK GmsDocumentScanningResult accessors
     int jpegOnlyId =
         scanner.recordDocumentResult(new GmsScanner.DocumentScanOptions(true, false, 2));
-    Object result = scanner.buildDocumentScanningResult(jpegOnlyId, loader);
+    GmsDocumentScanningResult result =
+        (GmsDocumentScanningResult) scanner.buildDocumentScanningResult(jpegOnlyId, loader);
     assertNotNull(result);
-    assertTrue(result instanceof GmsDocumentScanningResult);
-    List<Object> pages = scanner.pagesForResult(result, loader);
+    List<GmsDocumentScanningResult.Page> pages = result.getPages();
     assertNotNull(pages);
     assertEquals(2, pages.size());
-    assertEquals("content://sim/p1.jpg", scanner.pageImageUriString(pages.get(0)));
-    assertEquals("content://sim/p2.jpg", scanner.pageImageUriString(pages.get(1)));
-    assertNull(scanner.pdfForResult(result, loader));
+    assertEquals("file:///tmp/p1.jpg", scanner.pageImageUriString(pages.get(0)));
+    assertEquals("file:///tmp/p2.jpg", scanner.pageImageUriString(pages.get(1)));
+    assertNull(result.getPdf());
 
-    // PDF-only
+    // PDF-only, verified directly through SDK GmsDocumentScanningResult.getPdf() / getPageCount()
     int pdfOnlyId =
         scanner.recordDocumentResult(new GmsScanner.DocumentScanOptions(false, true, 5));
-    Object pdfResult = scanner.buildDocumentScanningResult(pdfOnlyId, loader);
-    assertNull(scanner.pagesForResult(pdfResult, loader));
-    Object pdf = scanner.pdfForResult(pdfResult, loader);
+    GmsDocumentScanningResult pdfResult =
+        (GmsDocumentScanningResult) scanner.buildDocumentScanningResult(pdfOnlyId, loader);
+    assertNull(pdfResult.getPages());
+    GmsDocumentScanningResult.Pdf pdf = pdfResult.getPdf();
     assertNotNull(pdf);
-    assertTrue(pdf instanceof GmsDocumentScanningResult.Pdf);
-    assertEquals("content://sim/doc.pdf", scanner.pdfUriString(pdf));
-    assertEquals(3, scanner.pdfPageCount(pdf));
+    assertEquals("file:///tmp/doc.pdf", scanner.pdfUriString(pdf));
+    assertEquals(3, pdf.getPageCount());
 
     // Error outcome fails getStartScanIntent task
     scanner.command(new JSONObject().put("documentOutcome", "error"));
