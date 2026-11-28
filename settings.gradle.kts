@@ -38,6 +38,10 @@ include(":simulator-gms-auth")
 
 project(":simulator-gms-auth").projectDir = file("simulator/gms-auth")
 
+include(":simulator-play-billing")
+
+project(":simulator-play-billing").projectDir = file("simulator/play-billing")
+
 include(":simulator-firebase")
 
 project(":simulator-firebase").projectDir = file("simulator/firebase")
