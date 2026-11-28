@@ -327,11 +327,19 @@ internal class DeskClockComplications(
     }
   }
 
+  /**
+   * The slots showing the desktop's data, sent again with what it is now. A slot that could not
+   * show it yet (a slot taking only a ranged value, before the first forecast gave the weather one)
+   * is tried again, so it fills when the data comes.
+   */
   private fun refreshHostSlots() {
     val effective = effective()
     for (slot in slots) {
       val kind = effective[slot.id] ?: continue
-      if (kind in HOST && applied[slot.id] == kind) showHost(slot, kind)
+      if (kind !in HOST) continue
+      if (applied[slot.id] == kind || applied[slot.id] == NONE) {
+        if (showHost(slot, kind)) applied[slot.id] = kind
+      }
     }
   }
 

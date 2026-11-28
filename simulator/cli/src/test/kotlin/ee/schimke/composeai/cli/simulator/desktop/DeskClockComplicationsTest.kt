@@ -325,4 +325,48 @@ class DeskClockComplicationsTest {
     )
     c.close()
   }
+
+  @Test
+  fun `a slot taking only a ranged value gets the weather once the forecast gives it one`() {
+    val rangedOnly =
+      """{"slots":[{"id":7,"enabled":true,"supportedTypes":[5],"bounds":{"centerX":227,"centerY":100}}]}"""
+    val sent = mutableListOf<JsonObject>()
+    val forecastGate = java.util.concurrent.CountDownLatch(1)
+    val c =
+      DeskClockComplications(
+        DeskClock.Face(DeskClock.Kind.SERVICE, "com.example.face", "com.example.face.F"),
+        { command ->
+          synchronized(sent) { sent += command }
+          CompletableFuture.completedFuture(
+            if (command["op"]?.jsonPrimitive?.content == "status")
+              Json.parseToJsonElement(rangedOnly).jsonObject
+            else JsonObject(emptyMap()),
+          )
+        },
+        log = {},
+        launchChoices = mapOf(7 to "weather"),
+        weatherPlace = "51.5,-0.12",
+        // The forecast comes after the slots are first filled.
+        weather =
+          OpenMeteo {
+            forecastGate.await()
+            forecast
+          },
+        battery = { null },
+        zone = { ZoneId.of("Europe/London") },
+        is24Hour = true,
+        fahrenheit = false,
+      )
+    c.start(454)
+    eventually { c.slots().isNotEmpty() }
+    Thread.sleep(200)
+    fun weatherSent() =
+      synchronized(sent) { sent.toList() }
+        .any { it.str("op") == "complication" && it.str("slot") == "7" }
+    // No value yet: a ranged-only slot cannot show the placeholder.
+    assertFalse(weatherSent())
+    forecastGate.countDown()
+    eventually { weatherSent() }
+    c.close()
+  }
 }
