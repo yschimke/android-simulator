@@ -27,6 +27,8 @@ public class PackageSignaturesTest {
 
   private static final byte[] OLD = ApkSigners.unsigned().signers.get(0);
   private static final byte[] NEW = ApkSigners.platform().signers.get(0);
+  // Signature compares bytes; it never parses them.
+  private static final byte[] OTHER = {1, 2, 3};
 
   @Test
   public void aSingleSignerFillsSignaturesAndSigningInfo() {
@@ -81,6 +83,29 @@ public class PackageSignaturesTest {
     PackageSignatures.apply(plain, signing(List.of(OLD), List.of()));
     assertFalse(PackageSignatures.hasCertificate(plain, NEW, PackageManager.CERT_INPUT_RAW_X509));
     assertFalse(PackageSignatures.hasCertificate(null, NEW, PackageManager.CERT_INPUT_RAW_X509));
+  }
+
+  @Test
+  public void aMultiSignedPackageMatchesNoSingleCertificate() throws Exception {
+    PackageInfo info = new PackageInfo();
+    PackageSignatures.apply(info, signing(List.of(OLD, NEW), List.of()));
+    assertFalse(PackageSignatures.hasCertificate(info, OLD, PackageManager.CERT_INPUT_RAW_X509));
+    assertFalse(
+        PackageSignatures.hasCertificate(info, sha256(NEW), PackageManager.CERT_INPUT_SHA256));
+  }
+
+  @Test
+  public void compareFallsBackToTheOriginalKeyAfterRotation() {
+    PackageInfo rotated = new PackageInfo();
+    PackageSignatures.apply(rotated, signing(List.of(NEW), List.of(OLD, NEW)));
+    PackageInfo original = new PackageInfo();
+    PackageSignatures.apply(original, signing(List.of(OLD), List.of()));
+    PackageInfo unrelated = new PackageInfo();
+    PackageSignatures.apply(unrelated, signing(List.of(OTHER), List.of()));
+
+    assertEquals(PackageManager.SIGNATURE_MATCH, PackageSignatures.compare(rotated, original));
+    assertEquals(PackageManager.SIGNATURE_MATCH, PackageSignatures.compare(original, rotated));
+    assertEquals(PackageManager.SIGNATURE_NO_MATCH, PackageSignatures.compare(rotated, unrelated));
   }
 
   @Test

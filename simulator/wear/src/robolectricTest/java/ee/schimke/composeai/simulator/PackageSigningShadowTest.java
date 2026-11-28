@@ -8,6 +8,7 @@ import android.app.Application;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Process;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowPackageManager;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -73,6 +74,23 @@ public class PackageSigningShadowTest {
     assertEquals(
         PackageManager.SIGNATURE_NO_MATCH,
         pm.checkSignatures("com.example.one", "com.example.system"));
+  }
+
+  @Test
+  public void thisProcesssUidIsTheAppsNotAPeersSharingIt() {
+    Application app = RuntimeEnvironment.getApplication();
+    PackageManager pm = app.getPackageManager();
+    // Robolectric installs an --install'ed peer under this process's uid too.
+    install(app, "com.example.peer", Process.myUid());
+    PackageSignatures.install(app, app.getPackageName(), null);
+    PackageSignatures.installPlatform(app, "com.example.peer");
+
+    assertTrue(
+        pm.hasSigningCertificate(Process.myUid(), UNSIGNED, PackageManager.CERT_INPUT_RAW_X509));
+    assertFalse(
+        pm.hasSigningCertificate(Process.myUid(), PLATFORM, PackageManager.CERT_INPUT_RAW_X509));
+    assertEquals(
+        PackageManager.SIGNATURE_MATCH, pm.checkSignatures(Process.myUid(), Process.myUid()));
   }
 
   private static void install(Application app, String name, int uid) {

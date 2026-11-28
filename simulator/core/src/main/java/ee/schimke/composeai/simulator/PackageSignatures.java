@@ -25,9 +25,8 @@ import org.robolectric.shadows.ShadowSigningInfo;
  * that checks its own signature (NewPipe, a licence check, a {@code signature}-level permission's
  * peer) finds its real one. Robolectric's parse of an APK collects none.
  *
- * <p>{@code checkSignatures(String, String)} is Robolectric's, comparing these;
- * {@code SimulatorShadowPackageManager} answers {@code hasSigningCertificate} and {@code
- * checkSignatures(int, int)} with {@link #hasCertificate} and {@link #compare}.
+ * <p>{@code SimulatorShadowPackageManager} answers {@code hasSigningCertificate} and {@code
+ * checkSignatures} (by package and by uid) with {@link #hasCertificate} and {@link #compare}.
  *
  * <p>Runs inside the sandbox.
  */
@@ -109,8 +108,9 @@ public final class PackageSignatures {
 
   /**
    * {@code PackageManager.hasSigningCertificate}: whether {@code certificate} (DER bytes, or their
-   * SHA-256 for {@link #CERT_INPUT_SHA256}) is one of the package's current signers or in its
-   * rotation history.
+   * SHA-256 for {@link #CERT_INPUT_SHA256}) is the package's signer or in its rotation history. As
+   * {@code SigningDetails.hasCertificate} does, a package signed by more than one signer matches
+   * none of them.
    */
   public static boolean hasCertificate(PackageInfo info, byte[] certificate, int type) {
     if (info == null || certificate == null) return false;
@@ -127,7 +127,9 @@ public final class PackageSignatures {
 
   /**
    * {@code checkSignatures} for two packages' infos, as {@code PackageManagerService} compares
-   * them: the current signers, as a set.
+   * them: the current signers, as a set; and when they differ and either package has rotated its
+   * key, the oldest certificate of each lineage, so a package that kept the original key still
+   * matches one that rotated from it.
    */
   public static int compare(PackageInfo first, PackageInfo second) {
     if (first == null || second == null) return PackageManager.SIGNATURE_UNKNOWN_PACKAGE;
@@ -139,9 +141,19 @@ public final class PackageSignatures {
           : PackageManager.SIGNATURE_FIRST_NOT_SIGNED;
     }
     if (b == null) return PackageManager.SIGNATURE_SECOND_NOT_SIGNED;
-    return new HashSet<>(Arrays.asList(a)).equals(new HashSet<>(Arrays.asList(b)))
+    if (sameSet(a, b)) return PackageManager.SIGNATURE_MATCH;
+    Signature[] pastA = pastSigners(first);
+    Signature[] pastB = pastSigners(second);
+    if (pastA == null && pastB == null) return PackageManager.SIGNATURE_NO_MATCH;
+    Signature[] oldestA = pastA != null ? new Signature[] {pastA[0]} : a;
+    Signature[] oldestB = pastB != null ? new Signature[] {pastB[0]} : b;
+    return sameSet(oldestA, oldestB)
         ? PackageManager.SIGNATURE_MATCH
         : PackageManager.SIGNATURE_NO_MATCH;
+  }
+
+  private static boolean sameSet(Signature[] a, Signature[] b) {
+    return new HashSet<>(Arrays.asList(a)).equals(new HashSet<>(Arrays.asList(b)));
   }
 
   private static Signature[] currentSigners(PackageInfo info) {
@@ -152,13 +164,24 @@ public final class PackageSignatures {
     return info.signatures != null && info.signatures.length > 0 ? info.signatures : null;
   }
 
+  /** The rotation lineage, oldest first, or null without one. */
+  private static Signature[] pastSigners(PackageInfo info) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+        || info.signingInfo == null
+        || !info.signingInfo.hasPastSigningCertificates()) {
+      return null;
+    }
+    Signature[] history = info.signingInfo.getSigningCertificateHistory();
+    return history != null && history.length > 0 ? history : null;
+  }
+
+  /** The certificates {@code hasSigningCertificate} accepts: the lone signer and its lineage. */
   private static List<Signature> certificates(PackageInfo info) {
     List<Signature> all = new ArrayList<>();
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && info.signingInfo != null) {
-      addAll(all, info.signingInfo.getApkContentsSigners());
-      addAll(all, info.signingInfo.getSigningCertificateHistory());
-    }
-    addAll(all, info.signatures);
+    Signature[] signers = currentSigners(info);
+    if (signers == null || signers.length != 1) return all;
+    all.add(signers[0]);
+    addAll(all, pastSigners(info));
     return all;
   }
 
