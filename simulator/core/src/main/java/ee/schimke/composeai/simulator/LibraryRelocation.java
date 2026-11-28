@@ -351,6 +351,16 @@ public final class LibraryRelocation {
             for (String type : typesOf(ref.desc, ref.kind == Ref.METHOD)) addRuntimeOnly(type);
           }
         }
+        // A type the class only declares — a parameter, a field, a supertype — is used as well.
+        addRuntimeOnly(cls.superName);
+        for (String iface : cls.interfaces) addRuntimeOnly(iface);
+        for (String method : cls.methodAccess.keySet()) {
+          for (String type : typesOf(descriptorOf(method), true)) addRuntimeOnly(type);
+        }
+        for (String field : cls.fieldAccess.keySet()) {
+          String desc = field.substring(field.indexOf(':') + 1);
+          for (String type : typesOf(desc, false)) addRuntimeOnly(type);
+        }
       }
     }
 

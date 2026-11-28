@@ -360,6 +360,48 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aRuntimeOnlySubclassNamedOnlyInASignatureBlocksMovingItsSuperclass()
+      throws Exception {
+    // `static Thing bridge(Sub s) { return s; }`: the runtime-only `Sub` appears only in the
+    // declared parameter, yet returning it as the app's `Thing` needs `Sub extends Thing` to hold.
+    String sub = "com/google/common/c/Sub";
+    String thing = "com/google/common/b/Thing";
+    Path runtime = jar("runtime", Map.of(thing, thing(false), sub, plain(sub, thing)));
+    ClassWriter bridge = classWriter("app/Bridge", "java/lang/Object", null, Opcodes.ACC_PUBLIC);
+    MethodVisitor mv =
+        bridge.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "bridge",
+            "(L" + sub + ";)L" + thing + ";",
+            null,
+            null);
+    mv.visitCode();
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                thing,
+                thing(true),
+                "app/Bridge",
+                bridge.toByteArray(),
+                "app/Main",
+                main(
+                    m -> {
+                      m.visitInsn(Opcodes.ACONST_NULL);
+                      m.visitMethodInsn(Opcodes.INVOKEVIRTUAL, thing, "extra", "()I", false);
+                    })));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertTrue(result.packages.isEmpty());
+    assertTrue(result.blocked.containsKey("com/google/common/b"));
+  }
+
+  @Test
   public void aTypeTheSimulatorsOwnCodeExchangesKeepsItsName() throws Exception {
     // The simulator's code calls `value()` on an app's `com/google/common/Fut` (as it handles Guava's
     // ListenableFuture for the AppSearch stand-in): the package moves, `Fut` does not.
