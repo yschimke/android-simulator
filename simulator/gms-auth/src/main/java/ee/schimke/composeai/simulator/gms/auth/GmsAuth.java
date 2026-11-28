@@ -75,10 +75,25 @@ public final class GmsAuth {
    * PendingIntent} from {@code beginSignIn}, {@code getSignInIntent}, or {@code
    * CredentialSavingClient} delivers an activity result back to the caller.
    */
-  public static GmsAuth install(
-      Application app, ee.schimke.composeai.simulator.Navigator navigator) {
+  /**
+   * The app's {@link GmsAuth}, created if this is the first call for [app], with the device's
+   * Google account registered for Credential Manager's Sign in with Google: before the
+   * application starts, so a request from {@code Application.onCreate} or a startup provider finds
+   * it. {@link #install(Application, ee.schimke.composeai.simulator.Navigator)} keeps it.
+   */
+  public static GmsAuth installEarly(Application app) {
+    GmsAuth existing = active;
+    if (existing != null && existing.context == app) return existing;
     Handler handler = new Handler(Looper.getMainLooper());
     GmsAuth instance = new GmsAuth(app, handler::post);
+    active = instance;
+    ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
+    return instance;
+  }
+
+  public static GmsAuth install(
+      Application app, ee.schimke.composeai.simulator.Navigator navigator) {
+    GmsAuth instance = installEarly(app);
     if (navigator != null) {
       navigator.addSystemUi(
           (intent, requestCode, requester) -> {
@@ -99,8 +114,6 @@ public final class GmsAuth {
             return true;
           });
     }
-    active = instance;
-    ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
     return instance;
   }
 

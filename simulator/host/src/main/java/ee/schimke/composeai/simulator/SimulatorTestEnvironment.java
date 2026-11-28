@@ -581,6 +581,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           .supports(SystemImageProfile.Capability.GMS, android.os.Build.VERSION.SDK_INT)) {
         ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
         ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+        // The device's Google account, for Sign in with Google from the app's startup.
+        ee.schimke.composeai.simulator.gms.auth.GmsAuth.installEarly(app);
       }
       // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
       // backup manager calls it, with the keystore and the app's signatures in place.
