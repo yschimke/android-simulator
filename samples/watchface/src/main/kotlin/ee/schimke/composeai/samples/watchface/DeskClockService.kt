@@ -26,10 +26,15 @@ import androidx.wear.watchface.complications.rendering.CanvasComplicationDrawabl
 import androidx.wear.watchface.complications.rendering.ComplicationDrawable
 import androidx.wear.watchface.style.CurrentUserStyleRepository
 import androidx.wear.watchface.style.UserStyleSchema
+import androidx.wear.watchface.style.UserStyleSetting
+import androidx.wear.watchface.style.WatchFaceLayer
 import java.time.ZonedDateTime
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * The desk clock's sample face: hour and minute hands, a second hand that ticks once a second while
@@ -38,7 +43,40 @@ import kotlin.math.sin
  */
 class DeskClockService : WatchFaceService() {
 
-  override fun createUserStyleSchema() = UserStyleSchema(emptyList())
+  /**
+   * Two style settings for the desk clock's Style menu: the accent colour (the ring and second
+   * hand) and whether the hour ticks show.
+   */
+  override fun createUserStyleSchema() =
+    UserStyleSchema(
+      listOf(
+        UserStyleSetting.ListUserStyleSetting(
+          UserStyleSetting.Id(ACCENT_SETTING),
+          resources,
+          R.string.accent,
+          R.string.accent_description,
+          null,
+          ACCENTS.map { (id, nameRes) ->
+            UserStyleSetting.ListUserStyleSetting.ListOption(
+              UserStyleSetting.Option.Id(id),
+              resources,
+              nameRes,
+              null,
+            )
+          },
+          listOf(WatchFaceLayer.BASE, WatchFaceLayer.COMPLICATIONS_OVERLAY),
+        ),
+        UserStyleSetting.BooleanUserStyleSetting(
+          UserStyleSetting.Id(TICKS_SETTING),
+          resources,
+          R.string.ticks,
+          R.string.ticks_description,
+          null,
+          listOf(WatchFaceLayer.BASE),
+          true,
+        ),
+      ),
+    )
 
   override fun createComplicationSlotsManager(
     currentUserStyleRepository: CurrentUserStyleRepository,
@@ -60,7 +98,27 @@ class DeskClockService : WatchFaceService() {
           ComplicationSlotBounds(RectF(0.36f, 0.62f, 0.64f, 0.82f)),
         )
         .build()
-    return ComplicationSlotsManager(listOf(slot), currentUserStyleRepository)
+    // Two slots with no default source: the desk clock fills them with the desktop's own data
+    // (the weather, the battery, the next sunrise or sunset), or whatever its menu picks.
+    val left =
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(
+          LEFT_SLOT_ID,
+          factory,
+          listOf(ComplicationType.RANGED_VALUE, ComplicationType.SHORT_TEXT),
+          DefaultComplicationDataSourcePolicy(),
+          ComplicationSlotBounds(RectF(0.16f, 0.39f, 0.38f, 0.61f)),
+        )
+        .build()
+    val right =
+      ComplicationSlot.createRoundRectComplicationSlotBuilder(
+          RIGHT_SLOT_ID,
+          factory,
+          listOf(ComplicationType.SHORT_TEXT),
+          DefaultComplicationDataSourcePolicy(),
+          ComplicationSlotBounds(RectF(0.62f, 0.39f, 0.84f, 0.61f)),
+        )
+        .build()
+    return ComplicationSlotsManager(listOf(slot, left, right), currentUserStyleRepository)
   }
 
   override suspend fun createWatchFace(
@@ -101,7 +159,7 @@ class DeskClockService : WatchFaceService() {
     private val ring =
       Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = ACCENT
+        color = 0xFFFFB300.toInt()
       }
     private val hand =
       Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -109,6 +167,28 @@ class DeskClockService : WatchFaceService() {
         color = Color.WHITE
       }
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB0BEC5.toInt() }
+    @Volatile private var accent = ACCENT
+    @Volatile private var ticks = true
+
+    init {
+      // The style as it changes: the accent's colour and the ticks.
+      CoroutineScope(Dispatchers.Main.immediate).launch {
+        repository.userStyle.collect { style ->
+          val accentId =
+            (style[UserStyleSetting.Id(ACCENT_SETTING)]
+                as? UserStyleSetting.ListUserStyleSetting.ListOption)
+              ?.id
+              ?.toString()
+          accent = ACCENT_COLORS[accentId] ?: ACCENT
+          ticks =
+            (style[UserStyleSetting.Id(TICKS_SETTING)]
+                as? UserStyleSetting.BooleanUserStyleSetting.BooleanOption)
+              ?.value ?: true
+          Log.i(TAG, "style accent=$accentId ticks=$ticks")
+          invalidate()
+        }
+      }
+    }
 
     override suspend fun createSharedAssets() =
       object : Renderer.SharedAssets {
@@ -128,9 +208,10 @@ class DeskClockService : WatchFaceService() {
       canvas.drawColor(Color.BLACK)
       if (!ambient) {
         canvas.drawCircle(cx, cy, r, dial)
+        ring.color = accent
         ring.strokeWidth = r * 0.03f
         canvas.drawCircle(cx, cy, r * 0.96f, ring)
-        for (i in 0 until 12) {
+        for (i in 0 until if (ticks) 12 else 0) {
           val a = Math.toRadians(i * 30.0)
           tick.strokeWidth = r * if (i % 3 == 0) 0.035f else 0.018f
           canvas.drawLine(
@@ -152,7 +233,7 @@ class DeskClockService : WatchFaceService() {
       drawHand(canvas, cx, cy, hours * 30f, r * 0.50f, r * 0.06f)
       drawHand(canvas, cx, cy, minutes * 6f, r * 0.75f, r * 0.04f)
       if (!ambient) {
-        hand.color = ACCENT
+        hand.color = accent
         drawHand(canvas, cx, cy, zonedDateTime.second * 6f, r * 0.85f, r * 0.015f)
         canvas.drawCircle(cx, cy, r * 0.03f, hand)
       }
@@ -192,6 +273,14 @@ class DeskClockService : WatchFaceService() {
   companion object {
     const val TAG = "DeskClockSample"
     const val SLOT_ID = 1
+    const val LEFT_SLOT_ID = 2
+    const val RIGHT_SLOT_ID = 3
     private const val ACCENT = 0xFFFFB300.toInt()
+    const val ACCENT_SETTING = "accent"
+    const val TICKS_SETTING = "ticks"
+    private val ACCENTS =
+      listOf("amber" to R.string.amber, "teal" to R.string.teal, "rose" to R.string.rose)
+    private val ACCENT_COLORS =
+      mapOf("amber" to ACCENT, "teal" to 0xFF26C6DA.toInt(), "rose" to 0xFFF06292.toInt())
   }
 }

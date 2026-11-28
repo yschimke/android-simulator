@@ -52,7 +52,13 @@ internal class OpenCommand(
     if (!apk.exists()) fail("no such APK: $apk")
     val face = if (SplitApks.isBundle(apk)) null else DeskClock.read(apk)
     val options = rest.toMutableList().also { it.remove(positional) }
-    when (val plan = plan(apk, face, request, options, Screensaver::xWindowSize)) {
+    // One still per launch: several xscreensaver instances (a monitor each) run at once.
+    val still = {
+      java.nio.file.Files.createTempFile("android-simulator-xscreensaver-", ".png").toFile().also {
+        it.deleteOnExit()
+      }
+    }
+    when (val plan = plan(apk, face, request, options, Screensaver::xWindowSize, still)) {
       is Plan.Launch -> {
         log(plan.what)
         launch(plan.args)
@@ -127,7 +133,8 @@ internal class OpenCommand(
 
     /**
      * What to run for [apk]: its [face] (null for an app), the screensaver [request] it came with,
-     * and the [options] after it. [xWindowSize] measures an xscreensaver window.
+     * and the [options] after it. [xWindowSize] measures an xscreensaver window, and [stillFile]
+     * makes the file its stills go through, one for each launch.
      */
     fun plan(
       apk: File,
@@ -135,6 +142,9 @@ internal class OpenCommand(
       request: Screensaver.Request?,
       options: List<String>,
       xWindowSize: (String) -> java.awt.Dimension?,
+      stillFile: () -> File = {
+        File(System.getProperty("java.io.tmpdir"), "android-simulator-xscreensaver.png")
+      },
     ): Plan {
       if (face == null) {
         if (request != null) {
@@ -167,7 +177,7 @@ internal class OpenCommand(
         is Screensaver.Request.XWindow -> {
           val size = xWindowSize(request.id) ?: java.awt.Dimension(1280, 720)
           val face = (minOf(size.width, size.height) * XSCREENSAVER_FACE).roundToInt()
-          val png = File(System.getProperty("java.io.tmpdir"), "android-simulator-xscreensaver.png")
+          val png = stillFile()
           Plan.Launch(
             base +
               listOf(
@@ -208,9 +218,19 @@ internal class OpenCommand(
                               (default 15; 0 for never). Hovering wakes it.
         --no-on-top           A normal window, not always on top.
         --tray                Also a tray / menu-bar icon showing the face.
-        --complication <slot>=<package>/<class>
-                              Bind that data source to the slot (repeatable), in place of the
-                              face's own sources.
+        --complication <slot>=<choice>
+                              What a slot shows, for this launch (repeatable; the right-click
+                              menu's Complications chooses and keeps it): weather, battery or
+                              sun (the desktop's own data), none, or a data source as
+                              <package>/<class>[@<type>] (SHORT_TEXT, RANGED_VALUE, …).
+        --style <setting>=<option>
+                              The face's style, for this launch (repeatable; the right-click
+                              menu's Style chooses and keeps it): an androidx user style setting
+                              or a Watch Face Format configuration, by id.
+        --flavor <id>         A Watch Face Format flavor (a preset of its configurations).
+        --weather <place>     Where the weather is (Open-Meteo: free, no key): a place name or
+                              <lat>,<lon>; default, the city of the host's time zone; off for
+                              none.
         --screensaver         Full screen, closed by any input (also `/s`, as a Windows .scr).
         --still <png>         No window: write the face to <png> every minute, for a widget.
           --still-every <s>   Every <s> seconds instead (aligned to the clock).

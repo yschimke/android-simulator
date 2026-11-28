@@ -61,6 +61,11 @@ internal class LiveReload(
    * classes, resources and test APK, of [module] alone (`--android-test`).
    */
   private val androidTest: Boolean = false,
+  /**
+   * Compiles an edit's `.kt` files without Gradle once a build has shown it how ([WarmCompiler]);
+   * null compiles every reload with Gradle (`--no-warm-compile`).
+   */
+  private val warm: WarmCompiler? = null,
   /** Runs Gradle tasks; the Tooling API unless a test stands in. */
   private val runner: ((List<String>) -> Build)? = null,
 ) : AutoCloseable {
@@ -187,7 +192,7 @@ internal class LiveReload(
     // module's own compiler plugins), so only the diff runs. Nothing links resources: a resource
     // edit needs a compiling reload.
     val build =
-      if (compile) run(compileTasks)
+      if (compile) compile()
       else Build(ok = true, ms = 0, tasks = emptyList(), errors = emptyList())
     if (!build.ok) return Plan.Failed(build)
     val start = System.nanoTime()
@@ -344,6 +349,28 @@ internal class LiveReload(
     return Plan.Rebuild(combined, apk, reason)
   }
 
+  /**
+   * The edit compiled: by the [warm] compiler when it can, otherwise by Gradle's compile tasks
+   * (which show the warm compiler the arguments for next time).
+   */
+  private fun compile(): Build {
+    when (val result = warm?.compile()) {
+      is WarmCompiler.Result.Compiled ->
+        return Build(
+          ok = true,
+          ms = result.ms,
+          tasks = listOf("warm compile of ${result.files.size} file(s)"),
+          errors = emptyList(),
+        )
+      is WarmCompiler.Result.Fallback ->
+        log(
+          "compose-preview android-simulator: warm compile: ${result.reason}; compiling with Gradle",
+        )
+      null -> {}
+    }
+    return run(compileTasks)
+  }
+
   /** Runs [tasks], capturing the build's output for the errors a failure reports. */
   /**
    * Whether builds ask for Gradle's configuration cache, which saves about half a second of each
@@ -356,7 +383,7 @@ internal class LiveReload(
 
   fun run(tasks: List<String>): Build {
     runner?.let {
-      return it(tasks)
+      return it(tasks).also { build -> if (build.ok) warm?.built() else warm?.failed() }
     }
     if (configurationCache) {
       val (build, output) = runOnce(tasks, gradleArguments + "--configuration-cache")
@@ -375,14 +402,18 @@ internal class LiveReload(
   private fun runOnce(tasks: List<String>, arguments: List<String>): Pair<Build, String> {
     val start = System.nanoTime()
     val output = TailBuffer()
+    // The warm compiler reads each compilation's arguments from the build's output.
+    val sink: OutputStream = warm?.Lines(output) ?: output
     val ok =
       try {
         connection
           .newBuild()
           .forTasks(*tasks.toTypedArray())
-          .withArguments(arguments)
-          .setStandardOutput(output)
-          .setStandardError(output)
+          .withArguments(
+            if (warm != null) arguments + WarmCompiler.ARGUMENTS_PROPERTY else arguments,
+          )
+          .setStandardOutput(sink)
+          .setStandardError(sink)
           .run()
         true
       } catch (e: BuildException) {
@@ -392,6 +423,7 @@ internal class LiveReload(
         false
       }
     val ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+    if (ok) warm?.built() else warm?.failed()
     val errors = if (ok) emptyList() else output.errorLines()
     log(
       "compose-preview android-simulator: gradle ${tasks.joinToString(" ")}: ${if (ok) "ok" else "FAILED"} in $ms ms",
@@ -543,6 +575,7 @@ internal class LiveReload(
 
   override fun close() {
     runCatching { connection.close() }
+    warm?.close()
   }
 
   /**

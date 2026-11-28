@@ -3,13 +3,17 @@ package ee.schimke.composeai.cli.simulator
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DeskClock
+import ee.schimke.composeai.cli.simulator.desktop.DeskClockComplications
+import ee.schimke.composeai.cli.simulator.desktop.DeskClockStyle
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockWindow
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
+import ee.schimke.composeai.cli.simulator.desktop.HostData
 import ee.schimke.composeai.cli.simulator.desktop.OpenCommand
+import ee.schimke.composeai.cli.simulator.desktop.OpenMeteo
 import ee.schimke.composeai.cli.simulator.desktop.Screensaver
 import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
 import ee.schimke.composeai.cli.simulator.desktop.StillWriter
@@ -1797,15 +1801,61 @@ class AndroidSimulatorCommand(
               }
             },
           windowFactory = windowFactory,
-          deskClock = face,
-          complications =
-            args.flagValuesAll("--complication").map { spec ->
-              val slot = spec.substringBefore('=').toIntOrNull()
-              val component = spec.substringAfter('=', "")
-              if (slot == null || component.isEmpty()) {
-                fail("--complication takes <slot>=<package>/<class>, not $spec")
-              }
-              slot to component
+          deskClockStyle =
+            face?.let {
+              val values =
+                args.flagValuesAll("--style").associate { spec ->
+                  DeskClockStyle.parseStyle(spec)
+                    ?: fail("--style takes <setting>=<option>, not $spec")
+                }
+              val flavor = args.flagValue("--flavor")
+              val stateFile = desktopProfile?.dir?.let { File(it, DESK_CLOCK_STYLE) }
+              val factory:
+                (
+                  (JsonObject) -> java.util.concurrent.CompletableFuture<JsonObject>,
+                ) -> DeskClockStyle =
+                { send ->
+                  DeskClockStyle(send, PairedLaunch::log, values, flavor, stateFile)
+                }
+              factory
+            },
+          deskClockComplications =
+            face?.let { f ->
+              val choices =
+                args.flagValuesAll("--complication").associate { spec ->
+                  DeskClockComplications.parseChoice(spec)
+                    ?: fail(
+                      "--complication takes <slot>=weather|battery|sun|none|<package>/<class>[@<type>], not $spec",
+                    )
+                }
+              // `--weather <place|lat,lon|off>`; by default the city of the host's time zone.
+              val place =
+                when (val w = args.flagValue("--weather")) {
+                  null -> HostData.placeOfZone()
+                  "off",
+                  "none" -> null
+                  else -> w
+                }
+              val openMeteo =
+                System.getenv(OPEN_METEO_ENV)
+                  ?.takeIf { it.isNotBlank() }
+                  ?.let { OpenMeteo(forecastBase = it, geocodingBase = it) } ?: OpenMeteo()
+              val factory:
+                (
+                  (JsonObject) -> java.util.concurrent.CompletableFuture<JsonObject>,
+                ) -> DeskClockComplications =
+                { send ->
+                  DeskClockComplications(
+                    f,
+                    send,
+                    PairedLaunch::log,
+                    launchChoices = choices,
+                    stateFile = desktopProfile?.dir?.let { File(it, DESK_CLOCK_COMPLICATIONS) },
+                    weatherPlace = place,
+                    weather = openMeteo,
+                  )
+                }
+              factory
             },
         )
       desktopSession = session
@@ -2392,14 +2442,27 @@ class AndroidSimulatorCommand(
       (args.flagValue("--module") ?: "app").let { if (it.startsWith(":")) it else ":$it" }
     val workDir = java.nio.file.Files.createTempDirectory("compose-preview-live").toFile()
     Runtime.getRuntime().addShutdownHook(Thread { workDir.deleteRecursively() })
-    return LiveReload(
-      projectDir = project,
-      module = module,
-      variant = args.flagValue("--variant") ?: "debug",
-      gradleArguments = args.flagValuesAll("--gradle-arg"),
-      workDir = workDir,
-      log = { System.err.println(it) },
-    )
+    lateinit var live: LiveReload
+    val warm =
+      if ("--no-warm-compile" in args) null
+      else
+        WarmCompiler(
+          projectDir = project,
+          workDir = File(workDir, "warm"),
+          log = { System.err.println(it) },
+          sourceDirs = { live.sourceDirs() },
+        )
+    live =
+      LiveReload(
+        projectDir = project,
+        module = module,
+        variant = args.flagValue("--variant") ?: "debug",
+        gradleArguments = args.flagValuesAll("--gradle-arg"),
+        workDir = workDir,
+        log = { System.err.println(it) },
+        warm = warm,
+      )
+    return live
   }
 
   /**
@@ -2443,6 +2506,14 @@ class AndroidSimulatorCommand(
     private const val SCREENSAVER_AMBIENT_AFTER_S = 60
     /** The desk clock's place and size, kept in the face's profile. */
     private const val DESK_CLOCK_STATE = "desk-clock.json"
+    /** Its face style's choices, kept in the face's profile. */
+    private const val DESK_CLOCK_STYLE = "desk-clock-style.json"
+    /** Its complication slots' choices, kept in the face's profile. */
+    private const val DESK_CLOCK_COMPLICATIONS = "desk-clock-complications.json"
+    /**
+     * Another Open-Meteo (a mirror, a self-hosted one, a test's stub) for the desk clock's weather.
+     */
+    private const val OPEN_METEO_ENV = "ANDROID_SIMULATOR_OPEN_METEO_URL"
     /** The command's name: `compose-preview android-simulator`. */
     const val NAME = "android-simulator"
 
@@ -3165,6 +3236,10 @@ class AndroidSimulatorCommand(
         --module <name>       With --project: the app module (default app).
         --variant <name>      With --project: the variant (default debug).
         --live                With --project: reload after every edit to the sources.
+        --no-warm-compile     With --project: compile every reload with Gradle. By default an
+                              edit to .kt files alone compiles those files in a warm Kotlin
+                              compiler (the project's own version, from the Gradle cache), and
+                              Gradle compiles whatever that cannot.
         --gradle-arg <arg>    With --project: a Gradle argument (repeatable), e.g.
                               --max-workers=2 or --configuration-cache.
         --standby             Keep a second simulator JVM prepared up to the app's own code,
