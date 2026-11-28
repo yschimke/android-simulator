@@ -330,6 +330,54 @@ class WarmCompilerTest {
   }
 
   @Test
+  fun `a new enum constant or subtype of the module's types goes to Gradle`() = fixture { root ->
+    val compiler = compiler(root)
+    val module = File(root, "module")
+    val out = File(root, "out")
+    fun enumClass(vararg constants: String): ByteArray {
+      val writer = ClassWriter(0)
+      writer.visit(
+        Opcodes.V17,
+        Opcodes.ACC_PUBLIC or Opcodes.ACC_ENUM or Opcodes.ACC_FINAL,
+        "app/Mode",
+        null,
+        "java/lang/Enum",
+        null,
+      )
+      for (constant in constants) {
+        writer
+          .visitField(
+            Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC or Opcodes.ACC_FINAL or Opcodes.ACC_ENUM,
+            constant,
+            "Lapp/Mode;",
+            null,
+            null,
+          )
+          .visitEnd()
+      }
+      writer.visitEnd()
+      return writer.toByteArray()
+    }
+    module.writeClass("app/Mode.class", enumClass("ON", "OFF"))
+    out.writeClass("app/Mode.class", enumClass("ON", "OFF", "AUTO"))
+    val constant = assertNotNull(compiler.abiChange(out, module))
+    assertTrue("new enum constant" in constant, constant)
+    out.deleteRecursively()
+
+    // A new subclass of the module's (maybe sealed) type, and one of a library type.
+    module.writeClass("app/State.class", classBytes("app/State"))
+    out.writeClass(
+      "app/State\$Error.class",
+      classBytes("app/State\$Error", superName = "app/State"),
+    )
+    val subtype = assertNotNull(compiler.abiChange(out, module))
+    assertTrue("new subtype of app/State" in subtype, subtype)
+    out.deleteRecursively()
+    out.writeClass("app/Helper.class", classBytes("app/Helper", superName = "java/lang/Thread"))
+    assertNull(compiler.abiChange(out, module), "a library type's subtype")
+  }
+
+  @Test
   fun `a new class compiles without a check`() = fixture { root ->
     val out =
       File(root, "out").apply { writeClass("app/Brand\$New.class", classBytes("app/Brand\$New")) }

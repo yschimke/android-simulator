@@ -309,7 +309,20 @@ internal class WarmCompiler(
       .filter { it.isFile && it.name.endsWith(".class") }
       .forEach { file ->
         val name = file.relativeTo(out).invariantSeparatorsPath
-        val old = File(outputDir, name).takeIf { it.isFile } ?: return@forEach
+        val old = File(outputDir, name).takeIf { it.isFile }
+        if (old == null) {
+          // A new subtype of one of the module's types: a `when` over that type in another file
+          // may be exhaustive (a sealed type's), and is not compiled again. Anonymous classes are
+          // the file's own.
+          if (anonymous(name)) return@forEach
+          Abi.supertypes(file.readBytes())
+            .firstOrNull { File(outputDir, "$it.class").isFile }
+            ?.let {
+              return "${name.removeSuffix(".class")} is a new subtype of $it, which other files " +
+                "may match exhaustively"
+            }
+          return@forEach
+        }
         val before = Abi.of(old.readBytes(), strict)
         val after = Abi.of(file.readBytes(), strict)
         if (before.header != after.header)
@@ -324,16 +337,20 @@ internal class WarmCompiler(
         (before.members - after.members).firstOrNull()?.let {
           return "${name.removeSuffix(".class")}.${it.substringBefore(' ')} changed or was removed"
         }
-        // A new abstract member is one the unchanged implementations in other files lack.
-        (after.members - before.members)
-          .firstOrNull { member ->
-            member.split(' ').getOrNull(1)?.toIntOrNull()?.let {
-              it and Opcodes.ACC_ABSTRACT != 0
-            } == true
+        // A new abstract member is one the unchanged implementations in other files lack; a new
+        // enum constant is one an exhaustive `when` in another file does not handle.
+        for (member in after.members - before.members) {
+          val tokens = member.split(' ')
+          val method = tokens[0].contains('(')
+          val access = tokens.getOrNull(if (method) 1 else 2)?.toIntOrNull() ?: continue
+          if (method && access and Opcodes.ACC_ABSTRACT != 0) {
+            return "${name.removeSuffix(".class")}.${tokens[0]} is a new abstract member"
           }
-          ?.let {
-            return "${name.removeSuffix(".class")}.${it.substringBefore(' ')} is a new abstract member"
+          if (!method && access and Opcodes.ACC_ENUM != 0) {
+            return "${name.removeSuffix(".class")}.${tokens[0]} is a new enum constant, which an " +
+              "exhaustive `when` in another file does not handle"
           }
+        }
       }
     return null
   }
@@ -462,6 +479,12 @@ internal class WarmCompiler(
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
           )
         return Abi("$header$classAnnotations", members)
+      }
+
+      /** A class's superclass and interfaces. */
+      fun supertypes(bytes: ByteArray): List<String> {
+        val reader = ClassReader(bytes)
+        return listOfNotNull(reader.superName) + reader.interfaces
       }
 
       private fun annotation(into: StringBuilder, descriptor: String): AnnotationVisitor =

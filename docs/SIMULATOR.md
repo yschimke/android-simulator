@@ -2251,8 +2251,10 @@ Gradle compiles instead, and the reload's `build` says why:
 - when an edit changes what other files use: a class's declaration; a non-private member's
   signature, access or constant value, or a synthetic entry point such as a function's `$default`
   (its default arguments), removed or changed; a new abstract member, which the other files'
-  implementations lack; or a named class removed or renamed (a removed anonymous class, which only
-  its file used, is deleted);
+  implementations lack; a new enum constant, or a new class extending or implementing one of the
+  module's types (a sealed type's new subtype), which an exhaustive `when` in another file does
+  not handle; or a named class removed or renamed (a removed anonymous class, which only its file
+  used, is deleted);
 - in a module an annotation processor reads (its compilation includes KSP or kapt output), when
   any declaration, private ones included, or an annotation value changes: the processor's output
   would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
