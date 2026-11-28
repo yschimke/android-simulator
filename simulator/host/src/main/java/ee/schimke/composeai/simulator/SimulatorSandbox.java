@@ -198,6 +198,10 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services utilities (ProviderInstaller, Trusted Time, Block Store).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class);
           // Play services Cast (CastContext, CastButtonFactory, SessionManager, CastSession,
           // CastDevice, RemoteMediaClient).
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.class,
@@ -223,7 +227,11 @@ public final class SimulatorSandbox {
           // Play Core (In-App Updates and In-App Reviews).
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
-          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class);
+          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
+          // Play Install Referrer.
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.class,
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.ShadowBuilder
+              .class);
     }
     if (imageProfile.supportsHealthConnect(apiLevel)) {
       shadows.addShadowClasses(
@@ -477,6 +485,11 @@ public final class SimulatorSandbox {
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
       builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.PROVIDER_INSTALLER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.TRUSTED_TIME);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.BLOCKSTORE);
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.CAST_CONTEXT);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastButtonFactory.CAST_BUTTON_FACTORY);
@@ -511,6 +524,11 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient
+              .INSTALL_REFERRER_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.BUILDER);
     }
     if (imageProfile.supportsHealthConnect(apiLevel)) {
       builder.addInstrumentedClass(
