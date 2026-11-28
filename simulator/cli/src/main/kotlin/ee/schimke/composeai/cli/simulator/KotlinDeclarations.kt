@@ -20,6 +20,7 @@ import kotlin.metadata.Visibility
 import kotlin.metadata.declaresDefaultValue
 import kotlin.metadata.isConst
 import kotlin.metadata.isData
+import kotlin.metadata.isDefinitelyNonNull
 import kotlin.metadata.isExternal
 import kotlin.metadata.isFunInterface
 import kotlin.metadata.isInfix
@@ -54,6 +55,10 @@ internal class KotlinDeclarations(
   val abstract: Set<String>,
   val names: Map<String, String>,
 ) {
+  /** Whether these are a file's top-level declarations, which the package's other files share. */
+  val topLevel: Boolean
+    get() = header == "file" || header.startsWith("part ")
+
   companion object {
     /**
      * The declarations in a `@kotlin.Metadata` annotation's values ([values], by the annotation's
@@ -281,7 +286,14 @@ internal class KotlinDeclarations(
         if (type.arguments.isEmpty()) ""
         else type.arguments.joinToString(", ", "<", ">") { projection(it, params) }
       val outer = type.outerType?.let { "${type(it, params)}." } ?: ""
-      return "$outer$classifier$arguments${if (type.isNullable) "?" else ""}"
+      // `T & Any`: a type parameter's definitely non-null use.
+      val nullability =
+        when {
+          type.isNullable -> "?"
+          type.isDefinitelyNonNull -> " & Any"
+          else -> ""
+        }
+      return "$outer$classifier$arguments$nullability"
     }
 
     private fun projection(projection: KmTypeProjection, params: List<KmTypeParameter>): String {

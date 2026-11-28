@@ -554,9 +554,12 @@ internal class WarmCompiler(
         if (before.header != after.header)
           return "${name.removeSuffix(".class")}'s declaration changed (its JVM class header)"
         if (!strict)
-          kotlinChange(name.removeSuffix(".class"), before, after)?.let {
-            return it
-          }
+          kotlinChange(name.removeSuffix(".class"), before, after) {
+              topLevelNames(outputDir, name)
+            }
+            ?.let {
+              return it
+            }
         if (strict && before.members != after.members) {
           val changed = (before.members - after.members) + (after.members - before.members)
           return "${name.removeSuffix(".class")}.${changed.first().substringBefore(' ')} " +
@@ -592,7 +595,13 @@ internal class WarmCompiler(
    * implementations in other files lack it) or an overload of one there was (a call in another file
    * may now resolve to it). When either side's metadata cannot be read, any change is one.
    */
-  private fun kotlinChange(name: String, before: Abi, after: Abi): String? {
+  private fun kotlinChange(
+    name: String,
+    before: Abi,
+    after: Abi,
+    /** The top-level declarations of the package's other files, which an overload competes with. */
+    packageNames: () -> Set<String>,
+  ): String? {
     val old = before.kotlin
     val new = after.kotlin
     if (old == null || new == null) {
@@ -606,14 +615,33 @@ internal class WarmCompiler(
     (old.members - new.members).firstOrNull()?.let {
       return "$name.${old.names[it]} changed or was removed (its Kotlin signature: $it)"
     }
-    val existing = old.names.values.toSet()
-    for (member in new.members - old.members) {
+    val added = new.members - old.members
+    if (added.isEmpty()) return null
+    val existing = old.names.values.toMutableSet()
+    if (new.topLevel) existing += packageNames()
+    for (member in added) {
       val memberName = new.names.getValue(member)
       if (member in new.abstract) return "$name.$memberName is a new abstract member"
       if (memberName in existing)
         return "$name.$memberName is a new overload, which calls in other files may now resolve to"
     }
     return null
+  }
+
+  /**
+   * The names of the top-level functions, properties and type aliases of [outputDir]'s other files
+   * in [name]'s package (its file facades), as their metadata declares them.
+   */
+  private fun topLevelNames(outputDir: File, name: String): Set<String> {
+    val dir = File(outputDir, name).parentFile ?: return emptySet()
+    val own = File(outputDir, name).name
+    return dir
+      .listFiles { f -> f.isFile && f.name.endsWith(".class") && f.name != own }
+      .orEmpty()
+      .flatMap { file ->
+        Abi.of(file.readBytes()).kotlin?.takeIf { it.topLevel }?.names?.values.orEmpty()
+      }
+      .toSet()
   }
 
   /**

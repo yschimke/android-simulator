@@ -16,9 +16,12 @@ import kotlin.metadata.KmEnumEntry
 import kotlin.metadata.KmFunction
 import kotlin.metadata.KmPackage
 import kotlin.metadata.KmType
+import kotlin.metadata.KmTypeParameter
 import kotlin.metadata.KmValueParameter
+import kotlin.metadata.KmVariance
 import kotlin.metadata.Modality
 import kotlin.metadata.Visibility
+import kotlin.metadata.isDefinitelyNonNull
 import kotlin.metadata.isNegated
 import kotlin.metadata.isNullCheckPredicate
 import kotlin.metadata.isNullable
@@ -522,6 +525,17 @@ class WarmCompilerTest {
           }
       }
     assertNotNull(check(file(contracted), file(checked)), "a contract removed")
+    val nonNull =
+      KmType().apply {
+        classifier = KmClassifier.TypeParameter(0)
+        isDefinitelyNonNull = true
+      }
+    val plain = KmType().apply { classifier = KmClassifier.TypeParameter(0) }
+    fun generic(returns: KmType) =
+      function("value", returns, "x" to plain) {
+        typeParameters += KmTypeParameter("T", 0, KmVariance.INVARIANT)
+      }
+    assertNotNull(check(file(generic(nonNull)), file(generic(plain))), "`T & Any` to `T`")
 
     // Added declarations: new tests, new helpers.
     assertNull(check(file(value), file(value, function("other"))), "a new function")
@@ -561,6 +575,40 @@ class WarmCompilerTest {
       ),
       "a new enum entry, which an exhaustive `when` elsewhere lacks",
     )
+  }
+
+  @Test
+  fun `a new top-level overload of another file's function goes to Gradle`() = fixture { root ->
+    val module = File(root, "module")
+    // `pick(Any)` in A.kt; B.kt gains `pick(String)`, which a call `pick("x")` elsewhere now takes.
+    module.writeClass(
+      "app/AKt.class",
+      kotlinClass(
+        "app/AKt",
+        file(function("pick", type("kotlin/Unit"), "x" to type("kotlin/Any"))),
+      ),
+    )
+    module.writeClass("app/BKt.class", kotlinClass("app/BKt", file(function("other"))))
+    File(root, "out")
+      .writeClass(
+        "app/BKt.class",
+        kotlinClass(
+          "app/BKt",
+          file(
+            function("other"),
+            function("pick", type("kotlin/Unit"), "x" to type("kotlin/String")),
+          ),
+        ),
+      )
+    val change = assertNotNull(compiler(root).abiChange(File(root, "out"), module))
+    assertTrue("app/BKt.pick is a new overload" in change, change)
+
+    File(root, "out")
+      .writeClass(
+        "app/BKt.class",
+        kotlinClass("app/BKt", file(function("other"), function("fresh"))),
+      )
+    assertNull(compiler(root).abiChange(File(root, "out"), module), "a name new to the package")
   }
 
   @Test
