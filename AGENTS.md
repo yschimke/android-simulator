@@ -1,0 +1,43 @@
+# AGENTS.md
+
+This repository owns `android-simulator`: the Robolectric-backed Android app simulator runtime
+(`simulator/core`, `simulator/wearable`, `simulator/mobile`, `simulator/wear`,
+`simulator/gms-auth`, `simulator/firebase*`, `simulator/host`), its host controller and virtual
+ADB/gRPC device CLI (`simulator/cli`), and the desktop `host-natives/` library recipes. Extracted
+from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
+
+## Enforced rules
+
+- Git history attributes work only to the human committer. Never add an AI `Co-authored-by:`
+  trailer or use an agent identity as author/committer, in a commit or in a PR title or body.
+  [`agent-attribution-scan.sh`](.github/scripts/agent-attribution-scan.sh) is the definition, run
+  by the local hooks (`scripts/install-git-hooks.sh`) and the `No Agent Attribution` workflow.
+  `Yuri Schimke <yuri@schimke.ee>` is this repository's human identity; `github-actions[bot]` and
+  `renovate[bot]` are exempt bot accounts.
+- Branch names use `agent/...`.
+- Commit subjects and PR titles use Conventional Commits; PRs are squash-merged and release-please
+  reads the title.
+- Run `./gradlew ktfmtFormat` before committing Kotlin changes; CI runs `ktfmtCheckAll`.
+- Immediately before every push, fetch `origin main` and confirm the branch or PR has not merged.
+- Open or update a PR automatically after a completed coding change. Merge only when explicitly
+  requested.
+
+## Review guidelines
+
+- **Do not report commit author, committer or `Co-authored-by:` findings.** Your review sandbox
+  applies the pull request as a new commit under your own identity, so any identity you read from
+  a local `git log` is yours, not the author's. Attribution is enforced by the
+  `No Agent Attribution` CI gate; leave it out of reviews entirely.
+
+## Building and testing
+
+```sh
+./gradlew ktfmtCheckAll check :simulator-cli:distTar
+python3 -m unittest discover -s host-natives -p 'test_*.py'
+```
+
+## Releasing
+
+`release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
+`android-simulator-<version>.tar.gz` (containing `bin/android-simulator`, `lib/`, `lib-simulator/`,
+and `lib-dex2jar/`), then publishes the release.

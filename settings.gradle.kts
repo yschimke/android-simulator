@@ -1,0 +1,63 @@
+pluginManagement {
+  includeBuild("build-logic")
+  repositories {
+    gradlePluginPortal()
+    google()
+    mavenCentral()
+  }
+}
+
+dependencyResolutionManagement {
+  repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+  repositories {
+    google()
+    mavenCentral()
+    maven("https://repo.gradle.org/gradle/libs-releases")
+  }
+}
+
+rootProject.name = "android-simulator"
+
+include(":simulator-core")
+
+project(":simulator-core").projectDir = file("simulator/core")
+
+include(":simulator-wearable")
+
+project(":simulator-wearable").projectDir = file("simulator/wearable")
+
+include(":simulator-mobile")
+
+project(":simulator-mobile").projectDir = file("simulator/mobile")
+
+include(":simulator-wear")
+
+project(":simulator-wear").projectDir = file("simulator/wear")
+
+include(":simulator-gms-auth")
+
+project(":simulator-gms-auth").projectDir = file("simulator/gms-auth")
+
+include(":simulator-firebase")
+
+project(":simulator-firebase").projectDir = file("simulator/firebase")
+
+include(":simulator-firebase-emulator")
+
+project(":simulator-firebase-emulator").projectDir = file("simulator/firebase-emulator")
+
+include(":simulator-firebase-messaging")
+
+project(":simulator-firebase-messaging").projectDir = file("simulator/firebase-messaging")
+
+include(":simulator-firebase-telemetry")
+
+project(":simulator-firebase-telemetry").projectDir = file("simulator/firebase-telemetry")
+
+include(":simulator-host")
+
+project(":simulator-host").projectDir = file("simulator/host")
+
+include(":simulator-cli")
+
+project(":simulator-cli").projectDir = file("simulator/cli")

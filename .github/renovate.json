@@ -1,0 +1,45 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>yschimke/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "Skip -compat and -SNAPSHOT Gradle artifacts.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "allowedVersions": "!/(-compat|-SNAPSHOT)$/"
+    },
+    {
+      "description": "Remote Compose artifacts resolve from Google Maven on released alpha coordinates and are bumped deliberately as a set.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "/^androidx\\.compose\\.remote($|[.:])/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Group GitHub Actions pin bumps into one PR.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github-actions"
+    },
+    {
+      "description": "Update compose-preview-contracts BOM independently as soon as a release ships.",
+      "matchPackageNames": [
+        "ee.schimke.composeai:compose-preview-contracts-bom"
+      ],
+      "groupName": "compose-preview-contracts",
+      "rangeStrategy": "pin",
+      "enabled": true,
+      "schedule": [
+        "at any time"
+      ],
+      "minimumReleaseAge": null
+    }
+  ]
+}
