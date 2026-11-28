@@ -205,18 +205,18 @@ public final class Session {
     int apiLevel = Build.VERSION.SDK_INT;
     if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
       if (DataLayerLink.enabled()) DataLayer.attach(protocol);
+      ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
       ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
+      ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
       ee.schimke.composeai.simulator.gms.location.GmsLocation.install(app);
       ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
-      ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
       ee.schimke.composeai.simulator.gms.nearby.GmsNearby.install(app);
-      ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-      ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
-      ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
@@ -574,17 +574,19 @@ public final class Session {
       case "appfunctions":
       case "setprop":
       case "sysprops":
+      case "ads":
       case "auth":
-      case "gmsLocation":
       case "billing":
-      case "maps":
-      case "playCore":
-      case "pay":
-      case "nearby":
-      case "gmsHome":
-      case "referrer":
       case "blockstore":
+      case "cast":
+      case "gmsHome":
+      case "gmsLocation":
       case "healthConnect":
+      case "maps":
+      case "nearby":
+      case "pay":
+      case "playCore":
+      case "referrer":
       case "scanner":
         return true;
       default:
@@ -610,14 +612,14 @@ public final class Session {
       emulated = WearHealthServices.current().command(c);
     }
     if (emulated == null
+        && "ads".equals(name)
+        && ee.schimke.composeai.simulator.gms.ads.GmsAds.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
+    }
+    if (emulated == null
         && "auth".equals(name)
         && ee.schimke.composeai.simulator.gms.auth.GmsAuth.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.auth.GmsAuth.current().command(c);
-    }
-    if (emulated == null
-        && "gmsLocation".equals(name)
-        && ee.schimke.composeai.simulator.gms.location.GmsLocation.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.location.GmsLocation.current().command(c);
     }
     if (emulated == null
         && "billing".equals(name)
@@ -625,14 +627,34 @@ public final class Session {
       emulated = ee.schimke.composeai.simulator.play.billing.PlayBillingService.current().command(c);
     }
     if (emulated == null
+        && "blockstore".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
+    }
+    if (emulated == null
+        && "cast".equals(name)
+        && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
+    }
+    if (emulated == null
+        && "gmsLocation".equals(name)
+        && ee.schimke.composeai.simulator.gms.location.GmsLocation.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.location.GmsLocation.current().command(c);
+    }
+    if (emulated == null
+        && "healthConnect".equals(name)
+        && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
+      emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
+    }
+    if (emulated == null
         && "maps".equals(name)
         && ee.schimke.composeai.simulator.gms.maps.GmsMaps.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.maps.GmsMaps.current().command(c);
     }
     if (emulated == null
-        && "playCore".equals(name)
-        && ee.schimke.composeai.simulator.play.core.PlayCore.current() != null) {
-      emulated = ee.schimke.composeai.simulator.play.core.PlayCore.current().command(c);
+        && "nearby".equals(name)
+        && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
     }
     if (emulated == null
         && "pay".equals(name)
@@ -640,29 +662,15 @@ public final class Session {
       emulated = ee.schimke.composeai.simulator.gms.pay.GmsPay.current().command(c);
     }
     if (emulated == null
-        && "ads".equals(name)
-        && ee.schimke.composeai.simulator.gms.ads.GmsAds.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
+        && "playCore".equals(name)
+        && ee.schimke.composeai.simulator.play.core.PlayCore.current() != null) {
+      emulated = ee.schimke.composeai.simulator.play.core.PlayCore.current().command(c);
     }
     if (emulated == null
-        && "nearby".equals(name)
-        && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
         && "referrer".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
       emulated =
           ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current().command(c);
-    }
-    if (emulated == null
-        && "blockstore".equals(name)
-        && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
-        && "healthConnect".equals(name)
-        && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
-      emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
-        && "cast".equals(name)
-        && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
     }
     if (emulated == null
         && "scanner".equals(name)
