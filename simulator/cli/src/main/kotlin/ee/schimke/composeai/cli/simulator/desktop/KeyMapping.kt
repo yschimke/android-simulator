@@ -9,24 +9,32 @@ import java.awt.event.KeyEvent
  */
 internal object KeyMapping {
 
-  /** An Android key, by its `KEYCODE_` name, with the modifier it is pressed with, if any. */
-  data class Key(val name: String, val meta: String? = null)
+  private val CTRL = listOf("ctrl")
+
+  /**
+   * An Android key, by its `KEYCODE_` name, with the modifiers it is pressed with (`key`'s meta).
+   */
+  data class Key(val name: String, val meta: List<String> = emptyList())
 
   /**
    * The Android key for AWT's [keyCode], pressed with the platform's shortcut modifier (Ctrl, or ⌘
-   * on macOS) when [shortcut]; null for a key the simulator should not hear, or one that types a
+   * on macOS) when [shortcut] and with Shift when [shift], so Shift+arrows extend a selection and
+   * Shift+Tab moves focus back; null for a key the simulator should not hear, or one that types a
    * character instead.
    */
-  fun key(keyCode: Int, shortcut: Boolean): Key? {
+  fun key(keyCode: Int, shortcut: Boolean, shift: Boolean = false): Key? =
+    base(keyCode, shortcut)?.let { if (shift) it.copy(meta = it.meta + "shift") else it }
+
+  private fun base(keyCode: Int, shortcut: Boolean): Key? {
     if (shortcut) {
       // Android's text fields take these from a hardware keyboard with Ctrl held.
       return when (keyCode) {
-        KeyEvent.VK_A -> Key("A", "ctrl")
-        KeyEvent.VK_C -> Key("C", "ctrl")
-        KeyEvent.VK_V -> Key("V", "ctrl")
-        KeyEvent.VK_X -> Key("X", "ctrl")
-        KeyEvent.VK_Z -> Key("Z", "ctrl")
-        KeyEvent.VK_Y -> Key("Y", "ctrl")
+        KeyEvent.VK_A -> Key("A", CTRL)
+        KeyEvent.VK_C -> Key("C", CTRL)
+        KeyEvent.VK_V -> Key("V", CTRL)
+        KeyEvent.VK_X -> Key("X", CTRL)
+        KeyEvent.VK_Z -> Key("Z", CTRL)
+        KeyEvent.VK_Y -> Key("Y", CTRL)
         else -> null
       }
     }

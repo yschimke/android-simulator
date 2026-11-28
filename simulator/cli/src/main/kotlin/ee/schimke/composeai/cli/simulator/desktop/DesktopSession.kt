@@ -260,10 +260,12 @@ internal class DesktopSession(
     val command = buildJsonObject {
       put("cmd", "key")
       put("key", key.name)
-      key.meta?.let { put("meta", it) }
+      if (key.meta.isNotEmpty()) {
+        put("meta", kotlinx.serialization.json.JsonArray(key.meta.map(::JsonPrimitive)))
+      }
     }
     // A paste pastes what the host's clipboard holds now, not when the window was focused.
-    if (key.name == "V" && key.meta == "ctrl") {
+    if (key.name == "V" && "ctrl" in key.meta) {
       broker.syncClipboard().whenComplete { _, _ -> fire(command) }
     } else fire(command)
   }
