@@ -356,13 +356,16 @@ public final class PlayCore {
       }
     }
     if (registry == null || candidateKeys.isEmpty()) return false;
-    Integer requestCode = findRequestCode(registry, candidateKeys);
-    if (requestCode == null) return false;
+    String[] matchedKey = new String[1];
+    Integer requestCode = findRequestCode(registry, candidateKeys, matchedKey);
+    if (requestCode == null || matchedKey[0] == null) return false;
     Object finalRegistry = registry;
     int finalRequestCode = requestCode;
+    String finalKey = matchedKey[0];
     main.execute(
         () -> {
           try {
+            markKeyLaunched(finalRegistry, finalKey);
             Method dispatch =
                 finalRegistry
                     .getClass()
@@ -376,7 +379,26 @@ public final class PlayCore {
     return true;
   }
 
-  private static Integer findRequestCode(Object registry, List<String> keys) {
+  @SuppressWarnings("unchecked")
+  private static void markKeyLaunched(Object registry, String key) {
+    for (Class<?> c = registry.getClass(); c != null; c = c.getSuperclass()) {
+      for (Field f : c.getDeclaredFields()) {
+        String name = f.getName();
+        if (!"launchedKeys".equals(name) && !"mLaunchedKeys".equals(name)) continue;
+        try {
+          f.setAccessible(true);
+          Object raw = f.get(registry);
+          if (raw instanceof java.util.Collection<?>) {
+            ((java.util.Collection<String>) raw).add(key);
+            return;
+          }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+      }
+    }
+  }
+
+  private static Integer findRequestCode(Object registry, List<String> keys, String[] matchedKey) {
     for (Class<?> c = registry.getClass(); c != null; c = c.getSuperclass()) {
       for (Field f : c.getDeclaredFields()) {
         if (!java.util.Map.class.isAssignableFrom(f.getType())) continue;
@@ -387,7 +409,10 @@ public final class PlayCore {
           java.util.Map<?, ?> map = (java.util.Map<?, ?>) raw;
           for (String key : keys) {
             Object v = map.get(key);
-            if (v instanceof Integer) return (Integer) v;
+            if (v instanceof Integer) {
+              matchedKey[0] = key;
+              return (Integer) v;
+            }
           }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
         }

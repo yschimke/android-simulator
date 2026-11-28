@@ -127,21 +127,22 @@ public class PlayCoreTest {
     drain();
     assertTrue(infoTask.isSuccessful());
 
+    List<Integer> deliveredResults = new ArrayList<>();
     androidx.activity.result.ActivityResultRegistry registry =
         new androidx.activity.result.ActivityResultRegistry();
     androidx.activity.result.ActivityResultLauncher<Object> launcher =
-        registry.register("update_key", 901);
+        registry.register("update_key", 901, deliveredResults::add);
 
     assertTrue(manager.startUpdateFlowForResult(infoTask.getResult(), launcher, null));
     drain();
-    assertEquals(901, registry.lastRequestCode());
-    assertEquals(android.app.Activity.RESULT_OK, registry.lastResultCode());
+    assertEquals(List.of(android.app.Activity.RESULT_OK), deliveredResults);
 
     playCore.command(new JSONObject().put("updateFlowOutcome", "canceled"));
     assertTrue(manager.startUpdateFlowForResult(infoTask.getResult(), launcher, null));
     drain();
-    assertEquals(901, registry.lastRequestCode());
-    assertEquals(android.app.Activity.RESULT_CANCELED, registry.lastResultCode());
+    assertEquals(
+        List.of(android.app.Activity.RESULT_OK, android.app.Activity.RESULT_CANCELED),
+        deliveredResults);
   }
 
   @Test
