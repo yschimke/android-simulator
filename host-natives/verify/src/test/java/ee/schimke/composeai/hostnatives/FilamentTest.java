@@ -37,8 +37,9 @@ import org.robolectric.annotation.GraphicsMode;
  * the right way up.
  *
  * <p>The frame: the whole target cleared red, then a view over its bottom half (Filament's
- * viewports start bottom-left) filled by a blue skybox. Upright, the image's top half is red and
- * its bottom half blue.
+ * viewports start bottom-left) filled by a green skybox. Upright, the image's top half is red and
+ * its bottom half green. Green, not blue: a frame both upside down and with red and blue swapped
+ * would show red over blue as well, and so pass, which is how both went unseen on Linux.
  */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, manifest = Config.NONE)
@@ -71,7 +72,7 @@ public class FilamentTest {
     renderer.setClearOptions(new Renderer.ClearOptions(1, 0, 0, 1, 0, true, false));
 
     Scene scene = engine.createScene();
-    scene.setSkybox(new Skybox.Builder().color(0, 0, 1, 1).build(engine));
+    scene.setSkybox(new Skybox.Builder().color(0, 1, 0, 1).build(engine));
     Camera camera = engine.createCamera(EntityManager.get().create());
     View view = engine.createView();
     view.setScene(scene);
@@ -94,8 +95,10 @@ public class FilamentTest {
     assertNotNull("no frame reached the surface", frame);
     int top = frame.getPixel(WIDTH / 2, HEIGHT / 4);
     int bottom = frame.getPixel(WIDTH / 2, HEIGHT * 3 / 4);
-    assertTrue("top should be red: " + Integer.toHexString(top), red(top));
-    assertTrue("bottom should be blue: " + Integer.toHexString(bottom), blue(bottom));
+    String pixels =
+        " (top " + Integer.toHexString(top) + ", bottom " + Integer.toHexString(bottom) + ")";
+    assertTrue("top should be red" + pixels, red(top));
+    assertTrue("bottom should be green" + pixels, green(bottom));
 
     engine.destroyView(view);
     engine.destroyScene(scene);
@@ -166,7 +169,7 @@ public class FilamentTest {
     return Color.red(color) > 200 && Color.green(color) < 60 && Color.blue(color) < 60;
   }
 
-  private static boolean blue(int color) {
-    return Color.blue(color) > 200 && Color.red(color) < 60 && Color.green(color) < 60;
+  private static boolean green(int color) {
+    return Color.green(color) > 200 && Color.red(color) < 60 && Color.blue(color) < 60;
   }
 }

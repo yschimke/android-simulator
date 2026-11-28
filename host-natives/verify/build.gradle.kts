@@ -171,6 +171,9 @@ tasks.register<Test>("verifyFilament") {
     }
     systemProperty("java.library.path", filamentDir.absolutePath)
   }
+  // Filament's native log goes to android.util.Log (host/HostSurface.cpp); print it, so a failure
+  // such as an Engine that cannot be created shows its reason.
+  systemProperty("robolectric.logging", "stdout")
   mavenCache?.let { (url, user, token) ->
     systemProperty("robolectric.dependency.repo.url", "${url.trimEnd('/')}/central")
     systemProperty("robolectric.dependency.repo.username", user)
