@@ -1002,11 +1002,15 @@ field. A section for a command the device lacks (`auth` on an image without Goog
 `widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
 a malformed document or a command that fails stops the launch, so a typo is not a silent default.
 
-The Play services engines (`auth`, and the others as they take it up) read their section when
-they install, before `Application.onCreate`, so the app's first read already sees it, and treat it
-as their baseline: `auth` `clear` returns to it, not to the built-in default. Every other section
-is applied as a command when the session starts. In a Robolectric test the same entry point is
-`GmsAuth.current().configure(json)`, or `LaunchState.load(json)` before the engine installs.
+The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
+`gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
+`scanner`) read their section when they are created, before `Application.onCreate`, so the app's
+first read already sees it: owned purchases, Block Store entries and Health Connect records can be
+there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
+the built-in defaults, so a section cannot itself contain a `clear` (nor, for `auth`, an `sms`).
+Every other section is applied as a command when the session starts. In a Robolectric test, call
+`LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
+afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
 ### Home screen and widgets
 
