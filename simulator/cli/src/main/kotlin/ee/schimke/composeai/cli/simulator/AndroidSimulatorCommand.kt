@@ -124,20 +124,65 @@ class AndroidSimulatorCommand(
             .absoluteFile
         }
     if (adb && scenarioFile != null) fail("--adb and --scenario are not combined")
+    // `--project <dir> --android-test`: the module's androidTest suite from what the compiler
+    // wrote, over APKs converted once (ProjectTests). Built and compiled here, before anything
+    // below needs the APKs.
+    val androidTest = "--android-test" in args
+    if (androidTest) {
+      if (args.flagValue("--project") == null) {
+        fail("--android-test runs a --project's androidTest suite: add --project <dir>")
+      }
+      if (args.flagValue("--instrument") != null) {
+        fail("--android-test builds and compiles the test APK itself; drop --instrument")
+      }
+      if (environment.firstPositional(args) != null) {
+        fail("--android-test runs the --project's own app; drop the APK")
+      }
+    }
+    val projectTests =
+      if (androidTest) {
+        projectTests().run {
+          val prepared =
+            try {
+              prepare()
+            } finally {
+              close()
+            }
+          if (prepared == null) {
+            writeInstrumentError(
+              args.flagValue("--test-json"),
+              "the project's build failed; its errors are above",
+            )
+            fail("--android-test: the build failed")
+          }
+          this to prepared
+        }
+      } else null
+    val projectRun = projectTests?.second
+    projectRun?.let { run ->
+      System.err.println(
+        "compose-preview android-simulator: --android-test: " +
+          (run.built?.let { "built the APKs ($it)" }
+            ?: "${run.appChanged.size} app and ${run.testChanged.size} test class(es) " +
+              "compiled since the base") +
+          " in ${run.buildMs} ms",
+      )
+    }
     // `--instrument <test.apk>`: the instrumentation APK's tests, in the app's simulator, then
     // exit.
     val instrumentApk =
       args
         .flagValue("--instrument")
         ?.let { File(it).absoluteFile }
-        ?.also { if (!it.isFile) fail("no such --instrument APK: $it") }
+        ?.also { if (!it.isFile) fail("no such --instrument APK: $it") } ?: projectRun?.testApk
     if (instrumentApk != null) {
       val clash =
-        listOf(
+        listOfNotNull(
             "--control",
             "--scenario",
             "--adb",
-            "--project",
+            "--project".takeIf { !androidTest },
+            "--live",
             "--pair",
             "--install",
             "--app",
@@ -350,6 +395,7 @@ class AndroidSimulatorCommand(
     val apk =
       positional
         ?: appSpecs.firstOrNull()?.apk
+        ?: projectRun?.appApk
         ?: live?.let { reload ->
           System.err.println(
             "compose-preview android-simulator: building ${reload.assembleTask} for the APK to launch",
@@ -647,7 +693,11 @@ class AndroidSimulatorCommand(
       )
     }
     val instrumentClasses = instrumentApk?.let {
-      conversionOf(it, context = conversionOf(apk!!)).entry.classesJar
+      val converted = conversionOf(it, context = conversionOf(apk!!)).entry.classesJar
+      // --android-test: the tests compiled since the base, over the test APK's converted classes.
+      projectRun?.testOverlay?.let { overlay ->
+        projectTests!!.first.mergeTestJar(overlay, converted)
+      } ?: converted
     }
     val pair =
       args
@@ -980,7 +1030,7 @@ class AndroidSimulatorCommand(
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
             instrumentProperties(
-              instrumentApk,
+              projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
               args.flagValue("--tests"),
               args.flagValue("--test-report"),
@@ -1593,6 +1643,13 @@ class AndroidSimulatorCommand(
       finish(exit)
     }
 
+    // --android-test: the app's classes compiled since the base ahead of its converted jar, and its
+    // relinked resources when they changed, as a `reload` restarts with them.
+    val instrumentLaunch =
+      SimulatorSupervisor.Launch(
+        projectRun?.appResourceApk ?: effectiveHostApk,
+        listOfNotNull(projectRun?.appOverlay) + classes,
+      )
     if (instrumentApk != null && (shards > 1 || pool)) {
       finish(
         runShards(
@@ -1603,7 +1660,7 @@ class AndroidSimulatorCommand(
           pool,
         ) { index, dir ->
           commandFor(
-            SimulatorSupervisor.Launch(effectiveHostApk, listOf(classes)),
+            instrumentLaunch,
             options.copy(
               properties = InstrumentationShards.properties(options.properties, index, shards, dir),
             ),
@@ -1614,7 +1671,11 @@ class AndroidSimulatorCommand(
     if (control == null && live == null && scenarioFile == null) {
       // A window only: nothing to supervise, so the simulator has the terminal to itself.
       val command =
-        commandFor(SimulatorSupervisor.Launch(effectiveHostApk, listOf(classes)), options)
+        commandFor(
+          if (instrumentApk != null) instrumentLaunch
+          else SimulatorSupervisor.Launch(effectiveHostApk, listOf(classes)),
+          options,
+        )
       if (verbose)
         System.err.println("compose-preview android-simulator: ${command.joinToString(" ")}")
       val testJson = args.flagValue("--test-json")?.takeIf { instrumentApk != null }
@@ -2371,6 +2432,8 @@ class AndroidSimulatorCommand(
 
   /** `--project`: the app's Gradle build, for `reload` and `--live`. */
   private fun liveReload(): LiveReload? {
+    // --android-test uses the project for one test run (ProjectTests), not a reloading session.
+    if ("--android-test" in args) return null
     val project = args.flagValue("--project")?.let { File(it).absoluteFile } ?: return null
     if (!File(project, "settings.gradle.kts").isFile && !File(project, "settings.gradle").isFile) {
       fail("--project $project is not a Gradle build (no settings.gradle(.kts))")
@@ -2385,6 +2448,27 @@ class AndroidSimulatorCommand(
       variant = args.flagValue("--variant") ?: "debug",
       gradleArguments = args.flagValuesAll("--gradle-arg"),
       workDir = workDir,
+      log = { System.err.println(it) },
+    )
+  }
+
+  /**
+   * `--project <dir> --android-test`: the module's tests, from a base and the compiler's output.
+   */
+  private fun projectTests(): ProjectTests {
+    val project = args.flagValue("--project")!!.let { File(it).absoluteFile }
+    if (!File(project, "settings.gradle.kts").isFile && !File(project, "settings.gradle").isFile) {
+      fail("--project $project is not a Gradle build (no settings.gradle(.kts))")
+    }
+    val module =
+      (args.flagValue("--module") ?: "app").let { if (it.startsWith(":")) it else ":$it" }
+    val variant = args.flagValue("--variant") ?: "debug"
+    return ProjectTests(
+      projectDir = project,
+      module = module,
+      variant = variant,
+      gradleArguments = args.flagValuesAll("--gradle-arg"),
+      stateDir = ProjectTests.stateDir(composeAiCacheDir("simulator"), project, module, variant),
       log = { System.err.println(it) },
     )
   }
@@ -3065,6 +3149,10 @@ class AndroidSimulatorCommand(
                               against the app, inside the simulator, then exit 0 when all
                               pass. A prototype: AndroidJUnit4 runs on androidx.test's
                               device runner, on a thread of its own, the main thread looping.
+        --android-test        With --project: run the module's androidTest suite as
+                              --instrument does, from what the compiler wrote over APKs
+                              converted once. The first run builds both APKs; later runs
+                              compile, and only what packaging alone delivers rebuilds one.
         --tests <list>        With --instrument: Class or Class#method, comma-separated.
         --test-report <file>  With --instrument: also write a JUnit XML report.
         --test-json <file>    With --instrument: also write the results as JSON (each test's

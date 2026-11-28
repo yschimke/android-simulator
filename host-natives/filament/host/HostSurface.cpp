@@ -11,6 +11,12 @@
  *    and posted to the surface through Surface.lockHardwareCanvas(), the public Java API the
  *    simulator's SurfaceView already shows.
  *
+ * Renderer::readPixels hands back the frame upright, top row first (the OpenGL driver flips
+ * glReadPixels' bottom-up rows itself; see the diagram on Renderer::readPixels), as RGBA bytes.
+ * A Robolectric native-graphics bitmap holds its bytes in the host graphics runtime's order, which
+ * is not Android's RGBA everywhere (B, G, R, A on Linux, for one), so the order is probed from a
+ * bitmap once and each frame's bytes are put in it before copyPixelsFromBuffer.
+ *
  * Filament.cpp, Engine.cpp and Renderer.cpp are compiled unchanged: build.sh renames the JNI entry
  * points defined below (-D<name>=filament_upstream_<name>), and these call the originals.
  *
@@ -38,6 +44,7 @@
 #include "private/backend/VirtualMachineEnv.h"
 
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -68,6 +75,9 @@ struct HostSurface {
     bool srgb = false;  // encode each frame to sRGB as it is read back (see the top of the file)
 };
 
+/** How a bitmap holds a pixel's bytes under the host's graphics runtime (see the top). */
+enum class ByteOrder { UNKNOWN, RGBA, BGRA };
+
 /** Linear to sRGB, per 8-bit channel value: the transfer function an sRGB surface applies. */
 const std::array<uint8_t, 256>& srgbEncode() {
     static const std::array<uint8_t, 256> table = [] {
@@ -90,13 +100,12 @@ struct Java {
     jclass canvas;
     jmethodID getWidth;
     jmethodID getHeight;
-    jmethodID save;
-    jmethodID restore;
-    jmethodID scale;
     jmethodID drawBitmap;
     jclass bitmap;
     jmethodID createBitmap;
     jmethodID copyPixelsFromBuffer;
+    jmethodID copyPixelsToBuffer;
+    jmethodID eraseColor;
     jmethodID recycle;
     jobject argb8888;  // global ref: Bitmap.Config.ARGB_8888
     jclass log;
@@ -105,6 +114,7 @@ struct Java {
 
 Java gJava{};
 std::mutex gLock;
+std::atomic<ByteOrder> gByteOrder{ByteOrder::UNKNOWN};
 // Swap chain -> the surface it posts to. shared_ptr: a frame read back after its swap chain is
 // destroyed still holds its surface until it has been posted (or dropped).
 std::unordered_map<SwapChain*, std::shared_ptr<HostSurface>> gSurfaces;
@@ -137,9 +147,6 @@ void loadJava(JNIEnv* env) {
     gJava.canvas = globalClass(env, "android/graphics/Canvas");
     gJava.getWidth = env->GetMethodID(gJava.canvas, "getWidth", "()I");
     gJava.getHeight = env->GetMethodID(gJava.canvas, "getHeight", "()I");
-    gJava.save = env->GetMethodID(gJava.canvas, "save", "()I");
-    gJava.restore = env->GetMethodID(gJava.canvas, "restore", "()V");
-    gJava.scale = env->GetMethodID(gJava.canvas, "scale", "(FFFF)V");
     gJava.drawBitmap = env->GetMethodID(gJava.canvas, "drawBitmap",
             "(Landroid/graphics/Bitmap;FFLandroid/graphics/Paint;)V");
     gJava.bitmap = globalClass(env, "android/graphics/Bitmap");
@@ -147,6 +154,9 @@ void loadJava(JNIEnv* env) {
             "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
     gJava.copyPixelsFromBuffer = env->GetMethodID(gJava.bitmap, "copyPixelsFromBuffer",
             "(Ljava/nio/Buffer;)V");
+    gJava.copyPixelsToBuffer = env->GetMethodID(gJava.bitmap, "copyPixelsToBuffer",
+            "(Ljava/nio/Buffer;)V");
+    gJava.eraseColor = env->GetMethodID(gJava.bitmap, "eraseColor", "(I)V");
     gJava.recycle = env->GetMethodID(gJava.bitmap, "recycle", "()V");
     gJava.log = globalClass(env, "android/util/Log");
     gJava.println = env->GetStaticMethodID(gJava.log, "println",
@@ -187,10 +197,35 @@ void release(JNIEnv* env, HostSurface* host) {
     delete host;
 }
 
+/**
+ * The order [bitmap] (ARGB_8888, [width] x [height]) holds a pixel's bytes in: opaque red, copied
+ * out, tells. Leaves the bitmap red, until the first frame overwrites it. Android's RGBA if the
+ * probe fails.
+ */
+ByteOrder probeByteOrder(JNIEnv* env, jobject bitmap, uint32_t width, uint32_t height) {
+    env->CallVoidMethod(bitmap, gJava.eraseColor, (jint) 0xFFFF0000);
+    if (!cleared(env)) return ByteOrder::RGBA;
+    // copyPixelsToBuffer wants room for the whole bitmap.
+    size_t const size = (size_t) width * height * 4;
+    auto* pixels = static_cast<uint8_t*>(malloc(size));
+    if (!pixels) return ByteOrder::RGBA;
+    jobject buffer = env->NewDirectByteBuffer(pixels, (jlong) size);
+    env->CallVoidMethod(bitmap, gJava.copyPixelsToBuffer, buffer);
+    env->DeleteLocalRef(buffer);
+    // Red's 0xFF is the first byte in RGBA and the third in BGRA.
+    ByteOrder const order = cleared(env) && pixels[0] == 0 && pixels[2] == 0xFF
+            ? ByteOrder::BGRA : ByteOrder::RGBA;
+    free(pixels);
+    return order;
+}
+
 std::shared_ptr<HostSurface> makeHostSurface(JNIEnv* env, jobject surface, uint32_t w, uint32_t h) {
     jobject bitmap = env->CallStaticObjectMethod(gJava.bitmap, gJava.createBitmap,
             (jint) w, (jint) h, gJava.argb8888);
     if (!cleared(env) || !bitmap) return nullptr;
+    if (gByteOrder.load() == ByteOrder::UNKNOWN) {
+        gByteOrder.store(probeByteOrder(env, bitmap, w, h));
+    }
     auto* host = new HostSurface{env->NewGlobalRef(surface), env->NewGlobalRef(bitmap), w, h};
     env->DeleteLocalRef(bitmap);
     return std::shared_ptr<HostSurface>(host, [](HostSurface* s) {
@@ -205,20 +240,27 @@ struct Frame {
 };
 
 /**
- * Copies a read-back frame (RGBA, rows bottom-up as GL reads them) into the surface's bitmap and
- * draws it, flipped upright, onto the surface. Runs on the thread that drives the engine, where
- * Filament delivers callbacks that have no handler.
+ * Copies a read-back frame (RGBA, top row first, as Renderer::readPixels returns it) into the
+ * surface's bitmap, in the bitmap's byte order, and draws it onto the surface. Runs on the thread
+ * that drives the engine, where Filament delivers callbacks that have no handler.
  */
 void post(void* pixels, size_t size, void* user) {
     auto* frame = static_cast<Frame*>(user);
     HostSurface& host = *frame->host;
-    if (host.srgb) {
+    bool const bgra = gByteOrder.load() == ByteOrder::BGRA;
+    if (host.srgb || bgra) {
         auto const& encode = srgbEncode();
         auto* p = static_cast<uint8_t*>(pixels);
         for (size_t i = 0; i + 3 < size; i += 4) {  // RGBA: alpha stays linear
-            p[i] = encode[p[i]];
-            p[i + 1] = encode[p[i + 1]];
-            p[i + 2] = encode[p[i + 2]];
+            uint8_t r = p[i], g = p[i + 1], b = p[i + 2];
+            if (host.srgb) {
+                r = encode[r];
+                g = encode[g];
+                b = encode[b];
+            }
+            p[i] = bgra ? b : r;
+            p[i + 1] = g;
+            p[i + 2] = bgra ? r : b;
         }
     }
     JNIEnv* env = VirtualMachineEnv::get().getEnvironment();
@@ -229,10 +271,7 @@ void post(void* pixels, size_t size, void* user) {
         jobject canvas = cleared(env)
                 ? env->CallObjectMethod(host.surface, gJava.lockHardwareCanvas) : nullptr;
         if (cleared(env) && canvas) {
-            env->CallIntMethod(canvas, gJava.save);
-            env->CallVoidMethod(canvas, gJava.scale, 1.0f, -1.0f, 0.0f, host.height / 2.0f);
             env->CallVoidMethod(canvas, gJava.drawBitmap, host.bitmap, 0.0f, 0.0f, nullptr);
-            env->CallVoidMethod(canvas, gJava.restore);
             env->CallVoidMethod(host.surface, gJava.unlockCanvasAndPost, canvas);
             env->DeleteLocalRef(canvas);
             cleared(env);
