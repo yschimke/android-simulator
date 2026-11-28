@@ -57,10 +57,20 @@ internal class PairedLaunch(
       supervisors[name]?.let {
         return it
       }
-      val supervisor = make()
-      supervisors[name] = supervisor
+      val supervisor =
+        try {
+          make().also {
+            supervisors[name] = it
+            if (!ended.isDone) it.start()
+          }
+        } catch (e: Exception) {
+          // Its conversion or JVM failed: what waits on it fails, and the next need retries.
+          supervisors.remove(name)
+          log("compose-preview android-simulator: cannot start $name: $e")
+          onDemandEnded(name)
+          return null
+        }
       if (!ended.isDone) {
-        supervisor.start()
         // As an app's process dying leaves the device running: forgotten, and started again
         // the next time it is needed.
         java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }

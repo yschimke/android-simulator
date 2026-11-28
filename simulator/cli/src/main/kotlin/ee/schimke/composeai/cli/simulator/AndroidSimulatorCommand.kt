@@ -1186,7 +1186,8 @@ class AndroidSimulatorCommand(
           ScenarioRunner.runWithPairedSession(
             scenarioFile = scenarioFile,
             reportDir = reportDir!!,
-            expectedDevices = topology.size,
+            // Only the apps started with the launch say ready; --apps' others start when needed.
+            expectedDevices = topology.count { !it.lazy },
             verbose = verbose,
           ) { input, output ->
             launchTopology(
