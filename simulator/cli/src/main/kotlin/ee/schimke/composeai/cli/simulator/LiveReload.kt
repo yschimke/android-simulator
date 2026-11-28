@@ -56,6 +56,11 @@ internal class LiveReload(
   /** Where overlays and merged resource APKs go; one directory per reload. */
   private val workDir: File,
   private val log: (String) -> Unit,
+  /**
+   * The module's instrumentation tests rather than the app: the `<variant>AndroidTest` compile,
+   * classes, resources and test APK, of [module] alone (`--android-test`).
+   */
+  private val androidTest: Boolean = false,
   /** Runs Gradle tasks; the Tooling API unless a test stands in. */
   private val runner: ((List<String>) -> Build)? = null,
 ) : AutoCloseable {
@@ -66,6 +71,9 @@ internal class LiveReload(
   private val variantTitle = variant.replaceFirstChar { it.uppercase() }
   /** The build type, the variant's last word: `debug` for `demoDebug`; libraries' variant. */
   private val buildType = variant.split(Regex("(?=[A-Z])")).last().lowercase()
+  /** Where this build's outputs sit: the variant, or its `<variant>AndroidTest` component. */
+  private val component = if (androidTest) "${variant}AndroidTest" else variant
+  private val componentTitle = component.replaceFirstChar { it.uppercase() }
   private val moduleDir = File(projectDir, module.trim(':').replace(':', '/'))
 
   private var baseline: Fingerprint? = null
@@ -73,10 +81,10 @@ internal class LiveReload(
 
   /** The app module's Kotlin and Java compile tasks: they run its resources' link too. */
   val compileTasks: List<String>
-    get() = listOf("$module:compile${variantTitle}JavaWithJavac")
+    get() = listOf("$module:compile${componentTitle}JavaWithJavac")
 
   val assembleTask: String
-    get() = "$module:assemble$variantTitle"
+    get() = "$module:assemble$componentTitle"
 
   /** What a Gradle invocation did. */
   data class Build(val ok: Boolean, val ms: Long, val tasks: List<String>, val errors: List<String>)
@@ -89,7 +97,8 @@ internal class LiveReload(
 
   /** The variant's APK under the module's `build/outputs/apk/`. */
   fun findApk(): File? {
-    val root = File(moduleDir, "build/outputs/apk")
+    val root =
+      File(moduleDir, if (androidTest) "build/outputs/apk/androidTest" else "build/outputs/apk")
     val flavorPath =
       variant
         .split(Regex("(?=[A-Z])"))
@@ -106,6 +115,36 @@ internal class LiveReload(
   /** Records what the running APK was built from: the reference every reload compares against. */
   fun recordBaseline() {
     baseline = fingerprint()
+  }
+
+  /** The baseline as JSON, for a later process to [restoreBaseline]: `--android-test` runs. */
+  fun baselineJson(): JsonObject? = baseline?.let { base ->
+    buildJsonObject {
+      put(
+        "classes",
+        JsonObject(base.classes.mapValues { (_, stamp) -> JsonPrimitive(stamp.first) }),
+      )
+      put("linkedResources", base.linkedResources)
+      put("symbols", base.symbols)
+      put("assets", base.assets)
+    }
+  }
+
+  /** A baseline [baselineJson] wrote; false (and none restored) when it cannot be read. */
+  fun restoreBaseline(json: JsonObject): Boolean {
+    fun long(key: String) = (json[key] as? JsonPrimitive)?.content?.toLongOrNull()
+    val classes = json["classes"] as? JsonObject ?: return false
+    val stamps = classes.mapValues { (_, v) ->
+      ((v as? JsonPrimitive)?.content?.toLongOrNull() ?: return false) to File("")
+    }
+    baseline =
+      Fingerprint(
+        LinkedHashMap(stamps),
+        long("linkedResources") ?: return false,
+        long("symbols") ?: return false,
+        long("assets") ?: return false,
+      )
+    return true
   }
 
   /** What a reload hands the simulator. */
@@ -398,7 +437,23 @@ internal class LiveReload(
    * target (`classes/kotlin/android/main`). Included builds and `buildSrc` are build logic, not the
    * app, and are skipped.
    */
-  fun classDirs(): List<File> =
+  fun classDirs(): List<File> = if (androidTest) testClassDirs() else appClassDirs()
+
+  /** The module's own `<variant>AndroidTest` compiler output: Kotlin and javac. */
+  private fun testClassDirs(): List<File> {
+    val build = File(moduleDir, "build")
+    return listOf(
+        File(build, "tmp/kotlin-classes/$component"),
+        File(build, "intermediates/javac/$component/compile${componentTitle}JavaWithJavac/classes"),
+        File(
+          build,
+          "intermediates/built_in_kotlinc/$component/compile${componentTitle}Kotlin/classes",
+        ),
+      )
+      .filter { it.isDirectory }
+  }
+
+  private fun appClassDirs(): List<File> =
     moduleBuildDirs().flatMap { build ->
       buildList {
         for (v in listOf(variant, buildType).distinct()) {
@@ -444,13 +499,13 @@ internal class LiveReload(
   }
 
   private fun intermediates(kind: String): File =
-    File(moduleDir, "build/intermediates/$kind/$variant/process${variantTitle}Resources")
+    File(moduleDir, "build/intermediates/$kind/$component/process${componentTitle}Resources")
 
   /** aapt2's linked resources: a resource-only APK. */
   private fun linkedResourcesFile(): File? =
     // AGP 9 keeps aapt2's output under linked_resources_binary_format, AGP 8 under processed_res.
     listOf("linked_resources_binary_format", "processed_res")
-      .map { File(moduleDir, "build/intermediates/$it/$variant") }
+      .map { File(moduleDir, "build/intermediates/$it/$component") }
       .firstNotNullOfOrNull { dir ->
         dir.walkTopDown().firstOrNull { it.isFile && it.name.endsWith(".ap_") }
       }
