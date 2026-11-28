@@ -201,14 +201,20 @@ public final class Session {
             : null;
     if (phoneUi != null) screen.lockScreen(phoneUi.lockScreen);
     // Only when paired: DataLayer needs the app's Play services classes to load at all.
-    if (DataLayerLink.enabled()) DataLayer.attach(protocol);
-    ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
-    ee.schimke.composeai.simulator.gms.location.GmsLocation.install(app);
-    ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
-    ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
-    ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
-    ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
-    ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+    SystemImageProfile imageProfile = SystemImageProfile.current();
+    int apiLevel = Build.VERSION.SDK_INT;
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
+      if (DataLayerLink.enabled()) DataLayer.attach(protocol);
+      ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.location.GmsLocation.install(app);
+      ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
+      ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
+      ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
+      ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
+      ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
+    }
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
@@ -698,6 +704,8 @@ public final class Session {
       case "playServices":
         if (c.has("state")) PlayServicesPackages.change(app, c.getString("state"));
         return PlayServicesPackages.describe();
+      case "systemImage":
+        return SystemImageProfile.current().describe(Build.VERSION.SDK_INT);
       case "firebase":
         try {
           return firebase.handleCommand(c);

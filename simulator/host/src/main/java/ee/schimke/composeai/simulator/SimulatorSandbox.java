@@ -95,9 +95,11 @@ public final class SimulatorSandbox {
     Interceptors interceptors = new Interceptors(AndroidInterceptors.all());
     SandboxManager.SandboxBuilder sandboxBuilder =
         injector.getInstance(SandboxManager.SandboxBuilder.class);
+    SystemImageProfile imageProfile = SystemImageProfile.current();
+    int apiLevel = chosenSdk.getApiLevel();
     AndroidSandbox androidSandbox =
         sandboxBuilder.build(
-            instrumentationConfiguration(interceptors),
+            instrumentationConfiguration(interceptors, imageProfile, apiLevel),
             chosenSdk,
             chosenSdk,
             ResourcesMode.Mode.BINARY,
@@ -137,7 +139,6 @@ public final class SimulatorSandbox {
                 SimulatorShadowRemoteViewsAdapter.class,
                 SimulatorShadowCompanionDeviceManager.class,
                 SimulatorShadowTextToSpeech.class,
-                SimulatorShadowCredentialManager.class,
                 SimulatorShadowAlarmManager.class,
                 SimulatorShadowJobScheduler.class,
                 // The volume list from the device's storage service (DeviceStorage).
@@ -148,35 +149,9 @@ public final class SimulatorSandbox {
                 SimulatorShadowSettings.SimulatorShadowSystem.class,
                 SimulatorShadowSettings.SimulatorShadowSecure.class,
                 SimulatorShadowSettings.SimulatorShadowGlobal.class,
-                // Play services' availability checks, as a device with Play services answers.
+                // Play services' availability checks (reports SERVICE_MISSING on AOSP profiles).
                 ShadowGooglePlayServicesUtilLight.class,
                 ShadowGoogleApiAvailability.class,
-                // Play services Auth & Identity (Identity, GoogleSignIn, SmsRetriever, FIDO2).
-                ee.schimke.composeai.simulator.shadows.gms.ShadowIdentity.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignIn.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowSmsRetriever.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowFido2ApiClient.class,
-                // Play services Location (FusedLocation, Geofencing, Settings, ActivityRecognition).
-                ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition.class,
-                // Play services Maps (MapsInitializer, MapView Canvas renderer, GoogleMap, overlays).
-                ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.class,
-                // Play Core (In-App Updates and In-App Reviews).
-                ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
-                ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
-                ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
-                // Play services Pay & Wallet (PaymentsClient, PayClient).
-                ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowPay.class,
-                // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
-                ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
-                ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
                 // androidx.appsearch's storages, in memory (AppSearchSessions).
                 ShadowLocalStorage.class,
                 // Cross-app App Functions calls, over the device bus of --install.
@@ -195,9 +170,45 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseRemoteConfig.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseAnalytics.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseCrashlytics.class);
-    // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
-    if (DataLayerLink.enabled()) {
-      shadows.addShadowClasses(ShadowWearable.class);
+    if (imageProfile.supports(
+        SystemImageProfile.Capability.CREDENTIAL_MANAGER_PLATFORM, apiLevel)) {
+      shadows.addShadowClasses(SimulatorShadowCredentialManager.class);
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
+      shadows.addShadowClasses(
+          // Play services Auth & Identity (Identity, GoogleSignIn, SmsRetriever, FIDO2).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowIdentity.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignIn.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowSmsRetriever.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowFido2ApiClient.class,
+          // Play services Location (FusedLocation, Geofencing, Settings, ActivityRecognition).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition.class,
+          // Play services Maps (MapsInitializer, MapView Canvas renderer, GoogleMap, overlays).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.class,
+          // Play services Pay & Wallet (PaymentsClient, PayClient).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowPay.class,
+          // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class);
+      // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
+      if (DataLayerLink.enabled()) {
+        shadows.addShadowClasses(ShadowWearable.class);
+      }
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
+      shadows.addShadowClasses(
+          // Play Core (In-App Updates and In-App Reviews).
+          ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
+          ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
+          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class);
     }
     // By name: loading these classes here, outside the sandbox, would load Robolectric's shadows
     // and the framework classes they name (android.app.UiAutomation) into this class loader, and
@@ -350,6 +361,11 @@ public final class SimulatorSandbox {
 
   private static InstrumentationConfiguration instrumentationConfiguration(
       Interceptors interceptors) {
+    return instrumentationConfiguration(interceptors, SystemImageProfile.current(), 35);
+  }
+
+  private static InstrumentationConfiguration instrumentationConfiguration(
+      Interceptors interceptors, SystemImageProfile imageProfile, int apiLevel) {
     InstrumentationConfiguration.Builder builder = new InstrumentationConfiguration.Builder();
     for (MethodRef methodRef : interceptors.getAllMethodRefs()) {
       builder.addInterceptedMethod(methodRef);
@@ -399,41 +415,50 @@ public final class SimulatorSandbox {
     builder.doNotInstrumentClass("android.app.RecoverableSecurityException");
     builder.addInstrumentedClass(ShadowGooglePlayServicesUtilLight.UTIL_LIGHT);
     builder.addInstrumentedClass(ShadowGoogleApiAvailability.AVAILABILITY);
-    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowIdentity.IDENTITY);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignIn.GOOGLE_SIGN_IN);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowSmsRetriever.SMS_RETRIEVER);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowFido2ApiClient.FIDO2_API_CLIENT);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.LOCATION_SERVICES);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition.ACTIVITY_RECOGNITION);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.MAPS_INITIALIZER);
-    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.MAP_VIEW);
-    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.MARKER);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.POLYLINE);
-    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.CIRCLE);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory.CAMERA_UPDATE_FACTORY);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.FACTORY);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.PAYMENTS_CLIENT);
-    builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowPay.PAY);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.ADVERTISING_ID_CLIENT);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
-    builder.addInstrumentedClass(
-        ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowIdentity.IDENTITY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignIn.GOOGLE_SIGN_IN);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowSmsRetriever.SMS_RETRIEVER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowFido2ApiClient.FIDO2_API_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowLocationServices.LOCATION_SERVICES);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowActivityRecognition
+              .ACTIVITY_RECOGNITION);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMapsInitializer.MAPS_INITIALIZER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMapView.MAP_VIEW);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMarker.MARKER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowPolyline.POLYLINE);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowCircle.CIRCLE);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCameraUpdateFactory
+              .CAMERA_UPDATE_FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowPaymentsClient.PAYMENTS_CLIENT);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowPay.PAY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient
+              .ADVERTISING_ID_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+    }
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);

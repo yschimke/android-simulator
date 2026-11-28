@@ -34,12 +34,16 @@ final class PlayServicesPackages {
             PlayServices.apkVersion(),
             PlayServices.versionName(),
             PlayServices.enabled()));
-    packages.installPackage(
-        info(
-            PlayServices.STORE_PACKAGE,
-            PlayServices.STORE_VERSION_CODE,
-            PlayServices.STORE_VERSION_NAME,
-            true));
+    if (SystemImageProfile.current().hasPlayStore()) {
+      packages.installPackage(
+          info(
+              PlayServices.STORE_PACKAGE,
+              PlayServices.STORE_VERSION_CODE,
+              PlayServices.STORE_VERSION_NAME,
+              true));
+    } else {
+      packages.removePackage(PlayServices.STORE_PACKAGE);
+    }
     // installPackage leaves the enabled setting as it was; disabled is that setting on a device.
     context
         .getPackageManager()

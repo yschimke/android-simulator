@@ -96,7 +96,8 @@ public final class PlayServices {
 
   private static State fromProperty() {
     String value = System.getProperty(PROPERTY);
-    return value == null || value.isEmpty() ? State.INSTALLED : State.parse(value);
+    if (value != null && !value.isEmpty()) return State.parse(value);
+    return SystemImageProfile.current().hasGms() ? State.INSTALLED : State.NONE;
   }
 
   static State state() {
