@@ -23,12 +23,10 @@ allprojects {
 val ktfmtCheckAll = tasks.register("ktfmtCheckAll") { group = "verification" }
 val ktfmtFormatAll = tasks.register("ktfmtFormat") { group = "formatting" }
 
-tasks.named("check") {
-  group = "verification"
-  subprojects.forEach { sub -> dependsOn("${sub.path}:check") }
-}
+val checkAll = tasks.named("check") { group = "verification" }
 
 subprojects {
+  plugins.withId("base") { checkAll.configure { dependsOn(tasks.named("check")) } }
   plugins.withId("com.ncorti.ktfmt.gradle") {
     ktfmtCheckAll.configure { dependsOn(tasks.named("ktfmtCheck")) }
     ktfmtFormatAll.configure { dependsOn(tasks.named("ktfmtFormat")) }
