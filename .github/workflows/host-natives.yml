@@ -386,22 +386,6 @@ jobs:
       - name: Build the simulator and samples/rive
         run: ./gradlew :simulator-cli:installDist :samples:rive:assembleDebug
 
-      # The standalone android-simulator distribution doesn't stage the Robolectric runtime
-      # (`lib-daemon-android/`): `compose-preview` provisions it from a compose-preview-daemon
-      # release and hands it over. Fetch the same release here, at compose-preview's pin.
-      - name: Fetch the Android render daemon
-        env:
-          PREVIEW_DAEMON_VERSION: 3.29.1
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/preview-daemon"
-          mkdir -p "$dir"
-          curl -sSfL -o "$dir/android-daemon.zip" \
-            "https://github.com/yschimke/compose-preview-daemon/releases/download/v$PREVIEW_DAEMON_VERSION/compose-preview-android-daemon-$PREVIEW_DAEMON_VERSION.zip"
-          unzip -q "$dir/android-daemon.zip" -d "$dir"
-          test -d "$dir/lib-daemon-android"
-          echo "JAVA_OPTS=-Dcomposeai.cli.libDaemonAndroidDir=$dir/lib-daemon-android" >> "$GITHUB_ENV"
-
       - name: Rive in the simulator
         run: >-
           python3 .github/scripts/simulator_smoke.py

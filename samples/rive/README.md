@@ -32,12 +32,6 @@ python3 .github/scripts/simulator_smoke.py \
   --apk samples/rive/build/outputs/apk/debug/rive-debug.apk --check rive
 ```
 
-The standalone binary needs the Android render daemon (`lib-daemon-android/`), which
-`compose-preview` would provision: unzip `compose-preview-android-daemon-<v>.zip` from a
-[compose-preview-daemon release](https://github.com/yschimke/compose-preview-daemon/releases) and
-pass it with `JAVA_OPTS=-Dcomposeai.cli.libDaemonAndroidDir=<dir>/lib-daemon-android`, as
-`host-natives.yml`'s `verify-rive` job does.
-
 The check keeps a screenshot (`build/simulator-smoke/rive.png`). Until a `host-natives-rive-*`
 release is in `host-natives/index.json`, point `COMPOSE_PREVIEW_HOST_NATIVES_INDEX` at an index
 with a build of your own (`host-natives/build.sh rive`); without one, `Rive.init` fails with

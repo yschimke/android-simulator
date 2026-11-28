@@ -89,6 +89,30 @@ internal object SimulatorRuntimeSupport {
     return match.groupValues[1].toInt() to (match.groupValues[2].toIntOrNull() ?: 0)
   }
 
+  /** The distribution's own Robolectric runtime (`:simulator-cli`'s `stageRobolectric`). */
+  const val LIB_ROBOLECTRIC = "lib-robolectric"
+
+  /** compose-preview's Android render daemon, which carries a Robolectric runtime too. */
+  const val LIB_DAEMON_ANDROID = "lib-daemon-android"
+
+  /**
+   * The Robolectric runtime the simulator runs apps on. An explicit
+   * `-Dcomposeai.cli.libDaemonAndroidDir` wins, as compose-preview passes it; then the
+   * distribution's own `lib-robolectric/`; then `lib-daemon-android/`, after [ensureDaemonSidecar]
+   * has had the chance to provision it. Empty when none has jars.
+   */
+  fun locateRobolectricJars(ensureDaemonSidecar: () -> Boolean): List<File> {
+    if (System.getProperty(sidecarSysprop(LIB_DAEMON_ANDROID)).isNullOrBlank()) {
+      locateSidecarJars(LIB_ROBOLECTRIC)
+        .takeIf { it.isNotEmpty() }
+        ?.let {
+          return it
+        }
+    }
+    if (!ensureDaemonSidecar()) return emptyList()
+    return locateSidecarJars(LIB_DAEMON_ANDROID)
+  }
+
   /**
    * Locate a sidecar jar dir (`lib-simulator` / `lib-dex2jar` / `lib-daemon-android` / `lib-rcjvm`
    * / `lib-daemon-desktop`) inside the CLI install. In order: explicit sysprop override
@@ -142,6 +166,7 @@ internal object SimulatorRuntimeSupport {
     when (sidecarName) {
       "lib-daemon-desktop" -> "composeai.cli.libDaemonDesktopDir"
       "lib-daemon-android" -> "composeai.cli.libDaemonAndroidDir"
+      "lib-robolectric" -> "composeai.cli.libRobolectricDir"
       "lib-renderer" -> "composeai.cli.libRendererDir"
       "lib-rcjvm" -> "composeai.cli.libRcjvmDir"
       "lib-bta" -> "composeai.cli.libBtaDir"

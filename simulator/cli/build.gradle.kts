@@ -2,8 +2,10 @@
 // DWF runtime resolver, and host-natives provisioning for `android-simulator`.
 //
 // Self-contained: zero project dependencies on `:cli` or `:bundle-format`. Packages a standalone
-// `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/` and
-// `lib-dex2jar/` staged alongside its `bin/` and `lib/`.
+// `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
+// `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`.
+import java.util.zip.ZipFile
+
 plugins {
   id("composeai.base-conventions")
   id("composeai.jvm-conventions")
@@ -19,6 +21,16 @@ application {
 
 val simulatorSidecar =
   configurations.create("simulatorSidecar") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
+// Robolectric and its runtime, at this build's own `robolectric` pin: the classpath the simulator
+// runs apps on, beside `lib-simulator/`. compose-preview's Android render daemon carries the same
+// for it (`lib-daemon-android/`), but the simulator needs nothing else from that, and staging its
+// own keeps the two Robolectric versions from drifting apart.
+val simulatorRobolectric =
+  configurations.create("simulatorRobolectric") {
     isCanBeResolved = true
     isCanBeConsumed = false
   }
@@ -57,6 +69,18 @@ dependencies {
     isTransitive = false
   }
   add("simulatorDex2jar", libs.dex2jar.tools)
+  // What `:simulator-host` and the modules it wires compile against but leave to the runtime.
+  add("simulatorRobolectric", libs.robolectric)
+  add("simulatorRobolectric", libs.junit)
+  add("simulatorRobolectric", libs.javax.inject)
+  add("simulatorRobolectric", libs.javax.annotation.api)
+  // The androidx.test the simulator supplies to instrumented runs (`ApkClassConverter`'s
+  // provided test classes), as compose-preview's Android daemon does.
+  add("simulatorRobolectric", libs.androidx.test.core)
+  add("simulatorRobolectric", libs.androidx.test.runner)
+  add("simulatorRobolectric", libs.androidx.test.rules)
+  add("simulatorRobolectric", libs.androidx.test.ext.junit)
+  add("simulatorRobolectric", libs.androidx.test.espresso.core)
 
   constraints {
     implementation("org.slf4j:slf4j-api") {
@@ -69,11 +93,42 @@ dependencies {
   testImplementation(libs.junit)
 }
 
+// `lib-robolectric/`: the jars as they are, and each AAR (androidx.test's monitor and espresso's
+// idling resources, which Robolectric depends on) as its `classes.jar`, under the AAR's name, since
+// the simulator puts only jars on its classpath.
+val stageRobolectric =
+  tasks.register("stageRobolectric") {
+    val input: FileCollection = files(simulatorRobolectric)
+    val output = layout.buildDirectory.dir("lib-robolectric")
+    inputs.files(input)
+    outputs.dir(output)
+    doLast {
+      val dir = output.get().asFile
+      dir.deleteRecursively()
+      dir.mkdirs()
+      for (file in input.files) {
+        if (file.name.endsWith(".aar")) {
+          ZipFile(file).use { zip ->
+            val classes = zip.getEntry("classes.jar") ?: return@use
+            zip.getInputStream(classes).use { stream ->
+              File(dir, file.name.removeSuffix(".aar") + ".jar").outputStream().use {
+                stream.copyTo(it)
+              }
+            }
+          }
+        } else {
+          file.copyTo(File(dir, file.name), overwrite = true)
+        }
+      }
+    }
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
     contents {
       into("lib-simulator") { from(simulatorSidecar) }
+      into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
     }
   }
