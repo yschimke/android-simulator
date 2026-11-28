@@ -371,7 +371,7 @@ public class ApkClassConverterTest {
     assertEquals(
         "{\"classes\":0,\"interfaceCallsFixed\":0,\"failedMethods\":0,\"unframedClasses\":0,"
             + "\"withoutDebugInfo\":0,\"sharedLibraryClasses\":0,\"reused\":0,"
-            + "\"failures\":[\"a \\\"quoted\\\"\\nline\\\\\"]}",
+            + "\"dexUnchanged\":0,\"failures\":[\"a \\\"quoted\\\"\\nline\\\\\"]}",
         summary.toJson());
   }
 
@@ -426,6 +426,61 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aClassInAnUnchangedDexFileIsReusedWithoutReadingIt() throws Exception {
+    Path platform = emptyJar();
+    String greeter =
+        """
+        .class public Lapp/Greeter;
+        .super Ljava/lang/Object;
+        .method public static greet()Ljava/lang/String;
+          .registers 1
+          const-string v0, "hello"
+          return-object v0
+        .end method
+        """;
+    String counter =
+        """
+        .class public Lapp/Counter;
+        .super Ljava/lang/Object;
+        .method public static next(I)I
+          .registers 2
+          add-int/lit8 v0, p0, %d
+          return v0
+        .end method
+        """;
+    // As AGP's debug builds dex: one module's edit rewrites its own dex file only.
+    Path first = multiDexApk("first.apk", greeter, String.format(counter, 1));
+    Path firstJar = temp.getRoot().toPath().resolve("first.jar");
+    assertEquals(0, ApkClassConverter.convert(first, firstJar, platform, null).dexUnchanged);
+
+    Path second = multiDexApk("second.apk", greeter, String.format(counter, 2));
+    Path secondJar = temp.getRoot().toPath().resolve("second.jar");
+    String previous = System.getProperty(ApkClassConverter.ZIP_LEVEL_PROPERTY);
+    System.setProperty(ApkClassConverter.ZIP_LEVEL_PROPERTY, "0");
+    ApkClassConverter.Summary incremental;
+    try {
+      incremental = ApkClassConverter.convert(second, secondJar, platform, firstJar);
+    } finally {
+      if (previous == null) System.clearProperty(ApkClassConverter.ZIP_LEVEL_PROPERTY);
+      else System.setProperty(ApkClassConverter.ZIP_LEVEL_PROPERTY, previous);
+    }
+    assertEquals(2, incremental.classes);
+    assertEquals(1, incremental.reused);
+    // Greeter's classes.dex is byte-for-byte the first build's; Counter's classes2.dex is not.
+    assertEquals(1, incremental.dexUnchanged);
+    try (ZipFile jar = new ZipFile(secondJar.toFile())) {
+      assertEquals(ZipEntry.STORED, jar.getEntry("app/Greeter.class").getMethod());
+    }
+    try (URLClassLoader loader =
+        new URLClassLoader(new URL[] {secondJar.toUri().toURL()}, null)) {
+      assertEquals(
+          "hello", loader.loadClass("app.Greeter").getMethod("greet").invoke(null));
+      assertEquals(
+          7, loader.loadClass("app.Counter").getMethod("next", int.class).invoke(null, 5));
+    }
+  }
+
+  @Test
   public void aReusedClassIsFramedAgainWhenASupertypeItUsedChanged() throws Exception {
     Map<String, ApkClassConverter.ClassHierarchy.Header> app = new HashMap<>();
     app.put("app/Base", new ApkClassConverter.ClassHierarchy.Header("java/lang/Object", false));
@@ -451,6 +506,7 @@ public class ApkClassConverterTest {
     Path index = temp.getRoot().toPath().resolve("classes.jar.index");
     ApkClassConverter.Index.Entry entry =
         new ApkClassConverter.Index.Entry("Lapp/A;", "k1", "app/A.class");
+    entry.dex = "d1";
     entry.interfaceCallsFixed = 3;
     entry.unframed = true;
     entry.failedMethods = 1;
@@ -462,6 +518,7 @@ public class ApkClassConverterTest {
     ApkClassConverter.Index.Entry read = ApkClassConverter.Index.read(index).get("Lapp/A;");
     assertEquals("k1", read.key);
     assertEquals("app/A.class", read.entryName);
+    assertEquals("d1", read.dex);
     assertEquals(3, read.interfaceCallsFixed);
     assertTrue(read.unframed);
     assertEquals(1, read.failedMethods);
@@ -479,6 +536,22 @@ public class ApkClassConverterTest {
       zip.putNextEntry(new ZipEntry("classes.dex"));
       zip.write(dex.toByteArray());
       zip.closeEntry();
+    }
+    return apk;
+  }
+
+  /** An APK with each smali class in a dex file of its own: classes.dex, classes2.dex, … */
+  private Path multiDexApk(String name, String... smali) throws Exception {
+    Path apk = temp.getRoot().toPath().resolve(name);
+    try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(apk))) {
+      for (int i = 0; i < smali.length; i++) {
+        DexFileWriter dex = new DexFileWriter();
+        Smali.smaliFile("c" + i + ".smali", smali[i], dex);
+        dex.visitEnd();
+        zip.putNextEntry(new ZipEntry(i == 0 ? "classes.dex" : "classes" + (i + 1) + ".dex"));
+        zip.write(dex.toByteArray());
+        zip.closeEntry();
+      }
     }
     return apk;
   }
