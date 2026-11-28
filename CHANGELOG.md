@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/yschimke/android-simulator/compare/v0.2.0...v0.3.0) (2026-11-28)
+
+
+### Features
+
+* publish simulator-launch with AppSimulatorLauncher for host processes ([#23](https://github.com/yschimke/android-simulator/issues/23)) ([d6ff377](https://github.com/yschimke/android-simulator/commit/d6ff377dde08616f482c0617fbc35bc0dfaa0b04))
+* **simulator:** add modular Google Pay & Wallet simulation (:simulator-gms-pay) ([#31](https://github.com/yschimke/android-simulator/issues/31)) ([f071e41](https://github.com/yschimke/android-simulator/commit/f071e41806879cb5ca6f12b8d81f1f100e5a3bf4))
+* **simulator:** add modular Play Core In-App Updates & Reviews simulation (:simulator-play-core) ([#32](https://github.com/yschimke/android-simulator/issues/32)) ([ebdbc14](https://github.com/yschimke/android-simulator/commit/ebdbc142bdb72597e8af99aef2c1e724ed28c036))
+* **simulator:** install a directory of APKs, each started when needed (--apps) ([#39](https://github.com/yschimke/android-simulator/issues/39)) ([3c08909](https://github.com/yschimke/android-simulator/commit/3c08909a5de6ca5fd8592aed53607cfcfd195ab4))
+* **simulator:** report an APK's real signing certificates from the PackageManager ([#29](https://github.com/yschimke/android-simulator/issues/29)) ([cb66c63](https://github.com/yschimke/android-simulator/commit/cb66c6319dc4752ab3b472e3fae5747aabcc9e50))
+* **simulator:** Rive's Compose API renders on macOS, over ANGLE ([#33](https://github.com/yschimke/android-simulator/issues/33)) ([6e363ed](https://github.com/yschimke/android-simulator/commit/6e363ed48b52a7d8455a1494ef29da19b8185717))
+* **simulator:** run a launcher APK as the phone's home screen (--home) ([#38](https://github.com/yschimke/android-simulator/issues/38)) ([a8e8777](https://github.com/yschimke/android-simulator/commit/a8e877796ac13daa54d816614547f113f82ce3d1))
+* **simulator:** run an app as a desktop app (--desktop), phase 1 ([#41](https://github.com/yschimke/android-simulator/issues/41)) ([3f0565d](https://github.com/yschimke/android-simulator/commit/3f0565df34351c6bf3c0cd6c16a90e54048f8f02))
+* **simulator:** run split APKs (.apks, .apkm, .xapk) by merging them into one ([#40](https://github.com/yschimke/android-simulator/issues/40)) ([1fadc6d](https://github.com/yschimke/android-simulator/commit/1fadc6dc1bf7728059eb2d74d56ca569ec1b2110))
+
+
+### Bug Fixes
+
+* **simulator-gms-maps:** avoid wrapper hashCode recursion and use horizontal extent for visibleBounds ([#36](https://github.com/yschimke/android-simulator/issues/36)) ([76911f7](https://github.com/yschimke/android-simulator/commit/76911f70f25e91fea1458258b02462ce6dd31e18))
+* **simulator-gms-maps:** preserve antimeridian visible bounds and shadow overlay equals/hashCode ([#30](https://github.com/yschimke/android-simulator/issues/30)) ([2e5df6d](https://github.com/yschimke/android-simulator/commit/2e5df6dcef915252b4b0e26a9f2e3334a3072469))
+* **simulator:** answer StorageManager as a device with one internal volume ([#27](https://github.com/yschimke/android-simulator/issues/27)) ([4bb3954](https://github.com/yschimke/android-simulator/commit/4bb3954b8a9ad900ab0d4a8473f8d252e22d7143))
+* **simulator:** keep Shift on desktop keys and recover a cut-off profile save ([#43](https://github.com/yschimke/android-simulator/issues/43)) ([52bda66](https://github.com/yschimke/android-simulator/commit/52bda66723e0422ed80155c40769e250127bbfcd))
+* **simulator:** let an on-demand app's exit end its session under --project ([#42](https://github.com/yschimke/android-simulator/issues/42)) ([fbe16ec](https://github.com/yschimke/android-simulator/commit/fbe16ec41fdd05bfbf47e18d3835d55eb89d35b3))
+
 ## [0.2.0](https://github.com/yschimke/android-simulator/compare/v0.1.0...v0.2.0) (2026-11-28)
 
 
