@@ -84,6 +84,7 @@ dependencies {
   testImplementation(libs.dex2jar.tools)
   testImplementation(libs.asm)
   testImplementation(libs.asm.commons)
+  testImplementation(libs.apksig)
 }
 
 tasks.withType<Test>().configureEach {

@@ -39,6 +39,8 @@ compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "c
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 android-emulator-proto = { module = "com.android.tools.emulator:proto", version.ref = "android-emulator-proto" }
+# Signs the APKs of :simulator-core's signing-certificate tests; its version follows AGP's.
+apksig = { module = "com.android.tools.build:apksig", version.ref = "agp" }
 asm = { module = "org.ow2.asm:asm", version = "9.11.1" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }

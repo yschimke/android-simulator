@@ -507,6 +507,35 @@ certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKe
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
+
+### Signing certificates
+
+The `PackageManager` reports each package's real signing certificates, read from its APK as a
+device reads them at install, so an app that checks its own signature (or a peer's, or the
+platform's) gets an answer. Robolectric's parse of an APK collects none.
+
+- **Where they come from.** The APK Signing Block's v3.1 block, else v3, else v2, else the v1 JAR
+  signature's `META-INF/*.RSA|DSA|EC`. A v3 / v3.1 signer is the one whose SDK range covers the
+  simulated SDK, so a key rotated for Android 13+ (apksig's default) is the new key under
+  `--sdk 33` and up and the original below it. Nothing is verified: the simulator runs the APK it
+  was given. The startup log names what it found:
+  `signing: org.schabi.newpipe v3 SHA-256 cb84069b…`, the digest `apksigner verify --print-certs`
+  prints.
+- **What reports them.** `PackageInfo.signingInfo` (`GET_SIGNING_CERTIFICATES`): the current
+  signers (`getApkContentsSigners`), and with key rotation the v3 lineage, oldest first
+  (`hasPastSigningCertificates`, `getSigningCertificateHistory`). `PackageInfo.signatures`
+  (`GET_SIGNATURES`): the signers, or with rotation the original key alone, as on a device.
+  `hasSigningCertificate` (by package or uid; raw X.509 or SHA-256) matches the current signers
+  and the lineage; `checkSignatures` (by package or uid) compares the current signers.
+- **Which packages.** The app, every [`--install`ed peer](#several-apps-on-one-device), and
+  Watch Face Format APKs. The platform packages the simulator seeds (`android`, `com.android.shell`,
+  `com.android.settings`) share a fixed `CN=Android Simulator Platform` certificate standing in for
+  the platform key: a media session's `PackageValidator` (NewPipe's `PlayerService`) hashes
+  `android`'s to recognise system callers, and refuses to start without one.
+- **Unsigned APKs.** A device refuses to install one; the simulator runs it and reports a fixed
+  `CN=Android Simulator Unsigned APK` certificate, the same on every run, rather than none. It
+  never matches the platform's.
+
 ### Alarms, jobs and downloads
 
 Robolectric records what an app schedules and runs none of it; here the system's side runs, each
