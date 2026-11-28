@@ -126,6 +126,9 @@ include(":samples:rive")
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
 
+// A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
+include(":samples:watchface")
+
 // A phone app and a watch app of one package, paired over the Wearable Data Layer: the fixtures for
 // the paired and bundle tests (`AppSimulatorLauncherTest`), not part of the published simulator.
 include(":samples:datalayer-phone")

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The face's preview and icon: a dial with two hands. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF10151C" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path android:strokeColor="#FFFFB300" android:strokeWidth="4" android:pathData="M54,8a46,46 0,1 1,0 92a46,46 0,1 1,0 -92z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M54,54L54,26" />
+    <path android:strokeColor="#FFFFB300" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M54,54L76,64" />
+</vector>

@@ -25,6 +25,8 @@ robolectric = "4.18.1"
 wear = "1.4.0"
 wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
+# samples/watchface only: an androidx watch face for the desk clock (`open`, `--desk-clock`).
+wear-watchface = "1.2.1"
 
 [libraries]
 androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }
@@ -84,6 +86,9 @@ vectordrawable-seekable = { module = "androidx.vectordrawable:vectordrawable-see
 wear = { module = "androidx.wear:wear", version.ref = "wear" }
 wear-protolayout-expression-pipeline = { module = "androidx.wear.protolayout:protolayout-expression-pipeline", version.ref = "wear-protolayout" }
 wear-protolayout-renderer = { module = "androidx.wear.protolayout:protolayout-renderer", version.ref = "wear-protolayout" }
+wear-watchface = { module = "androidx.wear.watchface:watchface", version.ref = "wear-watchface" }
+wear-watchface-complications-rendering = { module = "androidx.wear.watchface:watchface-complications-rendering", version.ref = "wear-watchface" }
+wear-watchface-complications-data-source-ktx = { module = "androidx.wear.watchface:watchface-complications-data-source-ktx", version.ref = "wear-watchface" }
 wear-tiles-renderer = { module = "androidx.wear.tiles:tiles-renderer", version.ref = "wear-tiles" }
 
 [plugins]

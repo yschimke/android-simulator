@@ -47,6 +47,8 @@ internal data class InstallRecord(
   val installedAt: String = "",
   /** The options every launch gets after `--desktop <apk>`; `desktop run` applies them too. */
   val launchArgs: List<String> = emptyList(),
+  /** How the launcher opens the APK: `--desktop` (an app) or `open` (a watch face's desk clock). */
+  val verb: String = "--desktop",
 )
 
 /**
@@ -82,6 +84,8 @@ internal class DesktopInstaller(
     val launchArgs: List<String> = emptyList(),
     /** In place of the APK's own label. */
     val label: String? = null,
+    /** `--desktop` for an app; `open` for a watch face, which opens as a desk clock. */
+    val verb: String = "--desktop",
   )
 
   private val osName =
@@ -137,7 +141,7 @@ internal class DesktopInstaller(
         versionCode = info.versionCode,
         category = info.category,
         exec =
-          listOf(options.command.absolutePath, "--desktop", stored.absolutePath) +
+          listOf(options.command.absolutePath, options.verb, stored.absolutePath) +
             options.launchArgs,
         env = capturedEnv(),
         icon = { size, shape -> ApkIcon.render(info, size, shape) },
@@ -160,6 +164,7 @@ internal class DesktopInstaller(
         apk = stored.absolutePath,
         installedAt = Instant.now().toString(),
         launchArgs = options.launchArgs,
+        verb = options.verb,
       )
     recordFile(pkg).writeText(JSON.encodeToString(InstallRecord.serializer(), record))
     return record

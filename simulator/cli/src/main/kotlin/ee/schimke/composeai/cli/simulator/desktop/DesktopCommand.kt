@@ -78,17 +78,28 @@ internal class DesktopCommand(
         )
         .run()
     }
+    // A watch face's launcher opens it as a desk clock.
+    val face = DeskClock.read(apk)
     val record =
       try {
         installer.install(
           apk,
           info,
-          DesktopInstaller.InstallOptions(command, launchArgs, own.flagValue("--name")),
+          DesktopInstaller.InstallOptions(
+            command,
+            launchArgs,
+            own.flagValue("--name"),
+            verb = if (face != null) "open" else "--desktop",
+          ),
         )
       } catch (e: IllegalStateException) {
         fail(e.message ?: "$e")
       }
-    log("installed ${record.label} (${record.packageName}): ${record.launcher}")
+    log(
+      "installed ${record.label} (${record.packageName})" +
+        (if (face != null) ", a watch face, as a desk clock" else "") +
+        ": ${record.launcher}",
+    )
     log("its data: ${installer.profileOf(record.packageName).dir}")
   }
 
@@ -126,7 +137,8 @@ internal class DesktopCommand(
     AndroidSimulatorCommand(
         // This run's options, then the install's: a flag's first value is the one taken, so this
         // run's win where they repeat one.
-        listOf("--desktop", record.apk) + rest.drop(1) + record.launchArgs,
+        (if (record.verb == "open") listOf("open", record.apk)
+        else listOf("--desktop", record.apk)) + rest.drop(1) + record.launchArgs,
         invokedAs = AndroidSimulatorCommand.NAME,
         environment = environment,
       )
