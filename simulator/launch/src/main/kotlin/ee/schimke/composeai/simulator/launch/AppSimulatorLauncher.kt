@@ -501,6 +501,9 @@ public object AppSimulatorLauncher {
       // Each device's launch app starts now; an install too, unless it waits to be needed.
       val eager = if (launch.lazyInstalls) firsts else bundle.indices.toList()
       val session = java.util.concurrent.atomic.AtomicReference<Session?>()
+      // Set when the session closes: a lazy start still converting then takes no hold and starts no
+      // JVM, since close() has already released what the session held.
+      val closed = java.util.concurrent.atomic.AtomicBoolean(false)
       // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
       val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().also { hubs += it } else null
       val buses =
@@ -531,7 +534,12 @@ public object AppSimulatorLauncher {
         synchronized(conversions) {
           conversions[i]
             ?: convert(environment, host, cache, bundle[i].second).also {
-              held += cache.use(it)
+              val hold = cache.use(it)
+              if (closed.get()) {
+                hold.close()
+                throw IllegalStateException("the session closed")
+              }
+              held += hold
               conversions[i] = it
             }
         }
@@ -560,6 +568,7 @@ public object AppSimulatorLauncher {
             robolectricProperties = robolectric,
             deviceProperties = deviceProperties,
           )
+        check(!closed.get()) { "the session closed" }
         val process =
           host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
         return DeviceProcess(apps[i], process)
@@ -576,6 +585,7 @@ public object AppSimulatorLauncher {
           sdcards = sdcards.toList(),
           held = held,
           onEvent = onEvent,
+          closedFlag = closed,
         )
         .also { session.set(it) }
     } catch (e: Throwable) {
@@ -813,7 +823,7 @@ public object AppSimulatorLauncher {
     }
   }
 
-  private class Session(
+  internal class Session(
     override val apps: List<AppSimulatorApp>,
     started: List<DeviceProcess>,
     /** Starts [AppSimulatorApp]'s JVM: an install that waited to be needed, or one that exited. */
@@ -823,10 +833,17 @@ public object AppSimulatorLauncher {
     private val sdcards: List<File>,
     private val held: List<Closeable>,
     private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
+    /** Shared with the launch's starts, which check it before taking a hold or starting a JVM. */
+    private val closedFlag: java.util.concurrent.atomic.AtomicBoolean,
   ) : AppSimulatorSession {
     private val ids = AtomicLong(1)
     @Volatile private var paused = false
-    @Volatile private var closed = false
+
+    private val closed: Boolean
+      get() = closedFlag.get()
+
+    /** Orders a start's publishing of its JVM with [close]. */
+    private val lifecycle = Any()
 
     /** Each app's JVM while it has one; an install not yet needed has none. */
     private val processes = ConcurrentHashMap<AppSimulatorApp, DeviceProcess>()
@@ -858,6 +875,12 @@ public object AppSimulatorLauncher {
       }
       processes[app] = process
       process.start()
+      // A JVM that ends before it joins its device's bus leaves the calls held for it unanswered:
+      // they fail, as the CLI's do, and the next need starts the app again. After it joined, the
+      // hub has already said `bye`, and there is nothing held to fail.
+      buses[app.device]?.let { bus ->
+        process.process.onExit().thenRun { bus.abandon(app.packageName) }
+      }
     }
 
     override fun isRunning(app: AppSimulatorApp): Boolean = processes[app]?.process?.isAlive == true
@@ -886,7 +909,14 @@ public object AppSimulatorLauncher {
             buses[app.device]?.abandon(app.packageName)
             throw IllegalStateException("${app.packageName} could not start: ${e.message}", e)
           }
-        run(process)
+        synchronized(lifecycle) {
+          // Closed while it started: it is not the session's to keep.
+          if (closed) {
+            process.close()
+            throw IllegalStateException("the session closed")
+          }
+          run(process)
+        }
         return process
       }
     }
@@ -953,7 +983,7 @@ public object AppSimulatorLauncher {
       processes[app]?.stderrTail().orEmpty()
 
     override fun close() {
-      closed = true
+      synchronized(lifecycle) { closedFlag.set(true) }
       processes.values.forEach { runCatching { it.close() } }
       hubs.forEach { it.close() }
       sdcards.forEach { runCatching { it.deleteRecursively() } }

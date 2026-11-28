@@ -749,6 +749,125 @@ class AppSimulatorLauncherTest {
       .writeText(JsonObject(results.mapValues { JsonPrimitive(it.value) }).toString())
   }
 
+  /** A JVM that has already ended: nothing to read, never alive. */
+  private class EndedProcess : Process() {
+    @Volatile var stdinClosed = false
+
+    override fun getOutputStream(): java.io.OutputStream =
+      object : java.io.OutputStream() {
+        override fun write(b: Int) {}
+
+        override fun close() {
+          stdinClosed = true
+        }
+      }
+
+    override fun getInputStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+
+    override fun getErrorStream(): java.io.InputStream = java.io.ByteArrayInputStream(ByteArray(0))
+
+    override fun waitFor(): Int = 1
+
+    override fun exitValue(): Int = 1
+
+    override fun isAlive(): Boolean = false
+
+    override fun destroy() {}
+  }
+
+  private val phoneApp = AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.a")
+  private val lazyApp = AppSimulatorApp(AppSimulatorDevice.PHONE, "com.example.b")
+
+  private fun lazySession(
+    hub: DataLayerHub,
+    closed: java.util.concurrent.atomic.AtomicBoolean,
+    launch: (AppSimulatorApp) -> AppSimulatorLauncher.DeviceProcess,
+  ) =
+    AppSimulatorLauncher.Session(
+      apps = listOf(phoneApp, lazyApp),
+      started =
+        listOf(
+          AppSimulatorLauncher.DeviceProcess(phoneApp, FakeSimulator("""{"event":"ready"}""")),
+        ),
+      launchApp = launch,
+      buses = mapOf(AppSimulatorDevice.PHONE to hub),
+      hubs = listOf(hub),
+      sdcards = emptyList(),
+      held = emptyList(),
+      onEvent = { _, _ -> },
+      closedFlag = closed,
+    )
+
+  @Test
+  fun `a lazy app that ends before it joins fails the call held for it`() {
+    val session = java.util.concurrent.atomic.AtomicReference<AppSimulatorLauncher.Session>()
+    val hub =
+      DataLayerHub(
+          startOnDemand = { pkg -> session.get().startOnDemand(AppSimulatorDevice.PHONE, pkg) },
+        )
+        .start()
+    hub.use {
+      session.set(
+        lazySession(hub, java.util.concurrent.atomic.AtomicBoolean()) { app ->
+          AppSimulatorLauncher.DeviceProcess(app, EndedProcess())
+        },
+      )
+      java.net.Socket(java.net.InetAddress.getLoopbackAddress(), hub.port).use { socket ->
+        socket.soTimeout = 10_000
+        val out = java.io.DataOutputStream(socket.getOutputStream())
+        val input = java.io.DataInputStream(socket.getInputStream())
+        fun send(json: String) {
+          val bytes = json.toByteArray()
+          out.writeInt(bytes.size)
+          out.write(bytes)
+          out.flush()
+        }
+        send("""{"type":"hello","from":"com.example.a"}""")
+        send("""{"type":"request","from":"com.example.a","to":"com.example.b","id":1,"op":"x"}""")
+        // The app's JVM ended without joining: the caller hears it is gone rather than waiting.
+        val frame = ByteArray(input.readInt()).also { input.readFully(it) }.decodeToString()
+        assertEquals(
+          buildJsonObject {
+            put("type", "bye")
+            put("from", "com.example.b")
+          },
+          kotlinx.serialization.json.Json.parseToJsonElement(frame).jsonObject,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun `a lazy start that finishes after the session closed is not kept`() {
+    val hub = DataLayerHub().start()
+    hub.use {
+      val closed = java.util.concurrent.atomic.AtomicBoolean()
+      val starting = java.util.concurrent.CountDownLatch(1)
+      val release = java.util.concurrent.CountDownLatch(1)
+      val late = EndedProcess()
+      val session =
+        lazySession(hub, closed) { app ->
+          starting.countDown()
+          release.await(10, TimeUnit.SECONDS)
+          AppSimulatorLauncher.DeviceProcess(app, late)
+        }
+      val failure = java.util.concurrent.CompletableFuture<Throwable?>()
+      Thread {
+        failure.complete(
+          runCatching { session.command(lazyApp, cmd("ping"), 1_000) }.exceptionOrNull(),
+        )
+      }
+        .start()
+      assertTrue(starting.await(10, TimeUnit.SECONDS))
+      session.close()
+      release.countDown()
+      val error = failure.get(10, TimeUnit.SECONDS)
+      assertTrue(error is IllegalStateException && "closed" in error.message.orEmpty(), "$error")
+      assertTrue(late.stdinClosed, "the JVM started after close is closed, not kept")
+      assertFalse(session.isRunning(lazyApp))
+    }
+  }
+
   @Test
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
