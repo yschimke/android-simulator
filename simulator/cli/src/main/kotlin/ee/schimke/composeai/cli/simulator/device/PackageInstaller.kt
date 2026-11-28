@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator.device
 
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.SplitApks
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
@@ -129,24 +130,37 @@ internal class PackageInstaller(private val device: VirtualDevice) {
   }
 
   /**
-   * Installs the base of [apks]. Splits (config, ABI, density, dynamic features) are not merged:
-   * the simulator runs one APK, so the base is what runs, and a split is reported on stderr.
+   * Installs [apks]: one APK as it is, a base and its splits (config, ABI, density, dynamic
+   * features) merged into one first ([SplitApks]), as the simulator runs one APK.
    */
   private fun commitApks(apks: List<File>, out: ShellOutput): Int {
     if (apks.isEmpty()) return out.failure("INSTALL_FAILED_INVALID_APK", "no APK in the session")
-    val base =
-      apks.firstOrNull { it.name == "base.apk" }
-        ?: apks.firstOrNull { !it.name.startsWith("split") && "config." !in it.name }
-        ?: apks.maxBy { it.length() }
-    for (split in apks - base) {
-      out.err("compose-preview simulator: ignoring split ${split.name}; only the base APK runs")
-    }
+    var merged: File? = null
     return try {
-      val installed = device.install(base)
+      val apk =
+        if (apks.size == 1) {
+          apks.single()
+        } else {
+          val target = Files.createTempFile(device.config.dir.toPath(), "merged", ".apk").toFile()
+          merged = target
+          try {
+            val result = SplitApks.merge(apks, target)
+            device.log("merged ${result.packageName}'s base and ${result.splits.size} split(s)")
+          } catch (e: SplitApks.Unsupported) {
+            return out.failure(
+              "INSTALL_FAILED_INVALID_APK",
+              "cannot merge the splits: ${e.message}",
+            )
+          }
+          target
+        }
+      val installed = device.install(apk)
       device.log("installed ${installed.packageName}")
       out.line("Success")
     } catch (e: Exception) {
       out.failure("INSTALL_FAILED_INTERNAL_ERROR", e.message ?: e.toString())
+    } finally {
+      merged?.delete()
     }
   }
 
