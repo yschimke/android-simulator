@@ -40,13 +40,45 @@ include(":simulator-wear")
 
 project(":simulator-wear").projectDir = file("simulator/wear")
 
+include(":simulator-gms-ads")
+
+project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")
+
 include(":simulator-gms-auth")
 
 project(":simulator-gms-auth").projectDir = file("simulator/gms-auth")
 
+include(":simulator-gms-cast")
+
+project(":simulator-gms-cast").projectDir = file("simulator/gms-cast")
+
+include(":simulator-gms-home")
+
+project(":simulator-gms-home").projectDir = file("simulator/gms-home")
+
 include(":simulator-gms-location")
 
 project(":simulator-gms-location").projectDir = file("simulator/gms-location")
+
+include(":simulator-gms-maps")
+
+project(":simulator-gms-maps").projectDir = file("simulator/gms-maps")
+
+include(":simulator-gms-nearby")
+
+project(":simulator-gms-nearby").projectDir = file("simulator/gms-nearby")
+
+include(":simulator-gms-pay")
+
+project(":simulator-gms-pay").projectDir = file("simulator/gms-pay")
+
+include(":simulator-gms-scanner")
+
+project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")
+
+include(":simulator-gms-utilities")
+
+project(":simulator-gms-utilities").projectDir = file("simulator/gms-utilities")
 
 include(":simulator-play-billing")
 
@@ -56,39 +88,9 @@ include(":simulator-play-core")
 
 project(":simulator-play-core").projectDir = file("simulator/play-core")
 
-include(":simulator-gms-maps")
-
-project(":simulator-gms-maps").projectDir = file("simulator/gms-maps")
-
-include(":simulator-gms-pay")
-
-project(":simulator-gms-pay").projectDir = file("simulator/gms-pay")
-
-include(":simulator-gms-ads")
-
-project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")
-
-include(":simulator-gms-nearby")
-
-project(":simulator-gms-nearby").projectDir = file("simulator/gms-nearby")
-include(":simulator-gms-home")
-
-project(":simulator-gms-home").projectDir = file("simulator/gms-home")
-include(":simulator-gms-utilities")
-
-project(":simulator-gms-utilities").projectDir = file("simulator/gms-utilities")
-
 include(":simulator-health-connect")
 
 project(":simulator-health-connect").projectDir = file("simulator/health-connect")
-
-include(":simulator-gms-cast")
-
-project(":simulator-gms-cast").projectDir = file("simulator/gms-cast")
-
-include(":simulator-gms-scanner")
-
-project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")
 
 include(":simulator-firebase")
 

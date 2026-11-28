@@ -199,16 +199,16 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
           // Play services Nearby Connections (Nearby, ConnectionsClient).
-          ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.class,
           // Play services Home / Matter commissioning & Thread Network.
           ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials.class,
           // Play services utilities (ProviderInstaller, Trusted Time, Block Store).
           ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class,
           // Play services Cast (CastContext, CastButtonFactory, SessionManager, CastSession,
           // CastDevice, RemoteMediaClient).
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.class,
@@ -507,6 +507,7 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.TRUSTED_TIME);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.BLOCKSTORE);
+      builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.CAST_CONTEXT);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastButtonFactory.CAST_BUTTON_FACTORY);
