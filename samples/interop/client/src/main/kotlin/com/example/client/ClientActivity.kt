@@ -511,6 +511,134 @@ class ClientActivity : ComponentActivity() {
   }
 
   // ---------------------------------------------------------------------------------------------
+  // Broadcasts, the clipboard and settings, shared with another app
+
+  private var settingChanges = 0
+  private var clipChanges = 0
+
+  private fun heard(): List<String> =
+    contentResolver.call(NotesAuthority, "heard", null, null)!!.getStringArrayList("lines")!!
+
+  private fun broadcasts() {
+    begin()
+    sendBroadcast(Intent("com.example.interop.HELLO").putExtra("text", "hi"))
+    sendBroadcast(
+      Intent("com.example.interop.HELLO").putExtra("text", "guarded"),
+      "com.example.client.permission.HEAR",
+    )
+    sendBroadcast(Intent("com.example.interop.PRIVATE"))
+    sendBroadcast(Intent("com.example.vault.PING").putExtra("how", "implicit"))
+    sendBroadcast(Intent("com.example.vault.PING").setPackage(VAULT).putExtra("how", "explicit"))
+    @Suppress("DEPRECATION")
+    sendStickyBroadcast(Intent("com.example.interop.STICKY").putExtra("text", "stuck"))
+    // The client's own ordered receiver, below the vault's (priority 10).
+    var ownOrdered = 0
+    val own =
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          ownOrdered++
+          resultData = "$resultData,client"
+        }
+      }
+    registerReceiver(
+      own,
+      android.content.IntentFilter("com.example.interop.ORDERED"),
+      RECEIVER_EXPORTED,
+    )
+    val finals = mutableListOf<String?>()
+    fun ordered(abort: Boolean) =
+      sendOrderedBroadcast(
+        Intent("com.example.interop.ORDERED").putExtra("abort", abort),
+        null,
+        object : android.content.BroadcastReceiver() {
+          override fun onReceive(context: Context, intent: Intent) {
+            finals += resultData
+          }
+        },
+        main,
+        0,
+        "start",
+        null,
+      )
+    ordered(abort = false)
+    ordered(abort = true)
+    getSystemService(android.content.ClipboardManager::class.java)
+      .setPrimaryClip(android.content.ClipData.newPlainText("client", "from client"))
+    main.postDelayed(
+      {
+        val heard = runCatching { heard() }.getOrElse { listOf("$it") }
+        expect(
+          "broadcast: implicit reaches the vault's runtime receiver",
+          "hello hi" in heard,
+          true,
+        )
+        expect(
+          "broadcast: not to a receiver without its permission",
+          "hello guarded" in heard,
+          false,
+        )
+        expect("broadcast: not to a receiver not exported", "private" in heard, false)
+        expect(
+          "broadcast: explicit reaches the vault's manifest receiver",
+          "ping explicit" in heard,
+          true,
+        )
+        expect(
+          "broadcast: implicit does not reach a manifest receiver",
+          "ping implicit" in heard,
+          false,
+        )
+        expect("broadcast: ordered, priority first", finals.getOrNull(0), "start,vault,client")
+        expect("broadcast: ordered, aborted by the vault", finals.getOrNull(1), "start,vault")
+        expect("broadcast: the aborted one skips the client's receiver", ownOrdered, 1)
+        unregisterReceiver(own)
+        expect(
+          "broadcast: sticky, for a receiver registered later",
+          contentResolver.call(NotesAuthority, "sticky", null, null)?.getString("text"),
+          "stuck",
+        )
+        expect(
+          "clipboard: hidden from the vault in the background",
+          contentResolver.call(NotesAuthority, "clip", null, null)?.getString("text"),
+          null,
+        )
+        val before = clipChanges
+        contentResolver.call(NotesAuthority, "setClip", "from vault", null)
+        main.postDelayed(
+          {
+            expect(
+              "clipboard: the vault's clip, read on screen",
+              getSystemService(android.content.ClipboardManager::class.java)
+                .primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+              "from vault",
+            )
+            expect("clipboard: the client's listener heard it", clipChanges > before, true)
+            expect(
+              "settings: a global setting written through the vault",
+              android.provider.Settings.Global.getString(contentResolver, "interop_flag"),
+              "on",
+            )
+            expect("settings: the client's observer heard it", settingChanges > 0, true)
+            expect(
+              "settings: the vault reads it too",
+              contentResolver
+                .call(NotesAuthority, "setting", "interop_flag", null)
+                ?.getString("value"),
+              "on",
+            )
+            done("broadcasts")
+          },
+          1000,
+        )
+      },
+      2000,
+    )
+  }
+
+  // ---------------------------------------------------------------------------------------------
   // PendingIntents handed to another app
 
   private fun fire(pending: android.app.PendingIntent, code: Int = 0) {
@@ -896,6 +1024,18 @@ class ClientActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    contentResolver.registerContentObserver(
+      android.provider.Settings.Global.getUriFor("interop_flag"),
+      false,
+      object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+          settingChanges++
+        }
+      },
+    )
+    getSystemService(android.content.ClipboardManager::class.java).addPrimaryClipChangedListener {
+      clipChanges++
+    }
     log = TextView(this).apply { setTextColor(Color.WHITE) }
     fun button(text: String, action: () -> Unit) =
       Button(this).apply {
@@ -916,6 +1056,7 @@ class ClientActivity : ComponentActivity() {
             addView(button("Pick secret", ::startPick))
             addView(button("Storage", ::storage))
             addView(button("Pending intents", ::pendingIntents))
+            addView(button("Broadcasts", ::broadcasts))
             addView(button("Open document") { openDocument.launch(arrayOf("text/plain")) })
             addView(button("Create document") { createDocument.launch("report.txt") })
             addView(button("Open tree") { openTree.launch(null) })

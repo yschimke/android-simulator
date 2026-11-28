@@ -2506,7 +2506,10 @@ What the apps share:
   data to the activity's `onActivityResult`.
 - **Clipboard and settings.** The device has one clipboard: a primary clip one app sets, or a
   command to it sets, every app reads, marshalled with its URIs and intents, and their
-  `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. Likewise
+  `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. As since Android 10,
+  an app that targets API 29 or later reads no clip while it is in the background (another app on
+  screen, or one of an app's other processes): `getPrimaryClip()` is null and `hasPrimaryClip()`
+  false until it comes on screen. Likewise
   `Settings.System`, `Settings.Secure` and `Settings.Global`: a value one app writes, or the
   `settings` command writes through it, every app reads, and their observers of that setting's URI
   hear of it. What the system does on a setting (`font_scale`, the radios'

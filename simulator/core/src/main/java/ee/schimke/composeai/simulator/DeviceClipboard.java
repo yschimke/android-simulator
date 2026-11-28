@@ -34,7 +34,7 @@ final class DeviceClipboard {
     if (manager == null) return;
     clipboard = manager;
     // Set while the app started, before this listened: as of now.
-    if (manager.hasPrimaryClip()) clipTime = System.currentTimeMillis();
+    if (AppFocus.asSystem(manager::hasPrimaryClip)) clipTime = System.currentTimeMillis();
     manager.addPrimaryClipChangedListener(
         () -> {
           if (receiving) return;
@@ -62,7 +62,7 @@ final class DeviceClipboard {
   }
 
   private static Protocol.Json current(ClipboardManager manager) {
-    ClipData clip = manager.getPrimaryClip();
+    ClipData clip = AppFocus.asSystem(manager::getPrimaryClip);
     return new Protocol.Json()
         .put("clip", clip == null ? null : Parcels.encode(clip))
         .put("time", clipTime);

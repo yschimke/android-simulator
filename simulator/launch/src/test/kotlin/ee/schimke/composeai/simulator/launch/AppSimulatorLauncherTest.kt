@@ -718,6 +718,19 @@ class AppSimulatorLauncherTest {
         done("storage")
         tap(client, "Pending intents")
         done("pending")
+        // A global setting, written through the vault as `adb shell settings put` would be.
+        session.command(
+          vault,
+          buildJsonObject {
+            put("cmd", "settings")
+            put("op", "put")
+            put("namespace", "global")
+            put("key", "interop_flag")
+            put("value", "on")
+          },
+        )
+        tap(client, "Broadcasts")
+        done("broadcasts")
         tap(client, "Open document")
         pick(listOf("/sdcard/Download/client-note.txt"))
         done("open")
@@ -732,8 +745,8 @@ class AppSimulatorLauncherTest {
         File(e2e, "interop-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
         val groups = results.filter { it.startsWith("DONE ") }
-        assertEquals(10, groups.size, "$groups")
-        assertTrue(results.count { it.startsWith("PASS") } >= 80, "$results")
+        assertEquals(11, groups.size, "$groups")
+        assertTrue(results.count { it.startsWith("PASS") } >= 110, "$results")
       }
   }
 

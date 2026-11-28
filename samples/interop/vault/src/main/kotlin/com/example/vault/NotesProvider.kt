@@ -28,6 +28,7 @@ class NotesProvider : ContentProvider() {
   @Volatile private var lastOpener: String? = null
 
   override fun onCreate(): Boolean {
+    Heard.register(context!!)
     db =
       object : SQLiteOpenHelper(context, "notes.db", null, 1) {
         override fun onCreate(db: SQLiteDatabase) {
@@ -107,6 +108,17 @@ class NotesProvider : ContentProvider() {
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
     when (method) {
       "whoami" -> Bundle().apply { putString("caller", callingPackage) }
+      "heard" -> Bundle().apply { putStringArrayList("lines", ArrayList(Heard.lines)) }
+      "sticky" -> Bundle().apply { putString("text", Heard.sticky(context!!)) }
+      "clip" -> Bundle().apply { putString("text", Heard.clip(context!!)) }
+      "setClip" -> Bundle().also { Heard.setClip(context!!, arg!!) }
+      "setting" ->
+        Bundle().apply {
+          putString(
+            "value",
+            android.provider.Settings.Global.getString(context!!.contentResolver, arg),
+          )
+        }
       "lastOpener" -> Bundle().apply { putString("caller", lastOpener) }
       "grantDownload" ->
         // One of the vault's downloads, hidden from other apps, granted to the caller alone.

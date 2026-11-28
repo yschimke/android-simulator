@@ -929,6 +929,7 @@ final class DeviceApps {
       Intent intent, JSONObject window, String resultFrom, long resultId, ComponentName caller)
       throws JSONException {
     onScreen = true;
+    AppFocus.set(true);
     showWindows(window);
     JSONObject result;
     if (intent != null) {
@@ -976,6 +977,7 @@ final class DeviceApps {
     if (!onScreen) return;
     leaveSplit();
     onScreen = false;
+    AppFocus.set(false);
     if (home != null) {
       Navigator.Entry top = navigator.top(Display.DEFAULT_DISPLAY);
       if (top != null && !top.system) home.goHome();
