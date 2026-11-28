@@ -314,4 +314,21 @@ class DesktopInstallerTest {
     install(installer, args = listOf("--links", "open"))
     assertEquals(listOf("--links", "open"), installer.record("com.example.launcher")?.launchArgs)
   }
+
+  @Test
+  fun `a watch face's launcher opens it as a desk clock`() {
+    val installer = installer(DesktopOs.LINUX)
+    val file = fixture("adaptive.apk")
+    val record =
+      installer.install(
+        file,
+        ApkLauncherInfo.read(file),
+        DesktopInstaller.InstallOptions(command, verb = "open"),
+      )
+    assertEquals("open", record.verb)
+    assertTrue(
+      File(record.launcher).readText().contains("Exec=${command.absolutePath} open "),
+      File(record.launcher).readText(),
+    )
+  }
 }

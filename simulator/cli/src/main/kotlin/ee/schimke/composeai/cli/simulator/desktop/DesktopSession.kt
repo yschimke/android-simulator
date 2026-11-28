@@ -56,6 +56,15 @@ internal class DesktopSession(
   icons: List<java.awt.Image> = emptyList(),
   /** What the APK uses that the simulator cannot run or only simulates ([ApkBlockers]). */
   private val blockers: List<ee.schimke.composeai.cli.simulator.ApkBlockers.Finding> = emptyList(),
+  /**
+   * The window, made for this session: the app's resizable [DesktopWindow] when null, else the desk
+   * clock's ([DeskClockWindow], [StillWriter]).
+   */
+  windowFactory: ((DesktopInput) -> ShellWindow)? = null,
+  /** The desk clock's face: its own complication sources are bound to its slots once it is set. */
+  private val deskClock: DeskClock.Face? = null,
+  /** `--complication <slot>=<component>`: these in place of the face's own sources. */
+  private val complications: List<Pair<Int, String>> = emptyList(),
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -67,11 +76,12 @@ internal class DesktopSession(
   private val replies = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
   private val link = DeviceLink(::send)
   @Volatile private var title = initialTitle
-  private val window =
-    DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons)
+  private val window: ShellWindow =
+    windowFactory?.invoke(this)
+      ?: DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons)
   private val broker =
     DesktopBroker(
-      AwtDesktopHost({ window.frame }, window::notice),
+      AwtDesktopHost({ window.owner }, window::notice),
       link,
       links = links,
       appName = { title },
@@ -143,7 +153,9 @@ internal class DesktopSession(
         ready = true
         // The window may have been sized by the window manager before the app was there.
         val size = window.panelSizeDp()
-        if (size.width > 0 && size.height > 0) resize(size.width, size.height, window.dpi)
+        if (window.resizesDevice && size.width > 0 && size.height > 0) {
+          resize(size.width, size.height, window.dpi)
+        }
         val unavailable = blockers.filter {
           it.status == ee.schimke.composeai.cli.simulator.ApkBlockers.Status.UNAVAILABLE
         }
@@ -164,9 +176,95 @@ internal class DesktopSession(
             title = it
             window.setTitle(it)
           }
+      "screen" -> (json["state"] as? JsonPrimitive)?.contentOrNull?.let(window::screenState)
+      "watchface" ->
+        if (
+          deskClock != null &&
+            (json["state"] as? JsonPrimitive)?.contentOrNull == "set" &&
+            complicationsBound.compareAndSet(false, true)
+        ) {
+          Thread(::bindComplications, "desk-clock-complications").apply { isDaemon = true }.start()
+        }
       else -> broker.onEvent(json)
     }
   }
+
+  private val complicationsBound = AtomicBoolean(false)
+
+  /**
+   * The desk clock's complications: [complications] as given, or else the face APK's own data
+   * sources, each in the first slot that takes it. A face's default data sources
+   * (`DefaultComplicationDataSourcePolicy`) are not read by the simulator, and a face's own sources
+   * are what it ships them for.
+   */
+  private fun bindComplications() {
+    val face = deskClock ?: return
+    fun bind(slot: Int, component: String): Boolean = runCatching {
+      send(
+          buildJsonObject {
+            put("cmd", "watchface")
+            put("op", "complication")
+            put("slot", slot)
+            put("component", component)
+          },
+        )
+        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+      .onFailure { log("android-simulator: complication $component in slot $slot: ${it.message}") }
+      .isSuccess
+    if (complications.isNotEmpty()) {
+      for ((slot, component) in complications) bind(slot, component)
+      return
+    }
+    if (face.complicationSources.isEmpty()) return
+    val status =
+      runCatching {
+        send(
+            buildJsonObject {
+              put("cmd", "watchface")
+              put("op", "status")
+            },
+          )
+          .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+      }
+        .getOrNull() ?: return
+    val slots =
+      (status["slots"] as? kotlinx.serialization.json.JsonArray)
+        .orEmpty()
+        .mapNotNull { it as? JsonObject }
+        .filter { it["enabled"]?.jsonPrimitive?.booleanOrNull != false }
+        .mapNotNull { it["id"]?.jsonPrimitive?.intOrNull }
+    val remaining = face.complicationSources.toMutableList()
+    for (slot in slots) {
+      val source = remaining.firstOrNull { bind(slot, qualified(face.packageName, it)) } ?: continue
+      remaining.remove(source)
+      if (remaining.isEmpty()) break
+    }
+  }
+
+  private fun qualified(packageName: String, cls: String): String = "$packageName/$cls"
+
+  // ---- the desk clock's -------------------------------------------------------------------------
+
+  override fun ambient(on: Boolean) =
+    fire(
+      buildJsonObject {
+        put("cmd", "ambient")
+        put("value", on)
+      },
+    )
+
+  override fun faceTap(x: Int, y: Int) =
+    fire(
+      buildJsonObject {
+        put("cmd", "watchface")
+        put("op", "tap")
+        put("x", x)
+        put("y", y)
+      },
+    )
+
+  override fun home() = fire(buildJsonObject { put("cmd", "home") })
 
   /**
    * An agent's commands (`--control stdio`), ending as the window's close button does: when the
@@ -232,6 +330,13 @@ internal class DesktopSession(
       lastSave?.let { put("lastSave", it) }
       put("mirrors", broker.mirrors.size)
       put("blockers", ee.schimke.composeai.cli.simulator.ApkBlockers.toJson(blockers))
+      for ((key, value) in window.describe()) {
+        when (value) {
+          is Number -> put(key, JsonPrimitive(value))
+          is Boolean -> put(key, value)
+          else -> put(key, value.toString())
+        }
+      }
       network?.let { proxy ->
         put(
           "network",
@@ -442,9 +547,12 @@ internal class DesktopSession(
   companion object {
     const val DEFAULT_SAVE_INTERVAL_MS = 60_000L
     private const val SAVE_TIMEOUT_MS = 60_000L
+    private const val COMMAND_TIMEOUT_MS = 30_000L
     private const val REPLY_MARKER = "\"id\":\"desktop-"
     private const val EVENT_MARKER = "\"event\":"
     private val INTERESTING =
-      listOf("ready", "activity", "handoff", "pick", "clipboard").map { "\"event\":\"$it\"" }
+      listOf("ready", "activity", "handoff", "pick", "clipboard", "screen", "watchface").map {
+        "\"event\":\"$it\""
+      }
   }
 }

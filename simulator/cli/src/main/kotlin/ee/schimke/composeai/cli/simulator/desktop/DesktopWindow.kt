@@ -45,6 +45,56 @@ internal interface DesktopInput {
   fun focusGained()
 
   fun closing()
+
+  /** The desk clock's: the watch to ambient ([on]) or awake, as idling or a hover asks. */
+  fun ambient(on: Boolean) {}
+
+  /** The desk clock's: a click on the face at device pixels, for a complication's tap action. */
+  fun faceTap(x: Int, y: Int) {}
+
+  /** The desk clock's: back to the face, from whatever a complication's tap opened. */
+  fun home() {}
+}
+
+/**
+ * What the shell ([DesktopSession]) needs of its window: an app's resizable [DesktopWindow], the
+ * desk clock's round [DeskClockWindow], or no window at all ([StillWriter]).
+ */
+internal interface ShellWindow {
+  /** The owner of the host's dialogs; null without one. */
+  val owner: java.awt.Frame?
+
+  /** Host pixels per window point. */
+  val scale: Double
+
+  /** The device's density for this screen. */
+  val dpi: Int
+
+  /** Whether the device's display follows the window's size ([DesktopInput.resize]). */
+  val resizesDevice: Boolean
+    get() = true
+
+  fun show()
+
+  fun close()
+
+  fun setTitle(title: String)
+
+  fun notice(message: String)
+
+  fun panelSizeDp(): Dimension
+
+  fun panelOnScreen(): java.awt.Point?
+
+  fun resizePanel(widthDp: Int, heightDp: Int)
+
+  fun stats(): Map<String, Any>
+
+  /** The screen's state as the simulator reported it (`on`, `ambient`, `off`). */
+  fun screenState(state: String) {}
+
+  /** What the window adds to the `desktop` command's answer. */
+  fun describe(): Map<String, Any> = emptyMap()
 }
 
 /**
@@ -67,8 +117,11 @@ internal class DesktopWindow(
   initialHeightDp: Int,
   private val input: DesktopInput,
   icons: List<java.awt.Image> = emptyList(),
-) {
+) : ShellWindow {
   val frame = JFrame(title)
+  override val owner: java.awt.Frame
+    get() = frame
+
   private val panel = FramePanel()
   private val status = JLabel(" ")
   private val stats = FrameStats()
@@ -76,11 +129,11 @@ internal class DesktopWindow(
   @Volatile var showStats = false
 
   /** Host pixels per window point: the screen's scale factor. */
-  val scale: Double
+  override val scale: Double
     get() = frame.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
 
   /** The device's density for this screen: 160 dpi a window point. */
-  val dpi: Int
+  override val dpi: Int
     get() = (DEFAULT_DPI * scale).roundToInt()
 
   init {
@@ -120,7 +173,7 @@ internal class DesktopWindow(
     }
   }
 
-  fun show() {
+  override fun show() {
     SwingUtilities.invokeLater {
       frame.pack()
       frame.setLocationRelativeTo(null)
@@ -141,24 +194,24 @@ internal class DesktopWindow(
     }
   }
 
-  fun close() {
+  override fun close() {
     closed = true
     SwingUtilities.invokeLater { frame.dispose() }
   }
 
-  fun setTitle(title: String) = SwingUtilities.invokeLater { frame.title = title }
+  override fun setTitle(title: String) = SwingUtilities.invokeLater { frame.title = title }
 
   /** A message for the status line, shown for a few seconds. */
-  fun notice(message: String) = SwingUtilities.invokeLater {
+  override fun notice(message: String) = SwingUtilities.invokeLater {
     status.text = message
     noticeTimer.restart()
   }
 
   /** The panel's size in window points, which is the device's in dp. */
-  fun panelSizeDp(): Dimension = panel.size
+  override fun panelSizeDp(): Dimension = panel.size
 
   /** Where the panel's top-left corner is on the screen, in window points; null while hidden. */
-  fun panelOnScreen(): java.awt.Point? = onEdt {
+  override fun panelOnScreen(): java.awt.Point? = onEdt {
     if (!panel.isShowing) return@onEdt null
     // The frame's location as Java placed it, and the panel's offset in it: the peer's own answer
     // (locationOnScreen) can lag the move, without a window manager, until the X server confirms.
@@ -167,7 +220,7 @@ internal class DesktopWindow(
   }
 
   /** Sizes the window so the panel, and so the device, is [widthDp] by [heightDp]. */
-  fun resizePanel(widthDp: Int, heightDp: Int) = SwingUtilities.invokeLater {
+  override fun resizePanel(widthDp: Int, heightDp: Int) = SwingUtilities.invokeLater {
     panel.preferredSize = Dimension(widthDp, heightDp)
     frame.pack()
     // Grown past the screen's edge: back onto it, title bar first.
@@ -185,7 +238,7 @@ internal class DesktopWindow(
     return result as T
   }
 
-  fun stats() = stats.snapshot()
+  override fun stats() = stats.snapshot()
 
   private val noticeTimer =
     Timer(NOTICE_MS) { status.text = if (showStats) stats.line() else " " }

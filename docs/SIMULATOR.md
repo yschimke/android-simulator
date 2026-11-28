@@ -1851,8 +1851,90 @@ as `java`. The window's icon is the app's launcher icon on every OS. The start s
 `sun.awt.X11` to set it (`--add-opens`, on Linux only); a JVM started otherwise keeps AWT's class.
 
 Not yet: a URL scheme registered for the app (links back into it, the design's row 3), file
-associations, a single running instance per app, and signing: the bundle is unsigned, which macOS
+associations for an installed app's own document types (`.apk` itself is `open --register`'s,
+[below](#a-watch-face-on-the-desk)), a single running instance per app, and signing: the bundle is unsigned, which macOS
 allows for a bundle written locally. The Windows shortcut has not been run on Windows.
+
+## A watch face on the desk
+
+`open` runs an APK the way it is meant to be seen: a watch face as a desk clock, anything else as
+a desktop app (`--desktop`). Why and how, with measurements:
+[`design/SIMULATOR_DESKTOP.md`](design/SIMULATOR_DESKTOP.md#a-watch-face-on-the-desk).
+
+```
+android-simulator open face.apk                       # a round desk clock
+android-simulator open face.apk --size large --tray   # bigger, with a tray icon
+android-simulator open face.apk --screensaver         # full screen until a key, click or move
+android-simulator open face.apk --still ~/face.png    # no window: a still each minute, for a widget
+android-simulator open app.apk                        # not a face: the same as --desktop app.apk
+android-simulator open --register                     # "Open with" for .apk files (--default too)
+```
+
+A watch face is a Watch Face Format APK, or one with a watch face service (an
+`android.service.wallpaper.WallpaperService` in the
+`com.google.android.wearable.watchface.category.WATCH_FACE` category, as androidx's
+`WatchFaceService` declares). Options after the APK go to the launch (`--desk-clock` and
+`--form-factor wear`, set by `open`).
+
+- **The window** is the face alone (no launcher, tiles or system UI), undecorated, on top of other
+  windows (`--no-on-top`; the menu toggles it) and round: antialiased where the desktop composites
+  translucent windows, else cut to an ellipse (`Window.setShape`), else square with the watch's
+  black corners. On X11 without a compositor Java claims translucency it cannot show and the
+  corners are black: `--window-shape clip` cuts the window instead. Drag it by the face; the wheel
+  (or `+` / `-`) sizes it, as `--size small|medium|large|huge|<points>` does at launch. Its place
+  and size are kept in the face's profile.
+- **Right-click** for the menu: size, always on top, ambient now, back to the face, close.
+- **Ambient.** With no pointer over the face for 15 s (`--ambient-after <s>`, 0 for never), the
+  window minimized or hidden, or the screen locked (logind on Linux, the lock screen's process on
+  Windows), the watch goes to ambient, and the pointer over the face wakes it. In ambient the
+  simulator draws once a second (`composeai.simulator.dozeFrameMs`), so the sample face costs about
+  1.5% of a core, and the window 1% (it was about 20% before).
+- **Clicks** tap the face: one on a complication fires its tap action (`watchface op:tap`); a
+  click in ambient only wakes, as a watch's first touch does. Escape goes back to the face from
+  whatever a tap action opened. The face's own complication data sources are bound to its slots
+  (the simulator does not read a face's default data source policy);
+  `--complication <slot>=<package>/<class>` (repeatable) binds others.
+- **`--tray`** adds a tray / menu-bar icon with the face drawn small, to show or hide the window.
+
+The `desktop` command answers for the desk clock too, with `deskClock`, `sizePt`, `screen`
+(`on`, `ambient`), `shape`, `alwaysOnTop` and `hostLocked`; `desktop install face.apk` writes a
+launcher that runs `open`.
+
+**Stills, for widgets.** `--still <png>` needs no display: the face is written to the PNG (beside
+it, then renamed over it) on each minute (`--still-every <s>`), `--still-size` pixels across
+(360), a disc on transparency (`--still-square` keeps the corners). Between stills the watch is in
+ambient; each still wakes it, takes the awake face and puts it back to sleep (`--still-ambient`
+writes the ambient face and never wakes; `--still-awake` stays awake, for stills a second apart).
+Once a minute, the sample face costs 3.2% of a core for the simulator and 0.5% for the shell.
+Anything that shows a picture and refreshes it can host it: a KDE Plasma or GNOME image widget,
+Übersicht on macOS, a WidgetKit extension of your own, a status bar.
+
+**Screensavers.** `--screensaver` (or `/s`) is the face full screen on black, closed by a key, a
+click or moving the mouse, in ambient after a minute.
+- *Windows:* `open` takes a `.scr`'s arguments: `/s` shows it, `/c` explains there are no settings,
+  `/p <hwnd>` (the settings dialog's preview) draws nothing. A `.scr` must be an executable, so it
+  is a launcher `.exe` (jpackage's) renamed, run with `ANDROID_SIMULATOR_SCR=1` and
+  `ANDROID_SIMULATOR_SCR_APK=<face.apk>`; the release's `.bat` cannot be one.
+- *xscreensaver:* add a hack line `android-simulator open /path/face.apk -root` (xscreensaver passes
+  `-window-id`, or sets `$XSCREENSAVER_WINDOW`). Java cannot draw into xscreensaver's window, so a
+  still is written every second and ImageMagick's `display -window` puts it there; ImageMagick must
+  be installed.
+- *Live wallpaper:* Lively Wallpaper (Windows) can host `--screensaver` as an application
+  wallpaper, xwinwrap can on X11, and a KDE Plasma wallpaper can show the `--still` image. macOS
+  has no public live wallpaper API.
+
+**Open with.** `open --register` makes android-simulator an "Open with" choice for `.apk` files,
+for this user: a `NoDisplay` desktop entry for `application/vnd.android.package-archive` (and the
+type's `*.apk` glob, for a system without it) on Linux; `~/Applications/Android Simulator.app`,
+which declares `com.android.package-archive` at rank `Alternate`, on macOS (the Finder's file
+arrives as an Apple Event, which `open` waits for); an `AndroidSimulator.apk` ProgID in
+`HKCU\Software\Classes\.apk\OpenWithProgids` on Windows. `--default` also makes it the default
+(`xdg-mime default`, or `.apk`'s class on Windows; on macOS, Get Info's "Change All").
+`open --unregister` removes what it wrote (`associations.json` beside the installed apps). macOS
+and Windows are covered by tests of what is written, not by a run.
+
+`samples/watchface` is a face to try it with, and its `usability/` check drives the desk clock with
+real desktop input.
 
 ## As a device: adb and Android Studio
 

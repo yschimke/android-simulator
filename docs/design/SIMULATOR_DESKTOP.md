@@ -430,6 +430,76 @@ packaged CLI installed `samples/desktop` with no JDK configured, and the app ran
 bundled runtime. The msi and dmg are built only by CI, and the PKGBUILD's `package()` was run against
 a local tarball but not through makepkg.
 
+## A watch face on the desk
+
+**Built 2026-11-28.** `android-simulator open <face.apk>` runs a watch face as a desk clock: the
+face alone in a round window, no launcher, tiles or system UI, going to ambient when nobody looks
+at it, as a watch does ([docs](../SIMULATOR.md#a-watch-face-on-the-desk)). It is the `--desktop`
+shell with a different window: the same headless simulator, `FrameStream`'s memory-mapped frames,
+control channel, profile and sandbox.
+
+![The desk clock: clipped round (--window-shape clip) on X11; in ambient and with the right-click menu, translucent on an X server with no compositor (so black corners); a still for a widget (transparent corners); the screensaver](evidence/simulator-desktop/desk-clock.png)
+
+**`open`, one entry point.** It reads the APK ([`DeskClock.read`](../../simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/DeskClock.kt)):
+a Watch Face Format APK (`ApkFormFactor`'s `isWffWatchFace`), or a `WallpaperService` with the
+`com.google.android.wearable.watchface.category.WATCH_FACE` category (an androidx or legacy face),
+opens as a desk clock; anything else runs as `--desktop`. A service face is set as the watch face
+of its own APK (`--watchface <service>`), a WFF APK is the launch as before. `open --register`
+makes it an "Open with" choice for `.apk` ([`FileAssociations`](../../simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/FileAssociations.kt)),
+written as `desktop install` writes launchers, beside them: a `NoDisplay` `.desktop` entry with
+`MimeType=application/vnd.android.package-archive` on Linux, an `Android Simulator.app` whose
+`CFBundleDocumentTypes` takes `com.android.package-archive` at rank `Alternate` on macOS, and an
+`AndroidSimulator.apk` ProgID in `.apk\OpenWithProgids` on Windows. `desktop install` of a face
+writes a launcher that runs `open`.
+
+**Ambient, and what it costs.** Robolectric's simulator loop re-posts a Choreographer frame
+callback every frame, so it turned 60 times a second whether or not anything drew, and each turn
+polls the session. Measured on the sample face (`samples/watchface`, which draws a frame a
+second) after the JIT settled, as % of one core:
+
+| | Simulator awake | Simulator ambient | Shell ambient |
+|---|---|---|---|
+| Headless simulator, before | 8.4 | 5.6 | |
+| Desktop shell, before (`--desktop`'s GC option) | 33.6 | 19.5 | 0.8 |
+| Desk clock | 8 to 15 | **1.3 to 1.6** | 0.7 to 1.1 |
+| `--still`, a still a minute (each wakes the face) | | 3.2 | 0.5 |
+
+Two changes made the difference. `--desktop` asks the JVM for a periodic G1 collection every
+second (`-XX:G1PeriodicGCInterval=1000`) to free a 70 fps app's frame bitmaps; on an idle face that
+concurrent cycle (about 140 ms) was 14% of a core, so the desk clock asks for one every 30 s. And
+`composeai.simulator.dozeFrameMs` (`DozeFrames`, in `:simulator-core`) sets Choreographer's frame
+interval to a second while the screen dozes or is off, two seconds after it does (the ambient frame
+of an androidx face is drawn off the main thread and posted; at a frame a second it took three
+seconds to show) and back on wake. Commands still run at once: the control reader posts to the
+main looper, which wakes the loop. The shell polls for frames every 250 ms in ambient. The theme
+extraction from the face (`--theme-from-watchface`) ran on every frame and has no app to theme
+here, so it is off.
+
+**Input.** A click that does not move is `watchface op:tap` at the device point, which fires the
+complication's `tapAction` (the slot hit test is the host's); a drag moves the window instead;
+the wheel scales the window, not the watch (a face is made once for its display: the display is
+sized so the first window size is one device pixel per screen pixel, and later sizes scale the
+frames). A first click in ambient only wakes. The simulator does not read a face's
+`DefaultComplicationDataSourcePolicy`, so the desk clock binds the APK's own
+`ComplicationDataSourceService`s to the face's slots once the face is set (`--complication` names
+others).
+
+**Idle.** No pointer over the face for 15 s (`--ambient-after`), the window minimized or hidden, or
+the screen locked: logind's `LockedHint` on Linux, `LogonUI.exe` running on Windows; macOS has no
+public answer without native code, and its locked screen has no pointer over the face anyway.
+
+### Per-platform surfaces
+
+| Surface | What it can do | Here |
+|---|---|---|
+| Desk clock window | Undecorated, always on top, round: per-pixel translucency (antialiased disc) where Java has it, else `Window.setShape` (hard edge), else square. Java reports translucency on X11 without a compositor and the corners come out black; `--window-shape clip` | Built; run on Linux (Xvfb) |
+| Tray / menu bar | `java.awt.SystemTray`: the face drawn small, once a second awake; show/hide and close | `--tray`; not run (Xvfb has no tray). GNOME needs the AppIndicator extension for any tray icon |
+| Windows screensaver | A `.scr` is a PE executable run with `/s`, `/p <hwnd>`, `/c`. `open` takes those arguments (`ANDROID_SIMULATOR_SCR=1`, `ANDROID_SIMULATOR_SCR_APK`), and `/s` is the full-screen face. A renamed `.bat` is not a `.scr`: it needs an `.exe` launcher (jpackage's) renamed, which the release tarball does not have. `/p` draws nothing: Java cannot draw into the dialog's window | Arguments built and tested; not run on Windows |
+| Full-screen screensaver | `--screensaver`: the face on black, the pointer hidden, closed by a key, click or move; ambient after a minute. Any screensaver host that runs a program full screen (or a user's idle hook) can run it | Built; run |
+| xscreensaver | A hack draws into `$XSCREENSAVER_WINDOW` / `-window-id`. Java cannot, so `open` writes a still every second and ImageMagick's `display -window <id>` puts it on that window | Built; run against the root window (`-root`) |
+| Widgets | Still frames from `--still <png>` (atomic rename, aligned to the minute; the face woken for each and asleep between): a KDE Plasma or GNOME widget showing an image, Übersicht or a WidgetKit extension reading a file. WidgetKit needs a signed app extension and its own refresh budget; Windows 11's widget board takes only Adaptive Cards from a packaged widget provider | `--still` built and run; no widget package written |
+| Live wallpaper | KDE Plasma: a wallpaper plugin can show the still, or host a window; Windows: Lively Wallpaper's "application" wallpaper hosts any window (`--screensaver`); X11: xwinwrap reparents a program's window under the desktop. No public macOS API for a live wallpaper | Documented only |
+
 ## Open questions
 
 - **Keystore persistence.** Software keys persisted under a host-keychain key are still readable

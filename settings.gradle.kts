@@ -125,3 +125,6 @@ include(":samples:rive")
 
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
+
+// A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
+include(":samples:watchface")

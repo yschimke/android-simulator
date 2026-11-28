@@ -17,6 +17,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.SensorEventBuilder;
+import org.robolectric.shadows.ShadowChoreographer;
 import org.robolectric.shadows.ShadowDisplay;
 import org.robolectric.shadows.ShadowPowerManager;
 import org.robolectric.shadows.ShadowSensor;
@@ -214,6 +215,7 @@ final class ScreenPower {
         .put("appStopped", policy.appStopped())
         .put("ambientUpdates", updates)
         .put("ambientClients", clients)
+        .put("frameMs", ShadowChoreographer.getFrameDelay().toMillis())
         .object();
   }
 
@@ -322,6 +324,7 @@ final class ScreenPower {
     }
     // The display changes first, so the app's callbacks read the state they are about.
     power(target);
+    DozeFrames.screen(target != ScreenPolicy.State.ON);
     if (t.exitAmbient) {
       for (AmbientClients.Client client : AmbientClients.inAmbient()) client.exit();
     }

@@ -2,10 +2,17 @@ package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
+import ee.schimke.composeai.cli.simulator.desktop.DeskClock
+import ee.schimke.composeai.cli.simulator.desktop.DeskClockWindow
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
+import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
+import ee.schimke.composeai.cli.simulator.desktop.OpenCommand
+import ee.schimke.composeai.cli.simulator.desktop.Screensaver
+import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
+import ee.schimke.composeai.cli.simulator.desktop.StillWriter
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.cli.simulator.sandbox.RuntimeAssetCache
@@ -78,6 +85,12 @@ class AndroidSimulatorCommand(
       DwfRuntimeCommand(args.drop(1), positionalsOf = environment.positionals).run()
       return
     }
+    // `android-simulator open <apk>`: what a file manager's "Open with" runs. A watch face opens
+    // as a desk clock, anything else as a desktop app.
+    if (args.firstOrNull() == "open") {
+      OpenCommand(args.drop(1), environment).run()
+      return
+    }
     // `android-simulator desktop install|uninstall|list|run`: APKs as installed desktop apps.
     if (args.firstOrNull() == "desktop") {
       DesktopCommand(args.drop(1), environment).run()
@@ -144,7 +157,12 @@ class AndroidSimulatorCommand(
     // `--desktop`: the app as a desktop app. The simulator runs headless and this process is the
     // shell around it (DesktopSession): its window, and what the app asks of the host. The shell
     // drives the simulator's control channel as an agent would, with or without one beside it.
-    val desktop = "--desktop" in args
+    // `--desk-clock`: a watch face alone on the desk (DeskClock), the same shell with a round
+    // window
+    // of its own; `--screensaver` full screen, `--still <png>` no window at all.
+    val deskClock = "--desk-clock" in args || "--screensaver" in args || "--still" in args
+    val stillFile = args.flagValue("--still")?.let { File(it).absoluteFile }
+    val desktop = "--desktop" in args || deskClock
     val agentControl = args.flagValue("--control") ?: if (scenarioFile != null) "stdio" else null
     if (agentControl != null && agentControl != "stdio") fail("--control supports only `stdio`")
     val control = agentControl ?: if (desktop) "desktop" else null
@@ -165,8 +183,11 @@ class AndroidSimulatorCommand(
       if (clash.isNotEmpty()) {
         fail("--desktop runs one app in a window of its own; drop ${clash.joinToString(", ")}")
       }
-      if (GraphicsEnvironment.isHeadless()) {
-        fail("--desktop needs a display for its window; there is none here")
+      if (stillFile == null && GraphicsEnvironment.isHeadless()) {
+        fail(
+          "--desktop needs a display for its window; there is none here" +
+            if (deskClock) " (--still <png> writes the face without one)" else "",
+        )
       }
       args.flagValue("--links")?.let {
         if (it !in DesktopLaunch.LINK_POLICIES) {
@@ -860,6 +881,15 @@ class AndroidSimulatorCommand(
         )
       }
     }
+    val deskClockSize =
+      args.flagValue("--size")?.let {
+        DeskClock.size(it)
+          ?: fail("--size is ${DeskClock.SIZES.keys.joinToString(", ")} or points, not $it")
+      } ?: DeskClock.DEFAULT_SIZE
+    val stillSize =
+      args.flagValue("--still-size")?.let {
+        it.toIntOrNull()?.takeIf { n -> n in 16..2048 } ?: fail("--still-size takes 16 to 2048 px")
+      }
     val options =
       Options(
         sdk =
@@ -869,8 +899,17 @@ class AndroidSimulatorCommand(
           ),
         qualifiers =
           args.flagValue("--qualifiers")
-            ?: if (desktop && device == null) DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
-            else formFactor.qualifiers,
+            ?: when {
+              deskClock && device == null ->
+                if (stillFile != null) DeskClock.qualifiers(stillSize ?: STILL_SIZE, 1.0)
+                else
+                  DeskClock.qualifiers(
+                    if ("--screensaver" in args) SCREENSAVER_SIZE else deskClockSize,
+                    DesktopLaunch.hostScale(),
+                  )
+              desktop && device == null -> DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
+              else -> formFactor.qualifiers
+            },
         formFactor = formFactor.id,
         globalStatusBar = globalStatusBar,
         launchActivity = launchActivity,
@@ -921,13 +960,18 @@ class AndroidSimulatorCommand(
         watchface = watchface,
         wffApks = wffApks,
         jvmOptions =
-          (if (desktop) DesktopLaunch.JVM_OPTIONS else emptyList()) +
+          (when {
+            deskClock -> DeskClock.JVM_OPTIONS
+            desktop -> DesktopLaunch.JVM_OPTIONS
+            else -> emptyList()
+          }) +
             (System.getenv(JVM_OPTIONS_ENV)?.trim()?.split(Regex("\\s+"))?.filter {
               it.isNotEmpty()
             } ?: emptyList()),
         properties =
           themeFromWatchfaceProp +
             (desktopFrames?.let(DesktopLaunch::properties) ?: emptyMap()) +
+            (if (deskClock) DeskClock.properties(DeskClock.DOZE_FRAME_MS) else emptyMap()) +
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
@@ -1606,13 +1650,73 @@ class AndroidSimulatorCommand(
           ?: ApkFormFactor.packageOf(effectiveHostApk)
           ?: effectiveHostApk.nameWithoutExtension
       DesktopLaunch.nameX11WindowClass(DesktopLaunch.wmClass(desktopPackage))
+      val face = if (deskClock) apk?.let(DeskClock::read) else null
+      val ambientAfter =
+        args.flagValue("--ambient-after")?.let {
+          it.toIntOrNull()?.takeIf { n -> n >= 0 }
+            ?: fail("--ambient-after takes seconds, 0 for never")
+        }
+      val title = launcherInfo?.label ?: desktopPackage
+      val icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty()
+      val windowFactory: ((DesktopInput) -> ShellWindow)? =
+        when {
+          !deskClock -> null
+          stillFile != null -> { input ->
+            StillWriter(
+              desktopFrames!!,
+              stillFile,
+              everyS =
+                args.flagValue("--still-every")?.let {
+                  it.toIntOrNull()?.takeIf { n -> n >= 1 } ?: fail("--still-every takes seconds")
+                } ?: STILL_EVERY_S,
+              mode =
+                when {
+                  "--still-ambient" in args -> StillWriter.Mode.AMBIENT
+                  "--still-awake" in args -> StillWriter.Mode.AWAKE
+                  else -> StillWriter.Mode.PEEK
+                },
+              sizePx = stillSize ?: STILL_SIZE,
+              round = "--still-square" !in args,
+              input = input,
+              log = PairedLaunch::log,
+              canvas =
+                args.flagValue("--still-canvas")?.let {
+                  Screensaver.size(it) ?: fail("--still-canvas takes <width>x<height>, not $it")
+                },
+              afterWrite = args.flagValue("--still-window")?.let(Screensaver::showOnWindow),
+            )
+          }
+          else -> { input ->
+            DeskClockWindow(
+              desktopFrames!!,
+              title,
+              deskClockSize,
+              input,
+              icons,
+              ambientAfterS =
+                ambientAfter
+                  ?: if ("--screensaver" in args) SCREENSAVER_AMBIENT_AFTER_S
+                  else DeskClock.DEFAULT_AMBIENT_AFTER_S,
+              alwaysOnTop = "--no-on-top" !in args,
+              fullScreen = "--screensaver" in args,
+              tray = "--tray" in args,
+              stateFile = desktopProfile?.dir?.let { File(it, DESK_CLOCK_STATE) },
+              shape =
+                (args.flagValue("--window-shape") ?: "auto").also {
+                  if (it !in listOf("auto", "clip", "square")) {
+                    fail("--window-shape is auto, clip or square, not $it")
+                  }
+                },
+            )
+          }
+        }
       val session =
         DesktopSession(
           frames = desktopFrames!!,
           profile = desktopProfile,
           links = args.flagValue("--links") ?: "ask",
-          icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty(),
-          initialTitle = launcherInfo?.label ?: desktopPackage,
+          icons = icons,
+          initialTitle = title,
           initialWidthDp = DesktopLaunch.WIDTH_DP,
           blockers = blockers,
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
@@ -1630,6 +1734,17 @@ class AndroidSimulatorCommand(
               { onBlocked ->
                 SandboxProxy(File(socket), allowHosts, allowHostPorts, onBlocked).start()
               }
+            },
+          windowFactory = windowFactory,
+          deskClock = face,
+          complications =
+            args.flagValuesAll("--complication").map { spec ->
+              val slot = spec.substringBefore('=').toIntOrNull()
+              val component = spec.substringAfter('=', "")
+              if (slot == null || component.isEmpty()) {
+                fail("--complication takes <slot>=<package>/<class>, not $spec")
+              }
+              slot to component
             },
         )
       desktopSession = session
@@ -2235,6 +2350,15 @@ class AndroidSimulatorCommand(
   }
 
   companion object {
+    /** `--still`'s defaults: 360 px across, once a minute. */
+    private const val STILL_SIZE = 360
+    private const val STILL_EVERY_S = 60
+    /** The screensaver's watch display, in points: drawn sharp on most screens' shorter side. */
+    private const val SCREENSAVER_SIZE = 720
+    /** A screensaver is not looked at closely: the live face for a minute, then ambient. */
+    private const val SCREENSAVER_AMBIENT_AFTER_S = 60
+    /** The desk clock's place and size, kept in the face's profile. */
+    private const val DESK_CLOCK_STATE = "desk-clock.json"
     /** The command's name: `compose-preview android-simulator`. */
     const val NAME = "android-simulator"
 
@@ -2742,6 +2866,7 @@ class AndroidSimulatorCommand(
       compose-preview android-simulator [--form-factor wear] [--adb] [options]
       compose-preview android-simulator dwf-runtime [status|pull|install]
       compose-preview android-simulator desktop [install|uninstall|list|run]
+      compose-preview android-simulator open <app.apk> | --register | --unregister
 
       (`compose-preview launch` is the same command under its original name.)
 
@@ -2770,6 +2895,10 @@ class AndroidSimulatorCommand(
       stdio and an agent shares the window. `desktop install <app.apk>` gives the app a launcher
       in the desktop's own menu (`desktop --help`). See docs/design/SIMULATOR_DESKTOP.md.
 
+      `open <app.apk>` opens a watch face as a desk clock (--desk-clock: the face alone in a
+      round window that goes to ambient when nobody looks at it) and anything else with
+      --desktop; `open --register` makes it an "Open with" choice for .apk files (`open --help`).
+
       Needs Java 21+ (--java, or COMPOSE_PREVIEW_SIMULATOR_JAVA) and an Android SDK platform
       (ANDROID_HOME or local.properties sdk.dir).
 
@@ -2780,6 +2909,9 @@ class AndroidSimulatorCommand(
         --grpc-port <n>       With --adb, the emulator gRPC port (default 8554 + the
                               console port's offset from 5554).
         --desktop             The app as a desktop app (see above).
+        --desk-clock          A watch face alone on the desk (see above); `open --help` lists
+                              its options (--size, --ambient-after, --tray, --screensaver,
+                              --still <png>, --window-shape, --complication).
         --profile <dir>       With --desktop, where the app's data is kept between launches
                               (default: the platform's data directory, android-simulator/apps/
                               <package>).
