@@ -1744,7 +1744,15 @@ nothing else of the machine is: not `~`, not `/tmp`, not the display. The conver
 cache entry and has no network. `--sandbox auto` (the default) uses bubblewrap where it runs and
 otherwise says why and runs unsandboxed (no `bwrap`, user namespaces turned off, a container that
 forbids them, not Linux); `--sandbox bwrap` fails instead; `--no-sandbox` (`--sandbox none`) turns
-it off. macOS's Seatbelt is not done yet.
+it off.
+
+On macOS, `--sandbox seatbelt` runs the app under Seatbelt (`sandbox-exec`) with a profile that
+denies everything but the system's software, the same paths and the proxy. It has not been run on a
+Mac yet, so `auto` stays unsandboxed there and says so. It differs from bubblewrap in three ways.
+Paths are filtered, not remapped, so the runtime-asset cache is a symbolic link. There is no network
+namespace: the profile allows the proxy's socket and the relay's one loopback port, fixed before
+launch, so the host's other loopback services stay out of reach. And there is no private `/tmp`:
+the app's temporary directory is in the shared one, as on Linux.
 
 The sandboxed app's only network is the shell's proxy (`--sandbox-network proxy`): an HTTP proxy on a
 Unix socket the sandbox binds in, which the simulator's `ProxyRelay` makes the JVM's `http.proxyHost`

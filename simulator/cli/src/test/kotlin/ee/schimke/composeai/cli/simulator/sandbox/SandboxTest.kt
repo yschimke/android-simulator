@@ -109,7 +109,7 @@ class SandboxTest {
     assertFailsWith<IllegalStateException> { Sandbox.choose("bwrap", "Linux", broken) }
     val mac = Sandbox.choose("auto", "Mac OS X") { error("not probed off Linux") }
     assertIs<Sandbox.None>(mac.sandbox)
-    assertTrue(mac.warning!!.contains("Mac OS X"))
+    assertTrue(mac.warning!!.contains("--sandbox seatbelt"))
     assertIs<Sandbox.None>(Sandbox.choose("none", "Linux") { error("not probed") }.sandbox)
     assertFailsWith<IllegalArgumentException> { Sandbox.choose("podman") }
   }

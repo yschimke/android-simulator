@@ -227,7 +227,8 @@ By default, two desktop apps are as separate as two apps from different develope
    sign-in usable every day.
 2. **Sandbox. Built for Linux.** The bubblewrap backend, the conversion sandbox and the network
    proxy ([Phase 2 results](#phase-2-results)), the pre-launch blockers check, and `10.0.2.2`
-   through the proxy. Still to do: the Seatbelt backend for macOS.
+   through the proxy. The Seatbelt backend for macOS is written and opt-in
+   (`--sandbox seatbelt`), but has not been run on a Mac.
 3. **Links back and packaging** (rows 3 and 10): scheme registration, single instance, launcher
    entries. Apps with an OAuth sign-in start working. **Packaging built**
    ([Phase 3 packaging](#phase-3-packaging)); links back and the single instance are not.
@@ -364,6 +365,13 @@ Before this, the in-sandbox relay sent every request to the proxy, `localhost` i
 `http.nonProxyHosts`), and the proxy forwarded it to the host's loopback. A sandboxed app could
 reach anything listening on the host's `127.0.0.1`. The proxy now refuses the loopback under every
 name, including a name that resolves to it, and the relay keeps loopback inside the sandbox.
+
+Seatbelt (`--sandbox seatbelt`) is written from the same policy, a deny-by-default profile, and
+its tests check the profile's text. It has not run on a Mac, so `auto` does not choose it. Seatbelt
+filters rather than remaps, and it has no network namespace. So the asset cache is a symbolic link
+the sandbox makes before the command starts, and the proxy relay's port is fixed before launch so
+the profile can allow that one loopback port. The program can stat the directories above its paths,
+which resolving a path needs; it cannot list them.
 
 `--blockers` was tried on the sample with a fake `libsqlcipher.so` and `libsentry.so` added: the
 first is `unavailable` and the second `degrades`. A first version cut the host's library names at

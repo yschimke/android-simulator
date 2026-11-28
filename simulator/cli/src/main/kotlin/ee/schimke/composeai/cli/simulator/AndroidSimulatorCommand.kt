@@ -22,6 +22,8 @@ import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.Collections
 import java.util.Optional
@@ -227,12 +229,20 @@ class AndroidSimulatorCommand(
       home: File? = write.firstOrNull(),
       read: Set<File> = emptySet(),
       readAt: Map<File, File> = emptyMap(),
+      loopbackPorts: Set<Int> = emptySet(),
     ): List<String> =
       if (!sandboxed) command
       else
         sandbox.wrap(
           command,
-          SandboxPolicy(read = read, write = write, network = network, home = home, readAt = readAt)
+          SandboxPolicy(
+              read = read,
+              write = write,
+              network = network,
+              home = home,
+              readAt = readAt,
+              loopbackPorts = loopbackPorts,
+            )
             .withPathsOf(command, System.getenv()),
         )
     if (adb && args.flagValue("--project") != null) {
@@ -740,13 +750,23 @@ class AndroidSimulatorCommand(
       if (sandboxed && desktopWork != null) {
         Files.createTempDirectory("android-simulator-inbox").toFile()
       } else null
+    val relayPort =
+      if (
+        sandboxed && desktopWork != null && sandboxNetwork == "proxy" && sandbox.sharesHostLoopback
+      )
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+      else null
     val sandboxProperties =
       if (!sandboxed || desktopWork == null) emptyMap()
       else
         buildMap {
           put("java.io.tmpdir", File(desktopWork, "tmp").also(File::mkdirs).path)
-          if (sandboxNetwork == "proxy")
+          if (sandboxNetwork == "proxy") {
             put(PROXY_SOCKET_PROPERTY, File(desktopWork, "proxy.sock").path)
+            // Where the sandbox shares the host's loopback, the profile allows the relay's port
+            // alone, so it is fixed now: a free one, left for the relay to take.
+            relayPort?.let { put(PROXY_PORT_PROPERTY, "$it") }
+          }
         }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
@@ -1184,6 +1204,7 @@ class AndroidSimulatorCommand(
                   runtimeAssets()?.let {
                     mapOf(File(desktopWork, "tmp/${RuntimeAssetCache.ASSETS_DIR}") to it)
                   } ?: emptyMap(),
+                loopbackPorts = setOfNotNull(relayPort),
               )
           },
           emit = emit,
@@ -2409,6 +2430,7 @@ class AndroidSimulatorCommand(
         "robolectric.videoPath",
         "composeai.simulator.desktop",
         "composeai.simulator.proxySocket",
+        "composeai.simulator.proxyPort",
         "java.io.tmpdir",
       )
 
@@ -2454,6 +2476,7 @@ class AndroidSimulatorCommand(
 
     /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
     const val PROXY_SOCKET_PROPERTY = "composeai.simulator.proxySocket"
+    const val PROXY_PORT_PROPERTY = "composeai.simulator.proxyPort"
 
     /**
      * What `--network` takes (`NetworkModel.Mode` in `:simulator-host`, plus `airplane`), which the
@@ -2733,7 +2756,8 @@ class AndroidSimulatorCommand(
                               session; the default), open, or block.
         --sandbox <mode>      With --desktop, the app's sandbox: auto (the default: bubblewrap
                               on Linux where it runs, else none with a warning), bwrap (fail
-                              without it), or none. The app and its converter then see the
+                              without it), seatbelt (macOS's sandbox-exec; opt-in, untested),
+                              or none. The app and its converter then see the
                               system's software, their own jars and caches, the app's profile
                               and the shell's shared directory, and nothing else of yours.
         --no-sandbox          Same as --sandbox none: for a container that forbids user

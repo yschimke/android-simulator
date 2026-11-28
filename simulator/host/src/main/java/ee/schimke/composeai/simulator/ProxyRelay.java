@@ -28,6 +28,12 @@ final class ProxyRelay {
 
   static final String PROPERTY = "composeai.simulator.proxySocket";
 
+  /**
+   * The loopback port to listen on, when the sandbox shares the host's loopback (macOS's Seatbelt)
+   * and its profile allows that port alone; otherwise any free one.
+   */
+  static final String PORT_PROPERTY = "composeai.simulator.proxyPort";
+
   private ProxyRelay() {}
 
   /** Starts the relay when {@value #PROPERTY} names a socket; otherwise does nothing. */
@@ -38,7 +44,8 @@ final class ProxyRelay {
     try {
       // IPv4's loopback, which the proxy settings below name: getLoopbackAddress() is ::1 when
       // the JVM prefers IPv6, and clients told 127.0.0.1 would find nothing listening.
-      server = new ServerSocket(0, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
+      int fixed = Integer.getInteger(PORT_PROPERTY, 0);
+      server = new ServerSocket(fixed, 50, InetAddress.getByAddress(new byte[] {127, 0, 0, 1}));
     } catch (IOException e) {
       System.err.println("compose-preview: no network proxy relay: " + e);
       return;
