@@ -77,15 +77,16 @@ public final class GmsMapsDelegates {
   private static <T> OverlayRef<T> findOverlayRef(
       Object wrapper, Map<Object, OverlayRef<T>> table) {
     if (wrapper == null) return null;
-    OverlayRef<T> direct = table.get(wrapper);
-    if (direct != null) return direct;
+    if (Proxy.isProxyClass(wrapper.getClass())) {
+      return table.get(wrapper);
+    }
     for (Class<?> c = wrapper.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
       for (Field f : c.getDeclaredFields()) {
         if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
         try {
           f.setAccessible(true);
           Object val = f.get(wrapper);
-          if (val != null) {
+          if (val != null && Proxy.isProxyClass(val.getClass())) {
             OverlayRef<T> hit = table.get(val);
             if (hit != null) return hit;
           }
