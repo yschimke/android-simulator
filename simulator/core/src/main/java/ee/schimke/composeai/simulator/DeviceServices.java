@@ -224,6 +224,17 @@ public final class DeviceServices {
   }
 
   /**
+   * What orders a oneway call into this app's service: the service's binder itself, which every
+   * binding to it and every reference passed on ({@link BinderParcels}) shares, so its oneway calls
+   * run one at a time whichever way they came.
+   */
+  private static Object orderOf(String from, JSONObject body) {
+    Served binding = served.get(from + "/" + body.optLong("id"));
+    IBinder binder = binding == null ? null : binding.binder;
+    return binder != null ? binder : "service:" + from + "/" + body.optLong("id");
+  }
+
+  /**
    * [gone], an app or process whose JVM ended, as the binder driver reports a process's death: its
    * services' binders this app holds die (their {@code linkToDeath} recipients hear {@code
    * binderDied}), each connection to one hears {@code onServiceDisconnected}, and one bound with
@@ -455,9 +466,9 @@ public final class DeviceServices {
           // binder in the call (a callback, a replyTo) is the caller's, reached through it.
           reply.send(BinderParcels.run(binder, from, body));
         },
-        body ->
+        (from, body) ->
             (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
-                ? "service:" + body.optLong("id")
+                ? orderOf(from, body)
                 : null);
   }
 

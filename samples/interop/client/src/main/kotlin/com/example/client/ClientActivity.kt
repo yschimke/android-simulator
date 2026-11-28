@@ -884,6 +884,24 @@ class ClientActivity : ComponentActivity() {
       require(text == "granted to you") { text }
       text
     }
+    check("MediaStore: another app's download, granted write-only") {
+      val uri =
+        Uri.parse(
+          contentResolver
+            .call(NotesAuthority, "grantWriteOnly", "write-only.txt", null)!!
+            .getString("uri"),
+        )
+      contentResolver.openOutputStream(uri, "w")!!.use {
+        it.write("client wrote this".toByteArray())
+      }
+      val back =
+        contentResolver.call(NotesAuthority, "readUri", uri.toString(), null)!!.getString("text")
+      require(back == "client wrote this") { "the vault read <$back>" }
+      require(runCatching { contentResolver.openInputStream(uri) }.isFailure) {
+        "readable without a read grant"
+      }
+      back
+    }
     check("MediaStore move by RELATIVE_PATH") {
       val uri =
         contentResolver.insert(

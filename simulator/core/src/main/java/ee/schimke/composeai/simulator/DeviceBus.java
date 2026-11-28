@@ -171,8 +171,8 @@ public final class DeviceBus {
    * The ops whose requests run on a binder thread rather than the main one, each with what orders
    * them: requests with the same key run one at a time, in the order they arrived.
    */
-  private static final Map<String, java.util.function.Function<JSONObject, Object>> onBinderThread =
-      new ConcurrentHashMap<>();
+  private static final Map<String, java.util.function.BiFunction<String, JSONObject, Object>>
+      onBinderThread = new ConcurrentHashMap<>();
 
   /** Per key, the last request queued in that order ({@link #onBinderThread}). */
   private static final Map<Object, java.util.concurrent.CompletableFuture<Void>> serial =
@@ -185,7 +185,7 @@ public final class DeviceBus {
    * binder's oneway calls); the others run as they come.
    */
   static void onBinderThread(
-      String op, Op handler, java.util.function.Function<JSONObject, Object> order) {
+      String op, Op handler, java.util.function.BiFunction<String, JSONObject, Object> order) {
     onBinderThread.put(op, order);
     ops.put(op, handler);
   }
@@ -339,10 +339,10 @@ public final class DeviceBus {
             reply.send(error(String.valueOf(e)));
           }
         };
-    java.util.function.Function<JSONObject, Object> order = onBinderThread.get(op);
+    java.util.function.BiFunction<String, JSONObject, Object> order = onBinderThread.get(op);
     if (order != null) {
       // Frames arrive on one reader thread, so queueing here keeps their order.
-      Object key = order.apply(body == null ? new JSONObject() : body);
+      Object key = order.apply(from, body == null ? new JSONObject() : body);
       if (key == null) {
         binderThreads.execute(run);
       } else {

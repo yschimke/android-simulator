@@ -83,10 +83,19 @@ final class BinderParcels {
         },
         // A binder's oneway calls run one at a time, in order, as the binder driver serialises
         // them; its other calls, and other binders', run concurrently.
-        body ->
+        (from, body) ->
             (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
-                ? "oneway:" + body.optLong("binder")
+                ? orderOf(body.optLong("binder"))
                 : null);
+  }
+
+  /**
+   * What orders a oneway call into this app's exported binder [id]: the binder itself, which a
+   * bound service's calls share ({@code DeviceServices}).
+   */
+  private static Object orderOf(long id) {
+    IBinder binder = exported.get(id);
+    return binder != null ? binder : "oneway:" + id;
   }
 
   /**

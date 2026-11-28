@@ -137,6 +137,31 @@ class NotesProvider : ContentProvider() {
           )
           putString("uri", uri.toString())
         }
+      "grantWriteOnly" ->
+        // One of the vault's downloads the caller may write, but not read.
+        Bundle().apply {
+          val resolver = context!!.contentResolver
+          val uri =
+            resolver.insert(
+              MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+              ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, arg) },
+            )!!
+          context!!.grantUriPermission(
+            callingPackage,
+            uri,
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+          )
+          putString("uri", uri.toString())
+        }
+      "readUri" ->
+        Bundle().apply {
+          putString(
+            "text",
+            context!!.contentResolver.openInputStream(Uri.parse(arg))?.use {
+              it.readBytes().decodeToString()
+            },
+          )
+        }
       "publishDownload" ->
         Bundle().apply {
           val resolver = context!!.contentResolver
