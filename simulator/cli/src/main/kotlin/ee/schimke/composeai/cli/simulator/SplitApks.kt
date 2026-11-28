@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -75,6 +77,24 @@ internal object SplitApks {
   fun ensure(bundle: File, cacheDir: File, sdk: Int): Merged {
     val key = sha256(bundle).take(24)
     val dir = File(cacheDir, "$key-v$VERSION-sdk$sdk").apply { mkdirs() }
+    // One merge per key: threads of this JVM on its lock, other processes on the file's (a second
+    // file lock from the same JVM would throw).
+    val jvmLock = locks.computeIfAbsent(dir.canonicalPath) { ReentrantLock() }
+    jvmLock.lock()
+    try {
+      RandomAccessFile(File(dir, "merge.lock"), "rw").use { lockFile ->
+        lockFile.channel.lock().use {
+          return mergeLocked(bundle, dir, sdk)
+        }
+      }
+    } finally {
+      jvmLock.unlock()
+    }
+  }
+
+  private val locks = ConcurrentHashMap<String, ReentrantLock>()
+
+  private fun mergeLocked(bundle: File, dir: File, sdk: Int): Merged {
     val apk = File(dir, "merged.apk")
     val info = File(dir, "merged.txt")
     if (apk.isFile && info.isFile) {
@@ -82,14 +102,16 @@ internal object SplitApks {
       return Merged(apk, lines[0], lines[1], lines.drop(2))
     }
     val work = Files.createTempDirectory(dir.toPath(), "parts").toFile()
+    val partial = File.createTempFile("merged", ".partial", dir)
     try {
       val parts = extract(bundle, work, sdk)
-      val partial = File(dir, "merged.apk.partial")
       val merged = merge(parts, partial)
       Files.move(partial.toPath(), apk.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      // Written last: a merge is cached once both are there.
       info.writeText((listOf(merged.packageName, merged.base) + merged.splits).joinToString("\n"))
       return merged.copy(apk = apk)
     } finally {
+      partial.delete()
       work.deleteRecursively()
     }
   }

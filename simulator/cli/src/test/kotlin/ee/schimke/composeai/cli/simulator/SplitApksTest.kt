@@ -182,6 +182,32 @@ class SplitApksTest {
   }
 
   @Test
+  fun concurrentLaunchesOfOneBundleMergeItOnce() {
+    val apkm = File(dir, "app.apkm")
+    zipOf(
+      apkm,
+      "base.apk" to base,
+      "split_config.xxhdpi.apk" to xxhdpi,
+      "split_config.de.apk" to de,
+    )
+    val cache = File(dir, "cache")
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+    try {
+      val results =
+        (1..6)
+          .map { pool.submit<SplitApks.Merged> { SplitApks.ensure(apkm, cache, sdk = 35) } }
+          .map { it.get() }
+
+      assertEquals(1, results.map { it.apk }.toSet().size)
+      ZipFile(results.first().apk).use { assertNotNull(it.getEntry("resources.arsc")) }
+      val leftovers = results.first().apk.parentFile.listFiles().orEmpty().map { it.name }.sorted()
+      assertEquals(listOf("merge.lock", "merged.apk", "merged.txt"), leftovers)
+    } finally {
+      pool.shutdown()
+    }
+  }
+
+  @Test
   fun anApksPicksTheVariantForTheSdkAndItsInstallTimeModules() {
     val toc = message {
       // A variant for API 21+, and one for 33+.
