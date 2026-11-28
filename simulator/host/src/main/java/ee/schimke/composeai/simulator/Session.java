@@ -648,6 +648,8 @@ public final class Session {
         && "nearby".equals(name)
         && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
+    }
+    if (emulated == null
         && "referrer".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
       emulated =
