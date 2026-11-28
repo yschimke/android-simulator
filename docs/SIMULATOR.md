@@ -158,9 +158,12 @@ does: each in a simulator JVM of its own, on the device's bus, seeing the others
 `AppSimulatorSession.apps` lists them by package; `command(device, …)` goes to the app on that
 device's screen (`onScreen`, which follows `foreground` events), and `command(app, …)` to any one.
 Events from a device of several apps carry their `app`. An installed app costs what a launched one
-does, its JVM: measured, 531 MB in the background beside 541 MB on screen. Deferring each JVM until
-its app is first started would need the launcher to answer a `foreground` for an app it has not
-started, on the bus relay it already runs; it does not yet.
+does, its JVM: measured, 531 MB in the background beside 541 MB on screen. With
+`AppSimulatorLaunch.lazyInstalls`, as `--apps` does, an install costs nothing until it is needed:
+opened, called into, or named by `command(app, …)`. The bus relay holds the call until its JVM has
+started (`DataLayerHub`'s `startOnDemand`); one that exits starts again the next time it is needed;
+`isRunning(app)` says which run. Measured with two phone apps: 532 MB with the second waiting, its
+app on screen 6.5 s after the first opened it, 1062 MB with both.
 
 What one simulator JVM is made of (a phone, Java 21, Native Memory Tracking): about 165–220 MB of
 committed heap over a 110–130 MB live set, about 140 MB of class metadata, 45 MB of G1's own
