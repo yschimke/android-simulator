@@ -197,7 +197,11 @@ public final class SimulatorSandbox {
           // Play services Ads & Ad ID (AdvertisingIdClient, MobileAds, BaseAdView).
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services Home / Matter commissioning & Thread Network.
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.class);
       // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
       if (DataLayerLink.enabled()) {
         shadows.addShadowClasses(ShadowWearable.class);
@@ -450,6 +454,12 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.MATTER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult
+              .COMMISSIONING_RESULT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.THREAD_NETWORK);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       builder.addInstrumentedClass(

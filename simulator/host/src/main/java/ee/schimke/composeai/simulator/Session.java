@@ -210,6 +210,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
+      ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
@@ -569,6 +570,7 @@ public final class Session {
       case "maps":
       case "playCore":
       case "pay":
+      case "gmsHome":
         return true;
       default:
         return false;
@@ -580,6 +582,13 @@ public final class Session {
     if (emulated == null) emulated = state.command(name, c);
     if (emulated == null) emulated = displays.command(name, c);
     if (emulated == null) emulated = screen.command(name, c);
+    if (emulated == null
+        && ("gmsHome".equals(name)
+            || ("home".equals(name)
+                && ee.schimke.composeai.simulator.gms.home.GmsHome.isHomeControlPayload(c)))
+        && ee.schimke.composeai.simulator.gms.home.GmsHome.current() != null) {
+      emulated = ee.schimke.composeai.simulator.gms.home.GmsHome.current().command(c);
+    }
     if (emulated == null && wear != null) emulated = wear.command(name, c);
     if (emulated == null && wearStatusBar != null) emulated = wearStatusBar.command(name, c);
     if (emulated == null && "whs".equals(name) && WearHealthServices.current() != null) {
