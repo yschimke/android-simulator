@@ -225,11 +225,33 @@ internal data class ManifestSignals(
   val minSdkVersion: Int? = null,
   /** `<uses-permission android:name="…">` names declared in the manifest. */
   val permissions: Set<String> = emptySet(),
+  /** The app's components, in manifest order, each fully qualified. */
+  val components: List<Component> = emptyList(),
+  /** The manifest's `versionCode` and `versionName`, when it has them. */
+  val versionCode: Long? = null,
+  val versionName: String? = null,
 ) {
+  /**
+   * An `<activity>`, `<activity-alias>`, `<service>`, `<receiver>` or `<provider>` ([kind]): its
+   * intent filters' actions and categories, and a provider's authorities.
+   */
+  data class Component(
+    val kind: String,
+    val name: String,
+    val actions: List<String> = emptyList(),
+    val categories: List<String> = emptyList(),
+    val authorities: List<String> = emptyList(),
+  )
+
   companion object {
     private const val RES_STRING_POOL_TYPE = 0x0001
     private const val RES_XML_RESOURCE_MAP_TYPE = 0x0180
     private const val RES_XML_START_ELEMENT_TYPE = 0x0102
+    private const val RES_XML_END_ELEMENT_TYPE = 0x0103
+    private val COMPONENTS = setOf("activity", "activity-alias", "service", "receiver", "provider")
+    private const val ATTR_AUTHORITIES = 0x01010018
+    private const val ATTR_VERSION_CODE = 0x0101021b
+    private const val ATTR_VERSION_NAME = 0x0101021c
     private const val UTF8_FLAG = 0x100
 
     private const val ATTR_NAME = 0x01010003
@@ -254,6 +276,13 @@ internal data class ManifestSignals(
       val properties = linkedSetOf<String>()
       val permissions = linkedSetOf<String>()
       var packageName = ""
+      var versionCode: Long? = null
+      var versionName: String? = null
+      val components = mutableListOf<Component>()
+      // The component being read, its filters' actions and categories collected as they come.
+      var open: Component? = null
+      val actions = mutableListOf<String>()
+      val categories = mutableListOf<String>()
       var minSdkVersion: Int? = null
       var strings: List<String> = emptyList()
       var resourceIds = IntArray(0)
@@ -268,6 +297,18 @@ internal data class ManifestSignals(
           RES_XML_RESOURCE_MAP_TYPE ->
             resourceIds =
               IntArray((size - headerSize) / 4) { buffer.getInt(offset + headerSize + it * 4) }
+          RES_XML_END_ELEMENT_TYPE -> {
+            val element = strings.getOrNull(buffer.getInt(offset + headerSize + 4)) ?: ""
+            if (element in COMPONENTS) {
+              open?.let {
+                components +=
+                  it.copy(actions = actions.distinct(), categories = categories.distinct())
+              }
+              open = null
+              actions.clear()
+              categories.clear()
+            }
+          }
           RES_XML_START_ELEMENT_TYPE -> {
             val ext = offset + headerSize
             val element = strings.getOrNull(buffer.getInt(ext + 4)) ?: ""
@@ -277,8 +318,9 @@ internal data class ManifestSignals(
                 element == "uses-permission" ||
                 element == "uses-feature" ||
                 element == "property" ||
-                element == "activity" ||
-                element == "activity-alias"
+                element in COMPONENTS ||
+                element == "action" ||
+                element == "category"
             ) {
               val attributeStart = buffer.getShort(ext + 8).toInt() and 0xffff
               val attributeSize = buffer.getShort(ext + 10).toInt() and 0xffff
@@ -288,6 +330,7 @@ internal data class ManifestSignals(
               var category: String? = null
               var manifestPackage: String? = null
               var parsedMinSdk: Int? = null
+              var authorities: String? = null
               for (i in 0 until count) {
                 val at = ext + attributeStart + i * attributeSize
                 val nameIndex = buffer.getInt(at + 4)
@@ -314,6 +357,15 @@ internal data class ManifestSignals(
                   id == ATTR_REQUIRED_DISPLAY_CATEGORY || attribute == "requiredDisplayCategory" ->
                     category = text
                   attribute == "package" -> manifestPackage = text
+                  id == ATTR_AUTHORITIES || attribute == "authorities" -> authorities = text
+                  element == "manifest" &&
+                    (id == ATTR_VERSION_CODE || attribute == "versionCode") ->
+                    versionCode =
+                      if (dataType == TYPE_INT_DEC || dataType == TYPE_INT_HEX)
+                        data.toLong() and 0xffffffffL
+                      else text?.toLongOrNull()
+                  element == "manifest" &&
+                    (id == ATTR_VERSION_NAME || attribute == "versionName") -> versionName = text
                 }
               }
               if (element == "uses-sdk" && parsedMinSdk != null && parsedMinSdk > 0) {
@@ -329,6 +381,16 @@ internal data class ManifestSignals(
               if (element == "property" && name != null) {
                 properties += name
               }
+              if (element in COMPONENTS && name != null) {
+                open =
+                  Component(
+                    element,
+                    qualify(packageName, name),
+                    authorities = authorities?.split(';')?.filter { it.isNotBlank() }.orEmpty(),
+                  )
+              }
+              if (element == "action" && name != null && open != null) actions += name
+              if (element == "category" && name != null && open != null) categories += name
               if (element == "manifest") packageName = manifestPackage ?: ""
               if (
                 (element == "activity" || element == "activity-alias") &&
@@ -350,6 +412,9 @@ internal data class ManifestSignals(
         properties,
         minSdkVersion,
         permissions,
+        components,
+        versionCode,
+        versionName,
       )
     }
 

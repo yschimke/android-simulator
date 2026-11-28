@@ -1,0 +1,294 @@
+package ee.schimke.composeai.cli.simulator.desktop
+
+import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/** Sends a control-channel command to the simulator; completes with its result, or its error. */
+internal fun interface DeviceLink {
+  fun send(command: JsonObject): CompletableFuture<JsonObject>
+}
+
+/**
+ * The desktop shell's answers to what the app asks of the system, done on the host instead of
+ * reported to an agent:
+ * - **`handoff`**, an intent only a system app handles: an `http(s)` link opens in the host's
+ *   browser (after asking once, per [links]), `mailto:` in its mail client, shared text goes onto
+ *   the host's clipboard, and a shared file can be saved where the person chooses;
+ * - **`pick`**, the documents and photo pickers: the host's open dialog, whose files are copied
+ *   into the device's `/sdcard/Download` as `pick` does with host files; for `CREATE_DOCUMENT` its
+ *   save dialog, and the document the app then writes is copied to the chosen file each time it
+ *   changes ([mirrors]);
+ * - **`clipboard`**: the app's clip goes onto the host's clipboard, and the host's comes to the app
+ *   when the window gains focus or before a paste ([syncClipboard]).
+ *
+ * Events are handled one at a time on a thread of the broker's own, so a dialog waiting for the
+ * person never holds up the simulator's output.
+ */
+internal class DesktopBroker(
+  private val host: DesktopHost,
+  private val device: DeviceLink,
+  /** `ask` (once a session), `open`, or `block`: what an http(s) link from the app does. */
+  private val links: String = "ask",
+  private val appName: () -> String = { "The app" },
+) : AutoCloseable {
+
+  private val worker = Executors.newSingleThreadExecutor { r ->
+    Thread(r, "desktop-broker").apply { isDaemon = true }
+  }
+  private val mirrorTimer = Executors.newSingleThreadScheduledExecutor { r ->
+    Thread(r, "desktop-mirror").apply { isDaemon = true }
+  }
+
+  /** A device document the app writes, and the host file it is copied to. */
+  class Mirror(val source: File, val target: File) {
+    @Volatile var copiedStamp: Pair<Long, Long>? = null
+  }
+
+  val mirrors = ConcurrentHashMap<File, Mirror>()
+
+  @Volatile private var linksAllowed = links == "open"
+  /** The last text that crossed the clipboard either way, so it does not echo back. */
+  @Volatile private var lastClip: String? = null
+
+  init {
+    mirrorTimer.scheduleWithFixedDelay(
+      { runCatching { syncMirrors() } },
+      MIRROR_INTERVAL_MS,
+      MIRROR_INTERVAL_MS,
+      TimeUnit.MILLISECONDS,
+    )
+  }
+
+  /** An event from the simulator; true when it is one the broker takes. */
+  fun onEvent(event: JsonObject): Boolean {
+    val handler: (JsonObject) -> Unit =
+      when (event.string("event")) {
+        "handoff" -> ::handoff
+        "pick" -> ::pick
+        "clipboard" -> ::clipboard
+        else -> return false
+      }
+    worker.execute { runCatching { handler(event) }.onFailure { host.notice("${it.message}") } }
+    return true
+  }
+
+  /**
+   * The host's clipboard text, if it changed, becomes the app's: when the window gains focus, and
+   * before a paste. Completes once the app has it.
+   */
+  fun syncClipboard(): CompletableFuture<Unit> =
+    CompletableFuture.supplyAsync(
+      {
+        val text = host.clipboardText()
+        if (text != null && text != lastClip) {
+          lastClip = text
+          device
+            .send(
+              buildJsonObject {
+                put("cmd", "clipboard")
+                put("text", text)
+                put("label", "desktop")
+              },
+            )
+            .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }
+        Unit
+      },
+      worker,
+    )
+
+  /** Waits for the events taken so far to be handled (tests; the shell's close). */
+  fun drain(timeoutMs: Long = 5_000) {
+    worker.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
+  }
+
+  private fun handoff(event: JsonObject) {
+    val intent = event["intent"] as? JsonObject
+    val action = intent?.string("action") ?: event.string("action")
+    val data = intent?.string("data")
+    val scheme = data?.substringBefore(':', "")?.lowercase()
+    when {
+      (action == ACTION_VIEW || action == null) && (scheme == "http" || scheme == "https") ->
+        openLink(URI(data))
+      scheme == "mailto" -> {
+        if (!host.mail(URI(data))) host.notice("No mail client to open $data")
+        else host.notice("Opened $data in your mail client")
+      }
+      scheme == "tel" || scheme == "sms" || scheme == "smsto" -> {
+        val number = data.substringAfter(':')
+        host.setClipboardText(number)
+        lastClip = number
+        host.notice("${appName()} wanted to call or message $number: copied to the clipboard")
+      }
+      action == ACTION_SEND || action == ACTION_SEND_MULTIPLE || action == ACTION_CHOOSER ->
+        share(event)
+      else -> host.notice("${appName()} handed off ${action ?: "an intent"} ${data ?: ""}".trim())
+    }
+  }
+
+  private fun openLink(uri: URI) {
+    if (links == "block") {
+      host.notice("Blocked a link to ${uri.host}")
+      return
+    }
+    if (!linksAllowed) {
+      if (!host.confirm("Open link", "${appName()} wants to open $uri in your browser.")) {
+        host.notice("Did not open $uri")
+        return
+      }
+      // Asked once a session: a link the person allowed means they expect the next.
+      linksAllowed = true
+    }
+    if (host.browse(uri)) host.notice("Opened $uri in your browser")
+    else host.notice("No browser to open $uri")
+  }
+
+  private fun share(event: JsonObject) {
+    val text = event.string("text")
+    val files =
+      (event["files"] as? JsonArray).orEmpty().mapNotNull {
+        (it as? JsonObject)?.string("hostPath")?.let(::File)
+      }
+    if (files.isNotEmpty()) {
+      for (file in files) {
+        val target = host.chooseSaveFile("Save shared file", file.name) ?: continue
+        copyAtomically(file, target)
+        host.notice("Saved ${target.name}")
+      }
+      return
+    }
+    if (text != null) {
+      host.setClipboardText(text)
+      lastClip = text
+      host.notice("Shared text copied to the clipboard")
+    }
+  }
+
+  private fun pick(event: JsonObject) {
+    if (event["waiting"]?.jsonPrimitive?.booleanOrNull != true) return
+    val id = event["id"]?.jsonPrimitive?.intOrNull ?: return
+    val kind = event.string("kind")
+    val title = event.string("title")
+    val answer =
+      when (kind) {
+        "open",
+        "media",
+        "camera" -> {
+          val multiple = event["multiple"]?.jsonPrimitive?.booleanOrNull == true && kind != "camera"
+          val files =
+            host.chooseFiles(if (kind == "open") "Open" else "Choose an image", multiple).filter {
+              it.isFile
+            }
+          if (files.isEmpty()) cancel(id)
+          else
+            buildJsonObject {
+              put("cmd", "pick")
+              put("answer", id)
+              putJsonArray("files") { files.forEach { add(JsonPrimitive(it.absolutePath)) } }
+            }
+        }
+        "create" -> {
+          val target = host.chooseSaveFile("Save", title ?: "Untitled")
+          if (target == null) cancel(id)
+          else {
+            val reply =
+              device
+                .send(
+                  buildJsonObject {
+                    put("cmd", "pick")
+                    put("answer", id)
+                  },
+                )
+                .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            reply.string("hostPath")?.let { source ->
+              mirrors[File(source)] = Mirror(File(source), target)
+              host.notice("${target.name} will be saved as the app writes it")
+            }
+            return
+          }
+        }
+        // A folder grant stays in the device's own storage: the app gets /sdcard/Download.
+        "tree" ->
+          buildJsonObject {
+            put("cmd", "pick")
+            put("answer", id)
+          }
+        else -> cancel(id)
+      }
+    device.send(answer).get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+  }
+
+  private fun clipboard(event: JsonObject) {
+    val text = event.string("text") ?: return
+    if (text == lastClip) return
+    lastClip = text
+    host.setClipboardText(text)
+  }
+
+  /** Copies each mirrored document that changed since its last copy. */
+  fun syncMirrors() {
+    for (mirror in mirrors.values) {
+      val source = mirror.source
+      if (!source.isFile) continue
+      val stamp = source.lastModified() to source.length()
+      if (stamp == mirror.copiedStamp) continue
+      copyAtomically(source, mirror.target)
+      mirror.copiedStamp = stamp
+    }
+  }
+
+  override fun close() {
+    runCatching { syncMirrors() }
+    mirrorTimer.shutdownNow()
+    worker.shutdownNow()
+  }
+
+  private fun cancel(id: Int) = buildJsonObject {
+    put("cmd", "pick")
+    put("answer", id)
+    put("cancel", true)
+  }
+
+  companion object {
+    const val ACTION_VIEW = "android.intent.action.VIEW"
+    const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
+    const val ACTION_CHOOSER = "android.intent.action.CHOOSER"
+    private const val COMMAND_TIMEOUT_MS = 30_000L
+    const val MIRROR_INTERVAL_MS = 500L
+
+    private fun JsonObject.string(key: String): String? =
+      (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+    /** Writes [target] whole or not at all: a reader never sees half a copy. */
+    fun copyAtomically(source: File, target: File) {
+      target.absoluteFile.parentFile?.mkdirs()
+      val temp = File(target.absoluteFile.parentFile, ".${target.name}.part")
+      Files.copy(source.toPath(), temp.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      Files.move(
+        temp.toPath(),
+        target.toPath(),
+        StandardCopyOption.REPLACE_EXISTING,
+        StandardCopyOption.ATOMIC_MOVE,
+      )
+    }
+  }
+}
+
+private fun JsonArray?.orEmpty(): List<kotlinx.serialization.json.JsonElement> = this ?: emptyList()

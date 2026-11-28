@@ -123,6 +123,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowAppWidgetHostView.class,
                 // LauncherApps from the package manager: a launcher APK lists and opens apps.
                 SimulatorShadowLauncherApps.class,
+                // No character for a key held with Ctrl, Alt or Meta, so shortcuts are shortcuts.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowKeyCharacterMap.class,
                 // SurfaceView with a surface its app can draw into, shown on screen.
                 SimulatorShadowSurfaceView.class,
                 // TextureView with a texture its app can draw into (Rive's Canvas renderer), and

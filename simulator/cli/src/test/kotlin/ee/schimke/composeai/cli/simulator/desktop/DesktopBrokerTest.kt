@@ -1,0 +1,196 @@
+package ee.schimke.composeai.cli.simulator.desktop
+
+import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/** [DesktopBroker] with a recording host and a device that answers `pick` as the simulator does. */
+class DesktopBrokerTest {
+
+  private class FakeHost : DesktopHost {
+    val browsed = CopyOnWriteArrayList<URI>()
+    val mailed = CopyOnWriteArrayList<URI>()
+    val notices = CopyOnWriteArrayList<String>()
+    var confirms = 0
+    var confirmAnswer = true
+    var clipboard: String? = null
+    var files: List<File> = emptyList()
+    var saveTo: File? = null
+
+    override fun browse(uri: URI) = browsed.add(uri)
+
+    override fun mail(uri: URI) = mailed.add(uri)
+
+    override fun chooseFiles(title: String, multiple: Boolean) = files
+
+    override fun chooseSaveFile(title: String, suggestedName: String) = saveTo
+
+    override fun clipboardText() = clipboard
+
+    override fun setClipboardText(text: String) {
+      clipboard = text
+    }
+
+    override fun confirm(title: String, question: String): Boolean {
+      confirms++
+      return confirmAnswer
+    }
+
+    override fun notice(message: String) {
+      notices += message
+    }
+  }
+
+  private val host = FakeHost()
+  private val sent = CopyOnWriteArrayList<JsonObject>()
+  /** What `pick` with no path answers for a create: where the simulator made the document. */
+  private var createdAt: File? = null
+  private val device = DeviceLink { command ->
+    sent += command
+    CompletableFuture.completedFuture(
+      buildJsonObject { createdAt?.let { put("hostPath", it.path) } },
+    )
+  }
+
+  private fun event(json: String) = Json.parseToJsonElement(json).jsonObject
+
+  private fun broker(links: String = "ask") = DesktopBroker(host, device, links, { "Sample" })
+
+  @Test
+  fun `a link opens in the browser after asking once`() {
+    broker().use { broker ->
+      repeat(2) {
+        broker.onEvent(
+          event(
+            """{"event":"handoff","handler":"com.android.browser",
+              "intent":{"action":"android.intent.action.VIEW","data":"https://example.com/$it"}}""",
+          ),
+        )
+      }
+      broker.drain()
+    }
+    assertEquals(listOf(URI("https://example.com/0"), URI("https://example.com/1")), host.browsed)
+    assertEquals(1, host.confirms)
+  }
+
+  @Test
+  fun `a declined link does not open, and block never asks`() {
+    host.confirmAnswer = false
+    val link =
+      """{"event":"handoff","intent":{"action":"android.intent.action.VIEW","data":"http://a.b/"}}"""
+    broker().use {
+      it.onEvent(event(link))
+      it.drain()
+    }
+    broker("block").use {
+      it.onEvent(event(link))
+      it.drain()
+    }
+    assertTrue(host.browsed.isEmpty())
+    assertEquals(1, host.confirms)
+  }
+
+  @Test
+  fun `mail goes to the mail client, a number and shared text to the clipboard`() {
+    broker().use {
+      it.onEvent(
+        event(
+          """{"event":"handoff","intent":{"action":"android.intent.action.SENDTO","data":"mailto:a@b.c"}}""",
+        ),
+      )
+      it.onEvent(
+        event(
+          """{"event":"handoff","intent":{"action":"android.intent.action.DIAL","data":"tel:+3725551234"}}""",
+        ),
+      )
+      it.drain()
+      assertEquals("+3725551234", host.clipboard)
+      it.onEvent(
+        event(
+          """{"event":"handoff","action":"android.intent.action.CHOOSER","text":"shared words",
+            "intent":{"action":"android.intent.action.SEND"},"files":[]}""",
+        ),
+      )
+      it.drain()
+    }
+    assertEquals(listOf(URI("mailto:a@b.c")), host.mailed)
+    assertEquals("shared words", host.clipboard)
+  }
+
+  @Test
+  fun `an open picker answers with the host's files, or cancels`() {
+    val file = Files.createTempFile("picked", ".txt").toFile()
+    host.files = listOf(file)
+    broker().use {
+      it.onEvent(event("""{"event":"pick","id":3,"kind":"open","multiple":false,"waiting":true}"""))
+      it.drain()
+      host.files = emptyList()
+      it.onEvent(event("""{"event":"pick","id":4,"kind":"open","waiting":true}"""))
+      // Already answered (the cancel policy): nothing to do.
+      it.onEvent(event("""{"event":"pick","id":5,"kind":"open","answer":"RESULT_CANCELED"}"""))
+      it.drain()
+    }
+    assertEquals(2, sent.size)
+    assertEquals(JsonPrimitive(3), sent[0]["answer"])
+    assertEquals(
+      file.absolutePath,
+      (sent[0]["files"] as kotlinx.serialization.json.JsonArray)[0].let {
+        (it as JsonPrimitive).content
+      },
+    )
+    assertEquals(JsonPrimitive(true), sent[1]["cancel"])
+  }
+
+  @Test
+  fun `a created document is copied to the chosen file as the app writes it`() {
+    val dir = Files.createTempDirectory("create").toFile()
+    val inDevice = File(dir, "device/Download/notes.txt").apply { parentFile.mkdirs() }
+    inDevice.writeText("")
+    createdAt = inDevice
+    host.saveTo = File(dir, "host/notes.txt")
+    broker().use { broker ->
+      broker.onEvent(
+        event("""{"event":"pick","id":1,"kind":"create","title":"notes.txt","waiting":true}"""),
+      )
+      broker.drain()
+      assertEquals(1, broker.mirrors.size)
+      inDevice.writeText("first")
+      broker.syncMirrors()
+      assertEquals("first", host.saveTo!!.readText())
+      inDevice.writeText("second, longer")
+      broker.syncMirrors()
+      assertEquals("second, longer", host.saveTo!!.readText())
+    }
+    dir.deleteRecursively()
+  }
+
+  @Test
+  fun `the clipboard crosses each way without echoing`() {
+    broker().use {
+      it.onEvent(event("""{"event":"clipboard","text":"from the app"}"""))
+      it.drain()
+      assertEquals("from the app", host.clipboard)
+      // The host still holds the app's clip: nothing to send back.
+      it.syncClipboard().get()
+      assertTrue(sent.isEmpty())
+      host.clipboard = "from the host"
+      it.syncClipboard().get()
+      assertEquals("from the host", (sent.single()["text"] as JsonPrimitive).content)
+      // The app hears its new clip and says so: not news to the host.
+      it.onEvent(event("""{"event":"clipboard","text":"from the host"}"""))
+      it.drain()
+    }
+    assertEquals("from the host", host.clipboard)
+  }
+}

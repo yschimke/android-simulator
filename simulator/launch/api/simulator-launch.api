@@ -160,7 +160,9 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 	public static final field MAX_FRAME I
 	public fun <init> ()V
 	public fun <init> (Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun abandon (Ljava/lang/String;)V
 	public fun close ()V
 	public final fun getConnected ()I
 	public final fun getPort ()I

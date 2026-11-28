@@ -1,6 +1,9 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
+import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
+import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.io.composeAiCacheDir
@@ -12,6 +15,7 @@ import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
@@ -107,6 +111,7 @@ class AndroidSimulatorCommand(
             "--install",
             "--app",
             "--home",
+            "--apps",
           )
           .filter { flag -> args.any { it == flag } }
       if (clash.isNotEmpty()) {
@@ -122,8 +127,39 @@ class AndroidSimulatorCommand(
     // `--pool`: the run takes a simulator the pool started ahead of it (SimulatorPool).
     val pool = "--pool" in args || System.getenv(POOL_ENV) == "1"
     if ("--pool" in args && instrumentApk == null) fail("--pool runs --instrument tests; add one")
-    val control = args.flagValue("--control") ?: if (scenarioFile != null) "stdio" else null
-    if (control != null && control != "stdio") fail("--control supports only `stdio`")
+    // `--desktop`: the app as a desktop app. The simulator runs headless and this process is the
+    // shell around it (DesktopSession): its window, and what the app asks of the host. The shell
+    // drives the simulator's control channel as an agent would, with or without one beside it.
+    val desktop = "--desktop" in args
+    val agentControl = args.flagValue("--control") ?: if (scenarioFile != null) "stdio" else null
+    if (agentControl != null && agentControl != "stdio") fail("--control supports only `stdio`")
+    val control = agentControl ?: if (desktop) "desktop" else null
+    if (desktop) {
+      val clash =
+        listOf(
+            "--adb",
+            "--scenario",
+            "--pair",
+            "--install",
+            "--app",
+            "--instrument",
+            "--headless",
+            "--project",
+            "--display",
+          )
+          .filter { it in args }
+      if (clash.isNotEmpty()) {
+        fail("--desktop runs one app in a window of its own; drop ${clash.joinToString(", ")}")
+      }
+      if (GraphicsEnvironment.isHeadless()) {
+        fail("--desktop needs a display for its window; there is none here")
+      }
+      args.flagValue("--links")?.let {
+        if (it !in DesktopLaunch.LINK_POLICIES) {
+          fail("--links is ${DesktopLaunch.LINK_POLICIES.joinToString(", ")}, not $it")
+        }
+      }
+    }
     if (adb && args.flagValue("--project") != null) {
       fail("--project reloads a supervised simulator; --adb runs its own device: drop one")
     }
@@ -167,12 +203,25 @@ class AndroidSimulatorCommand(
         .firstPositional(args)
         ?.let { File(it).absoluteFile }
         ?.let { if (it.exists()) asApk(it) else it }
-    // `--home <launcher.apk>`: the device's home screen is that app's, not the simulator's.
+    // `--apps <dir>`: every APK in it installed on the phone, each started only when needed.
+    val appDir = args.flagValue("--apps")?.let { AppDirectory(File(it).absoluteFile) }
+    val dirApps =
+      appDir
+        ?.let { dir ->
+          runCatching {
+            dir.refresh { System.err.println("compose-preview android-simulator: --apps: $it") }
+          }
+            .getOrElse { fail(it.message ?: "$it") }
+        }
+        .orEmpty()
+    // `--home <launcher.apk>`: the device's home screen is that app's, not the simulator's. With
+    // `--apps`, a package of the directory names its APK.
     val homeApk =
-      args
-        .flagValue("--home")
-        ?.let { File(it).absoluteFile }
-        ?.also { if (!it.isFile) fail("no such APK for --home: $it") }
+      args.flagValue("--home")?.let { home ->
+        File(home).absoluteFile.takeIf { it.isFile }
+          ?: dirApps.firstOrNull { it.packageName == home }?.let { appDir!!.apk(it).absoluteFile }
+          ?: fail("no such APK for --home: $home")
+      }
     if (homeApk != null) {
       val clash =
         listOf("--launcher", "--widget", "--adb", "--tile", "--watchface").filter { flag ->
@@ -582,8 +631,30 @@ class AndroidSimulatorCommand(
       )
     }
 
+    // Where the simulator writes the frames the desktop shell draws: shared memory, one file.
+    val desktopFrames =
+      if (desktop) {
+        if (hostApk == null) fail("--desktop runs an app: android-simulator --desktop <app.apk>")
+        Files.createTempDirectory("android-simulator-desktop").toFile().let {
+          it.deleteOnExit()
+          File(it, "frames").also(File::deleteOnExit)
+        }
+      } else null
+    // The app's data between launches: --profile <dir>, the per-user default, or none.
+    val desktopProfile =
+      when {
+        !desktop || "--no-profile" in args -> null
+        args.flagValue("--profile") != null ->
+          DesktopProfile(File(args.flagValue("--profile")!!).absoluteFile)
+        else ->
+          DesktopProfile.defaultFor(
+            hostApk?.let(ApkFormFactor::packageOf) ?: hostApk!!.nameWithoutExtension,
+          )
+      }
     val headless =
       "--headless" in args ||
+        // The shell draws the frames; the simulator JVM shows nothing itself.
+        desktop ||
         scenarioFile != null ||
         instrumentApk != null ||
         GraphicsEnvironment.isHeadless()
@@ -655,7 +726,10 @@ class AndroidSimulatorCommand(
             SIMULATOR_MIN_SDK,
             SimulatorRuntimeSupport.MAX_SDK,
           ),
-        qualifiers = args.flagValue("--qualifiers") ?: formFactor.qualifiers,
+        qualifiers =
+          args.flagValue("--qualifiers")
+            ?: if (desktop && device == null) DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
+            else formFactor.qualifiers,
         formFactor = formFactor.id,
         globalStatusBar = globalStatusBar,
         launchActivity = launchActivity,
@@ -705,10 +779,13 @@ class AndroidSimulatorCommand(
         watchface = watchface,
         wffApks = wffApks,
         jvmOptions =
-          System.getenv(JVM_OPTIONS_ENV)?.trim()?.split(Regex("\\s+"))?.filter { it.isNotEmpty() }
-            ?: emptyList(),
+          (if (desktop) DesktopLaunch.JVM_OPTIONS else emptyList()) +
+            (System.getenv(JVM_OPTIONS_ENV)?.trim()?.split(Regex("\\s+"))?.filter {
+              it.isNotEmpty()
+            } ?: emptyList()),
         properties =
           themeFromWatchfaceProp +
+            (desktopFrames?.let(DesktopLaunch::properties) ?: emptyMap()) +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
             instrumentProperties(
@@ -950,13 +1027,21 @@ class AndroidSimulatorCommand(
 
     // The simulator --project builds (reload, standby): the first app's.
     var reloadable = PHONE
+    // The shell's `desktop` command answers from here (--desktop).
+    var desktopSession: DesktopSession? = null
     fun supervise(
       device: String?,
       conversion: Conversion,
       options: Options,
       emit: (String) -> Unit = PairedLaunch::emit,
+      properties: Map<String, String> = emptyMap(),
     ): SimulatorSupervisor {
-      val launch = SimulatorSupervisor.Launch(conversion.apk, listOf(conversion.entry.classesJar))
+      val launch =
+        SimulatorSupervisor.Launch(
+          conversion.apk,
+          listOf(conversion.entry.classesJar),
+          properties,
+        )
       if (verbose) {
         System.err.println(
           "compose-preview android-simulator: ${device?.let { "$it: " } ?: ""}" +
@@ -973,6 +1058,9 @@ class AndroidSimulatorCommand(
           extraCommand = { supervisor, cmd, json ->
             when (cmd) {
               "update" -> update(supervisor, json)
+              "desktop" ->
+                desktopSession?.command(json)
+                  ?: throw IllegalStateException("desktop answers in a --desktop launch")
               "reload" ->
                 live
                   ?.takeIf { device == null || device == reloadable }
@@ -989,6 +1077,7 @@ class AndroidSimulatorCommand(
           outliveExits = outlivesExits(live != null, control != null, liveWatch),
           // The watch of a pair is not what reloads: no second JVM waiting for it.
           standby = standby && control != null && (device == null || device == reloadable),
+          hideDisplay = desktop,
         )
         .also {
           bases[it] = conversion
@@ -1063,7 +1152,13 @@ class AndroidSimulatorCommand(
         DeviceHost(virtual, grpcPort, control = control != null, initialApk = hostApk).run(),
       )
     }
-    if (hostApk == null && scenarioFile == null && installs.isEmpty() && appSpecs.isEmpty()) {
+    if (
+      hostApk == null &&
+        scenarioFile == null &&
+        installs.isEmpty() &&
+        appSpecs.isEmpty() &&
+        appDir == null
+    ) {
       val command = bootCommand(systemApk)
       if (verbose)
         System.err.println("compose-preview android-simulator: ${command.joinToString(" ")}")
@@ -1084,6 +1179,10 @@ class AndroidSimulatorCommand(
         "--pair pairs a watch with a phone app; this is a Wear app (use --app to say which is which)",
       )
     }
+    // `--apps <dir> --index`: each app the index has not seen run, started on its own, headless
+    // and without an activity, long enough to tell its label and launcher icons; then exit.
+    if (appDir != null && "--index" in args)
+      finish(indexApps(appDir, options, ::conversionOf, ::supervise))
     val topology = buildList {
       add(
         if (positional == null && appSpecs.isNotEmpty()) appSpecs.first()
@@ -1097,6 +1196,15 @@ class AndroidSimulatorCommand(
       if (homeApk != null && none { it.device == first.device && it.apk == homeApk }) {
         add(LaunchTopology.App(first.device, homeApk))
       }
+      // The directory's other apps: installed on the first device, none of them started.
+      val present = filter { it.device == first.device }.map { ApkFormFactor.packageOf(it.apk) }
+      for (app in dirApps) {
+        if (app.packageName in present) continue
+        add(LaunchTopology.App(first.device, appDir!!.apk(app).absoluteFile, lazy = true))
+      }
+    }
+    if (appDir != null && LaunchTopology.isWatch(topology.first().device)) {
+      fail("--apps installs a phone's apps; this device is a watch")
     }
     if (homeApk != null && LaunchTopology.isWatch(topology.first().device)) {
       fail("--home sets a phone's home app; this device is a watch")
@@ -1172,13 +1280,14 @@ class AndroidSimulatorCommand(
     }
 
     // A lone --app still names its device, which a plain launch would call the phone.
-    if (topology.size > 1 || appSpecs.isNotEmpty()) {
+    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
       val exit =
         if (scenarioFile != null) {
           ScenarioRunner.runWithPairedSession(
             scenarioFile = scenarioFile,
             reportDir = reportDir!!,
-            expectedDevices = topology.size,
+            // Only the apps started with the launch say ready; --apps' others start when needed.
+            expectedDevices = topology.count { !it.lazy },
             verbose = verbose,
           ) { input, output ->
             launchTopology(
@@ -1192,6 +1301,7 @@ class AndroidSimulatorCommand(
               onPrimary = { if (live != null && liveWatch) watch(live, it) },
               input = input,
               output = output,
+              appDir = appDir,
             )
           }
         } else {
@@ -1204,6 +1314,7 @@ class AndroidSimulatorCommand(
             supervise = { name, conv, own, emit -> supervise(name, conv, own, emit) },
             onNames = { first -> reloadable = first },
             onPrimary = { if (live != null && liveWatch) watch(live, it) },
+            appDir = appDir,
           )
         }
       live?.close()
@@ -1262,6 +1373,46 @@ class AndroidSimulatorCommand(
       live?.close()
       finish(exit)
     }
+    if (desktop) {
+      val session =
+        DesktopSession(
+          frames = desktopFrames!!,
+          profile = desktopProfile,
+          links = args.flagValue("--links") ?: "ask",
+          initialTitle =
+            ApkFormFactor.packageOf(effectiveHostApk) ?: effectiveHostApk.nameWithoutExtension,
+          initialWidthDp = DesktopLaunch.WIDTH_DP,
+          initialHeightDp = DesktopLaunch.HEIGHT_DP,
+          agentOutput = if (agentControl != null) PairedLaunch::emit else null,
+          log = PairedLaunch::log,
+        )
+      desktopSession = session
+      // The data the app had when it last closed, put back before its Application starts.
+      val restore =
+        desktopProfile
+          ?.takeIf { it.hasSnapshot() }
+          ?.let { mapOf(SimulatorSupervisor.RESTORE_PROPERTY to it.snapshot.path) } ?: emptyMap()
+      if (verbose && desktopProfile != null) {
+        System.err.println(
+          "compose-preview android-simulator: --desktop profile ${desktopProfile.dir}" +
+            if (restore.isEmpty()) " (new)" else "",
+        )
+      }
+      val supervisor =
+        supervise(null, conversion, options, emit = session::onLine, properties = restore)
+      session.submit = supervisor::submit
+      session.end = supervisor::close
+      session.start()
+      val exit =
+        PairedLaunch(
+            listOf(PHONE to supervisor),
+            control = agentControl != null,
+            input = session.agentInput(System.`in`.reader(Charsets.UTF_8)),
+          )
+          .run()
+      desktopFrames.parentFile?.deleteRecursively()
+      finish(exit)
+    }
     val supervisor = supervise(null, conversion, options)
     if (live != null && liveWatch) watch(live, supervisor)
     val exit = PairedLaunch(listOf(PHONE to supervisor), control = control != null).run()
@@ -1294,6 +1445,8 @@ class AndroidSimulatorCommand(
     onPrimary: (SimulatorSupervisor) -> Unit,
     input: java.io.Reader = System.`in`.reader(Charsets.UTF_8),
     output: (String) -> Unit = PairedLaunch::emit,
+    /** `--apps`: the directory whose apps are [topology]'s lazy ones, and their index. */
+    appDir: AppDirectory? = null,
   ): Int {
     val (names, aliases) =
       runCatching {
@@ -1305,17 +1458,33 @@ class AndroidSimulatorCommand(
     val devices = LaunchTopology.devices(topology)
     val primaryDevice = topology.first().device
     val dataLayer = if (devices.size > 1) DataLayerHub().start() else null
+    // Set once the session is made: the hub starts a lazy app through it.
+    var session: PairedLaunch? = null
+    val packages = topology.map { ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension }
     val buses =
       devices
         .filter { device -> topology.count { it.device == device } > 1 }
-        .associateWith { DataLayerHub().start() }
+        .associateWith { device ->
+          val lazy = topology.indices.filter { topology[it].device == device && topology[it].lazy }
+          if (lazy.isEmpty()) return@associateWith DataLayerHub().start()
+          DataLayerHub(
+              startOnDemand = { pkg ->
+                val i = lazy.firstOrNull { packages[it] == pkg }
+                // Started off the hub's thread: a first start converts the APK's classes.
+                if (i != null) Thread({ session?.ensure(names[i]) }, "start-$pkg").start()
+                i != null
+              },
+              onFrame = { frame -> appDir?.let { learnFrom(it, frame) } },
+            )
+            .start()
+        }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
       buses.keys.associateWith {
         java.nio.file.Files.createTempDirectory("compose-preview-$it-sdcard").toFile()
       }
     val hasWatch = devices.any(LaunchTopology::isWatch)
-    val supervisors = topology.mapIndexed { i, app ->
+    fun optionsOf(app: LaunchTopology.App): Options {
       var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
@@ -1330,31 +1499,152 @@ class AndroidSimulatorCommand(
                       it.apk.path
                     },
                   "composeai.simulator.device.sdcard" to sdcards.getValue(app.device).path,
-                ),
+                ) +
+                // What the device's lazy apps told when they last ran: their labels and icons.
+                (if (appDir != null && topology.any { it.device == app.device && it.lazy })
+                  mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)
+                else emptyMap()),
           )
       }
-      val emit = { line: String ->
-        screens.follow(line)
-        output(line)
-      }
-      names[i] to supervise(names[i], if (i == 0) first else conversionOf(app.apk), own, emit)
+      return own
     }
+    val emit = { line: String ->
+      screens.follow(line)
+      output(line)
+    }
+    val supervisors =
+      topology.indices
+        .filter { !topology[it].lazy }
+        .map { i ->
+          names[i] to
+            supervise(
+              names[i],
+              if (i == 0) first else conversionOf(topology[i].apk),
+              optionsOf(topology[i]),
+              emit,
+            )
+        }
+    val onDemand =
+      topology.indices
+        .filter { topology[it].lazy }
+        .associate { i ->
+          names[i] to
+            {
+              System.err.println("compose-preview android-simulator: starting ${packages[i]}")
+              supervise(names[i], conversionOf(topology[i].apk), optionsOf(topology[i]), emit)
+            }
+        }
     onPrimary(supervisors.first().second)
-    val exit =
+    val paired =
       PairedLaunch(
-          supervisors,
-          control = options.control,
-          aliases = screens.aliases,
-          // The first device's screen, whichever of its apps shows.
-          primary = primaryDevice.takeIf { it in screens.aliases } ?: names.first(),
-          input = input,
-          output = output,
-        )
-        .run()
+        supervisors,
+        control = options.control,
+        aliases = screens.aliases,
+        // The first device's screen, whichever of its apps shows.
+        primary = primaryDevice.takeIf { it in screens.aliases } ?: names.first(),
+        input = input,
+        output = output,
+        onDemand = onDemand,
+        onDemandEnded = { name ->
+          val i = names.indexOf(name)
+          if (i >= 0) buses[topology[i].device]?.abandon(packages[i])
+        },
+      )
+    session = paired
+    val exit = paired.run()
     dataLayer?.close()
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
     return exit
+  }
+
+  /**
+   * `--apps <dir> --index`: runs each of [appDir]'s apps not yet learned, one at a time, on a
+   * device bus of its own with nothing started, until it tells its label and icons (or
+   * [INDEX_TIMEOUT_S] passes), and keeps them in the index. 0 when every app with a launcher
+   * activity is learned.
+   */
+  private fun indexApps(
+    appDir: AppDirectory,
+    options: Options,
+    conversionOf: (File) -> Conversion,
+    supervise: (String, Conversion, Options, (String) -> Unit) -> SimulatorSupervisor,
+  ): Int {
+    val todo = appDir.apps().filter { it.label == null && it.launchers.isNotEmpty() }
+    System.err.println(
+      "compose-preview android-simulator: indexing ${todo.size} of ${appDir.apps().size} apps in ${appDir.dir}",
+    )
+    var missed = 0
+    for (app in todo) {
+      val learned = java.util.concurrent.CompletableFuture<Unit>()
+      val hub =
+        DataLayerHub(
+            onFrame = { frame ->
+              learnFrom(appDir, frame)
+              if (
+                (frame["from"] as? JsonPrimitive)?.contentOrNull == app.packageName &&
+                  (frame["event"] as? JsonPrimitive)?.contentOrNull == "label"
+              ) {
+                learned.complete(Unit)
+              }
+            },
+          )
+          .start()
+      val own =
+        options.copy(
+          noLaunch = true,
+          launcher = false,
+          headless = true,
+          control = false,
+          widgets = emptyList(),
+          properties =
+            options.properties - HOME_PROPERTY +
+              mapOf(
+                "composeai.simulator.device.bus" to hub.port.toString(),
+                "composeai.simulator.device.peers" to "",
+              ),
+        )
+      val supervisor = supervise(app.packageName, conversionOf(appDir.apk(app)), own) {}
+      supervisor.start()
+      val ok = runCatching {
+        learned.get(INDEX_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS)
+      }
+        .isSuccess
+      supervisor.destroy()
+      hub.close()
+      val label = appDir.apps().firstOrNull { it.packageName == app.packageName }?.label
+      if (ok) {
+        System.err.println("compose-preview android-simulator: indexed ${app.packageName}: $label")
+      } else {
+        missed++
+        System.err.println(
+          "compose-preview android-simulator: ${app.packageName} told no label within ${INDEX_TIMEOUT_S}s",
+        )
+      }
+    }
+    return if (missed == 0) 0 else 1
+  }
+
+  /**
+   * A device bus frame [appDir]'s index learns from: an app's `label` broadcast, its label and
+   * launcher icons as it draws them.
+   */
+  private fun learnFrom(appDir: AppDirectory, frame: JsonObject) {
+    fun str(o: JsonObject?, key: String) = (o?.get(key) as? JsonPrimitive)?.contentOrNull
+    if (str(frame, "type") != "broadcast" || str(frame, "event") != "label") return
+    val from = str(frame, "from") ?: return
+    val body = frame["body"] as? JsonObject
+    val icons =
+      (body?.get("icons") as? JsonObject)
+        ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+        ?.toMap()
+        .orEmpty()
+    val texts =
+      (body?.get("texts") as? JsonObject)
+        ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
+        ?.toMap()
+        .orEmpty()
+    appDir.learn(from, str(body, "label"), icons, texts)
   }
 
   /** An APK's converted classes, and what getting them cost: a cache hit, or a conversion. */
@@ -1722,6 +2012,12 @@ class AndroidSimulatorCommand(
     /** The device's home app's package (`--home`), `DeviceHome.PROPERTY` in the simulator. */
     const val HOME_PROPERTY = "composeai.simulator.device.home"
 
+    /** `--apps`'s index, from which a device's apps preload what its lazy apps last told. */
+    const val DEVICE_INDEX_PROPERTY = "composeai.simulator.device.index"
+
+    /** How long `--index` waits for each app to tell its label and icons. */
+    const val INDEX_TIMEOUT_S = 180L
+
     /**
      * Jars whose classes the converter looks types up in after the APK's own (`ApkClassConverter`).
      */
@@ -2087,6 +2383,11 @@ class AndroidSimulatorCommand(
       drawn over the window (never into its screenshots) and the command shown along the
       bottom. --headless drops the window; with no display there is none anyway.
 
+      --desktop runs the app as a desktop app: a window of its own that resizes the app's display
+      as you resize it, the host's browser for its links, the host's file dialogs for its pickers,
+      the host's clipboard, and its data kept between launches (in --profile). Add --control
+      stdio and an agent shares the window. See docs/design/SIMULATOR_DESKTOP.md.
+
       Needs Java 21+ (--java, or COMPOSE_PREVIEW_SIMULATOR_JAVA) and an Android SDK platform
       (ANDROID_HOME or local.properties sdk.dir).
 
@@ -2096,6 +2397,13 @@ class AndroidSimulatorCommand(
                               APK given too is installed, not started.
         --grpc-port <n>       With --adb, the emulator gRPC port (default 8554 + the
                               console port's offset from 5554).
+        --desktop             The app as a desktop app (see above).
+        --profile <dir>       With --desktop, where the app's data is kept between launches
+                              (default: the platform's data directory, android-simulator/apps/
+                              <package>).
+        --no-profile          With --desktop, start from nothing and keep nothing.
+        --links <policy>      With --desktop, what a web link the app opens does: ask (once a
+                              session; the default), open, or block.
         --headless            No window (the default when there is no display).
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
@@ -2206,6 +2514,15 @@ class AndroidSimulatorCommand(
                               from an app's root and `am start -c ...HOME`. It holds the
                               HOME role and lists and starts the device's apps. With no
                               app, the device boots to it.
+        --apps <dir>          Install every APK in <dir> on the phone, none started until
+                              needed: a launcher's tap, another app's call into one (a
+                              service, provider, broadcast or activity), or a command to
+                              "phone/<package>". The index in <dir>/.android-simulator keeps
+                              their manifests and, once each has run, its label and icons,
+                              and follows APKs added, replaced or removed. With no APK or
+                              --home, the device boots to its home screen. With --index,
+                              each app not yet indexed runs once, headless, to tell its
+                              label and icons, and the command exits.
         --app <device>:<apk>  Run an app on a device (repeatable): the whole topology, as
                               --app phone:a.apk --app phone:b.apk --app watch:w.apk. A device
                               named watch (or watch-…) is a Wear OS watch, any other a phone.

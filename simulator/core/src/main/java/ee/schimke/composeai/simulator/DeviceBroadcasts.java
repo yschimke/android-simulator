@@ -139,14 +139,21 @@ public final class DeviceBroadcasts {
   public static boolean send(Intent intent, String receiverPermission) {
     if (!crosses(intent)) return false;
     grant(intent);
-    DeviceBus.broadcast(
-        EVENT,
+    String target = target(intent);
+    JSONObject body =
         new Protocol.Json()
-            .put("to", target(intent))
+            .put("to", target)
             .put("intent", Parcels.encode(intent))
             .put("permission", receiverPermission)
-            .object());
-    return target(intent) != null;
+            .object();
+    if (target != null && !DeviceBus.isRunning(target)) {
+      // An app installed but not running (--apps) is started for a broadcast naming it, as the
+      // system starts a process for its manifest receiver; then it hears it.
+      DeviceBus.whenRunning(target).thenRun(() -> DeviceBus.broadcast(EVENT, body));
+    } else {
+      DeviceBus.broadcast(EVENT, body);
+    }
+    return target != null;
   }
 
   /** The app's {@code sendStickyBroadcast} of [intent]: every other app keeps it too. */
@@ -173,7 +180,12 @@ public final class DeviceBroadcasts {
     if (!crosses(intent)) return false;
     String target = target(intent);
     boolean named = target != null;
-    List<String> apps = named ? List.of(target) : DevicePeers.packages();
+    // An implicit broadcast reaches apps' runtime receivers, so only running apps: one installed
+    // but not running (--apps) has none, and since API 26 its manifest's are not woken for it.
+    List<String> apps =
+        named
+            ? List.of(target)
+            : DevicePeers.packages().stream().filter(DeviceBus::isRunning).toList();
     String encoded = Parcels.encode(intent);
     List<Step> chain = new ArrayList<>();
     if (!named) {
@@ -247,6 +259,7 @@ public final class DeviceBroadcasts {
   }
 
   private static JSONObject ask(String to, String op, JSONObject body) {
+    DeviceBus.awaitRunning(to);
     try {
       return DeviceBus.request(to, op, body).get(TIMEOUT_S, TimeUnit.SECONDS);
     } catch (InterruptedException e) {

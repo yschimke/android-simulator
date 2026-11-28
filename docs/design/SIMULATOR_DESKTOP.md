@@ -1,8 +1,9 @@
 # Phone apps as desktop apps
 
-**Status: proposal, 2026-11-28.** Nothing here is built yet. It describes what a desktop mode of
-the simulator would be for, what it needs on top of what exists, and how to run an APK you did not
-write without giving it your computer.
+**Status: phase 1 built, 2026-11-28.** `android-simulator --desktop <app.apk>` runs an app in a
+window of its own, unsandboxed ([Phasing](#phasing), [Phase 1 results](#phase-1-results)). The
+rest is a proposal: what a desktop mode of the simulator is for, what it needs on top of what
+exists, and how to run an APK you did not write without giving it your computer.
 
 ## Summary
 
@@ -58,27 +59,35 @@ manifest's `<queries>`.
 ## Architecture
 
 ```
-android-simulator desktop app.apk
- ├─ shell (trusted; the CLI JVM)
- │   ├─ window          draws streamed frames; mouse, keys, IME → input
- │   ├─ broker          answers handoff / pick / clipboard / notification / open-url
- │   ├─ net proxy       the device's only route out (optional allowlist)
- │   └─ profile         ~/.local/share/android-simulator/apps/<pkg>/   (data, settings, grants)
+android-simulator --desktop app.apk
+ ├─ shell (trusted; the CLI JVM)                                  DesktopSession
+ │   ├─ window          draws the frames; mouse, keys → input     DesktopWindow, FrameReader
+ │   ├─ broker          answers handoff / pick / clipboard        DesktopBroker
+ │   ├─ net proxy       the device's only route out (phase 2)
+ │   └─ profile         ~/.local/share/android-simulator/apps/<pkg>/data   DesktopProfile
  │
- └─ device (untrusted; sandboxed, headless)
-     simulator JVM  --headless --control <socket>
-       ├─ frames + input   the emulator gRPC endpoint (EmulatorGrpc), mmap transport
-       ├─ control channel  the JSON-lines protocol, over a Unix socket
-       └─ /data, /sdcard   the profile directory, bind-mounted read-write
+ └─ device (untrusted; sandboxed from phase 2; headless, no DISPLAY)
+     simulator JVM  behind the usual SimulatorSupervisor
+       ├─ frames           FrameStream: each captured frame into one memory-mapped file
+       ├─ control channel  the JSON-lines protocol (stdin/stdout today; a Unix socket later)
+       └─ /data, /sdcard   restored from the profile at start, snapshotted back to it
 ```
 
-This reuses what `--adb` mode already proves. There, the simulator JVM runs behind the CLI's
-supervisor, and Android Studio's Running Devices window draws the display from
-`EmulatorController.streamScreenshot` and sends touches, mouse, wheel and keys back. The shell
-would be a second client of the same endpoint, with the `mmap` image transport over a shared
-directory, so frames are not copied through a socket.
+The shell is a client of the control channel like an agent: its commands carry `desktop-<n>` ids
+and their replies stay with it, so an agent can share the session (`--desktop --control stdio`).
 
-The split costs one frame of latency and is worth it for three reasons:
+**Frames.** The first plan was the emulator gRPC endpoint `--adb` serves to Android Studio. It
+polls `screenshot`, which encodes a PNG in the simulator and decodes it again: 29 ms a frame
+(38 ms p90) at 540×960, so under 30 fps before anything else. Instead, Robolectric's simulator
+already captures a frame after each draw for its own window, and hands each to a `ScreenRecorder`
+plugin when `robolectric.recordVideo` is set. `:simulator-core`'s `FrameStream` is that plugin: it
+writes the frame's pixels into a memory-mapped file (`robolectric.videoPath`) under a sequence
+lock, and the shell's `FrameReader` copies them straight into a `BufferedImage`'s array. Writing a
+frame costs 0.1 to 0.2 ms, and a frame reaches the screen 2 to 3 ms after its capture. It is
+draw-driven: an app that is still costs nothing but the reader's poll.
+
+The split costs 2 to 3 ms a frame ([Phase 1 results](#phase-1-results)) and is worth it for three
+reasons:
 
 - **The sandbox does not need a display server.** A process with an X11 socket can read every
   keystroke on the desktop, and an app with a Wayland socket can still open windows of its own.
@@ -209,15 +218,86 @@ By default, two desktop apps are as separate as two apps from different develope
 
 ## Phasing
 
-1. **Shell and headless device, unsandboxed.** The shell draws `streamScreenshot` frames and sends
-   input. Profiles and restore (row 1), links out (2), the `host` picker policy (4), resize (5) and
-   the clipboard (6). This alone makes HTTP-only apps that need no sign-in usable every day.
+1. **Shell and headless device, unsandboxed. Built.** The shell draws `FrameStream`'s frames and
+   sends input. Profiles and restore (row 1), links out (2), the host's file dialogs for the
+   pickers (4), resize (5) and the clipboard (6), and from row 7 the wheel, right-click as a long
+   press, Escape as Back and the Ctrl shortcuts. This alone makes HTTP-only apps that need no
+   sign-in usable every day.
 2. **Sandbox.** The bwrap and Seatbelt backends, the conversion sandbox, the network proxy, and a
    pre-launch check that lists the APK's blockers (Play services, native libraries).
 3. **Links back and packaging** (rows 3 and 10): scheme registration, single instance, launcher
    entries. Apps with an OAuth sign-in start working.
 4. **Polish:** input methods and shortcuts (7), host notifications and the tray (8), sound (9).
 5. **Podman image** for the pool and CI, and Windows.
+
+## Phase 1 results
+
+`samples/desktop` is a phone app with one row for each thing the shell brokers, and
+`samples/desktop/usability/` drives it in the window with real desktop input (`java.awt.Robot`
+on the same X server): clicks, typing, the wheel, the file dialogs, the clipboard, a resize, a
+close and a relaunch. It reads where things are from the control channel's `find`, and times each
+input to the moment its pixels change on the screen. On a 4-core cloud container under Xvfb, with
+both JVMs, the X server and the measuring all on those cores:
+
+| | Result |
+| --- | --- |
+| Links | `https://` opened in the host's browser after one confirmation; `mailto:` in its mail client |
+| Share | the shared text on the host's clipboard |
+| Open file | the host's dialog; the app read the file (`picked.txt (19 bytes)`) |
+| Save file | the host's save dialog; the file on the host has what the app wrote |
+| Clipboard | the app's Copy reached the host; the host's text pasted with Ctrl+V |
+| Shortcuts | Ctrl+A, Backspace, Ctrl+C, Ctrl+V and Shift+arrows in a Compose text field |
+| Wheel | the list scrolled by 14 rows in 5 turns of the wheel |
+| Resize | the app saw `1000x640dp (expanded)` and switched to its two-pane layout 280 to 340 ms after the window changed |
+| Data | `Launches: 2` after a close and a relaunch; a save takes about 20 ms |
+| Frames | 72 to 75 fps while the sample's spinner turns; capture to screen 2.3 ms median, 3.2 ms p90 |
+| Click → screen | 24 to 26 ms median, 31 to 41 ms p90 |
+| Key → screen | 43 to 46 ms median, 60 to 83 ms p90; 35 to 44 ms median when typing a key every 40 ms |
+| Wheel → screen | 39 to 41 ms median, 60 to 70 ms p90 |
+| Cost, animating | shell 10% of a core and 155 MB; simulator 74% of a core and 705 MB |
+
+![The sample at the window's first size, 412×732 dp: compact, one column](evidence/simulator-desktop/window-phone.png)
+![The same window at 1000×640 dp: expanded, the list beside the actions](evidence/simulator-desktop/window-wide.png)
+
+![A link the app opens asks once a session](evidence/simulator-desktop/link-confirm.png)
+![CreateDocument shows the host's save dialog with the app's suggested name](evidence/simulator-desktop/save-dialog.png)
+
+What the test found, and what changed for it:
+
+- **Typing queued behind the agent's settle.** An agent's `text`, `key` and `tap` reply only after
+  the screen has settled (250 ms), and the simulator runs nothing else meanwhile, so each typed key
+  waited for the one before. The shell sends `settleMs: 0`: it watches the screen, not the reply.
+- **A command waited for the next frame.** Robolectric's loop sleeps until the main looper's next
+  message or frame, and a command arriving on stdin posted none. It posts one now, which took the
+  control channel's round trip from 12 to 7 ms and clicks from 41 to 26 ms (agents gain too).
+- **Ctrl shortcuts typed letters.** Robolectric's key map gives Ctrl+A an `a`, so Compose typed it
+  instead of selecting all. `SimulatorShadowKeyCharacterMap` gives no character to a chord, as a
+  device's `Generic.kcm` does. The `key` command takes `meta` (`ctrl`, `shift`, `alt`, `meta`).
+- **Frames held native memory.** Each captured frame is a bitmap whose native pixels go only when
+  the GC runs, which a device triggers on native allocation pressure and Robolectric does not. At
+  70 fps the simulator held 1.9 to 2.7 GB between its five-second periodic collections; a
+  collection every second (`--desktop`'s JVM option) holds it to about 700 MB, with no extra CPU.
+  A plain `--headless` run animating at the same rate holds 1.6 GB the same way.
+- **Robolectric opens a window whenever `DISPLAY` is set,** whatever `java.awt.headless` says. The
+  shell takes `DISPLAY` and `WAYLAND_DISPLAY` out of the simulator's environment, as a sandbox
+  will.
+
+Where the remaining latency goes: a key is about three frames of Robolectric's 15 ms frame clock
+(the event, the text field's recomposition, the draw and capture), and a click about two. The
+transport is 2 to 3 ms of it, the control channel 7 ms.
+
+Not in phase 1, or not yet checked:
+
+- the **Fit** toggle for apps that lock their orientation; a fixed `screenOrientation` still
+  resizes;
+- a folder grant (`OPEN_DOCUMENT_TREE`) stays inside the device: nothing is copied in or out;
+- a shared file is offered to save, one dialog per file; pasting images or files;
+- hover, input methods for Chinese, Japanese and Korean, and non-US keyboard layouts beyond what
+  `keyTyped` gives;
+- HiDPI screens, macOS and Windows: the scale-to-density rule is in, but only 1× under Xvfb on
+  Linux was run;
+- a CI job: the usability check needs a display and JDK 21, which the `ci.yml` build does not set
+  up.
 
 ## Open questions
 
@@ -226,8 +306,9 @@ By default, two desktop apps are as separate as two apps from different develope
   keystore to protect tokens? It is no worse than browser profiles.
 - **Merging App Bundles.** It is needed to run store installs at all. Should `desktop install`
   accept an `.apks` / `.xapk` set and merge it?
-- **Frame transport.** `mmap` over the shared directory is fine at 60 Hz for a phone-sized display.
-  A 1920×1080 desktop display at 60 Hz is about 500 MB/s of RGBA. Is damage tracking (sending only
-  the rectangles that changed) needed, or is the device's own redraw rate low enough?
+- **Frame transport.** The memory-mapped file costs 0.1 to 0.2 ms a frame at 412×732 and holds 70
+  fps. A 1920×1080 display at 60 fps is about 500 MB/s of copying, a few percent of a core, while
+  the simulator's own software drawing of such a frame costs far more. Damage tracking (copying
+  only the rectangles that changed) is likely not worth it before the drawing itself is cheaper.
 - **Licensing and terms.** Running a third-party APK outside its store is between the user and the
   app's terms. The tool should never fetch APKs itself.

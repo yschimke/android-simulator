@@ -599,6 +599,7 @@ public final class DeviceProviders {
               .put("holdsWrite", holds(info.writePermission))
               .object();
       JSONObject answer;
+      DeviceBus.awaitRunning(owner);
       try {
         answer = DeviceBus.request(owner, OP, body).get(TIMEOUT_S, TimeUnit.SECONDS);
       } catch (InterruptedException e) {

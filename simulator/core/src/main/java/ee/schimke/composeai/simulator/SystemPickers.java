@@ -176,6 +176,11 @@ final class SystemPickers {
     pending.remove(request);
     deliver(request, Activity.RESULT_OK, data);
     JSONObject reply = put(describe(request), "answer", "RESULT_OK");
+    if (request.kind == Kind.CREATE && data.getData() != null) {
+      // Where the new document lives on the host: a desktop shell mirrors it to the file its own
+      // save dialog chose, each time the app writes it.
+      put(reply, "hostPath", DocumentsStore.fileOf(data.getData()).getPath());
+    }
     return put(reply, "uris", uris);
   }
 

@@ -49,6 +49,9 @@ import org.robolectric.RuntimeEnvironment;
  */
 public final class Session {
 
+  /** Set by `android-simulator --desktop`: a desktop shell, not an agent, is the client. */
+  static final String DESKTOP_PROPERTY = "composeai.simulator.desktop";
+
   static final long DEFAULT_SETTLE_MS = 250;
 
   private final Application app;
@@ -244,6 +247,10 @@ public final class Session {
     ComplicationSourceClient.serveOnBus(app);
     // The device's one clipboard, settings, and watch-face dynamic palette, shared across apps.
     DeviceClipboard.attach(app);
+    // A desktop shell (`--desktop`) mirrors the app's clipboard onto the host's.
+    if (protocol.enabled() && Boolean.getBoolean(DESKTOP_PROPERTY)) {
+      ClipboardEvents.attach(app, protocol);
+    }
     DeviceSettings.attach(app);
     WatchFaceDynamicColors.attach(app);
     WatchFaceDynamicColors.setOnPeerPaletteChanged(
@@ -297,6 +304,9 @@ public final class Session {
       protocol.event("providers", new Protocol.Json().put("providers", providers).object());
     }
     if (!protocol.enabled()) return;
+    // Robolectric's loop sleeps until the main looper's next message or frame: a command posts one,
+    // so it runs now rather than up to a frame later (what a desktop shell's input waited for).
+    android.os.Handler wake = new android.os.Handler(android.os.Looper.getMainLooper());
     Thread reader =
         new Thread(
             () -> {
@@ -304,7 +314,10 @@ public final class Session {
                   new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = in.readLine()) != null) {
-                  if (!line.isBlank()) inbox.add(line);
+                  if (!line.isBlank()) {
+                    inbox.add(line);
+                    wake.post(() -> {});
+                  }
                 }
               } catch (IOException e) {
                 // Treated as end of input.
@@ -718,15 +731,19 @@ public final class Session {
         }
       case "touch":
         return touch(c);
+      case "scroll":
+        return scroll(c);
       case "key":
         {
           Object keys = c.get("key");
           boolean longPress = c.optBoolean("longPress", false);
           int target = displays.target(c);
-          if (!(keys instanceof JSONArray)) return key(keyCode(keys), longPress, target);
+          int meta = metaState(c.opt("meta"));
+          if (!(keys instanceof JSONArray)) return key(keyCode(keys), longPress, target, meta);
           JSONArray codes = new JSONArray();
           for (int i = 0; i < ((JSONArray) keys).length(); i++) {
-            codes.put(key(keyCode(((JSONArray) keys).get(i)), longPress, target).get("keyCode"));
+            codes.put(
+                key(keyCode(((JSONArray) keys).get(i)), longPress, target, meta).get("keyCode"));
           }
           return new Protocol.Json().put("keyCodes", codes).object();
         }
@@ -1326,6 +1343,43 @@ public final class Session {
   }
 
   /**
+   * A mouse wheel or touchpad scroll at {@code x}, {@code y}: one {@code ACTION_SCROLL} from {@code
+   * SOURCE_MOUSE} with {@code vscroll} on {@code AXIS_VSCROLL} and {@code hscroll} on {@code
+   * AXIS_HSCROLL}, in wheel notches (a positive {@code vscroll} scrolls up, as a device reports a
+   * wheel turned away). As on a device it goes to the view under the pointer, through the top
+   * window's {@code dispatchGenericMotionEvent}: Compose's scrollables and a {@code RecyclerView}
+   * scroll by the notches times their scroll factor.
+   */
+  private JSONObject scroll(JSONObject c) throws JSONException {
+    float x = (float) c.getDouble("x");
+    float y = (float) c.getDouble("y");
+    float vscroll = (float) c.optDouble("vscroll", 0);
+    float hscroll = (float) c.optDouble("hscroll", 0);
+    long now = SystemClock.uptimeMillis();
+    MotionEvent.PointerProperties[] properties = {new MotionEvent.PointerProperties()};
+    properties[0].id = 0;
+    properties[0].toolType = MotionEvent.TOOL_TYPE_MOUSE;
+    MotionEvent.PointerCoords[] coords = {new MotionEvent.PointerCoords()};
+    coords[0].x = x;
+    coords[0].y = y;
+    coords[0].setAxisValue(MotionEvent.AXIS_VSCROLL, vscroll);
+    coords[0].setAxisValue(MotionEvent.AXIS_HSCROLL, hscroll);
+    MotionEvent event =
+        MotionEvent.obtain(
+            now, now, MotionEvent.ACTION_SCROLL, 1, properties, coords, 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_MOUSE, 0);
+    boolean handled = dispatchToFocus(event);
+    event.recycle();
+    return new Protocol.Json()
+        .put("x", x)
+        .put("y", y)
+        .put("vscroll", vscroll)
+        .put("hscroll", hscroll)
+        .put("handled", handled)
+        .object();
+  }
+
+  /**
    * Delivers a rotary event as the system does: to the top window's view hierarchy, which routes it
    * to the focused view. Robolectric's {@code UiAutomation} would send it as a touch.
    */
@@ -1336,6 +1390,42 @@ public final class Session {
   }
 
   private JSONObject key(int code, boolean longPress, int displayId) throws JSONException {
+    return key(code, longPress, displayId, 0);
+  }
+
+  /**
+   * The {@code key} command's {@code meta}: modifier names ({@code ctrl}, {@code shift}, {@code
+   * alt}, {@code meta}), one or an array, as a key event's meta state, the left key of each; or a
+   * number, the meta state itself. A desktop shell sends Ctrl+C as {@code
+   * {"key":"C","meta":"ctrl"}}, which a text field takes as copy, as with a hardware keyboard.
+   */
+  static int metaState(Object meta) throws JSONException {
+    if (meta == null || meta == JSONObject.NULL) return 0;
+    if (meta instanceof Number) return ((Number) meta).intValue();
+    if (meta instanceof JSONArray) {
+      int state = 0;
+      for (int i = 0; i < ((JSONArray) meta).length(); i++) {
+        state |= metaState(((JSONArray) meta).get(i));
+      }
+      return state;
+    }
+    switch (String.valueOf(meta).toLowerCase(Locale.ROOT)) {
+      case "ctrl":
+        return KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+      case "shift":
+        return KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+      case "alt":
+        return KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+      case "meta":
+        return KeyEvent.META_META_ON | KeyEvent.META_META_LEFT_ON;
+      default:
+        throw new IllegalArgumentException(
+            "key meta is ctrl, shift, alt or meta (or a meta state), not " + meta);
+    }
+  }
+
+  private JSONObject key(int code, boolean longPress, int displayId, int meta)
+      throws JSONException {
     if (displayId == android.view.Display.DEFAULT_DISPLAY) {
       // POWER, SLEEP and WAKEUP are the system's; any other key wakes a sleeping screen first.
       JSONObject power = screen.key(code);
@@ -1373,7 +1463,7 @@ public final class Session {
       if (routed != null) return routed.put("keyCode", code);
     }
     long now = SystemClock.uptimeMillis();
-    inject(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0), displayId);
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta), displayId);
     if (longPress) {
       // As a held key repeats: a second down flagged as a long press, then the up.
       long held = ViewConfiguration.getLongPressTimeout();
@@ -1400,8 +1490,9 @@ public final class Session {
                   displayId));
       return new Protocol.Json().put("keyCode", code).put("longPress", true).object();
     }
-    inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0), displayId);
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta), displayId);
     Protocol.Json reply = new Protocol.Json().put("keyCode", code);
+    if (meta != 0) reply.put("meta", meta);
     if (code == KeyEvent.KEYCODE_BACK) reply.put("via", "key");
     if (displayId == android.view.Display.DEFAULT_DISPLAY) {
       Integer volume = volumeKey(code);
