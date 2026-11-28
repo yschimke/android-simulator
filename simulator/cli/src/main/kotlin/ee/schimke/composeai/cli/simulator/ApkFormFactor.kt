@@ -101,7 +101,7 @@ internal enum class ApkFormFactor(
      * cannot be read.
      */
     fun inspect(apk: File): Detected =
-      decode(FileFacts.remember(apk, "form-factor-3") { encode(inspectNow(apk)) })
+      decode(FileFacts.remember(apk, "form-factor-4") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
 
     /** [Detected] as one line of `key=value` pairs, for [FileFacts]. */
@@ -143,9 +143,11 @@ internal enum class ApkFormFactor(
         val signals = manifest?.let { ManifestSignals.read(it) } ?: ManifestSignals()
         val dexEntries = zip.entries().asSequence().filter { DEX.matches(it.name) }.toList()
         val hasWatchFaceXml = zip.getEntry("res/raw/watchface.xml") != null
+        // Resource-only: no dex, or dex the platform ignores (`android:hasCode="false"`). The
+        // Android Gradle plugin's debug builds of a WFF face carry a small classes.dex anyway.
         val isWff =
           (WATCH_FACE_FORMAT_PROPERTY in signals.properties || hasWatchFaceXml) &&
-            dexEntries.isEmpty()
+            (dexEntries.isEmpty() || !signals.hasCode)
         val isPushClient = PUSH_WATCH_FACES_PERMISSION in signals.permissions
         val dex = dexEntries.asSequence().map { zip.getInputStream(it).readBytes() }
         Detected(
@@ -246,6 +248,8 @@ internal data class ManifestSignals(
   val versionName: String? = null,
   /** `<application android:process="…">`, the app's default process, when it names one. */
   val applicationProcess: String? = null,
+  /** `<application android:hasCode>`: false for a resource-only APK, whose dex is ignored. */
+  val hasCode: Boolean = true,
 ) {
   /**
    * The app's processes, each fully named as `Application.getProcessName()` gives it: its default
@@ -293,6 +297,7 @@ internal data class ManifestSignals(
     private const val UTF8_FLAG = 0x100
 
     private const val ATTR_NAME = 0x01010003
+    private const val ATTR_HAS_CODE = 0x0101000c
     private const val ATTR_MIN_SDK_VERSION = 0x0101020c
     private const val ATTR_REQUIRED = 0x0101028e
     private const val ATTR_REQUIRED_DISPLAY_CATEGORY = 0x0101066b
@@ -317,6 +322,7 @@ internal data class ManifestSignals(
       var versionCode: Long? = null
       var versionName: String? = null
       var applicationProcess: String? = null
+      var hasCode = true
       val components = mutableListOf<Component>()
       // The component being read, its filters' actions and categories collected as they come.
       var open: Component? = null
@@ -399,6 +405,9 @@ internal data class ManifestSignals(
                     category = text
                   attribute == "package" -> manifestPackage = text
                   id == ATTR_AUTHORITIES || attribute == "authorities" -> authorities = text
+                  element == "application" && (id == ATTR_HAS_CODE || attribute == "hasCode") ->
+                    hasCode =
+                      if (dataType == TYPE_INT_BOOLEAN) data != 0 else text?.toBoolean() ?: true
                   id == ATTR_PROCESS || attribute == "process" -> process = text
                   element == "manifest" &&
                     (id == ATTR_VERSION_CODE || attribute == "versionCode") ->
@@ -460,6 +469,7 @@ internal data class ManifestSignals(
         versionCode,
         versionName,
         applicationProcess,
+        hasCode,
       )
     }
 

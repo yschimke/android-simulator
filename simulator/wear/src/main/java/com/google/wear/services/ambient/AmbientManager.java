@@ -24,8 +24,10 @@ public final class AmbientManager {
 
   /** Starts ambient support for the activity in [options]; destroy it to stop. */
   public Controller createController(Context context, AmbientOptions options) {
-    Controller controller = new Controller(options);
-    AmbientClients.register(controller.client);
+    Controller controller = new Controller(context, options);
+    // A watch face's ambient comes from its host (its WatchUiState), not from the activity
+    // clients; its controller only answers what the screen is doing.
+    if (options.watchFace == null) AmbientClients.register(controller.client);
     return controller;
   }
 
@@ -105,12 +107,27 @@ public final class AmbientManager {
           }
         };
 
-    Controller(AmbientOptions options) {
+    private final Context context;
+
+    Controller(Context context, AmbientOptions options) {
+      this.context = context;
       this.options = options;
     }
 
     public void destroy() {
-      AmbientClients.unregister(client);
+      if (options.watchFace == null) AmbientClients.unregister(client);
+    }
+
+    /** Whether the screen is in ambient (or off): it is not interactive. */
+    public boolean isSystemInAmbient() {
+      android.os.PowerManager power =
+          context == null ? null : context.getSystemService(android.os.PowerManager.class);
+      return power != null && !power.isInteractive();
+    }
+
+    /** Whether this component is in ambient: an activity's as it was told, a watch face's the screen's. */
+    public boolean isComponentInAmbient() {
+      return options.watchFace != null ? isSystemInAmbient() : ambient;
     }
   }
 }

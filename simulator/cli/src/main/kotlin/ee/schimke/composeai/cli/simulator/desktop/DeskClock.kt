@@ -21,7 +21,69 @@ internal object DeskClock {
     val service: String? = null,
     /** The APK's own `ComplicationDataSourceService`s, in manifest order. */
     val complicationSources: List<String> = emptyList(),
+    /**
+     * A Watch Face Format face's slots, in its XML's order, each with the desktop data that stands
+     * in for the default provider it asks for ([standIn]): `weather`, `sun`, `battery`, or
+     * [FACE_OWN] for a default the desktop has nothing for (the face keeps it), or null for a slot
+     * with no default (the desktop's data may fill it). Empty when unknown (an androidx face).
+     */
+    val slotDefaults: List<String?> = emptyList(),
   )
+
+  /** A slot whose own default provider the face keeps: the desktop has nothing like it. */
+  const val FACE_OWN = "face"
+
+  /**
+   * The desktop data that stands in for a WFF slot's `DefaultProviderPolicy` (its primary,
+   * secondary and system providers): the weather for a weather provider, the sun for a solar or
+   * sunrise one, the battery for a battery one; [FACE_OWN] for anything else (steps, heart rate,
+   * the next event, an alarm), which a desktop does not have.
+   */
+  fun standIn(policy: String): String {
+    val p = policy.lowercase()
+    return when {
+      "solar" in p || "sunrise" in p || "sunset" in p -> "sun"
+      "weather" in p -> "weather"
+      "battery" in p -> "battery"
+      else -> FACE_OWN
+    }
+  }
+
+  /**
+   * [xml]'s (a WFF `<WatchFace>` document) complication slots in order, each with its stand-in
+   * ([standIn]), or null for a slot without a `DefaultProviderPolicy`.
+   */
+  fun slotDefaults(xml: String): List<String?> =
+    Regex("""<ComplicationSlot\b(.*?)</ComplicationSlot>""", RegexOption.DOT_MATCHES_ALL)
+      .findAll(xml)
+      .map { slot ->
+        Regex("""<DefaultProviderPolicy\b([^>]*)>""")
+          .find(slot.groupValues[1])
+          ?.groupValues
+          ?.get(1)
+          ?.takeIf { attrs ->
+            // `EMPTY` (or no provider at all) is a default of nothing.
+            Regex("""(primaryProvider|secondaryProvider)="[^"]+"""").containsMatchIn(attrs) ||
+              Regex("""defaultSystemProvider="(?!EMPTY")[^"]+"""").containsMatchIn(attrs)
+          }
+          ?.let(::standIn)
+      }
+      .toList()
+
+  /** A WFF APK's main watch face XML, when it is stored as text (as `res/raw` files are). */
+  private fun watchFaceXml(apk: File): String? = runCatching {
+    ZipFile(apk).use { zip ->
+      val entry =
+        zip.getEntry("res/raw/watchface.xml")
+          ?: zip.entries().asSequence().firstOrNull {
+            it.name.startsWith("res/raw/") && it.name.endsWith(".xml")
+          }
+          ?: return null
+      val bytes = zip.getInputStream(entry).readBytes()
+      bytes.toString(Charsets.UTF_8).takeIf { "<WatchFace" in it }
+    }
+  }
+    .getOrNull()
 
   enum class Kind {
     /** A Watch Face Format (declarative, resource-only) face. */
@@ -47,7 +109,9 @@ internal object DeskClock {
         }
       }
         .getOrNull() ?: return null
-    return of(signals, detected.isWffWatchFace)
+    val face = of(signals, detected.isWffWatchFace) ?: return null
+    if (face.kind != Kind.WFF) return face
+    return face.copy(slotDefaults = watchFaceXml(apk)?.let(::slotDefaults).orEmpty())
   }
 
   /** The watch face [signals] declare: a WFF face when [wff], else its first face service. */
