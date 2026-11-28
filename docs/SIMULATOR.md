@@ -113,6 +113,43 @@ surfaces can evolve independently while `:simulator-host` stages them together i
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
 
+Two more run on the host, not in the simulator JVM:
+
+- `:simulator-cli` — the `android-simulator` binary itself: the supervisor, `--pair` and `--app`
+  topologies, live reload, the virtual adb device, scenarios, host natives.
+- `:simulator-launch` (published as `ee.schimke.composeai:simulator-launch`) — what launching a
+  simulator JVM takes, shared by the CLI and by hosts that launch simulators themselves: the
+  converted-APK cache (`ApkConversionCache`), the converter's invocation (`ApkConverter`), the
+  simulator JVM's command line (`SimulatorJvm`), the Data Layer hub that pairs two
+  (`DataLayerHub`), and `AppSimulatorLauncher`. No Tooling API, gRPC or Ktor, so a server can link
+  it.
+
+**From a host process.** `AppSimulatorLauncher` starts a phone, a watch, or both paired, one
+simulator JVM per device and no CLI JVM between them (the CLI's own is about 85 MB a session), and
+hands back an `AppSimulatorSession`: the same JSON-lines commands, answered by id from any thread,
+the unasked events with their device, `awaitReady`, the JVMs' pids, and `pause` / `resume`
+(`SIGSTOP` / `SIGCONT`). It runs from an `android-simulator` distribution
+(`ANDROID_SIMULATOR_HOME`, else the one over `COMPOSE_PREVIEW_SIMULATOR`'s `bin/`): its
+`lib-simulator/`, `lib-dex2jar/` and Robolectric (`lib-robolectric/`, else `lib-daemon-android/`),
+each overridable with the CLI's `-Dcomposeai.cli.lib<Name>Dir`. It converts through the same cache
+and stamp as the CLI, so a conversion either makes serves the other. What it leaves out: host
+natives, live reload, the adb device and scenarios. The preview server's simulator sessions are its
+first user. Measured on this repository's own distribution: a phone 508 MB, a watch 515 MB, a
+paired pair 1058 MB, each one JVM per device.
+
+```kotlin
+AppSimulatorLauncher.start(
+  AppSimulatorLaunch(
+    apks = mapOf(AppSimulatorDevice.PHONE to phoneApk, AppSimulatorDevice.WATCH to watchApk),
+    network = "offline",
+  ),
+) { device, event -> println("$device $event") }
+  .use { session ->
+    session.awaitReady(timeoutMillis = 120_000)
+    session.command(AppSimulatorDevice.WATCH, buildJsonObject { put("cmd", "screenshot") })
+  }
+```
+
 **Converting dex.** `ApkClassConverter` runs [dex2jar](https://github.com/ThexXTURBOXx/dex2jar)
 over every `classes*.dex`, with two repairs of its own:
 
