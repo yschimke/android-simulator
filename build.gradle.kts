@@ -23,12 +23,11 @@ allprojects {
 val ktfmtCheckAll = tasks.register("ktfmtCheckAll") { group = "verification" }
 val ktfmtFormatAll = tasks.register("ktfmtFormat") { group = "formatting" }
 
-tasks.named("check") {
-  group = "verification"
-  subprojects.forEach { sub -> dependsOn("${sub.path}:check") }
-}
+val rootCheck = tasks.named("check") { group = "verification" }
 
 subprojects {
+  // Only projects with a `check`: a container like `:samples` has none.
+  plugins.withId("lifecycle-base") { rootCheck.configure { dependsOn(tasks.named("check")) } }
   plugins.withId("com.ncorti.ktfmt.gradle") {
     ktfmtCheckAll.configure { dependsOn(tasks.named("ktfmtCheck")) }
     ktfmtFormatAll.configure { dependsOn(tasks.named("ktfmtFormat")) }
