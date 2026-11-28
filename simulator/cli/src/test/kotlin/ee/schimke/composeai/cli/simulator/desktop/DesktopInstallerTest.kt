@@ -251,6 +251,7 @@ class DesktopInstallerTest {
     assertTrue("\$link.TargetPath = '${launcher.absolutePath}'" in script, script)
     // The wrapper sets the captured environment, which a shortcut cannot.
     val cmd = launcher.readText()
+    assertTrue(cmd.startsWith("@echo off\r\nchcp 65001 >nul\r\n"), cmd)
     assertTrue("set \"ANDROID_HOME=C:\\sdk %%x\"\r\n" in cmd, cmd)
     assertTrue(
       "call \"${command.absolutePath}.bat\" \"--desktop\" \"${record.apk}\" %*\r\n" in cmd,
