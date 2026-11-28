@@ -415,6 +415,45 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `every path a child JVM is given is absolute, whatever the host passed`() {
+    val cwd = File("").absoluteFile
+    val home = File(tmp.root, "rel-home")
+    for ((dir, jar) in
+      listOf(
+        "lib-simulator" to "simulator-host-1.jar",
+        "lib-dex2jar" to "dex-tools.jar",
+        "lib-robolectric" to "robolectric-4.jar",
+      )) {
+      File(home, dir).mkdirs()
+      File(home, "$dir/$jar").writeText("x")
+    }
+    val sdk = tmp.newFolder("rel-sdk")
+    File(sdk, "platforms/android-36").mkdirs()
+    File(sdk, "platforms/android-36/android.jar").writeText("x")
+    val jdk = tmp.newFolder("rel-jdk")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    fun relative(f: File) = File(f.absoluteFile.toRelativeString(cwd))
+    val resolved =
+      AppSimulatorLauncher.resolveEnvironment(
+          { if (it == "ANDROID_HOME") relative(sdk).path else null },
+          { null },
+          AppSimulatorHost(home = relative(home), java = relative(jdk)),
+        )
+        .first!!
+    val paths =
+      listOf(resolved.java, resolved.androidJar) +
+        resolved.simulatorJars +
+        resolved.dex2jarJars +
+        resolved.robolectricJars
+    assertTrue(paths.all { it.isAbsolute }, "$paths")
+  }
+
+  @Test
   fun `the CLI's sidecar overrides are honoured`() {
     assertEquals(
       "composeai.cli.libSimulatorDir",

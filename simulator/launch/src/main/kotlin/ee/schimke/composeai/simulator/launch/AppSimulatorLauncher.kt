@@ -277,7 +277,15 @@ public object AppSimulatorLauncher {
       androidJar(env)
         ?: return null to
           "the simulator needs an Android SDK platform's android.jar (set ANDROID_HOME or ANDROID_SDK_ROOT)"
-    return Environment(java, simulatorJars, robolectricJars, dex2jarJars, androidJar) to null
+    // Absolute, as every path a child JVM is given must be: a host's processBuilder may start it in
+    // another directory.
+    return Environment(
+      java.absoluteFile,
+      simulatorJars.map { it.absoluteFile },
+      robolectricJars.map { it.absoluteFile },
+      dex2jarJars.map { it.absoluteFile },
+      androidJar.absoluteFile,
+    ) to null
   }
 
   /** The `android-simulator` distribution: [HOME_ENV], else the one over [BINARY_ENV]'s `bin/`. */
@@ -403,11 +411,11 @@ public object AppSimulatorLauncher {
   public fun prepare(apk: File, host: AppSimulatorHost = AppSimulatorHost()): File {
     val (environment, reason) = resolveEnvironment(host = host)
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
-    return convert(environment, host, cache(host), apk).classesJar
+    return convert(environment, host, cache(host), apk.absoluteFile).classesJar
   }
 
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
-    ApkConversionCache(host.cacheDir ?: composeAiCacheDir("simulator"))
+    ApkConversionCache(host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile)
 
   private fun convert(
     environment: Environment,
@@ -454,7 +462,8 @@ public object AppSimulatorLauncher {
     val hubs = mutableListOf<DataLayerHub>()
     val sdcards = mutableListOf<File>()
     try {
-      val bundle = launch.bundle
+      // Absolute: a host's processBuilder may start each JVM in a directory of its own.
+      val bundle = launch.bundle.map { (device, apk) -> device to apk.absoluteFile }
       val apps = bundle.map { (device, apk) -> AppSimulatorApp(device, packageOf(apk)) }
       for (device in launch.apks.keys) {
         apps
