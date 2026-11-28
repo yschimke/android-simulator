@@ -221,7 +221,7 @@ class DesktopInstallerTest {
       DesktopInstaller(
         os = DesktopOs.WINDOWS,
         home = home,
-        env = mapOf("APPDATA" to appData.path),
+        env = mapOf("APPDATA" to appData.path, "ANDROID_HOME" to "C:\\sdk %x"),
         runTool = { cmd ->
           tools += cmd
           // What PowerShell's WScript.Shell would write.
@@ -235,19 +235,47 @@ class DesktopInstallerTest {
     val lnk =
       File(appData, "Microsoft/Windows/Start Menu/Programs/Android Simulator/Raster App.lnk")
     assertEquals(lnk.absolutePath, record.launcher)
+    val profile = installer.profileOf("com.example.raster").dir
+    val launcher = File(profile, DesktopInstaller.WINDOWS_LAUNCHER)
     val script = tools.single().last()
-    assertTrue("\$link.TargetPath = '${command.absolutePath}.bat'" in script, script)
-    assertTrue(
-      "\$link.Arguments = '--desktop \"${record.apk}\"'" in script ||
-        "\$link.Arguments = '--desktop ${record.apk}'" in script,
-      script,
-    )
-    val ico = File(installer.profileOf("com.example.raster").dir, DesktopInstaller.ICON_ICO)
+    assertTrue("\$link.TargetPath = '${launcher.absolutePath}'" in script, script)
+    // The wrapper sets the captured environment, which a shortcut cannot.
+    val cmd = launcher.readText()
+    assertTrue("set \"ANDROID_HOME=C:\\sdk %%x\"\r\n" in cmd, cmd)
+    assertTrue("call ${command.absolutePath}.bat --desktop ${record.apk} %*\r\n" in cmd, cmd)
+    val ico = File(profile, DesktopInstaller.ICON_ICO)
     val bytes = ico.readBytes()
     assertEquals(listOf<Byte>(0, 0, 1, 0), bytes.take(4))
     assertEquals(IconFiles.ICO_SIZES.size, bytes[4].toInt())
     installer.uninstall("com.example.raster", purge = false)
     assertFalse(lnk.exists())
     assertFalse(ico.exists())
+    assertFalse(launcher.exists())
+  }
+
+  @Test
+  fun `windows - another package's shortcut of the same name is left alone`() {
+    val appData = File(root, "AppData/Roaming")
+    val lnk =
+      File(appData, "Microsoft/Windows/Start Menu/Programs/Android Simulator/Raster App.lnk")
+    lnk.parentFile.mkdirs()
+    lnk.writeText("someone else's")
+    val installer =
+      DesktopInstaller(
+        os = DesktopOs.WINDOWS,
+        home = home,
+        env = mapOf("APPDATA" to appData.path),
+        runTool = { 0 },
+        log = {},
+      )
+    assertFailsWith<IllegalStateException> { install(installer, apk = "raster.apk") }
+    assertEquals("someone else's", lnk.readText())
+  }
+
+  @Test
+  fun `the install's launch options are kept for desktop run`() {
+    val installer = installer(DesktopOs.LINUX)
+    install(installer, args = listOf("--links", "open"))
+    assertEquals(listOf("--links", "open"), installer.record("com.example.launcher")?.launchArgs)
   }
 }
