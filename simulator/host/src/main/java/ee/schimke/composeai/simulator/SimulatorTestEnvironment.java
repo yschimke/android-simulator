@@ -415,6 +415,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Logcat.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();
+      // The storage service (mount): its volumes, before the app's first StorageManager.
+      DeviceStorage.install(app);
       // A restarted or updated simulator's data, before anything opens a file.
       int restored = AppFiles.restore(app);
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));

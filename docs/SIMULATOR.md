@@ -769,6 +769,32 @@ reads, MTU requests and subscriptions are `gatt` events — the agent plays the 
 with `bluetooth notify` (`onCharacteristicChanged`) or `disconnect`. A `connectGatt` to a device not
 in range fails with status 133, as a device's times out. Bytes are hex (`"0a1b"`), `{"text":…}`,
 `{"base64":…}` or a number array.
+
+### Storage volumes
+
+The device has one storage device, its internal storage, as most phones and watches do. The
+storage service (`mount`, `IStorageManager`) is the simulator's (`DeviceStorage`), registered
+before the app starts in place of Robolectric's, whose every answer is null. `StorageManager`'s
+own code runs on it unchanged:
+
+| Call | Answer |
+| --- | --- |
+| `getUuidForPath(file)` | `StorageManager.UUID_DEFAULT` for a path under `/data`, the app's data directory (`getFilesDir`, `getCacheDir`, …), or the shared storage (`/sdcard`, `getExternalFilesDir`, …); any other path throws `FileNotFoundException`, as on a device |
+| `getStorageVolumes()`, `getPrimaryStorageVolume()` | the one primary volume: the shared storage, emulated, not removable, mounted, described as "Internal shared storage", `getUuid()` null and `getStorageUuid()` `UUID_DEFAULT` |
+| `getStorageVolume(file)` | that volume for a file in the shared storage (an app's own external directories included), null otherwise |
+| `getAllocatableBytes(uuid)`, `allocateBytes(uuid, n)` | the free space of the host's disk under the app's data directory; `allocateBytes` fails with an `IOException` beyond it |
+| `getCacheQuotaBytes(uuid)`, `getCacheSizeBytes(uuid)` | the system's default quota, 64 MiB; what the app's cache directories hold |
+
+A UUID other than `UUID_DEFAULT` names a volume the device does not have: those calls throw an
+`IOException`. Robolectric shadows the volume list itself (`getStorageVolumes`,
+`getStorageVolume(File)`, `getVolumeList`), so a shadow of the simulator's answers those from the
+service's `getVolumeList`, as the platform asks it; volumes a test adds to Robolectric's list
+follow. Robolectric's `Environment.getDataDirectory()` is a `/data` the host does not have, so the
+app's data directory is a second root of the internal volume, and the shared storage covers both
+of Robolectric's external-storage directories where it keeps them apart (an app alone on its
+device; [`--app`](#several-apps-on-one-device) shares one `/sdcard`). `StorageStatsManager` is still
+Robolectric's.
+
 ### Google Play services
 
 The simulated device has Google Play services, as a phone or watch from a store does, so an app
