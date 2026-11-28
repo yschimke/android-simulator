@@ -2181,12 +2181,14 @@ after `adb install -r`.
 APK. `--module` names the app module (default `app`), `--variant` the variant (default `debug`),
 and with no APK given the CLI builds one first. The control channel's **`reload`** then:
 
-1. runs `:<module>:compile<Variant>JavaWithJavac` through the Tooling API, which runs Kotlin's
-   compile, KSP or kapt, and `process<Variant>Resources` (aapt2's link) before it. The connection
-   stays open between reloads, so the daemon stays warm;
+1. compiles the edit: when only `.kt` files changed, the [warm compiler](#warm-compile) compiles
+   those files alone; otherwise it runs `:<module>:compile<Variant>JavaWithJavac` through the
+   Tooling API, which runs Kotlin's compile, KSP or kapt, and `process<Variant>Resources` (aapt2's
+   link) before it. The connection stays open between reloads, so the daemon stays warm;
 2. compares every project module's compiler output with what it was at launch:
    `build/tmp/kotlin-classes/<variant>`, AGP 9's built-in Kotlin output,
-   `intermediates/javac/…/classes`, and JVM modules' `build/classes/*/main`. Included builds and
+   `intermediates/javac/…/classes`, JVM modules' `build/classes/*/main`, and a Kotlin
+   Multiplatform module's Android target (`build/classes/kotlin/android/main`). Included builds and
    `buildSrc` are build logic and are skipped;
 3. copies each class that changed or is new into an overlay directory, renamed as the APK converter
    names classes. dex2jar turns every `-` in a name into `_`, so kotlinc's `constructor-impl` and
@@ -2216,6 +2218,47 @@ has `redefined`, `redefineMs` and `recreateMs`.
 The build asks for Gradle's configuration cache, which saves about half a second of each warm
 compile, unless `--gradle-arg` already chooses. When the build fails on the configuration cache
 itself, the reload builds again without it, and later reloads leave it off.
+
+### Warm compile
+
+Gradle's Kotlin compile is most of a reload's time, and for a Kotlin Multiplatform module all of
+it: an edit to a shared source set (`commonMain`) makes Kotlin's incremental compiler rebuild every
+source of the module (KT-62686), the Build Tools API included, since it is the same compiler. So a
+`--project` session keeps a Kotlin compiler of its own running, and compiles an edit's `.kt` files
+alone:
+
+- Every Gradle build the session runs asks the Kotlin plugin to print each compilation's arguments
+  (`-Pkotlin.internal.compiler.arguments.log.level=warning`), and the warm compiler keeps them. The
+  compiler is the project's own `kotlin-compiler-embeddable`, at the version those arguments name,
+  from the Gradle cache, in a process of its own that stays up. Nothing ships with the simulator.
+- An edit's changed files compile with their compilation's arguments, against the module's own
+  output (on the class path, and as a friend path for `internal`), without the multiplatform
+  fragment arguments: the other fragments' declarations come from that output. The classes go
+  where Gradle's compile writes them, all but the module's `.kotlin_module`, which lists every
+  file's top-level declarations and must not be replaced by one listing only these.
+- After the build that first shows it the arguments, the compiler starts in the background and
+  compiles the module's largest file once, so the first edit does not pay for a cold compiler.
+
+Gradle compiles instead, and the reload's `build` says why, until a build has shown the arguments;
+after a build that failed; for a file added or removed, an edit to anything but a `.kt` file
+(resources, Java, build scripts) or to a file no compilation seen lists; when the compile fails
+(Gradle then reports the errors as they are); and when an edit changes what other files may use:
+a class's declaration, or a non-private member's signature, access or constant value removed or
+changed. Added members and classes compile warm. A changed body of an `inline` function that other
+files call is the one change it cannot see; `{"cmd":"reload","full":true}` covers it.
+`--no-warm-compile` compiles every reload with Gradle.
+
+Cadence, an edit to a string in a composable in its KMP `shared` module (a 1,260-line file),
+hot-swapped each time:
+
+| Reload | Compile | Edit to pixels |
+| --- | --- | --- |
+| First, with Gradle (it shows the warm compiler the arguments) | 32–51 s | 44–61 s |
+| First warm edit, after the background warm-up | 5.7 s | 6.1 s |
+| Next edits, warm | 3.7–4.3 s | 4.1–4.7 s |
+
+A parameter added to a function other files call went to Gradle (35 s), and the next edit compiled
+warm again; a compile error went to Gradle, which reported it, and the app kept running.
 
 ### Hot swap
 
