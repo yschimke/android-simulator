@@ -108,6 +108,23 @@ class NotesProvider : ContentProvider() {
     when (method) {
       "whoami" -> Bundle().apply { putString("caller", callingPackage) }
       "lastOpener" -> Bundle().apply { putString("caller", lastOpener) }
+      "grantDownload" ->
+        // One of the vault's downloads, hidden from other apps, granted to the caller alone.
+        Bundle().apply {
+          val resolver = context!!.contentResolver
+          val uri =
+            resolver.insert(
+              MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+              ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, arg) },
+            )!!
+          resolver.openOutputStream(uri)!!.use { it.write("granted to you".toByteArray()) }
+          context!!.grantUriPermission(
+            callingPackage,
+            uri,
+            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+          )
+          putString("uri", uri.toString())
+        }
       "publishDownload" ->
         Bundle().apply {
           val resolver = context!!.contentResolver

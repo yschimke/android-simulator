@@ -56,7 +56,10 @@ import org.robolectric.shadows.ShadowContentResolver;
  *       {@code _VIDEO} / {@code _AUDIO} (before API 33's target, {@code READ_EXTERNAL_STORAGE});
  *       its downloads and other files are not;
  *   <li>only the owner updates, deletes or writes an item: another app gets a {@code
- *       SecurityException}, where a device asks the person ({@code RecoverableSecurityException}).
+ *       SecurityException}, where a device asks the person ({@code RecoverableSecurityException});
+ *   <li>an item its owner grants another app (an intent's {@code FLAG_GRANT_*}, an activity
+ *       result's, {@code grantUriPermission}) that app reads, or writes, with no storage
+ *       permission, until {@code revokeUriPermission}.
  * </ul>
  *
  * Changing {@code DISPLAY_NAME} or {@code RELATIVE_PATH} moves the file, as on a device.
@@ -96,6 +99,8 @@ public final class MediaStoreProvider extends ContentProvider {
     String owner;
     /** {@code IS_PENDING}: still being written, its owner's alone. */
     boolean pending;
+    /** The apps its owner granted it to, with the {@code FLAG_GRANT_*} modes granted. */
+    final Map<String, Integer> grants = new java.util.HashMap<>();
 
     Entry(
         long id,
@@ -412,7 +417,9 @@ public final class MediaStoreProvider extends ContentProvider {
     }
     int flags = ParcelFileDescriptor.parseMode(mode != null ? mode : "r");
     // MODE_READ_WRITE has MODE_WRITE_ONLY's bit, and MODE_READ_ONLY's.
-    if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0 && !owned(entry)) {
+    if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0
+        && !owned(entry)
+        && !grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
       throw new SecurityException(self() + " has no access to " + uri);
     }
     if ((flags & ParcelFileDescriptor.MODE_CREATE) != 0 && entry.file.getParentFile() != null) {
@@ -442,7 +449,10 @@ public final class MediaStoreProvider extends ContentProvider {
     if (id >= 0) {
       Entry entry = BY_ID.get(id);
       if (entry == null || !visible(entry, uri)) return List.of();
-      if (!owned(entry)) throw new SecurityException(self() + " has no access to " + uri);
+      if (!owned(entry)
+          && !grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+        throw new SecurityException(self() + " has no access to " + uri);
+      }
       return List.of(entry);
     }
     List<Entry> out = new ArrayList<>();
@@ -463,10 +473,56 @@ public final class MediaStoreProvider extends ContentProvider {
     return entry.owner == null || entry.owner.equals(self());
   }
 
+  /** Whether [entry]'s owner granted this app [mode] ({@code FLAG_GRANT_READ/WRITE_URI_PERMISSION}). */
+  private static boolean grantedHere(Entry entry, int mode) {
+    Integer flags = entry.grants.get(self());
+    return flags != null && (flags & mode) != 0;
+  }
+
+  /**
+   * This app grants [pkg] [uri], an item of its own, as [flags] say: an intent it sends with
+   * {@code FLAG_GRANT_*}, an activity result's, or {@code grantUriPermission}. The other app then
+   * opens that one item without a storage permission, as on a device.
+   */
+  static void grant(String pkg, Uri uri, int flags) {
+    int modes =
+        flags
+            & (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+    long id = parseId(uri);
+    if (modes == 0 || id < 0 || pkg == null) return;
+    index(
+        true,
+        () -> {
+          Entry entry = BY_ID.get(id);
+          if (entry != null && entry.owner != null && entry.owner.equals(self())) {
+            entry.grants.merge(pkg, modes, (a, b) -> a | b);
+          }
+          return null;
+        });
+  }
+
+  /** {@code revokeUriPermission} of [uri], an item of this app's: [flags]' modes, from every app. */
+  static void revoke(Uri uri, int flags) {
+    long id = parseId(uri);
+    if (id < 0) return;
+    index(
+        true,
+        () -> {
+          Entry entry = BY_ID.get(id);
+          if (entry != null && owned(entry)) {
+            entry.grants.replaceAll((pkg, modes) -> modes & ~flags);
+            entry.grants.values().removeIf(modes -> modes == 0);
+          }
+          return null;
+        });
+  }
+
   /** Whether this app sees [entry], as scoped storage lets it, through [uri]'s collection. */
   private static boolean visible(Entry entry, Uri uri) {
     if (owned(entry)) return true;
     if (entry.pending) return false;
+    if (grantedHere(entry, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) return true;
     if (uri.getPathSegments().contains("downloads")) return false;
     String mime = entry.mimeType == null ? "" : entry.mimeType.toLowerCase(Locale.ROOT);
     String permission;
@@ -694,6 +750,13 @@ public final class MediaStoreProvider extends ContentProvider {
       entry.dateModifiedSeconds = item.getLong("dateModified");
       entry.owner = Protocol.string(item, "owner");
       entry.pending = item.optBoolean("pending");
+      JSONObject grants = item.optJSONObject("grants");
+      if (grants != null) {
+        for (java.util.Iterator<String> it = grants.keys(); it.hasNext(); ) {
+          String pkg = it.next();
+          entry.grants.put(pkg, grants.getInt(pkg));
+        }
+      }
       BY_ID.put(entry.id, entry);
       BY_PATH.put(entry.file.getAbsolutePath(), entry);
     }
@@ -714,7 +777,8 @@ public final class MediaStoreProvider extends ContentProvider {
               .put("dateModified", entry.dateModifiedSeconds)
               .put("dateTaken", entry.dateTakenMillis)
               .put("owner", entry.owner)
-              .put("pending", entry.pending));
+              .put("pending", entry.pending)
+              .put("grants", new JSONObject(entry.grants)));
     }
     byte[] bytes =
         new JSONObject()

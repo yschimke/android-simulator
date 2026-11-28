@@ -255,6 +255,19 @@ class ClientActivity : ComponentActivity() {
               .getOrElse { it },
             "the client says 42",
           )
+          expect(
+            "aidl re-entrant callback",
+            runCatching {
+              vault.askAgain(
+                object : com.example.vault.IVaultQuestion.Stub() {
+                  // Calls the vault again, while the vault waits on this answer.
+                  override fun answer(question: String?) = "${vault.add(40, 2)}"
+                },
+              )
+            }
+              .getOrElse { it },
+            "again: 42",
+          )
           val listener =
             object : IVaultCallback.Stub() {
               override fun onPong(text: String?) {}
@@ -598,6 +611,17 @@ class ClientActivity : ComponentActivity() {
         "by id"
       }
       seen
+    }
+    check("MediaStore: another app's download, granted") {
+      val granted =
+        Uri.parse(
+          contentResolver
+            .call(NotesAuthority, "grantDownload", "granted.txt", null)!!
+            .getString("uri"),
+        )
+      val text = contentResolver.openInputStream(granted)!!.use { it.readBytes().decodeToString() }
+      require(text == "granted to you") { text }
+      text
     }
     check("MediaStore move by RELATIVE_PATH") {
       val uri =

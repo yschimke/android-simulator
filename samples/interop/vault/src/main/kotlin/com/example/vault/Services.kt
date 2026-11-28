@@ -42,6 +42,9 @@ class VaultService : Service() {
       override fun ask(question: IVaultQuestion): String =
         "the client says ${question.answer("what is 6 x 7?")}"
 
+      override fun askAgain(question: IVaultQuestion): String =
+        "again: ${question.answer("call me back")}"
+
       override fun listen(callback: IVaultCallback, on: Boolean): Int {
         if (on) listeners.register(callback) else listeners.unregister(callback)
         return listeners.registeredCallbackCount

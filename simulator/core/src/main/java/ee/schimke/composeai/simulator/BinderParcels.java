@@ -199,8 +199,17 @@ final class BinderParcels {
   // -----------------------------------------------------------------------------------------------
   // Tokens
 
+  /** [binder], exported for the other apps: the token a parcel carries it as. */
+  static String export(IBinder binder) {
+    return token(binder);
+  }
+
   private static String token(IBinder binder) {
     if (binder instanceof Peer) return ((Peer) binder).token;
+    // Another app's service binder, passed on: the service's own, so calls reach it directly.
+    if (binder instanceof DeviceServices.Remote && ((DeviceServices.Remote) binder).token != null) {
+      return ((DeviceServices.Remote) binder).token;
+    }
     long id;
     synchronized (ids) {
       Long known = ids.get(binder);

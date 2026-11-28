@@ -179,7 +179,8 @@ public final class DeviceServices {
                     if (answer.optBoolean("nullBinding")) {
                       connection.onNullBinding(component);
                     } else {
-                      connection.onServiceConnected(component, new Remote(owner, id));
+                      connection.onServiceConnected(
+                          component, new Remote(owner, id, Protocol.string(answer, "token")));
                     }
                   });
             });
@@ -202,9 +203,16 @@ public final class DeviceServices {
     private final String owner;
     private final long id;
 
-    Remote(String owner, long id) {
+    /**
+     * The service's binder as the owning app exported it ({@link BinderParcels}): what this one is,
+     * passed on to a third app, so that app's calls reach the service as its own.
+     */
+    final String token;
+
+    Remote(String owner, long id, String token) {
       this.owner = owner;
       this.id = id;
+      this.token = token;
     }
 
     @Override
@@ -294,6 +302,7 @@ public final class DeviceServices {
                       new Protocol.Json()
                           .put("component", name.flattenToString())
                           .put("nullBinding", real == null)
+                          .put("token", real == null ? null : BinderParcels.export(real))
                           .object());
                 }
 
@@ -332,7 +341,10 @@ public final class DeviceServices {
           }
           reply.send(new JSONObject());
         });
-    DeviceBus.on(
+    // On a binder thread, as a device runs a call into a service: a service method that calls a
+    // callback which calls the service again does not wait on its own main thread. A binding's
+    // oneway calls run one at a time, in order.
+    DeviceBus.onBinderThread(
         TRANSACT,
         (from, body, reply) -> {
           Served binding = served.get(from + "/" + body.getLong("id"));
@@ -344,7 +356,11 @@ public final class DeviceServices {
           // The caller's identity, as the binder gives it: Binder.getCallingUid() is its uid. A
           // binder in the call (a callback, a replyTo) is the caller's, reached through it.
           reply.send(BinderParcels.run(binder, from, body));
-        });
+        },
+        body ->
+            (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
+                ? "service:" + body.optLong("id")
+                : null);
   }
 
   private DeviceServices() {}

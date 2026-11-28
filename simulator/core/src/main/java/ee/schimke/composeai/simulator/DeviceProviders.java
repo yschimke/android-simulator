@@ -115,6 +115,11 @@ public final class DeviceProviders {
   /** {@code grantUriPermission}: [pkg] may open [uri], one of this app's, as [flags] allow. */
   public static void grant(String pkg, Uri uri, int flags) {
     if ((flags & GRANT_FLAGS) == 0) return;
+    if (uri != null && MediaStoreProvider.AUTHORITY.equals(uri.getAuthority())) {
+      // The device's one MediaStore keeps its own items' grants.
+      MediaStoreProvider.grant(pkg, uri, flags);
+      return;
+    }
     ProviderInfo provider = ownProvider(uri);
     if (provider == null || !grantable(provider, uri)) return;
     grants.add(new Grant(pkg, uri, flags & GRANT_FLAGS));
@@ -125,6 +130,10 @@ public final class DeviceProviders {
    * and the URIs under it; a grant of a URI above it keeps them.
    */
   public static void revoke(Uri uri, int flags) {
+    if (uri != null && MediaStoreProvider.AUTHORITY.equals(uri.getAuthority())) {
+      MediaStoreProvider.revoke(uri, flags);
+      return;
+    }
     int modes =
         flags & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
     for (Grant grant : grants) {
