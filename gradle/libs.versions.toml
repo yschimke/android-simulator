@@ -1,4 +1,6 @@
 [versions]
+# host-natives/verify (FilamentTest, GraphicsPathCheck) only.
+androidx-collection = "1.7.0"
 android-emulator-proto = "32.5.2"
 compose-remote = "1.0.0-alpha24"
 composeai-contracts = "3.47.0"
@@ -24,6 +26,7 @@ wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
 
 [libraries]
+androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }
 # androidx.test for `lib-robolectric/` (:simulator-cli): what an instrumented run (`--instrument`)
 # and RoboMonitoringInstrumentation load from the simulator rather than the test APK.
 androidx-test-core = { module = "androidx.test:core", version = "1.7.0" }
