@@ -206,7 +206,13 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowSession.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastSession.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.class,
+          // Play services Code Scanner and ML Kit Document Scanner.
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsBarcodeScanning.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanning.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningResult.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPage.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPdf.class);
       // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
       if (DataLayerLink.enabled()) {
         shadows.addShadowClasses(ShadowWearable.class);
@@ -471,7 +477,20 @@ public final class SimulatorSandbox {
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.CAST_DEVICE);
       builder.addInstrumentedClass(
-          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsBarcodeScanning.GMS_BARCODE_SCANNING);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanning
+              .GMS_DOCUMENT_SCANNING);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningResult
+              .GMS_DOCUMENT_SCANNING_RESULT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPage
+              .GMS_DOCUMENT_SCANNING_PAGE);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPdf
+              .GMS_DOCUMENT_SCANNING_PDF);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       builder.addInstrumentedClass(
