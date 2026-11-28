@@ -354,9 +354,13 @@ public object AppSimulatorLauncher {
     val processes = mutableListOf<DeviceProcess>()
     var hub: DataLayerHub? = null
     try {
-      val conversions = launch.apks.mapValues { (_, apk) -> convert(environment, apk) }
-      // Held for the session's life, so the cache never prunes a jar a running simulator reads.
-      conversions.values.forEach { held += cache.use(it) }
+      // Each entry is held as soon as it is converted, and for the session's life: converting the
+      // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
+      // conversion sharing the cache, leaving the simulator a deleted classes jar.
+      val conversions =
+        launch.apks.mapValues { (_, apk) ->
+          convert(environment, apk).also { held += cache.use(it) }
+        }
       val paired = launch.apks.size > 1
       hub = if (paired) DataLayerHub().start() else null
       val robolectric = robolectricProperties(environment, launch.sdk)
