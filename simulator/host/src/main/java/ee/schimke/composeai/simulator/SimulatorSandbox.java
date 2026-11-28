@@ -198,6 +198,17 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowAdvertisingIdClient.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.class,
+          // Play services Nearby Connections (Nearby, ConnectionsClient).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.class,
+          // Play services Home / Matter commissioning & Thread Network.
+          ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials.class,
+          // Play services utilities (ProviderInstaller, Trusted Time, Block Store).
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class,
           // Play services Cast (CastContext, CastButtonFactory, SessionManager, CastSession,
           // CastDevice, RemoteMediaClient).
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.class,
@@ -206,7 +217,13 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowSession.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastSession.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.class,
-          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.class);
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.class,
+          // Play services Code Scanner and ML Kit Document Scanner.
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsBarcodeScanning.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanning.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningResult.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPage.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPdf.class);
       // A paired launch answers the app's Play services Wearable calls itself (DataLayer).
       if (DataLayerLink.enabled()) {
         shadows.addShadowClasses(ShadowWearable.class);
@@ -217,7 +234,22 @@ public final class SimulatorSandbox {
           // Play Core (In-App Updates and In-App Reviews).
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateManagerFactory.class,
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.class,
-          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class);
+          ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.class,
+          // Play Install Referrer.
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.class,
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.ShadowBuilder
+              .class);
+    }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      shadows.addShadowClasses(
+          // Health Connect (Jetpack HealthConnectClient).
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.class,
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.Companion.class);
+    }
+    if (imageProfile.supports(SystemImageProfile.Capability.HEALTH_CONNECT_PLATFORM, apiLevel)) {
+      shadows.addShadowClasses(
+          // Health Connect platform Mainline module (android.health.connect, API 34+).
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectManager.class);
     }
     // By name: loading these classes here, outside the sandbox, would load Robolectric's shadows
     // and the framework classes they name (android.app.UiAutomation) into this class loader, and
@@ -459,6 +491,22 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowMobileAds.MOBILE_ADS);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBaseAdView.BASE_AD_VIEW);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowNearby.NEARBY);
+      builder.addInstrumentedClass(ee.schimke.composeai.simulator.shadows.gms.ShadowMatter.MATTER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowCommissioningResult
+              .COMMISSIONING_RESULT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetwork.THREAD_NETWORK);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowThreadNetworkCredentials
+              .THREAD_NETWORK_CREDENTIALS);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.PROVIDER_INSTALLER);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.TRUSTED_TIME);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.BLOCKSTORE);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.CAST_CONTEXT);
       builder.addInstrumentedClass(
@@ -472,6 +520,20 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastDevice.CAST_DEVICE);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowRemoteMediaClient.REMOTE_MEDIA_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsBarcodeScanning.GMS_BARCODE_SCANNING);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanning
+              .GMS_DOCUMENT_SCANNING);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningResult
+              .GMS_DOCUMENT_SCANNING_RESULT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPage
+              .GMS_DOCUMENT_SCANNING_PAGE);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowGmsDocumentScanningPdf
+              .GMS_DOCUMENT_SCANNING_PDF);
     }
     if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
       builder.addInstrumentedClass(
@@ -480,6 +542,17 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.play.ShadowAppUpdateInfo.APP_UPDATE_INFO);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.play.ShadowReviewManagerFactory.FACTORY);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient
+              .INSTALL_REFERRER_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.play.ShadowInstallReferrerClient.BUILDER);
+    }
+    if (imageProfile.supportsHealthConnect(apiLevel)) {
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.HEALTH_CONNECT_CLIENT);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.ShadowHealthConnectClient.COMPANION);
     }
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
