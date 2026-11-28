@@ -1,0 +1,61 @@
+# android-simulator on Linux
+
+Three ways to install the CLI; each puts `android-simulator` on the `PATH`. Every one also needs an
+Android SDK platform for the simulator's `android.jar`: `ANDROID_HOME` (or `ANDROID_SDK_ROOT`)
+pointing at an SDK with `platforms/android-36`.
+
+## Debian and Ubuntu: the .deb
+
+```sh
+sudo apt install ./android-simulator-<version>-linux-x64.deb
+```
+
+It installs into `/opt/android-simulator` with its own Java 21 (the simulator runs on it too), and
+links `/usr/bin/android-simulator`. `sudo apt remove android-simulator` removes both. It is built by
+jpackage on Ubuntu (`.github/workflows/desktop-package.yml`), so its dependencies are Ubuntu's
+package names; on another Debian release, `apt` says if one is missing.
+
+## Arch Linux: the pacman repository
+
+Releases publish `android-simulator-bin` to a pacman repository kept as the assets of this
+repository's `pacman-repo` release (`.github/workflows/arch-packages.yml`). Add it to
+`/etc/pacman.conf`:
+
+```ini
+[android-simulator]
+SigLevel = Optional TrustAll
+Server = https://github.com/yschimke/android-simulator/releases/download/pacman-repo
+```
+
+and install it:
+
+```sh
+sudo pacman -Sy android-simulator-bin
+```
+
+`pacman -Syu` updates it with each release. The packages are not signed (`SigLevel = Optional`);
+pacman checks them against the database's checksums, both served from GitHub over HTTPS.
+
+The package repackages the release tarball into `/opt/android-simulator` with a
+`/usr/bin/android-simulator` link, and runs on the system's Java (`java-runtime>=21`, for example
+`jre21-openjdk`), so it is much smaller than the `.deb`. Its source is
+[`packaging/aur/android-simulator-bin/PKGBUILD`](../packaging/aur/android-simulator-bin/PKGBUILD);
+to build it by hand, set `pkgver` and `sha256sums` for a release and run `makepkg -si`.
+
+## Anywhere: the tarball
+
+```sh
+tar xzf android-simulator-<version>.tar.gz
+android-simulator-<version>/bin/android-simulator --help
+```
+
+It runs on the Java it finds (`JAVA_HOME`, else `java` on the `PATH`), which must be 21 or later for
+the simulator (or name one with `COMPOSE_PREVIEW_SIMULATOR_JAVA`).
+
+## Apps as desktop apps
+
+With any of these, `android-simulator desktop install app.apk` adds the app to the desktop's menu
+with its own name and icon, and the dock groups its window under that entry
+([`SIMULATOR.md`](SIMULATOR.md#installing-an-app)). Installed from the `.deb`, the entry runs
+`/opt/android-simulator/bin/android-simulator`; from the tarball or the Arch package, the start
+script it was installed with.

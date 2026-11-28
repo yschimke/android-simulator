@@ -147,6 +147,11 @@ internal class DesktopCommand(
   companion object {
     private val VALUE_FLAGS = setOf("--command", "--name", "--sdk")
 
+    /**
+     * The native launcher of an installed (jpackage) build: see `simulator/cli/build.gradle.kts`.
+     */
+    const val LAUNCHER_PROPERTY = "composeai.cli.launcher"
+
     internal fun positionals(args: List<String>, valueFlags: Set<String>): List<String> {
       val out = mutableListOf<String>()
       var i = 0
@@ -163,11 +168,18 @@ internal class DesktopCommand(
     }
 
     /**
-     * The `android-simulator` start script of the distribution this runs from: `bin/` under the
-     * install's home (`composeai.cli.appHome`, `$APP_HOME`, or the parent of the `lib/` this
-     * class's jar is in).
+     * The `android-simulator` launcher this runs from: the native one an installer's launcher names
+     * (`composeai.cli.launcher`, set in its JVM options), else the distribution's start script in
+     * `bin/` under the install's home (`composeai.cli.appHome`, `$APP_HOME`, or the parent of the
+     * `lib/` this class's jar is in).
      */
     fun launcherScript(): File? {
+      System.getProperty(LAUNCHER_PROPERTY)
+        ?.let { File(it).absoluteFile.normalize() }
+        ?.takeIf { it.isFile }
+        ?.let {
+          return it
+        }
       val windows = DesktopOs.of() == DesktopOs.WINDOWS
       val name = if (windows) "android-simulator.bat" else "android-simulator"
       val homes =

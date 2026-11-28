@@ -138,6 +138,28 @@ class DesktopInstallerTest {
   }
 
   @Test
+  fun `a windows launcher runs an installer's exe as it is, and a start script as its bat`() {
+    fun entry(command: String) =
+      DesktopInstaller.Entry(
+        packageName = "com.example",
+        label = "Example",
+        versionName = null,
+        versionCode = null,
+        category = null,
+        exec = listOf(command, "--desktop", "C:\\apps\\app.apk"),
+        env = emptyList(),
+        icon = { size, shape -> ApkIcon.monogram("E", "com.example", size, shape) },
+      )
+    val exe = File("C:/Program Files/android-simulator/android-simulator.exe").absolutePath
+    assertTrue(
+      "call \"$exe\" \"--desktop\"" in DesktopEntries.windowsLauncher(entry(exe)),
+      DesktopEntries.windowsLauncher(entry(exe)),
+    )
+    val script = File("/dist/bin/android-simulator").absolutePath
+    assertTrue("call \"$script.bat\"" in DesktopEntries.windowsLauncher(entry(script)))
+  }
+
+  @Test
   fun `exec arguments are quoted as the desktop entry spec says`() {
     assertEquals("plain/path", DesktopEntries.execArg("plain/path"))
     assertEquals("\"a b\"", DesktopEntries.execArg("a b"))

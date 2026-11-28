@@ -1,0 +1,122 @@
+name: Desktop installers
+
+# The CLI as desktop installers, built by jpackage on each OS with a Java 21 runtime of its own
+# (`:simulator-cli:packageInstaller`): a .deb on Linux, an .msi on Windows, and a .dmg for each Mac
+# architecture. Each is staged as android-simulator-<version>-<platform>.<ext> beside a
+# SHA256SUMS-<platform> (scripts/stage-desktop-installer.py).
+#
+# release.yml calls this with the release tag and `upload: true`, which attaches them to the draft
+# release before it is published. On pull requests that touch the packaging it only builds them,
+# so a broken installer fails here rather than in a release.
+
+on:
+  pull_request:
+    paths:
+      - 'packaging/jpackage/**'
+      - 'simulator/cli/build.gradle.kts'
+      - 'scripts/stage-desktop-installer.py'
+      - '.github/workflows/desktop-package.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag; empty for a CI build
+        type: string
+        default: ''
+      upload:
+        description: Attach the installers to the tag's release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            format: deb
+          - os: windows-latest
+            platform: windows-x64
+            format: msi
+          - os: macos-15-intel
+            platform: macos-x64
+            format: dmg
+          - os: macos-15
+            platform: macos-arm64
+            format: dmg
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      # jpackage and the bundled runtime: Java 21. Gradle itself runs on 17, set up last.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: jdk21
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      # `:simulator-core` compiles against a platform's android.jar, and not every runner image (the
+      # macOS ones) has an SDK; this one sets ANDROID_HOME on all four.
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platforms;android-36
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: true
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fakeroot
+
+      - name: Build the installer
+        env:
+          JPACKAGE_JDK: ${{ steps.jdk21.outputs.path }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" ]]; then
+            export SIMULATOR_VERSION="${RELEASE_TAG#v}"
+          fi
+          ./gradlew :simulator-cli:packageInstaller --stacktrace
+
+      - name: Stage the installer
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          FORMAT: ${{ matrix.format }}
+        run: python3 -I scripts/stage-desktop-installer.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: _desktop-release/
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: inputs.upload && inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$RELEASE_TAG" _desktop-release/* --clobber

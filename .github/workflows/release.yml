@@ -1,7 +1,8 @@
 name: Release
 
-# release-please cuts a DRAFT release; the distribution lane attaches the tarball; only then is
-# the release published. A failed build never leaves a tag whose distribution asset does not exist.
+# release-please cuts a DRAFT release; the distribution lanes attach the tarball and the desktop
+# installers; only then is the release published, and the Arch package built from it. A failed
+# build never leaves a tag whose distribution asset does not exist.
 
 on:
   push:
@@ -167,12 +168,25 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew :simulator-launch:publishAndReleaseToMavenCentral --no-configuration-cache
 
+  publish-installers:
+    # The CLI's deb, msi and dmg installers (jpackage, with Java 21), attached to the draft beside
+    # the tarball: desktop-package.yml.
+    needs: release-please
+    if: ${{ needs.release-please.outputs.publish == 'true' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-package.yml
+    with:
+      tag: ${{ needs.release-please.outputs.publish_tag }}
+      upload: true
+
   finish-release:
-    needs: [release-please, publish-distributions, publish-maven]
+    needs: [release-please, publish-distributions, publish-maven, publish-installers]
     if: >-
       ${{ !cancelled()
       && needs.publish-distributions.result == 'success'
-      && needs.publish-maven.result == 'success' }}
+      && needs.publish-maven.result == 'success'
+      && needs.publish-installers.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -182,6 +196,21 @@ jobs:
     steps:
       - name: Publish the draft GitHub release
         run: gh release edit "${{ needs.release-please.outputs.publish_tag }}" --draft=false --latest
+
+  arch-packages:
+    # android-simulator-bin for the pacman repository (and the AUR when AUR_PUBLISH is 'true'),
+    # from the published release's tarball: arch-packages.yml.
+    needs: [release-please, finish-release]
+    if: ${{ !cancelled() && needs.finish-release.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/arch-packages.yml
+    with:
+      tag: ${{ needs.release-please.outputs.publish_tag }}
+      push_repo: true
+      push_aur: ${{ vars.AUR_PUBLISH == 'true' }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
 
   update-release-pr:
     needs: [release-please, finish-release]

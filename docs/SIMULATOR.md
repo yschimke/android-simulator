@@ -1833,7 +1833,9 @@ What it writes, per OS:
 | Windows | `Start menu/Programs/Android Simulator/<Label>.lnk`, made with PowerShell's `WScript.Shell`, running `launch.cmd` in the profile (a shortcut cannot set the environment) | `icon.ico` in the profile |
 
 The launcher runs `bin/android-simulator --desktop <installed APK>` of the distribution that
-installed it (`--command` names another), with `JAVA_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA`,
+installed it, or the installed CLI's own launcher (`/opt/android-simulator/bin/android-simulator`,
+`android-simulator.exe`, the `.app`'s) when the CLI came from a release's installer
+(`composeai.cli.launcher`; `--command` names another), with `JAVA_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA`,
 `ANDROID_HOME` and `ANDROID_SDK_ROOT` as they were at install, since an app opened from a menu or
 the Finder does not get the shell's environment. On macOS it also names the Dock's title and icon
 (`-Xdock:name`, `-Xdock:icon`).

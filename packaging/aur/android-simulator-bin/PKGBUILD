@@ -1,0 +1,38 @@
+# Maintainer: Yuri Schimke <yuri at schimke dot ee>
+#
+# Source of truth: packaging/aur/android-simulator-bin in https://github.com/yschimke/android-simulator.
+# The release workflow (.github/workflows/arch-packages.yml) sets pkgver and the checksum, publishes
+# the package to the pacman-repo release and, when enabled, pushes this to the AUR; edit it here,
+# not in the AUR repository.
+#
+# It repackages the release tarball (the one release.yml builds) rather than the .deb: the tarball
+# runs on the system's Java, so the package is a few hundred MB smaller than the jpackage installers
+# and follows Arch's own JDK updates.
+
+pkgname=android-simulator-bin
+_name=android-simulator
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Run Android APKs on the JVM with Robolectric simulator, as a desktop window or for agents'
+arch=('any')
+url='https://github.com/yschimke/android-simulator'
+# The repository has no license file yet.
+license=('LicenseRef-unknown')
+# Java 21 runs both the CLI and the simulator; a full runtime (not headless) for the --desktop window.
+depends=('java-runtime>=21' 'sh' 'findutils')
+optdepends=('android-sdk: the platform android.jar the simulator links against (or set ANDROID_HOME)'
+            'desktop-file-utils: refreshes the menu after android-simulator desktop install')
+provides=("$_name")
+conflicts=("$_name")
+options=('!strip' '!debug')
+source=("$_name-$pkgver.tar.gz::$url/releases/download/v$pkgver/$_name-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  install -dm755 "$pkgdir/opt"
+  cp -a "$srcdir/$_name-$pkgver" "$pkgdir/opt/$_name"
+  # The start script resolves the link to find its home, so /usr/bin can point at it.
+  install -dm755 "$pkgdir/usr/bin"
+  ln -s "/opt/$_name/bin/$_name" "$pkgdir/usr/bin/$_name"
+  rm -f "$pkgdir/opt/$_name/bin/$_name.bat"
+}
