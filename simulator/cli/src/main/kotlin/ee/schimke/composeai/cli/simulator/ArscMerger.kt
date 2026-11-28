@@ -140,6 +140,67 @@ internal object ArscMerger {
     return writeTable(table.pool, packages)
   }
 
+  /**
+   * One value of a resource in one configuration: the configuration's `ResTable_config` bytes, the
+   * value's type and data, and the string it names when it is a string (a file-backed resource's
+   * path, such as `res/mipmap-xxhdpi-v4/ic_launcher.png`). A bag (a style, an array) has no value
+   * of its own and is left out.
+   */
+  internal class ResValue(
+    val config: ByteArray,
+    val dataType: Int,
+    val data: Int,
+    val string: String?,
+  ) {
+    private fun u16(at: Int): Int =
+      if (config.size < at + 2) 0
+      else (config[at].toInt() and 0xff) or ((config[at + 1].toInt() and 0xff) shl 8)
+
+    /** The configuration's language (`de`), or empty for the default. */
+    val language: String
+      get() =
+        if (config.size < 10 || config[8].toInt() == 0) ""
+        else String(byteArrayOf(config[8], config[9]), StandardCharsets.US_ASCII)
+
+    /** Its density: 0 for none given, 0xfffe for `anydpi`, 0xffff for `nodpi`. */
+    val density: Int
+      get() = u16(14)
+
+    /** Its `-v<n>` qualifier, or 0. */
+    val sdkVersion: Int
+      get() = u16(24)
+
+    /** True when the configuration qualifies nothing but density and SDK version. */
+    val onlyDensityOrSdk: Boolean
+      get() {
+        if (config.size < 8) return true
+        for (i in 4 until config.size) {
+          if (i in 14..15 || i in 24..25) continue
+          if (config[i].toInt() != 0) return false
+        }
+        return true
+      }
+  }
+
+  /** Every resource's values in [arsc], by resource id, in table order. */
+  internal fun values(arsc: ByteArray): Map<Int, List<ResValue>> {
+    val table = parseTable(arsc)
+    val out = linkedMapOf<Int, MutableList<ResValue>>()
+    for (pkg in table.packages) {
+      for (chunk in pkg.chunks) {
+        if (chunk !is TypeChunk) continue
+        for ((index, e) in chunk.entries) {
+          val v = e.value ?: continue
+          val id = ((pkg.id and 0xff) shl 24) or ((chunk.id and 0xff) shl 16) or (index and 0xffff)
+          val string =
+            if (v.dataType == TYPE_STRING) table.pool.strings.getOrNull(v.data)?.value else null
+          out.getOrPut(id) { mutableListOf() } += ResValue(chunk.config, v.dataType, v.data, string)
+        }
+      }
+    }
+    return out
+  }
+
   // -----------------------------------------------------------------------------------------------
   // String pools
 

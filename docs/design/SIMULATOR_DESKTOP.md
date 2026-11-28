@@ -1,7 +1,9 @@
 # Phone apps as desktop apps
 
-**Status: phase 1 built, 2026-11-28.** `android-simulator --desktop <app.apk>` runs an app in a
-window of its own, unsandboxed ([Phasing](#phasing), [Phase 1 results](#phase-1-results)). The
+**Status: phase 1 built, and phase 3's packaging, 2026-11-28.** `android-simulator --desktop
+<app.apk>` runs an app in a window of its own, unsandboxed, and `android-simulator desktop install`
+gives it a launcher ([Phasing](#phasing), [Phase 1 results](#phase-1-results),
+[Phase 3 packaging](#phase-3-packaging)). The
 rest is a proposal: what a desktop mode of the simulator is for, what it needs on top of what
 exists, and how to run an APK you did not write without giving it your computer.
 
@@ -116,7 +118,7 @@ Most important first. Each row names the existing hook it builds on.
 | 7 | **Keyboard, mouse, text** | One US QWERTY layout. Right-click is Back. | Mouse events with `SOURCE_MOUSE`, so hover, wheel scrolling and right-click context menus behave as with a mouse on Android, and Back moves to Esc, the mouse back button and Alt+←. Host-layout keyboards are sent as `text` plus key codes rather than mapped scan codes. Input methods for Chinese, Japanese and Korean compose on the host (`InputMethodRequests` on the shell's canvas) and commit text to the focused field. Ctrl/⌘ + C, V, X, A, Z go to the app as Android's own `META_CTRL_ON` shortcuts. |
 | 8 | **Notifications and background work** | `notification` events. Only drawn in the simulated shade, with `--launcher`. | Host notifications (`notify-send` / the `org.freedesktop.portal.Notification` portal, `UNUserNotificationCenter`, Windows toasts). Clicking one fires the notification's `contentIntent` and raises the window. Closing the window can leave the device running in a tray icon while the app holds a foreground service or has pending alarms or jobs, so reminders still fire. |
 | 9 | **Sound** | No `AudioTrack` output. | Sound brokered through the shell: PCM over the shared directory, played by `javax.sound`. Giving the sandbox a PulseAudio or PipeWire socket is simpler, but that also gives it the microphone. |
-| 10 | **Packaging** | One CLI command. | `android-simulator desktop install app.apk` converts the APK, reads its label and launcher icon, and writes a launcher entry (`.desktop` + icon, a small `.app` bundle, a Start-menu shortcut). The entry runs `android-simulator desktop run <pkg>` and registers the schemes from row 3. A rebuilt or newer APK goes through `update`, which keeps the data. |
+| 10 | **Packaging** | `desktop install` (built: [Phase 3 packaging](#phase-3-packaging)). | `android-simulator desktop install app.apk` converts the APK, reads its label and launcher icon, and writes a launcher entry (`.desktop` + icon, a small `.app` bundle, a Start-menu shortcut). The entry runs `android-simulator desktop run <pkg>` and registers the schemes from row 3. A rebuilt or newer APK goes through `update`, which keeps the data. |
 
 Not in the first version: camera (a host webcam as the `IMAGE_CAPTURE` source), location from the
 host, printing, multiple windows for one app (Android's multi-window), and accounts.
@@ -226,7 +228,8 @@ By default, two desktop apps are as separate as two apps from different develope
 2. **Sandbox.** The bwrap and Seatbelt backends, the conversion sandbox, the network proxy, and a
    pre-launch check that lists the APK's blockers (Play services, native libraries).
 3. **Links back and packaging** (rows 3 and 10): scheme registration, single instance, launcher
-   entries. Apps with an OAuth sign-in start working.
+   entries. Apps with an OAuth sign-in start working. **Packaging built**
+   ([Phase 3 packaging](#phase-3-packaging)); links back and the single instance are not.
 4. **Polish:** input methods and shortcuts (7), host notifications and the tray (8), sound (9).
 5. **Podman image** for the pool and CI, and Windows.
 
@@ -303,6 +306,34 @@ Not in phase 1, or not yet checked:
   Linux was run;
 - a CI job: the usability check needs a display and JDK 21, which the `ci.yml` build does not set
   up.
+
+## Phase 3 packaging
+
+`android-simulator desktop install app.apk` (and `uninstall`, `list`, `run`) follows the two desktop
+apps of the same author, [cadence](https://github.com/yschimke/cadence) and Terrazzo
+([homeassistant-remotecompose](https://github.com/yschimke/homeassistant-remotecompose)), where they
+apply to a per-user launcher rather than a jpackage installer
+([docs](../SIMULATOR.md#installing-an-app)):
+
+| | cadence / Terrazzo (jpackage) | `desktop install` |
+|---|---|---|
+| Linux entry | `.desktop` with `StartupWMClass` (the AUR package's) | `~/.local/share/applications/android-simulator-<pkg>.desktop`, `StartupWMClass=android-simulator-<pkg>` |
+| WM_CLASS | `XToolkit.awtAppClassName` by reflection, `--add-opens=java.desktop/sun.awt.X11` on Linux | the same, per app, in `--desktop`; the start script adds the option on Linux only |
+| Icons | generated per OS by a script: PNG, `.icns`, `.ico` | drawn from the APK's adaptive icon or bitmaps: hicolor PNGs, `.icns`, `.ico` |
+| macOS | `bundleID` `ee.schimke.<app>`, version major +1 for jpackage | `~/Applications/<Label>.app`, `ee.schimke.androidsimulator.<pkg>`, `CFBundleVersion` = `versionCode` (no jpackage, so no offset) |
+| Windows | MSI with menu entry and shortcut | Start menu `.lnk` through PowerShell (not yet run on Windows) |
+| Removal | the OS package manager | `desktop uninstall`, which removes what `install.json` lists and keeps the data unless `--purge` |
+
+Run on Linux under Xvfb with `samples/desktop` (which now has an adaptive icon): the install took
+25 s, nearly all of it the conversion; the entry validated; the `Exec` line launched the app; and
+`xprop` showed `WM_CLASS = "android-simulator-ee.schimke.composeai.samples.desktop"` with the
+icon in `WM_HINTS`. macOS and Windows are covered by tests of what is written, not by a run.
+
+![samples/desktop's launcher icon, drawn from its adaptive icon's vector foreground](evidence/simulator-desktop/launcher-icon.png)
+
+Not done: publishing the simulator CLI itself as deb/msi/dmg installers and an Arch `-bin` package,
+as cadence does. It is a command-line tool that needs a JDK 21 and an Android SDK beside it, so
+bundling a runtime buys little; the release tarball stays its distribution.
 
 ## Open questions
 

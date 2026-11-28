@@ -66,6 +66,7 @@ internal class DesktopWindow(
   initialWidthDp: Int,
   initialHeightDp: Int,
   private val input: DesktopInput,
+  icons: List<java.awt.Image> = emptyList(),
 ) {
   val frame = JFrame(title)
   private val panel = FramePanel()
@@ -105,6 +106,18 @@ internal class DesktopWindow(
     )
     installInput()
     installResize()
+    if (icons.isNotEmpty()) {
+      frame.iconImages = icons
+      // The Dock's (macOS) and taskbar's icon, where the platform lets an app set it.
+      runCatching {
+        if (
+          java.awt.Taskbar.isTaskbarSupported() &&
+            java.awt.Taskbar.getTaskbar().isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)
+        ) {
+          java.awt.Taskbar.getTaskbar().iconImage = icons.maxBy { it.getWidth(null) }
+        }
+      }
+    }
   }
 
   fun show() {
