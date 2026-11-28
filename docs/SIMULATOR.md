@@ -499,6 +499,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `id`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold, upright |
@@ -974,6 +976,37 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+### Device state
+
+Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
+reports a full battery, and so on, but every such default can be replaced. `--state <file>` starts
+the device in a known state; the same document works at run time with the `configure` command, so a
+[scenario](#running-an-apk-in-the-robolectric-simulator) step and a launch share one format.
+
+```yaml
+# signed-out-low-battery.yaml
+schema: android-simulator-state/v1   # optional
+name: signed-out, low battery
+auth:    { signedIn: false, fidoAvailable: false }
+battery: { level: 9, plugged: none }
+pay:     [ { readyToPay: false } ]
+```
+
+Every key but `schema`, `name` and `description` is a control command, and its value that
+command's arguments (one object, or a list applied in order), so there is nothing new to learn and
+whatever a command sets can be preset. The file is JSON or YAML (the subset scenarios use).
+`--state` repeats: files layer in order, each section's entries concatenated, so a shared
+`base.yaml` plus a per-test `low-battery.yaml` composes, and the later file wins where both set a
+field. A section for a command the device lacks (`auth` on an image without Google Play services,
+`widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
+a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+The Play services engines (`auth`, and the others as they take it up) read their section when
+they install, before `Application.onCreate`, so the app's first read already sees it, and treat it
+as their baseline: `auth` `clear` returns to it, not to the built-in default. Every other section
+is applied as a command when the session starts. In a Robolectric test the same entry point is
+`GmsAuth.current().configure(json)`, or `LaunchState.load(json)` before the engine installs.
 
 ### Home screen and widgets
 

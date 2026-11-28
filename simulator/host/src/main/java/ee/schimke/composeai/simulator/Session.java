@@ -317,6 +317,12 @@ public final class Session {
     }
     if (home != null) home.start();
     if (phoneUi != null) phoneUi.start();
+    // What --state set that no engine took when it installed (battery, network, location, ...).
+    try {
+      configure(LaunchState.remaining());
+    } catch (Exception e) {
+      throw new IllegalStateException(e.getMessage(), e);
+    }
     // Created before Application.onCreate(); reported now that the channel is open.
     JSONArray providers = Providers.installed();
     if (providers.length() > 0) {
@@ -594,6 +600,40 @@ public final class Session {
     }
   }
 
+  /**
+   * Applies a state document's sections as the commands they name, in order: the {@code
+   * configure} command's {@code state}, and at launch the sections no engine took at install (see
+   * {@link LaunchState}). A section the device has no command for (an {@code auth} section on an
+   * image without Google Play services, a {@code widgets} one on a watch) is reported and skipped,
+   * so one file can describe several form factors; a command that fails stops the launch.
+   */
+  private JSONObject configure(java.util.Map<String, List<JSONObject>> sections) throws Exception {
+    JSONArray applied = new JSONArray();
+    JSONArray skipped = new JSONArray();
+    for (java.util.Map.Entry<String, List<JSONObject>> section : sections.entrySet()) {
+      boolean ran = false;
+      for (JSONObject entry : section.getValue()) {
+        try {
+          run(section.getKey(), entry);
+          ran = true;
+        } catch (IllegalArgumentException e) {
+          if (e.getMessage() == null || !e.getMessage().startsWith("unknown command")) {
+            throw new IllegalArgumentException(
+                "state section '" + section.getKey() + "': " + e.getMessage(), e);
+          }
+          System.err.println(
+              "android-simulator: state section '" + section.getKey() + "' skipped: " + e.getMessage());
+          break;
+        } catch (Exception e) {
+          throw new IllegalStateException(
+              "state section '" + section.getKey() + "': " + e.getMessage(), e);
+        }
+      }
+      (ran ? applied : skipped).put(section.getKey());
+    }
+    return new Protocol.Json().put("applied", applied).put("skipped", skipped).object();
+  }
+
   private JSONObject run(String name, JSONObject c) throws Exception {
     JSONObject emulated = display.command(name, c);
     if (emulated == null) emulated = state.command(name, c);
@@ -758,6 +798,8 @@ public final class Session {
           }
           return state;
         }
+      case "configure":
+        return configure(LaunchState.parse(c.getJSONObject("state")));
       case "playServices":
         if (c.has("state")) PlayServicesPackages.change(app, c.getString("state"));
         return PlayServicesPackages.describe();
