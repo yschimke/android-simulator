@@ -223,6 +223,11 @@ internal class OpenCommand(
                               menu's Complications chooses and keeps it): weather, battery or
                               sun (the desktop's own data), none, or a data source as
                               <package>/<class>[@<type>] (SHORT_TEXT, RANGED_VALUE, …).
+        --style <setting>=<option>
+                              The face's style, for this launch (repeatable; the right-click
+                              menu's Style chooses and keeps it): an androidx user style setting
+                              or a Watch Face Format configuration, by id.
+        --flavor <id>         A Watch Face Format flavor (a preset of its configurations).
         --weather <place>     Where the weather is (Open-Meteo: free, no key): a place name or
                               <lat>,<lon>; default, the city of the host's time zone; off for
                               none.

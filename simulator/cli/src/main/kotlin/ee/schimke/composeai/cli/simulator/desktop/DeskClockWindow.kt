@@ -460,6 +460,8 @@ internal class DeskClockWindow(
       sizeItems[pt] = item
     }
     menu.add(sizes)
+    val style = JMenu("Style")
+    menu.add(style)
     val complications = JMenu("Complications")
     menu.add(complications)
     val onTop = JCheckBoxMenuItem("Always on top")
@@ -467,6 +469,7 @@ internal class DeskClockWindow(
       object : javax.swing.event.PopupMenuListener {
         override fun popupMenuWillBecomeVisible(e: javax.swing.event.PopupMenuEvent) {
           onTop.isSelected = frame.isAlwaysOnTop
+          fillStyle(style)
           fillComplications(complications)
         }
 
@@ -516,6 +519,75 @@ internal class DeskClockWindow(
       }
       into.add(sub)
     }
+  }
+
+  /**
+   * The "Style" submenu: the face's flavors (Watch Face Format presets), then each of its settings:
+   * a list as a submenu of options (a colour's with its swatch), an on/off as a check.
+   */
+  private fun fillStyle(into: JMenu) {
+    into.removeAll()
+    val model = input.style()
+    val settings = model?.settings().orEmpty()
+    val flavors = model?.flavors().orEmpty()
+    into.isEnabled = settings.isNotEmpty() || flavors.isNotEmpty()
+    if (model == null || !into.isEnabled) return
+    if (flavors.isNotEmpty()) {
+      val sub = JMenu("Flavor")
+      val group = ButtonGroup()
+      for (flavor in flavors) {
+        val item = JRadioButtonMenuItem(flavor.name)
+        item.isSelected = flavor.id == model.flavor()
+        item.addActionListener { model.chooseFlavor(flavor.id) }
+        group.add(item)
+        sub.add(item)
+      }
+      into.add(sub)
+      into.addSeparator()
+    }
+    for (setting in settings) {
+      if (setting.kind == "BOOLEAN") {
+        val on = DeskClockStyle.isOn(setting.value)
+        into.add(
+          JCheckBoxMenuItem(setting.name, on).apply {
+            addActionListener { model.choose(setting.id, (!on).toString()) }
+          },
+        )
+        continue
+      }
+      val sub = JMenu(setting.name)
+      val group = ButtonGroup()
+      for (option in setting.options) {
+        val item = JRadioButtonMenuItem(option.name)
+        item.isSelected = option.id == setting.value || option.name == setting.value
+        swatch(option.colors)?.let { item.icon = it }
+        item.addActionListener { model.choose(setting.id, option.id) }
+        group.add(item)
+        sub.add(item)
+      }
+      into.add(sub)
+    }
+    into.addSeparator()
+    into.add(
+      JMenuItem("Reset to the face's defaults").apply { addActionListener { model.reset() } },
+    )
+  }
+
+  /** A colour option's swatch: its colours side by side, `#AARRGGBB` each. */
+  private fun swatch(colors: List<String>): javax.swing.Icon? {
+    val parsed = colors.mapNotNull { c ->
+      c.removePrefix("#").toLongOrNull(16)?.let { Color(it.toInt(), true) }
+    }
+    if (parsed.isEmpty()) return null
+    val size = 12
+    val image = BufferedImage(size * parsed.size, size, BufferedImage.TYPE_INT_ARGB)
+    val g = image.createGraphics()
+    parsed.forEachIndexed { i, color ->
+      g.color = color
+      g.fillRect(i * size, 0, size, size)
+    }
+    g.dispose()
+    return javax.swing.ImageIcon(image)
   }
 
   private fun installInput() {

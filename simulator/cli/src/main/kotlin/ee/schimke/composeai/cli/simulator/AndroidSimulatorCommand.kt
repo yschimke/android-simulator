@@ -4,6 +4,7 @@ import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DeskClock
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockComplications
+import ee.schimke.composeai.cli.simulator.desktop.DeskClockStyle
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockWindow
 import ee.schimke.composeai.cli.simulator.desktop.DesktopCommand
 import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
@@ -1739,6 +1740,24 @@ class AndroidSimulatorCommand(
               }
             },
           windowFactory = windowFactory,
+          deskClockStyle =
+            face?.let {
+              val values =
+                args.flagValuesAll("--style").associate { spec ->
+                  DeskClockStyle.parseStyle(spec)
+                    ?: fail("--style takes <setting>=<option>, not $spec")
+                }
+              val flavor = args.flagValue("--flavor")
+              val stateFile = desktopProfile?.dir?.let { File(it, DESK_CLOCK_STYLE) }
+              val factory:
+                (
+                  (JsonObject) -> java.util.concurrent.CompletableFuture<JsonObject>,
+                ) -> DeskClockStyle =
+                { send ->
+                  DeskClockStyle(send, PairedLaunch::log, values, flavor, stateFile)
+                }
+              factory
+            },
           deskClockComplications =
             face?.let { f ->
               val choices =
@@ -2390,6 +2409,8 @@ class AndroidSimulatorCommand(
     private const val SCREENSAVER_AMBIENT_AFTER_S = 60
     /** The desk clock's place and size, kept in the face's profile. */
     private const val DESK_CLOCK_STATE = "desk-clock.json"
+    /** Its face style's choices, kept in the face's profile. */
+    private const val DESK_CLOCK_STYLE = "desk-clock-style.json"
     /** Its complication slots' choices, kept in the face's profile. */
     private const val DESK_CLOCK_COMPLICATIONS = "desk-clock-complications.json"
     /**

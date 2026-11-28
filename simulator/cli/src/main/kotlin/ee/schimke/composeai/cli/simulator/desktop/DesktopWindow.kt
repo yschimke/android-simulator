@@ -57,6 +57,9 @@ internal interface DesktopInput {
 
   /** The desk clock's complication slots and their choices, once its face is set. */
   fun complications(): DeskClockComplications? = null
+
+  /** The desk clock's face style, once its face is set. */
+  fun style(): DeskClockStyle? = null
 }
 
 /**

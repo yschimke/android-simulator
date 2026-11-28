@@ -6,6 +6,7 @@ An androidx watch face for the simulator's desk clock (`android-simulator open <
 | Part | Exercises |
 | --- | --- |
 | `DeskClockService` | a watch face service, which `open` detects; hour and minute hands and a second hand that ticks once a second; in ambient only the hands, on black |
+| Style | an accent colour (Amber, Teal, Rose: the ring and second hand) and the hour ticks on or off, for the desk clock's Style menu |
 | Left and right slots | no default source: the desk clock fills them with the desktop's weather and sunrise / sunset (or battery), and its right-click menu chooses others |
 | `TapCounterSource` | the face's own complication data source, bound to its slot by the desk clock; its tap action is a broadcast that counts taps (`DeskClockSample: tap <n>`) and asks for the complication again, so a click shows on the face |
 

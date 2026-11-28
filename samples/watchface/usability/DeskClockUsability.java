@@ -155,9 +155,8 @@ public class DeskClockUsability {
     robot.mousePress(InputEvent.BUTTON3_DOWN_MASK);
     robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
     Thread.sleep(800);
-    // Size, Complications: open it, down to the third slot, open it.
-    key(KeyEvent.VK_DOWN);
-    key(KeyEvent.VK_DOWN);
+    // Size, Style, Complications: open it, down to the third slot, open it.
+    for (int i = 0; i < 3; i++) key(KeyEvent.VK_DOWN);
     key(KeyEvent.VK_RIGHT);
     Thread.sleep(300);
     key(KeyEvent.VK_DOWN);
@@ -174,6 +173,27 @@ public class DeskClockUsability {
     shot("07-sun", x, y, size);
     Thread.sleep(1000);
 
+    // ---- the menu's Style: the accent to Rose ---------------------------------------------------
+    robot.mouseMove(x + size / 2, y + size / 3);
+    robot.mousePress(InputEvent.BUTTON3_DOWN_MASK);
+    robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
+    Thread.sleep(800);
+    // Size, Style: open it; Accent: open it; Amber, Teal, Rose.
+    for (int i = 0; i < 2; i++) key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_RIGHT);
+    Thread.sleep(300);
+    key(KeyEvent.VK_RIGHT);
+    Thread.sleep(300);
+    shot("08-style-menu", x - 10, y - 10, size + 420);
+    for (int i = 0; i < 2; i++) key(KeyEvent.VK_DOWN);
+    key(KeyEvent.VK_ENTER);
+    Thread.sleep(2500);
+    String styled = ask("{\"cmd\":\"desktop\"}");
+    Matcher accent = Pattern.compile("\"id\":\"accent\",\"name\":\"[^\"]*\",\"kind\":\"[A-Z]*\",\"value\":\"([^\"]*)\"").matcher(styled);
+    record("menu.style", "accent now " + (accent.find() ? accent.group(1) : "?"));
+    shot("09-rose", x, y, size);
+    Thread.sleep(1000);
+
     // ---- the menu's "Ambient now", then a click only wakes ---------------------------------------
     events.clear();
     robot.mouseMove(x + size / 2, y + size / 3);
@@ -181,8 +201,8 @@ public class DeskClockUsability {
     robot.mouseRelease(InputEvent.BUTTON3_DOWN_MASK);
     Thread.sleep(800);
     shot("05-menu", x - 10, y - 10, size + 200);
-    // Size, Complications, Always on top, Ambient now.
-    for (int i = 0; i < 4; i++) key(KeyEvent.VK_DOWN);
+    // Size, Style, Complications, Always on top, Ambient now.
+    for (int i = 0; i < 5; i++) key(KeyEvent.VK_DOWN);
     key(KeyEvent.VK_ENTER);
     awaitEvent("\"state\":\"ambient\"", 10);
     Thread.sleep(2500);

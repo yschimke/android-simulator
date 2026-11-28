@@ -134,6 +134,12 @@ final class WatchFaceClient {
 
   /** {@code VersionedParcel} collection element type tags. */
   private static final int COLLECTION_TYPE_VERSIONED_PARCELABLE = 1;
+  /**
+   * A list of Parcelables: each element is its class name, then a {@code ParcelImpl} around the
+   * same VersionedParcelable. androidx.wear.watchface 1.2 writes the style schema's settings and
+   * options so.
+   */
+  private static final int COLLECTION_TYPE_PARCELABLE = 2;
   private static final int COLLECTION_TYPE_SERIALIZABLE = 3;
   private static final int COLLECTION_TYPE_STRING = 4;
   private static final int COLLECTION_TYPE_INT = 7;
@@ -1425,7 +1431,15 @@ final class WatchFaceClient {
       }
       reply.setDataPosition(0);
       reply.readException();
-      if (reply.readInt() == 0) return Collections.emptyList();
+      // The schema comes back as a Parcelable (`writeParcelable`: its class name, then it), with
+      // no presence flag before it; a typed-object reply would have one. Robolectric's Parcel is
+      // typed, so reading a flag over the class name throws: take either.
+      int start = reply.dataPosition();
+      try {
+        if (reply.readInt() == 0) return Collections.emptyList();
+      } catch (RuntimeException notAFlag) {
+        reply.setDataPosition(start);
+      }
       return readUserStyleSchemaParcel(reply);
     } catch (Throwable ignored) {
       return Collections.emptyList();
@@ -1725,18 +1739,48 @@ final class WatchFaceClient {
       return Collections.emptyList();
     }
     int elemType = parcel.readInt();
-    if (elemType != COLLECTION_TYPE_VERSIONED_PARCELABLE) {
+    if (elemType != COLLECTION_TYPE_VERSIONED_PARCELABLE && elemType != COLLECTION_TYPE_PARCELABLE) {
       parcel.setDataPosition(listEnd);
       return Collections.emptyList();
     }
 
     List<StyleSetting> settings = new ArrayList<>(count);
     for (int i = 0; i < count && parcel.dataPosition() < listEnd; i++) {
+      if (elemType == COLLECTION_TYPE_PARCELABLE && !skipParcelableHeader(parcel)) break;
       StyleSetting s = readOneStyleSetting(parcel, listEnd);
       if (s != null) settings.add(s);
     }
     parcel.setDataPosition(listEnd);
     return settings;
+  }
+
+  /**
+   * Reads past a Parcelable list element's header, to its VersionedParcelable's parcelizer: the
+   * element's own class name (a wire format class), then {@code ParcelImpl}. False when it is not
+   * one.
+   */
+  private static boolean skipParcelableHeader(Parcel parcel) {
+    for (int i = 0; i < 2; i++) {
+      if (PARCEL_IMPL.equals(parcel.readString())) return true;
+    }
+    return false;
+  }
+
+  /**
+   * A VersionedParcel field's header (its size, then its id), or null where there is none: past an
+   * object's last field comes the next list element, whose class name a typed parcel (Robolectric's)
+   * will not read as ints. The position is left where it was then.
+   */
+  private static int[] readFieldHeader(Parcel parcel) {
+    int at = parcel.dataPosition();
+    try {
+      int size = parcel.readInt();
+      int id = parcel.readInt();
+      return new int[] {size, id};
+    } catch (RuntimeException notAField) {
+      parcel.setDataPosition(at);
+      return null;
+    }
   }
 
   private static StyleSetting readOneStyleSetting(Parcel parcel, int listEnd) {
@@ -1750,8 +1794,10 @@ final class WatchFaceClient {
 
     while (parcel.dataPosition() + 8 <= listEnd) {
       int savedPos = parcel.dataPosition();
-      int fSize = parcel.readInt();
-      int fId = parcel.readInt();
+      int[] header = readFieldHeader(parcel);
+      if (header == null) break;
+      int fSize = header[0];
+      int fId = header[1];
       String fIdStr = String.valueOf(fId);
       if (fSize < 8
           || savedPos + fSize > listEnd
@@ -1786,9 +1832,12 @@ final class WatchFaceClient {
     int count = parcel.readInt();
     if (count <= 0) return Collections.emptyList();
     int elemType = parcel.readInt();
-    if (elemType != COLLECTION_TYPE_VERSIONED_PARCELABLE) return Collections.emptyList();
+    if (elemType != COLLECTION_TYPE_VERSIONED_PARCELABLE && elemType != COLLECTION_TYPE_PARCELABLE) {
+      return Collections.emptyList();
+    }
     List<StyleOption> opts = new ArrayList<>(count);
     for (int i = 0; i < count && parcel.dataPosition() < listEnd; i++) {
+      if (elemType == COLLECTION_TYPE_PARCELABLE && !skipParcelableHeader(parcel)) break;
       String optParcelizer = parcel.readString();
       if (optParcelizer == null) break;
       byte[] rawId = new byte[0];
@@ -1798,8 +1847,10 @@ final class WatchFaceClient {
 
       while (parcel.dataPosition() + 8 <= listEnd) {
         int savedPos = parcel.dataPosition();
-        int fSize = parcel.readInt();
-        int fId = parcel.readInt();
+        int[] header = readFieldHeader(parcel);
+        if (header == null) break;
+        int fSize = header[0];
+        int fId = header[1];
         String fIdStr = String.valueOf(fId);
         if (fSize < 8
             || savedPos + fSize > listEnd

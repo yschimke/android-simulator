@@ -1894,6 +1894,16 @@ A watch face is a Watch Face Format APK, or one with a watch face service (an
   whatever a tap action opened.
 - **`--tray`** adds a tray / menu-bar icon with the face drawn small, to show or hide the window.
 
+**Style.** Right-click → Style lists what the face lets its wearer choose, as a watch's face
+editor does: an androidx face's user style settings (a list as a submenu of its options, a
+colour's with its swatch, an on/off as a check) and a Watch Face Format face's configurations and
+flavors (presets of them). A choice applies at once (`watchface op:config`) and is kept in the
+face's profile (`desk-clock-style.json`), put back each time the face starts; "Reset to the face's
+defaults" forgets them. `--style <setting>=<option>` (repeatable) and `--flavor <id>` choose for one
+launch, overriding the menu; the `desktop` command's `style` lists each setting's `value` and
+`options`, and `"style":{"setting":"accent","option":"rose"}` (or `"flavor"`, or `"reset":true`)
+chooses as the menu does.
+
 **Complications, and the desktop's own data.** Right-click → Complications lists the face's slots
 (by where they are: top, left, …) and what each can show:
 
