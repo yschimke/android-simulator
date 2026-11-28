@@ -6,6 +6,10 @@ grpc = "1.85.1"
 json-org = "20250517"
 junit = "4.13.2"
 kotlin = "2.4.21"
+# samples/rive only: an Android app for the Rive simulator check.
+agp = "9.5.2"
+compose-bom-stable = "2026.09.00"
+activity-compose = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 ktfmt = "0.28.0"
@@ -20,6 +24,10 @@ wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
 
 [libraries]
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "compose-bom-stable" }
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+compose-ui = { module = "androidx.compose.ui:ui" }
 android-emulator-proto = { module = "com.android.tools.emulator:proto", version.ref = "android-emulator-proto" }
 asm = { module = "org.ow2.asm:asm", version = "9.11.1" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
@@ -63,6 +71,8 @@ wear-protolayout-renderer = { module = "androidx.wear.protolayout:protolayout-re
 wear-tiles-renderer = { module = "androidx.wear.tiles:tiles-renderer", version.ref = "wear-tiles" }
 
 [plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 ktfmt = { id = "com.ncorti.ktfmt.gradle", version.ref = "ktfmt" }
