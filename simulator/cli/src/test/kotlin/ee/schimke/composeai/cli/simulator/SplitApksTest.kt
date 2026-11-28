@@ -134,6 +134,55 @@ class SplitApksTest {
   }
 
   @Test
+  fun aBaseWithoutResourcesTakesItsSplitsTables() {
+    val bare = File(dir, "bare.apk")
+    ZipFile(base).use { src ->
+      ZipOutputStream(bare.outputStream()).use { zip ->
+        for (e in src.entries()) {
+          if (e.name == "resources.arsc" || e.name.startsWith("META-INF/")) continue
+          zip.putNextEntry(ZipEntry(e.name))
+          zip.write(src.getInputStream(e).readBytes())
+          zip.closeEntry()
+        }
+      }
+    }
+    val out = File(dir, "merged.apk")
+
+    SplitApks.merge(listOf(bare, de, xxhdpi), out)
+
+    assertEquals(
+      (ArscMerger.describe(arsc(de)) + ArscMerger.describe(arsc(xxhdpi))).toSortedSet(),
+      ArscMerger.describe(arsc(out)).toSortedSet(),
+    )
+  }
+
+  @Test
+  fun aSplitsServiceDescriptorsAreJoinedWithTheBasesAndItsSignatureDropped() {
+    val baseWithService = File(dir, "base-service.apk")
+    rewriteZip(base, baseWithService) {
+      put("META-INF/services/com.example.Api", "com.example.BaseImpl\n".toByteArray())
+    }
+    val feature = File(dir, "feature.apk")
+    rewriteZip(de, feature) {
+      put(
+        "META-INF/services/com.example.Api",
+        "# from the feature\ncom.example.FeatureImpl\n".toByteArray(),
+      )
+      put("META-INF/FEATURE.SF", byteArrayOf(1))
+    }
+
+    SplitApks.merge(listOf(baseWithService, feature), File(dir, "merged.apk"))
+
+    ZipFile(File(dir, "merged.apk")).use { zip ->
+      assertEquals(
+        "com.example.BaseImpl\ncom.example.FeatureImpl\n",
+        String(zip.getInputStream(zip.getEntry("META-INF/services/com.example.Api")).readBytes()),
+      )
+      assertEquals(null, zip.getEntry("META-INF/FEATURE.SF"))
+    }
+  }
+
+  @Test
   fun aSetWithoutOneBaseIsRefused() {
     assertFailsWith<SplitApks.Unsupported> {
       SplitApks.merge(listOf(de, xxhdpi), File(dir, "x.apk"))

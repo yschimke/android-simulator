@@ -413,7 +413,9 @@ internal object ArscMerger {
   /** A package being merged: the base's, joined by its splits' of the same id. */
   private class MergedPackage(base: Pkg, remapGlobal: IntArray) {
     private val header = base.header
-    private val typePool = base.typePool
+    /** Type names by id - 1; a split's pool names a type it lacks `?N`, a placeholder. */
+    private val typeNames = base.typePool.strings.map { it.value }.toMutableList()
+    private val utf8Types = base.typePool.utf8
     private val keyStrings = base.keyPool.strings.toMutableList()
     private val utf8Keys = base.keyPool.utf8
     private val specs = linkedMapOf<Int, Spec>()
@@ -431,13 +433,15 @@ internal object ArscMerger {
     }
 
     fun add(split: Pkg, remapGlobal: IntArray) {
-      for (chunk in split.chunks) {
-        if (chunk is TypeChunk) {
-          val name = split.typePool.strings.getOrNull(chunk.id - 1)?.value
-          val ours = typePool.strings.getOrNull(chunk.id - 1)?.value
-          if (name != ours) {
-            throw Unsupported("type ${chunk.id} is \"$name\" in a split and \"$ours\" in the base")
-          }
+      for ((i, theirs) in split.typePool.strings.withIndex()) {
+        val name = theirs.value
+        if (isPlaceholder(name)) continue
+        while (typeNames.size <= i) typeNames += "?${typeNames.size + 1}"
+        val ours = typeNames[i]
+        when {
+          isPlaceholder(ours) -> typeNames[i] = name
+          ours != name ->
+            throw Unsupported("type ${i + 1} is \"$name\" in a split and \"$ours\" in the base")
         }
       }
       val keysOffset = keyStrings.size
@@ -497,7 +501,7 @@ internal object ArscMerger {
       }
 
     fun write(): ByteArray {
-      val typeBytes = writePool(typePool)
+      val typeBytes = writePool(Pool(typeNames.map { PoolString(it, null) }, utf8Types))
       val keyBytes = writePool(Pool(keyStrings, utf8Keys))
       val body = ByteArrayOutputStream()
       val hb = ByteBuffer.wrap(header.copyOf()).order(ByteOrder.LITTLE_ENDIAN)
@@ -585,6 +589,9 @@ internal object ArscMerger {
       le32(out, v.data)
     }
   }
+
+  /** aapt2's name, in a split's type pool, for a type the split has no entries of. */
+  private fun isPlaceholder(name: String) = name.startsWith("?")
 
   private fun writeTable(pool: Pool, packages: List<ByteArray>): ByteArray {
     val poolBytes = writePool(pool)

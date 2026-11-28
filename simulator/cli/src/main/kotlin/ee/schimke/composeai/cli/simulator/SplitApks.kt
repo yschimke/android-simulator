@@ -317,27 +317,41 @@ internal object SplitApks {
     ZipFile(base.file).use { baseZip ->
       val splitZips = splits.map { ZipFile(it.file) }
       try {
+        // The tables of the base and every split, merged into the first there is: a base with no
+        // resources may have feature splits that bring some.
+        val tables =
+          (listOf(baseZip) + splitZips).mapNotNull { z ->
+            z.getEntry("resources.arsc")?.let { e -> z.getInputStream(e).use { it.readBytes() } }
+          }
         val arsc =
-          baseZip.getEntry("resources.arsc")?.let { e ->
-            val splitTables = splitZips.mapNotNull { z ->
-              z.getEntry("resources.arsc")?.let { se ->
-                z.getInputStream(se).use { it.readBytes() }
-              }
-            }
-            val baseTable = baseZip.getInputStream(e).use { it.readBytes() }
-            if (splitTables.isEmpty()) baseTable
-            else
+          when {
+            tables.isEmpty() -> null
+            tables.size == 1 -> tables.single()
+            else ->
               try {
-                ArscMerger.merge(baseTable, splitTables)
+                ArscMerger.merge(tables.first(), tables.drop(1))
               } catch (u: ArscMerger.Unsupported) {
                 throw Unsupported("cannot merge resources.arsc: ${u.message}")
               }
           }
+        // Service descriptors of the base and its splits, joined: a provider a feature module
+        // registers is found as one the base registers.
+        val services = linkedMapOf<String, LinkedHashSet<String>>()
+        fun collectService(name: String, bytes: ByteArray) {
+          val lines = services.getOrPut(name) { linkedSetOf() }
+          String(bytes, StandardCharsets.UTF_8).lineSequence().forEach { line ->
+            if (line.substringBefore('#').isNotBlank()) lines += line.trim()
+          }
+        }
         val written = mutableSetOf<String>()
         var dexCount = 0
         CountingZip(out).use { zip ->
           for (entry in baseZip.entries()) {
             if (entry.isDirectory) continue
+            if (entry.name.startsWith(SERVICES)) {
+              collectService(entry.name, baseZip.getInputStream(entry).use { it.readBytes() })
+              continue
+            }
             val bytes =
               if (entry.name == "resources.arsc") arsc!!
               else baseZip.getInputStream(entry).use { it.readBytes() }
@@ -345,16 +359,19 @@ internal object SplitApks {
             zip.put(entry.name, bytes, entry.method == ZipEntry.STORED)
             written += entry.name
           }
+          if (arsc != null && written.add("resources.arsc")) {
+            zip.put("resources.arsc", arsc, stored = true)
+          }
           for (z in splitZips) {
             val dexes = mutableListOf<Pair<String, ByteArray>>()
             for (entry in z.entries()) {
               val name = entry.name
-              if (entry.isDirectory || name in SPLIT_ONLY || name.startsWith("META-INF/")) continue
+              if (entry.isDirectory || name in SPLIT_ONLY || isSignatureFile(name)) continue
               val bytes = z.getInputStream(entry).use { it.readBytes() }
-              if (isDex(name)) {
-                dexes += name to bytes
-              } else if (written.add(name)) {
-                zip.put(name, bytes, entry.method == ZipEntry.STORED)
+              when {
+                name.startsWith(SERVICES) -> collectService(name, bytes)
+                isDex(name) -> dexes += name to bytes
+                written.add(name) -> zip.put(name, bytes, entry.method == ZipEntry.STORED)
               }
             }
             // A feature module's code, after the base's: classesN.dex continues the numbering.
@@ -364,6 +381,9 @@ internal object SplitApks {
               zip.put(name, bytes, stored = false)
               written += name
             }
+          }
+          for ((name, lines) in services) {
+            zip.put(name, (lines.joinToString("\n") + "\n").toByteArray(), stored = false)
           }
         }
       } finally {
@@ -376,6 +396,18 @@ internal object SplitApks {
 
   /** Entries a split carries that describe the split itself, not the app. */
   private val SPLIT_ONLY = setOf("AndroidManifest.xml", "resources.arsc", "stamp-cert-sha256")
+
+  private const val SERVICES = "META-INF/services/"
+
+  /** A split's JAR-signature file, which signs the split, not the app (the base's are kept). */
+  private fun isSignatureFile(name: String): Boolean {
+    if (!name.startsWith("META-INF/")) return false
+    val rest = name.removePrefix("META-INF/")
+    if ("/" in rest) return rest.startsWith("com/android/")
+    return rest == "MANIFEST.MF" ||
+      rest.startsWith("CERT.") ||
+      listOf(".SF", ".RSA", ".DSA", ".EC").any { rest.uppercase().endsWith(it) }
+  }
 
   private fun isDex(name: String) = Regex("classes\\d*\\.dex").matches(name)
 
