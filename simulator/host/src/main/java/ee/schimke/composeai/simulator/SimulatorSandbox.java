@@ -33,6 +33,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowSurfaceView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTextureView;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTelephonyManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowTextToSpeech;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowStorageManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWifiManager;
 import com.google.common.collect.ImmutableList;
 import java.net.URLClassLoader;
@@ -134,6 +135,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowCredentialManager.class,
                 SimulatorShadowAlarmManager.class,
                 SimulatorShadowJobScheduler.class,
+                // The volume list from the device's storage service (DeviceStorage).
+                SimulatorShadowStorageManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).
                 SimulatorShadowContentResolver.class,
                 // The device's settings, shared by its apps (DeviceSettings).
