@@ -142,4 +142,16 @@ public class PlayBillingServiceTest {
     billing.command(new JSONObject().put("countryCode", "gb"));
     assertEquals("GB", new JSONObject(billing.billingConfigJson()).getString("countryCode"));
   }
+
+  @Test
+  public void pendingPurchaseCannotBeConsumedOrAcknowledged() throws Exception {
+    billing.command(new JSONObject().put("outcome", "pending"));
+    assertEquals(
+        PlayBillingService.RESULT_OK,
+        billing.executeBuy("com.example.app", "coins_100", "inapp"));
+    PlayBillingService.PurchaseRecord pending = billing.activePurchases("inapp").get(0);
+    assertEquals(PlayBillingService.RESULT_ERROR, billing.consumeToken(pending.purchaseToken));
+    assertEquals(PlayBillingService.RESULT_ERROR, billing.acknowledgeToken(pending.purchaseToken));
+    assertEquals(1, billing.activePurchases("inapp").size());
+  }
 }

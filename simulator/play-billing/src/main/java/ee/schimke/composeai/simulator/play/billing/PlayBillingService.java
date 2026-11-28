@@ -254,13 +254,25 @@ public final class PlayBillingService {
       navigator.addSystemUi(
           (intent, requestCode, requester) -> {
             if (intent == null || !ACTION_PURCHASE_FLOW.equals(intent.getAction())) return false;
+            String pkg = intent.getStringExtra("SIM_BILLING_PKG");
+            String sku = intent.getStringExtra("SIM_BILLING_SKU");
+            String type = intent.getStringExtra("SIM_BILLING_TYPE");
+            int rc =
+                sku != null
+                    ? service.executeBuy(pkg, sku, type)
+                    : intent.getIntExtra("RESPONSE_CODE", RESULT_OK);
             if (requester != null) {
-              Intent result = new Intent();
-              result.putExtra("RESPONSE_CODE", intent.getIntExtra("RESPONSE_CODE", RESULT_OK));
-              String data = intent.getStringExtra("INAPP_PURCHASE_DATA");
-              String sig = intent.getStringExtra("INAPP_DATA_SIGNATURE");
-              if (data != null) result.putExtra("INAPP_PURCHASE_DATA", data);
-              if (sig != null) result.putExtra("INAPP_DATA_SIGNATURE", sig);
+              Intent result = new Intent().putExtra("RESPONSE_CODE", rc);
+              if (rc == RESULT_OK && sku != null) {
+                PurchaseRecord latest = service.findLatestPurchase(sku);
+                if (latest != null) {
+                  try {
+                    result.putExtra("INAPP_PURCHASE_DATA", latest.toPurchaseJson().toString());
+                    result.putExtra("INAPP_DATA_SIGNATURE", "sim-signature-" + latest.orderId);
+                  } catch (JSONException ignored) {
+                  }
+                }
+              }
               navigator.deliverResult(requester, requestCode, android.app.Activity.RESULT_OK, result);
             }
             return true;
@@ -365,15 +377,22 @@ public final class PlayBillingService {
 
   int consumeToken(String token) {
     if (checkBillingSupported() != RESULT_OK) return RESULT_BILLING_UNAVAILABLE;
-    if (token == null || !purchases.containsKey(token)) return RESULT_ITEM_NOT_OWNED;
-    purchases.remove(token);
+    if (token == null) return RESULT_ITEM_NOT_OWNED;
+    synchronized (purchases) {
+      PurchaseRecord rec = purchases.get(token);
+      if (rec == null) return RESULT_ITEM_NOT_OWNED;
+      if (rec.purchaseState != PURCHASE_STATE_PURCHASED) return RESULT_ERROR;
+      purchases.remove(token);
+    }
     return RESULT_OK;
   }
 
   int acknowledgeToken(String token) {
     if (checkBillingSupported() != RESULT_OK) return RESULT_BILLING_UNAVAILABLE;
+    if (token == null) return RESULT_ITEM_NOT_OWNED;
     PurchaseRecord rec = purchases.get(token);
     if (rec == null) return RESULT_ITEM_NOT_OWNED;
+    if (rec.purchaseState != PURCHASE_STATE_PURCHASED) return RESULT_ERROR;
     rec.acknowledged = true;
     return RESULT_OK;
   }
@@ -572,6 +591,17 @@ public final class PlayBillingService {
     }
   }
 
+  PurchaseRecord findLatestPurchase(String sku) {
+    if (sku == null) return null;
+    PurchaseRecord found = null;
+    synchronized (purchases) {
+      for (PurchaseRecord rec : purchases.values()) {
+        if (sku.equals(rec.productId)) found = rec;
+      }
+    }
+    return found;
+  }
+
   String billingConfigJson() {
     try {
       return new JSONObject().put("countryCode", countryCode).toString();
@@ -768,37 +798,31 @@ public final class PlayBillingService {
 
     private Bundle buildBuyIntentBundle(String pkg, String sku, String type) {
       Bundle out = new Bundle();
-      int rc = executeBuy(pkg, sku, type);
-      out.putInt("RESPONSE_CODE", rc);
-      if (rc == RESULT_OK && app != null) {
-        Intent flowIntent = new Intent(ACTION_PURCHASE_FLOW).putExtra("RESPONSE_CODE", rc);
-        PurchaseRecord latest = findLatestPurchase(sku);
-        if (latest != null) {
-          try {
-            flowIntent.putExtra("INAPP_PURCHASE_DATA", latest.toPurchaseJson().toString());
-            flowIntent.putExtra("INAPP_DATA_SIGNATURE", "sim-signature-" + latest.orderId);
-          } catch (JSONException ignored) {
-          }
-        }
+      int status = checkBillingSupported();
+      if (status != RESULT_OK) {
+        out.putInt("RESPONSE_CODE", status);
+        return out;
+      }
+      if (findLatestPurchase(sku) != null) {
+        out.putInt("RESPONSE_CODE", RESULT_ITEM_ALREADY_OWNED);
+        return out;
+      }
+      out.putInt("RESPONSE_CODE", RESULT_OK);
+      if (app != null) {
+        Intent flowIntent =
+            new Intent(ACTION_PURCHASE_FLOW)
+                .putExtra("SIM_BILLING_PKG", pkg)
+                .putExtra("SIM_BILLING_SKU", sku)
+                .putExtra("SIM_BILLING_TYPE", type);
         PendingIntent pi =
             PendingIntent.getActivity(
                 app,
-                sku.hashCode(),
+                sku != null ? sku.hashCode() : 0,
                 flowIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         out.putParcelable("BUY_INTENT", pi);
       }
       return out;
-    }
-
-    private PurchaseRecord findLatestPurchase(String sku) {
-      PurchaseRecord found = null;
-      synchronized (purchases) {
-        for (PurchaseRecord rec : purchases.values()) {
-          if (sku.equals(rec.productId)) found = rec;
-        }
-      }
-      return found;
     }
 
     private Bundle buildPurchasesBundle(String type) {
