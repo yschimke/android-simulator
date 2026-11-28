@@ -548,6 +548,8 @@ public final class Session {
       return true;
     }
     switch (name) {
+      // A state document's sections are commands that may change the UI; settle as they would.
+      case "configure":
       case "tap":
       case "longPress":
       case "swipe":
