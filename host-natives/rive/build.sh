@@ -26,7 +26,7 @@
 # Linux (linux-x86_64) builds once, for the host. macOS (macos-universal) builds the runtime and the
 # JNI layer once per architecture (arm64, x86_64), without Rive's Metal and Objective-C sources
 # (--nop-obj-c; Metal is a GPU backend the host build never starts), and joins the two libraries
-# with lipo, and ships ANGLE (OpenGL ES over Metal, host-natives/filament/host/build-angle.sh) beside
+# with lipo, and ships ANGLE (OpenGL ES over Metal, host-natives/angle) beside
 # the library for the GPU render context. It needs llvm-objcopy (Homebrew's llvm) on PATH. This script runs on macOS's bash 3.2.
 set -euo pipefail
 
@@ -334,10 +334,9 @@ else
   lipo -create -output "$lib" "${slices[@]}"
   strip -x "$lib"
   # The GPU render context's EGL and OpenGL ES: ANGLE (over Metal), which host/HostEgl.cpp loads
-  # from beside the library at run time. The same ANGLE as filament-jni's, from its recipe.
+  # from beside the library at run time. The same ANGLE as filament-jni's (host-natives/angle).
   angle="$(cd "$out/.." && pwd)/angle"
-  "$here/../filament/host/build-angle.sh" "$angle" \
-    "$(sed -n 's/^angle_commit=//p' "$here/../filament/recipe.properties")"
+  "$here/../angle/fetch.sh" "$angle"
   cp "$angle/libEGL.dylib" "$angle/libGLESv2.dylib" "$out/"
   echo "libEGL.dylib libGLESv2.dylib" >"$out/.host-natives-extra"
   exports="$(nm -gU -arch arm64 "$lib" | awk '{ print $3 }' | grep -c -E '^_Java_app_rive_' || true)"
