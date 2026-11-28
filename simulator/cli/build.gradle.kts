@@ -5,6 +5,8 @@
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
 // `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`.
 import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.work.DisableCachingByDefault
 
 plugins {
   id("composeai.base-conventions")
@@ -173,4 +175,190 @@ tasks.named<CreateStartScripts>("startScripts") {
 tasks.named<Tar>("distTar") {
   compression = Compression.GZIP
   archiveExtension.set("tar.gz")
+}
+
+// -------------------------------------------------------------------------------------------------
+// Desktop installers of the CLI (deb, msi, dmg), as yschimke/cadence ships its desktop app:
+// jpackage
+// for the OS it runs on, with a Java 21 runtime of its own (jlinked with every module and its
+// `bin/`,
+// so the simulator JVM runs on it too and nothing else need be installed but an Android SDK).
+//
+// `./gradlew :simulator-cli:packageInstaller` writes build/jpackage/out/android-simulator*.<type>.
+// The JDK that runs jlink and jpackage, and whose modules the runtime is, is 21 or later: the
+// `jpackageJdk` Gradle property, else $JPACKAGE_JDK, else the JDK running Gradle.
+//
+// jpackage puts every jar under --input on the launcher's classpath, so --input holds only `lib/`;
+// the sidecars (`lib-simulator/`, `lib-robolectric/`, `lib-dex2jar/`) go in as --app-content,
+// beside
+// the app directory ($APPDIR/.. on every OS), which `composeai.cli.appHome` names. The launcher's
+// own
+// path goes in `composeai.cli.launcher`, which `desktop install` writes into the launchers it
+// makes.
+
+@DisableCachingByDefault(because = "Builds a native installer with jpackage")
+abstract class PackageInstallerTask : DefaultTask() {
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val distribution: DirectoryProperty
+
+  @get:Input abstract val jdkHome: Property<String>
+
+  @get:Input abstract val installerType: Property<String>
+
+  @get:Input abstract val appVersion: Property<String>
+
+  @get:Input abstract val os: Property<String>
+
+  /**
+   * Templates jpackage takes in place of its own (`packaging/jpackage/<os>`), when there are any.
+   */
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val resources: DirectoryProperty
+
+  @get:OutputDirectory abstract val workDir: DirectoryProperty
+
+  @get:Inject abstract val exec: ExecOperations
+
+  @get:Inject abstract val files: FileSystemOperations
+
+  @TaskAction
+  fun build() {
+    val work = workDir.get().asFile
+    files.delete { delete(work) }
+    work.mkdirs()
+    val jdk = File(jdkHome.get())
+    val exe = if (os.get() == "windows") ".exe" else ""
+    val dist = distribution.get().asFile
+    val runtime = File(work, "runtime")
+    exec.exec {
+      commandLine(
+        File(jdk, "bin/jlink$exe").path,
+        "--module-path",
+        File(jdk, "jmods").path,
+        "--add-modules",
+        "ALL-MODULE-PATH",
+        "--strip-debug",
+        "--no-header-files",
+        "--no-man-pages",
+        "--output",
+        runtime.path,
+      )
+    }
+    val input = File(work, "input")
+    files.copy {
+      from(File(dist, "lib"))
+      into(input)
+    }
+    val mainJar =
+      input.listFiles().orEmpty().map { it.name }.single { it.startsWith("simulator-cli-") }
+    val launcher =
+      when (os.get()) {
+        "mac" -> "\$APPDIR/../MacOS/android-simulator"
+        "windows" -> "\$APPDIR/../android-simulator.exe"
+        else -> "\$APPDIR/../../bin/android-simulator"
+      }
+    val javaOptions = buildList {
+      add("-Dcomposeai.cli.appHome=\$APPDIR/..")
+      add("-Dcomposeai.cli.launcher=$launcher")
+      // As the Unix start script does on Linux: `--desktop` names its window's X11 class.
+      if (os.get() == "linux") add("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+    }
+    val args = buildList {
+      add(File(jdk, "bin/jpackage$exe").path)
+      addAll(listOf("--type", installerType.get()))
+      addAll(listOf("--name", "android-simulator"))
+      addAll(listOf("--app-version", appVersion.get()))
+      addAll(listOf("--vendor", "Yuri Schimke"))
+      addAll(listOf("--description", "Run Android APKs on the JVM with Robolectric's simulator"))
+      addAll(listOf("--about-url", "https://github.com/yschimke/android-simulator"))
+      addAll(listOf("--input", input.path))
+      addAll(listOf("--main-jar", mainJar))
+      addAll(listOf("--main-class", "ee.schimke.composeai.cli.simulator.SimulatorMainKt"))
+      addAll(listOf("--runtime-image", runtime.path))
+      addAll(
+        listOf(
+          "--app-content",
+          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar").joinToString(",") {
+            File(dist, it).path
+          },
+        ),
+      )
+      javaOptions.forEach { addAll(listOf("--java-options", it)) }
+      addAll(listOf("--dest", File(work, "out").path))
+      when (os.get()) {
+        "linux" -> {
+          addAll(listOf("--linux-package-name", "android-simulator"))
+          addAll(listOf("--linux-app-category", "devel"))
+          addAll(listOf("--linux-deb-maintainer", "yuri@schimke.ee"))
+          // /usr/bin/android-simulator, from the postinst and prerm in packaging/jpackage/linux.
+          addAll(listOf("--resource-dir", File(work, "resources").path))
+        }
+        "mac" -> {
+          addAll(listOf("--mac-package-identifier", "ee.schimke.androidsimulator"))
+          addAll(listOf("--mac-package-name", "Android Simulator"))
+        }
+        "windows" -> {
+          // A command-line tool: its launcher keeps a console.
+          add("--win-console")
+          add("--win-dir-chooser")
+          // Fixed, so a newer MSI upgrades an older one in place.
+          addAll(listOf("--win-upgrade-uuid", "5f0c7e47-2a0e-4c1e-9f5b-7a1f2f8f0d3a"))
+        }
+      }
+    }
+    if (os.get() == "linux") {
+      files.copy {
+        from(resources)
+        into(File(work, "resources"))
+      }
+    }
+    exec.exec { commandLine(args) }
+  }
+}
+
+val currentOs: String =
+  System.getProperty("os.name").let {
+    when {
+      it.startsWith("Mac") -> "mac"
+      it.startsWith("Windows") -> "windows"
+      else -> "linux"
+    }
+  }
+
+tasks.register<PackageInstallerTask>("packageInstaller") {
+  group = "distribution"
+  description = "Builds this OS's installer of the CLI (deb, msi or dmg) with jpackage."
+  dependsOn(tasks.named("installDist"))
+  distribution.set(layout.buildDirectory.dir("install/android-simulator"))
+  os.set(currentOs)
+  installerType.set(
+    providers
+      .gradleProperty("installerType")
+      .orElse(
+        when (currentOs) {
+          "mac" -> "dmg"
+          "windows" -> "msi"
+          else -> "deb"
+        },
+      ),
+  )
+  jdkHome.set(
+    providers
+      .gradleProperty("jpackageJdk")
+      .orElse(providers.environmentVariable("JPACKAGE_JDK"))
+      .orElse(providers.systemProperty("java.home")),
+  )
+  // jpackage takes only numbers. On macOS it also rejects a major version of 0 in CFBundleVersion,
+  // so there every major is one more, as cadence does, keeping upgrades in order.
+  appVersion.set(
+    provider {
+      val parts = project.version.toString().substringBefore('-').split('.').map { it.toInt() }
+      val major = if (currentOs == "mac") parts[0] + 1 else parts[0]
+      listOf(major, parts.getOrElse(1) { 0 }, parts.getOrElse(2) { 0 }).joinToString(".")
+    },
+  )
+  workDir.set(layout.buildDirectory.dir("jpackage"))
+  resources.set(rootProject.layout.projectDirectory.dir("packaging/jpackage/$currentOs"))
 }

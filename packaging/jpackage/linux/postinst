@@ -1,0 +1,29 @@
+#!/bin/sh
+# postinst script for APPLICATION_PACKAGE
+#
+# jpackage's own template (jdk.jpackage's template.postinst), plus a link on the PATH:
+# /usr/bin/android-simulator -> the launcher in /opt. simulator/cli/build.gradle.kts passes this
+# directory as --resource-dir; jpackage fills in the upper-case placeholders.
+
+set -e
+
+package_type=deb
+LAUNCHER_AS_SERVICE_SCRIPTS
+
+case "$1" in
+    configure)
+DESKTOP_COMMANDS_INSTALL
+LAUNCHER_AS_SERVICE_COMMANDS_INSTALL
+        ln -sf /opt/android-simulator/bin/android-simulator /usr/bin/android-simulator
+    ;;
+
+    abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+    ;;
+esac
+
+exit 0

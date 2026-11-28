@@ -379,9 +379,21 @@ icon in `WM_HINTS`. macOS and Windows are covered by tests of what is written, n
 
 ![samples/desktop's launcher icon, drawn from its adaptive icon's vector foreground](evidence/simulator-desktop/launcher-icon.png)
 
-Not done: publishing the simulator CLI itself as deb/msi/dmg installers and an Arch `-bin` package,
-as cadence does. It is a command-line tool that needs a JDK 21 and an Android SDK beside it, so
-bundling a runtime buys little; the release tarball stays its distribution.
+The CLI itself is published as cadence publishes its app:
+
+| | cadence | android-simulator |
+|---|---|---|
+| Installers | `compose.desktop` `nativeDistributions` (jpackage): deb, msi, dmg | `:simulator-cli:packageInstaller` (jpackage): deb, msi, dmg |
+| Runtime | jlinked for the app | jlinked with every module and `bin/`, so the simulator JVM runs on the bundled Java 21 and needs no JDK beside it |
+| Versions | macOS major + 1 | the same |
+| Linux `PATH` | the AUR package's `/usr/bin` link | the `.deb`'s postinst links `/usr/bin/android-simulator` (`packaging/jpackage/linux`) |
+| CI | `desktop-package.yml`: ubuntu, windows, macos intel and arm | the same, staged as `android-simulator-<ver>-<platform>.<ext>` with `SHA256SUMS-<platform>` and attached to the draft release before it is published |
+| Arch | `-bin` PKGBUILD from the `.deb`, a pacman repo on the `pacman-repo` prerelease, the AUR when enabled | the same, from the release tarball on the system's Java (`java-runtime>=21`) |
+
+Unsigned, not notarised, no auto-update, as cadence. The `.deb` was installed and run here: the
+packaged CLI installed `samples/desktop` with no JDK configured, and the app ran in its window on the
+bundled runtime. The msi and dmg are built only by CI, and the PKGBUILD's `package()` was run against
+a local tarball but not through makepkg.
 
 ## Open questions
 

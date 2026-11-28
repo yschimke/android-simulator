@@ -7,6 +7,28 @@ paired phone + watch Data Layer, live reload, and desktop host builds of native 
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
 [`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
 
+## Downloads
+
+Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:
+
+| | |
+|---|---|
+| `android-simulator-<version>-linux-x64.deb` | Debian and Ubuntu: `/opt/android-simulator`, with `android-simulator` on the `PATH` |
+| `android-simulator-<version>-windows-x64.msi` | Windows: `Program Files\android-simulator\android-simulator.exe` |
+| `android-simulator-<version>-macos-arm64.dmg`, `-macos-x64.dmg` | macOS (Apple silicon, Intel): `android-simulator.app` |
+| `android-simulator-<version>.tar.gz` | any OS with Java 21: `bin/android-simulator` |
+| `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
+
+The installers bring their own Java 21, which runs the simulator too. Every way needs an Android
+SDK platform for the simulator's `android.jar` (`ANDROID_HOME` with `platforms/android-36`). On Arch
+Linux, the `android-simulator` pacman repository has `android-simulator-bin`; see
+[`docs/desktop-linux.md`](docs/desktop-linux.md), which also covers the `.deb`.
+
+The installers are unsigned and not notarised, and nothing updates itself: on macOS, open the app
+once from the Finder's context menu (Open) to get past Gatekeeper; uninstall through the OS's own
+package manager. `android-simulator desktop install <app.apk>` then gives an APK a launcher of its
+own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
+
 ## Modules
 
 - `simulator/core` — shared Robolectric simulator core, navigation, displays, inputs, networking,

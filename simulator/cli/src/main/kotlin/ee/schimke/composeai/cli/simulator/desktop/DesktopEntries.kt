@@ -167,7 +167,12 @@ internal object DesktopEntries {
    * cannot), then calls the simulator's batch file with the installed APK.
    */
   fun windowsLauncher(entry: DesktopInstaller.Entry): String = buildString {
-    val bat = entry.exec.first().let { if (it.endsWith(".bat")) it else "$it.bat" }
+    // The start script (`android-simulator.bat`), or an installer's `android-simulator.exe`.
+    val bat =
+      entry.exec.first().let {
+        if (it.endsWith(".bat", ignoreCase = true) || it.endsWith(".exe", ignoreCase = true)) it
+        else "$it.bat"
+      }
     append("@echo off\r\n")
     // The file is UTF-8; cmd reads a batch file a line at a time in the console's code page, so
     // switching it first makes the paths below (a non-ASCII user name) read as written.
