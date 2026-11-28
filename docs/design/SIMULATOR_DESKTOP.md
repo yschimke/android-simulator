@@ -507,6 +507,19 @@ where a device's would read garbage and stop. `WatchFaceClient` now reads all th
 `watchface op:status`'s `configurations` lists an androidx face's settings everywhere, not just
 in the desk clock.
 
+**A real WFF face: CASINO G-SHARK.** Opening a published Watch Face Format face (CASINO G-SHARK
+200M, `net.bonstio.watchface.gshark`, built from its source) found three things. Its debug APK
+carries a `classes.dex` with `hasCode="false"`, which detection now honours. Google's runtime is
+needed, and taken from an emulator on adb as needed; Wear OS 5's runtime crashes as its renderer
+starts (for any face), Wear OS 6.1's runs, once the simulator's Wear SDK has the watch face half
+of `AmbientManager` it calls (`AmbientComponentState.WatchFaceStateRegistry`,
+`AmbientOptions.makeWatchFaceOptions`, `Controller.isSystemInAmbient`). And its slots' default
+providers are phone and watch apps (Fitbit, Pixel Weather): the desktop's data now stands in for
+the weather and solar ones, by what the face asked for, instead of filling slots by position.
+Ambient on it costs 1.7% of a core.
+
+![CASINO G-SHARK as a desk clock: the desktop's sunrise and weather in its bays](evidence/simulator-desktop/desk-clock-gshark.png)
+
 **Idle.** No pointer over the face for 15 s (`--ambient-after`), the window minimized or hidden, or
 the screen locked: logind's `LockedHint` on Linux, `LogonUI.exe` running on Windows; macOS has no
 public answer without native code, and its locked screen has no pointer over the face anyway.

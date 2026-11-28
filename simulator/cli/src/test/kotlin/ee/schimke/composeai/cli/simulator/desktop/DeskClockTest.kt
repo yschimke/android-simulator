@@ -214,4 +214,14 @@ class DeskClockTest {
     assertEquals(0xFF000000.toInt(), canvas.getRGB(10, 50))
     assertEquals(0xFFFF0000.toInt(), canvas.getRGB(100, 50))
   }
+
+  @Test
+  fun `a wff face needs the runtime or the compiler, and says so`() {
+    val problem = OpenCommand.wffRunnerProblem(runtime = null, compiler = emptyList())!!
+    assertTrue("Wear OS emulator" in problem && "dwf-runtime install" in problem)
+    assertNull(
+      OpenCommand.wffRunnerProblem(File("/cache/DeclarativeWatchFaceRuntime.apk"), emptyList()),
+    )
+    assertNull(OpenCommand.wffRunnerProblem(null, listOf(File("/lib-rcjvm/rcjvm.jar"))))
+  }
 }
