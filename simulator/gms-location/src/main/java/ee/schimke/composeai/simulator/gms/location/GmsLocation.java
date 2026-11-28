@@ -669,7 +669,8 @@ public final class GmsLocation {
               fireGeofenceTransition(entry, GEOFENCE_TRANSITION_ENTER, current);
             }
             if ((initialTrigger & GEOFENCE_TRANSITION_DWELL) != 0
-                && (entry.transitionTypes & GEOFENCE_TRANSITION_DWELL) != 0) {
+                && (entry.transitionTypes & GEOFENCE_TRANSITION_DWELL) != 0
+                && entry.loiteringDelayMs <= 0) {
               entry.dwelled = true;
               fireGeofenceTransition(entry, GEOFENCE_TRANSITION_DWELL, current);
             }
