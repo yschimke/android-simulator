@@ -18,6 +18,12 @@ checks, from the default process, what a device guarantees across them, each log
 | running processes | `getRunningAppProcesses()` lists both |
 | receiver in :remote | an explicit broadcast to the receiver runs in `:remote` |
 
+Its Kill remote button then has the `:remote` service kill its own process
+(`Process.killProcess(myPid())`), and checks what the default process hears, ending with `DONE kill
+<passed>/<total>`: `binderDied` on the service's binder, `onServiceDisconnected`, the connection
+(`BIND_AUTO_CREATE`) bound again to a new `:remote` with another pid, and the provider answering from
+that one.
+
 It is the fixture for `AppSimulatorLauncherTest`'s multi-process run:
 
 ```

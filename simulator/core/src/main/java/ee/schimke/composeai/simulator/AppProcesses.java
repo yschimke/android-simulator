@@ -158,6 +158,37 @@ public final class AppProcesses {
    * {@code ActivityManager.getRunningAppProcesses()}: the app's processes running now, as a device
    * lists an app's own. Updated as they join and leave the bus.
    */
+  private static final String EXIT = "processExit";
+
+  /**
+   * {@code Process.killProcess(pid)} of one of the app's processes other than its default one, as
+   * the app may kill its own: this one's JVM ends (its peers hear it die), or another's is told to.
+   * True when [pid] is such a process; the default process, like an app alone, keeps Robolectric's
+   * record of the call and runs on.
+   */
+  public static boolean kill(int pid) {
+    if (!multi()) return false;
+    if (pid == android.os.Process.myPid()) {
+      if (isMain()) return false;
+      System.err.println("process " + current() + ": killed");
+      System.out.flush();
+      Runtime.getRuntime().halt(0);
+      return true;
+    }
+    String process = DeviceBus.addressOf(pid);
+    if (process == null || packageName == null || !process.startsWith(packageName + ":")) {
+      return false;
+    }
+    DeviceBus.request(process, EXIT, new org.json.JSONObject());
+    return true;
+  }
+
+  /** Answers another of the app's processes' {@link #kill} of this one. */
+  static void serve() {
+    if (!multi() || isMain()) return;
+    DeviceBus.on(EXIT, (from, body, reply) -> kill(android.os.Process.myPid()));
+  }
+
   /** The running processes again, after one joined or left the bus. */
   static void refresh() {
     Application current = app;

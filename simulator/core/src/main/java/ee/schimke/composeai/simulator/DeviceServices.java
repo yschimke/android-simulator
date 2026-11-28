@@ -60,13 +60,24 @@ public final class DeviceServices {
   /** The bindings other apps made to this app's services, by their id. */
   private static final Map<String, Served> served = new ConcurrentHashMap<>();
 
+  /** A connection of this app's to another app's service, and what binding it again takes. */
   private static final class Binding {
     final String owner;
     final long id;
+    final Intent intent;
+    final int flags;
+    final Executor deliver;
+    /** Set once connected; the binder the connection holds. */
+    volatile ComponentName component;
 
-    Binding(String owner, long id) {
+    volatile Remote remote;
+
+    Binding(String owner, long id, Intent intent, int flags, Executor deliver) {
       this.owner = owner;
       this.id = id;
+      this.intent = intent;
+      this.flags = flags;
+      this.deliver = deliver;
     }
   }
 
@@ -172,11 +183,18 @@ public final class DeviceServices {
   public static boolean bind(
       Intent service, ServiceConnection connection, int flags, Executor executor) {
     checkAccess(service, "bind to");
-    String owner = ownerOf(service);
-    long id = nextBinding.getAndIncrement();
-    outgoing.put(connection, new Binding(owner, id));
     Executor deliver =
         executor != null ? executor : new Handler(Looper.getMainLooper())::post;
+    connect(connection, ownerOf(service), new Intent(service), flags, deliver);
+    return true;
+  }
+
+  /** Binds [connection] to [owner]'s service: anew, or again once its process restarted. */
+  private static void connect(
+      ServiceConnection connection, String owner, Intent service, int flags, Executor deliver) {
+    long id = nextBinding.getAndIncrement();
+    Binding binding = new Binding(owner, id, service, flags, deliver);
+    outgoing.put(connection, binding);
     DeviceBus.request(
             owner,
             BIND,
@@ -192,16 +210,61 @@ public final class DeviceServices {
               ComponentName component = ComponentName.unflattenFromString(name);
               deliver.execute(
                   () -> {
-                    if (!outgoing.containsKey(connection)) return;
+                    if (outgoing.get(connection) != binding) return;
+                    binding.component = component;
                     if (answer.optBoolean("nullBinding")) {
                       connection.onNullBinding(component);
                     } else {
-                      connection.onServiceConnected(
-                          component, new Remote(owner, id, Protocol.string(answer, "token")));
+                      binding.remote = new Remote(owner, id, Protocol.string(answer, "token"));
+                      connection.onServiceConnected(component, binding.remote);
                     }
                   });
             });
-    return true;
+  }
+
+  /**
+   * [gone], an app or process whose JVM ended, as the binder driver reports a process's death: its
+   * services' binders this app holds die (their {@code linkToDeath} recipients hear {@code
+   * binderDied}), each connection to one hears {@code onServiceDisconnected}, and one bound with
+   * {@code BIND_AUTO_CREATE} is bound again, which starts the process again where it can be, and
+   * hears {@code onServiceConnected} once more. The bindings [gone] made to this app's services
+   * are unbound, as the system unbinds a dead client's.
+   */
+  private static void gone(String gone) {
+    for (Map.Entry<ServiceConnection, Binding> e : outgoing.entrySet()) {
+      Binding binding = e.getValue();
+      if (!binding.owner.equals(gone)) continue;
+      ServiceConnection connection = e.getKey();
+      Remote remote = binding.remote;
+      if (remote != null) BinderParcels.died(remote);
+      ComponentName component = binding.component;
+      binding.deliver.execute(
+          () -> {
+            if (outgoing.get(connection) != binding) return;
+            if (component != null) connection.onServiceDisconnected(component);
+            if ((binding.flags & android.content.Context.BIND_AUTO_CREATE) != 0) {
+              connect(connection, binding.owner, binding.intent, binding.flags, binding.deliver);
+            } else {
+              outgoing.remove(connection);
+            }
+          });
+    }
+    Application current = app;
+    if (current == null) return;
+    new Handler(Looper.getMainLooper())
+        .post(
+            () -> {
+              for (String key : new java.util.ArrayList<>(served.keySet())) {
+                if (!key.startsWith(gone + "/")) continue;
+                Served binding = served.remove(key);
+                if (binding == null) continue;
+                current.unbindService(binding.connection);
+                Navigator navigator = Navigator.current();
+                if (navigator != null && binding.binder != null) {
+                  navigator.unbindService(binding.intent);
+                }
+              }
+            });
   }
 
   /** {@code unbindService}: true when [connection] was bound to another app's service. */
@@ -232,9 +295,23 @@ public final class DeviceServices {
       this.token = token;
     }
 
+    /** Set when the service's process died ({@link #gone}). */
+    volatile boolean dead;
+
+    @Override
+    public boolean isBinderAlive() {
+      return !dead;
+    }
+
+    @Override
+    public boolean pingBinder() {
+      return !dead;
+    }
+
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
+      if (dead) throw new DeadObjectException(owner + " died");
       java.util.concurrent.CompletableFuture<JSONObject> answer =
           DeviceBus.request(
               owner,
@@ -274,6 +351,8 @@ public final class DeviceServices {
   /** Runs the other apps' starts, stops, binds and calls of this app's services. */
   static void serve(Application app) {
     DeviceServices.app = app;
+    DeviceBus.onGone(DeviceServices::gone);
+    AppProcesses.serve();
     BinderParcels.serve(app);
     PendingIntentTokens.serve(app);
     DeviceBus.on(

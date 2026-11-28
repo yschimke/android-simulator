@@ -792,12 +792,27 @@ class AppSimulatorLauncherTest {
         awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
           lines().any { it.startsWith("DONE remote ") }
         }
+        assertTrue(session.isRunning(remote), "the call into :remote started it")
+        assertEquals(2, session.pids().size, "two JVMs, one per process")
+        // :remote kills itself: the default process hears it die, binds again, and a new :remote
+        // starts.
+        val firstPids = session.pids(remote)
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("text", "Kill remote")
+          },
+        )
+        awaitTrue("the kill checks never finished: ${lines().takeLast(5)}") {
+          lines().any { it.startsWith("DONE kill ") }
+        }
         val results = lines()
         File(e2e, "multiprocess-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
-        assertTrue(results.count { it.startsWith("PASS") } >= 11, "$results")
-        assertTrue(session.isRunning(remote), "the call into :remote started it")
-        assertEquals(2, session.pids().size, "two JVMs, one per process")
+        assertTrue(results.count { it.startsWith("PASS") } >= 15, "$results")
+        assertTrue(session.isRunning(remote), ":remote started again")
+        assertTrue(session.pids(remote) != firstPids, "a new :remote JVM")
       }
   }
 

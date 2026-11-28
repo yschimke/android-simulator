@@ -281,6 +281,14 @@ public final class SimulatorSandbox {
     ReflectionHelpers.callInstanceMethod(
         shadows,
         "addShadowClass",
+        ClassParameter.from(String.class, "android.os.Process"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowProcess"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
         ClassParameter.from(String.class, "android.app.PendingIntent"),
         ClassParameter.from(
             String.class,

@@ -69,6 +69,7 @@ final class BinderParcels {
   /** Runs the other apps' calls into this app's binders. */
   static void serve(Application application) {
     app = application;
+    DeviceBus.onGone(BinderParcels::gone);
     DeviceBus.onBinderThread(
         TRANSACT,
         (from, body, reply) -> {
@@ -234,11 +235,46 @@ final class BinderParcels {
     return peers.computeIfAbsent(token, t -> new Peer(t, owner, id));
   }
 
+  /**
+   * [gone], an app or process whose JVM ended: the binders of its this app holds die, their {@code
+   * linkToDeath} recipients hearing {@code binderDied}, and the next token of it is a new proxy.
+   */
+  private static void gone(String gone) {
+    for (Peer peer : new java.util.ArrayList<>(peers.values())) {
+      if (!peer.owner.equals(gone)) continue;
+      peers.remove(peer.token);
+      peer.dead = true;
+      died(peer);
+    }
+  }
+
+  /** Tells [binder]'s {@code linkToDeath} recipients that it died, on a binder thread. */
+  static void died(Binder binder) {
+    org.robolectric.shadows.ShadowBinder shadow = org.robolectric.shadow.api.Shadow.extract(binder);
+    for (IBinder.DeathRecipient recipient : shadow.getDeathRecipients()) {
+      Thread thread =
+          new Thread(
+              () -> {
+                try {
+                  recipient.binderDied(binder);
+                } catch (RuntimeException e) {
+                  System.err.println("binderDied: " + e);
+                }
+              },
+              "binder-died");
+      thread.setDaemon(true);
+      thread.start();
+    }
+  }
+
   /** Another app's binder, as this app holds it. */
   static final class Peer extends Binder {
     final String token;
     private final String owner;
     private final long id;
+
+    /** Set when its app or process died ({@link #gone}). */
+    volatile boolean dead;
 
     Peer(String token, String owner, long id) {
       this.token = token;
@@ -249,6 +285,7 @@ final class BinderParcels {
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
+      if (dead) throw new DeadObjectException(owner + " died");
       JSONObject request =
           new Protocol.Json()
               .put("binder", id)
@@ -264,7 +301,7 @@ final class BinderParcels {
 
     @Override
     public boolean isBinderAlive() {
-      return DeviceBus.isRunning(owner);
+      return !dead && DeviceBus.isRunning(owner);
     }
 
     @Override

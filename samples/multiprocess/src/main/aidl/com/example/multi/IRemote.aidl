@@ -11,4 +11,6 @@ interface IRemote {
     Note edit(in Note note);
     /** The lines in the shared files directory's log, as this process reads them. */
     String readLog();
+    /** Kills this process, as an app may kill its own: the caller hears it die. */
+    oneway void die();
 }

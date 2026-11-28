@@ -2488,6 +2488,12 @@ What the apps share:
   its own call does not deadlock. One object is one proxy in each app, so `RemoteCallbackList`
   recognises a callback registered twice or unregistered; a proxy whose app has gone fails with
   `DeadObjectException`.
+- **Death.** When an app or process ends (its JVM exits, or `Process.killProcess` of one of an
+  app's other processes), the others hear it as from the binder driver: the `linkToDeath`
+  recipients of its binders get `binderDied`, a connection to its service gets
+  `onServiceDisconnected` and, bound with `BIND_AUTO_CREATE`, is bound again (which starts the
+  app or process again where it starts on demand) and gets `onServiceConnected`; the bindings it
+  made to the others' services are unbound.
 - **PendingIntents.** A `PendingIntent` an app hands another (in an intent's extras, a service
   call, a result) reaches it as a stand-in whose `getCreatorPackage()` and `getCreatorUid()` name
   the app that made it; each `send` goes back to that app, which sends its own as the system sends
@@ -2540,7 +2546,9 @@ receiver. Each process:
   the device's bus, as the binder reaches it: its AIDL arguments are marshalled (an `in` argument
   is a copy), `Stub.asInterface` gives a proxy, and `Binder.getCallingPid()` is the caller's.
 
-`ActivityManager.getRunningAppProcesses()` lists the app's processes running now. Activities stay in
+`ActivityManager.getRunningAppProcesses()` lists the app's processes running now.
+`Process.killProcess` of one of the app's other processes ends its JVM, as on a device: what was
+bound to it hears it die ([above](#several-apps-on-one-device)), and the next call starts it again. Activities stay in
 the default process, whatever `android:process` they declare. With `--control stdio` each other
 process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
 `AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before.

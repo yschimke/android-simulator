@@ -140,6 +140,60 @@ class MainActivity : Activity() {
     )
   }
 
+  /**
+   * The `:remote` process dies, killed by its own service: a death recipient and the connection
+   * hear of it, the connection (BIND_AUTO_CREATE) is bound again to a new process, and the provider
+   * answers from that one.
+   */
+  private fun kill() {
+    passed = 0
+    total = 0
+    var died = false
+    var disconnected = false
+    var firstPid = 0
+    var secondPid = 0
+    val connection =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          val remote = IRemote.Stub.asInterface(binder)
+          if (firstPid == 0) {
+            firstPid = remote.pid()
+            binder.linkToDeath({ died = true }, 0)
+            remote.die()
+          } else {
+            secondPid = runCatching { remote.pid() }.getOrDefault(-1)
+          }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+          disconnected = true
+        }
+      }
+    bindService(Intent(this, RemoteService::class.java), connection, BIND_AUTO_CREATE)
+    main.postDelayed(
+      {
+        expect("binderDied", died, true)
+        expect("onServiceDisconnected", disconnected, true)
+        check("bound again to a new process") {
+          require(secondPid > 0 && secondPid != firstPid) { "pids $firstPid then $secondPid" }
+          secondPid
+        }
+        check("provider answers from the new process") {
+          val pid =
+            contentResolver
+              .call(Uri.parse("content://com.example.multi.remote"), "where", null, null)!!
+              .getInt("pid")
+          require(pid == secondPid) { "pid $pid, the service's $secondPid" }
+        }
+        unbindService(connection)
+        val line = "DONE kill $passed/$total"
+        Log.i(TAG, line)
+        log.append(line + "\n")
+      },
+      15000,
+    )
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     log = TextView(this).apply { setTextColor(Color.WHITE) }
@@ -155,6 +209,13 @@ class MainActivity : Activity() {
                 text = "Run"
                 isAllCaps = false
                 setOnClickListener { run() }
+              },
+            )
+            addView(
+              Button(this@MainActivity).apply {
+                text = "Kill remote"
+                isAllCaps = false
+                setOnClickListener { kill() }
               },
             )
             addView(log)

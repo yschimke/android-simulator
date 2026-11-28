@@ -98,6 +98,14 @@ public final class DeviceBus {
   /** The pids of the apps and processes heard from, by address. */
   private static final Map<String, Integer> pids = new ConcurrentHashMap<>();
 
+  /** The app or process whose pid is [pid], as its frames said; null when none is known. */
+  static String addressOf(int pid) {
+    for (Map.Entry<String, Integer> e : pids.entrySet()) {
+      if (e.getValue() == pid) return e.getKey();
+    }
+    return null;
+  }
+
   /** The pid of [address], as its frames said; 0 when it has not been heard from. */
   static int pidOf(String address) {
     Integer pid = pids.get(address);
@@ -141,6 +149,17 @@ public final class DeviceBus {
    */
   static CompletableFuture<JSONObject> whenRunning(String packageName) {
     return request(packageName, PING, new JSONObject());
+  }
+
+  private static final java.util.List<java.util.function.Consumer<String>> goneListeners =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /**
+   * Hears, on the bus's reader thread, each app or process that leaves the device (its JVM ended),
+   * as a device's binder driver reports a process's death.
+   */
+  static void onGone(java.util.function.Consumer<String> listener) {
+    goneListeners.add(listener);
   }
 
   /** Handles requests of [op] from now on. */
@@ -248,6 +267,13 @@ public final class DeviceBus {
       running.remove(gone);
       pids.remove(gone);
       AppProcesses.refresh();
+      for (java.util.function.Consumer<String> listener : goneListeners) {
+        try {
+          listener.accept(gone);
+        } catch (RuntimeException e) {
+          System.err.println("device bus: " + gone + " gone: " + e);
+        }
+      }
       for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
         if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
           e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));

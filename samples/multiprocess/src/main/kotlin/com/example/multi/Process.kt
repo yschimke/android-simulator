@@ -65,6 +65,10 @@ class RemoteService : Service() {
       }
 
       override fun readLog(): String = File(filesDir, "processes.log").readText()
+
+      override fun die() {
+        Process.killProcess(Process.myPid())
+      }
     }
 
   override fun onCreate() {
@@ -129,5 +133,7 @@ class LocalService : Service() {
       override fun edit(note: Note): Note = note.also { it.text += " (edited locally)" }
 
       override fun readLog(): String = ""
+
+      override fun die() {}
     }
 }
