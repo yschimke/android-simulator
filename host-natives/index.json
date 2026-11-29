@@ -1305,7 +1305,42 @@
       "release": {
         "recipe": "rive"
       },
-      "builds": []
+      "builds": [
+        {
+          "version": "11.17.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-linux-x86_64.tar.gz",
+              "sha256": "8c645674e3b9db75ccb675263dfbc8313260c475a3cb530b734cdbb816c70a65",
+              "entry": "librive-android.so"
+            },
+            "macos-arm64": {
+              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            },
+            "macos-x86_64": {
+              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            }
+          },
+          "androidBuildIds": [
+            "0b347d88cfad0eb37697a5f5822fa03e0a4ed6f3",
+            "3f5254508de5229fbf7d2dd2cba1e4f19d947c41",
+            "84ec72273837387209018fb413aa87f2c15503ca",
+            "a0ae6e00d78f601f03238fa6b665d8f80fb48c3b"
+          ]
+        }
+      ]
     }
   ]
 }
