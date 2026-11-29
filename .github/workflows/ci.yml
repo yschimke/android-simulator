@@ -57,6 +57,17 @@ jobs:
       - name: Run unit tests and package distribution
         run: ./gradlew check :simulator-cli:distTar
 
+      - name: Run the USB sample's androidTest suite in the simulator
+        run: |
+          set -euo pipefail
+          ./gradlew :simulator-cli:installDist :samples:usb:assembleDebug :samples:usb:assembleDebugAndroidTest
+          # The simulator runs on Java 21; the runner image has one beside the build's 17.
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator \
+            samples/usb/build/outputs/apk/debug/usb-debug.apk \
+            --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
+            --sdk 36 --test-json build/usb-tests.json
+
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'
 

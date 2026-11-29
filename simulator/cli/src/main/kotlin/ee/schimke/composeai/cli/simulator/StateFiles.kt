@@ -138,12 +138,22 @@ internal object StateFiles {
 
   /**
    * A scenario's `launch` ([ScenarioRunner.ScenarioSpec.launch]) as flags, checked as a state
-   * file's are; `false` leaves a switch out.
+   * file's are. A flag set `false` maps to null: [layerLaunch] keeps it, so it takes a later
+   * layer's (a fixture's) switch off without adding one.
    */
-  fun launchFlags(value: JsonObject, origin: String): Map<String, List<String>> =
-    parseLaunch(value, origin, "a scenario")
-      .mapNotNull { (flag, values) -> values?.let { flag to it } }
-      .toMap(LinkedHashMap())
+  fun launchFlags(value: JsonObject, origin: String): Map<String, List<String>?> =
+    parseLaunch(value, origin, "a scenario").toMap(LinkedHashMap())
+
+  /**
+   * [layers] of launch flags, the first with a flag winning: a null value takes the flag off for
+   * the layers after it and is left out of the result.
+   */
+  fun layerLaunch(vararg layers: Map<String, List<String>?>): Map<String, List<String>> {
+    val out = LinkedHashMap<String, List<String>?>()
+    // Not putIfAbsent: it treats a null (taken-off) entry as absent.
+    for (layer in layers) for ((flag, values) in layer) if (flag !in out) out[flag] = values
+    return out.mapNotNull { (flag, values) -> values?.let { flag to it } }.toMap(LinkedHashMap())
+  }
 
   /** [value]'s flags in order, each with its values: none for a switch, null to take one off. */
   private fun parseLaunch(

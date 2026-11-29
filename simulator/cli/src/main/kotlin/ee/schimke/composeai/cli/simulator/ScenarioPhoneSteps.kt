@@ -24,6 +24,8 @@ internal class ScenarioPhoneSteps(
   /** The launch's `--browser` mode: `none`, `script`, `host` or `device`. */
   private val browserMode: String,
   private val clock: () -> Long = System::currentTimeMillis,
+  /** The launch topology's device aliases, read as each event wait runs ([fromDevice]). */
+  private val aliases: () -> Map<String, String> = { emptyMap() },
 ) {
 
   /** Where a step acts: its `device` and, when it gives a number, its `display`. */
@@ -106,6 +108,7 @@ internal class ScenarioPhoneSteps(
         events
           .firstOrNull {
             (it["event"] as? JsonPrimitive)?.contentOrNull == eventName &&
+              fromDevice(it, target.device, aliases()) &&
               ScenarioRunner.subsetMatches(it, fields)
           }
           ?.let {
@@ -214,6 +217,24 @@ internal class ScenarioPhoneSteps(
       setOf("text", "desc", "textContains", "descContains", "resourceId", "cls", "clickable")
     private val WAIT_KEYS = setOf("event", "timeoutMs", "pollMs", "new")
     private val STEP_KEYS = setOf("settle", "device")
+
+    /**
+     * Whether [event] is [device]'s: in a paired launch an event names its device (`watch`, or
+     * `phone/<package>` for one of a device's apps). A step without a device, or an event that
+     * names none (a one-device launch), matches. [aliases] are the topology's
+     * ([LaunchTopology.names], as `PairedLaunch` routes commands): a package or a device standing
+     * for an app's name, so `device: com.example` matches that app's `phone` or
+     * `phone/com.example`.
+     */
+    fun fromDevice(
+      event: JsonObject,
+      device: String?,
+      aliases: Map<String, String> = emptyMap(),
+    ): Boolean {
+      if (device == null) return true
+      val from = (event["device"] as? JsonPrimitive)?.contentOrNull ?: return true
+      return listOfNotNull(device, aliases[device]).any { from == it || from.startsWith("$it/") }
+    }
 
     /** The selectors to try in order for a label, or the one a selector object gives. */
     fun selectorsFor(spec: JsonElement): List<Map<String, JsonElement>> {
