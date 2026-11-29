@@ -892,7 +892,7 @@ public final class ApkClassConverter {
      * <init>} methods along the super chain satisfies both {@code T_NEW} and the JVM verifier.
      */
     private void normalizeInlinedConstructors(IrMethod irMethod) {
-      Map<Local, String> newTypes = new HashMap<>();
+      Map<Local, String> newTypes = allocatedTypes(irMethod);
       Set<Local> thisLocals = new HashSet<>();
       boolean changed = true;
       while (changed) {
@@ -902,15 +902,10 @@ public final class ApkClassConverter {
               && s.getOp1().vt == Value.VT.LOCAL) {
             Local lhs = (Local) s.getOp1();
             Value rhs = s.getOp2();
-            if (rhs.vt == Value.VT.NEW) {
-              String type = ((NewExpr) rhs).type;
-              changed |= !type.equals(newTypes.put(lhs, type));
-            } else if (rhs.vt == Value.VT.THIS_REF) {
+            if (rhs.vt == Value.VT.THIS_REF) {
               changed |= thisLocals.add(lhs);
-            } else if (rhs instanceof Local src) {
-              String type = newTypes.get(src);
-              if (type != null) changed |= !type.equals(newTypes.put(lhs, type));
-              if (thisLocals.contains(src)) changed |= thisLocals.add(lhs);
+            } else if (rhs instanceof Local src && thisLocals.contains(src)) {
+              changed |= thisLocals.add(lhs);
             }
           }
         }
@@ -968,6 +963,87 @@ public final class ApkClassConverter {
           }
         }
       }
+    }
+
+    /**
+     * The type each local holds when the only values that ever reach it are new, uninitialized
+     * instances of one class: the {@code new-instance} itself, and every local it is copied to,
+     * through moves and phis alike. R8 hoists a {@code new-instance} away from its constructor
+     * call, so the instance can cross branches and loops (a merge, a loop's back edge) before
+     * {@code <init>}; in the IR those are phis, kept on each label rather than in the statements.
+     *
+     * <p>A local's type is the meet of its definitions' (dataflow over its sources only, so what
+     * the instance is merged with after its constructor does not count): a {@code new} is its
+     * class, a copy or a phi its sources' meet, anything else a conflict. Unknown meets a class as
+     * that class, two classes meet as a conflict, and a local left unknown (a loop that only feeds
+     * itself) or in conflict holds no type.
+     */
+    static Map<Local, String> allocatedTypes(IrMethod irMethod) {
+      Map<Local, List<Value>> defs = new HashMap<>();
+      for (Stmt s : irMethod.stmts) {
+        if (s instanceof LabelStmt label && label.phis != null) {
+          for (AssignStmt phi : label.phis) {
+            if (phi.getOp1() instanceof Local lhs) {
+              defs.computeIfAbsent(lhs, k -> new ArrayList<>()).add(phi.getOp2());
+            }
+          }
+        }
+        if ((s.st == Stmt.ST.ASSIGN || s.st == Stmt.ST.IDENTITY)
+            && s.getOp1() != null
+            && s.getOp1().vt == Value.VT.LOCAL) {
+          defs.computeIfAbsent((Local) s.getOp1(), k -> new ArrayList<>()).add(s.getOp2());
+        }
+      }
+      // Lattice: absent = unknown; a class name; CONFLICT.
+      Map<Local, String> state = new HashMap<>();
+      boolean changed = true;
+      while (changed) {
+        changed = false;
+        for (Map.Entry<Local, List<Value>> def : defs.entrySet()) {
+          String met = state.get(def.getKey());
+          if (CONFLICT.equals(met)) continue;
+          for (Value value : def.getValue()) {
+            met = meet(met, sourceType(value, state));
+            if (CONFLICT.equals(met)) break;
+          }
+          if (met != null && !met.equals(state.get(def.getKey()))) {
+            state.put(def.getKey(), met);
+            changed = true;
+          }
+        }
+      }
+      Map<Local, String> types = new HashMap<>();
+      for (Map.Entry<Local, String> entry : state.entrySet()) {
+        if (!CONFLICT.equals(entry.getValue())) types.put(entry.getKey(), entry.getValue());
+      }
+      return types;
+    }
+
+    /** {@link #allocatedTypes}' conflict: a local that may hold something else. */
+    private static final String CONFLICT = "<conflict>";
+
+    /** What [value] contributes to the local it defines: a class, unknown (null), or a conflict. */
+    private static String sourceType(Value value, Map<Local, String> state) {
+      if (value == null) return CONFLICT;
+      if (value.vt == Value.VT.NEW) return ((NewExpr) value).type;
+      if (value instanceof Local src) return state.get(src);
+      if (value.vt == Value.VT.PHI) {
+        Value[] ops = value.getOps();
+        if (ops == null) return CONFLICT;
+        String met = null;
+        for (Value op : ops) {
+          met = meet(met, op instanceof Local src ? state.get(src) : CONFLICT);
+          if (CONFLICT.equals(met)) return CONFLICT;
+        }
+        return met;
+      }
+      return CONFLICT;
+    }
+
+    private static String meet(String a, String b) {
+      if (a == null) return b;
+      if (b == null) return a;
+      return a.equals(b) ? a : CONFLICT;
     }
 
     private static int rewriteToBridgeInit(

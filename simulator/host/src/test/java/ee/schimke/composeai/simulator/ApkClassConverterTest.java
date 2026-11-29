@@ -958,6 +958,82 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void anInlinedConstructorCallAfterALoopOrABranchStillLoads() throws Exception {
+    Path platform = emptyJar();
+    // R8 inlines a constructor that only calls super() into its callers and hoists the
+    // `new-instance`: the uninitialized instance is moved through registers, around a loop and
+    // across a branch, before `Object.<init>` is called on it. In the IR it reaches that call
+    // through phis, so the rewrite to a constructor of the class's own must follow them. And a
+    // new instance merged after its constructor with another (a cached one) is still rewritten.
+    String holder =
+        """
+        .class public final Lapp/Holder;
+        .super Ljava/lang/Object;
+        .field public value:I
+        """;
+    String caller =
+        """
+        .class public Lapp/Caller;
+        .super Ljava/lang/Object;
+        .method public static loop(I)I
+          .registers 5
+          new-instance v0, Lapp/Holder;
+          const/4 v1, 0
+          :head
+          if-ge v1, p0, :done
+          move-object v2, v0
+          add-int/lit8 v1, v1, 1
+          move-object v0, v2
+          goto :head
+          :done
+          invoke-direct {v0}, Ljava/lang/Object;-><init>()V
+          iput v1, v0, Lapp/Holder;->value:I
+          iget v3, v0, Lapp/Holder;->value:I
+          return v3
+        .end method
+        .method public static cached(Lapp/Holder;)I
+          .registers 3
+          if-nez p0, :have
+          new-instance v0, Lapp/Holder;
+          invoke-direct {v0}, Ljava/lang/Object;-><init>()V
+          const/16 v1, 42
+          iput v1, v0, Lapp/Holder;->value:I
+          move-object p0, v0
+          :have
+          iget v1, p0, Lapp/Holder;->value:I
+          return v1
+        .end method
+        .method public static branch(I)I
+          .registers 4
+          new-instance v0, Lapp/Holder;
+          if-eqz p0, :other
+          move-object v1, v0
+          goto :join
+          :other
+          move-object v1, v0
+          :join
+          invoke-direct {v1}, Ljava/lang/Object;-><init>()V
+          iput p0, v1, Lapp/Holder;->value:I
+          iget v2, v1, Lapp/Holder;->value:I
+          return v2
+        .end method
+        """;
+    Path apk = apk("inlined-loop.apk", holder, caller);
+    Path jar = temp.getRoot().toPath().resolve("inlined-loop.jar");
+    ApkClassConverter.Summary summary = ApkClassConverter.convert(apk, jar, platform, null);
+    assertEquals(0, summary.failedMethods);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null)) {
+      Class<?> c = loader.loadClass("app.Caller");
+      assertEquals(3, c.getMethod("loop", int.class).invoke(null, 3));
+      assertEquals(7, c.getMethod("branch", int.class).invoke(null, 7));
+      assertEquals(0, c.getMethod("branch", int.class).invoke(null, 0));
+      // The new instance merged afterwards with one the caller passed: only its sources count.
+      Class<?> holderClass = loader.loadClass("app.Holder");
+      assertEquals(42, c.getMethod("cached", holderClass).invoke(null, (Object) null));
+    }
+  }
+
+  @Test
   public void inlinedAncestorConstructorSkipsExistingSubclassConstructorsWithSameDescriptor()
       throws Exception {
     Path platform = emptyJar();

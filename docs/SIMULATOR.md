@@ -224,14 +224,22 @@ defines about 7,400 hidden `LambdaForm` classes of Robolectric's invokedynamic i
 which no archive can hold.
 
 **Converting dex.** `ApkClassConverter` runs [dex2jar](https://github.com/ThexXTURBOXx/dex2jar)
-over every `classes*.dex`, with two repairs of its own:
+over every `classes*.dex`, with three repairs of its own:
 
 - an integer comparison with the zero on the left (`if-le 0, x`) is mirrored before code
   generation, which dex2jar gets backwards: it loads `x` and keeps the operator, so `0 <= x`
   became `x <= 0`. Compose's `MutableVector.contains` has that shape, and Now in Android's UI froze
   on the `ArrayIndexOutOfBoundsException` that followed;
 - a class dex2jar cannot translate with debug info is translated again without it (Now in
-  Android has one).
+  Android has one);
+- a constructor R8 inlined is called again through the class's own. R8 drops a constructor that
+  only calls its superclass's, and calls that one directly on the `new` instance (`new-instance
+  Lz80;` then `invoke-direct Ljava/lang/Object;-><init>`), often after moving the instance around
+  a loop or across a branch first. ART accepts it; a JVM rejects it ("Call to wrong `<init>`
+  method"), and dex2jar then writes `new java/lang/Object` in place of the class. The instance is
+  followed back through its moves and phis to its one `new`, the call is pointed at a forwarding
+  constructor synthesised on the class, and an instance that might be anything else is left as
+  it is. An R8-shrunk Compose app has hundreds of these (the system apps' clock, 704 sites).
 
 Then an ASM pass makes the output acceptable to a *verifying* JVM:
 
@@ -1142,7 +1150,7 @@ A bundle that another simulator made is skipped, with a line on stderr, and the 
 They are built from `system-apps/` with `-Pandroid-simulator.systemApps=true`, which the release,
 its installers and CI pass (`:simulator-cli:stageSystemApps`, on the Java 21 of
 `COMPOSE_PREVIEW_SIMULATOR_JAVA` or `-PsimulatorJava`); a plain `installDist` leaves them out. They
-are not shrunk: the converter does not yet translate every R8-optimised Compose method.
+are shrunk with R8, as a release build is, which keeps each bundle at about 3.5 MB.
 
 The `startActivity` command (`am start`) starts a stand-in's intent the same way, as if the app on
 screen had started it, and replies with the stand-in that took it
