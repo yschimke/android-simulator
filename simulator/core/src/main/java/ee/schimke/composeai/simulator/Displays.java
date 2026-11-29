@@ -49,6 +49,7 @@ import javax.swing.WindowConstants;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowDisplayManager;
 import org.robolectric.shadows.ShadowLooper;
@@ -720,9 +721,14 @@ public final class Displays {
     }
     List<Root> roots = roots(id, hidden());
     if (event instanceof KeyEvent) {
+      KeyEvent key = (KeyEvent) event;
+      boolean glasses = GlassesTouchpad.isGlassesDisplay(id);
+      // The glasses' D-pad sends the D-pad keys there, and nobody touches that display.
+      if (glasses) key = GlassesTouchpad.fromDpad(RuntimeEnvironment.getApplication(), key, id);
       for (Root root : roots) {
         if (root.focusable()) {
-          root.view.dispatchKeyEvent((KeyEvent) event);
+          if (glasses && root.view.isInTouchMode()) leaveTouchMode(root);
+          root.view.dispatchKeyEvent(key);
           break;
         }
       }
@@ -841,6 +847,23 @@ public final class Displays {
    */
   public static int routeOf(InputEvent event) {
     return event instanceof KeyEvent ? focusedDisplay : Display.DEFAULT_DISPLAY;
+  }
+
+  /**
+   * The display whose simulator window [component] is in: a secondary display's window, or
+   * Robolectric's own (the default display's); null for any other window.
+   */
+  static Integer displayOf(java.awt.Component component) {
+    for (java.awt.Component c = component; c != null; c = c.getParent()) {
+      if (c instanceof Panel) return ((Panel) c).display;
+    }
+    JPanel main = SimulatorPanelRegistry.getActivePanel();
+    Window owner = main == null ? null : SwingUtilities.getWindowAncestor(main);
+    if (owner != null && component != null && SwingUtilities.getWindowAncestor(component) == owner) {
+      return Display.DEFAULT_DISPLAY;
+    }
+    if (owner != null && component == owner) return Display.DEFAULT_DISPLAY;
+    return null;
   }
 
   // ---------------------------------------------------------------------------------------------
