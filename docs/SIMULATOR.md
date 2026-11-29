@@ -2513,11 +2513,12 @@ Gradle compiles instead, and the reload's `build` says why:
   sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
   entry point such as a function's `$default` (its default arguments), removed or changed; a
   non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
-  arguments, `T & Any`, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  arguments, `T & Any`, platform types from Java, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
   descriptors do not show) removed or changed; a new abstract member, which the other files'
-  implementations lack; a new overload of a name the class, or for a top-level declaration the
-  package's other files in the module, already had, which a call in another file may now resolve
-  to; a new enum constant, or a new class extending or implementing one of the module's
+  implementations lack; a new overload of a name the class or what it inherits within the module,
+  or for a top-level declaration the package's other files in the module, already had, which a
+  call in another file may now resolve to; a new member of a class extending one outside the
+  module (an `Activity`, a `ViewModel`), whose inherited names it cannot see; a new enum constant, or a new class extending or implementing one of the module's
   types (a sealed type's new subtype), which an exhaustive `when` in another file does not
   handle; or a named class removed or renamed (a removed anonymous class, which only its file
   used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed

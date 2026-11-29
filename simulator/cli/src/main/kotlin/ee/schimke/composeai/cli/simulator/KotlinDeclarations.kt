@@ -54,6 +54,8 @@ internal class KotlinDeclarations(
   val members: Set<String>,
   val abstract: Set<String>,
   val names: Map<String, String>,
+  /** A class's supertypes, as internal names (`a/b/C`, nested `a/b/C$D`); none for a file's. */
+  val supertypes: List<String> = emptyList(),
 ) {
   /** Whether these are a file's top-level declarations, which the package's other files share. */
   val topLevel: Boolean
@@ -125,7 +127,11 @@ internal class KotlinDeclarations(
       kmClass.functions.forEach(declarations::function)
       kmClass.properties.forEach(declarations::property)
       kmClass.typeAliases.forEach(declarations::typeAlias)
-      return declarations.build(header)
+      val supertypes =
+        kmClass.supertypes
+          .mapNotNull { (it.classifier as? KmClassifier.Class)?.name }
+          .map { it.replace('.', '$') }
+      return declarations.build(header, supertypes)
     }
 
     private fun of(header: String, kmPackage: KmPackage): KotlinDeclarations {
@@ -226,7 +232,8 @@ internal class KotlinDeclarations(
         )
       }
 
-      fun build(header: String) = KotlinDeclarations(header, members, abstract, names)
+      fun build(header: String, supertypes: List<String> = emptyList()) =
+        KotlinDeclarations(header, members, abstract, names, supertypes)
     }
 
     private fun contract(contract: KmContract, params: List<KmTypeParameter>): String =
@@ -293,7 +300,10 @@ internal class KotlinDeclarations(
           type.isDefinitelyNonNull -> " & Any"
           else -> ""
         }
-      return "$outer$classifier$arguments$nullability"
+      val rendered = "$outer$classifier$arguments$nullability"
+      // A platform type (`String!`, from Java) is its bounds; `String` alone has a null check.
+      return type.flexibleTypeUpperBound?.let { "($rendered..${type(it.type, params)})" }
+        ?: rendered
     }
 
     private fun projection(projection: KmTypeProjection, params: List<KmTypeParameter>): String {
