@@ -110,6 +110,30 @@ public class DeviceBrowserTest {
     }
   }
 
+  @Test
+  public void startAsksForTheEngineBeforeAnyLink() throws Exception {
+    DeviceBrowser.Engine before = DeviceBrowser.engine;
+    DeviceBrowser.engine =
+        () -> {
+          throw new IllegalStateException("--browser device needs a Chromium: none found");
+        };
+    try {
+      System.setProperty(ScriptBrowser.PROPERTY, DeviceBrowser.DEVICE);
+      Protocol protocol = Protocol.create();
+      DeviceBrowser browser =
+          DeviceBrowser.installIfEnabled(app, protocol, new Navigator(app, protocol));
+
+      // Not known until something starts it: no `available` yet.
+      assertFalse(browser.command(new org.json.JSONObject()).has("available"));
+      org.json.JSONObject started = browser.command(new org.json.JSONObject().put("start", true));
+      assertFalse(started.getBoolean("available"));
+      assertTrue(started.getString("error"), started.getString("error").contains("Chromium"));
+    } finally {
+      DeviceBrowser.engine = before;
+      System.clearProperty(ScriptBrowser.PROPERTY);
+    }
+  }
+
   /** An activity that starts the browser for a result, as AppAuth's management activity may. */
   public static final class Requester extends android.app.Activity {
     int requestCode = -1;

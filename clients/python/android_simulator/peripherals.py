@@ -14,6 +14,8 @@ the CCCD write that subscribes, and each write and notification.
 
 from __future__ import annotations
 
+import queue
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -177,3 +179,173 @@ class GattPeripheral:
                 except SimulatorError as e:
                     print(f"android_simulator: {self.name} notify failed: {e}")
                     return
+
+
+DataHandler = Callable[[bytes], "Iterable[bytes] | bytes | None"]
+
+
+@dataclass
+class RfcommData:
+    """Bytes the app wrote to one of its RFCOMM sockets."""
+
+    socket: int
+    value: bytes
+    at: float = field(default_factory=time.time)
+
+
+class RfcommPeer:
+    """A classic Bluetooth device the app opens RFCOMM sockets to (a headset's control channel, a
+    serial-port device), played by the test. It connects as headphones do (`bluetooth connect`),
+    offering the services in [uuids]; each socket the app connects to one is the test's: what the
+    app writes goes to the [on_data] handler, and what that returns is written back on the same
+    socket.
+
+        headset = RfcommPeer(sim, "A4:C1:38:00:5A:02", "Pool Phones", uuids=[OPENSWIM], battery=70)
+        headset.on_data(lambda frame: answer(frame))
+        headset.connect()
+        socket = headset.wait_open()
+
+    [profiles] are its audio profiles (None: the simulator's default, A2DP and HFP; `[]` for a
+    device without audio); [spec] goes to `bluetooth connect` as is (`rfcomm`, `deviceClass`, …).
+    """
+
+    def __init__(
+        self,
+        sim: Simulator,
+        address: str,
+        name: str,
+        *,
+        uuids: Iterable[str] = (),
+        profiles: Iterable[str] | None = None,
+        battery: int | None = None,
+        device: str | None = None,
+        **spec,
+    ) -> None:
+        self.sim = sim
+        self.address = address.upper()
+        self.name = name
+        self.uuids = [u.lower() for u in uuids]
+        self.profiles = None if profiles is None else list(profiles)
+        self.battery = battery
+        self.device = device
+        self.spec = spec
+        #: Every write the app made, in order, on any socket.
+        self.received: list[RfcommData] = []
+        #: The sockets open now: their id to their service UUID.
+        self.sockets: dict[int, str] = {}
+        self._handler: DataHandler | None = None
+        # One at a time and in order, off the event thread: an answer is commands, whose replies
+        # arrive on the reader.
+        self._work: queue.Queue = queue.Queue()
+        threading.Thread(target=self._serve, name=f"rfcomm-{name}", daemon=True).start()
+        sim.on(self._is_mine, self._on_rfcomm)
+
+    # -- connection -------------------------------------------------------------------------------
+
+    def connect(self) -> dict:
+        """Connects it, bonded, as headphones connect; from then the app's sockets to [uuids]
+        open."""
+        args = {"op": "connect", "address": self.address, "name": self.name, **self.spec}
+        if self.uuids:
+            args["uuids"] = self.uuids
+        if self.profiles is not None:
+            args["profiles"] = self.profiles
+        if self.battery is not None:
+            args["battery"] = self.battery
+        return self._bt(**args)
+
+    def disconnect(self) -> dict:
+        """It disconnects: its sockets close, and the app's reads return -1."""
+        return self._bt(op="disconnect", address=self.address)
+
+    def out_of_range(self) -> dict:
+        """It leaves: disconnected, and gone from discovery."""
+        return self._bt(op="remove", address=self.address)
+
+    def wait_open(self, *, since: int = 0, timeout: float = 20) -> int:
+        """The id of the first socket the app opened to it at or after [since]."""
+        return self._wait("open", since, timeout)["socket"]
+
+    def wait_closed(
+        self, socket: int | None = None, *, since: int = 0, timeout: float = 20
+    ) -> dict:
+        """The `close` event of [socket] (of any of its sockets, for None) at or after [since]."""
+        return self._wait("close", since, timeout, socket)
+
+    # -- the bytes --------------------------------------------------------------------------------
+
+    def on_data(self, handler: DataHandler) -> None:
+        """Calls [handler] with each value the app writes, one at a time and in order, off the event
+        thread. What it returns (bytes, or an iterable of them) is written back on the socket the
+        value came from. A frame the app split over writes arrives as those writes."""
+        self._handler = handler
+
+    def send(self, value: bytes, socket: int | None = None) -> dict:
+        """Writes [value] for the app to read on [socket] (default: the newest open one)."""
+        args = {"op": "rfcomm", "address": self.address, "value": bytes(value).hex()}
+        if socket is not None:
+            args["socket"] = socket
+        return self._bt(**args)
+
+    def close(self, socket: int | None = None) -> dict:
+        """Closes [socket] (default: the newest open one) from the device's side."""
+        args = {"op": "rfcommClose", "address": self.address}
+        if socket is not None:
+            args["socket"] = socket
+        return self._bt(**args)
+
+    def writes(self, socket: int | None = None) -> list[bytes]:
+        """The values the app wrote (on [socket], or on any)."""
+        return [r.value for r in self.received if socket in (None, r.socket)]
+
+    # -- plumbing ---------------------------------------------------------------------------------
+
+    def _bt(self, **args) -> dict:
+        if self.device:
+            args["device"] = self.device
+        return self.sim.cmd("bluetooth", **args)
+
+    def _is_mine(self, event: dict) -> bool:
+        if event.get("event") != "rfcomm" or (event.get("address") or "").upper() != self.address:
+            return False
+        return self.device is None or event.get("device") in (None, self.device)
+
+    def _wait(self, op: str, since: int, timeout: float, socket: int | None = None) -> dict:
+        return self.sim.wait_event(
+            lambda e: self._is_mine(e)
+            and e.get("op") == op
+            and (socket is None or e.get("socket") == socket),
+            since=since,
+            timeout=timeout,
+        )
+
+    def _on_rfcomm(self, event: dict) -> None:
+        op, socket = event.get("op"), event.get("socket")
+        if op == "open":
+            self.sockets[socket] = event.get("uuid")
+        elif op == "close":
+            self.sockets.pop(socket, None)
+        elif op == "write" and event.get("value"):
+            value = bytes.fromhex(event["value"])
+            self.received.append(RfcommData(socket, value))
+            if self._handler is not None:
+                self._work.put((socket, value))
+
+    def _serve(self) -> None:
+        while True:
+            socket, value = self._work.get()
+            try:
+                replies = self._handler(value)
+            except Exception as e:
+                print(f"android_simulator: {self.name} data handler failed: {e!r}", file=sys.stderr)
+                continue
+            if replies is None:
+                continue
+            if isinstance(replies, (bytes, bytearray)):
+                replies = [bytes(replies)]
+            for reply in replies:
+                try:
+                    self.send(reply, socket)
+                except SimulatorError as e:
+                    print(f"android_simulator: {self.name} write failed: {e}", file=sys.stderr)
+                    break

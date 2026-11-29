@@ -13,7 +13,8 @@ it talks to.
 | Where | [`clients/python`](../clients/python) (`android_simulator`, standard library only) | `:simulator-testing` (`ee.schimke.composeai:simulator-testing`) |
 | Starts the simulator | the `android-simulator` CLI (`$SIM_CLI`, else on the `PATH`, else `compose-preview android-simulator`), any flag it takes | `:simulator-launch`'s `AppSimulatorLauncher` in the test's JVM (`ANDROID_SIMULATOR_HOME`, Java 21, `android.jar`) |
 | Test framework | any (`unittest`, `pytest`, a script) | JUnit 4: `SimulatorRule`, skipped where the simulator cannot run |
-| Device peers | `GattPeripheral` | `GattPeripheral` |
+| Device peers | `GattPeripheral`, `RfcommPeer` | `GattPeripheral`, `RfcommPeer` |
+| Browser modes | `Simulator(browser=…)`: `device` (the CLI's default for a driven launch), `script`, `host`, `none` | `Simulator.start(browser = …)`: `device`, `script`, `none` (the default); `host` is the CLI's |
 
 ## What both give you
 
@@ -33,6 +34,20 @@ it talks to.
 - **AI glasses**: `touchpad("swipe_forward")` (or `swipe_backward`, `swipe_up`, `swipe_down`,
   `tap`) strokes the glasses' touchpad. A Glimmer app moves its focus on a swipe and clicks the
   focused item on a tap, by default on the connected glasses' display.
+- **Typing**: `type_text(text)` / `typeText(text)` types into the focused field;
+  `replace=True` / `replace = true` empties it first, in the simulator (Terrazzo's pre-filled server
+  URL): a `TextView` is cleared, a Compose field or a page in the device's browser gets select-all
+  and Delete a frame apart, so the test sends neither.
+- **The browser**: `sim.browser()` is the app's browser in the run's `--browser` mode
+  ([SIMULATOR.md](SIMULATOR.md#the-browser---browser)). `available()` says whether a link opens a
+  page (`False` for `none`, or once Chromium could not start; `start=True` starts a device browser's
+  Chromium now), with the `reason`. `wait_open` / `awaitOpen` returns the `browser` event `op: open`
+  (its `url`), `wait_return` / `awaitReturn` the URL the page handed back. In `script` mode
+  `answer(url)` sends the browser to the app's redirect, `cancel()` backs out. In `host` and `device`
+  mode `fill(selector, value)`, `click(selector)`, `wait(selector | url=…)` / `waitFor` and
+  `screenshot` work the page: through the CLI's `browser` command on the host's Chromium, or by
+  tapping and typing into the page's nodes on the device's screen. `#id` and `text=Label` select
+  alike in both; any other selector is CSS on the host and a label on the device.
 - **Events**: `events`, `mark()` and `wait_event(name, since=…, **fields)` / `awaitEvent`;
   `on(name, handler)` / `onEvent` runs a handler on an event thread of its own, so it may answer
   with commands.
@@ -52,6 +67,10 @@ it talks to.
   with notifications, retried until the app has subscribed. The app's real Bluetooth code runs.
   An app's own device (a radio, a sensor, headphones' control channel) is its protocol on top:
   a function from a written frame to the frames it answers.
+- **RFCOMM devices**: `RfcommPeer` connects a classic Bluetooth device (`bluetooth connect`, bonded,
+  audio profiles unless `profiles=[]`) offering its service `uuids`; each socket the app connects to
+  one is the test's. `on_data(handler)` / `onData` answers each write, in order, on the socket it
+  came on; `send`, `close`, `wait_open` / `awaitOpen`, `wait_closed` and `writes()` do the rest.
 
 ## Python
 
@@ -68,6 +87,27 @@ with Simulator(["app-debug.apk"], args=["--launcher"], log="out/sim.log") as sim
     sim.tap("Connect")
     sim.wait_for("SimNode", timeout=40)
     assert not sim.app_errors()
+```
+
+A headset's RFCOMM control channel (Cadence's OpenSwim protocol), and a sign-in in `script` mode:
+
+```python
+with Simulator(["cadence.apk"], args=["--launcher"], browser="none") as sim:
+    headset = RfcommPeer(sim, "A4:C1:38:00:5A:02", "Pool Phones", uuids=[OPENSWIM], battery=70)
+    headset.on_data(lambda request: acknowledge(request))   # bytes in, bytes (or a list) out
+    sim.tap("Bluetooth controls")
+    m = sim.mark()
+    headset.connect()
+    headset.wait_open(since=m)
+    sim.tap("MP3")
+
+with Simulator(["terrazzo.apk"], browser="script") as sim:
+    sim.tap("http://homeassistant:8123")
+    sim.type_text("http://10.0.2.2:8123", replace=True)
+    m = sim.mark()
+    sim.tap("Connect")
+    page = sim.browser().wait_open(since=m)
+    sim.browser().answer("rcha://auth-callback?code=…&state=" + state_of(page["url"]))
 ```
 
 Install it with `pip install "git+https://github.com/yschimke/android-simulator#subdirectory=clients/python"`,
@@ -96,8 +136,27 @@ class StorageTest {
 ```
 
 A failing test leaves a screenshot and the simulator's stderr tail under `build/simulator-test`.
-`SimulatorIntegrationTest` in `:simulator-testing` runs this against a real APK:
-`./gradlew :simulator-testing:test -PsimulatorTestApk=<cadence.apk>`.
+`SimulatorIntegrationTest` in `:simulator-testing` runs this against a real APK, with Cadence's
+OpenSwim headset as an `RfcommPeer`: `./gradlew :simulator-testing:test
+-PsimulatorTestApk=<cadence.apk>`. `BrowserIntegrationTest` signs in to Terrazzo with
+`browser = "script"`: `-PsimulatorTestBrowserApk=<terrazzo.apk>`.
+
+A sign-in through the browser, in any mode:
+
+```kotlin
+val sim = Simulator.start(apk, browser = "device")
+val browser = sim.browser()
+assumeTrue(browser.reason ?: "", browser.available(start = true))
+sim.tap("http://homeassistant:8123")
+sim.typeText("http://10.0.2.2:8123", replace = true)
+val mark = sim.mark()
+sim.tap("Connect")
+browser.awaitOpen(since = mark)
+browser.fill("#username", "restore")
+browser.fill("#password", password)
+browser.click("text=Log in")
+browser.awaitReturn(since = mark)
+```
 
 ## Laying out an app's simulator tests
 

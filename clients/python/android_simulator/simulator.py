@@ -28,7 +28,10 @@ import tempfile
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
+
+if TYPE_CHECKING:
+    from .browser import Browser
 
 Event = dict
 Predicate = Callable[[Event], bool]
@@ -68,6 +71,9 @@ class Simulator:
     `launch` flags the setup needs and the `services` it talks to (see docs/SIMULATOR.md, "Device
     state"). They layer in order; a dict's relative `include` and `dir` resolve against the
     working directory.
+
+    `browser` is the `--browser` mode (`device`, `script`, `host` or `none`); unset, the CLI's
+    default for a driven launch, `device`, unless a fixture's `launch` says otherwise.
     """
 
     def __init__(
@@ -78,6 +84,7 @@ class Simulator:
         state: Iterable["str | os.PathLike[str] | dict"] = (),
         cli: list[str] | None = None,
         window: bool = False,
+        browser: str | None = None,
         log: str | None = None,
         env: dict[str, str] | None = None,
         ready_timeout: float = 900,
@@ -86,6 +93,8 @@ class Simulator:
         command = [*(cli or default_cli()), *apks, "--control", "stdio"]
         if window:
             command.append("--window")
+        if browser:
+            command.extend(["--browser", browser])
         self._state_files: list[str] = []
         for fixture in state:
             command.extend(["--state", self._state_path(fixture)])
@@ -418,9 +427,24 @@ class Simulator:
             self.wait_still(1500, device=device, display=display)
         raise SimulatorError(f"{label or selector} is not shown after {max_swipes} swipes")
 
-    def type_text(self, text: str, device: str | None = None, display: int | None = None) -> Any:
-        """Types into the focused field."""
-        return self.cmd("text", text=text, **_target(device, display))
+    def type_text(
+        self,
+        text: str,
+        device: str | None = None,
+        display: int | None = None,
+        *,
+        replace: bool = False,
+    ) -> Any:
+        """Types into the focused field. [replace] empties it first (a pre-filled URL field), in
+        the simulator: no Ctrl+A or Delete to send."""
+        args = {"replace": True} if replace else {}
+        return self.cmd("text", text=text, **args, **_target(device, display))
+
+    def browser(self, device: str | None = None) -> "Browser":
+        """The app's browser, in this run's `--browser` mode: see `android_simulator.browser`."""
+        from .browser import Browser
+
+        return Browser(self, device)
 
     def touchpad(
         self,
