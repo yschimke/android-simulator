@@ -153,8 +153,15 @@ final class Permissions {
     Files.write(new File(dir, SNAPSHOT_FILE).toPath(), saved.toString().getBytes(StandardCharsets.UTF_8));
   }
 
-  /** What the snapshot this launch restores from saved; null when there is none. */
-  private static JSONObject saved() {
+  /**
+   * What the snapshot this launch restores from saved, read once at startup ({@link
+   * #restoreGrants}): the CLI deletes the snapshot as soon as the restarted app is ready, before
+   * the permission model is first built.
+   */
+  private static volatile JSONObject restored;
+
+  /** Reads the snapshot's permissions file; null when there is none. */
+  private static JSONObject readSaved() {
     String from = System.getProperty(AppFiles.RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return null;
     File file = new File(from, SNAPSHOT_FILE);
@@ -168,21 +175,41 @@ final class Permissions {
   }
 
   /**
-   * Grants again the runtime permissions a restart's snapshot saved, at startup with the
-   * install-time ones: before the app's first {@code checkSelfPermission}.
+   * At startup, with the install-time grants and before the app's first {@code
+   * checkSelfPermission}: grants again the runtime permissions a restart's snapshot saved, sets
+   * {@code shouldShowRequestPermissionRationale} for those denied once in the dialog, and keeps the
+   * rest (policy, answers, denials) for the permission model.
    */
   static void restoreGrants(Application app) {
-    JSONObject saved = saved();
+    JSONObject saved = readSaved();
+    restored = saved;
     if (saved == null) return;
-    JSONArray granted = saved.optJSONArray("granted");
-    if (granted == null) return;
     ShadowApplication shadow = Shadow.extract(app);
-    for (int i = 0; i < granted.length(); i++) shadow.grantPermissions(granted.optString(i));
+    JSONArray granted = saved.optJSONArray("granted");
+    Set<String> grantedNames = new HashSet<>();
+    if (granted != null) {
+      for (int i = 0; i < granted.length(); i++) {
+        String name = granted.optString(i);
+        grantedNames.add(name);
+        shadow.grantPermissions(name);
+      }
+    }
+    JSONObject denials = saved.optJSONObject("denials");
+    if (denials != null) {
+      ShadowPackageManager pm = Shadow.extract(app.getPackageManager());
+      for (Iterator<String> it = denials.keys(); it.hasNext(); ) {
+        String name = it.next();
+        // PermissionModel.rationale: denied exactly once since last granted.
+        if (!grantedNames.contains(name) && denials.optInt(name) == 1) {
+          pm.setShouldShowRequestPermissionRationale(name, true);
+        }
+      }
+    }
   }
 
   /** The policy, answers and denials a restart's snapshot saved, into the new model. */
   private void restoreState() {
-    JSONObject saved = saved();
+    JSONObject saved = restored;
     if (saved == null) return;
     String savedPolicy = saved.optString("policy", policy);
     if (savedPolicy.equals("grant") || savedPolicy.equals("deny") || savedPolicy.equals("ask")) {
