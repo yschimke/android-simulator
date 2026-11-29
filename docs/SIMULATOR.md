@@ -1170,6 +1170,11 @@ afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
 ### Home screen and widgets
 
+The home screen is an activity in the app's process, as nothing else could host the app's widgets
+there, but it reports its lifecycle to an `Application` of its own. Going home therefore stops the
+app's last activity as a launcher in another process would, so `ActivityLifecycleCallbacks`,
+`ProcessLifecycleOwner` and the app's own foreground checks see the app go to the background.
+
 `launch --launcher` puts a home screen under the app, as a phone's launcher sits under every app,
 so the app can be left and returned to and its **app widgets** placed, sized, updated and tapped
 the way a device's launcher does it. `--widget <provider>` (repeatable; implies `--launcher`)
@@ -3434,8 +3439,12 @@ emulation** for Firebase services that have no official emulator:
   - `--firebase-emulator hub=host:port` or `--firebase-emulator auth=9099,firestore=8080,database=9000,storage=9199,functions=5001`, or
   - `--firebase-emulator path/to/firebase.json` (reuses a running Hub on its configured port, or
     starts `firebase emulators:start` and tears it down automatically when the simulator exits).
-  Use `--firebase-project <id>` to override the project ID (defaults to `.firebaserc`, the app's
-  `FirebaseOptions`, or `demo-simulator`). On launch, `:simulator-firebase-emulator` reflectively
+  Use `--firebase-project <id>` to override the project ID. Otherwise, with a discovered Hub,
+  it is the project that Hub was started for, read from the locator file `firebase emulators:start`
+  writes (`<tmpdir>/hub-<project>.json`). A suite started for a `demo-*` project keeps every
+  account and document under that project whatever project the app's requests name, so the admin
+  actions below must use it. Failing that, it is `.firebaserc`, the app's `FirebaseOptions`, or
+  `demo-simulator`. On launch, `:simulator-firebase-emulator` reflectively
   wires bundled `FirebaseAuth`, `FirebaseFirestore`, `FirebaseDatabase`, `FirebaseStorage`, and
   `FirebaseFunctions` instances via `useEmulator(host, port)`.
 - **Control channel (`firebase`).**
