@@ -43,13 +43,23 @@ internal class BrowserBroker(
   /** The tab opened last and still open: the one a command naming none works on. */
   @Volatile private var current: Int? = null
   private val open = java.util.concurrent.ConcurrentSkipListSet<Int>()
+  /**
+   * The device's page (its handoff's `page`) each tab shows. The device holds the page, which
+   * covers the app; the tab answers it: with the URL it hands back, or cancelled when it closes
+   * without one. A tab with none (a popup, one the `browser` command opened) starts its hand-back
+   * itself.
+   */
+  private val pages = java.util.concurrent.ConcurrentHashMap<Int, Int>()
 
   /** An event from the simulator; true when it is one the broker takes (a link handoff). */
   fun onEvent(event: JsonObject): Boolean {
     val url = linkOf(event) ?: return false
+    val page = (event["page"] as? JsonPrimitive)?.intOrNull
     worker.execute {
-      runCatching { browser().open(url) }
+      runCatching { browser().open(url).also { tab -> if (page != null) pages[tab] = page } }
         .onFailure {
+          // No tab will answer the page: it closes, and the app comes back.
+          if (page != null) cancelPage(page)
           log("android-simulator --browser host: cannot open $url: ${it.message}")
           val message = "${it.message}"
           emit(
@@ -107,16 +117,27 @@ internal class BrowserBroker(
   override fun handBack(tab: Int, url: String) {
     val intent = BrowserLinks.intentFor(url) ?: return
     worker.execute {
+      val page = pages[tab]
       val result = runCatching {
         device
           .send(
-            buildJsonObject {
-              put("cmd", "startActivity")
-              put("intent", intent)
+            if (page != null) {
+              // The device's page closes and starts the link, as its browser does.
+              buildJsonObject {
+                put("cmd", "browser")
+                put("answer", page)
+                put("url", url)
+              }
+            } else {
+              buildJsonObject {
+                put("cmd", "startActivity")
+                put("intent", intent)
+              }
             },
           )
           .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
       }
+      if (result.isSuccess && page != null) pages.remove(tab)
       emit(
         event("return") {
           put("tab", tab)
@@ -133,6 +154,8 @@ internal class BrowserBroker(
 
   override fun closed(tab: Int, reason: String) {
     open -= tab
+    // Closed without handing back: the device's page is cancelled, as backing out of it is.
+    pages.remove(tab)?.let { page -> worker.execute { cancelPage(page) } }
     if (current == tab) current = open.lastOrNull()
     emit(
       event("closed") {
@@ -140,6 +163,21 @@ internal class BrowserBroker(
         put("reason", reason)
       },
     )
+  }
+
+  private fun cancelPage(page: Int) {
+    runCatching {
+      device
+        .send(
+          buildJsonObject {
+            put("cmd", "browser")
+            put("answer", page)
+            put("cancel", true)
+          },
+        )
+        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+      .onFailure { log("android-simulator --browser host: cannot close page $page: ${it.message}") }
   }
 
   // ---- the `browser` command -------------------------------------------------------------------

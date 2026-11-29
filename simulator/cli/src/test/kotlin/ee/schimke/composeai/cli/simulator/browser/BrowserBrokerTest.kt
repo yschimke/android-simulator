@@ -116,6 +116,35 @@ class BrowserBrokerTest {
     )
   }
 
+  private val signInPage =
+    json(
+      """{"event":"handoff","handler":"com.android.browser","page":7,
+        "intent":{"action":"android.intent.action.VIEW","data":"http://10.0.2.2:8123/auth/authorize"}}""",
+    )
+
+  @Test
+  fun `a device page is answered with the hand-back`() {
+    broker.onEvent(signInPage)
+    broker.drain()
+    fake!!.listener.handBack(1, "rcha://auth-callback?code=c")
+    broker.drain()
+    assertEquals(
+      json("""{"cmd":"browser","answer":7,"url":"rcha://auth-callback?code=c"}"""),
+      sent.single(),
+    )
+    // Answered: closing the tab after it cancels nothing.
+    assertEquals(listOf(1), fake!!.closedTabs)
+  }
+
+  @Test
+  fun `a device page whose tab closes without a hand-back is cancelled`() {
+    broker.onEvent(signInPage)
+    broker.drain()
+    broker.command(json("""{"op":"close"}"""))
+    broker.drain()
+    assertEquals(json("""{"cmd":"browser","answer":7,"cancel":true}"""), sent.single())
+  }
+
   @Test
   fun `a hand-back the device refuses is reported and the tab stays`() {
     refuse = true

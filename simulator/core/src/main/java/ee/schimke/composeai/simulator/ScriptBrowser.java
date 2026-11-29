@@ -38,6 +38,13 @@ final class ScriptBrowser {
 
   static final String SCRIPT = "script";
 
+  /**
+   * {@code --browser host}: the CLI's host browser shows the page. The page is held and covers the
+   * app here as in script mode; it is reported as a {@code handoff} with its {@code page} id, which
+   * the CLI opens, and which the CLI answers with this command when the tab hands back or closes.
+   */
+  static final String HOST = "host";
+
   /** Custom Tabs' session extra: a {@code CustomTabsIntent} carries it, with or without a session. */
   static final String EXTRA_CUSTOM_TABS_SESSION = "android.support.customtabs.extra.SESSION";
 
@@ -58,6 +65,8 @@ final class ScriptBrowser {
   private final Application app;
   private final Protocol protocol;
   private final Navigator navigator;
+  /** {@link #SCRIPT} or {@link #HOST}. */
+  private final String mode;
   /** Resumes an activity the browser uncovers, as the screen and keyguard allow. */
   private final java.util.function.Consumer<Navigator.Entry> uncover;
   private final List<Request> pending = new ArrayList<>();
@@ -72,7 +81,9 @@ final class ScriptBrowser {
       Application app,
       Protocol protocol,
       Navigator navigator,
+      String mode,
       java.util.function.Consumer<Navigator.Entry> uncover) {
+    this.mode = mode;
     this.app = app;
     this.protocol = protocol;
     this.navigator = navigator;
@@ -92,7 +103,10 @@ final class ScriptBrowser {
       Protocol protocol,
       Navigator navigator,
       java.util.function.Consumer<Navigator.Entry> uncover) {
-    return SCRIPT.equals(mode()) ? new ScriptBrowser(app, protocol, navigator, uncover) : null;
+    String mode = mode();
+    return SCRIPT.equals(mode) || HOST.equals(mode)
+        ? new ScriptBrowser(app, protocol, navigator, mode, uncover)
+        : null;
   }
 
   private boolean handle(Intent intent, int requestCode, Activity requester) {
@@ -103,7 +117,19 @@ final class ScriptBrowser {
     // Custom Tab or the browser's task covers it. AppAuth relies on that: the onResume after it
     // is how its AuthorizationManagementActivity learns the browser closed.
     if (pending.size() == 1) covered = navigator.screenOff();
-    protocol.event("browser", put(put(describe(request), "op", "open"), "waiting", true));
+    if (HOST.equals(mode)) {
+      // For the CLI's host browser to open: a handoff, as without --browser, naming the page.
+      protocol.event(
+          "handoff",
+          new Protocol.Json()
+              .put("action", request.intent.getAction())
+              .put("handler", SystemApps.BROWSER)
+              .put("intent", Intents.toJson(request.intent))
+              .put("page", request.id)
+              .object());
+    } else {
+      event(put(put(describe(request), "op", "open"), "waiting", true));
+    }
     return true;
   }
 
@@ -132,7 +158,7 @@ final class ScriptBrowser {
     if (c.has("url") || c.optBoolean("cancel", false)) return answer(c);
     JSONArray open = new JSONArray();
     for (Request request : pending) open.put(describe(request));
-    return new JSONObject().put("mode", SCRIPT).put("pending", open);
+    return new JSONObject().put("mode", mode).put("pending", open);
   }
 
   private JSONObject answer(JSONObject c) throws JSONException {
@@ -143,7 +169,7 @@ final class ScriptBrowser {
       close(request);
       // Backing out of the browser's last page: the app's activity it covered comes back.
       if (pending.isEmpty()) uncover();
-      protocol.event("browser", put(describe(request), "op", "closed"));
+      event(put(describe(request), "op", "closed"));
       return reply.put("answer", "closed");
     }
     String url = c.getString("url");
@@ -159,7 +185,7 @@ final class ScriptBrowser {
     close(request);
     // The link's activity goes on top; the covered one stays under it, as it is on a device.
     if (pending.isEmpty()) covered = null;
-    protocol.event("browser", put(describe(request), "op", "return").put("to", url));
+    event(put(describe(request), "op", "return").put("to", url));
     JSONObject started = navigator.startActivity(link, -1);
     return reply.put("answer", "return").put("to", url).put("started", started);
   }
@@ -224,11 +250,16 @@ final class ScriptBrowser {
     Protocol.Json json =
         new Protocol.Json()
             .put("id", request.id)
-            .put("mode", SCRIPT)
+            .put("mode", mode)
             .put("url", String.valueOf(request.intent.getData()))
             .put("customTab", request.intent.hasExtra(EXTRA_CUSTOM_TABS_SESSION))
             .put("intent", Intents.toJson(request.intent));
     return json.object();
+  }
+
+  /** A {@code browser} event; in host mode the CLI reports the browser, so none goes out here. */
+  private void event(JSONObject body) {
+    if (SCRIPT.equals(mode)) protocol.event("browser", body);
   }
 
   private static JSONObject put(JSONObject json, String key, Object value) {

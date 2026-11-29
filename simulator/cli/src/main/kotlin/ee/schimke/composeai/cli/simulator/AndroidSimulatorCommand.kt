@@ -1961,9 +1961,12 @@ class AndroidSimulatorCommand(
         null,
         conversion,
         options,
-        // With no agent (`--browser host` alone) the channel is the broker's: nothing on stdout.
+        // With no agent, `--browser host`'s channel is the broker's: nothing of it on stdout.
+        // Any other launch keeps forwarding the app's output, as it did.
         emit =
-          BrowserLaunch.tap(if (agentControl != null) PairedLaunch::emit else { _ -> }) {
+          BrowserLaunch.tap(
+            if (browserHost && agentControl == null) { _ -> } else PairedLaunch::emit,
+          ) {
             browserBroker
           },
       )

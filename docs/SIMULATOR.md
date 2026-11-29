@@ -878,7 +878,11 @@ device's browser stay:
   or an `intent:` URL), by script, a link, a form or a server's redirect, the navigation is stopped
   and the CLI starts it on the device as a browser does, with `startActivity`: `VIEW` of the URL,
   `BROWSABLE`, a new task (an `intent:` URL as Chrome parses it, its component dropped). The tab then
-  closes, as a Custom Tab does when it hands back; one the device refused stays open. Popups
+  closes, as a Custom Tab does when it hands back; one the device refused stays open. The device
+  holds each page as `script` mode does, so the app is covered while its tab is open, and a tab closed
+  without handing back (the `browser` command's `close`, the page's own `window.close()`, the browser
+  quitting) cancels it: the app comes back as the screen and keyguard allow, and AppAuth reports the
+  user cancelled. Popups
   (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
   with `--desktop` (where it takes the links the host's default browser would get), and with neither
   (the events then go to stderr). The browser is `$COMPOSE_PREVIEW_CHROMIUM`, else the first of
