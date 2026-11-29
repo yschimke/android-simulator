@@ -52,12 +52,18 @@ public final class GmsPay {
   private final Executor main;
   private volatile Navigator navigator;
 
+  /** The card a payment returns unless the {@code pay} command or {@code --state} says otherwise. */
+  public static final String DEFAULT_CARD_NETWORK = "VISA";
+
+  public static final String DEFAULT_CARD_LAST4 = "4242";
+  public static final String DEFAULT_PAYMENT_TOKEN = "sim-google-pay-token";
+
   private volatile boolean readyToPay = true;
   private volatile boolean payApiAvailable = true;
   private volatile String nextOutcome = "ok"; // ok, canceled, error, developer_error
-  private volatile String cardNetwork = "VISA";
-  private volatile String cardLast4 = "4242";
-  private volatile String paymentToken = "sim-google-pay-token";
+  private volatile String cardNetwork = DEFAULT_CARD_NETWORK;
+  private volatile String cardLast4 = DEFAULT_CARD_LAST4;
+  private volatile String paymentToken = DEFAULT_PAYMENT_TOKEN;
   private volatile String savePassesOutcome = "ok"; // ok, canceled, error
 
   private final List<String> savedPasses = Collections.synchronizedList(new ArrayList<>());
@@ -350,9 +356,9 @@ public final class GmsPay {
       readyToPay = true;
       payApiAvailable = true;
       nextOutcome = "ok";
-      cardNetwork = "VISA";
-      cardLast4 = "4242";
-      paymentToken = "sim-google-pay-token";
+      cardNetwork = DEFAULT_CARD_NETWORK;
+      cardLast4 = DEFAULT_CARD_LAST4;
+      paymentToken = DEFAULT_PAYMENT_TOKEN;
       savePassesOutcome = "ok";
       savedPasses.clear();
       return describe();

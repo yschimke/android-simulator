@@ -105,6 +105,11 @@ public final class LaunchState {
     while (keys.hasNext()) {
       String key = keys.next();
       if (METADATA.contains(key)) continue;
+      if (key.equals("include") || key.equals("devices")) {
+        // The launcher resolves both (StateFiles); here they would be silently wrong.
+        throw new IllegalArgumentException(
+            "state key '" + key + "' is resolved by --state; send its sections instead");
+      }
       Object value = document.opt(key);
       List<JSONObject> entries = new ArrayList<>();
       try {

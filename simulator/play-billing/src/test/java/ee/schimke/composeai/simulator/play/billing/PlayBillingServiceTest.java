@@ -154,4 +154,11 @@ public class PlayBillingServiceTest {
     assertEquals(PlayBillingService.RESULT_ERROR, billing.acknowledgeToken(pending.purchaseToken));
     assertEquals(1, billing.activePurchases("inapp").size());
   }
+
+  @Test
+  public void clearResetsTheCountry() throws Exception {
+    billing.command(new org.json.JSONObject().put("countryCode", "de"));
+    org.json.JSONObject cleared = billing.command(new org.json.JSONObject().put("action", "clear"));
+    assertEquals(PlayBillingService.DEFAULT_COUNTRY_CODE, cleared.getString("countryCode"));
+  }
 }

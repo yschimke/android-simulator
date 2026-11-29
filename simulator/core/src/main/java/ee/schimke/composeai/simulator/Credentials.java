@@ -42,6 +42,28 @@ public final class Credentials {
   static final String KEY_ID = "androidx.credentials.BUNDLE_KEY_ID";
   static final String KEY_PASSWORD = "androidx.credentials.BUNDLE_KEY_PASSWORD";
 
+  /** Google ID tokens' type: {@code GetGoogleIdOption} and {@code GetSignInWithGoogleOption}. */
+  public static final String GOOGLE_ID =
+      "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL";
+
+  /**
+   * The device's Google account, as Play services' Credential Manager provider offers it for
+   * Sign in with Google. Installed by the simulated Play services Auth ({@code GmsAuth}).
+   */
+  public interface GoogleAccounts {
+    /**
+     * The credential data a {@code GoogleIdTokenCredential} is read from for a request with
+     * [optionData] (its server client id, nonce, {@code filterByAuthorizedAccounts}), or null
+     * when there is no account to offer (signed out, or none has authorized this app yet).
+     */
+    Bundle credential(Bundle optionData);
+
+    /** Who [credential] (from {@link #credential}) is, for the event. */
+    String describe(Bundle credential);
+  }
+
+  public static volatile GoogleAccounts googleAccounts;
+
   private static String policy = "auto";
 
   /** Saved passwords: id → password. */
@@ -83,9 +105,12 @@ public final class Credentials {
         event(pending, "waiting", null);
         break;
       default:
+        Bundle google;
         if (asksFor(request, PASSWORD) && !passwords.isEmpty()) {
           Map.Entry<String, String> first = passwords.entrySet().iterator().next();
           answerPassword(pending, first.getKey(), first.getValue());
+        } else if ((google = google(request)) != null) {
+          answerGoogle(pending, google);
         } else {
           failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "no credentials saved");
         }
@@ -127,6 +152,24 @@ public final class Credentials {
             if (waiting.remove(pending)) event(pending, "cancelled", null);
           }
         });
+  }
+
+  /** The Google account's credential for the request's first Google ID option, if any. */
+  private static Bundle google(GetCredentialRequest request) {
+    GoogleAccounts accounts = googleAccounts;
+    if (accounts == null) return null;
+    for (CredentialOption option : request.getCredentialOptions()) {
+      if (!GOOGLE_ID.equals(option.getType())) continue;
+      Bundle data = accounts.credential(option.getCredentialRetrievalData());
+      if (data != null) return data;
+    }
+    return null;
+  }
+
+  private static void answerGoogle(Request pending, Bundle data) {
+    respondGet(pending, new GetCredentialResponse(new Credential(GOOGLE_ID, data)));
+    GoogleAccounts accounts = googleAccounts;
+    event(pending, "answered", "google " + (accounts == null ? "" : accounts.describe(data)));
   }
 
   private static boolean asksFor(GetCredentialRequest request, String type) {
@@ -245,6 +288,14 @@ public final class Credentials {
       waiting.remove(pending);
       if (pending.get != null) failGet(pending, GetCredentialException.TYPE_USER_CANCELED, "cancelled");
       else failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "cancelled");
+    } else if ("google".equals(answer) && pending.get != null) {
+      Bundle google = google(pending.get);
+      if (google == null) {
+        throw new IllegalArgumentException(
+            "no Google account to answer with: sign one in with {\"cmd\":\"auth\",\"action\":\"signIn\"}");
+      }
+      waiting.remove(pending);
+      answerGoogle(pending, google);
     } else if ("none".equals(answer)) {
       waiting.remove(pending);
       if (pending.get != null) failGet(pending, GetCredentialException.TYPE_NO_CREDENTIAL, "none");
@@ -278,7 +329,7 @@ public final class Credentials {
               + (pending.get != null ? "get" : "create")
               + " with "
               + (pending.get != null
-                  ? "{\"id\",\"password\"}, {\"type\",\"data\"}, none or cancel"
+                  ? "{\"id\",\"password\"}, {\"type\",\"data\"}, google, none or cancel"
                   : "save (and data), none or cancel"));
     }
     return describe(pending).put("answered", true).object();

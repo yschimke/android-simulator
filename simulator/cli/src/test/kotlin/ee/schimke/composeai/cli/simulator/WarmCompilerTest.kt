@@ -13,6 +13,7 @@ import kotlin.metadata.KmEffect
 import kotlin.metadata.KmEffectExpression
 import kotlin.metadata.KmEffectType
 import kotlin.metadata.KmEnumEntry
+import kotlin.metadata.KmFlexibleTypeUpperBound
 import kotlin.metadata.KmFunction
 import kotlin.metadata.KmPackage
 import kotlin.metadata.KmType
@@ -536,6 +537,15 @@ class WarmCompilerTest {
         typeParameters += KmTypeParameter("T", 0, KmVariance.INVARIANT)
       }
     assertNotNull(check(file(generic(nonNull)), file(generic(plain))), "`T & Any` to `T`")
+    // `String!` (inferred from Java) to `String`: the same classifier, but a null check now.
+    val platform =
+      type("kotlin/String").apply {
+        flexibleTypeUpperBound = KmFlexibleTypeUpperBound(type("kotlin/String", true), null)
+      }
+    assertNotNull(
+      check(file(function("value", platform)), file(function("value"))),
+      "a platform type made non-null",
+    )
 
     // Added declarations: new tests, new helpers.
     assertNull(check(file(value), file(value, function("other"))), "a new function")
@@ -609,6 +619,52 @@ class WarmCompilerTest {
         kotlinClass("app/BKt", file(function("other"), function("fresh"))),
       )
     assertNull(compiler(root).abiChange(File(root, "out"), module), "a name new to the package")
+  }
+
+  @Test
+  fun `a new method is checked against what its class inherits`() = fixture { root ->
+    val module = File(root, "module")
+    fun kmClass(name: String, supertype: String, vararg functions: KmFunction) =
+      KotlinClassMetadata.Class(
+        KmClass().apply {
+          this.name = name
+          visibility = Visibility.PUBLIC
+          modality = Modality.OPEN
+          supertypes += type(supertype)
+          this.functions += functions
+        },
+        JvmMetadataVersion.LATEST_STABLE_SUPPORTED,
+        0,
+      )
+    val pickAny = function("pick", type("kotlin/Unit"), "x" to type("kotlin/Any"))
+    val pickString = function("pick", type("kotlin/Unit"), "x" to type("kotlin/String"))
+    module.writeClass(
+      "app/Base.class",
+      kotlinClass("app/Base", kmClass("app/Base", "kotlin/Any", pickAny)),
+    )
+    module.writeClass("app/Child.class", kotlinClass("app/Child", kmClass("app/Child", "app/Base")))
+    val out = File(root, "out")
+    fun change(new: KotlinClassMetadata): String? {
+      out.writeClass("app/Child.class", kotlinClass("app/Child", new))
+      return compiler(root).abiChange(out, module)
+    }
+    val overload = assertNotNull(change(kmClass("app/Child", "app/Base", pickString)))
+    assertTrue("new overload" in overload, overload)
+    assertNull(change(kmClass("app/Child", "app/Base", function("fresh"))), "a name new to it")
+
+    // A supertype outside the module: what it declares is not seen, so an addition goes to Gradle.
+    val activity = "androidx/activity/ComponentActivity"
+    module.writeClass(
+      "app/Screen.class",
+      kotlinClass("app/Screen", kmClass("app/Screen", activity)),
+    )
+    out.deleteRecursively()
+    out.writeClass(
+      "app/Screen.class",
+      kotlinClass("app/Screen", kmClass("app/Screen", activity, function("fresh"))),
+    )
+    val outside = assertNotNull(compiler(root).abiChange(out, module))
+    assertTrue("outside the module" in outside, outside)
   }
 
   @Test

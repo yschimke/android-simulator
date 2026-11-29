@@ -209,6 +209,7 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowProviderInstaller.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.class,
           ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.class,
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRestoreCredential.class,
           // Play services Cast (CastContext, CastButtonFactory, SessionManager, CastSession,
           // CastDevice, RemoteMediaClient).
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.class,
@@ -516,6 +517,8 @@ public final class SimulatorSandbox {
           ee.schimke.composeai.simulator.shadows.gms.ShadowTrustedTime.TRUSTED_TIME);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowBlockstore.BLOCKSTORE);
+      builder.addInstrumentedClass(
+          ee.schimke.composeai.simulator.shadows.gms.ShadowRestoreCredential.RESTORE_CREDENTIAL);
       builder.addInstrumentedClass(
           ee.schimke.composeai.simulator.shadows.gms.ShadowCastContext.CAST_CONTEXT);
       builder.addInstrumentedClass(

@@ -33,6 +33,9 @@ final class Startup {
   /** Why restoring a predecessor's data failed, when it did. */
   static final String RESTORE_ERROR_PROPERTY = "composeai.simulator.restoreError";
 
+  /** The backup agent whose {@code onRestoreFinished} a restore from a backup set called. */
+  static final String RESTORE_AGENT_PROPERTY = "composeai.simulator.restoreAgent";
+
   static void mark(String name) {
     System.setProperty(PREFIX + name, Long.toString(System.currentTimeMillis()));
   }
@@ -73,6 +76,8 @@ final class Startup {
       if (restored != null) out.put("restoredFiles", Integer.parseInt(restored));
       String restoreError = System.getProperty(RESTORE_ERROR_PROPERTY);
       if (restoreError != null) out.put("restoreError", restoreError);
+      String agent = System.getProperty(RESTORE_AGENT_PROPERTY);
+      if (agent != null) out.put("restoreAgent", agent);
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }

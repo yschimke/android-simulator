@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application
+        android:appComponentFactory="ee.schimke.composeai.samples.adaptive.AdaptiveComponentFactory"
+        tools:replace="android:appComponentFactory"
+        android:label="Adaptive"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <!-- No configChanges: a resize, rotation or fold re-creates the activity, through the
+             factory (it has no no-argument constructor), and the selected destination and item
+             must come back from saved state. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            tools:ignore="Instantiatable">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
