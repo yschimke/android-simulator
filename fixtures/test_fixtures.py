@@ -9,7 +9,9 @@ The schema check needs PyYAML and jsonschema, and is skipped without them.
 import importlib.util
 import json
 import os
+import select
 import struct
+import subprocess
 import sys
 import unittest
 
@@ -146,6 +148,43 @@ class OAuthBrowserTest(unittest.TestCase):
             "rcha://auth-callback?a=1&code=c&state=s",
             self.oauth.with_query("rcha://auth-callback?a=1", code="c", state="s"),
         )
+
+    def test_a_page_opened_before_the_peer_listens_is_still_answered(self):
+        # The open event is on the peer's stdin, read and dispatched, before attach() registers.
+        script = (
+            "import sys, time; sys.path.insert(0, sys.argv[1]); import _client, oauth_browser;"
+            "from android_simulator import Simulator; sim = Simulator.peer();"
+            "deadline = time.time() + 10\n"
+            "while not sim.events and time.time() < deadline: time.sleep(0.05)\n"
+            "oauth_browser.attach(sim); sim.serve()"
+        )
+        peer = subprocess.Popen(
+            [sys.executable, "-I", "-c", script, os.path.join(HERE, "peers")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            bufsize=1, env={**os.environ, "OAUTH_ANSWER": "login"},
+        )
+        try:
+            url = (
+                "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=abc"
+                "&redirect_uri=com.example%3A%2Foauth2redirect&state=xyz"
+            )
+            peer.stdin.write(json.dumps(
+                {"event": "browser", "op": "open", "id": 7, "url": url, "waiting": True}) + "\n")
+            peer.stdin.flush()
+            ready, _, _ = select.select([peer.stdout], [], [], 15)
+            self.assertTrue(ready, "the page opened before attach() was never answered")
+            command = json.loads(peer.stdout.readline())
+            self.assertEqual(
+                ("browser", 7, "com.example:/oauth2redirect?error=access_denied&state=xyz"),
+                (command["cmd"], command["answer"], command["url"]),
+            )
+            peer.stdin.write(json.dumps({"id": command["id"], "ok": True, "result": {}}) + "\n")
+            peer.stdin.close()
+            self.assertEqual(0, peer.wait(timeout=10))
+            self.assertEqual("", peer.stdout.read(), "answered once")
+        finally:
+            if peer.poll() is None:
+                peer.kill()
 
     def test_the_device_alias_for_this_machine_is_mapped(self):
         self.assertEqual("http://127.0.0.1:8123", self.oauth.host_base("http://10.0.2.2:8123/auth/x"))
