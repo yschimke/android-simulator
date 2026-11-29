@@ -85,7 +85,9 @@ In both clients:
   click and wait on the page (the CLI's `browser` command); in `device` the page is on the device,
   so `tap` / `text` / `wait_for` reach its fields (#113 exposes them with `resourceId` = the
   element id and the label as `desc` / `hint`); and say whether a browser is available at all
-  (`browser` answers `available: false` when no Chromium starts).
+  (`browser` answers `available: false` when no Chromium starts). The Kotlin client's
+  `Simulator.start` also needs a `browser` option: today it launches through `AppSimulatorLauncher`,
+  which sets no `composeai.simulator.browser`, so a Kotlin test can't reach a Custom Tab's page.
 - **`type_text(replace=True)`**: replace a pre-filled field (Terrazzo's URL field) without sending
   Ctrl+A and DEL first. This needs a `text` command option in the simulator.
 - **An `RfcommPeer`** like `GattPeripheral`, for T4's sockets.
@@ -357,9 +359,12 @@ external-protocol dialog.
   Chromium: `$COMPOSE_PREVIEW_CHROMIUM`, else the discovery order of T11. On GitHub's Ubuntu
   runners it runs without its sandbox (unprivileged user namespaces are restricted). A browser
   test skips without a Chromium and waits longer than Chromium's own 30 s start budget (#115).
-  `--browser none` keeps a run from starting one, for reproducibility. The Python and Kotlin
-  clients launch with `--control stdio`, a driven launch, so a client test gets `device` (and starts
-  a Chromium when one is installed) unless it passes `--browser none` or sets it in its fixture.
+  `--browser none` keeps a run from starting one, for reproducibility. The two clients differ:
+  the Python client runs the CLI with `--control stdio`, a driven launch, so a Python test gets
+  `device` (and starts a Chromium when one is installed) unless it passes `--browser none` or sets
+  it in its fixture; the Kotlin client's `Simulator.start` uses `AppSimulatorLauncher` in-process,
+  which sets no browser mode, so a Kotlin test gets the handoff (`none`) and has no way to ask for
+  `device` yet (T1c).
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
   - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
