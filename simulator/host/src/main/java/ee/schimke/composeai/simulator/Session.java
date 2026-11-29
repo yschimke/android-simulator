@@ -98,6 +98,59 @@ public final class Session {
   private final AgentOverlay overlay = new AgentOverlay();
   private final TimeTick timeTick = new TimeTick();
   private final Queue<String> inbox = new ConcurrentLinkedQueue<>();
+
+  /** Where a command's answer goes: the control channel, or the peer that sent it. */
+  interface Replies {
+    void ok(Object id, JSONObject result);
+
+    void error(Object id, String message);
+  }
+
+  /** A command line from a peer, and the peer to answer. */
+  private record PeerLine(String line, Replies replies) {}
+
+  private final Queue<PeerLine> peerInbox = new ConcurrentLinkedQueue<>();
+
+  /** Posts to the main looper: Robolectric's loop sleeps until it has a message. */
+  private final android.os.Handler wakeMain =
+      new android.os.Handler(android.os.Looper.getMainLooper());
+
+  private Replies channel;
+
+  /** The control channel's answers. */
+  private Replies channel() {
+    if (channel == null) {
+      channel =
+          new Replies() {
+            @Override
+            public void ok(Object id, JSONObject result) {
+              protocol.ok(id, result);
+            }
+
+            @Override
+            public void error(Object id, String message) {
+              protocol.error(id, message);
+            }
+          };
+    }
+    return channel;
+  }
+
+  private Peers peers;
+
+  /** The {@code peer} command's engine, made on first use. */
+  private Peers peers() {
+    if (peers == null) {
+      peers =
+          new Peers(
+              protocol,
+              (line, replies) -> {
+                peerInbox.add(new PeerLine(line, replies));
+                wakeMain.post(() -> {});
+              });
+    }
+    return peers;
+  }
   /** Work due at a later uptime, in order; while any is pending no further command starts. */
   private final PriorityQueue<Deferred> deferred = new PriorityQueue<>();
   private long deferredSequence;
@@ -444,7 +497,11 @@ public final class Session {
       }
     }
     String line;
-    while (deferred.isEmpty() && (line = inbox.poll()) != null) handle(line);
+    while (deferred.isEmpty() && (line = inbox.poll()) != null) handle(line, channel());
+    // A peer plays a device: it answers the app whatever the control channel is waiting for (a
+    // `wait`, a settle), as a radio answers while a person waits on the screen.
+    PeerLine fromPeer;
+    while ((fromPeer = peerInbox.poll()) != null) handle(fromPeer.line(), fromPeer.replies());
   }
 
   /** Runs [action] on the main thread once [delayMs] of simulated time has passed. */
@@ -459,7 +516,7 @@ public final class Session {
     return until;
   }
 
-  private void handle(String line) {
+  private void handle(String line, Replies replies) {
     Object id = null;
     try {
       JSONObject command = new JSONObject(line);
@@ -475,6 +532,9 @@ public final class Session {
         name = command.getString("cmd");
         if (name.equals("shell")) throw new IllegalArgumentException("shell inside shell");
       }
+      if (name.equals("quit") && replies != channel()) {
+        throw new IllegalArgumentException("a peer cannot quit the simulator");
+      }
       if (name.equals("quit")) {
         // The reply goes out first and is flushed (the protocol stream autoflushes per line).
         protocol.ok(id, new Protocol.Json().put("quitting", true).object());
@@ -484,17 +544,27 @@ public final class Session {
       if (name.equals("wait") && "still".equals(command.optString("until"))) {
         // Answers once the screen has come to rest (or at the timeout), not after a fixed delay.
         long now = SystemClock.uptimeMillis();
+        // With `display`, that display's picture: a projected activity's on the glasses' display.
+        Integer stillDisplay = command.has("display") ? displays.target(command) : null;
         untilStill(
+            replies,
             id,
             new Stillness(
                 now,
                 command.optLong("quietMs", Stillness.DEFAULT_QUIET_MS),
                 command.optLong("ms", Stillness.DEFAULT_TIMEOUT_MS)),
+            stillDisplay,
             null,
             System.nanoTime());
         return;
       }
       JSONObject ran = run(name, command);
+      if (replies != channel()) {
+        // A peer's command is a device acting, not a step of a script: it is answered now, not
+        // after the control channel's settle and waits.
+        replies.ok(id, ran);
+        return;
+      }
       JSONObject result =
           shell == null
               ? ran
@@ -506,22 +576,28 @@ public final class Session {
       long replyIn = busyUntil() - SystemClock.uptimeMillis() + settle;
       if (replyIn > 0) {
         Object replyId = id;
-        later(replyIn, () -> protocol.ok(replyId, result));
+        later(replyIn, () -> replies.ok(replyId, result));
       } else {
-        protocol.ok(id, result);
+        replies.ok(id, result);
       }
     } catch (Throwable t) {
-      protocol.error(id, describe(t));
+      replies.error(id, describe(t));
     }
   }
 
   /**
-   * Samples the default display once per {@link Stillness#pollMs()} until [still] says the wait is
+   * Samples [display] (the default one when null) once per {@link Stillness#pollMs()} until [still] says the wait is
    * over, then answers [id] with whether the screen came to rest ({@code still}), {@code waitedMs}
    * on the simulator's (virtual) clock and {@code wallMs} of real time since [startNanos]. Further
    * commands wait behind it, as behind any settle.
    */
-  private void untilStill(Object id, Stillness still, int[] previous, long startNanos) {
+  private void untilStill(
+      Replies replies,
+      Object id,
+      Stillness still,
+      Integer display,
+      int[] previous,
+      long startNanos) {
     later(
         still.pollMs(),
         () -> {
@@ -529,13 +605,14 @@ public final class Session {
             long now = SystemClock.uptimeMillis();
             int[] pixels;
             try {
-              pixels = pixels(ui.takeScreenshot());
-            } catch (RuntimeException e) {
+              pixels =
+                  pixels(display == null ? ui.takeScreenshot() : Displays.capture(display));
+            } catch (Exception e) {
               pixels = null;
             }
             boolean changed = previous == null || !Arrays.equals(previous, pixels);
             if (still.frame(now, pixels != null, changed)) {
-              protocol.ok(
+              replies.ok(
                   id,
                   new Protocol.Json()
                       .put("still", still.still())
@@ -543,10 +620,10 @@ public final class Session {
                       .put("wallMs", (System.nanoTime() - startNanos) / 1_000_000)
                       .object());
             } else {
-              untilStill(id, still, pixels, startNanos);
+              untilStill(replies, id, still, display, pixels, startNanos);
             }
           } catch (Throwable t) {
-            protocol.error(id, describe(t));
+            replies.error(id, describe(t));
           }
         });
   }
@@ -674,6 +751,7 @@ public final class Session {
   }
 
   private JSONObject run(String name, JSONObject c) throws Exception {
+    if ("peer".equals(name)) return peers().command(c);
     JSONObject emulated = display.command(name, c);
     if (emulated == null) emulated = state.command(name, c);
     if (emulated == null) emulated = displays.command(name, c);
@@ -793,7 +871,7 @@ public final class Session {
       case "hotswap":
         return HotReload.swap(c, navigator);
       case "info":
-        return info();
+        return c.has("display") ? info(displays.target(c)) : info();
       case "wait":
         // The settle delay is the whole command.
         return new Protocol.Json().put("waitedMs", c.optLong("settleMs", c.optLong("ms"))).object();
@@ -1212,6 +1290,23 @@ public final class Session {
 
   // ---------------------------------------------------------------------------------------------
   // Read
+
+  /**
+   * {@link #info()}, with {@code width}, {@code height}, {@code density} and {@code activity} those
+   * of display [displayId]: its size in pixels and its top activity.
+   */
+  JSONObject info(int displayId) throws JSONException {
+    JSONObject json = info();
+    if (displayId == android.view.Display.DEFAULT_DISPLAY) return json;
+    JSONObject d = displays.describe(displayId);
+    json.put("width", d.getInt("width"));
+    json.put("height", d.getInt("height"));
+    json.put("density", d.getInt("densityDpi") / 160f);
+    Navigator.Entry top = navigator.top(displayId);
+    json.put("activity", top == null ? null : top.activity().getClass().getName());
+    json.put("displayId", displayId);
+    return json;
+  }
 
   JSONObject info() {
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
