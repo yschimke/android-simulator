@@ -137,6 +137,20 @@ public final class BluetoothSim {
     return audio != null && audio.provides(proxy);
   }
 
+  /**
+   * Whether [app] may make Bluetooth connections, as the Bluetooth service decides: on Android 12+
+   * an app targeting 12+ needs {@code BLUETOOTH_CONNECT}, while one targeting 11 or lower keeps
+   * access through its legacy {@code BLUETOOTH} permission.
+   */
+  public static boolean mayConnect(Application app) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+    String needed =
+        Permissions.targetSdk(app) < Build.VERSION_CODES.S
+            ? android.Manifest.permission.BLUETOOTH
+            : android.Manifest.permission.BLUETOOTH_CONNECT;
+    return app.checkCallingOrSelfPermission(needed) == PackageManager.PERMISSION_GRANTED;
+  }
+
   /** From {@code SimulatorShadowBluetoothSocket.connect()}: whether [device] takes the connection. */
   public static boolean rfcommAccepts(BluetoothDevice device, java.util.UUID uuid) {
     BluetoothSim sim = current;
