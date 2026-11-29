@@ -3361,6 +3361,8 @@ class AndroidSimulatorCommand(
       compose-preview android-simulator dwf-runtime [status|pull|install]
       compose-preview android-simulator desktop [install|uninstall|list|run]
       compose-preview android-simulator open <app.apk> | --register | --unregister
+      android-simulator mcp serve            the simulator_* MCP tools on stdio, for agent hosts
+      android-simulator self-update [<ver>]  install the newest release over this one
 
       (`compose-preview launch` is the same command under its original name.)
 

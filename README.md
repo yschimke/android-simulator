@@ -8,6 +8,29 @@ native libraries.
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
 [`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yschimke/android-simulator/main/scripts/install.sh | bash
+```
+
+installs the newest release's `android-simulator-<version>.tar.gz` under
+`~/.local/share/android-simulator/` and links `~/.local/bin/android-simulator`; it needs Java 21.
+`android-simulator self-update` installs the newest release over it later (`self-update <version>`
+for a given one). The installer packages below bring their own Java and update through their own
+package manager.
+
+### For agents
+
+`android-simulator mcp serve` is an MCP server on stdio with the `simulator_*` tools: launch an APK,
+drive it, take screenshots and read its logs. Register it with your agent host as a stdio server
+whose command is `android-simulator` and whose arguments are `mcp serve`, for example in Claude
+Code:
+
+```sh
+claude mcp add android-simulator -- android-simulator mcp serve
+```
+
 ## Downloads
 
 Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:

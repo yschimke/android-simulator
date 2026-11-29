@@ -1,6 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.mcp.SimulatorMcpCommand
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -12,6 +13,8 @@ fun main(args: Array<String>) {
   val list = args.toList()
   when (list.firstOrNull()) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
+    "mcp" -> SimulatorMcpCommand(list.drop(1)).run()
+    "self-update" -> SelfUpdateCommand(list.drop(1)).run()
     "host-natives" -> {
       val apks = list.drop(1).flagValuesAll("--apk").map(::File)
       val root = HostNativesProvision.provisionAll(apks)
