@@ -738,7 +738,7 @@ public final class Navigator {
     if (controller.get().isFinishing()) return;
     controller.start();
     if (savedState != null) controller.restoreInstanceState(savedState);
-    controller.postCreate(savedState).resume().visible();
+    controller.postCreate(savedState).resume().visible().topActivityResumed(true);
   }
 
   /**

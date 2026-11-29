@@ -26,8 +26,10 @@ import org.json.JSONObject;
  * device. An {@code intent:} URL is parsed as Chrome parses one. {@code cancel} closes the browser
  * with nothing handed back, as the person backing out of it does.
  *
- * <p>Either way the browser is gone after: a caller that started it for a result gets {@code
- * RESULT_CANCELED}, which is what a browser returns.
+ * <p>While a page is open the browser covers the app: its top activity is paused and stopped, and
+ * comes back when the page is cancelled, or under the activity a returned URL starts. Either way
+ * the browser is gone after: a caller that started it for a result gets {@code RESULT_CANCELED},
+ * which is what a browser returns.
  */
 final class ScriptBrowser {
 
@@ -44,6 +46,8 @@ final class ScriptBrowser {
     final Intent intent;
     final int requestCode;
     final Activity requester;
+    /** The app's activity the browser covered (stopped), or null when none was resumed. */
+    Navigator.Entry covered;
 
     Request(int id, Intent intent, int requestCode, Activity requester) {
       this.id = id;
@@ -81,6 +85,10 @@ final class ScriptBrowser {
     if (!isBrowserLink(intent)) return false;
     Request request = new Request(nextId++, intent, requestCode, requester);
     pending.add(request);
+    // The browser is on screen now: the app's activity under it is paused and stopped, as a
+    // Custom Tab or the browser's task covers it. AppAuth relies on that: the onResume after it
+    // is how its AuthorizationManagementActivity learns the browser closed.
+    if (pending.size() == 1) request.covered = navigator.screenOff();
     protocol.event("browser", put(put(describe(request), "op", "open"), "waiting", true));
     return true;
   }
@@ -119,6 +127,8 @@ final class ScriptBrowser {
     JSONObject reply = describe(request);
     if (c.optBoolean("cancel", false)) {
       close(request);
+      // Backing out of the browser: the app's activity it covered comes back, as on a device.
+      navigator.screenOn(request.covered);
       protocol.event("browser", put(describe(request), "op", "closed"));
       return reply.put("answer", "closed");
     }
