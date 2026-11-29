@@ -2339,6 +2339,15 @@ alone:
   fragment arguments: the other fragments' declarations come from that output. The classes go
   where Gradle's compile writes them, all but the module's `.kotlin_module`, which lists every
   file's top-level declarations and must not be replaced by one listing only these.
+- An edit spanning compilations (a library module and its caller, an app and its tests) compiles
+  them in the order their class paths reach into each other, and each later one compiles against
+  what the earlier ones just wrote, ahead of the jars Gradle last built. What the warm compiler
+  wrote since Gradle's last build stays ahead of those jars for the edits after it, and is a
+  friend path (for `internal`) only within its own module.
+- A compilation owns the files its arguments list, and the files under its source sets'
+  directories: an Android module's arguments list only its Java sources, so its `src/main`,
+  `src/<variant>` and `src/<build type>` (and `src/androidTest…` for its tests) are inferred from
+  where it writes.
 - After the build that first shows it the arguments, the compiler starts in the background and
   compiles the module's largest file once, so the first edit does not pay for a cold compiler.
 
@@ -2348,18 +2357,22 @@ Gradle compiles instead, and the reload's `build` says why:
   compile may have cleared its outputs);
 - for a file added or removed, an edit to anything but a `.kt` file (resources, Java, build
   scripts, version catalogs, and every file of `buildSrc/` and included builds) or to a file no
-  compilation seen lists, and for an edit spanning more than one compilation (a library and its
-  caller, which Gradle compiles in order);
+  compilation seen lists, and for compilations whose class paths reach into each other both ways;
 - when the compile fails, so Gradle reports the errors as they are;
-- when an edit changes what other files use: a class's declaration, including Kotlin's own view of
-  it in `@kotlin.Metadata` (nullability, variance, `suspend`, which the JVM descriptors do not
-  show); a non-private member's
-  signature, access or constant value, or a synthetic entry point such as a function's `$default`
-  (its default arguments), removed or changed; a new abstract member, which the other files'
-  implementations lack; a new enum constant, or a new class extending or implementing one of the
-  module's types (a sealed type's new subtype), which an exhaustive `when` in another file does
-  not handle; or a named class removed or renamed (a removed anonymous class, which only its file
-  used, is deleted);
+- when an edit changes what other files use: a class's declaration (its JVM header, and Kotlin's
+  own view of it: supertypes with their type arguments, type parameters, modifiers, enum entries,
+  sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
+  entry point such as a function's `$default` (its default arguments), removed or changed; a
+  non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
+  arguments, `T & Any`, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  descriptors do not show) removed or changed; a new abstract member, which the other files'
+  implementations lack; a new overload of a name the class, or for a top-level declaration the
+  package's other files in the module, already had, which a call in another file may now resolve
+  to; a new enum constant, or a new class extending or implementing one of the module's
+  types (a sealed type's new subtype), which an exhaustive `when` in another file does not
+  handle; or a named class removed or renamed (a removed anonymous class, which only its file
+  used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed
+  whenever it differs at all;
 - in a module an annotation processor reads (its compilation includes KSP or kapt output), when
   any declaration, private ones included, or an annotation value changes: the processor's output
   would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
@@ -2925,9 +2938,12 @@ android-simulator --project . --module app --android-test --tests com.example.Lo
 - The first run builds the app and test APKs (`assemble<Variant>`, `assemble<Variant>AndroidTest`)
   and converts both, as `--instrument` would. They are the run's base, and the fingerprint of the
   class directories they were built from is kept beside it, under `<cache>/simulator/project-tests/`.
-- Each later run compiles the app and its tests in one Gradle build
-  (`compile<Variant>JavaWithJavac`, `compile<Variant>AndroidTestJavaWithJavac`) and diffs both
-  against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
+- Each later run compiles the edit with the [warm compiler](#warm-compile), the app's modules and
+  its tests in order, and otherwise in one Gradle build (`compile<Variant>JavaWithJavac`,
+  `compile<Variant>AndroidTestJavaWithJavac`). What the warm compiler has learned (the
+  compilations' arguments, and what it compiled since Gradle last did) is kept beside the base, so
+  the next run, a process of its own, starts from it; the compiler itself starts cold in each run.
+  `--no-warm-compile` always uses Gradle. Then it diffs both against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
   relinked resources too, when they changed), and the tests' changed classes over the converted
   test APK's in one jar, which the runner reads its tests from.
 - What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
@@ -2949,6 +2965,16 @@ s the tests. Rebuilding both APKs and running `--instrument` took about 127 s. A
 app function changed in one edit ran from the overlays alone: a new test method, calling a new
 function, passed; changing what the function returns failed it. With nothing changed since the
 base, a run takes 12 s.
+
+With the warm compiler, the same suite's `MainActivityLaunchTest` after its base:
+
+| Edit | Compile | Run |
+| --- | --- | --- |
+| A body in `shared` and its caller's test, with Gradle | 20–42 s | 30–73 s |
+| A new test method | 4.2 s (warm) | 13.9 s |
+| A new function in `shared` and a test calling it (two compilations, in order) | 4.8 s (warm) | 14.3 s |
+| That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
+| Its return type made nullable | Gradle, 22 s | — |
 
 ### Sharding
 
