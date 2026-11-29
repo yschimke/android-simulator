@@ -147,6 +147,67 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void storesOfATypeNothingProvidesVerifyWithoutLoadingIt() throws Exception {
+    // R8 merged code that stores into a field typed with an optional shared library's class
+    // (Home Assistant's release APK: a DI factory's `putfield …:Lcom/android/extensions/xr/
+    // function/Consumer;`, on a path a phone never takes). The computed frame holds the value
+    // as Object, so HotSpot loads the missing type to verify the store and rejects the whole
+    // class; ART soft-fails the method and runs the rest.
+    String missing = "Lmissing/xr/Consumer;";
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Holder", null, "java/lang/Object", null);
+    writer.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "x", missing, null, null).visitEnd();
+    MethodVisitor run =
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()I", null, null);
+    run.visitCode();
+    Label skip = new Label();
+    run.visitInsn(Opcodes.ICONST_0);
+    run.visitJumpInsn(Opcodes.IFEQ, skip);
+    run.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+    run.visitInsn(Opcodes.DUP);
+    run.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    run.visitFieldInsn(Opcodes.PUTSTATIC, "test/Holder", "x", missing);
+    run.visitLabel(skip);
+    run.visitIntInsn(Opcodes.BIPUSH, 42);
+    run.visitInsn(Opcodes.IRETURN);
+    run.visitMaxs(2, 0);
+    run.visitEnd();
+    writer.visitEnd();
+    byte[] holder = writer.toByteArray();
+    // A return of the missing type, in a class of its own: reflection on a class resolves every
+    // method's signature, which a device's would not need either.
+    writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Maker", null, "java/lang/Object", null);
+    MethodVisitor make =
+        writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "make", "()" + missing, null, null);
+    make.visitCode();
+    make.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+    make.visitInsn(Opcodes.DUP);
+    make.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    make.visitInsn(Opcodes.ARETURN);
+    make.visitMaxs(2, 0);
+    make.visitEnd();
+    writer.visitEnd();
+    byte[] maker = writer.toByteArray();
+
+    ApkClassConverter.ClassHierarchy hierarchy = hierarchy(holder, maker);
+    byte[] fixed = ApkClassConverter.rewrite(holder, hierarchy, new ApkClassConverter.Summary());
+    byte[] fixedMaker = ApkClassConverter.rewrite(maker, hierarchy, new ApkClassConverter.Summary());
+
+    for (String name : new String[] {"run", "make"}) {
+      boolean cast = false;
+      for (var insn : method(name.equals("run") ? fixed : fixedMaker, name).instructions) {
+        cast |=
+            insn.getOpcode() == Opcodes.CHECKCAST
+                && "missing/xr/Consumer".equals(((org.objectweb.asm.tree.TypeInsnNode) insn).desc);
+      }
+      assertTrue(name + " casts to the missing type before the store or return", cast);
+    }
+    assertEquals(42, invoke(Map.of("test/Holder", fixed), "test.Holder"));
+  }
+
+  @Test
   public void framesAndMaximaAreComputedForAVerifyingJvm() throws Exception {
     // `run` merges an ArrayList and a LinkedList into one local (needing a frame whose type is
     // their common superclass) and declares a max stack of 1 for code that needs 3.
