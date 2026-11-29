@@ -260,8 +260,8 @@ class AppSimulatorLauncherTest {
     }
   }
 
-  private fun awaitTrue(why: String, condition: () -> Boolean) {
-    val until = System.currentTimeMillis() + 30_000
+  private fun awaitTrue(why: String, timeoutMillis: Long = 30_000, condition: () -> Boolean) {
+    val until = System.currentTimeMillis() + timeoutMillis
     while (System.currentTimeMillis() < until) {
       if (runCatching(condition).getOrDefault(false)) return
       Thread.sleep(500)
@@ -632,7 +632,15 @@ class AppSimulatorLauncherTest {
         AppSimulatorLaunch(
           mapOf(AppSimulatorDevice.PHONE to File(e2e, "interop-client.apk")),
           network = "offline",
-          installs = mapOf(AppSimulatorDevice.PHONE to listOf(File(e2e, "interop-vault.apk"))),
+          // A third app beside them, which the client's <queries> does not name: hidden from it.
+          installs =
+            mapOf(
+              AppSimulatorDevice.PHONE to
+                listOfNotNull(
+                  File(e2e, "interop-vault.apk"),
+                  File(e2e, "multiprocess.apk").takeIf { it.isFile },
+                ),
+            ),
         ),
       )
       .use { session ->
@@ -716,6 +724,50 @@ class AppSimulatorLauncherTest {
         assertEquals(client, session.onScreen(AppSimulatorDevice.PHONE))
         tap(client, "Storage")
         done("storage")
+        tap(client, "Pending intents")
+        done("pending")
+        // A global setting, written through the vault as `adb shell settings put` would be.
+        session.command(
+          vault,
+          buildJsonObject {
+            put("cmd", "settings")
+            put("op", "put")
+            put("namespace", "global")
+            put("key", "interop_flag")
+            put("value", "on")
+          },
+        )
+        tap(client, "Broadcasts")
+        done("broadcasts")
+        // The client's explicit broadcasts, plain and ordered, to the third app's receiver,
+        // declared in
+        // its :remote process: that process started for them and heard them.
+        session.apps
+          .firstOrNull { it.process == "com.example.multi:remote" }
+          ?.let { remote ->
+            awaitTrue(
+              "the :remote receiver never heard the client's two broadcasts",
+              timeoutMillis = 90_000,
+            ) {
+              val dump =
+                session.command(
+                  remote,
+                  buildJsonObject {
+                    put("cmd", "logcat")
+                    put("op", "dump")
+                    put("filters", buildJsonObject { put("Multi", "V") })
+                    put("default", "S")
+                  },
+                ) as JsonObject
+              val messages =
+                (dump["entries"] as JsonArray).map {
+                  (it.jsonObject["message"] as JsonPrimitive).content
+                }
+              // Both its plain and its ordered broadcast.
+              "RemoteReceiver com.example.multi:remote from client" in messages &&
+                "RemoteReceiver com.example.multi:remote ordered from client" in messages
+            }
+          }
         tap(client, "Open document")
         pick(listOf("/sdcard/Download/client-note.txt"))
         done("open")
@@ -730,8 +782,138 @@ class AppSimulatorLauncherTest {
         File(e2e, "interop-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
         val groups = results.filter { it.startsWith("DONE ") }
-        assertEquals(9, groups.size, "$groups")
-        assertTrue(results.count { it.startsWith("PASS") } >= 80, "$results")
+        assertEquals(11, groups.size, "$groups")
+        assertTrue(results.count { it.startsWith("PASS") } >= 110, "$results")
+      }
+  }
+
+  /**
+   * One app of two processes on the real simulator: `multiprocess.apk`, built from
+   * `samples/multiprocess` (that README has the commands), whose service, provider and receiver run
+   * in `android:process=":remote"`. Its Run button checks what a device guarantees across them
+   * (separate statics, pids, process names and `Application.onCreate`, copied AIDL arguments, the
+   * shared data directory), each check logged under the tag `Multi`. Off unless
+   * `APP_SIMULATOR_E2E_DIR` holds it. Writes `multiprocess-results.txt` there.
+   */
+  @Test
+  fun `an app's other process runs in a JVM of its own`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue(
+      "APP_SIMULATOR_E2E_DIR not set",
+      e2e != null && File(e2e!!, "multiprocess.apk").isFile,
+    )
+    assertEquals(
+      listOf("com.example.multi", "com.example.multi:remote"),
+      ApkPackage.processes(File(e2e, "multiprocess.apk")),
+    )
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "multiprocess.apk")),
+          network = "offline",
+        ),
+      )
+      .use { session ->
+        assertTrue(session.awaitReady(180_000), "never ready")
+        val (main, remote) = session.apps
+        assertEquals("com.example.multi:remote", remote.process)
+        // The default process's Application.onCreate starts a service of :remote's (before the
+        // app joins the bus), which starts :remote: the service runs there, not in the default one.
+        awaitTrue("the service Application.onCreate starts never brought up :remote") {
+          session.isRunning(remote)
+        }
+        fun lines(): List<String> {
+          val dump =
+            session.command(
+              main,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Multi", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          return (dump["entries"] as JsonArray).map {
+            (it.jsonObject["message"] as JsonPrimitive).content
+          }
+        }
+        // A runtime permission the person grants, in the default process: :remote shares it.
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "permissions")
+            put("grant", JsonArray(listOf(JsonPrimitive("android.permission.READ_CONTACTS"))))
+          },
+        )
+        // Tapped again while nothing is logged: :remote starting beside it can leave the screen
+        // not yet laid out for the first tap.
+        for (attempt in 1..3) {
+          session.command(
+            main,
+            buildJsonObject {
+              put("cmd", "tap")
+              put("text", "Run")
+            },
+          )
+          val started = runCatching {
+            awaitTrue("Run never started", 10_000) { lines().isNotEmpty() }
+          }
+            .isSuccess
+          if (started) break
+        }
+        awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
+          lines().any { it.startsWith("DONE remote ") }
+        }
+        assertTrue(session.isRunning(remote), ":remote still runs")
+        assertEquals(2, session.pids().size, "two JVMs, one per process")
+        // :remote kills itself: the default process hears it die, binds again, and a new :remote
+        // starts.
+        val firstPids = session.pids(remote)
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("text", "Kill remote")
+          },
+        )
+        awaitTrue(
+          "the kill checks never finished: ${lines().takeLast(5)}",
+          timeoutMillis = 90_000,
+        ) {
+          lines().any { it.startsWith("DONE kill ") }
+        }
+        // A broadcast the system sends on the app's behalf (as an alarm's or a notification's
+        // PendingIntent is), naming its :remote receiver, through the default process: :remote
+        // hears it.
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "broadcast")
+            put("component", "com.example.multi/.RemoteReceiver")
+            put("extras", buildJsonObject { put("text", "from the system") })
+          },
+        )
+        awaitTrue("the system's broadcast never reached :remote's receiver") {
+          val dump =
+            session.command(
+              remote,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Multi", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          (dump["entries"] as JsonArray).any {
+            (it.jsonObject["message"] as JsonPrimitive).content ==
+              "RemoteReceiver com.example.multi:remote from the system"
+          }
+        }
+        val results = lines()
+        File(e2e, "multiprocess-results.txt").writeText(results.joinToString("\n"))
+        assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
+        assertTrue(results.count { it.startsWith("PASS") } >= 15, "$results")
+        assertTrue(session.isRunning(remote), ":remote started again")
+        assertTrue(session.pids(remote) != firstPids, "a new :remote JVM")
       }
   }
 

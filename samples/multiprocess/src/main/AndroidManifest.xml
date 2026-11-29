@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- A runtime permission: granted in the default process, held by :remote too (one uid). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+    <application
+        android:name=".MultiApp"
+        android:label="Multi"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- In a process of their own, as a sync engine, player or keyboard often is. -->
+        <service
+            android:name=".RemoteService"
+            android:exported="false"
+            android:process=":remote" />
+        <!-- Cancels a PendingIntent the main process hands it. -->
+        <service
+            android:name=".CancelService"
+            android:exported="false"
+            android:process=":remote" />
+        <!-- Started from the main process's Application.onCreate. -->
+        <service
+            android:name=".StartupService"
+            android:exported="false"
+            android:process=":remote" />
+        <provider
+            android:name=".RemoteProvider"
+            android:authorities="com.example.multi.remote"
+            android:exported="false"
+            android:process=":remote" />
+        <!-- Exported: another app's explicit broadcast reaches it, in :remote. -->
+        <receiver
+            android:name=".RemoteReceiver"
+            android:exported="true"
+            android:process=":remote">
+            <intent-filter>
+                <action android:name="com.example.multi.SIBLING" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The main process's own, for comparison. -->
+        <service android:name=".LocalService" android:exported="false" />
+    </application>
+</manifest>

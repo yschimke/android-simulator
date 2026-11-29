@@ -412,14 +412,18 @@ public final class MediaStoreProvider extends ContentProvider {
       throws FileNotFoundException {
     long id = parseId(uri);
     Entry entry = id >= 0 ? index(false, () -> BY_ID.get(id)) : null;
-    if (entry == null || !visible(entry, uri)) {
-      throw new FileNotFoundException("No MediaStore entry for " + uri);
-    }
     int flags = ParcelFileDescriptor.parseMode(mode != null ? mode : "r");
     // MODE_READ_WRITE has MODE_WRITE_ONLY's bit, and MODE_READ_ONLY's.
-    if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0
-        && !owned(entry)
-        && !grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+    boolean write = (flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0;
+    boolean read = (flags & ParcelFileDescriptor.MODE_READ_ONLY) != 0;
+    boolean writeGrant =
+        entry != null
+            && grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+    // Reading takes seeing the item; writing alone ("w") a write grant also allows.
+    boolean reachable =
+        entry != null && (visible(entry, uri) || (write && !read && writeGrant));
+    if (!reachable) throw new FileNotFoundException("No MediaStore entry for " + uri);
+    if (write && !owned(entry) && !writeGrant) {
       throw new SecurityException(self() + " has no access to " + uri);
     }
     if ((flags & ParcelFileDescriptor.MODE_CREATE) != 0 && entry.file.getParentFile() != null) {
@@ -448,9 +452,12 @@ public final class MediaStoreProvider extends ContentProvider {
     long id = parseId(uri);
     if (id >= 0) {
       Entry entry = BY_ID.get(id);
-      if (entry == null || !visible(entry, uri)) return List.of();
-      if (!owned(entry)
-          && !grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+      boolean writeGrant =
+          entry != null
+              && grantedHere(entry, android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+      // A write grant reaches the item even when reading it is not allowed.
+      if (entry == null || (!visible(entry, uri) && !writeGrant)) return List.of();
+      if (!owned(entry) && !writeGrant) {
         throw new SecurityException(self() + " has no access to " + uri);
       }
       return List.of(entry);

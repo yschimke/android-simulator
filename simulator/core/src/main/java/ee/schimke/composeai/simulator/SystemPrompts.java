@@ -383,7 +383,7 @@ final class SystemPrompts {
     } else if (c.optBoolean("clear", false) && Build.VERSION.SDK_INT >= 28) {
       clipboard.clearPrimaryClip();
     }
-    ClipData clip = clipboard.getPrimaryClip();
+    ClipData clip = AppFocus.asSystem(clipboard::getPrimaryClip);
     JSONArray items = new JSONArray();
     if (clip != null) {
       for (int i = 0; i < clip.getItemCount(); i++) {

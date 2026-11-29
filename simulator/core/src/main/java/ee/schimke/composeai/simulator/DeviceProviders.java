@@ -243,6 +243,8 @@ public final class DeviceProviders {
    * needs holding, or a grant.
    */
   private static void checkAccess(ProviderInfo provider, String from, Uri uri, JSONObject body) {
+    // Another of the app's own processes: the same uid, so nothing is refused.
+    if (provider.packageName.equals(AppProcesses.packageOf(from))) return;
     boolean write;
     switch (body.optString("method")) {
       case "query":
@@ -279,7 +281,7 @@ public final class DeviceProviders {
       }
       return;
     }
-    String permission = write ? provider.writePermission : provider.readPermission;
+    String permission = required(provider, uri, write);
     if (permission != null
         && !body.optBoolean(write ? "holdsWrite" : "holdsRead")
         && !granted(from, uri, write)) {
@@ -295,6 +297,50 @@ public final class DeviceProviders {
               + " requires "
               + permission);
     }
+  }
+
+  /**
+   * Whether a caller holding what [holds] says may read, or [write], [uri] of [provider], as {@code
+   * ContentProvider} decides: it holds the provider's permission, or that of a {@code
+   * <path-permission>} matching the path; or neither the provider nor a matching path asks one.
+   */
+  static boolean allowed(
+      ProviderInfo provider,
+      Uri uri,
+      boolean write,
+      java.util.function.Predicate<String> holds) {
+    String component = write ? provider.writePermission : provider.readPermission;
+    if (component != null && holds.test(component)) return true;
+    boolean unprotected = component == null;
+    for (String path : pathPermissions(provider, uri, write)) {
+      if (holds.test(path)) return true;
+      unprotected = false;
+    }
+    return unprotected;
+  }
+
+  /**
+   * The permission reading, or [write]ing, [uri] of [provider] asks for: the provider's, or a
+   * matching {@code <path-permission>}'s; null when nothing protects it.
+   */
+  private static String required(ProviderInfo provider, Uri uri, boolean write) {
+    String component = write ? provider.writePermission : provider.readPermission;
+    if (component != null) return component;
+    List<String> paths = pathPermissions(provider, uri, write);
+    return paths.isEmpty() ? null : paths.get(0);
+  }
+
+  /** The read, or [write], permissions of [provider]'s {@code <path-permission>}s matching [uri]. */
+  private static List<String> pathPermissions(ProviderInfo provider, Uri uri, boolean write) {
+    List<String> out = new java.util.ArrayList<>();
+    if (provider.pathPermissions == null) return out;
+    String path = uri.getPath() == null ? "" : uri.getPath();
+    for (android.content.pm.PathPermission permission : provider.pathPermissions) {
+      if (!permission.match(path)) continue;
+      String name = write ? permission.getWritePermission() : permission.getReadPermission();
+      if (name != null) out.add(name);
+    }
+    return out;
   }
 
   private static SecurityException notExported(ProviderInfo provider) {
@@ -321,6 +367,29 @@ public final class DeviceProviders {
   /** Before {@code Application.onCreate()}: the other apps' authorities, forwarded. */
   static void install(Application app) {
     if (!DeviceBus.enabled()) return;
+    // The app's own providers that another of its processes runs (android:process).
+    if (AppProcesses.multi()) {
+      try {
+        PackageInfo own =
+            app.getPackageManager()
+                .getPackageInfo(
+                    app.getPackageName(),
+                    PackageManager.GET_PROVIDERS | PackageManager.GET_META_DATA);
+        if (own.providers != null) {
+          for (ProviderInfo provider : own.providers) {
+            String process = AppProcesses.elsewhere(provider);
+            if (process == null || provider.authority == null) continue;
+            for (String authority : provider.authority.split(";")) {
+              Forwarding forwarding = new Forwarding(process, authority, provider);
+              forwarding.attachInfo(app, provider);
+              ShadowContentResolver.registerProviderInternal(authority, forwarding);
+            }
+          }
+        }
+      } catch (PackageManager.NameNotFoundException e) {
+        // Not this app's: nothing to forward.
+      }
+    }
     for (String peer : DevicePeers.packages()) {
       PackageInfo info;
       try {
@@ -331,8 +400,11 @@ public final class DeviceProviders {
       if (info.providers == null) continue;
       for (ProviderInfo provider : info.providers) {
         if (provider.authority == null) continue;
+        // One the other app declares in another of its processes is called there directly, so it
+        // sees this app as its caller, not its own default process relaying the call.
+        String owner = AppProcesses.peerAddress(provider, peer);
         for (String authority : provider.authority.split(";")) {
-          Forwarding forwarding = new Forwarding(peer, authority, provider);
+          Forwarding forwarding = new Forwarding(owner, authority, provider);
           forwarding.attachInfo(app, provider);
           ShadowContentResolver.registerProviderInternal(authority, forwarding);
         }
@@ -421,7 +493,9 @@ public final class DeviceProviders {
   /** The calling app, [from], as the binder names it to a provider. */
   private static Object attributionSource(Application app, String from) {
     int uid = DevicePeers.uidOf(app, from);
-    return new android.content.AttributionSource.Builder(uid).setPackageName(from).build();
+    return new android.content.AttributionSource.Builder(uid)
+        .setPackageName(AppProcesses.packageOf(from))
+        .build();
   }
 
   private static JSONObject run(Application app, Uri uri, JSONObject body) throws Exception {
@@ -618,10 +692,15 @@ public final class DeviceProviders {
       JSONObject body =
           args.put("method", method)
               .put("uri", uri.toString())
-              .put("holdsRead", holds(info.readPermission))
-              .put("holdsWrite", holds(info.writePermission))
+              .put("holdsRead", allowed(info, uri, false, this::holds))
+              .put("holdsWrite", allowed(info, uri, true, this::holds))
               .object();
       JSONObject answer;
+      // From the app's startup (Application.onCreate, a provider's onCreate), before it joined the
+      // bus: it joins now for this, and serves once it is ready.
+      DeviceBus.joinEarly(
+          AppProcesses.busAddress(),
+          org.robolectric.RuntimeEnvironment.getApplication().getPackageName());
       DeviceBus.awaitRunning(owner);
       try {
         answer = DeviceBus.request(owner, OP, body).get(TIMEOUT_S, TimeUnit.SECONDS);

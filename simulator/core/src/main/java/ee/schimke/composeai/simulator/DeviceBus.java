@@ -69,26 +69,175 @@ public final class DeviceBus {
 
   /** Joins the bus as [packageName]; a no-op without one. */
   static synchronized void start(String packageName) {
-    if (!enabled() || link != null) return;
+    start(packageName, packageName);
+  }
+
+  /** As {@link #start(String)}, at [address], one of [pkg]'s processes. */
+  static synchronized void start(String address, String pkg) {
+    if (!enabled()) return;
+    if (link != null) {
+      // Joined early (#joinEarly): this app serves now, so what came for it meanwhile is answered.
+      // Under the lock, so the reader thread's next frame waits for these, in order.
+      synchronized (early) {
+        earlyJoin = false;
+        java.util.List<String> heard = new java.util.ArrayList<>(early);
+        early.clear();
+        for (String text : heard) receive(text);
+      }
+      return;
+    }
+    ownPackage = pkg;
+    String packageName = address;
     self = packageName;
+    // From here, what this app sends (an answer to a frame the bus hands it at once) waits for
+    // its hello, rather than being lost.
+    joining = true;
+    DataLayerLink connected;
     try {
-      link =
+      connected =
           DataLayerLink.connect(
               Integer.parseInt(System.getProperty(BUS_PROPERTY)),
               DeviceBus::receive,
               () -> failAll("the device bus closed"));
     } catch (IOException e) {
       System.err.println("device bus: cannot connect: " + e);
+      synchronized (held) {
+        joining = false;
+        held.clear();
+      }
       return;
     }
     // Answered as soon as this app is on the bus: an app that waits for another to be running
     // (one the CLI starts on demand, --apps) asks it this first.
     ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
-    send(new Protocol.Json().put("type", "hello").put("from", packageName).object());
+    JSONObject hello =
+        new Protocol.Json()
+            .put("type", "hello")
+            .put("from", packageName)
+            .put("pid", PID)
+            .put("pkg", ownPackage)
+            .object();
+    markEarly(hello);
+    connected.send(hello.toString());
+    // Then what this app sent before it joined, from it, and only then anything else.
+    synchronized (held) {
+      for (JSONObject frame : held) {
+        try {
+          // One made before this app knew its address (from its Application.onCreate).
+          if (frame.isNull("from")) frame.put("from", packageName).put("pkg", ownPackage);
+          markEarly(frame);
+        } catch (JSONException e) {
+          throw new IllegalStateException(e);
+        }
+        connected.send(frame.toString());
+      }
+      held.clear();
+      link = connected;
+      joining = false;
+    }
+  }
+
+  /**
+   * Marks [frame] as sent before this app serves: the others do not take it for running from it,
+   * so they ping it first, and the ping waits until it serves.
+   */
+  private static void markEarly(JSONObject frame) {
+    if (!earlyJoin) return;
+    try {
+      frame.put("early", true);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** Set while this app is on the bus before it serves ({@link #joinEarly}). */
+  private static boolean earlyJoin;
+
+  /** The requests and broadcasts that came for this app while it was joined early. */
+  private static final java.util.List<String> early = new java.util.ArrayList<>();
+
+  /**
+   * Joins the bus now, before this app serves (its {@code Application.onCreate}, a provider's
+   * {@code onCreate}), for a call that must be answered at once: a query of a provider another of
+   * its processes runs. What comes for this app meanwhile, a ping among it, is held until {@link
+   * #start} as {@code Session} calls it, so no other app takes it for running before it serves.
+   */
+  static void joinEarly(String address, String pkg) {
+    if (!enabled() || link != null) return;
+    synchronized (DeviceBus.class) {
+      if (link != null) return;
+      synchronized (early) {
+        earlyJoin = true;
+      }
+      start(address, pkg);
+      if (link == null) {
+        synchronized (early) {
+          earlyJoin = false;
+        }
+      }
+    }
+  }
+
+  /** This app's package, which its frames carry: its address may be one of its processes. */
+  private static volatile String ownPackage;
+
+  /** The package of each address heard from, as its frames said. */
+  private static final Map<String, String> packages = new ConcurrentHashMap<>();
+
+  /**
+   * The package of [address], an app or one of its processes, as its frames said; null when it has
+   * not been heard from.
+   */
+  static String packageOf(String address) {
+    return address == null ? null : packages.get(address);
+  }
+
+  /**
+   * This JVM's life, in every token it hands out (a binder, a PendingIntent): a process that died
+   * and started again at the same address counts its ids from 1 again, and a token from its earlier
+   * life must not name one of the new life's objects.
+   */
+  static final String LIFE = Long.toHexString(new java.security.SecureRandom().nextLong());
+
+  /** This JVM's pid, which each request carries: its {@code Binder.getCallingPid()} elsewhere. */
+  private static final int PID = (int) ProcessHandle.current().pid();
+
+  /** The pids of the apps and processes heard from, by address. */
+  private static final Map<String, Integer> pids = new ConcurrentHashMap<>();
+
+  /** The app or process whose pid is [pid], as its frames said; null when none is known. */
+  static String addressOf(int pid) {
+    for (Map.Entry<String, Integer> e : pids.entrySet()) {
+      if (e.getValue() == pid) return e.getKey();
+    }
+    return null;
+  }
+
+  /** The pid of [address], as its frames said; 0 when it has not been heard from. */
+  static int pidOf(String address) {
+    Integer pid = pids.get(address);
+    return pid == null ? 0 : pid;
   }
 
   /** The apps heard from on the bus, and not gone since: those running now. */
   private static final java.util.Set<String> running = ConcurrentHashMap.newKeySet();
+
+  /**
+   * The running apps and processes of the device's other apps: each running process of theirs,
+   * {@code <package>:remote} among them, has receivers of its own.
+   */
+  static java.util.List<String> runningPeers() {
+    java.util.List<String> out = new java.util.ArrayList<>();
+    for (String pkg : DevicePeers.packages()) if (isRunning(pkg)) out.add(pkg);
+    for (String address : running) {
+      String pkg = packages.get(address);
+      if (!out.contains(address) && pkg != null && !pkg.equals(address)
+          && DevicePeers.isPeer(pkg)) {
+        out.add(address);
+      }
+    }
+    return out;
+  }
 
   /** Whether [packageName] is known to be running: heard from on the bus, and not gone since. */
   static boolean isRunning(String packageName) {
@@ -126,6 +275,17 @@ public final class DeviceBus {
     return request(packageName, PING, new JSONObject());
   }
 
+  private static final java.util.List<java.util.function.Consumer<String>> goneListeners =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /**
+   * Hears, on the bus's reader thread, each app or process that leaves the device (its JVM ended),
+   * as a device's binder driver reports a process's death.
+   */
+  static void onGone(java.util.function.Consumer<String> listener) {
+    goneListeners.add(listener);
+  }
+
   /** Handles requests of [op] from now on. */
   static void on(String op, Op handler) {
     ops.put(op, handler);
@@ -135,8 +295,8 @@ public final class DeviceBus {
    * The ops whose requests run on a binder thread rather than the main one, each with what orders
    * them: requests with the same key run one at a time, in the order they arrived.
    */
-  private static final Map<String, java.util.function.Function<JSONObject, Object>> onBinderThread =
-      new ConcurrentHashMap<>();
+  private static final Map<String, java.util.function.BiFunction<String, JSONObject, Object>>
+      onBinderThread = new ConcurrentHashMap<>();
 
   /** Per key, the last request queued in that order ({@link #onBinderThread}). */
   private static final Map<Object, java.util.concurrent.CompletableFuture<Void>> serial =
@@ -149,7 +309,7 @@ public final class DeviceBus {
    * binder's oneway calls); the others run as they come.
    */
   static void onBinderThread(
-      String op, Op handler, java.util.function.Function<JSONObject, Object> order) {
+      String op, Op handler, java.util.function.BiFunction<String, JSONObject, Object> order) {
     onBinderThread.put(op, order);
     ops.put(op, handler);
   }
@@ -170,6 +330,15 @@ public final class DeviceBus {
   /** This app's package, as the bus knows it; null off the bus. */
   static String self() {
     return self;
+  }
+
+  /**
+   * The address this app has, or will have once it joins: a token made before that (an intent
+   * its Application.onCreate sends another process) names it, not null.
+   */
+  static String address() {
+    String joined = self;
+    return joined != null ? joined : String.valueOf(AppProcesses.busAddress());
   }
 
   /** Hears the other apps' broadcasts of [event] from now on. */
@@ -193,28 +362,73 @@ public final class DeviceBus {
    * app is not on the bus or leaves before answering.
    */
   public static CompletableFuture<JSONObject> request(String to, String op, JSONObject body) {
+    return request(to, op, body, false);
+  }
+
+  /**
+   * As {@link #request(String, String, JSONObject)}; one made before this app joined the bus (from
+   * its {@code Application.onCreate}) is held until it has when [early], and fails otherwise.
+   */
+  static CompletableFuture<JSONObject> request(
+      String to, String op, JSONObject body, boolean early) {
     Waiting pending = new Waiting(to);
-    if (link == null) {
+    if (!enabled() || (link == null && !early)) {
       pending.future.completeExceptionally(new IllegalStateException("no device bus"));
       return pending.future;
     }
     long id = nextId.getAndIncrement();
     waiting.put(id, pending);
-    send(
+    JSONObject frame =
         new Protocol.Json()
             .put("type", "request")
             .put("from", self)
+            .put("pid", PID)
+            .put("pkg", ownPackage)
             .put("to", to)
             .put("id", id)
             .put("op", op)
             .put("body", body)
-            .object());
+            .object();
+    markEarly(frame);
+    if (link == null) {
+      synchronized (held) {
+        if (link == null) {
+          held.add(frame);
+          return pending.future;
+        }
+      }
+    }
+    send(frame);
     return pending.future;
   }
 
+  /**
+   * Requests made before this app joined the bus (a service its {@code Application.onCreate}
+   * starts in another of its processes): sent once it has, after its hello.
+   */
+  private static final java.util.List<JSONObject> held = new java.util.ArrayList<>();
+
+  /** Whether this app is on the bus yet: it joins after its {@code Application.onCreate}. */
+  static boolean joined() {
+    return link != null;
+  }
+
+  /** Set while this app joins the bus: what it sends then is held until its hello is sent. */
+  private static boolean joining;
+
   private static void send(JSONObject frame) {
+    markEarly(frame);
     DataLayerLink current = link;
-    if (current != null) current.send(frame.toString());
+    if (current == null) {
+      synchronized (held) {
+        current = link;
+        if (current == null) {
+          if (joining) held.add(frame);
+          return;
+        }
+      }
+    }
+    current.send(frame.toString());
   }
 
   private static void receive(String text) {
@@ -228,16 +442,42 @@ public final class DeviceBus {
     if (type.equals("bye")) {
       String gone = frame.optString("from");
       running.remove(gone);
+      pids.remove(gone);
+      AppProcesses.refresh();
+      // What waited on it fails first: a listener may ask it again at once (a BIND_AUTO_CREATE
+      // binding bound again, which starts it again), and that request must stand.
       for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
         if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
           e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
+        }
+      }
+      for (java.util.function.Consumer<String> listener : goneListeners) {
+        try {
+          listener.accept(gone);
+        } catch (RuntimeException e) {
+          System.err.println("device bus: " + gone + " gone: " + e);
         }
       }
       return;
     }
     // Whoever sent it is on the bus: each app's label broadcast as it joins, and its answers since.
     String sender = frame.optString("from", null);
-    if (sender != null && !sender.isEmpty()) running.add(sender);
+    if (sender != null && !sender.isEmpty()) {
+      if (frame.has("pid")) pids.put(sender, frame.optInt("pid"));
+      String pkg = frame.optString("pkg", null);
+      if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
+      // One that joined early, before it serves, is not running yet: a call into it pings first.
+      if (!frame.optBoolean("early") && running.add(sender)) AppProcesses.refresh();
+    }
+    if (type.equals("broadcast") || type.equals("request")) {
+      synchronized (early) {
+        // Joined early, before this app serves: held until it does (#start).
+        if (earlyJoin) {
+          early.add(text);
+          return;
+        }
+      }
+    }
     if (type.equals("broadcast")) {
       Listener listener = listeners.get(frame.optString("event"));
       if (listener == null) return;
@@ -263,6 +503,8 @@ public final class DeviceBus {
     }
     if (!type.equals("request")) return;
     String from = frame.optString("from");
+    // An app that calls into this one is visible to it from now on, as on a device.
+    if (!PING.equals(frame.optString("op"))) PackageVisibility.interacted(from);
     String op = frame.optString("op");
     JSONObject body = frame.optJSONObject("body");
     Reply reply =
@@ -288,10 +530,10 @@ public final class DeviceBus {
             reply.send(error(String.valueOf(e)));
           }
         };
-    java.util.function.Function<JSONObject, Object> order = onBinderThread.get(op);
+    java.util.function.BiFunction<String, JSONObject, Object> order = onBinderThread.get(op);
     if (order != null) {
       // Frames arrive on one reader thread, so queueing here keeps their order.
-      Object key = order.apply(body == null ? new JSONObject() : body);
+      Object key = order.apply(from, body == null ? new JSONObject() : body);
       if (key == null) {
         binderThreads.execute(run);
       } else {

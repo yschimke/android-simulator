@@ -21,8 +21,29 @@ final class PendingIntents {
    * and reports what it became.
    */
   static JSONObject send(PendingIntent pending, Intent fillIn, Navigator navigator) {
+    return send(pending, fillIn, navigator, false);
+  }
+
+  /**
+   * As {@link #send(PendingIntent, Intent, Navigator)}; [accepted] is a send already accepted for
+   * it, a one-shot PendingIntent's, which that send consumed ({@link PendingIntentTokens}).
+   */
+  static JSONObject send(
+      PendingIntent pending, Intent fillIn, Navigator navigator, boolean accepted) {
+    // Another app's or process's, which this one holds (a notification action, an alarm's
+    // operation), or an activity's pending result: sent as its creator sends it.
+    if (!accepted && PendingIntentTokens.owns(pending)) {
+      try {
+        PendingIntentTokens.send(pending, 0, fillIn);
+      } catch (PendingIntent.CanceledException e) {
+        throw new IllegalStateException("the PendingIntent was cancelled", e);
+      }
+      return new Protocol.Json().put("kind", "creator").object();
+    }
     ShadowPendingIntent shadow = Shadow.extract(pending);
-    if (shadow.isCanceled()) throw new IllegalStateException("the PendingIntent was cancelled");
+    if (shadow.isCanceled() && !accepted) {
+      throw new IllegalStateException("the PendingIntent was cancelled");
+    }
     Intent[] saved = shadow.getSavedIntents();
     if (saved == null || saved.length == 0) {
       throw new IllegalStateException("the PendingIntent carries no intent");
@@ -43,6 +64,18 @@ final class PendingIntents {
       return json.put("kind", "broadcast").put("result", navigator.broadcast(last)).object();
     }
     if (shadow.isService() || shadow.isForegroundService()) {
+      // One of the app's services that another of its processes runs (android:process), or
+      // another app's: started there, through the app's own process-aware startService.
+      if (DeviceServices.ownerOf(last) != null) {
+        android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.ComponentName started =
+            shadow.isForegroundService()
+                ? app.startForegroundService(last)
+                : app.startService(last);
+        return json.put("kind", "service")
+            .put("result", started == null ? null : started.flattenToString())
+            .object();
+      }
       return json.put("kind", "service").put("result", navigator.startService(last)).object();
     }
     throw new IllegalStateException("unknown PendingIntent kind for " + last);

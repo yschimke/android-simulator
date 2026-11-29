@@ -35,7 +35,8 @@ import org.json.JSONObject;
  *       marshalled, the service's binder runs it on the owning app's main thread, and its reply
  *       comes back. AIDL interfaces and {@code Messenger}s work so; a binder object inside a call
  *       (a callback, a {@code replyTo} messenger) reaches the app it came from ({@link
- *       BinderParcels}). A file descriptor does not cross.
+ *       BinderParcels}), and a {@code ParcelFileDescriptor} is the same file there
+ *       ({@code SimulatorShadowParcelFileDescriptor}).
  * </ul>
  *
  * <p>The caller waits up to ten seconds for each answer, but not for a {@code FLAG_ONEWAY} call;
@@ -60,13 +61,24 @@ public final class DeviceServices {
   /** The bindings other apps made to this app's services, by their id. */
   private static final Map<String, Served> served = new ConcurrentHashMap<>();
 
+  /** A connection of this app's to another app's service, and what binding it again takes. */
   private static final class Binding {
     final String owner;
     final long id;
+    final Intent intent;
+    final int flags;
+    final Executor deliver;
+    /** Set once connected; the binder the connection holds. */
+    volatile ComponentName component;
 
-    Binding(String owner, long id) {
+    volatile Remote remote;
+
+    Binding(String owner, long id, Intent intent, int flags, Executor deliver) {
       this.owner = owner;
       this.id = id;
+      this.intent = intent;
+      this.flags = flags;
+      this.deliver = deliver;
     }
   }
 
@@ -84,12 +96,39 @@ public final class DeviceServices {
   // -----------------------------------------------------------------------------------------------
   // The calling app
 
+  /**
+   * Routes the app's service calls from its {@code Application.onCreate} on, before it joins the
+   * bus ({@link #serve}): a service it starts there in another of its processes runs there.
+   */
+  public static void install(Application application) {
+    if (app == null) app = application;
+  }
+
   /** The other app of the device whose service [service] names, or null. */
   public static String ownerOf(Intent service) {
     if (app == null || !DeviceBus.enabled() || service == null) return null;
     ComponentName component = service.getComponent();
     String pkg = component != null ? component.getPackageName() : service.getPackage();
-    return pkg != null && !pkg.equals(app.getPackageName()) && DevicePeers.isPeer(pkg) ? pkg : null;
+    if (pkg != null && pkg.equals(app.getPackageName())) {
+      // One of the app's own services, declared in another of its processes (android:process).
+      return AppProcesses.multi() ? AppProcesses.elsewhere(serviceInfo(service)) : null;
+    }
+    if (pkg == null || !DevicePeers.isPeer(pkg)) return null;
+    // Another app's service declared in another of its processes: that process runs it, and is
+    // called directly, so the service sees this app as its caller.
+    return AppProcesses.peerAddress(serviceInfo(service), pkg);
+  }
+
+  /** The manifest's entry for the service [service] names or resolves to; null when none. */
+  private static android.content.pm.ServiceInfo serviceInfo(Intent service) {
+    android.content.pm.PackageManager pm = app.getPackageManager();
+    try {
+      if (service.getComponent() != null) return pm.getServiceInfo(service.getComponent(), 0);
+      android.content.pm.ResolveInfo resolved = pm.resolveService(service, 0);
+      return resolved == null ? null : resolved.serviceInfo;
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return null;
+    }
   }
 
   /**
@@ -109,7 +148,8 @@ public final class DeviceServices {
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
       // Not in its manifest: the owning app answers that.
     }
-    if (info == null) return;
+    // Another of the app's own processes: the same uid, so nothing is refused.
+    if (info == null || info.packageName.equals(app.getPackageName())) return;
     String name = info.packageName + "/" + info.name;
     if (!info.exported) {
       throw new SecurityException(
@@ -127,14 +167,21 @@ public final class DeviceServices {
   /** {@code startService} / {@code startForegroundService} of another app's service. */
   public static ComponentName start(Intent service, boolean foreground) {
     checkAccess(service, "start");
-    JSONObject answer =
-        ask(
-            ownerOf(service),
-            START,
-            new Protocol.Json()
-                .put("intent", Parcels.encode(service))
-                .put("foreground", foreground)
-                .object());
+    JSONObject request =
+        new Protocol.Json()
+            .put("intent", Parcels.encode(service))
+            .put("foreground", foreground)
+            .object();
+    if (!DeviceBus.joined()) {
+      // From the app's Application.onCreate, before it joins the bus: sent once it has, and
+      // named at once as the system would name it.
+      DeviceBus.request(ownerOf(service), START, request, true);
+      android.content.pm.ServiceInfo info = serviceInfo(service);
+      return info != null
+          ? new ComponentName(info.packageName, info.name)
+          : service.getComponent();
+    }
+    JSONObject answer = ask(ownerOf(service), START, request);
     String component = answer == null ? null : Protocol.string(answer, "component");
     return component == null ? null : ComponentName.unflattenFromString(component);
   }
@@ -142,6 +189,16 @@ public final class DeviceServices {
   /** {@code stopService} of another app's service. */
   public static boolean stop(Intent service) {
     checkAccess(service, "stop");
+    if (!DeviceBus.joined()) {
+      // Before the app joins the bus nothing it started elsewhere is running yet; the stop
+      // follows its start there.
+      DeviceBus.request(
+          ownerOf(service),
+          STOP,
+          new Protocol.Json().put("intent", Parcels.encode(service)).object(),
+          true);
+      return false;
+    }
     JSONObject answer =
         ask(ownerOf(service), STOP, new Protocol.Json().put("intent", Parcels.encode(service)).object());
     return answer != null && answer.optBoolean("stopped");
@@ -155,11 +212,18 @@ public final class DeviceServices {
   public static boolean bind(
       Intent service, ServiceConnection connection, int flags, Executor executor) {
     checkAccess(service, "bind to");
-    String owner = ownerOf(service);
-    long id = nextBinding.getAndIncrement();
-    outgoing.put(connection, new Binding(owner, id));
     Executor deliver =
         executor != null ? executor : new Handler(Looper.getMainLooper())::post;
+    connect(connection, ownerOf(service), new Intent(service), flags, deliver);
+    return true;
+  }
+
+  /** Binds [connection] to [owner]'s service: anew, or again once its process restarted. */
+  private static void connect(
+      ServiceConnection connection, String owner, Intent service, int flags, Executor deliver) {
+    long id = nextBinding.getAndIncrement();
+    Binding binding = new Binding(owner, id, service, flags, deliver);
+    outgoing.put(connection, binding);
     DeviceBus.request(
             owner,
             BIND,
@@ -167,7 +231,8 @@ public final class DeviceServices {
                 .put("id", id)
                 .put("intent", Parcels.encode(service))
                 .put("flags", flags)
-                .object())
+                .object(),
+            true)
         .thenAccept(
             answer -> {
               String name = Protocol.string(answer, "component");
@@ -175,16 +240,78 @@ public final class DeviceServices {
               ComponentName component = ComponentName.unflattenFromString(name);
               deliver.execute(
                   () -> {
-                    if (!outgoing.containsKey(connection)) return;
+                    if (outgoing.get(connection) != binding) return;
+                    binding.component = component;
                     if (answer.optBoolean("nullBinding")) {
                       connection.onNullBinding(component);
                     } else {
-                      connection.onServiceConnected(
-                          component, new Remote(owner, id, Protocol.string(answer, "token")));
+                      binding.remote = new Remote(owner, id, Protocol.string(answer, "token"));
+                      connection.onServiceConnected(component, binding.remote);
                     }
                   });
             });
-    return true;
+  }
+
+  /**
+   * What orders a oneway call into this app's service: the service's binder itself, which every
+   * binding to it and every reference passed on ({@link BinderParcels}) shares, so its oneway calls
+   * run one at a time whichever way they came.
+   */
+  private static Object orderOf(String from, JSONObject body) {
+    Served binding = served.get(from + "/" + body.optLong("id"));
+    IBinder binder = binding == null ? null : binding.binder;
+    return binder != null ? binder : "service:" + from + "/" + body.optLong("id");
+  }
+
+  /**
+   * [gone], an app or process whose JVM ended, as the binder driver reports a process's death: its
+   * services' binders this app holds die (their {@code linkToDeath} recipients hear {@code
+   * binderDied}), each connection to one hears {@code onServiceDisconnected}, and one bound with
+   * {@code BIND_AUTO_CREATE} is bound again, which starts the process again where it can be, and
+   * hears {@code onServiceConnected} once more. The bindings [gone] made to this app's services
+   * are unbound, as the system unbinds a dead client's.
+   */
+  private static void gone(String gone) {
+    for (Map.Entry<ServiceConnection, Binding> e : outgoing.entrySet()) {
+      Binding binding = e.getValue();
+      if (!binding.owner.equals(gone)) continue;
+      ServiceConnection connection = e.getKey();
+      Remote remote = binding.remote;
+      if (remote != null) {
+        // Dead before its recipients hear it: isBinderAlive() and a call on it say so from now.
+        remote.dead = true;
+        BinderParcels.died(remote);
+      }
+      ComponentName component = binding.component;
+      binding.deliver.execute(
+          () -> {
+            if (outgoing.get(connection) != binding) return;
+            if (component != null) connection.onServiceDisconnected(component);
+            // Unbound (or bound anew) from onServiceDisconnected: the client let it go.
+            if (outgoing.get(connection) != binding) return;
+            if ((binding.flags & android.content.Context.BIND_AUTO_CREATE) != 0) {
+              connect(connection, binding.owner, binding.intent, binding.flags, binding.deliver);
+            } else {
+              outgoing.remove(connection);
+            }
+          });
+    }
+    Application current = app;
+    if (current == null) return;
+    new Handler(Looper.getMainLooper())
+        .post(
+            () -> {
+              for (String key : new java.util.ArrayList<>(served.keySet())) {
+                if (!key.startsWith(gone + "/")) continue;
+                Served binding = served.remove(key);
+                if (binding == null) continue;
+                current.unbindService(binding.connection);
+                Navigator navigator = Navigator.current();
+                if (navigator != null && binding.binder != null) {
+                  navigator.unbindService(binding.intent);
+                }
+              }
+            });
   }
 
   /** {@code unbindService}: true when [connection] was bound to another app's service. */
@@ -215,9 +342,23 @@ public final class DeviceServices {
       this.token = token;
     }
 
+    /** Set when the service's process died ({@link #gone}). */
+    volatile boolean dead;
+
+    @Override
+    public boolean isBinderAlive() {
+      return !dead;
+    }
+
+    @Override
+    public boolean pingBinder() {
+      return !dead;
+    }
+
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
+      if (dead) throw new DeadObjectException(owner + " died");
       java.util.concurrent.CompletableFuture<JSONObject> answer =
           DeviceBus.request(
               owner,
@@ -257,7 +398,10 @@ public final class DeviceServices {
   /** Runs the other apps' starts, stops, binds and calls of this app's services. */
   static void serve(Application app) {
     DeviceServices.app = app;
+    DeviceBus.onGone(DeviceServices::gone);
+    AppProcesses.serve();
     BinderParcels.serve(app);
+    PendingIntentTokens.serve(app);
     DeviceBus.on(
         START,
         (from, body, reply) -> {
@@ -357,9 +501,9 @@ public final class DeviceServices {
           // binder in the call (a callback, a replyTo) is the caller's, reached through it.
           reply.send(BinderParcels.run(binder, from, body));
         },
-        body ->
+        (from, body) ->
             (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
-                ? "service:" + body.optLong("id")
+                ? orderOf(from, body)
                 : null);
   }
 

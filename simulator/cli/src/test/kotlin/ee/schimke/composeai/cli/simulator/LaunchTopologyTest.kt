@@ -56,6 +56,31 @@ class LaunchTopologyTest {
   }
 
   @Test
+  fun `an app's other processes follow it, lazy, named by process`() {
+    val apps =
+      LaunchTopology.withProcesses(listOf(app("phone", "a"), app("phone", "b"))) {
+        if (it.nameWithoutExtension == "a") listOf("a", "a:remote", "a.sync") else listOf("b")
+      }
+    assertEquals(
+      listOf(
+        app("phone", "a"),
+        LaunchTopology.App("phone", File("/apks/a.apk"), lazy = true, process = "a:remote"),
+        LaunchTopology.App("phone", File("/apks/a.apk"), lazy = true, process = "a.sync"),
+        app("phone", "b"),
+      ),
+      apps,
+    )
+    val (names, aliases) = LaunchTopology.names(apps) { it.nameWithoutExtension }
+    assertEquals(listOf("phone/a", "phone/a:remote", "phone/a.sync", "phone/b"), names)
+    assertEquals("phone/a", aliases["phone"])
+    assertEquals("phone/a:remote", aliases["a:remote"])
+    // A's processes are its own, not other apps of the device; they are b's other app, a, alone.
+    assertEquals(listOf(apps[3]), LaunchTopology.deviceMates(apps, apps[1]))
+    assertEquals(listOf(apps[0]), LaunchTopology.deviceMates(apps, apps[3]))
+    assertEquals(apps.subList(0, 3), LaunchTopology.processesOf(apps, apps[2]))
+  }
+
+  @Test
   fun `one package twice on a device is refused`() {
     assertFailsWith<IllegalArgumentException> {
       LaunchTopology.names(listOf(app("phone", "a"), app("phone", "a"))) { it.nameWithoutExtension }

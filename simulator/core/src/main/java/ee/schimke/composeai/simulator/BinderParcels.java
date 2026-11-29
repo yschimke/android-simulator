@@ -45,7 +45,8 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
  *
  * <p>Robolectric's {@link Parcel} keeps each value as an item, and cannot marshall a binder one;
  * the tokens replace those items while the parcel is marshalled, and replace the tokens again once
- * one is unmarshalled. A file descriptor still does not cross.
+ * one is unmarshalled. A {@code ParcelFileDescriptor} crosses as its file's path ({@code
+ * SimulatorShadowParcelFileDescriptor}).
  */
 final class BinderParcels {
 
@@ -69,10 +70,15 @@ final class BinderParcels {
   /** Runs the other apps' calls into this app's binders. */
   static void serve(Application application) {
     app = application;
+    DeviceBus.onGone(BinderParcels::gone);
     DeviceBus.onBinderThread(
         TRANSACT,
         (from, body, reply) -> {
-          IBinder binder = exported.get(body.getLong("binder"));
+          // A token from this address's earlier life names nothing here: that binder died with it.
+          IBinder binder =
+              DeviceBus.LIFE.equals(body.optString("life"))
+                  ? exported.get(body.getLong("binder"))
+                  : null;
           if (binder == null) {
             reply.send(DeviceBus.error("no binder " + body.getLong("binder")));
             return;
@@ -81,10 +87,19 @@ final class BinderParcels {
         },
         // A binder's oneway calls run one at a time, in order, as the binder driver serialises
         // them; its other calls, and other binders', run concurrently.
-        body ->
+        (from, body) ->
             (body.optInt("flags") & IBinder.FLAG_ONEWAY) != 0
-                ? "oneway:" + body.optLong("binder")
+                ? orderOf(body.optLong("binder"))
                 : null);
+  }
+
+  /**
+   * What orders a oneway call into this app's exported binder [id]: the binder itself, which a
+   * bound service's calls share ({@code DeviceServices}).
+   */
+  private static Object orderOf(long id) {
+    IBinder binder = exported.get(id);
+    return binder != null ? binder : "oneway:" + id;
   }
 
   /**
@@ -220,38 +235,92 @@ final class BinderParcels {
       }
       id = known;
     }
-    return TOKEN + String.valueOf(DeviceBus.self()) + "\u0001" + id;
+    return TOKEN + DeviceBus.address() + "\u0001" + DeviceBus.LIFE + "\u0001" + id;
   }
 
+  /** The lives of the apps and processes that died: their tokens name dead binders from now on. */
+  private static final java.util.Set<String> deadLives = ConcurrentHashMap.newKeySet();
+
   private static IBinder binder(String token) {
-    String[] parts = token.substring(TOKEN.length()).split("\u0001", 2);
-    String owner = parts[0];
-    long id = Long.parseLong(parts[1]);
-    if (owner.equals(String.valueOf(DeviceBus.self()))) {
+    String rest = token.substring(TOKEN.length());
+    int last = rest.lastIndexOf('\u0001');
+    int middle = rest.lastIndexOf('\u0001', last - 1);
+    String owner = rest.substring(0, middle);
+    String life = rest.substring(middle + 1, last);
+    long id = Long.parseLong(rest.substring(last + 1));
+    if (owner.equals(DeviceBus.address()) && life.equals(DeviceBus.LIFE)) {
       IBinder own = exported.get(id);
       if (own != null) return own;
     }
-    return peers.computeIfAbsent(token, t -> new Peer(t, owner, id));
+    return peers.computeIfAbsent(
+        token,
+        t -> {
+          Peer peer = new Peer(t, owner, life, id);
+          // One of a process that died since: dead as it is reparcelled, not a call into whatever
+          // its restarted process exported under the same id.
+          if (deadLives.contains(owner + "\u0001" + life)) peer.dead = true;
+          return peer;
+        });
+  }
+
+  /**
+   * [gone], an app or process whose JVM ended: the binders of its this app holds die, their {@code
+   * linkToDeath} recipients hearing {@code binderDied}, and the next token of it is a new proxy.
+   */
+  private static void gone(String gone) {
+    for (Peer peer : new java.util.ArrayList<>(peers.values())) {
+      if (!peer.owner.equals(gone)) continue;
+      deadLives.add(peer.owner + "\u0001" + peer.life);
+      peers.remove(peer.token);
+      peer.dead = true;
+      died(peer);
+    }
+  }
+
+  /** Tells [binder]'s {@code linkToDeath} recipients that it died, on a binder thread. */
+  static void died(Binder binder) {
+    org.robolectric.shadows.ShadowBinder shadow = org.robolectric.shadow.api.Shadow.extract(binder);
+    for (IBinder.DeathRecipient recipient : shadow.getDeathRecipients()) {
+      Thread thread =
+          new Thread(
+              () -> {
+                try {
+                  recipient.binderDied(binder);
+                } catch (RuntimeException e) {
+                  System.err.println("binderDied: " + e);
+                }
+              },
+              "binder-died");
+      thread.setDaemon(true);
+      thread.start();
+    }
   }
 
   /** Another app's binder, as this app holds it. */
   static final class Peer extends Binder {
     final String token;
     private final String owner;
+    private final String life;
     private final long id;
 
-    Peer(String token, String owner, long id) {
+    /** Set when its app or process died ({@link #gone}). */
+    volatile boolean dead;
+
+    Peer(String token, String owner, String life, long id) {
       this.token = token;
       this.owner = owner;
+      this.life = life;
       this.id = id;
     }
 
     @Override
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
+      if (dead) throw new DeadObjectException(owner + " died");
       JSONObject request =
           new Protocol.Json()
               .put("binder", id)
+              .put("life", life)
               .put("code", code)
               .put("flags", flags)
               .put("data", Base64.getEncoder().encodeToString(marshall(data)))
@@ -264,7 +333,7 @@ final class BinderParcels {
 
     @Override
     public boolean isBinderAlive() {
-      return DeviceBus.isRunning(owner);
+      return !dead && DeviceBus.isRunning(owner);
     }
 
     @Override

@@ -21,7 +21,7 @@ public final class ClipboardEvents {
     if (clipboard == null) return;
     clipboard.addPrimaryClipChangedListener(
         () -> {
-          ClipData clip = clipboard.getPrimaryClip();
+          ClipData clip = AppFocus.asSystem(clipboard::getPrimaryClip);
           CharSequence text =
               clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
           protocol.event(
