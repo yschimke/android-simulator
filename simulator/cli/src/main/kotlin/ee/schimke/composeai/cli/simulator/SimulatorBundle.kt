@@ -120,17 +120,19 @@ internal data class SimulatorBundle(val dir: File, val manifest: Manifest) {
 
     /**
      * Writes a bundle at [out] from [apk] (merged already, when it was a split set), its runnable
-     * [classesJar], and [manifest]. Made beside [out] and moved into place, replacing a bundle
-     * already there, so a failed run never leaves half a bundle.
+     * [classesJar], and [manifest]. Made in a new directory beside [out] and moved into place,
+     * replacing a bundle already there, so a failed run never leaves half a bundle and two runs
+     * never share their work in progress.
      */
     fun write(out: File, apk: File, classesJar: File, manifest: Manifest): SimulatorBundle {
       val target = out.absoluteFile
       require(!target.exists() || isBundle(target)) {
         "$target exists and is not a bundle; not replacing it"
       }
-      val partial = File(target.parentFile, "${target.name}.partial")
-      partial.deleteRecursively()
-      check(partial.mkdirs()) { "cannot create $partial" }
+      target.parentFile.mkdirs()
+      // A directory of this write's own beside the target, so nothing else's is touched.
+      val partial =
+        Files.createTempDirectory(target.parentFile.toPath(), "${target.name}.partial-").toFile()
       try {
         SplitApks.withoutCode(apk, File(partial, APP_APK))
         Files.copy(

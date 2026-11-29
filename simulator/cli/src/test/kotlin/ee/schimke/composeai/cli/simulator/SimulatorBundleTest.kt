@@ -8,7 +8,6 @@ import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -90,8 +89,18 @@ class SimulatorBundleTest {
     assertEquals(manifest(), SimulatorBundle.read(bundle.dir).manifest)
     assertEquals(bundle.dir, SimulatorBundle.ownerOf(bundle.apk)?.dir)
     assertNull(SimulatorBundle.ownerOf(apkWithCode()))
-    assertFalse(File(dir, "app.simapp.partial").exists())
+    assertEquals(listOf("app.simapp"), dir.list()!!.filter { it.startsWith("app.simapp") })
     ZipFile(bundle.apk).use { zip -> assertNull(zip.getEntry("classes.dex")) }
+  }
+
+  @Test
+  fun aBundleLeavesAnotherDirectoryOfItsStagingNameAlone() {
+    val other = File(dir, "app.simapp.partial").also { it.mkdirs() }
+    File(other, "notes.txt").writeText("mine")
+
+    SimulatorBundle.write(File(dir, "app.simapp"), apkWithCode(), classesJar(), manifest())
+
+    assertEquals("mine", File(other, "notes.txt").readText())
   }
 
   @Test
