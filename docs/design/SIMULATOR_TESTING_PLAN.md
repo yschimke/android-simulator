@@ -406,6 +406,20 @@ links for Restore Credentials is not confirmed (#1595, #1636); for passkeys it d
 `report` mode (today: not listed), a test covers a listed debug fingerprint, an unlisted one and an
 offline fixture copy, and `enforce` fails `create` with the error a phone gives.
 
+**Status**: done in this item's PR. `--asset-links report|enforce|off` (default `report`), and
+`--asset-links-file host=path`; both settable from a fixture's `launch`, the Kotlin client's
+`Simulator.start(assetLinks = …)` and `SimulatorJvm.PROPERTY_ASSET_LINKS`. A fixture's
+`restoreCredential` section (`assetLinks: {<rp.id>: [statements]}`) is the offline copy. The
+simulator JVM fetches the file, over the app's own (gated) network, on a thread of its own; the
+`restoreCredential` command waits for a check in flight, so a state read after the app's call sees
+it. `get_login_creds` or `handle_all_urls` passes. `enforce` fails with Play services'
+`RESTORE_CREDENTIAL_FIDO_FAILURE` (40202), "The incoming request cannot be validated": the one
+status androidx.credentials (1.6.0) maps to a DOM error for this call,
+`CreateRestoreCredentialDomException(DataError)`. The result is in each key's state, under
+`assetLinks.last`, as a history entry `op: assetLinks` before the `create` entry (which keeps its
+shape, so tests that compare it whole still pass), and a `restoreCredential` event. Terrazzo's
+zero-tap test passes unchanged in `report`; see Findings for what it reports.
+
 ## Conventions for sessions picking up an item
 
 - **One item per PR.** Update its **Status** here in the same PR, and add **Findings** for
@@ -487,6 +501,7 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | car: `startCarApp` did nothing, and `PlaceListMapTemplate` drew no map | fixed, #108 |
 | simulator | runtime permission grants were lost on `restart` | fixed, #108 |
 | simulator | `--browser host` could not start Chromium on GitHub's runners (unprivileged user namespaces restricted, no sandbox) | fixed, #112 |
+| Terrazzo | its debug build (`ee.schimke.harc`, signing-certificate SHA-256 `B1:BF:FE:E0:0C:B6:99:44:D1:5C:48:05:0B:E0:5D:2C:75:E6:9B:4D:2C:81:FC:5D:40:C8:33:91:9C:A2:34:7C`) would need listing in `yschimke.github.io/.well-known/assetlinks.json` with `get_login_creds` if Play services checks Restore Credentials as it checks passkeys; the file itself was not reachable from the T12 sandbox (`reason: connect`), and with a fixture copy that lists that fingerprint the zero-tap test passes in `enforce` too | open |
 | simulator | `--browser host` missed a popup's first navigation (attached after it started) | fixed, #112 |
 | simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | open, T10 |
 | simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
@@ -494,7 +509,7 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
 | simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | fixed, T11 |
 | simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | fixed, T11 |
-| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | open, T12 |
+| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | fixed, T12 (`--asset-links`, `report` by default) |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | simulator | every scenario snapshot, and every `expect` with `events.contains`, sent `watchface status`, a command a phone doesn't have | fixed, T6 |
 | simulator | `--browser host` refused `--scenario` | fixed, T6 |

@@ -49,6 +49,54 @@ final class GmsUtilitiesTasks {
     }
   }
 
+  /**
+   * A task that [work] completes from a thread of its own (named [thread]): its value as the
+   * result, what it throws as the failure, each delivered on [main]. For work that blocks, such as
+   * a network fetch.
+   */
+  static Object deferredAsync(
+      ClassLoader loader, Executor main, String thread, java.util.concurrent.Callable<?> work) {
+    try {
+      Class<?> tcsClass =
+          Class.forName("com.google.android.gms.tasks.TaskCompletionSource", false, loader);
+      Object tcs = tcsClass.getDeclaredConstructor().newInstance();
+      Method trySetResult = tcsClass.getMethod("trySetResult", Object.class);
+      Method trySetException = tcsClass.getMethod("trySetException", Exception.class);
+      Object task = tcsClass.getMethod("getTask").invoke(tcs);
+      Thread worker =
+          new Thread(
+              () -> {
+                Object value = null;
+                Exception error = null;
+                try {
+                  value = work.call();
+                } catch (Exception e) {
+                  error = e;
+                }
+                Object result = value;
+                Exception failure = error;
+                main.execute(
+                    () -> {
+                      try {
+                        if (failure != null) trySetException.invoke(tcs, failure);
+                        else trySetResult.invoke(tcs, result);
+                      } catch (ReflectiveOperationException ignored) {
+                      }
+                    });
+              },
+              thread);
+      worker.setDaemon(true);
+      worker.start();
+      return task;
+    } catch (ReflectiveOperationException e) {
+      try {
+        return immediateResult(loader, work.call());
+      } catch (Exception failure) {
+        return immediateFailure(loader, failure);
+      }
+    }
+  }
+
   static Object deferredFailure(ClassLoader loader, Executor main, Exception error) {
     try {
       Class<?> tcsClass =

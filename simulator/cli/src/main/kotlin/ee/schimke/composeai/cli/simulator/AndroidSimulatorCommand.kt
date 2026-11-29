@@ -336,6 +336,11 @@ class AndroidSimulatorCommand(
     args.flagValue("--browser")?.let {
       if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
     }
+    args.flagValue("--asset-links")?.let {
+      if (it !in ASSET_LINKS_MODES) {
+        fail("--asset-links is ${ASSET_LINKS_MODES.joinToString(", ")}, not $it")
+      }
+    }
     args.flagValue("--map-tiles")?.let {
       if (!validMapTiles(it)) fail("--map-tiles is osm, none or a URL with {z}/{x}/{y}, not $it")
     }
@@ -979,6 +984,15 @@ class AndroidSimulatorCommand(
             else composeAiCacheDir("simulator").resolve("map-tiles")
           mapOf(MAP_TILES_PROPERTY to spec, MAP_TILES_CACHE_PROPERTY to cache.absolutePath)
         } ?: emptyMap()
+    // Digital Asset Links for Restore Credentials: the mode, and copies read instead of the
+    // network.
+    val assetLinksProperties = runCatching {
+      assetLinksProperties(
+        args.flagValue("--asset-links"),
+        args.flagValuesAll("--asset-links-file"),
+      )
+    }
+      .getOrElse { fail(it.message ?: "invalid --asset-links") }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
       when {
@@ -1178,6 +1192,7 @@ class AndroidSimulatorCommand(
               ?.let { mapOf(BROWSER_PROPERTY to it) }
               .orEmpty() +
             mapTilesProperties +
+            assetLinksProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -3451,6 +3466,17 @@ class AndroidSimulatorCommand(
                               Unattended runs (--instrument, --android-test, --scenario)
                               and --desktop default to none.
                               none: no browser; a link is a handoff event.
+        --asset-links <mode>  Digital Asset Links on a Restore Credential's create: the
+                              rp.id's https://<rp.id>/.well-known/assetlinks.json must
+                              name the app's package and its signing certificate's
+                              SHA-256 with delegate_permission/common.get_login_creds
+                              (or .handle_all_urls). report (default): the result is in
+                              restoreCredential's state and an event, the create goes
+                              ahead. enforce: a failed check fails the create, as Play
+                              services fails a request it cannot validate. off: no check.
+        --asset-links-file <host=path>
+                              A copy of host's assetlinks.json, read instead of fetching
+                              it (offline CI). Repeatable.
         --map-tiles <src>     Raster map tiles under Google Maps' MapView / GoogleMap and
                               the car host's map templates: osm (OpenStreetMap's tile
                               server), none (default: a plain grid, the same offline and
