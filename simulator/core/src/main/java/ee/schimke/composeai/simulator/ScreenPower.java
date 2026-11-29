@@ -187,6 +187,21 @@ final class ScreenPower {
     return policy.state() == ScreenPolicy.State.ON;
   }
 
+  /**
+   * [entry], stopped while something covered it (the browser of {@code --browser script}), is
+   * uncovered: it resumes as the screen and keyguard allow. With the screen on it comes back,
+   * unless the lock screen holds it until unlocked; with the screen off or dozing it stays
+   * stopped, and the next wake brings it back as it would the app the screen stopped.
+   */
+  void uncovered(Navigator.Entry entry) {
+    if (entry == null) return;
+    if (policy.state() != ScreenPolicy.State.ON) {
+      sleeping = entry;
+    } else if (lockScreen == null || !lockScreen.hold(entry)) {
+      navigator.screenOn(entry);
+    }
+  }
+
   String state() {
     return policy.state().id();
   }

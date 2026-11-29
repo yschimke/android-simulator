@@ -75,6 +75,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--apk",
     "--app",
     "--apps",
+    "--browser",
     "--build-dir",
     "--complication",
     "--control",

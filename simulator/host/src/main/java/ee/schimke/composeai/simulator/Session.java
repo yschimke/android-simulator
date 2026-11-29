@@ -89,6 +89,8 @@ public final class Session {
   private final SystemPrompts prompts;
   private final BackgroundWork background;
   private final SystemPickers pickers;
+  /** {@code --browser script}'s browser, or null without it. */
+  private final ScriptBrowser scriptBrowser;
   private final AppActions appActions;
   private final AppFunctions appFunctions;
   private final ee.schimke.composeai.simulator.firebase.FirebaseServices firebase;
@@ -257,6 +259,8 @@ public final class Session {
           black.eraseColor(android.graphics.Color.BLACK);
           return black;
         });
+    // --browser script: a link for the browser stays open until the `browser` command answers it.
+    this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -583,6 +587,7 @@ public final class Session {
       case "settings":
       case "content":
       case "pick":
+      case "browser":
       case "assistant":
       case "appfunctions":
       case "setprop":
@@ -943,6 +948,8 @@ public final class Session {
         return accessibilityDump();
       case "pick":
         return pickers.command(c);
+      case "browser":
+        return browser(c);
       case "settings":
         return device.settings(c);
       case "display":
@@ -1814,6 +1821,17 @@ public final class Session {
   }
 
   // ---------------------------------------------------------------------------------------------
+
+  /** The {@code browser} command: the mode {@code --browser} chose, and script mode's pages. */
+  private JSONObject browser(JSONObject c) throws JSONException {
+    if (scriptBrowser != null) return scriptBrowser.command(c);
+    String mode = ScriptBrowser.mode();
+    if (mode == null) {
+      throw new IllegalArgumentException(
+          "no browser: links are handed off (a handoff event); start with --browser script");
+    }
+    return new JSONObject().put("mode", mode);
+  }
 
   private Intent intent(JSONObject c) throws JSONException {
     JSONObject spec = c.optJSONObject("intent");

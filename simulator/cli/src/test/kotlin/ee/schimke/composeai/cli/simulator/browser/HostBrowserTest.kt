@@ -1,0 +1,181 @@
+package ee.schimke.composeai.cli.simulator.browser
+
+import com.sun.net.httpserver.HttpServer
+import ee.schimke.composeai.cli.simulator.desktop.DeviceLink
+import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assume.assumeTrue
+
+/**
+ * [BrowserBroker] over a real headless Chromium ([CdpBrowser]) and pages served on loopback: a
+ * page's navigation to a custom scheme, by script, by a server's redirect or as an `intent:` link,
+ * comes to the device as `startActivity`. Skipped where no Chromium is installed.
+ */
+class HostBrowserTest {
+
+  private val server =
+    HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+      createContext("/") { exchange ->
+        val path = exchange.requestURI.path
+        if (path == "/redirect") {
+          exchange.responseHeaders.add("Location", "myapp://cb?via=302")
+          exchange.sendResponseHeaders(302, -1)
+          exchange.close()
+          return@createContext
+        }
+        val body = PAGES[path] ?: "<p>missing</p>"
+        val bytes = body.toByteArray()
+        exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+      }
+      start()
+    }
+  private val base = "http://127.0.0.1:${server.address.port}"
+  private val sent = LinkedBlockingQueue<JsonObject>()
+  private val events = LinkedBlockingQueue<JsonObject>()
+  private val device = DeviceLink { command ->
+    sent += command
+    CompletableFuture.completedFuture(JsonObject(emptyMap()))
+  }
+  private val broker by lazy {
+    val binary = HostChromium.find()
+    assumeTrue("needs a Chromium", binary != null)
+    BrowserBroker(device, { events += it }, { CdpBrowser.start(binary!!, headless = true, it) })
+  }
+
+  @AfterTest
+  fun stop() {
+    runCatching { broker.close() }
+    server.stop(0)
+  }
+
+  private fun handoff(url: String) = buildJsonObject {
+    put("event", "handoff")
+    put("handler", "com.android.browser")
+    put(
+      "intent",
+      buildJsonObject {
+        put("action", "android.intent.action.VIEW")
+        put("data", url)
+      },
+    )
+  }
+
+  private fun command(vararg pairs: Pair<String, String>) =
+    broker.command(buildJsonObject { pairs.forEach { (k, v) -> put(k, v) } })
+
+  private fun nextEvent(op: String): JsonObject {
+    while (true) {
+      val event = assertNotNull(events.poll(20, TimeUnit.SECONDS), "no $op event")
+      if (event["op"] == JsonPrimitive(op)) return event
+      if (event["op"] == JsonPrimitive("error")) throw AssertionError("browser error: $event")
+    }
+  }
+
+  private fun startedData(): String {
+    val command = assertNotNull(sent.poll(20, TimeUnit.SECONDS), "nothing was started")
+    assertEquals(JsonPrimitive("startActivity"), command["cmd"])
+    return ((command["intent"] as JsonObject)["data"] as JsonPrimitive).content
+  }
+
+  @Test
+  fun `a button that sets location to a custom scheme hands it to the device`() {
+    broker.onEvent(handoff("$base/button"))
+    assertEquals("$base/button", (nextEvent("open")["url"] as JsonPrimitive).content)
+    assertEquals(JsonPrimitive(true), command("op" to "wait", "selector" to "#go")["met"])
+    command("op" to "click", "selector" to "#go")
+    assertEquals("myapp://cb?x=1", startedData())
+    assertEquals(JsonPrimitive("myapp://cb?x=1"), nextEvent("return")["to"])
+    assertEquals(JsonPrimitive("returned"), nextEvent("closed")["reason"])
+  }
+
+  @Test
+  fun `a server's redirect to a custom scheme hands it to the device`() {
+    broker.onEvent(handoff("$base/redirect"))
+    assertEquals("myapp://cb?via=302", startedData())
+  }
+
+  @Test
+  fun `an intent link is started as the intent it encodes`() {
+    broker.onEvent(handoff("$base/intent"))
+    nextEvent("open")
+    command("op" to "click", "selector" to "text=open the app")
+    val command = assertNotNull(sent.poll(20, TimeUnit.SECONDS))
+    val intent = command["intent"] as JsonObject
+    assertEquals(JsonPrimitive("myapp://cb?y=2"), intent["data"])
+    assertEquals(JsonPrimitive("com.example"), intent["package"])
+  }
+
+  @Test
+  fun `fill and click reach into shadow roots`() {
+    broker.onEvent(handoff("$base/shadow"))
+    nextEvent("open")
+    command(
+      "op" to "fill",
+      "selector" to "login-form >>> input[name=username]",
+      "value" to "restore",
+    )
+    command("op" to "fill", "selector" to "input[name=password]", "value" to "secret")
+    command("op" to "click", "selector" to "text=Log in")
+    // The form's submit navigates with what was typed: a hand-back, as an OAuth redirect is.
+    assertEquals("myapp://cb?u=restore&p=secret", startedData())
+  }
+
+  @Test
+  fun `state, eval and screenshot read the page`() {
+    broker.onEvent(handoff("$base/button"))
+    nextEvent("open")
+    command("op" to "wait", "selector" to "#go")
+    val state = command("op" to "state")
+    val tab = (state["tabs"] as kotlinx.serialization.json.JsonArray).single() as JsonObject
+    assertEquals(JsonPrimitive("Button"), tab["title"])
+    assertEquals(JsonPrimitive("$base/button"), tab["url"])
+    assertEquals(JsonPrimitive(42), command("op" to "eval", "expression" to "6 * 7")["value"])
+    val png = kotlin.io.path.createTempFile(suffix = ".png").toFile()
+    command("op" to "screenshot", "path" to png.path)
+    assertEquals(listOf(0x89, 'P'.code), png.readBytes().take(2).map { it.toInt() and 0xff })
+    png.delete()
+    command("op" to "close")
+    assertEquals(JsonPrimitive("command"), nextEvent("closed")["reason"])
+  }
+
+  companion object {
+    private val PAGES =
+      mapOf(
+        "/button" to
+          """<title>Button</title>
+            <button id="go" onclick="location.href='myapp://cb?x=1'">Go</button>""",
+        "/intent" to
+          """<title>Intent</title>
+            <a href="intent://cb?y=2#Intent;scheme=myapp;package=com.example;end">open the app</a>""",
+        "/shadow" to
+          """<title>Shadow</title>
+            <login-form></login-form>
+            <script>
+              customElements.define('login-form', class extends HTMLElement {
+                constructor() {
+                  super();
+                  const root = this.attachShadow({ mode: 'open' });
+                  root.innerHTML = '<input name="username"><input name="password" type="password">' +
+                    '<button>Log in</button>';
+                  root.querySelector('button').addEventListener('click', () => {
+                    const [u, p] = root.querySelectorAll('input');
+                    location.href = 'myapp://cb?u=' + u.value + '&p=' + p.value;
+                  });
+                }
+              });
+            </script>""",
+      )
+  }
+}

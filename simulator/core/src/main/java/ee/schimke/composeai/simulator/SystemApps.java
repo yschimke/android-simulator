@@ -129,6 +129,9 @@ final class SystemApps {
     PackageInfo info = new PackageInfo();
     info.packageName = pkg;
     info.applicationInfo = application;
+    // Signed with the platform key, as a device's system apps are: AppAuth's BrowserSelector (and
+    // anything that pins a browser's certificate) reads GET_SIGNATURES of each browser it finds.
+    PackageSignatures.apply(info, ApkSigners.platform());
     packages.installPackage(info);
     ComponentName component = new ComponentName(pkg, name);
     ActivityInfo activity = packages.addActivityIfNotPresent(component);
