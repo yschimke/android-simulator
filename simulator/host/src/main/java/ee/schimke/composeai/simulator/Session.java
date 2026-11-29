@@ -982,6 +982,13 @@ public final class Session {
           for (Hierarchy.Node window : windows) array.put(window.toJson(true));
           return new Protocol.Json().put("windows", array).object();
         }
+      case "nodeAt":
+        {
+          // The layout inspector's pick, for agents: the node drawn at a device pixel.
+          Hierarchy.Node node =
+              Hierarchy.nodeAt(snapshot(displays.target(c)), c.getInt("x"), c.getInt("y"));
+          return new Protocol.Json().put("node", node == null ? null : node.toJson(false)).object();
+        }
       case "find":
         {
           JSONArray array = new JSONArray();

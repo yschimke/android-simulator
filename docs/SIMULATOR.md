@@ -581,6 +581,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
+| `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
@@ -1531,7 +1532,11 @@ The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and 
 through their accessibility nodes) as a tree, the selected node's class, id, text, description,
 state, bounds and flags beside it, and its bounds outlined on the device window. The outline is on
 the window's glass pane, like the agent's marks, so screenshots never contain it. Refresh takes a
-new snapshot on the app's main thread, and Live takes one a second. Studio's own Layout Inspector
+new snapshot on the app's main thread, and Live takes one a second. Pick finds a node by pointing at it, as
+Studio's and Chrome's inspectors do: hovering over the device window outlines the node under the
+pointer and names it in the status line, and a click selects it in the tree; while picking, the
+window's clicks go to the inspector, not the app, and Escape cancels. `nodeAt` is the same pick for
+an agent. Studio's own Layout Inspector
 needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point
