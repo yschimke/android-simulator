@@ -2125,6 +2125,14 @@ public final class Navigator {
    * so it goes through the same delivery path (and {@code goAsync}) as a dynamic one.
    */
   JSONObject broadcast(Intent intent) {
+    // One the system sends on the app's behalf (an alarm's or a notification's PendingIntent),
+    // naming the app: its receivers in the app's other processes get it there too.
+    DeviceBroadcasts.toOwnProcesses(intent);
+    return deliver(intent);
+  }
+
+  /** {@link #broadcast}'s delivery to this process's own receivers alone. */
+  private JSONObject deliver(Intent intent) {
     Set<String> dynamic = new HashSet<>();
     JSONArray delivered = new JSONArray();
     for (ShadowApplication.Wrapper wrapper : shadowApp.getRegisteredReceivers()) {
@@ -2228,7 +2236,8 @@ public final class Navigator {
         .post(
             () -> {
               try {
-                navigator.broadcast(copy);
+                // Sent on to the app's other processes already (DeviceBroadcasts.send).
+                navigator.deliver(copy);
               } catch (RuntimeException e) {
                 navigator.protocol.event(
                     "error",

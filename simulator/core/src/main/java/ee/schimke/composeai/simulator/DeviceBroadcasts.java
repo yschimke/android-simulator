@@ -311,6 +311,33 @@ public final class DeviceBroadcasts {
   }
 
   /**
+   * [intent], which the system sends on this app's behalf, to the app's other processes when it
+   * names the app (a receiver of its, or its package): the processes its manifest receivers run
+   * in, started for it, and for one naming no receiver every running one. Not one the app sent
+   * itself, which {@link #send} already sent on, nor the system's implicit broadcasts, which each
+   * process's simulator sends itself.
+   */
+  static void toOwnProcesses(Intent intent) {
+    Application self = app;
+    if (self == null || receiving || !AppProcesses.multi() || !DeviceBus.enabled()) return;
+    if (!self.getPackageName().equals(target(intent))) return;
+    for (String process : ownProcessesFor(intent)) {
+      JSONObject body =
+          new Protocol.Json()
+              .put("to", process)
+              .put("intent", Parcels.encode(intent))
+              // The app's own: its receivers there that are not exported hear it too.
+              .put("origin", DeviceBus.address())
+              .object();
+      if (DeviceBus.isRunning(process)) {
+        DeviceBus.broadcast(EVENT, body);
+      } else {
+        DeviceBus.whenRunning(process).thenRun(() -> DeviceBus.broadcast(EVENT, body));
+      }
+    }
+  }
+
+  /**
    * This app's other processes an ordered broadcast naming it reaches: those its manifest
    * receivers run in, started for it, and for one naming no receiver every running one, whose
    * runtime receivers hear it.

@@ -873,6 +873,33 @@ class AppSimulatorLauncherTest {
         ) {
           lines().any { it.startsWith("DONE kill ") }
         }
+        // A broadcast the system sends on the app's behalf (as an alarm's or a notification's
+        // PendingIntent is), naming its :remote receiver, through the default process: :remote
+        // hears it.
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "broadcast")
+            put("component", "com.example.multi/.RemoteReceiver")
+            put("extras", buildJsonObject { put("text", "from the system") })
+          },
+        )
+        awaitTrue("the system's broadcast never reached :remote's receiver") {
+          val dump =
+            session.command(
+              remote,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Multi", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          (dump["entries"] as JsonArray).any {
+            (it.jsonObject["message"] as JsonPrimitive).content ==
+              "RemoteReceiver com.example.multi:remote from the system"
+          }
+        }
         val results = lines()
         File(e2e, "multiprocess-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
