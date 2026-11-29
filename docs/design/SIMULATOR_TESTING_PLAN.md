@@ -71,6 +71,23 @@ The control channel with the helpers above, so a test holds only its scenario.
 `scripts/simulator` uses the Python client instead of its own copy (T1b).
 **Status**: done, #107.
 
+### T1c. Client follow-ups from other form factors and flows
+
+In both clients:
+- **`display=` on every helper** (default 0), next to `device`. A glasses app's projected activity
+  runs on the phone's second display ("Show on glasses"). `tap` passes the selector through today,
+  but `scroll_to` (`swipe`, `info`), `wait_still` and `texts()` use only display 0.
+- **`touchpad(gesture)`** (`swipe_forward|swipe_backward|swipe_up|swipe_down|tap`): Glimmer is
+  focus-driven, so a user reaches an item by swiping focus to it and tapping, not by tapping at a
+  label's position.
+- **A `browser` helper**: wait for `browser` `op: open`, then answer with a redirect URL or cancel
+  (`--browser script`, #105).
+- **`type_text(replace=True)`**: replace a pre-filled field (Terrazzo's URL field) without sending
+  Ctrl+A and DEL first. This needs a `text` command option in the simulator.
+- **An `RfcommPeer`** like `GattPeripheral`, for T4's sockets.
+
+**Depends**: T1. **Done when**: each has a client test and is used by one app's scenario.
+
 ### T1b. MeshCore on the Python client
 
 Replace `scripts/simulator/simdrive.py` with `android_simulator`, and the radio's Bluetooth
@@ -88,6 +105,12 @@ by the clients, so a manual run, a scenario and a test start from the same setup
 - Applied in order at startup through the same commands the control channel has.
 - Documented with a JSON Schema in `docs/`.
 
+- **Services, not only devices.** An app's "device" may be a server: Home Assistant (a container,
+  plus onboarding of owner, `core_config` and `analytics`), or Confetti's Firebase emulator. A
+  fixture can name a service with its start, readiness and setup steps, or point at a peer that
+  runs one.
+- **The browser mode** (`--browser script|host|device`, #105) is settable from a fixture.
+
 **Depends**: nothing. **Done when**: `--devices` applies a file covering each kind; documented;
 tested in `:simulator-host` or `:simulator-cli`.
 
@@ -100,6 +123,22 @@ RFCOMM bytes) on stdin and replies with commands on stdout, in the control chann
 - A fixture names its peer (`peer: ["python3", "peers/meshcore_radio.py", "devices/x.json"]`).
 - The simulator starts and stops it, and routes only its device's events to it.
 - Peers are then reusable from manual runs, the scenario runner and both clients.
+
+**Peers are for hardware**, where no real instance can run in CI: a radio, headphones, a sensor.
+Where a real instance can run, the fixture starts that, not a fake.
+- **Home Assistant:** a pinned `ghcr.io/home-assistant/home-assistant` image with a checked-in
+  minimal `configuration.yaml`, onboarded through HA's own REST API, with entities from its own
+  configuration or integrations (`demo`, `template`, `input_*`), like Terrazzo's
+  `HomeAssistantContainer` and `deploy/demo-ha`.
+- **No fakes for services:** no fake HA API, no recorded WebSocket replies. The real instance
+  caught things a fake would have hidden: PKCE (`code_challenge` through the login flow), HA's
+  IndieAuth fetch of the app's `client_id` page, and the restored phone reusing the same refresh
+  token.
+- **The one test-only piece:** serve the repo's own `docs/terrazzo-auth/index.html` where HA can
+  fetch it, since `github.io` isn't reachable from a sandboxed container. Don't patch HA.
+
+The simulator only wires the app to the instance: the `10.0.2.2` alias, the browser modes,
+backup and restore.
 
 **Depends**: T2. **Done when**: the MeshCore radio runs as a peer from a fixture, and a manual run
 (`android-simulator app.apk --devices meshcore.yaml`) pairs with it.
@@ -132,6 +171,24 @@ Runs against any APK with no configuration and writes JUnit XML and screenshots:
 - the widgets render;
 - an intent nothing handles is reported.
 
+Additions from other sessions:
+- **Form-factor aware navigation:**
+  - on `glimmer`, sweep with touchpad swipes and taps, not taps by label;
+  - for a phone app with a projected activity, also cover the projected display after "Show on
+    glasses";
+  - on `xr`, stay in Home Space: `requestFullSpace()` answers `Unsupported` in the simulator, and
+    that isn't an app error.
+- **Ignored permission requests:** report a request the platform ignores (FINE without COARSE,
+  say). The `permissions` event already reports it, `by: "ignored"` with a reason; this found
+  Confetti's car permission bug.
+- **Grants survive a restart:** runtime grants survive `restart` (#108).
+- **Backup and restore** (a Play requirement from April 2027, zero-tap sign-in restoration), with
+  `backup` / `restore` / `restoreCredential` from #78:
+  - `backup` (cloud, with a screen lock), then `restore`: the first frame has no app errors;
+  - if the app created a Restore Credential, the restored first launch must call `get` (Play's
+    "restore key retrieval"); report it when it doesn't;
+  - `transport: reinstall` must not come back signed in silently.
+
 **Depends**: T1 (Kotlin, for the implementation). **Done when**: it runs in CI for one sample APK
 and reports at least one real finding class from the four apps.
 
@@ -141,6 +198,7 @@ The scenario runner (`--scenario`) is watch-face shaped today. For phone apps it
 - assertions that don't fetch `watchface status`;
 - `waitFor` steps for a label or an event;
 - the label rules of T1;
+- a `browser` step (answer an OAuth page with its redirect URL);
 - reusable step groups (`include`);
 - a matrix (device × locale × font scale × theme).
 
@@ -162,7 +220,10 @@ Fixtures (T2) and peers (T3) more than one app uses, in `fixtures/`:
 - Google sign-in: a Credential Manager answer plus the Firebase Auth emulator;
 - a paired watch over the Data Layer;
 - "headphones": USB storage plus Bluetooth audio, and the RFCOMM channel once T4 exists;
-- a Nordic UART serial device.
+- a Nordic UART serial device;
+- OAuth sign-in through a Custom Tab (AppAuth): the browser modes of #105 (`--browser script`, and
+  `host` / `device` in progress), the same shape for Home Assistant, Nextcloud, Immich and others;
+- a Home Assistant test instance (T3's service fixture).
 
 **Depends**: T2, T3. **Done when**: two apps use one fixture unchanged.
 
@@ -171,6 +232,14 @@ Fixtures (T2) and peers (T3) more than one app uses, in `fixtures/`:
 For each app (MeshCore, Cadence, Confetti, Home Assistant):
 - a `simulator/` directory of fixtures and scenarios;
 - `android-simulator check` plus its scenarios in CI, uploading the report.
+
+App-specific scenarios:
+- **Terrazzo:** sign in → backup → restore → zero-tap, on the HA service fixture and `--browser
+  script`. This replaces `:app-container-tests`' `BackupRestoreTest`, which needs an emulator plus
+  Docker; CI has no KVM. A working driver from the #105 session can be ported onto
+  `android_simulator` once T1c's browser helper exists.
+- **Confetti car:** the permission, the conference map list, a detail, then "Navigate to…".
+  Assert on the `car` event (`op: "startCarApp"`, `handled: "navigation"`) and the map's `desc`.
 
 **Depends**: T1, then T2–T5 as they land. **Done when**: each app's CI runs it on pull requests.
 
@@ -190,13 +259,25 @@ For each app (MeshCore, Cadence, Confetti, Home Assistant):
   It is not a regression.
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
-  - `ANDROID_SIMULATOR_HOME` (Kotlin): its parent directory;
+  - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
+    `simulator/cli/build/install/android-simulator` (it holds `lib-simulator/`, not `bin/`);
   - `COMPOSE_PREVIEW_SIMULATOR_JAVA`: a JDK 21;
   - `ANDROID_HOME`: an SDK with a platform `android.jar`.
 
   The released `compose-preview` CLI lags `main`; test against a build of `main`.
 - **Where the apps come from**:
-  - Cadence and Home Assistant publish release APKs on their GitHub releases.
+  - Cadence and Terrazzo (the Home Assistant client tested here: yschimke/homeassistant-remotecompose,
+    `ee.schimke.harc`, also built with `./gradlew :app:assembleDebug`) publish release APKs on
+    their GitHub releases. "Home Assistant" in this plan means Terrazzo, not the official
+    Companion app.
+  - Confetti's car UI: until it ships its car service in a buildable module, add the
+    `ConfettiCarAppService` `<service>` and the `androidx.car.app.minCarApiLevel` meta-data to
+    `androidApp`'s manifest and launch with `--form-factor car`; without the meta-data the host
+    handshake fails, as on a real car.
+  - Real Android XR / AI glasses emulators, to compare against: `adb screencap` on the headset
+    returns a garbled frame (software GPU), so use `adb emu screenrecord screenshot <dir>`; the
+    glasses emulator's Projection Client crashes on hosts without camera 0, though driving the app
+    from the phone side still works.
   - MeshCore and Confetti build with `./gradlew :app:assembleDebug` /
     `:androidApp:assembleDebug`. Unset `BUILDFETCH_GRADLE_REMOTE_CACHE_TOKEN` if their remote
     build cache stalls with HTTP 429.
@@ -221,7 +302,21 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | `glimmer` and `xr` displays were guesses (glasses 450×394 at 160 dpi, small, night, D-pad; XR panel 1024×640dp at 320 dpi, night), and so were the glasses' device name and the headset's input features | fixed, #104 |
 | simulator | no AI glasses touchpad, so a Glimmer app's focus could not move | fixed (glasses touchpad PR) |
 | simulator | no XR Full Space, `SpatialPanel` / `Orbiter` placement or anchors; no glasses system-UI display, sensors, camera or mic | open |
-| Home Assistant | `:app` needs API 35, but every Android XR emulator image is API 34 | open |
+| simulator | the projected (glasses) device context uses the phone's services | open |
+| simulator | no browser behind an http(s) `VIEW` or Custom Tab, so an OAuth redirect never reached the app | fixed, #105 (`--browser script`) |
+| simulator | system apps were unsigned: AppAuth's `BrowserSelector` threw hashing `com.android.browser`'s signatures and turned browser sign-in off | fixed, #105 |
+| simulator | an activity that finishes in `onCreate` still ran `onStart` / `onPostCreate` / `onResume` (AppAuth's `RedirectUriReceiverActivity` threw) | fixed, #105 |
+| simulator | car: an app's `HostValidator` allow-list rejected the simulator's host | fixed, #99 |
+| simulator | car: a template with a `DistanceSpan` / `ForegroundCarColorSpan` failed to serialize | fixed, #99 |
+| simulator | `--headless` alone could open a window, and `--control stdio` showed one by default | fixed, #102 |
+| simulator | car: `startCarApp` did nothing, and `PlaceListMapTemplate` drew no map | fixed, #108 |
+| simulator | runtime permission grants were lost on `restart` | fixed, #108 |
+| simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
+| Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
+| Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
+| Confetti | the shipped phone APK has no `CarAppService` (only `automotiveApp` declares it), so a release build can't reach the car UI | open |
+| Confetti | `automotiveApp` is commented out of `settings.gradle.kts` and no longer builds (Kotlin plugin under AGP 9) | open |
+| Confetti | the car `PermissionScreen` asks only for `ACCESS_FINE_LOCATION`, which Android 12+ ignores without COARSE: "Grant permission" never grants | open |
 | MeshCore | watch package differed from the phone's; no `horologist_phone` capability | fixed, meshcore-mobile#863 |
 | MeshCore | background messages neither synced nor notified | fixed, meshcore-mobile#863 |
 | Cadence | headphone battery level is stale (no `BATTERY_LEVEL_CHANGED` receiver) | open |
