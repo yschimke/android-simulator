@@ -87,6 +87,19 @@ public final class Navigator {
     boolean system;
 
     /**
+     * Another app's screen the simulator runs itself, in the app's task (the device's browser,
+     * {@link DeviceBrowser}, as a Custom Tab is): Back, {@code CLEAR_TOP}, {@code CLEAR_TASK} and
+     * force-stops finish it as one of the task's activities, but it is not the app's own — it
+     * counts for neither the app's root nor its activities, and a kill closes it.
+     */
+    boolean foreign;
+
+    /** Whether this is one of the app's own activities: neither the home screen nor foreign. */
+    boolean isApps() {
+      return !system && !foreign;
+    }
+
+    /**
      * Started for another app of the device's, for a result ({@link DeviceApps}): told of the
      * result when it finishes or is torn down; null otherwise.
      */
@@ -173,7 +186,7 @@ public final class Navigator {
   /** The app's activity at the bottom of [displayId]'s stack, its task's root; null if none. */
   private Entry root(int displayId) {
     Entry root = null;
-    for (Entry entry : stack) if (entry.displayId == displayId && !entry.system) root = entry;
+    for (Entry entry : stack) if (entry.displayId == displayId && entry.isApps()) root = entry;
     return root;
   }
 
@@ -201,7 +214,7 @@ public final class Navigator {
 
   /** Whether display [displayId] has an activity of the app's own, rather than only the home. */
   boolean hasAppActivity(int displayId) {
-    for (Entry entry : stack) if (entry.displayId == displayId && !entry.system) return true;
+    for (Entry entry : stack) if (entry.displayId == displayId && entry.isApps()) return true;
     return false;
   }
 
@@ -828,6 +841,52 @@ public final class Navigator {
     return systemApplication;
   }
 
+  /**
+   * Starts [activity], another app's screen the simulator runs itself (the device's browser), on
+   * top of the default display, in the app's task as a Custom Tab goes: the app's top activity is
+   * paused and stopped under it. [requester], when it started it for [requestCode], gets the
+   * result ({@code RESULT_CANCELED}, a browser's) when it finishes. It reports to the system UI's
+   * Application, not the app's, as another process's activity would.
+   */
+  Entry startForeign(Activity activity, Intent intent, Activity requester, int requestCode) {
+    Entry below = top(Display.DEFAULT_DISPLAY);
+    boolean coverBelow = below != null && !below.stopped;
+    if (coverBelow) below.controller.pause();
+    ActivityController<? extends Activity> controller = ActivityController.of(activity, intent);
+    ReflectionHelpers.setField(Activity.class, activity, "mApplication", systemApplication());
+    controller.setup();
+    if (coverBelow) stopCovered(below);
+    Entry caller = null;
+    for (Entry entry : stack) if (entry.activity() == requester) caller = entry;
+    Entry entry =
+        new Entry(
+            controller,
+            intent,
+            caller != null ? caller : below,
+            caller != null ? requestCode : -1,
+            Display.DEFAULT_DISPLAY);
+    entry.foreign = true;
+    stack.push(entry);
+    protocol.event("activity", describe(entry, "resumed"));
+    return entry;
+  }
+
+  /** Whether [activity] is a foreign screen still on the stack ({@link #startForeign}). */
+  boolean isForeign(Activity activity) {
+    for (Entry entry : stack) if (entry.foreign && entry.activity() == activity) return true;
+    return false;
+  }
+
+  /** Destroys every foreign screen: their task's process died under them. */
+  private void closeForeign() {
+    for (Entry entry : new ArrayList<>(stack)) {
+      if (!entry.foreign) continue;
+      stack.remove(entry);
+      destroy(entry);
+      protocol.event("activity", describe(entry, "destroyed"));
+    }
+  }
+
 
   /**
    * Puts [activity], the simulator's home screen, at the bottom of the default display's stack and
@@ -1108,7 +1167,8 @@ public final class Navigator {
    */
   JSONObject kill() {
     List<Entry> app = new ArrayList<>();
-    for (Entry entry : stack) if (!entry.system) app.add(0, entry);
+    closeForeign();
+    for (Entry entry : stack) if (entry.isApps()) app.add(0, entry);
     if (app.isEmpty()) throw new IllegalStateException("the app has no activity to kill");
     List<Killed> records = new ArrayList<>();
     JSONArray activities = new JSONArray();
@@ -1682,7 +1742,7 @@ public final class Navigator {
   int appActivities(int displayId, boolean anyDisplay) {
     int count = 0;
     for (Entry entry : stack) {
-      if (!entry.system && (anyDisplay || entry.displayId == displayId)) count++;
+      if (entry.isApps() && (anyDisplay || entry.displayId == displayId)) count++;
     }
     return count;
   }

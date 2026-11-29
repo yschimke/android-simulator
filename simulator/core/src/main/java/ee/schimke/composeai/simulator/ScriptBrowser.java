@@ -94,7 +94,8 @@ final class ScriptBrowser {
   /** The browser mode {@code --browser} chose, or null for the default (a {@code handoff}). */
   static String mode() {
     String mode = System.getProperty(PROPERTY);
-    return mode == null || mode.isEmpty() ? null : mode;
+    // `none`, as the CLI's `--browser none`: no browser, a link is handed off.
+    return mode == null || mode.isEmpty() || mode.equals("none") ? null : mode;
   }
 
   /** Installs the script browser when {@code --browser script} asked for it; else null. */
@@ -110,7 +111,7 @@ final class ScriptBrowser {
   }
 
   private boolean handle(Intent intent, int requestCode, Activity requester) {
-    if (!isBrowserLink(intent)) return false;
+    if (!isBrowserLink(app, intent)) return false;
     Request request = new Request(nextId++, intent, requestCode, requester);
     pending.add(request);
     // The browser is on screen now: the app's activity under it is paused and stopped, as a
@@ -134,7 +135,7 @@ final class ScriptBrowser {
   }
 
   /** Whether [intent] opens an http(s) page in the device's browser, not in one of the app's. */
-  private boolean isBrowserLink(Intent intent) {
+  static boolean isBrowserLink(Application app, Intent intent) {
     if (!Intent.ACTION_VIEW.equals(intent.getAction())) return false;
     Uri data = intent.getData();
     String scheme = data == null ? null : data.getScheme();

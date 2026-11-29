@@ -25,6 +25,7 @@ compose-preview android-simulator agent.apk --install app.apk --control stdio # 
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
 compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
 compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
+compose-preview android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -611,6 +612,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
+| `browser` (`--browser device`) | `url`? | the device browser's open pages (`url`, `title`, `customTab`); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
@@ -891,7 +893,8 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ```
 
 **Handoffs.** An intent that only one of those system apps handles (`ACTION_CHOOSER`, `SEND`, a
-`VIEW` of an `http(s)` link, `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
+`VIEW` of an `http(s)` link where the device has no [browser](#the-browser---browser), `DIAL` /
+`VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
 (a chooser's inner one), its `text`, and each content URI it hands over (`data`, `EXTRA_STREAM`,
 its clip) read through the app's own grant and copied to `/data/local/tmp/handoff/<n>/`, with
@@ -905,11 +908,17 @@ A for-result start that nothing handles at all is answered `RESULT_CANCELED` too
 caller would otherwise wait for good.
 ### The browser (`--browser`)
 
-Without `--browser`, a link the app opens in the browser (a `VIEW` of an `http(s)` URL only the
-browser handles, a Custom Tab among them) is a [handoff](#pickers-sharing-and-other-apps): reported,
-and the browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
-starts, since the page that would send the app its redirect never loads. `--browser <mode>` makes the
-device's browser stay:
+A link the app opens in the browser (a `VIEW` of an `http(s)` URL only the browser handles, a
+Custom Tab among them) opens in the device's own browser by default, as on a phone: `--browser
+device`, below. `--browser <mode>` picks another:
+
+- **`none`**: no browser. The link is a [handoff](#pickers-sharing-and-other-apps): reported, and the
+  browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
+  starts, since the page that would send the app its redirect never loads. It is the default of the
+  runs no one watches, `--instrument`, `--android-test` and `--scenario`, so that a test or a
+  scenario neither needs nor starts a Chromium, and of `--desktop`, whose links the host's own
+  browser opens. A host that launches simulator JVMs itself (`AppSimulatorLauncher`, the Gradle
+  managed device) sets no mode, and gets this too.
 
 - **`script`**: the page is a request an agent answers with its outcome, without loading it. A
   `browser` event (`op: open`, `waiting: true`) reports it: its `id`, `url`, `customTab` (whether the
@@ -963,6 +972,71 @@ device's browser stay:
   document does (with its `urlFragment`, which an `intent:` URL needs), for a script's `location`,
   a link and a `302 Location: myapp://…` alike, and `Page.frameRequestedNavigation` reports a
   renderer-initiated one first. Each URL is handed back once.
+- **`device`** (the default): the device has a working default browser, as a phone does. `com.android.browser` is
+  a browser activity of the simulator's, on the device's own screen: started for the link, over the
+  app's task as a Custom Tab is (the app's top activity paused and stopped under it), not a
+  `handoff`. Its toolbar shows the page's title and URL, and for a Custom Tab (the intent carries
+  `android.support.customtabs.extra.SESSION`) a close button (`desc` `Close tab`) in the tab's
+  `TOOLBAR_COLOR`. The page is a tab of a headless Chromium the simulator JVM starts on first use
+  and drives over its DevTools protocol (the JDK's WebSocket client, nothing more), with a profile
+  of its own deleted at exit and `--host-resolver-rules="MAP 10.0.2.2 127.0.0.1"`. The tab is the
+  browser screen's size and density (`Emulation.setDeviceMetricsOverride`, mobile, touch, a phone
+  Chrome's user agent) and is painted into it by `Page.startScreencast`, and after each touch or key
+  by `Page.captureScreenshot`, so a `screenshot` right after a `tap` shows what the tap did.
+
+  Everything the control channel does to a screen works on it. A touch that stays put is a click
+  (`Input.dispatchMouseEvent` press and release at the point, in CSS pixels); one that moves
+  scrolls (`mouseWheel`). Keys typed into it (`text`, `key`, the on-screen keyboard's commits) go to
+  the page's focused element: characters as `Input.insertText`, Enter, Backspace, Delete, Tab,
+  Escape, the arrows, Home, End and the page keys as `Input.dispatchKeyEvent`, and Ctrl / Meta with
+  A, C, V, X or Z as `selectAll`, `copy`, `paste`, `cut` and `undo`. `hierarchy` and `find` see the
+  page's links, buttons, fields, headings and text in view, open shadow roots included (a web
+  component's inner `input`): each an `EditText` (a field: its value as `text`, its label as `desc`
+  and `hint`, `password`, `focused`), a `Button` (a link or a control) or a `TextView`, with the
+  element's `id` as its `resourceId` and its bounds on screen. So `tap {"resourceId":"username"}`,
+  `text`, then `tap {"text":"Log in"}` signs in. They are read from the page (a script over the
+  DOM, `Runtime.evaluate`) each time the hierarchy is asked for. Back goes back in the page's
+  history, then closes the browser.
+
+  When the page navigates to a URL that is not the web's (`rcha://auth-callback?code=…`, an
+  `intent:` URL, `tel:`), by script, a link, a form or a server's redirect, Chromium never follows
+  it: a script run before each document's own cancels it in the Navigation API's `navigate` event
+  and reports it (`Runtime.addBinding`), and a document's `3xx` to one is failed at
+  `Fetch.requestPaused`; `Page.frameRequestedNavigation` and a `Network.requestWillBeSent` with a
+  `redirectResponse` catch what those miss. (A full Chromium that follows one asks, in a dialog no
+  one sees, whether to open an external application, and its tab takes no pointer input after.) The
+  browser starts the URL as Chrome on a phone does: `VIEW`, `BROWSABLE`, a new task (an `intent:`
+  URL as Chrome parses it, its component dropped), through `startActivity`, so it resolves through
+  the package manager like any intent and the app's `RedirectUriReceiverActivity` receives it. A
+  Custom Tab closes first, so the app is on top again. A URL nothing takes leaves the page where it
+  is (an `intent:` URL's `S.browser_fallback_url` loads instead).
+
+  The browser serves Custom Tabs' connection too (`android.support.customtabs.action.CustomTabsService`
+  in `com.android.browser`), so `CustomTabsClient.getPackageName` finds it and AppAuth's
+  `BrowserSelector` opens a Custom Tab rather than a plain browser intent. The service answers
+  every call (`warmup`, `newSession`, `mayLaunchUrl`, …) with `false` or nothing: no warm-up and
+  no sessions, so a `CustomTabsSession`'s callbacks never come.
+
+  `browser` events carry `mode: device` and the page's `url` and `customTab`: `op: open` (with the
+  `intent`), `navigate` (each document the top frame commits, and its `title` once it has one),
+  `return` (`to`, the URL handed to the device, and the `intent` started, or `handled: false` and
+  any `fallback`), `closed` (`returned`: whether it handed a URL back) and `error` when Chromium
+  cannot start (the screen then says so). The `browser` command lists the open pages, and with
+  `url` opens one. Chromium is `-Dcomposeai.simulator.chromium` or `$COMPOSE_PREVIEW_CHROMIUM` or
+  `$CHROME_PATH`, else the first of `chromium`, `chromium-browser`, `google-chrome`,
+  `google-chrome-stable`, `chrome` and `chrome-headless-shell` on `PATH`,
+  `/opt/pw-browsers/chromium`, or the macOS `/Applications` builds. It runs
+  without the simulator JVM's `LD_LIBRARY_PATH`.
+  `-Dcomposeai.simulator.browser.trace=true` (in `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS`) prints
+  every page event but frames to stderr.
+
+  Without a Chromium, or one that will not start, the first link says so once (a `browser` event
+  `op: error` and a line on stderr, naming how to install one or point `COMPOSE_PREVIEW_CHROMIUM` at
+  one) and is handed off, as with `none`, as is every link after; the `browser` command answers
+  `available: false` with the reason. Chromium runs without its sandbox as root or where AppArmor
+  keeps unprivileged processes from making user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns`, GitHub's Ubuntu runners), and is started once
+  more without it if it exits blaming the sandbox.
 
 The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
 system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
@@ -974,6 +1048,27 @@ system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each brows
 ← {"event":"browser","id":1,"op":"return","to":"rcha://auth-callback?code=6f1…&state=…",…}
 ← {"id":2,"ok":true,"result":{"answer":"return","started":{…"activity":"net.openid.appauth.RedirectUriReceiverActivity"…},…}}
 ```
+
+With the default `--browser device`, the same sign-in on the device's screen, Home Assistant's login page in
+its browser:
+
+```
+→ {"id":1,"cmd":"tap","text":"Connect"}
+← {"event":"browser","mode":"device","op":"open","url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"intent":{…}}
+← {"event":"activity","state":"resumed","activity":"ee.schimke.composeai.simulator.BrowserActivity",…}
+← {"event":"browser","mode":"device","op":"navigate","url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"title":"Home Assistant"}
+→ {"id":2,"cmd":"tap","resourceId":"username"}
+→ {"id":3,"cmd":"text","text":"restore"}
+→ {"id":4,"cmd":"tap","resourceId":"password"}
+→ {"id":5,"cmd":"text","text":"…"}
+→ {"id":6,"cmd":"tap","text":"Log in"}
+← {"event":"browser","mode":"device","op":"return","to":"rcha://auth-callback?code=…&state=…","intent":{…},…}
+← {"event":"activity","state":"resumed","activity":"net.openid.appauth.RedirectUriReceiverActivity",…}
+← {"event":"browser","mode":"device","op":"closed","returned":true,…}
+← {"event":"activity","state":"newIntent","activity":"net.openid.appauth.AuthorizationManagementActivity",…}
+```
+
+![Home Assistant's login page in the device's browser, a Custom Tab](design/evidence/browser-device/ha-login.png)
 
 With `--browser host`, the same sign-in, completed in the page:
 
@@ -3812,6 +3907,16 @@ What does not, or not yet:
   picker serves documents), no video capture, and a chooser does not pick one of the app's own
   targets itself. Any other intent only the system handles (the live-wallpaper picker Muzei
   opens, other settings screens) reaches no activity and is reported as an `error` event.
+- **The device's browser** (`--browser device`) is a host Chromium's page painted into an activity
+  of the simulator's, not Chrome or a WebView: the app's own `WebView`s still have no engine. It
+  runs in each app's simulator JVM, so with several apps each has a browser of its own, and the
+  simulated network (offline, blocked hosts, latency) does not reach it. Pointer input is a mouse:
+  a tap is a click and a drag a wheel scroll, with no multi-touch, long press, text selection
+  handles or fling; the screencast is JPEG at 85%. Custom Tabs sessions, engagement signals and
+  `postMessage` are not served. `hierarchy` lists what a script finds in the DOM, not Chrome's
+  accessibility tree (no closed shadow roots, no iframes' contents), and a `kill` closes the browser
+  with the app. Chromium must be able to run where the simulator JVM runs and
+  sees (untested with `--desktop`'s sandbox).
 - **Bluetooth.** On, with nothing in range until the agent puts peripherals there
   ([above](#network-wi-fi-and-bluetooth)). Robolectric's adapter reports LE off in airplane mode
   even when Bluetooth is turned back on. No classic sockets (RFCOMM), audio profiles, LE
