@@ -56,7 +56,9 @@ INDEX = HERE / "index.json"
 SURVEY = HERE / "ANDROIDX.md"
 GOOGLE_MAVEN = "https://dl.google.com/dl/android/maven2"
 SCHEMA = "compose-preview-host-natives/v1"
-RELEASE_REPO = "yschimke/compose-ai-tools"
+# Where host-natives-recipe.yml publishes a recipe's releases. Rows for earlier releases keep the
+# URL they were published at: those before the recipes moved here are in compose-ai-tools.
+RELEASE_REPO = "yschimke/android-simulator"
 
 # What `HostNativesProvision.platformToken` maps a host onto.
 PLATFORMS = ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64")

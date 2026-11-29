@@ -1306,12 +1306,12 @@
           "version": "11.17.0",
           "platforms": {
             "linux-x86_64": {
-              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-linux-x86_64.tar.gz",
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-linux-x86_64.tar.gz",
               "sha256": "8c645674e3b9db75ccb675263dfbc8313260c475a3cb530b734cdbb816c70a65",
               "entry": "librive-android.so"
             },
             "macos-arm64": {
-              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
               "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
               "entry": "librive-android.dylib",
               "files": [
@@ -1320,7 +1320,7 @@
               ]
             },
             "macos-x86_64": {
-              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
               "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
               "entry": "librive-android.dylib",
               "files": [

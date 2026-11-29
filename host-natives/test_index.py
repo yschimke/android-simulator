@@ -219,7 +219,7 @@ class AddRelease(unittest.TestCase):
         self.assertEqual(set(build["platforms"]), {"macos-arm64"})
         self.assertEqual(
             build["platforms"]["macos-arm64"]["url"],
-            "https://github.com/yschimke/compose-ai-tools/releases/download/"
+            "https://github.com/yschimke/android-simulator/releases/download/"
             "host-natives-graphics-path-1.0.1/host-natives-graphics-path-1.0.1-macos-universal.tar.gz",
         )
         self.assertEqual(index.validate(idx), [])
