@@ -357,6 +357,20 @@ each, in a module both the CLI and the simulator JVM can use:
 one launcher and client, the duplicates are gone, and `host` no longer leaves a tab stuck on the
 external-protocol dialog.
 
+**Status**: done in this item's PR. `:simulator-chromium`, plain Java on the JDK and a
+compile-only `org.json` (android-all's in the simulator's sandbox, `org.json:json` in the CLI),
+holds `ChromiumFinder` (the order above, documented in SIMULATOR.md's
+[Chromium](../SIMULATOR.md#chromium)), `Chromium` (the launch), `Cdp` (the client: its socket
+thread only completes answers and queues events, which a thread of their own delivers, so no
+caller's lock can hold up an answer; `CdpTest` proves it without a Chromium) and
+`ExternalNavigations` (#113's guard, now `host`'s too). `:simulator-core` has it as an `api`
+dependency, so it reaches `lib-simulator/`; the CLI depends on it directly. `ChromiumTab` stays in
+core with its shape. Pages are `tab` in every mode (script mode keeps `id`, which `answer` names;
+device state keeps `pages` beside `tabs`), `return` has `ok` and `closed` has `returned` in both
+`host` and `device`. A lesson on the way: a DevTools listener must not wait for an answer, since
+Chromium holds a page's answers while that page's `Fetch.requestPaused` waits for the listener
+(the CLI's popup attach did, for 30 s).
+
 ## Conventions for sessions picking up an item
 
 - **One item per PR.** Update its **Status** here in the same PR, and add **Findings** for
@@ -443,8 +457,8 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
 | simulator | device browser: a caller that started the browser for a result never got `RESULT_CANCELED` (the stored request was the rewritten intent) | fixed, #118 |
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
-| simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | open, T11 |
-| simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | open, T11 |
+| simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | fixed, T11 |
+| simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | fixed, T11 |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |

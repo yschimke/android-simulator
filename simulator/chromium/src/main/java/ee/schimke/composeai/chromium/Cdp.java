@@ -29,7 +29,8 @@ import org.json.JSONObject;
  * <ul>
  *   <li>the socket's own thread only reads: it completes each answer and queues each event, and
  *       takes no lock but this client's own short ones. A caller waiting in {@link #call} gets its
- *       answer whatever it holds and whatever a listener is doing.
+ *       answer whatever it holds and whatever a listener is doing. (A stage chained on {@link
+ *       #send}'s future without {@code …Async} runs there too, so it must be as short.)
  *   <li>events go to their listeners on one thread of the connection's ({@code cdp-events}), in the
  *       order they came. A listener may {@link #call}, since its answer arrives on the socket's
  *       thread, but events wait behind it while it does, and Chromium may hold the answer until it
