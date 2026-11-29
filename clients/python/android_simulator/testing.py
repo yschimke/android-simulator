@@ -40,6 +40,7 @@ pytest, `--junitxml`.
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import os
 import re
@@ -202,6 +203,9 @@ class CaptureOnFailure:
         self.simulator_artifacts = []
         name = self._testMethodName  # type: ignore[attr-defined]
         wrapped = {name: getattr(self, name), "setUp": getattr(self, "setUp")}
+        # IsolatedAsyncioTestCase: its async set-up too.
+        if hasattr(self, "asyncSetUp"):
+            wrapped["asyncSetUp"] = getattr(self, "asyncSetUp")
         for attr, original in wrapped.items():
             setattr(self, attr, self._capturing(original))
         try:
@@ -217,6 +221,30 @@ class CaptureOnFailure:
         if getattr(method, "__unittest_expecting_failure__", False):
             return method
 
+        def save(error: BaseException) -> None:
+            sim = None
+            try:
+                sim = self.simulator()
+            except Exception:
+                pass
+            if sim is not None:
+                self.simulator_artifacts.extend(save_failure(sim, self.id(), error))  # type: ignore[attr-defined]
+
+        # A coroutine method (IsolatedAsyncioTestCase) keeps being one, so unittest awaits it.
+        if inspect.iscoroutinefunction(method):
+
+            @functools.wraps(method)
+            async def capture_async(*args, **kwargs):
+                try:
+                    return await method(*args, **kwargs)
+                except unittest.SkipTest:
+                    raise
+                except Exception as error:
+                    save(error)
+                    raise
+
+            return capture_async
+
         @functools.wraps(method)
         def capture(*args, **kwargs):
             try:
@@ -224,13 +252,7 @@ class CaptureOnFailure:
             except unittest.SkipTest:
                 raise
             except Exception as error:
-                sim = None
-                try:
-                    sim = self.simulator()
-                except Exception:
-                    pass
-                if sim is not None:
-                    self.simulator_artifacts.extend(save_failure(sim, self.id(), error))  # type: ignore[attr-defined]
+                save(error)
                 raise
 
         return capture

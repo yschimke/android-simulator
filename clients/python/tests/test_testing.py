@@ -190,6 +190,29 @@ class UnittestMixinTest(ArtifactsTest):
         self.assertIn("SimulatorError", result.errors[0][1])
         self.assertEqual(1, len([f for f in self.files() if f.endswith(".png")]))
 
+    def test_async_tests_are_awaited_and_their_failures_save_evidence(self):
+        class Cases(testing.CaptureOnFailure, unittest.IsolatedAsyncioTestCase):
+            async def asyncSetUp(self):
+                self.sim = start()
+
+            async def asyncTearDown(self):
+                self.sim.close()
+
+            async def test_fails(self):
+                raise AssertionError("async failure")
+
+            async def test_passes(self):
+                pass
+
+        result, _ = self.run_cases(Cases)
+        # Not "1 test, 0 failures, coroutine was never awaited": the body ran and failed.
+        self.assertEqual(1, len(result.failures))
+        self.assertIn("async failure", result.failures[0][1])
+        self.assertEqual(0, len(result.errors))
+        pngs = [f for f in self.files() if f.endswith(".png")]
+        self.assertEqual(1, len(pngs))
+        self.assertIn("test_fails", pngs[0])
+
     def test_no_session_no_evidence(self):
         class Cases(testing.SimulatorTestCase):
             def test_fails(self):
