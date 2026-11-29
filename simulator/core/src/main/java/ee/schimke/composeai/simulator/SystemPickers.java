@@ -377,10 +377,15 @@ final class SystemPickers {
     Uri initial = intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI);
     if (initial == null || !DocumentsStore.AUTHORITY.equals(initial.getAuthority())) return null;
     try {
+      // A document URI, bare or under a granted tree (tree/<root>/document/<id>), names its
+      // document; only a bare tree URI names the tree's root.
+      java.util.List<String> segments = initial.getPathSegments();
+      boolean document =
+          segments.size() >= 2 && "document".equals(segments.get(segments.size() - 2));
       String id =
-          DocumentsContract.isTreeUri(initial)
-              ? DocumentsContract.getTreeDocumentId(initial)
-              : DocumentsContract.getDocumentId(initial);
+          document
+              ? DocumentsContract.getDocumentId(initial)
+              : DocumentsContract.getTreeDocumentId(initial);
       return DocumentsStore.isDirectory(id) ? id : null;
     } catch (RuntimeException e) {
       return null;

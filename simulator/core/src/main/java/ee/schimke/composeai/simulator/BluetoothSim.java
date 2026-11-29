@@ -83,6 +83,8 @@ public final class BluetoothSim {
   private final List<EnableRequest> enableRequests = new ArrayList<>();
   /** Classic audio connections (A2DP, HFP); null on a device without an adapter. */
   private BluetoothAudio audio;
+  /** RFCOMM sockets to devices the test plays. */
+  private final BluetoothRfcomm rfcomm;
   private int nextRequestId = 1;
 
   private static final class Peripheral {
@@ -109,6 +111,7 @@ public final class BluetoothSim {
     this.app = app;
     this.protocol = protocol;
     this.navigator = navigator;
+    this.rfcomm = new BluetoothRfcomm(protocol, this::offersRfcomm);
     current = this;
     BluetoothAdapter adapter = adapter();
     if (adapter != null) {
@@ -127,6 +130,61 @@ public final class BluetoothSim {
 
   public static BluetoothSim current() {
     return current;
+  }
+
+  /** Whether [proxy] is one of the profile proxies this simulator provides (A2DP, HEADSET). */
+  public boolean providesProxy(android.bluetooth.BluetoothProfile proxy) {
+    return audio != null && audio.provides(proxy);
+  }
+
+  /**
+   * Whether [app] may make Bluetooth connections, as the Bluetooth service decides: on Android 12+
+   * an app targeting 12+ needs {@code BLUETOOTH_CONNECT}, while one targeting 11 or lower keeps
+   * access through its legacy {@code BLUETOOTH} permission.
+   */
+  public static boolean mayConnect(Application app) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
+    String needed =
+        Permissions.targetSdk(app) < Build.VERSION_CODES.S
+            ? android.Manifest.permission.BLUETOOTH
+            : android.Manifest.permission.BLUETOOTH_CONNECT;
+    return app.checkCallingOrSelfPermission(needed) == PackageManager.PERMISSION_GRANTED;
+  }
+
+  /** From {@code SimulatorShadowBluetoothSocket.connect()}: whether [device] takes the connection. */
+  public static boolean rfcommAccepts(BluetoothDevice device, java.util.UUID uuid) {
+    BluetoothSim sim = current;
+    return sim != null && sim.rfcomm.accepts(device, uuid);
+  }
+
+  /** From {@code SimulatorShadowBluetoothSocket.connect()}: the socket connected. */
+  public static void rfcommConnected(
+      BluetoothDevice device, java.util.UUID uuid, android.bluetooth.BluetoothSocket socket) {
+    BluetoothSim sim = current;
+    if (sim != null) sim.rfcomm.connected(device, uuid, socket);
+  }
+
+  /**
+   * Whether [device] accepts an RFCOMM connection to [uuid]: it is a device in range, connected
+   * ({@code bluetooth connect}), and offers the service, in its spec's {@code rfcomm} list or among its
+   * service UUIDs.
+   */
+  private boolean offersRfcomm(BluetoothDevice device, java.util.UUID uuid) {
+    if (!isOn()) return false;
+    Peripheral p = peripherals.get(device.getAddress().toUpperCase());
+    if (p == null) return false;
+    // Connected over classic Bluetooth: `bluetooth connect` (`profiles: []` for a link without
+    // audio, as a serial-port device has).
+    if (audio == null || !audio.isConnected(p.device)) return false;
+    JSONArray offered = p.spec.optJSONArray("rfcomm");
+    for (int i = 0; offered != null && i < offered.length(); i++) {
+      if (AdvertisingData.uuid(offered.optString(i)).equals(uuid)) return true;
+    }
+    android.os.ParcelUuid[] uuids = p.device.getUuids();
+    if (uuids != null) {
+      for (android.os.ParcelUuid u : uuids) if (u.getUuid().equals(uuid)) return true;
+    }
+    return false;
   }
 
   /**
@@ -185,6 +243,7 @@ public final class BluetoothSim {
       for (Peripheral p : peripherals.values()) {
         disconnectAll(p.device, 0);
         if (audio != null) audio.disconnect(p.device, shadow);
+        rfcomm.disconnected(p.device);
       }
     }
   }
@@ -310,6 +369,7 @@ public final class BluetoothSim {
           if (p != null) {
             disconnectAll(p.device, 8); // GATT_CONN_TIMEOUT: out of range.
             if (audio != null) audio.disconnect(p.device, shadowAdapter());
+            rfcomm.disconnected(p.device);
           }
           break;
         }
@@ -326,6 +386,21 @@ public final class BluetoothSim {
           }
           audio.connect(p.device, c, shadowAdapter());
           break;
+        }
+      case "rfcomm":
+        {
+          Integer socket = c.has("socket") ? c.getInt("socket") : null;
+          try {
+            int id = rfcomm.write(c.getString("address"), socket, AdvertisingData.bytes(c.get("value")));
+            return new Protocol.Json().put("socket", id).object();
+          } catch (java.io.IOException e) {
+            throw new IllegalStateException("the app closed its socket: " + e.getMessage());
+          }
+        }
+      case "rfcommClose":
+        {
+          Integer socket = c.has("socket") ? c.getInt("socket") : null;
+          return new Protocol.Json().put("socket", rfcomm.close(c.getString("address"), socket)).object();
         }
       case "battery":
         {
@@ -346,12 +421,13 @@ public final class BluetoothSim {
           if (p == null) throw new IllegalArgumentException("no device " + c.getString("address"));
           disconnectAll(p.device, 19); // GATT_CONN_TERMINATE_PEER_USER.
           if (audio != null) audio.disconnect(p.device, shadowAdapter());
+          rfcomm.disconnected(p.device);
           break;
         }
       default:
         throw new IllegalArgumentException(
             "bluetooth op is status, enable, disable, request, advertise, found, remove, bond,"
-                + " unbond, connect, battery, notify or disconnect, not "
+                + " unbond, connect, battery, rfcomm, rfcommClose, notify or disconnect, not "
                 + op);
     }
     return state();
@@ -456,6 +532,7 @@ public final class BluetoothSim {
         .put("discovering", adapter != null && adapter.isDiscovering())
         .put("scans", scans)
         .put("devices", devices)
+        .put("rfcomm", rfcomm.describe())
         .put("policy", policy)
         .put("pendingRequests", requests)
         .object();
