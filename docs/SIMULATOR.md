@@ -557,7 +557,9 @@ simulator.
 
 Replies are `{"id":…,"ok":true,"result":{…}}` or `{"id":…,"ok":false,"error":"…"}`; an exception
 the app throws while handling a command becomes an error reply, and the simulator keeps running.
-Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `newIntent` /
+Events arrive unasked: from the CLI, `launch` first (`apps`: each app's name on the channel, as
+`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then `ready`
+(once per app, with `info`), `activity` (`resumed` / `newIntent` /
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),

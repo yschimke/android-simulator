@@ -27,8 +27,11 @@ import kotlinx.serialization.json.jsonPrimitive
  * and peers, `--form-factor`, `--browser` and the rest, where [Simulator.start] launches the
  * simulator JVM directly and takes only what [AppSimulatorLaunch] has.
  *
- * Its [devices] are [AppSimulatorDevice.PHONE], with [AppSimulatorDevice.WATCH] when [args] pair a
- * watch (`--pair`); a command names its device when there are two.
+ * Its [devices] and [apps] are those the CLI announces it launches (its `launch` event: `--pair`,
+ * `--app`, `--install` and a fixture's `launch` alike), and [awaitReady] waits for each of those
+ * apps; a command names its device when there are two. Before that event (and from a CLI that sends
+ * none) they are [AppSimulatorDevice.PHONE], with [AppSimulatorDevice.WATCH] when `--pair` is
+ * given.
  */
 public class CliSession(
   /** The command line: the CLI and its arguments; `--control stdio` is added. */
@@ -39,10 +42,16 @@ public class CliSession(
   private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
 ) : AppSimulatorSession {
 
-  override val devices: List<AppSimulatorDevice> =
+  private val guessed: List<AppSimulatorDevice> =
     if (command.any { it == "--pair" || it.startsWith("--pair=") }) {
       listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH)
     } else listOf(AppSimulatorDevice.PHONE)
+
+  /** The apps' control-channel names (`phone`, `watch`, `phone/<package>`), from `launch`. */
+  @Volatile private var launched: List<String>? = null
+
+  override val devices: List<AppSimulatorDevice>
+    get() = launched?.map { deviceNamed(it.substringBefore('/')) }?.distinct() ?: guessed
 
   private val process: Process =
     ProcessBuilder(command + listOf("--control", "stdio"))
@@ -59,6 +68,8 @@ public class CliSession(
   private val nextId = AtomicLong()
   private val pending = ConcurrentHashMap<Long, LinkedBlockingQueue<JsonObject>>()
   private val ready = ConcurrentHashMap<AppSimulatorDevice, String>()
+  /** Each app's package, by the name its `ready` came from. */
+  private val readyByName = ConcurrentHashMap<String, String>()
   /** The package on each device's screen: its first app, until another comes forward. */
   private val screen = ConcurrentHashMap<AppSimulatorDevice, String>()
   private val readyLock = Object()
@@ -70,7 +81,11 @@ public class CliSession(
   }
 
   override val apps: List<AppSimulatorApp>
-    get() = devices.map { AppSimulatorApp(it, ready[it] ?: "") }
+    get() =
+      launched?.map { name ->
+        val device = deviceNamed(name.substringBefore('/'))
+        AppSimulatorApp(device, name.substringAfter('/', "").ifEmpty { readyByName[name] ?: "" })
+      } ?: devices.map { AppSimulatorApp(it, ready[it] ?: "") }
 
   override val alive: Boolean
     get() = process.isAlive
@@ -83,7 +98,7 @@ public class CliSession(
   override fun awaitReady(timeoutMillis: Long): Boolean {
     val deadline = System.currentTimeMillis() + timeoutMillis
     synchronized(readyLock) {
-      while (ready.size < devices.size) {
+      while (!isReady()) {
         val left = deadline - System.currentTimeMillis()
         if (left <= 0 || !process.isAlive) return false
         (readyLock as Object).wait(minOf(left, 500))
@@ -91,6 +106,13 @@ public class CliSession(
     }
     return true
   }
+
+  private fun isReady(): Boolean =
+    launched?.let { readyByName.keys.containsAll(it) } ?: (ready.size >= guessed.size)
+
+  private fun deviceNamed(id: String): AppSimulatorDevice =
+    AppSimulatorDevice.entries.firstOrNull { it.id == id }
+      ?: if (id.startsWith("watch")) AppSimulatorDevice.WATCH else AppSimulatorDevice.PHONE
 
   override fun command(
     device: AppSimulatorDevice,
@@ -192,6 +214,19 @@ public class CliSession(
           runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
         if ("event" in message) {
           message.string("device")?.takeIf { '/' in it }?.let { appNames += it }
+          if (message.string("event") == "launch") {
+            val names =
+              (message["apps"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
+                (it as? JsonPrimitive)?.contentOrNull
+              }
+            if (!names.isNullOrEmpty()) {
+              appNames += names.filter { '/' in it }
+              synchronized(readyLock) {
+                launched = names
+                (readyLock as Object).notifyAll()
+              }
+            }
+          }
           val device = deviceOf(message)
           if (message.string("event") == "ready") {
             // The CLI's `ready` carries `info()`'s fields at its top level.
@@ -200,6 +235,7 @@ public class CliSession(
                 ?: (message["info"] as? JsonObject)?.string("package").orEmpty()
             screen.putIfAbsent(device, pkg)
             synchronized(readyLock) {
+              readyByName[message.string("device") ?: device.id] = pkg
               ready[device] = pkg
               (readyLock as Object).notifyAll()
             }

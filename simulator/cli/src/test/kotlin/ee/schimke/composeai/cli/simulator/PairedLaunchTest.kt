@@ -31,6 +31,10 @@ class PairedLaunchTest {
   @Test
   fun `a command names its device, or none`() {
     assertEquals("watch", PairedLaunch.deviceOf("""{"cmd":"info","device":"watch"}"""))
+    assertEquals(
+      """{"event":"launch","apps":["phone/a.b","phone/c.d","watch"]}""",
+      PairedLaunch.launchEvent(listOf("phone/a.b", "phone/c.d", "watch")),
+    )
     assertNull(PairedLaunch.deviceOf("""{"cmd":"info"}"""))
     assertNull(PairedLaunch.deviceOf("garbage"))
   }

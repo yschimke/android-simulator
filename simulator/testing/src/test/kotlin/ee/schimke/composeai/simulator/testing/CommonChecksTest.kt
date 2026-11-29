@@ -169,6 +169,39 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aCliSessionHasTheAppsTheCliAnnouncesAndWaitsForEachToBeReady() {
+    // No --pair: the watch comes from the CLI's `launch` event (an `--app watch:…`, a fixture).
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, sys, time
+        def say(m): print(json.dumps(m), flush=True)
+        say({"event": "launch", "apps": ["phone/a.b", "phone/c.d", "watch"]})
+        say({"event": "ready", "device": "phone/a.b", "package": "a.b"})
+        say({"event": "ready", "device": "phone/c.d", "package": "c.d"})
+        time.sleep(1.5)
+        say({"event": "ready", "device": "watch", "package": "w.x"})
+        for line in sys.stdin:
+            c = json.loads(line)
+            say({"id": c["id"], "ok": True, "result": {}})
+            if c["cmd"] == "quit": break
+        """
+          .trimIndent(),
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      assertEquals(false, session.awaitReady(500), "the watch is not ready yet")
+      assertTrue(session.awaitReady(10_000))
+      assertEquals(listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH), session.devices)
+      assertEquals(
+        listOf("phone" to "a.b", "phone" to "c.d", "watch" to "w.x"),
+        session.apps.map { it.device.id to it.packageName },
+      )
+    }
+  }
+
+  @Test
   fun aCheckNameThatIsNoCheckFails() {
     CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
     CommonChecks.requireKnown(null)
