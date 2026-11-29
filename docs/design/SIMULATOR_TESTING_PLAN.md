@@ -503,7 +503,9 @@ pinch zoom and multi-touch (a touch is a mouse click or wheel); DOM storage is a
 and storage last as long as the simulator's Chromium, not across a restart; a page loaded from an
 asset sees `https://android-asset.invalid` as its origin. With cookies refused
 (`setAcceptCookie(false)`), a server's `Set-Cookie` is stored by Chromium before DevTools sees the
-response and cleared after it, so a request in between can carry it. Settings recorded but not
+response and cleared after it, so a request in between can carry it: the redirect that response
+leads to, and subresource requests the page makes in parallel. Full enforcement would need every
+request intercepted while cookies are refused, to strip its `Cookie` header. Settings recorded but not
 enforced: `useWideViewPort` / `loadWithOverviewMode` (pages lay out as mobile Chrome's, 980 px
 without a viewport tag), `loadsImagesAutomatically` / `blockNetworkImage`,
 `mediaPlaybackRequiresUserGesture`, `supportMultipleWindows` (a `window.open` opens a page of the

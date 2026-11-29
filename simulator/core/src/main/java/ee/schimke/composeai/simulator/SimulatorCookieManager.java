@@ -78,11 +78,9 @@ final class SimulatorCookieManager extends RoboCookieManager {
     return live == null || !accept;
   }
 
-  /** A browser's key for a cookie: its name, its domain (host-only or not) and its path. */
+  /** A browser's key for a cookie ({@link WebViewTab#cookieKey}). */
   static String key(JSONObject cookie) {
-    String domain = cookie.optString("domain").toLowerCase(Locale.ROOT);
-    if (domain.startsWith(".")) domain = domain.substring(1);
-    return cookie.optString("name") + "\n" + domain + "\n" + cookie.optString("path", "/");
+    return WebViewTab.cookieKey(cookie);
   }
 
   private static boolean expired(JSONObject cookie, long now) {

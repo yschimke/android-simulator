@@ -1389,8 +1389,11 @@ a Compose `AndroidView`, and every overload reach it.
   first WebView is kept and handed to the context when it starts. `setAcceptCookie(false)` keeps the
   pages from sending or keeping cookies: the context's cookies are kept aside (the app's own calls
   still read and change them) until cookies are accepted again, `document.cookie` is off, and a
-  response that sets one anyway has the context cleared after it (Chromium stores a `Set-Cookie`
-  before DevTools sees the response, so a request in between can still carry it).
+  response that sets one anyway has the context cleared after it. That is not full enforcement:
+  Chromium stores a `Set-Cookie` before DevTools sees the response, so until the clear lands, a
+  request in between can still carry it: the redirect that response leads to, and subresource
+  requests the page makes in parallel. Enforcing it fully would need every request intercepted
+  while cookies are refused, to strip its `Cookie` header.
 - **`WebSettings`**: `userAgentString` (a device WebView's own by default,
   `… (Linux; Android 16; <model> Build/<id>; wv) … Version/4.0 Chrome/<version> Mobile …`, also
   `WebSettings.getDefaultUserAgent`), `javaScriptEnabled` (`Emulation.setScriptExecutionDisabled`,

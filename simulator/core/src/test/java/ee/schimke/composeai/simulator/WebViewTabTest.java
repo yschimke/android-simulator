@@ -430,6 +430,42 @@ public class WebViewTabTest {
   }
 
   @Test
+  public void aPartitionedCookieKeepsItsPartitionThroughTheJar() throws Exception {
+    // A partitioned (CHIPS) cookie, as Chromium holds one: read, held, given back.
+    String site = "https://localhost/";
+    JSONObject partition =
+        new JSONObject().put("topLevelSite", "https://localhost").put("hasCrossSiteAncestor", false);
+    WebViewTab.clearCookies(chromium);
+    try {
+      WebViewTab.setCookies(
+          chromium,
+          new JSONArray()
+              .put(
+                  new JSONObject()
+                      .put("name", "chip")
+                      .put("value", "1")
+                      .put("url", site)
+                      .put("secure", true)
+                      .put("sameSite", "None")
+                      .put("partitionKey", partition)));
+    } catch (RuntimeException e) {
+      assumeTrue("this Chromium takes no partitioned cookie: " + e, false);
+    }
+    JSONObject stored = WebViewTab.cookies(chromium).optJSONObject(0);
+    assumeTrue("this Chromium kept no partition", stored != null && stored.has("partitionKey"));
+    JSONObject held = WebViewTab.cookieParam(stored);
+    WebViewTab.clearCookies(chromium);
+    WebViewTab.setCookies(chromium, new JSONArray().put(held));
+    JSONObject back = WebViewTab.cookies(chromium).optJSONObject(0);
+    assertNotNull("the cookie came back", back);
+    assertEquals(
+        "its partition",
+        stored.get("partitionKey").toString(),
+        String.valueOf(back.opt("partitionKey")));
+    WebViewTab.clearCookies(chromium);
+  }
+
+  @Test
   public void cookiesAreSetAndRead() throws Exception {
     long now = System.currentTimeMillis() / 1000;
     WebViewTab.clearCookies(chromium);

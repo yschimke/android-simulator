@@ -876,13 +876,53 @@ final class WebViewTab implements AutoCloseable {
   /** A cookie as {@link #cookies} reads it, as {@code Storage.setCookies} takes it back. */
   static JSONObject cookieParam(JSONObject cookie) {
     JSONObject param = new JSONObject();
-    for (String key :
-        new String[] {"name", "value", "domain", "path", "secure", "httpOnly", "sameSite"}) {
+    // Every attribute Storage.setCookies takes back: a partitioned (CHIPS) cookie stays in its
+    // partition, and its priority and source scheme and port are kept.
+    for (String key : COOKIE_PARAM_KEYS) {
       if (cookie.has(key)) put(param, key, cookie.opt(key));
     }
     double expires = cookie.optDouble("expires", -1);
     if (!cookie.optBoolean("session", expires <= 0) && expires > 0) put(param, "expires", expires);
     return param;
+  }
+
+  private static final String[] COOKIE_PARAM_KEYS = {
+    "name",
+    "value",
+    "domain",
+    "path",
+    "secure",
+    "httpOnly",
+    "sameSite",
+    "priority",
+    "sameParty",
+    "sourceScheme",
+    "sourcePort",
+    "partitionKey"
+  };
+
+  /**
+   * A browser's key for a cookie: its name, domain (host-only or not), path and partition, so a
+   * partitioned (CHIPS) cookie and an unpartitioned one of the same name are two cookies.
+   */
+  static String cookieKey(JSONObject cookie) {
+    String domain = cookie.optString("domain").toLowerCase(Locale.ROOT);
+    if (domain.startsWith(".")) domain = domain.substring(1);
+    Object partition = cookie.opt("partitionKey");
+    String partitionKey;
+    if (partition instanceof JSONObject site) {
+      partitionKey =
+          site.optString("topLevelSite") + "|" + site.optBoolean("hasCrossSiteAncestor");
+    } else {
+      partitionKey = partition == null || partition == JSONObject.NULL ? "" : partition.toString();
+    }
+    return cookie.optString("name")
+        + "\n"
+        + domain
+        + "\n"
+        + cookie.optString("path", "/")
+        + "\n"
+        + partitionKey;
   }
 
   static void clearCookies(Chromium browser) {
