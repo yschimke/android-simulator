@@ -1,6 +1,8 @@
 package ee.schimke.composeai.samples.car
 
 import android.content.Intent
+import android.text.SpannableString
+import android.text.Spanned
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -8,6 +10,11 @@ import androidx.car.app.Screen
 import androidx.car.app.Session
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarLocation
+import androidx.car.app.model.Distance
+import androidx.car.app.model.DistanceSpan
+import androidx.car.app.model.ForegroundCarColorSpan
 import androidx.car.app.model.GridItem
 import androidx.car.app.model.GridTemplate
 import androidx.car.app.model.Header
@@ -15,6 +22,8 @@ import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Pane
 import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Place
+import androidx.car.app.model.PlaceListMapTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
 import androidx.car.app.model.Toggle
@@ -57,6 +66,13 @@ class RoomsScreen(carContext: CarContext) : Screen(carContext) {
         .setTitle("Mode")
         .addText(House.modes[House.mode])
         .setOnClickListener { screenManager.push(ModeScreen(carContext)) }
+        .build(),
+    )
+    list.addItem(
+      Row.Builder()
+        .setTitle("Places")
+        .setBrowsable(true)
+        .setOnClickListener { screenManager.push(PlacesScreen(carContext)) }
         .build(),
     )
     list.addItem(
@@ -148,6 +164,51 @@ class ModeScreen(carContext: CarContext) : Screen(carContext) {
     return ListTemplate.Builder()
       .setHeader(Header.Builder().setTitle("Mode").setStartHeaderAction(Action.BACK).build())
       .setSingleList(list.build())
+      .build()
+  }
+}
+
+/**
+ * A [PlaceListMapTemplate] whose rows have spanned text — a [DistanceSpan] and a
+ * [ForegroundCarColorSpan], as a point-of-interest app writes them — over a map surface the
+ * simulator does not draw.
+ */
+class PlacesScreen(carContext: CarContext) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val list = ItemList.Builder()
+    for ((name, km) in listOf("Hall A" to 1.0, "Hall B" to 2.5)) {
+      val detail = SpannableString("  \u00b7 $name")
+      detail.setSpan(
+        DistanceSpan.create(Distance.create(km, Distance.UNIT_KILOMETERS)),
+        0,
+        1,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+      )
+      detail.setSpan(
+        ForegroundCarColorSpan.create(CarColor.BLUE),
+        0,
+        1,
+        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+      )
+      list.addItem(
+        Row.Builder()
+          .setTitle(name)
+          .addText(detail)
+          .setMetadata(
+            androidx.car.app.model.Metadata.Builder()
+              .setPlace(Place.Builder(CarLocation.create(51.5, -0.1)).build())
+              .build(),
+          )
+          .setOnClickListener {
+            CarToast.makeText(carContext, "$name picked", CarToast.LENGTH_SHORT).show()
+          }
+          .build(),
+      )
+    }
+    return PlaceListMapTemplate.Builder()
+      .setTitle("Places")
+      .setHeaderAction(Action.BACK)
+      .setItemList(list.build())
       .build()
   }
 }
