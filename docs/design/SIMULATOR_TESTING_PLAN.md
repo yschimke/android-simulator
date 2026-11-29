@@ -270,6 +270,26 @@ Additions from other sessions:
 
 **Depends**: T1 (Kotlin, for the implementation). **Done when**: it runs in CI for one sample APK
 and reports at least one real finding class from the four apps.
+**Status**: in review in this item's PR.
+
+- **The suite:** `CommonChecks` in `:simulator-testing`, `android-simulator check` in the CLI. It
+  has firstFrame, navigation, recreate, darkTheme, fontScale, rightToLeft, offline, notifications,
+  unhandledIntents, ignoredPermissions and deniedPermissions, with JUnit XML and a screenshot per
+  step.
+- **The launch:** `CliSession`, a Kotlin session over the CLI itself, launches the app, so
+  `--state` fixtures and every launch option apply. This also closes T2's Kotlin gap.
+- **CI:** a `common-checks` job runs it on `samples/adaptive`.
+- **Against the four apps:**
+  - **Cadence:** passes.
+  - **Terrazzo:** passes.
+  - **MeshCore:** the navigation sweep found a real bug. Back on the BLE scan tab, with no radio
+    ever connected, opens a "Disconnecting / Connecting… Waiting for the radio to respond" screen.
+
+Left out:
+- the killed-process check (`kill`, then a start from saved state);
+- the widget, ignored-intent-dialog and backup/restore checks;
+- the form-factor-aware sweep (`glimmer` touchpad, the projected display, `xr` Home Space);
+- the links/sign-in page check.
 
 ### T6. Scenario runner for phone apps
 
@@ -599,11 +619,12 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | Firebase admin actions used the app's project, not the emulator's | fixed, #98 |
 | simulator | no USB, removable storage or Bluetooth audio | fixed, #103 |
 | simulator | no BLE pairing (PIN, bonding prompt, "insufficient authentication" errors) | open |
+| MeshCore | Back on the BLE scan tab with no radio ever connected opens a "Disconnecting / Connecting… Waiting for the radio to respond" screen (`android-simulator check`'s navigation sweep) | open |
 | simulator | replacing a pre-filled Compose field took Ctrl+A and Delete from the test, and sent in one frame they delete one character: a field whose state the app holds (Terrazzo's URL) takes the select-all only once it has recomposed | fixed, T1c (`text` `replace`, a frame apart) |
 | simulator | whether the device browser has a Chromium was known only after the first link had been handed off | fixed, T1c (`browser` `start`) |
 | simulator | the `browser` command fails under `--browser none` rather than answering `mode: none` (the clients report it as not available) | open |
 | simulator | a command ignores arguments it doesn't know, so a fixture's `network: { type: none }` silently does nothing; the state schema catches it, the simulator doesn't | open |
-| simulator | `:simulator-testing` can't take `--state` fixtures (resolved only by the CLI) | open |
+| simulator | `:simulator-testing` can't take `--state` fixtures (resolved only by the CLI) | fixed, T5 (`Simulator.startCli` launches through the CLI) |
 | simulator | a YAML flow list of plain paths (`include: [instance.yaml, ../oauth/script.yaml]`, the documented form) failed with "include takes paths": its items parse as unquoted JSON literals | fixed, T8 |
 | simulator | the Data Layer (`--pair`, `--data-layer agent`) can't start an R8 release build that dropped `com.google.android.gms.wearable.Node` (Cadence 0.1.41, Terrazzo 0.1.107): `NoClassDefFoundError` before `Application.onCreate` | open |
 | simulator | `--data-layer agent` needs `--control stdio`, so `fixtures/paired-watch.yaml` can't serve a manual run, though a peer could play the watch | open |

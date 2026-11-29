@@ -96,6 +96,47 @@ public class Simulator(
       )
     }
 
+    /**
+     * Starts [apks] through the `android-simulator` CLI ([CliSession]), with everything it takes:
+     * [state] fixtures (devices, services and peers), and further [args] (`--form-factor`,
+     * `--browser`, `--launcher`, …). [cli] is the CLI's command line: `$SIM_CLI`, else
+     * `android-simulator` on the PATH.
+     */
+    public fun startCli(
+      apks: List<File>,
+      args: List<String> = emptyList(),
+      state: List<File> = emptyList(),
+      cli: List<String> = defaultCli(),
+      stderr: File? = null,
+      environment: Map<String, String> = emptyMap(),
+      readyTimeoutMillis: Long = READY_TIMEOUT_MILLIS,
+    ): Simulator {
+      val log = EventLog()
+      val command =
+        cli +
+          apks.map { it.absolutePath } +
+          state.flatMap { listOf("--state", it.absolutePath) } +
+          args
+      val session =
+        CliSession(command, stderr, environment) { device, event -> log.add(device, event) }
+      try {
+        check(session.awaitReady(readyTimeoutMillis)) {
+          "the simulator did not become ready: " +
+            (stderr?.let { f -> "see ${f.path}: " + f.readLines().takeLast(5).joinToString(" | ") }
+              ?: session.stderrTail(session.devices.first()).takeLast(15).toString())
+        }
+      } catch (e: Throwable) {
+        session.close()
+        throw e
+      }
+      return Simulator(session, log)
+    }
+
+    /** `$SIM_CLI` (split on spaces), else `android-simulator`. */
+    public fun defaultCli(): List<String> =
+      System.getenv("SIM_CLI")?.takeIf { it.isNotBlank() }?.trim()?.split(Regex("\\s+"))
+        ?: listOf("android-simulator")
+
     /** Starts [launch] and waits for every device's app to be up. */
     public fun start(
       launch: AppSimulatorLaunch,

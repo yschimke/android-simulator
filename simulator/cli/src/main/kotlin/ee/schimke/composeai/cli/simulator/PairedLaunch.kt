@@ -84,6 +84,10 @@ internal class PairedLaunch(
   }
 
   fun run(): Int {
+    // Before any simulator starts: the apps this session runs, by their control-channel names, so a
+    // client knows which `ready`s to wait for however the launch was put together (`--pair`,
+    // `--app`, `--install`, a fixture's `launch`).
+    if (control) output(launchEvent(devices.map { it.first }))
     devices.forEach { (_, supervisor) ->
       supervisor.start()
       java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
@@ -154,6 +158,16 @@ internal class PairedLaunch(
     private const val PUMP_DRAIN_MS = 500L
 
     /** A line for this process's stdout, whole even when both simulators print at once. */
+    /** `{"event":"launch","apps":[…]}`: the session's apps, by their names, in order. */
+    fun launchEvent(names: List<String>): String =
+      JsonObject(
+          mapOf(
+            "event" to JsonPrimitive("launch"),
+            "apps" to kotlinx.serialization.json.JsonArray(names.map { JsonPrimitive(it) }),
+          ),
+        )
+        .toString()
+
     fun emit(line: String) {
       synchronized(System.out) {
         println(line)
