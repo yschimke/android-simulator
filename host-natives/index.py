@@ -25,6 +25,11 @@ Commands:
   index.py watch                add new versions (downloads them to hash or compare them)
   index.py add-release --dist <dir>
                                 record the host-natives tarballs in <dir>
+  index.py adds --base <json> --head <json>
+                                what an index PR (its index at [head], from [base], its merge base
+                                with main) adds to this index: none means it adds nothing
+  index.py released <tag>       whether a build from release <tag> is indexed, from any repository
+                                (exit 0, printing its URL), so a recipe is not published again
   index.py survey [--out <md>]  the AndroidX menu: every AndroidX artifact whose AAR ships native
                                 libraries, any upstream host build of it, and whether the index has
                                 it; written to host-natives/ANDROIDX.md
@@ -733,6 +738,59 @@ def render_survey(rows: list[dict], index: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def urls(index: dict) -> set[str]:
+    """Every archive URL [index] names."""
+    return {
+        entry["url"]
+        for library in index["libraries"]
+        for build in library["builds"]
+        for entry in build["platforms"].values()
+    }
+
+
+def facts(index: dict) -> set[tuple]:
+    """[index] as a set of facts, each one thing a PR can add: a library field, a build field, one
+    of a build's `androidBuildIds`, or one platform's entry (`("platform", library, version,
+    platform, url, the entry as JSON)`)."""
+    out: set[tuple] = set()
+    for library in index["libraries"]:
+        lib = label(library)
+        for key, value in library.items():
+            if key != "builds":
+                out.add(("library", lib, key, json.dumps(value, sort_keys=True)))
+        for build in library["builds"]:
+            version = build["version"]
+            for key, value in build.items():
+                if key == "androidBuildIds":
+                    out.update(("buildId", lib, version, i) for i in value)
+                elif key != "platforms":
+                    out.add(("build", lib, version, key, json.dumps(value, sort_keys=True)))
+            for platform, entry in build["platforms"].items():
+                out.add(("platform", lib, version, platform, entry["url"],
+                         json.dumps(entry, sort_keys=True)))
+    return out
+
+
+def adds(index: dict, base: dict, head: dict) -> list[str]:
+    """What an index PR whose branch holds [head], from [base] (its merge base with main), adds to
+    [index] (main's): each change it makes that main lacks. A change main already has does not
+    count, nor a new hash for an archive URL main names (a rebuild of a published release, which
+    cannot be fetched at that hash). None means the PR adds nothing."""
+    have = facts(index)
+    indexed = urls(index)
+    out = []
+    for fact in sorted(facts(head) - facts(base) - have, key=repr):
+        if fact[0] == "platform" and fact[4] in indexed:
+            continue
+        out.append(" ".join(str(part) for part in fact[:5]))
+    return out
+
+
+def released(index: dict, tag: str) -> str | None:
+    """An indexed archive URL from release [tag], in any repository, or None."""
+    return next((url for url in sorted(urls(index)) if f"/releases/download/{tag}/" in url), None)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="command", required=True)
@@ -741,6 +799,11 @@ def main() -> int:
     sub.add_parser("watch")
     release = sub.add_parser("add-release")
     release.add_argument("--dist", type=Path, required=True)
+    adds_cmd = sub.add_parser("adds")
+    adds_cmd.add_argument("--base", type=Path, required=True)
+    adds_cmd.add_argument("--head", type=Path, required=True)
+    tag = sub.add_parser("released")
+    tag.add_argument("tag")
     survey_cmd = sub.add_parser("survey")
     survey_cmd.add_argument("--out", type=Path, default=SURVEY)
     args = ap.parse_args()
@@ -760,6 +823,15 @@ def main() -> int:
         return 1 if errors else 0
     if errors:
         return 1
+    if args.command == "adds":
+        for line in adds(index, load(args.base), load(args.head)):
+            print(line)
+        return 0
+    if args.command == "released":
+        url = released(index, args.tag)
+        if url:
+            print(url)
+        return 0 if url else 1
     if args.command == "survey":
         rows = survey()
         args.out.write_text(render_survey(rows, index))
