@@ -4,8 +4,13 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class DataLayerHubTest {
 
@@ -94,6 +99,42 @@ class DataLayerHubTest {
       assertEquals(request, read(cIn))
       a.close()
       c.close()
+    }
+  }
+
+  @Test
+  fun `a hub listening on a Unix socket relays between it and its port`() {
+    val dir = Files.createTempDirectory("hub").toFile()
+    try {
+      DataLayerHub().start().listenOn(java.io.File(dir, "dl.sock")).use { hub ->
+        assertEquals(java.io.File(dir, "dl.sock").path, hub.address)
+        val channel =
+          SocketChannel.open(StandardProtocolFamily.UNIX).apply {
+            connect(UnixDomainSocketAddress.of(hub.socket!!.toPath()))
+          }
+        val phone = Socket(InetAddress.getLoopbackAddress(), hub.port)
+        while (hub.connected < 2) Thread.sleep(10)
+        val toJailed =
+          DataOutputStream(
+            ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.output(channel),
+          )
+        val fromJailed =
+          DataInputStream(
+            ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.input(channel),
+          )
+        send(toJailed, """{"type":"hello","from":"watch-sim"}""")
+        assertEquals(
+          """{"type":"hello","from":"watch-sim"}""",
+          read(DataInputStream(phone.getInputStream())),
+        )
+        send(DataOutputStream(phone.getOutputStream()), """{"type":"hello","from":"phone-sim"}""")
+        assertEquals("""{"type":"hello","from":"phone-sim"}""", read(fromJailed))
+        phone.close()
+        channel.close()
+      }
+      assertFalse(java.io.File(dir, "dl.sock").exists(), "the socket goes with the hub")
+    } finally {
+      dir.deleteRecursively()
     }
   }
 }

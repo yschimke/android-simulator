@@ -54,7 +54,7 @@ class AppSimulatorLauncherTest {
         AppSimulatorDevice.PHONE,
         File("/apps/phone.apk"),
         File("/cache/classes.jar"),
-        hubPort = null,
+        hubAddress = null,
         robolectricProperties = mapOf("robolectric.offline" to "true"),
         physicalMemoryBytes = 16L shl 30,
       )
@@ -94,7 +94,7 @@ class AppSimulatorLauncherTest {
         AppSimulatorDevice.WATCH,
         File("/apps/watch.apk"),
         File("/cache/w.jar"),
-        hubPort = 41234,
+        hubAddress = "41234",
         robolectricProperties = emptyMap(),
       )
     val props = properties(command)
@@ -117,7 +117,7 @@ class AppSimulatorLauncherTest {
           AppSimulatorDevice.PHONE,
           File("/a.apk"),
           File("/c.jar"),
-          hubPort = null,
+          hubAddress = null,
           robolectricProperties = emptyMap(),
         ),
       )[SimulatorJvm.PROPERTY_WEBVIEW]
@@ -139,7 +139,7 @@ class AppSimulatorLauncherTest {
         AppSimulatorDevice.PHONE,
         File("/a.apk"),
         File("/c.jar"),
-        hubPort = null,
+        hubAddress = null,
         robolectricProperties = emptyMap(),
       )
     assertEquals("w411dp-h891dp-xxhdpi", properties(command)[SimulatorJvm.PROPERTY_QUALIFIERS])
@@ -522,7 +522,7 @@ class AppSimulatorLauncherTest {
   fun `an installed app joins its device's bus, in the background unless it is first`() {
     val first =
       AppSimulatorLauncher.deviceBusProperties(
-        busPort = 4200,
+        busAddress = "4200",
         peers = listOf(File("/b.apk"), File("/c.apk")),
         sdcard = File("/sd"),
         background = false,
@@ -536,7 +536,7 @@ class AppSimulatorLauncherTest {
       first,
     )
     val other =
-      AppSimulatorLauncher.deviceBusProperties(4200, listOf(File("/a.apk")), File("/sd"), true)
+      AppSimulatorLauncher.deviceBusProperties("4200", listOf(File("/a.apk")), File("/sd"), true)
     assertEquals("true", other[SimulatorJvm.PROPERTY_NO_LAUNCH])
     assertEquals("true", other[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND])
     val command =
@@ -546,7 +546,7 @@ class AppSimulatorLauncherTest {
         AppSimulatorDevice.PHONE,
         File("/b.apk"),
         File("/c.jar"),
-        hubPort = null,
+        hubAddress = null,
         robolectricProperties = emptyMap(),
         deviceProperties = other,
       )

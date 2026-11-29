@@ -44,9 +44,11 @@ public sealed class AppSimulatorNetwork {
  * Robolectric is not a sandbox: an APK's code is ordinary JVM bytecode. A host that runs APKs it
  * did not build passes one of these, and checks [unavailableReason] before it offers to.
  *
- * Not yet: a sandboxed launch of more than one JVM (a pair, [AppSimulatorLaunch.installs], or an
- * app's other processes) is refused. Those JVMs meet on the host's loopback (the Data Layer hub and
- * each device's bus), which a sandbox's own network namespace cannot reach.
+ * A session of several JVMs (a pair, [AppSimulatorLaunch.installs], an app's other processes) meets
+ * over Unix sockets instead of the host's loopback, which a jail's own network namespace cannot
+ * reach: each hub also listens on a socket in a directory of the session's own under [workDir], and
+ * each jail is given the sockets it uses, read-only, and its device's shared `/sdcard` and data
+ * directory, writable.
  */
 public class AppSimulatorSandbox(
   public val sandbox: Sandbox,
@@ -123,12 +125,16 @@ public class AppSimulatorSandbox(
       relayPort?.let { put(SimulatorJvm.PROPERTY_PROXY_PORT, "$it") }
     }
 
-    fun wrap(command: List<String>, extraRead: Set<File>): List<String> =
+    fun wrap(
+      command: List<String>,
+      extraRead: Set<File>,
+      extraWrite: Set<File> = emptySet(),
+    ): List<String> =
       owner.sandbox.wrap(
         command,
         SandboxPolicy(
             read = owner.read + extraRead,
-            write = setOf(dir),
+            write = setOf(dir) + extraWrite,
             network = SandboxPolicy.Network.NONE,
             home = home,
             loopbackPorts = setOfNotNull(relayPort),

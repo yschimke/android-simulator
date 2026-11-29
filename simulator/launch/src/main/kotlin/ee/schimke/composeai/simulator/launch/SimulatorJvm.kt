@@ -127,8 +127,15 @@ public object SimulatorJvm {
 
   /** The two system properties that pair a simulator through a [DataLayerHub] on [hubPort]. */
   public fun dataLayerProperties(hubPort: Int, device: String): Map<String, String> =
+    dataLayerProperties(hubPort.toString(), device)
+
+  /**
+   * As the port's, for a hub at [hubAddress]: its port, or its Unix socket's absolute path
+   * ([DataLayerHub.address]).
+   */
+  public fun dataLayerProperties(hubAddress: String, device: String): Map<String, String> =
     mapOf(
-      PROPERTY_DATALAYER_HUB to hubPort.toString(),
+      PROPERTY_DATALAYER_HUB to hubAddress,
       PROPERTY_DATALAYER_NODE to "$device-sim",
       PROPERTY_DATALAYER_NAME to "Simulated ${device.replaceFirstChar { it.uppercase() }}",
     )

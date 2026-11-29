@@ -214,8 +214,11 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun abandon (Ljava/lang/String;)V
 	public fun close ()V
+	public final fun getAddress ()Ljava/lang/String;
 	public final fun getConnected ()I
 	public final fun getPort ()I
+	public final fun getSocket ()Ljava/io/File;
+	public final fun listenOn (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/DataLayerHub;
 	public final fun start ()Lee/schimke/composeai/simulator/launch/DataLayerHub;
 }
 
@@ -263,6 +266,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun command (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Ljava/util/List;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/List;
 	public final fun dataLayerProperties (ILjava/lang/String;)Ljava/util/Map;
+	public final fun dataLayerProperties (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
