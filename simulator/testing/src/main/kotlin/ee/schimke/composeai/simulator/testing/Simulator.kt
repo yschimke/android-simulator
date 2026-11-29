@@ -414,9 +414,23 @@ public class Simulator(
     }
   }
 
+  private val closers = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+  /** Runs [action] when the session closes, after its events stop: a device peer's worker ends. */
+  internal fun onClose(action: () -> Unit) {
+    closers += action
+  }
+
   override fun close() {
-    session.close()
-    log.close()
+    try {
+      session.close()
+    } finally {
+      log.close()
+      for (action in closers) {
+        runCatching(action).onFailure { System.err.println("simulator-testing: close hook: $it") }
+      }
+      closers.clear()
+    }
   }
 }
 

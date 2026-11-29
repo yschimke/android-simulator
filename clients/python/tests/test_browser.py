@@ -240,5 +240,22 @@ class RfcommPeerTest(unittest.TestCase):
         self.assertEqual(2, headset.wait_closed(2, since=mark)["socket"])
 
 
+class PeerLifetimeTest(unittest.TestCase):
+    def test_a_peers_worker_ends_with_its_session(self):
+        workers = []
+        for i in range(3):
+            sim = start("none")
+            headset = RfcommPeer(sim, f"A4:C1:38:00:5A:0{i}", f"Headset {i}")
+            workers.append(headset._worker)
+            self.assertTrue(headset._worker.is_alive())
+            sim.close()
+        for worker in workers:
+            worker.join(5)
+        self.assertEqual([], [w.name for w in workers if w.is_alive()])
+        self.assertEqual(
+            [], [t.name for t in threading.enumerate() if t.name.startswith("rfcomm-Headset")]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

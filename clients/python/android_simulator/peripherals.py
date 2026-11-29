@@ -235,10 +235,12 @@ class RfcommPeer:
         self.sockets: dict[int, str] = {}
         self._handler: DataHandler | None = None
         # One at a time and in order, off the event thread: an answer is commands, whose replies
-        # arrive on the reader.
+        # arrive on the reader. It ends with the session: `None` is its stop.
         self._work: queue.Queue = queue.Queue()
-        threading.Thread(target=self._serve, name=f"rfcomm-{name}", daemon=True).start()
+        self._worker = threading.Thread(target=self._serve, name=f"rfcomm-{name}", daemon=True)
+        self._worker.start()
         sim.on(self._is_mine, self._on_rfcomm)
+        sim.on_close(lambda: self._work.put(None))
 
     # -- connection -------------------------------------------------------------------------------
 
@@ -333,7 +335,10 @@ class RfcommPeer:
 
     def _serve(self) -> None:
         while True:
-            socket, value = self._work.get()
+            work = self._work.get()
+            if work is None:
+                return
+            socket, value = work
             try:
                 replies = self._handler(value)
             except Exception as e:

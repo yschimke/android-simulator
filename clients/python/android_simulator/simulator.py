@@ -151,6 +151,7 @@ class Simulator:
         self._cond = threading.Condition()
         self._handlers: list[tuple[Predicate, Callable[[Event], Any]]] = []
         self._dispatch: queue.Queue = queue.Queue()
+        self._closers: list[Callable[[], Any]] = []
         threading.Thread(target=self._read, name="simulator-reader", daemon=True).start()
         threading.Thread(target=self._run_handlers, name="simulator-events", daemon=True).start()
 
@@ -184,10 +185,24 @@ class Simulator:
                     raise SimulatorError("timed out waiting for the simulator to be ready")
                 self._cond.wait(min(left, 1))
 
+    def on_close(self, action: Callable[[], Any]) -> None:
+        """Runs [action] when the session closes, after its event handlers have stopped: a device
+        peer stops its worker here."""
+        self._closers.append(action)
+
+    def _run_closers(self) -> None:
+        closers, self._closers = self._closers, []
+        for action in closers:
+            try:
+                action()
+            except Exception as e:  # one failing must not keep the others from stopping
+                print(f"android_simulator: close hook failed: {e!r}", file=sys.stderr)
+
     def close(self) -> None:
         if self._peer:
             # The simulator owns a peer's lifetime; closing only stops the handlers.
             self._dispatch.put(None)
+            self._run_closers()
             return
         if self.process.poll() is None:
             try:
@@ -200,6 +215,7 @@ class Simulator:
             self.process.kill()
             self.process.wait()
         self._dispatch.put(None)
+        self._run_closers()
         for stream in (self.process.stdin, self.process.stdout):
             try:
                 stream.close()

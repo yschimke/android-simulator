@@ -396,6 +396,65 @@ class SimulatorTest {
   }
 
   @Test
+  fun aPeersWorkerEndsWithItsSession() {
+    val rx = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+    repeat(3) { i ->
+      val log = EventLog()
+      val sim = Simulator(FakeSession(emptyList()), log)
+      val address = "A4:C1:38:00:5A:0$i"
+      val headset = RfcommPeer(sim, address, "Life$i")
+      headset.onData { listOf(it) }
+      val radio =
+        GattPeripheral(
+          sim,
+          address,
+          "Life$i",
+          services =
+            mapOf("6e400001-b5a3-f393-e0a9-e50e24dcca9e" to listOf(Characteristic(rx, "write"))),
+        )
+      radio.onWrite(rx) { null }
+      // Each write starts its peer's worker thread.
+      log.add(
+        AppSimulatorDevice.PHONE,
+        event(
+          "event" to "rfcomm",
+          "op" to "write",
+          "address" to address,
+          "socket" to 1,
+          "value" to "01",
+        ),
+      )
+      log.add(
+        AppSimulatorDevice.PHONE,
+        event(
+          "event" to "gatt",
+          "op" to "write",
+          "address" to address,
+          "uuid" to rx,
+          "value" to "01",
+        ),
+      )
+      val deadline = System.currentTimeMillis() + 5000
+      val mine = setOf("rfcomm-Life$i", "gatt-Life$i")
+      while (!peerThreads().containsAll(mine) && System.currentTimeMillis() < deadline) {
+        Thread.sleep(20)
+      }
+      assertTrue(peerThreads().containsAll(mine), "${peerThreads()}")
+      sim.close()
+    }
+    val deadline = System.currentTimeMillis() + 5000
+    while (peerThreads().isNotEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+    assertEquals(emptyList(), peerThreads())
+  }
+
+  private fun peerThreads(): List<String> =
+    Thread.getAllStackTraces()
+      .keys
+      .filter { it.isAlive }
+      .map { it.name }
+      .filter { it.startsWith("rfcomm-Life") || it.startsWith("gatt-Life") }
+
+  @Test
   fun startTakesOnlyTheModesASimulatorHereCanRun() {
     val failure =
       assertFailsWith<IllegalArgumentException> {

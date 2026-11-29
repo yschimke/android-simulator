@@ -50,6 +50,8 @@ public class RfcommPeer(
   }
 
   init {
+    // The worker's thread would outlive the session, holding it and its events.
+    sim.onClose { worker.shutdownNow() }
     sim.onEvent("rfcomm") { event ->
       if (!isMine(event)) return@onEvent
       val socket = event.int("socket") ?: return@onEvent
