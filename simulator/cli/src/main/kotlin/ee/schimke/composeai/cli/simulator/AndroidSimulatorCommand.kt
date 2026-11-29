@@ -1142,6 +1142,7 @@ class AndroidSimulatorCommand(
             "--inspect-network" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
+        pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
         displays = args.flagValuesAll("--display"),
         // A device with nothing started on it, or one showing or pushing a watch face, shows its
         // system UI underneath any launched activity.
@@ -2507,6 +2508,8 @@ class AndroidSimulatorCommand(
     val showAgent: Boolean = true,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
+    /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
+    val pcap: String? = null,
     /** Set for each simulator of `--pair`: the hub both connect to. */
     val dataLayer: DataLayerNode? = null,
     /** A device preset ([DEVICES]) sizing the display in place of [qualifiers]. */
@@ -3245,6 +3248,7 @@ class AndroidSimulatorCommand(
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
         NetworkInspection.READY -> {}
       }
+      options.pcap?.let { properties["composeai.simulator.pcap"] = it }
       if (options.launcher) properties["composeai.simulator.launcher"] = "true"
       if (options.globalStatusBar) properties["composeai.simulator.globalStatusBar"] = "true"
       if (options.noLaunch) properties["composeai.simulator.noLaunch"] = "true"
@@ -3441,6 +3445,8 @@ class AndroidSimulatorCommand(
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
+                              from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
         --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.

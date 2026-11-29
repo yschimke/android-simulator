@@ -582,6 +582,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept |
+| `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |
 | `longPress` | as `tap`, `durationMs`? | |
@@ -1585,6 +1586,48 @@ OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`
 OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
 that is not OkHttp's (`HttpURLConnection`, Ktor CIO, a WebView) is not seen. `samples/network`
 is an app to try it on.
+
+#### Wireshark capture
+
+`--pcap <file>` writes a pcapng capture of the app's TCP connections from launch; `pcap` with a
+`path` starts one at any time and `"stop":true` ends it, as does the Network Inspector's Wireshark
+capture button. Open the file in Wireshark: plain HTTP/1.1 and WebSockets are
+dissected in full, and HTTPS shows its TLS handshake (server name, ALPN, certificates) with the
+application data encrypted. The [network inspector](#inspecting-traffic) is the view of what
+HTTPS carried. Host names the app connected by are in the file's name-resolution records, so
+Wireshark shows them in place of addresses.
+
+```
+→ {"id":3,"cmd":"pcap","path":"build/app.pcapng"}
+→ {"id":9,"cmd":"pcap","stop":true,"summary":true}
+← {"id":9,"ok":true,"result":{"capturing":false,"path":"…/build/app.pcapng","connections":2,"packets":19,"bytes":922,"dropped":0,"tshark":true,"summary":"…"}}
+```
+
+Nothing is installed for it: the file is written by the simulator itself. When Wireshark's
+`tshark` is on the `PATH` (or named by `-Dcomposeai.simulator.tshark=<path>`), `"summary":true`
+adds its TCP conversations and HTTP request and response counts to the reply; without it,
+`summary` says so and the file is the same.
+
+For a live view, capture to a named pipe that Wireshark reads:
+
+```sh
+mkfifo /tmp/app.pcapng
+wireshark -k -i /tmp/app.pcapng &
+android-simulator app.apk --pcap /tmp/app.pcapng
+```
+
+The capture is taken at the [socket seam](#network-wi-fi-and-bluetooth) every client on
+`java.net.Socket` goes through, OkHttp's included, so it sees what those see, not NIO channels
+(Ktor CIO, `java.net.http.HttpClient`). The payload bytes are exact; the TCP around them is
+reconstructed: a handshake when the connection opens (or when the capture starts, for one already
+open), the bytes in the order the app wrote and read them, each burst ACKed, and a FIN when the
+app closes it (an RST when the simulated network cuts it). A read is stamped when the app read it,
+not when it arrived. Sequence numbers, windows and segment sizes (16 KiB at most) are synthetic,
+and a socket bound to the wildcard address is shown as the emulator's device address
+(`10.0.2.15`, `fec0::15`). Through a proxy (the host JVM's, or a sandbox's) the connections are to
+the proxy, each HTTPS one starting with its `CONNECT`. The file is written on a thread of its own
+through a bounded queue, so a socket never waits on the disk or on Wireshark; what the queue could
+not take is counted as `dropped`.
 
 #### Inspecting layout
 
