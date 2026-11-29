@@ -158,7 +158,9 @@ public final class LayoutInspectorWindow {
     this.windows = windows;
     if (pickAfterSnapshot) {
       pickAfterSnapshot = false;
-      if (pick.isSelected()) SwingUtilities.invokeLater(this::beginPick);
+      // On the event thread already: starting here leaves no queued gap for Pick to be turned
+      // off in, after which a deferred start would take the window's clicks.
+      beginPick();
     }
     List<String> path = selectedPath();
     DefaultMutableTreeNode root = new DefaultMutableTreeNode("windows");
@@ -262,6 +264,8 @@ public final class LayoutInspectorWindow {
 
   /** Hands the device window's pointer to the pick, the fresh snapshot now in [windows]. */
   private void beginPick() {
+    // Pick turned off, or the inspector closed, while the snapshot was on its way.
+    if (!pick.isSelected() || !frame.isVisible()) return;
     AgentOverlay to = overlay;
     boolean started =
         to != null
