@@ -40,6 +40,14 @@ final class ProjectedGlasses {
   static final int DISPLAY_HEIGHT = 394;
   static final int DISPLAY_DPI = 160;
 
+  /** The connected glasses' {@code ProjectionDisplay}; -1 when no glasses are connected. */
+  private static volatile int displayId = -1;
+
+  /** The connected glasses' {@code ProjectionDisplay}, or -1. */
+  public static int displayId() {
+    return displayId;
+  }
+
   private ProjectedGlasses() {}
 
   static boolean enabled() {
@@ -80,6 +88,7 @@ final class ProjectedGlasses {
               .invoke(device, config, direct, null);
       int displayId =
           ((android.hardware.display.VirtualDisplay) display).getDisplay().getDisplayId();
+      ProjectedGlasses.displayId = displayId;
       System.err.println("glasses: connected " + DEVICE_NAME + ", " + DISPLAY_NAME + " is display " + displayId);
     } catch (ReflectiveOperationException | RuntimeException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;

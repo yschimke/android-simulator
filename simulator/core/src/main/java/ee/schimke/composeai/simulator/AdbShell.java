@@ -803,8 +803,24 @@ final class AdbShell {
   }
 
   private static Map<String, Object> inputCommand(Args a) {
-    if (a.hasNext() && INPUT_SOURCES.contains(a.peek())) a.next();
+    String source = a.hasNext() && INPUT_SOURCES.contains(a.peek()) ? a.next() : "";
     String sub = a.required("input command");
+    // A touch-navigation pad's tap and swipe are strokes on the pad, in its own coordinates: the
+    // AI glasses' touchpad (the `touchpad` command).
+    if (source.equals("touchnavigation") && (sub.equals("tap") || sub.equals("swipe"))) {
+      Map<String, Object> command = cmd("touchpad");
+      if (sub.equals("tap")) {
+        command.put("x", parseDouble(a.required("x"), "x"));
+        command.put("y", parseDouble(a.required("y"), "y"));
+      } else {
+        command.put("x1", parseDouble(a.required("x1"), "x1"));
+        command.put("y1", parseDouble(a.required("y1"), "y1"));
+        command.put("x2", parseDouble(a.required("x2"), "x2"));
+        command.put("y2", parseDouble(a.required("y2"), "y2"));
+        if (a.hasNext()) command.put("durationMs", parseLong(a.next(), "duration"));
+      }
+      return command;
+    }
     switch (sub) {
       case "tap":
         {

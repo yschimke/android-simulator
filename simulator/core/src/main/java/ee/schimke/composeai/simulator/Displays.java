@@ -729,8 +729,40 @@ public final class Displays {
       return true;
     }
     MotionEvent motion = (MotionEvent) event;
+    if (!motion.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return toFocus(motion, roots);
     if (edgeBack != null && edgeBack.intercept(motion, id)) return true;
     return dispatchTouch(motion, id);
+  }
+
+  /**
+   * A motion with no position on the display (a glasses touchpad's {@code SOURCE_TOUCH_NAVIGATION}
+   * stroke, a rotary encoder's turn) to the focused view of the display's focused window, as the
+   * input dispatcher sends keys. A display nobody touches (the glasses') is not in touch mode, so
+   * its window has a focused view: where none has focus yet, the window's default one takes it.
+   */
+  private static boolean toFocus(MotionEvent motion, List<Root> roots) {
+    for (Root root : roots) {
+      if (!root.focusable()) continue;
+      if (root.view.isInTouchMode()) leaveTouchMode(root);
+      return root.view.dispatchGenericMotionEvent(motion);
+    }
+    return false;
+  }
+
+  /**
+   * Takes [root]'s window out of touch mode, as a window on a display with no touchscreen is: its
+   * {@code ViewRootImpl} then gives the window's default view focus, as it does for a key.
+   */
+  private static void leaveTouchMode(Root root) {
+    try {
+      ReflectionHelpers.callInstanceMethod(
+          root.impl,
+          "ensureTouchModeLocally",
+          ReflectionHelpers.ClassParameter.from(boolean.class, false));
+    } catch (RuntimeException e) {
+      System.err.println("simulator: cannot leave touch mode: " + e);
+    }
+    if (root.view.findFocus() == null) root.view.restoreDefaultFocus();
   }
 
   /** Gesture navigation's Back swipe, on a phone; null where the device has none. */

@@ -129,6 +129,16 @@ class SimulatorTest {
   }
 
   @Test
+  fun touchpadSendsAGestureToTheGlassesDisplay() {
+    sim.touchpad("swipe_forward", display = 1, settle = false)
+    sim.touchpad(settle = false)
+    val sent = session.commands.filter { it["cmd"]!!.jsonPrimitive.content == "touchpad" }
+    assertEquals(listOf("swipe_forward", "tap"), sent.map { it["gesture"]!!.jsonPrimitive.content })
+    assertEquals(1, sent[0]["display"]!!.jsonPrimitive.int)
+    assertEquals(null, sent[1]["display"])
+  }
+
+  @Test
   fun aMissingLabelSaysWhatIsShown() {
     val failure = assertFailsWith<IllegalStateException> { sim.tap("Nowhere", settle = false) }
     assertTrue("Settings" in failure.message!!, failure.message)

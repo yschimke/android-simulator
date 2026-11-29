@@ -23,6 +23,8 @@ compose-preview android-simulator wf.apk --scenario scenario.jsonl            # 
 compose-preview android-simulator --adb                                       # a device adb and Android Studio see
 compose-preview android-simulator agent.apk --install app.apk --control stdio # two apps on one device
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
+compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
+compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -394,7 +396,7 @@ detection, `--qualifiers` the display.
 | --- | --- | --- | --- |
 | phone | anything else | `w360dp-h640dp-hdpi` | |
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
-| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | |
+| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | `touchpad` (the glasses' touchpad) |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h640dp-large-land-night-xhdpi`, the Android XR emulator's Home Space panel (2048×1280 at 320 dpi) | |
 | car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
@@ -408,7 +410,9 @@ corners), and the window paints the corners black. `rotary` sends the crown's ro
 deliver them as touches.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
-pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
+pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
+reaches them with the touchpad instead: `touchpad` strokes it, as the glasses' companion replays
+their touchpad on the phone (see below). When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
 as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
@@ -422,18 +426,33 @@ the phone half's "show on glasses" starts the projected activity there, in the p
 process as on the emulator pair, beside the phone, where `screenshot` (`"display":"all"`), `tap`
 and `hierarchy` reach it by its display id.
 
+**The glasses' touchpad.** On the emulator pair the glasses stream their touchpad's raw touches to
+the phone, where Glasses Core replays them from a virtual navigation touchpad on the glasses'
+display (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296).
+`touchpad` does the same: `{"cmd":"touchpad","gesture":"swipe_forward"}` (or `swipe_backward`,
+`swipe_up`, `swipe_down`, `tap`), a stroke of its own (`x1`, `y1`, `x2`, `y2`), or a tap at `x`,
+`y`, in touchpad coordinates, from a touchpad registered with those ranges, so Compose takes X as
+the stroke's primary axis. The `SOURCE_TOUCH_NAVIGATION` events go to the focused view of the
+display's focused window, by default the connected glasses' display, else the default display.
+That window leaves touch mode, as on a display nobody touches, so it has a focused view. Compose
+turns the stroke into an indirect pointer event for the focused node: a Glimmer list moves its
+focus on a swipe forward or backward (about two items for the default 220-pixel swipe) and clicks
+the focused item on a tap; the first stroke focuses the first item. `adb shell input
+touchnavigation tap|swipe` sends the same.
+
+```
+→ {"id":1,"cmd":"touchpad","gesture":"swipe_forward"}
+← {"id":1,"ok":true,"result":{"gesture":"swipe_forward","display":1,"x1":661,"y1":148.5,"x2":881,"y2":148.5,"durationMs":150}}
+→ {"id":2,"cmd":"touchpad","gesture":"tap"}
+```
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
   flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
   30 fps);
-- the glasses' input. On the emulator pair the glasses recognise TAP and SWIPE_FORWARD, _BACKWARD,
-  _UP and _DOWN on their touchpad, but with on-glasses gesture detection off they stream the raw
-  touches to the phone, where Glasses Core attaches a virtual navigation touchpad
-  (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296, the
-  glasses' touchpad) and a virtual D-pad (`projection-dpad-N`) to each display. In the simulator
-  neither a touch-navigation stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a
-  Glimmer list; the window's Compose view never took input focus;
+- the glasses' virtual D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
+  strokes;
 - the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
   magnetometer, light, temperature and game rotation vector), camera and microphone, and the
   projected device's own permissions and system services (`createProjectedDeviceContext` returns
@@ -475,17 +494,28 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
 `samples/car` is a small app to try it on.
 
+A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
+where their coordinates fall relative to each other and labelled with the place's marker label (else
+the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
+`geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
+phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
+its end action leaves; anything else starts as an activity. Each is a `car` event, `op:
+"startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
+`action` and the `data`.
+
 Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
 at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
 `SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
-list or actions they have (a `PlaceListMapTemplate` or `PlaceListNavigationTemplate` draws its place
-list, not the map); alerts, the microphone and location from the host; the car hardware
-manager (`CarHardwareManager`: speed, fuel, sensors); `CarContext.startCarApp` (a "Navigate to…"
-action); and media apps (`MediaBrowserService`, which Android Auto draws itself). Host validation is
-the simulator's: it replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app
-that allow-lists Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read
-from its `ScreenManager` rather than through the library's serialization, which Robolectric's
-`__robo_data__` field on a `CarSpan` (`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService` runs its phone UI by default;
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); and media apps (`MediaBrowserService`, which
+Android Auto draws itself). Host validation is the simulator's: it replaces the app's
+`HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists Android Auto's and
+AAOS's signed hosts runs unchanged. The app's template is read from its `ScreenManager` rather than
+through the library's serialization, which Robolectric's `__robo_data__` field on a `CarSpan`
+(`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService`
+runs its phone UI by default;
 `--form-factor car` shows its car screen instead.
 
 ## The control channel
@@ -535,6 +565,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `swipe` | `x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`? | `holdMs` holds still first, as a drag starts |
 | `touch` | `action` (`down` / `move` / `up`), `x`, `y`, `display`? | one pointer event, answered at once without settling: for relaying a person's touches as they happen (what the emulator gRPC endpoint of [`--adb`](#as-a-device-adb-and-android-studio) sends) |
 | `rotary` | `delta`? (-1), `count`? (1), `intervalMs`? (20) | turns a watch's crown: rotary-encoder `ACTION_SCROLL`s to the focused view; negative scrolls down. The scroll animates: `wait` a second or two before a `screenshot` |
+| `touchpad` | `gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`? | a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors)) |
 | `key` | `key` (`"BACK"`, `"ENTER"`, a code, or an array of them), `longPress`? | key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode) |
 | `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.onBackPressed` or `system` |
 | `text` | `text` | types into the focused field |
@@ -579,6 +610,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `jobs` | `run`? (a job id) | the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now |
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
+| `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
+| `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
@@ -609,7 +642,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), and Play services' data for the app (`play-services.json`) |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `quit` | | exits |
 
 ### Runtime permissions
@@ -870,6 +903,93 @@ handles (its own App Link) is the app's, as on a device.
 A for-result start that nothing handles at all is answered `RESULT_CANCELED` too, beside its
 `error` event: a device throws `ActivityNotFoundException`, which Robolectric does not, and the
 caller would otherwise wait for good.
+### The browser (`--browser`)
+
+Without `--browser`, a link the app opens in the browser (a `VIEW` of an `http(s)` URL only the
+browser handles, a Custom Tab among them) is a [handoff](#pickers-sharing-and-other-apps): reported,
+and the browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
+starts, since the page that would send the app its redirect never loads. `--browser <mode>` makes the
+device's browser stay:
+
+- **`script`**: the page is a request an agent answers with its outcome, without loading it. A
+  `browser` event (`op: open`, `waiting: true`) reports it: its `id`, `url`, `customTab` (whether the
+  intent carries Custom Tabs' session extra) and `intent`. `{"cmd":"browser","url":…}` answers it
+  with where the browser went last; the browser closes and starts that URL as a browser starts a link
+  it does not open itself: `VIEW`, category `BROWSABLE`, a new task, resolved through the intent
+  filters, so an OAuth redirect to the app's scheme (`rcha://auth-callback?code=…&state=…`) reaches
+  the activity that takes it, AppAuth's `RedirectUriReceiverActivity` among them. An `intent:` URL is
+  parsed as Chrome parses one, its component dropped. `{"cmd":"browser","cancel":true}` closes it with
+  nothing handed back, as backing out of the browser does. While any page is open the browser
+  covers the app: its top activity is paused and stopped, and comes back when the last page is cancelled (AppAuth's `onResume` then reports the user cancelled),
+  or under the activity a returned URL starts. A `url` none of the app's activities takes is an error
+  and leaves the page open, to answer again. A caller that started the browser for a
+  result gets `RESULT_CANCELED` either way, which is what a browser returns. `answer` names the page,
+  else the oldest open one; the events that follow are `op: return` (with `to`) and `op: closed`.
+- **`host`**: the page loads in a real browser, a Chromium of the host's that the CLI starts and
+  drives over its DevTools protocol, with a profile of its own deleted at exit. It is headless when
+  the app's window is (no display, `--headless`, or `--control stdio` without `--window`), else it
+  opens a window beside the app's. The device's alias for the host, `10.0.2.2`, is mapped to
+  `127.0.0.1` for it (`--host-resolver-rules="MAP 10.0.2.2 127.0.0.1"`), as for the app's own
+  traffic, so a sign-in page on a server of the host's loads there too. When a page navigates to a
+  URL the browser does not load itself (a scheme that is not the web's, `rcha://auth-callback?code=…`,
+  or an `intent:` URL), by script, a link, a form or a server's redirect, the navigation is stopped
+  and the CLI starts it on the device as a browser does, with `startActivity`: `VIEW` of the URL,
+  `BROWSABLE`, a new task (an `intent:` URL as Chrome parses it, its component dropped). The tab then
+  closes, as a Custom Tab does when it hands back; one the device refused stays open. The device
+  holds each page as `script` mode does, so the app is covered while its tab is open, and a tab closed
+  without handing back (the `browser` command's `close`, the page's own `window.close()`, the browser
+  quitting) cancels it: the app comes back as the screen and keyguard allow, and AppAuth reports the
+  user cancelled. Popups
+  (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
+  with `--desktop` (where it takes the links the host's default browser would get), and with neither
+  (the events then go to stderr). The browser is `$COMPOSE_PREVIEW_CHROMIUM`, else the first of
+  `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable`, `chrome` and
+  `microsoft-edge` on `PATH`, the macOS `/Applications` builds, or Playwright's cache
+  (`$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`); as root it runs with `--no-sandbox`.
+
+  `browser` events report each tab by its number, from 1: `op: open` (`url`, `opener`?,
+  `headless`), `navigate` (the top frame's `url`), `return` (`to`, the `intent` started, `ok`, and
+  `error` if the device refused it), `closed` (`reason`: `returned`, `command`, `page` or `browser`),
+  and `error` when the browser cannot start. The `browser` command is the CLI's in this mode, never
+  the simulator's, so an agent can complete a page no one sees. Its selectors search open shadow
+  roots at every step (a web component's inner `input` matches `input[name=username]`); `text=Log in`
+  is the innermost element containing that text, and `a >>> b` searches `b` inside each `a`. `fill`
+  focuses the element, clears it and types as a keyboard does (`Input.insertText`), so the page's
+  own listeners see the input; `click` scrolls it into view and clicks its centre with the mouse.
+  Both wait up to `timeoutMs` for the element to appear.
+
+  How a navigation is caught: Chromium hands a non-web scheme to its external-protocol handler, not
+  its network stack, so `Fetch.requestPaused` never sees it; `Network.requestWillBeSent` for the
+  document does (with its `urlFragment`, which an `intent:` URL needs), for a script's `location`,
+  a link and a `302 Location: myapp://…` alike, and `Page.frameRequestedNavigation` reports a
+  renderer-initiated one first. Each URL is handed back once.
+
+The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
+system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
+
+```
+→ {"id":1,"cmd":"tap","text":"Connect"}
+← {"event":"browser","id":1,"mode":"script","op":"open","waiting":true,"url":"http://10.0.2.2:8123/auth/authorize?redirect_uri=rcha%3A%2F%2Fauth-callback&state=…","customTab":false,…}
+→ {"id":2,"cmd":"browser","url":"rcha://auth-callback?code=6f1…&state=…"}
+← {"event":"browser","id":1,"op":"return","to":"rcha://auth-callback?code=6f1…&state=…",…}
+← {"id":2,"ok":true,"result":{"answer":"return","started":{…"activity":"net.openid.appauth.RedirectUriReceiverActivity"…},…}}
+```
+
+With `--browser host`, the same sign-in, completed in the page:
+
+```
+→ {"id":1,"cmd":"tap","text":"Connect"}
+← {"event":"handoff","handler":"com.android.browser","intent":{"action":"android.intent.action.VIEW","data":"http://10.0.2.2:8123/auth/authorize?…",…},…}
+← {"event":"browser","mode":"host","op":"open","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…","headless":true}
+← {"event":"browser","mode":"host","op":"navigate","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…"}
+→ {"id":2,"cmd":"browser","op":"fill","selector":"input[name=username]","value":"restore"}
+→ {"id":3,"cmd":"browser","op":"fill","selector":"input[name=password]","value":"…"}
+→ {"id":4,"cmd":"browser","op":"click","selector":"text=Log in"}
+← {"event":"browser","mode":"host","op":"return","tab":1,"to":"rcha://auth-callback?code=…&state=…","intent":{…},"ok":true}
+← {"event":"activity","state":"resumed","activity":"net.openid.appauth.RedirectUriReceiverActivity",…}
+← {"event":"browser","mode":"host","op":"closed","tab":1,"reason":"returned"}
+```
+
 ### App Actions, AppSearch and App Functions
 
 **App Actions.** `assistant` lists the `<capability>` elements of the `shortcuts.xml` the app's

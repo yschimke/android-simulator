@@ -240,6 +240,24 @@ public class Simulator(
     if (settle) waitStill(on = on)
   }
 
+  /**
+   * A stroke on AI glasses' touchpad: [gesture] is `tap`, `swipe_forward`, `swipe_backward`,
+   * `swipe_up` or `swipe_down`, to the focused item, by default on the connected glasses' display
+   * ([display] picks another). A Glimmer list moves its focus on a swipe and clicks the focused
+   * item on a tap.
+   */
+  public fun touchpad(
+    gesture: String = "tap",
+    display: Int? = null,
+    settle: Boolean = true,
+    on: AppSimulatorDevice = device,
+  ): JsonObject {
+    val args = listOfNotNull("gesture" to gesture, display?.let { "display" to it })
+    val reply = command("touchpad", *args.toTypedArray(), on = on)
+    if (settle) waitStill(ms = 1500, on = on)
+    return reply
+  }
+
   /** Swipes up (scrolling content down) until [label] is shown. */
   public fun scrollTo(
     label: String,

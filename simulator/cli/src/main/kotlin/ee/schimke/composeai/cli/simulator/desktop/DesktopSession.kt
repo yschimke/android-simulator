@@ -38,6 +38,12 @@ internal class DesktopSession(
   /** An agent's stdout, with `--control stdio`; null for none. */
   private val agentOutput: ((String) -> Unit)?,
   private val log: (String) -> Unit,
+  /**
+   * `--browser host`: the broker that opens the app's web links in the host's Chromium and hands
+   * back what its pages return, made with the session's way of sending commands; null for the
+   * shell's own handling (the host's default browser, per `links`).
+   */
+  browser: ((DeviceLink) -> ee.schimke.composeai.cli.simulator.browser.BrowserBroker)? = null,
   /** How often the app's data is saved while it runs; 0 for only on close. */
   private val saveIntervalMs: Long = DEFAULT_SAVE_INTERVAL_MS,
   /**
@@ -82,6 +88,8 @@ internal class DesktopSession(
   private val ids = AtomicLong(1)
   private val replies = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
   private val link = DeviceLink(::send)
+  /** `--browser host`'s broker, which takes the app's web links before [broker] does. */
+  val browserBroker = browser?.invoke(link)
   @Volatile private var title = initialTitle
   private val window: ShellWindow =
     windowFactory?.invoke(this)
@@ -209,7 +217,7 @@ internal class DesktopSession(
             .apply { isDaemon = true }
             .start()
         }
-      else -> broker.onEvent(json)
+      else -> if (browserBroker?.onEvent(json) != true) broker.onEvent(json)
     }
   }
 
@@ -473,6 +481,7 @@ internal class DesktopSession(
         {
           if (ready && profile != null) save()
           broker.close()
+          browserBroker?.close()
           complications?.close()
           style?.close()
           network?.close()

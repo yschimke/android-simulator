@@ -218,6 +218,10 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | Robolectric's `createRfcommSocketToServiceRecord` returns one static socket for every device and call: after one close, no RFCOMM socket connects again | fixed, T4 |
 | simulator | Robolectric's `BluetoothSocket.close()` leaves its streams open: the peer never sees the end, the app's read never returns | fixed, T4 |
 | simulator | Robolectric's `closeProfileProxy` unregisters the profile service: an app that closes and re-requests its proxies loses its connected headphones | fixed, T4 |
+| simulator | `glimmer` and `xr` displays were guesses (glasses 450×394 at 160 dpi, small, night, D-pad; XR panel 1024×640dp at 320 dpi, night), and so were the glasses' device name and the headset's input features | fixed, #104 |
+| simulator | no AI glasses touchpad, so a Glimmer app's focus could not move | fixed (glasses touchpad PR) |
+| simulator | no XR Full Space, `SpatialPanel` / `Orbiter` placement or anchors; no glasses system-UI display, sensors, camera or mic | open |
+| Home Assistant | `:app` needs API 35, but every Android XR emulator image is API 34 | open |
 | MeshCore | watch package differed from the phone's; no `horologist_phone` capability | fixed, meshcore-mobile#863 |
 | MeshCore | background messages neither synced nor notified | fixed, meshcore-mobile#863 |
 | Cadence | headphone battery level is stale (no `BATTERY_LEVEL_CHANGED` receiver) | open |

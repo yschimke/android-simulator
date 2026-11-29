@@ -712,11 +712,7 @@ public final class Navigator {
       shadow.setCallingActivity(calling);
       shadow.setCallingPackage(calling.getPackageName());
     }
-    if (savedState == null) {
-      controller.setup();
-    } else {
-      controller.setup(savedState);
-    }
+    setUp(controller, savedState);
     if (coverBelow) stopCovered(below);
     Entry entry = new Entry(controller, intent, caller, requestCode, displayId);
     entry.noHistory =
@@ -727,6 +723,22 @@ public final class Navigator {
     JSONObject started = describe(entry, "resumed");
     if (savedState != null) markRestored(started);
     return started;
+  }
+
+  /**
+   * {@code ActivityController.setup()}, except that an activity that finishes in {@code onCreate}
+   * (a trampoline: AppAuth's {@code RedirectUriReceiverActivity}, a deep-link router) goes no
+   * further, as {@code ActivityThread} skips {@code onStart}, {@code onPostCreate} and {@code
+   * onResume} for it. Running them anyway broke such activities: an {@code AppCompatActivity}
+   * under a non-AppCompat theme threw from {@code onPostCreate}, building a window it never shows.
+   * The finished activity is reaped as any other.
+   */
+  private static void setUp(ActivityController<? extends Activity> controller, Bundle savedState) {
+    controller.create(savedState);
+    if (controller.get().isFinishing()) return;
+    controller.start();
+    if (savedState != null) controller.restoreInstanceState(savedState);
+    controller.postCreate(savedState).resume().visible().topActivityResumed(true);
   }
 
   /**
@@ -1943,6 +1955,11 @@ public final class Navigator {
     running.bindings++;
     protocol.event("service", describe(component, running, "bound"));
     return binder;
+  }
+
+  /** The control channel, for the events a system UI of the simulator's reports. */
+  Protocol protocol() {
+    return protocol;
   }
 
   /** The running instance of the service [component] names, or null when it is not running. */

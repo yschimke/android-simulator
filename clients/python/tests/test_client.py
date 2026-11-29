@@ -54,6 +54,16 @@ class ClientTest(unittest.TestCase):
         taps = self.sim.cmd("taps")["taps"]
         self.assertEqual([20, 40], [t["bounds"][1] for t in taps])
 
+    def test_touchpad_sends_a_gesture_or_a_stroke(self):
+        self.assertEqual(
+            {"gesture": "swipe_forward", "display": 1},
+            self.sim.touchpad("swipe_forward", display=1, settle=False),
+        )
+        self.assertEqual(
+            {"x1": 660, "y1": 148, "x2": 880, "y2": 148},
+            self.sim.touchpad(x1=660, y1=148, x2=880, y2=148, settle=False),
+        )
+
     def test_tap_of_nothing_says_what_is_shown(self):
         with self.assertRaises(SimulatorError) as raised:
             self.sim.tap("Nowhere", settle=False)
