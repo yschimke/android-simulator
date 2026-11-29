@@ -1,0 +1,25 @@
+# Sign in with Google, end to end on this machine: Credential Manager answers a Google ID request
+# (GetGoogleIdOption, GetSignInWithGoogleOption) with the device's account, and the Firebase Auth
+# emulator accepts its token, so FirebaseAuth.signInWithCredential(GoogleAuthProvider…) signs in.
+# Needs the Firebase CLI (`firebase`); a suite already running on 4400 is reused.
+#   android-simulator app.apk --state fixtures/google-signin.yaml
+# After the app's sign-in, {"cmd":"firebase","action":"authListUsers"} lists the user.
+schema: android-simulator-state/v1
+name: signed in with Google, Firebase Auth emulator
+auth:
+  userId: "104857600000000000001"
+  email: tester@example.com
+  displayName: Test User
+  givenName: Test
+  familyName: User
+  signedIn: true
+credentials:
+  policy: auto
+launch:
+  firebaseEmulator: hub=127.0.0.1:4400
+  firebaseProject: demo-simulator
+services:
+  - name: firebase-auth
+    dir: google-signin
+    command: [firebase, emulators:start, --only, auth, --project, demo-simulator]
+    ready: { url: "http://127.0.0.1:9099/", timeoutSeconds: 120 }
