@@ -166,6 +166,22 @@ backup and restore.
 
 **Depends**: T2. **Done when**: the MeshCore radio runs as a peer from a fixture, and a manual run
 (`android-simulator app.apk --devices meshcore.yaml`) pairs with it.
+**Status**: done in this item's PR, with the MeshCore side in yschimke/meshcore-mobile (its
+`scripts/simulator/fixtures/companion.yaml`). What was built:
+
+- **The `peer` command**, so a fixture's `peer` section is one more command section, with `dir`
+  resolved against its file. A peer is started in the simulator's JVM, with or without
+  `--control`. It gets the events for its `addresses` (or the names in `events`) on stdin. Its
+  stdout lines run as commands on the main thread, and the replies go back to it alone. It is
+  ended, with what it started, on `stop` or exit.
+- **`Simulator.peer()`** in the Python client, so `GattPeripheral` and a device's protocol code
+  run unchanged as a peer.
+
+Against MeshCore's debug build, `--state fixtures/companion.yaml` with nothing played by the test
+pairs end to end: the scan lists MeshCore-SIM1, Connect completes the handshake to SimNode's
+screen, and contacts, the room, the repeater and the queued inbox message sync from the peer. The
+real Home Assistant instance is T2's `services` (a fixture starting the container) and T8's
+shared fixture. A Kotlin peer API and an `RfcommPeer` (T1c) are left to follow-ups.
 
 ### T4. RFCOMM sockets (classic Bluetooth control channels)
 
@@ -341,6 +357,47 @@ each, in a module both the CLI and the simulator JVM can use:
 one launcher and client, the duplicates are gone, and `host` no longer leaves a tab stuck on the
 external-protocol dialog.
 
+**Status**: done in this item's PR. `:simulator-chromium`, plain Java on the JDK and a
+compile-only `org.json` (android-all's in the simulator's sandbox, `org.json:json` in the CLI),
+holds `ChromiumFinder` (the order above, documented in SIMULATOR.md's
+[Chromium](../SIMULATOR.md#chromium)), `Chromium` (the launch), `Cdp` (the client: its socket
+thread only completes answers and queues events, which a thread of their own delivers, so no
+caller's lock can hold up an answer; `CdpTest` proves it without a Chromium) and
+`ExternalNavigations` (#113's guard, now `host`'s too). `:simulator-core` has it as an `api`
+dependency, so it reaches `lib-simulator/`; the CLI depends on it directly. `ChromiumTab` stays in
+core with its shape. Pages are `tab` in every mode (script mode keeps `id`, which `answer` names;
+device state keeps `pages` beside `tabs`), `return` has `ok` and `closed` has `returned` in both
+`host` and `device`. A lesson on the way: a DevTools listener must not wait for an answer, since
+Chromium holds a page's answers while that page's `Fetch.requestPaused` waits for the listener
+(the CLI's popup attach did, for 30 s).
+
+### T12. Digital Asset Links for credentials: report, enforce or off
+
+Credential Manager ties a WebAuthn credential to a domain (`rp.id`) through that domain's
+`/.well-known/assetlinks.json`, which must name the app's package and signing-certificate SHA-256
+with `delegate_permission/common.get_login_creds`. The simulator signs a Restore Credential's
+assertion with the app's real origin (`android:apk-key-hash:` of the APK's actual certificate, so a
+debug build has its debug key's), but never reads asset links: Terrazzo's `rp.id`
+(`yschimke.github.io`) works here whatever that site serves. Whether Play services checks asset
+links for Restore Credentials is not confirmed (#1595, #1636); for passkeys it does.
+
+- **`report`** (the default): on `create`, fetch `https://<rp.id>/.well-known/assetlinks.json`, or
+  the copy a fixture supplies (offline CI), and check it for the app's package and the APK's
+  signing-certificate fingerprint. The result goes in `restoreCredential` state and an event
+  (`assetLinks: {checked, ok, reason, fingerprint}`); the call is not failed. A test can assert on
+  it, and an app's open risk shows on every run.
+- **`enforce`**: a failed check fails `create` as a phone's would, for passkeys if they are added,
+  and for Restore Credentials once Google's behaviour is confirmed.
+- **`off`**: today's behaviour.
+- **Debug builds**: the report names the fingerprint that would have to be listed (debug or
+  release), so an app knows what to publish for the build under test.
+- The mode is a flag (`--asset-links report|enforce|off`), settable from a fixture and the Kotlin
+  client like `--browser` and `--webview`.
+
+**Depends**: nothing. **Done when**: Terrazzo's zero-tap test reports its asset-links result in
+`report` mode (today: not listed), a test covers a listed debug fingerprint, an unlisted one and an
+offline fixture copy, and `enforce` fails `create` with the error a phone gives.
+
 ## Conventions for sessions picking up an item
 
 - **One item per PR.** Update its **Status** here in the same PR, and add **Findings** for
@@ -427,8 +484,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
 | simulator | device browser: a caller that started the browser for a result never got `RESULT_CANCELED` (the stored request was the rewritten intent) | fixed, #118 |
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
-| simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | open, T11 |
-| simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | open, T11 |
+| simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | fixed, T11 |
+| simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | fixed, T11 |
+| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | open, T12 |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |

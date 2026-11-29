@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator.browser
 
 import com.sun.net.httpserver.HttpServer
+import ee.schimke.composeai.chromium.Chromium
+import ee.schimke.composeai.chromium.ChromiumFinder
 import ee.schimke.composeai.cli.simulator.desktop.DeviceLink
 import java.net.InetSocketAddress
 import java.util.concurrent.CompletableFuture
@@ -50,12 +52,19 @@ class HostBrowserTest {
   /** What the broker reported, taken or not yet: why a wait ran out. */
   private fun seen() = seen + events.toList()
 
+  /** Whether the device refuses what the browser hands it, as when no activity takes the URL. */
+  @Volatile private var refuse = false
+
   private val device = DeviceLink { command ->
     sent += command
-    CompletableFuture.completedFuture(JsonObject(emptyMap()))
+    if (refuse) {
+      CompletableFuture.failedFuture(IllegalStateException("no activity takes it"))
+    } else {
+      CompletableFuture.completedFuture(JsonObject(emptyMap()))
+    }
   }
   private val broker by lazy {
-    val binary = HostChromium.find()
+    val binary = ChromiumFinder.find()
     assumeTrue("needs a Chromium", binary != null)
     BrowserBroker(device, { events += it }, { CdpBrowser.start(binary!!, headless = true, it) })
   }
@@ -152,6 +161,27 @@ class HostBrowserTest {
   }
 
   @Test
+  fun `a tab the device refused goes on taking clicks`() {
+    // A full Chromium that followed the link would show its external-protocol dialog, which no
+    // one sees, and the tab would take no pointer input after: the link below would not load.
+    refuse = true
+    broker.onEvent(handoff("$base/refused"))
+    nextEvent("open")
+    command("op" to "click", "selector" to "#go")
+    assertEquals("myapp://cb?x=1", startedData())
+    assertEquals(JsonPrimitive(false), nextEvent("return")["ok"])
+
+    command("op" to "click", "selector" to "#next")
+    while (nextEvent("navigate")["url"] != JsonPrimitive("$base/next")) continue
+    // And the next hand-back goes through, from the same tab.
+    refuse = false
+    command("op" to "click", "selector" to "#go")
+    assertEquals("myapp://cb?x=2", startedData())
+    assertEquals(JsonPrimitive(true), nextEvent("return")["ok"])
+    assertEquals(JsonPrimitive("returned"), nextEvent("closed")["reason"])
+  }
+
+  @Test
   fun `state, eval and screenshot read the page`() {
     broker.onEvent(handoff("$base/button"))
     nextEvent("open")
@@ -171,13 +201,20 @@ class HostBrowserTest {
 
   companion object {
     /**
-     * Longer than [HostChromium]'s own start budget (30 s): the first test of a run starts a cold
+     * Longer than [Chromium]'s own start budget (30 s): the first test of a run starts a cold
      * Chromium, which on a busy CI runner can take most of that before any page loads.
      */
     private const val WAIT_S = 60L
 
     private val PAGES =
       mapOf(
+        "/refused" to
+          """<title>Refused</title>
+            <button id="go" onclick="location.href='myapp://cb?x=1'">Go</button>
+            <a id="next" href="/next">Next</a>""",
+        "/next" to
+          """<title>Next</title>
+            <button id="go" onclick="location.href='myapp://cb?x=2'">Go</button>""",
         "/button" to
           """<title>Button</title>
             <button id="go" onclick="location.href='myapp://cb?x=1'">Go</button>""",

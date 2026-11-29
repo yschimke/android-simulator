@@ -1,5 +1,8 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.chromium.Cdp;
+import ee.schimke.composeai.chromium.Chromium;
+import ee.schimke.composeai.chromium.ExternalNavigations;
 import java.util.Base64;
 import java.util.Locale;
 import org.json.JSONArray;
@@ -11,12 +14,11 @@ import org.json.JSONObject;
  * device's screen ({@code Emulation.setDeviceMetricsOverride}, mobile, touch), painted through
  * {@code Page.startScreencast}, driven by the device's touches and keys ({@code Input.*}).
  *
- * <p>A navigation to anything but {@code http(s)}, {@code about}, {@code data}, {@code blob} or
- * {@code javascript} is the device's to start: {@link Listener#external} hears it, and the page
- * stays where it was. Chromium reports one through {@code Page.frameRequestedNavigation} when the
- * page asks for it ({@code location.href}, a link, a form), and through {@code
- * Network.requestWillBeSent} with a {@code redirectResponse} when a server redirects to it (an
- * OAuth server's {@code 302} to {@code myapp://callback}); either way the request never loads.
+ * <p>A navigation to a URL that is not the web's ({@code myapp://callback}, {@code intent:}) is the
+ * device's to start: {@link Listener#external} hears it, and the page stays where it was. {@link
+ * ExternalNavigations} keeps it from Chromium, whether the page asked for it ({@code
+ * location.href}, a link, a form) or a server redirected to it (an OAuth server's {@code 302} to
+ * {@code myapp://callback}).
  *
  * <p>Coordinates are CSS pixels of the page's viewport. Android-free, so it runs in plain tests.
  */
@@ -53,6 +55,7 @@ final class ChromiumTab implements AutoCloseable {
   private volatile boolean closed;
   private final Cdp.Listener sessionListener = this::event;
   private final Cdp.Listener browserListener = this::browserEvent;
+  private volatile ExternalNavigations guard;
   private int width;
   private int height;
   private double scale;
@@ -77,29 +80,10 @@ final class ChromiumTab implements AutoCloseable {
     ChromiumTab tab = new ChromiumTab(browser, targetId, session, listener);
     cdp.listen(session, tab.sessionListener);
     cdp.listen("", tab.browserListener);
-    cdp.call(session, "Page.enable", null);
-    cdp.call(session, "Network.enable", null);
-    cdp.call(session, "Runtime.enable", null);
     // An app's link must never reach Chromium's own handling of an unknown scheme: a full
     // Chromium asks, in a dialog no one sees, whether to open it, and the tab takes no pointer
-    // input after. The page cancels it itself and tells us; a server's redirect to one is stopped
-    // before it is followed.
-    cdp.call(session, "Runtime.addBinding", json("name", BINDING));
-    cdp.call(session, "Page.addScriptToEvaluateOnNewDocument", json("source", GUARD_SCRIPT));
-    cdp.call(
-        session,
-        "Fetch.enable",
-        json(
-            "patterns",
-            new JSONArray()
-                .put(
-                    json(
-                        "urlPattern",
-                        "*",
-                        "resourceType",
-                        "Document",
-                        "requestStage",
-                        "Response"))));
+    // input after.
+    tab.guard = ExternalNavigations.install(cdp, session, listener::external);
     cdp.call("", "Target.setDiscoverTargets", json("discover", Boolean.TRUE));
     cdp.call(
         session,
@@ -331,6 +315,8 @@ final class ChromiumTab implements AutoCloseable {
     closed = true;
     cdp.unlisten(session, sessionListener);
     cdp.unlisten("", browserListener);
+    ExternalNavigations now = guard;
+    if (now != null) now.close();
     try {
       cdp.send("", "Target.closeTarget", json("targetId", targetId));
     } catch (RuntimeException e) {
@@ -378,23 +364,6 @@ final class ChromiumTab implements AutoCloseable {
         cdp.send(session, "Page.screencastFrameAck", json("sessionId", params.optInt("sessionId")));
         listener.frame(Base64.getDecoder().decode(params.optString("data")));
         break;
-      case "Runtime.bindingCalled":
-        if (BINDING.equals(params.optString("name"))) external(params.optString("payload"), true);
-        break;
-      case "Fetch.requestPaused":
-        paused(params);
-        break;
-      case "Page.frameRequestedNavigation":
-        // What the page's guard did not cancel (a navigation the Navigation API cannot stop).
-        // Any frame's: an iframe's link to an app opens the app as the top page's would.
-        external(params.optString("url"));
-        break;
-      case "Network.requestWillBeSent":
-        if (params.has("redirectResponse")) {
-          JSONObject request = params.optJSONObject("request");
-          if (request != null) external(request.optString("url"));
-        }
-        break;
       case "Page.frameNavigated":
         {
           JSONObject frame = params.optJSONObject("frame");
@@ -433,82 +402,6 @@ final class ChromiumTab implements AutoCloseable {
   private boolean isMainFrame(String frameId) {
     return mainFrame == null || mainFrame.equals(frameId);
   }
-
-  private void external(String target) {
-    external(target, false);
-  }
-
-  /**
-   * [target] goes to the device. The guard's report ([guarded]) comes first; Chromium's own event
-   * for the same navigation, if it still sends one, is then not a second.
-   */
-  private void external(String target, boolean guarded) {
-    if (target == null || target.isEmpty() || BrowserUrls.isWeb(target)) return;
-    // Not the tab's monitor: this runs on the socket's thread, which must stay free to deliver the
-    // answer a caller holding that monitor (resize) waits for.
-    synchronized (guardLock) {
-      if (guarded) {
-        lastGuarded = target;
-      } else if (target.equals(lastGuarded)) {
-        lastGuarded = null;
-        return;
-      }
-    }
-    listener.external(target);
-  }
-
-  private final Object guardLock = new Object();
-  private String lastGuarded;
-
-  /**
-   * A document's response, paused ({@code Fetch}): a redirect to an app's scheme is failed rather
-   * than followed, and handed to the device; anything else goes on as it was.
-   */
-  private void paused(JSONObject params) {
-    String requestId = params.optString("requestId");
-    int status = params.optInt("responseStatusCode", 0);
-    String location = null;
-    if (status >= 300 && status < 400) {
-      JSONArray headers = params.optJSONArray("responseHeaders");
-      for (int i = 0; headers != null && i < headers.length(); i++) {
-        JSONObject header = headers.optJSONObject(i);
-        if (header != null && "location".equalsIgnoreCase(header.optString("name"))) {
-          location = header.optString("value");
-        }
-      }
-    }
-    if (location != null && !BrowserUrls.isWeb(location)) {
-      cdp.send(
-          session, "Fetch.failRequest", json("requestId", requestId, "errorReason", "Aborted"));
-      external(location, true);
-    } else {
-      cdp.send(session, "Fetch.continueRequest", json("requestId", requestId));
-    }
-  }
-
-  /** The binding the page's guard reports an app's link through. */
-  static final String BINDING = "__simulatorExternalNavigation";
-
-  /**
-   * Runs in every document before its own scripts: a navigation to anything but the web's schemes —
-   * a link, {@code location.href}, a form — is cancelled through the Navigation API's {@code
-   * navigate} event and reported, as Chrome on a phone turns it into an intent.
-   */
-  static final String GUARD_SCRIPT =
-      "(() => {\n"
-          + "  if (!window.navigation) return;\n"
-          + "  const report = globalThis."
-          + BINDING
-          + ";\n"
-          + "  navigation.addEventListener('navigate', (e) => {\n"
-          + "    let scheme;\n"
-          + "    try { scheme = new URL(e.destination.url).protocol; } catch (x) { return; }\n"
-          + "    if (/^(https?|about|data|blob|javascript|file):$/.test(scheme)) return;\n"
-          + "    if (!e.cancelable) return;\n"
-          + "    e.preventDefault();\n"
-          + "    report(e.destination.url);\n"
-          + "  });\n"
-          + "})();";
 
   private void refreshTitle() {
     cdp.send(session, "Runtime.evaluate", json("expression", "document.title"))

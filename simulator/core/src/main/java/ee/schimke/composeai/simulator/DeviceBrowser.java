@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.os.Binder;
 import android.os.Parcel;
+import ee.schimke.composeai.chromium.Chromium;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
@@ -33,9 +34,10 @@ import org.robolectric.shadows.ShadowPackageManager;
  * warmup}, {@code newSession} and the rest with {@code false} or nothing, which callers take as a
  * browser that keeps no sessions.
  *
- * <p>Each {@code browser} event carries {@code mode: device} and an {@code op}: {@code open} (the
- * intent and its URL), {@code navigate} (each page the main frame commits, with its title), {@code
- * return} (a URL handed back to the device, with what it started) and {@code closed}.
+ * <p>Each {@code browser} event carries {@code mode: device}, the page's {@code tab} (its number,
+ * from 1, as in host mode) and an {@code op}: {@code open} (the intent and its URL), {@code
+ * navigate} (each page the main frame commits, with its title), {@code return} (a URL handed back
+ * to the device, with what it started, and {@code ok}) and {@code closed}.
  */
 final class DeviceBrowser {
 
@@ -57,6 +59,9 @@ final class DeviceBrowser {
   final Protocol protocol;
   final Navigator navigator;
   final List<BrowserActivity> open = new ArrayList<>();
+
+  /** The next page's {@code tab}: pages are numbered from 1, as {@code --browser host}'s tabs. */
+  int nextTab = 1;
 
   private DeviceBrowser(Application app, Protocol protocol, Navigator navigator) {
     this.app = app;
@@ -185,9 +190,11 @@ final class DeviceBrowser {
       Navigator.Entry entry = navigator.startForeign(new BrowserActivity(), view, view, null, -1);
       return ((BrowserActivity) entry.activity()).describe();
     }
-    JSONArray pages = new JSONArray();
-    for (BrowserActivity page : open) pages.put(page.describe());
-    JSONObject state = new JSONObject().put("mode", DEVICE).put("pages", pages);
+    JSONArray tabs = new JSONArray();
+    for (BrowserActivity page : open) tabs.put(page.describe());
+    // `tabs` and `tab` (the page opened last), as in host mode; `pages` is the older name.
+    JSONObject state = new JSONObject().put("mode", DEVICE).put("tabs", tabs).put("pages", tabs);
+    if (!open.isEmpty()) state.put("tab", open.get(open.size() - 1).describe().opt("tab"));
     // Without an engine, links are handed off: the reply says why.
     if (unavailable != null) state.put("available", false).put("error", unavailable);
     return state;

@@ -53,7 +53,14 @@
     "location": { "$ref": "#/$defs/locationSection" },
     "permissions": { "$ref": "#/$defs/section" },
     "auth": { "$ref": "#/$defs/section" },
-    "wifi": { "$ref": "#/$defs/section" }
+    "wifi": { "$ref": "#/$defs/section" },
+    "peer": {
+      "description": "Processes playing devices: each gets its device's events on stdin and sends control commands on stdout (docs/SIMULATOR.md, 'Peers').",
+      "oneOf": [
+        { "$ref": "#/$defs/peer" },
+        { "type": "array", "items": { "$ref": "#/$defs/peer" } }
+      ]
+    }
   },
   "additionalProperties": { "$ref": "#/$defs/section" },
   "$defs": {
@@ -107,6 +114,22 @@
         },
         "stop": { "$ref": "#/$defs/command", "description": "Run before the process is terminated (docker stop, for one)." },
         "reuse": { "type": "boolean", "default": true }
+      },
+      "additionalProperties": false
+    },
+    "peer": {
+      "type": "object",
+      "required": ["name", "command"],
+      "anyOf": [{ "required": ["addresses"] }, { "required": ["address"] }, { "required": ["events"] }],
+      "properties": {
+        "op": { "enum": ["start", "stop", "status"] },
+        "name": { "type": "string" },
+        "command": { "$ref": "#/$defs/command" },
+        "dir": { "type": "string", "description": "Working directory, relative to the file (default: the file's directory)." },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "addresses": { "type": "array", "items": { "type": "string" }, "description": "Its devices: events with one of these addresses reach it." },
+        "address": { "type": "string" },
+        "events": { "type": "array", "items": { "type": "string" }, "description": "Events it gets whatever their address; * for all." }
       },
       "additionalProperties": false
     },
