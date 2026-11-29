@@ -102,6 +102,12 @@ public final class RestoreCredentialSim {
   /** The control channel's events ({@code restoreCredential}, {@code op: assetLinks}). */
   private volatile BiConsumer<String, JSONObject> events = (name, body) -> {};
 
+  /** Package → how many times its key was cleared: a create from before a clear is cancelled. */
+  private final Map<String, Integer> generations = new java.util.HashMap<>();
+
+  /** A create the app's key was cleared during (its asset-links check still running). */
+  static final String CLEARED_DURING_CREATE = "cancelled: the app's key was cleared during the create";
+
   /** The message Play services gives a request whose relying party does not vouch for the app. */
   static final String NOT_VALIDATED = "The incoming request cannot be validated";
 
@@ -134,18 +140,38 @@ public final class RestoreCredentialSim {
     return engine;
   }
 
-  /** {@code --asset-links}, {@code --asset-links-file} and a fixture's {@code restoreCredential}. */
-  private void configureFromLaunch() {
-    String mode = AssetLinks.mode(System.getProperty(AssetLinks.MODE_PROPERTY));
-    if (mode != null) assetLinksMode = mode;
-    String documents = System.getProperty(AssetLinks.DOCUMENTS_PROPERTY);
-    try {
-      if (documents != null && !documents.isEmpty()) {
-        command(new JSONObject().put("assetLinks", new JSONObject(documents)));
+  /**
+   * {@code --asset-links}, {@code --asset-links-file} and a fixture's {@code restoreCredential}.
+   * Throws {@link IllegalArgumentException} for one that is invalid, failing the launch as an
+   * invalid {@code --state} section does: a test asking for {@code enforce} must not run without
+   * it.
+   */
+  void configureFromLaunch() {
+    String property = System.getProperty(AssetLinks.MODE_PROPERTY);
+    if (property != null && !property.isEmpty()) {
+      String mode = AssetLinks.mode(property);
+      if (mode == null) {
+        throw new IllegalArgumentException(
+            AssetLinks.MODE_PROPERTY + " is report, enforce or off, not " + property);
       }
-      for (JSONObject entry : LaunchState.take("restoreCredential")) command(entry);
-    } catch (JSONException | RuntimeException e) {
-      System.err.println("restoreCredential: launch state not applied: " + e);
+      assetLinksMode = mode;
+    }
+    String documents = System.getProperty(AssetLinks.DOCUMENTS_PROPERTY);
+    if (documents != null && !documents.isEmpty()) {
+      try {
+        command(new JSONObject().put("assetLinks", new JSONObject(documents)));
+      } catch (JSONException | RuntimeException e) {
+        throw new IllegalArgumentException(
+            AssetLinks.DOCUMENTS_PROPERTY + ": " + e.getMessage(), e);
+      }
+    }
+    for (JSONObject entry : LaunchState.take("restoreCredential")) {
+      try {
+        command(entry);
+      } catch (JSONException | RuntimeException e) {
+        throw new IllegalArgumentException(
+            "state section 'restoreCredential': " + e.getMessage(), e);
+      }
     }
   }
 
@@ -257,6 +283,21 @@ public final class RestoreCredentialSim {
    * assetlinks.json} lists it). May fetch the {@code rp.id}'s asset links: not on the main thread.
    */
   Outcome create(String pkg, String requestJson, boolean cloud, String origin, String fingerprint) {
+    return create(pkg, requestJson, cloud, origin, fingerprint, generation(pkg));
+  }
+
+  /**
+   * [create], for a call made when the app's keys were at [generation]: a clear of them since (the
+   * app's {@code clearRestoreCredential}, {@code pm clear}, the command's {@code clear}) cancels
+   * it, so a create still checking asset links cannot bring a cleared key back.
+   */
+  Outcome create(
+      String pkg,
+      String requestJson,
+      boolean cloud,
+      String origin,
+      String fingerprint,
+      int generation) {
     pkg = normalize(pkg);
     synchronized (this) {
       if (cloud && !e2eeAvailable()) {
@@ -268,11 +309,35 @@ public final class RestoreCredentialSim {
       }
     }
     JSONObject links = assetLinks(pkg, rpId(requestJson), fingerprint);
-    return createChecked(pkg, requestJson, cloud, origin, links);
+    return createChecked(pkg, requestJson, cloud, origin, links, generation);
+  }
+
+  /** The app's keys' generation: one more for each clear of them. */
+  synchronized int generation(String pkg) {
+    Integer generation = generations.get(normalize(pkg));
+    return generation == null ? 0 : generation;
+  }
+
+  /** Clears [pkg]'s key, cancelling the creates still in flight for it. */
+  private synchronized boolean removeKey(String pkg) {
+    generations.put(pkg, generation(pkg) + 1);
+    return keys.remove(pkg) != null;
   }
 
   private synchronized Outcome createChecked(
-      String pkg, String requestJson, boolean cloud, String origin, JSONObject links) {
+      String pkg,
+      String requestJson,
+      boolean cloud,
+      String origin,
+      JSONObject links,
+      int generation) {
+    if (generation != generation(pkg)) {
+      // A phone's pm clear kills the app, so no answer reaches it, and Play services deletes the
+      // app's key with its data: no key comes back from a call made before. A failure here, for a
+      // caller that is still there (the app's own clear, the command's).
+      record("create", pkg, CLEARED_DURING_CREATE);
+      return Outcome.error(STATUS_INTERNAL_FAILURE, CLEARED_DURING_CREATE);
+    }
     if (links != null) assetLinksChecks.put(pkg, links);
     if (links != null
         && AssetLinks.MODE_ENFORCE.equals(links.optString("mode"))
@@ -387,14 +452,14 @@ public final class RestoreCredentialSim {
 
   synchronized boolean clear(String pkg) {
     pkg = normalize(pkg);
-    boolean removed = keys.remove(pkg) != null;
+    boolean removed = removeKey(pkg);
     record("clear", pkg, removed ? "cleared" : "nothing to clear");
     return removed;
   }
 
   /** {@code pm clear} of [pkg]: Android deletes the app's restore key with its data. */
   public synchronized void appDataCleared(String pkg) {
-    keys.remove(normalize(pkg));
+    removeKey(normalize(pkg));
   }
 
   private void record(String op, String pkg, String outcome) {
@@ -503,6 +568,8 @@ public final class RestoreCredentialSim {
     }
     // Play services verifies over the network, off the app's thread; so does this. The command
     // waits for it (awaitCreates), so a state read after the app's call sees the call's outcome.
+    // The generation is the call's, not the worker's: a clear before the worker runs cancels it.
+    int generation = generation(pkg);
     synchronized (creating) {
       creating[0]++;
     }
@@ -513,7 +580,7 @@ public final class RestoreCredentialSim {
         () -> {
           Outcome outcome;
           try {
-            outcome = create(pkg, json, cloud, origin, fingerprint);
+            outcome = create(pkg, json, cloud, origin, fingerprint, generation);
           } finally {
             synchronized (creating) {
               creating[0]--;
@@ -677,7 +744,7 @@ public final class RestoreCredentialSim {
     String action = c.optString("action", "state").trim().toLowerCase(Locale.ROOT);
     switch (action) {
       case "clear":
-        keys.remove(normalize(c.optString("package", null)));
+        removeKey(normalize(c.optString("package", null)));
         break;
       case "state":
       case "":

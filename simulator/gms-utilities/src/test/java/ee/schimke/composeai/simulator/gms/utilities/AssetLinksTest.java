@@ -300,6 +300,100 @@ public class AssetLinksTest {
   }
 
   @Test
+  public void clearingTheAppsDataDuringTheCheckLeavesNoKey() throws Exception {
+    java.util.concurrent.CountDownLatch fetching = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+    String body = statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS).toString();
+    sim.fetcher(
+        url -> {
+          fetching.countDown();
+          try {
+            release.await();
+          } catch (InterruptedException e) {
+            throw new java.io.IOException(e);
+          }
+          return new AssetLinks.Response(200, "application/json", null, body);
+        });
+    // As onCreate does: the generation is the call's, taken before the check starts.
+    int generation = sim.generation(PKG);
+    RestoreCredentialSim.Outcome[] outcome = new RestoreCredentialSim.Outcome[1];
+    Thread worker =
+        new Thread(
+            () -> {
+              try {
+                outcome[0] = sim.create(PKG, createJson(), true, ORIGIN, DEBUG, generation);
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
+    worker.start();
+    assertTrue(fetching.await(10, java.util.concurrent.TimeUnit.SECONDS));
+    sim.appDataCleared(PKG); // pm clear, while the fetch is still running
+    release.countDown();
+    worker.join(10_000);
+
+    assertEquals(RestoreCredentialSim.STATUS_INTERNAL_FAILURE, outcome[0].status);
+    JSONObject state = sim.command(new JSONObject());
+    assertFalse("The cleared key does not come back", state.getJSONObject("packages").has(PKG));
+    JSONArray history = state.getJSONArray("history");
+    assertEquals(
+        RestoreCredentialSim.CLEARED_DURING_CREATE,
+        history.getJSONObject(history.length() - 1).getString("outcome"));
+
+    // A create made after the clear is not affected.
+    assertEquals(0, sim.create(PKG, createJson(), true, ORIGIN, DEBUG).status);
+    assertTrue(sim.command(new JSONObject()).getJSONObject("packages").has(PKG));
+  }
+
+  @Test
+  public void anInvalidLaunchConfigurationFailsTheLaunch() throws Exception {
+    try {
+      ee.schimke.composeai.simulator.LaunchState.load(
+          new JSONObject()
+              .put("schema", "android-simulator-state/v1")
+              .put("restoreCredential", new JSONObject().put("assetLinksMode", "enfore")));
+      try {
+        sim.configureFromLaunch();
+        throw new AssertionError("a bad mode in a fixture must not be ignored");
+      } catch (IllegalArgumentException expected) {
+        assertTrue(
+            expected.getMessage(),
+            expected.getMessage().startsWith("state section 'restoreCredential':")
+                && expected.getMessage().contains("enfore"));
+      }
+    } finally {
+      ee.schimke.composeai.simulator.LaunchState.reset();
+    }
+    System.setProperty(AssetLinks.MODE_PROPERTY, "strict");
+    try {
+      sim.configureFromLaunch();
+      throw new AssertionError("a bad mode property must not be ignored");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage(), expected.getMessage().contains("strict"));
+    } finally {
+      System.clearProperty(AssetLinks.MODE_PROPERTY);
+    }
+    System.setProperty(AssetLinks.DOCUMENTS_PROPERTY, "{\"example.com\":\"nope\"}");
+    try {
+      sim.configureFromLaunch();
+      throw new AssertionError("a bad asset-links document must not be ignored");
+    } catch (IllegalArgumentException expected) {
+      assertTrue(expected.getMessage(), expected.getMessage().contains("example.com"));
+    } finally {
+      System.clearProperty(AssetLinks.DOCUMENTS_PROPERTY);
+    }
+    // A valid one applies.
+    System.setProperty(AssetLinks.MODE_PROPERTY, "enforce");
+    try {
+      sim.configureFromLaunch();
+      assertEquals(
+          "enforce", sim.command(new JSONObject()).getJSONObject("assetLinks").getString("mode"));
+    } finally {
+      System.clearProperty(AssetLinks.MODE_PROPERTY);
+    }
+  }
+
+  @Test
   public void theHttpFetcherReadsTheFileAndDoesNotFollowARedirect() throws Exception {
     com.sun.net.httpserver.HttpServer server =
         com.sun.net.httpserver.HttpServer.create(

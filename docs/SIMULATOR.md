@@ -851,6 +851,12 @@ JSON array. For offline CI, or a file not published yet, give a copy, read inste
   `SimulatorJvm.PROPERTY_ASSET_LINKS` (`composeai.simulator.assetLinks`) set the mode;
   `{"cmd":"restoreCredential","assetLinksMode":"enforce"}` changes it at run time.
 
+An invalid mode or copy from any of these (a fixture's `assetLinksMode: enfore`) fails the launch,
+naming the section, so a run asking for `enforce` never runs without it. A clear of the app's key
+while a create is still checking (`pm clear`, the app's own clear, the command's `clear`) cancels
+that create: it fails (`cancelled: the app's key was cleared during the create` in the history)
+and no key comes back, as on a phone, where `pm clear` kills the app and deletes its key.
+
 **The result** is the package's `assetLinks` in `restoreCredential`'s state (with the key, and under
 `assetLinks.last` whether or not a key was made), a history entry `op: assetLinks` just before the
 `create` entry (which keeps its shape), a `restoreCredential` event with `op: assetLinks`, and a
