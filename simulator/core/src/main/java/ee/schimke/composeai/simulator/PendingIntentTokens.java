@@ -40,6 +40,7 @@ public final class PendingIntentTokens {
   public static final int MAGIC = 0x5069546b;
 
   private static final String SEND = "pendingSend";
+  private static final String CANCEL = "pendingCancel";
 
   /** The broadcast a stand-in or a pending result wraps; nothing receives it. */
   private static final String ACTION = "ee.schimke.composeai.simulator.PENDING_INTENT";
@@ -138,6 +139,44 @@ public final class PendingIntentTokens {
           reply.send(new JSONObject());
         },
         (from, body) -> null);
+    // Another of this app's processes cancelled one of its PendingIntents made here.
+    DeviceBus.onBinderThread(
+        CANCEL,
+        (from, body, reply) -> {
+          PendingIntent pending =
+              LIFE.equals(body.optString("life")) ? exported.get(body.getLong("id")) : null;
+          if (pending != null) {
+            ShadowPendingIntent shadow = Shadow.extract(pending);
+            synchronized (shadow) {
+              pending.cancel();
+            }
+          }
+          reply.send(new JSONObject());
+        },
+        (from, body) -> null);
+  }
+
+  /**
+   * {@code cancel()} of [pending]: true when this handled it, a stand-in for another app's, which
+   * is not this app's to cancel, so it stays as it is. A stand-in for one of this app's own,
+   * made in another of its processes, is cancelled there too, for every holder, and false is
+   * returned so it is cancelled here as well.
+   */
+  public static boolean cancel(PendingIntent pending) {
+    String token = tokens.get(pending);
+    if (token == null) return false;
+    Token parsed = Token.parse(token);
+    Application context = app;
+    String own = context == null ? null : context.getPackageName();
+    if (own == null || !own.equals(AppProcesses.packageOf(parsed.owner))) {
+      System.err.println("PendingIntent: " + own + " may not cancel " + parsed.owner + "'s");
+      return true;
+    }
+    DeviceBus.request(
+        parsed.owner,
+        CANCEL,
+        new Protocol.Json().put("id", parsed.id).put("life", parsed.life).object());
+    return false;
   }
 
   /** Whether PendingIntents are parcelled as tokens: on a device of several apps or processes. */
@@ -274,6 +313,9 @@ public final class PendingIntentTokens {
     if (token != null) {
       Token parsed = Token.parse(token);
       String owner = parsed.owner;
+      // Cancelled here (one of this app's own, cancelled from this process): not sent.
+      ShadowPendingIntent standIn = Shadow.extract(pending);
+      if (standIn.isCanceled()) throw new PendingIntent.CanceledException("cancelled: " + pending);
       JSONObject answer;
       try {
         // The creating app answers at once, before it sends: whether it still holds the intent.

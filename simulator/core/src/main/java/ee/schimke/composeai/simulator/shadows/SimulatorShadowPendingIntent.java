@@ -76,6 +76,17 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
     return CREATOR.createFromParcel(in);
   }
 
+  /**
+   * Another app's or process's PendingIntent, as this one holds it, cancelled: the app's own (from
+   * another of its processes) is cancelled where it was made, as the system cancels it for every
+   * holder; another app's is not this app's to cancel.
+   */
+  @Implementation
+  @Override
+  protected void cancel() {
+    if (!PendingIntentTokens.cancel(real())) super.cancel();
+  }
+
   @Implementation
   @Override
   protected void send() throws PendingIntent.CanceledException {

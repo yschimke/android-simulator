@@ -17,6 +17,11 @@
             android:name=".RemoteService"
             android:exported="false"
             android:process=":remote" />
+        <!-- Cancels a PendingIntent the main process hands it. -->
+        <service
+            android:name=".CancelService"
+            android:exported="false"
+            android:process=":remote" />
         <!-- Started from the main process's Application.onCreate. -->
         <service
             android:name=".StartupService"

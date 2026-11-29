@@ -444,16 +444,18 @@ public final class DeviceBus {
       running.remove(gone);
       pids.remove(gone);
       AppProcesses.refresh();
+      // What waited on it fails first: a listener may ask it again at once (a BIND_AUTO_CREATE
+      // binding bound again, which starts it again), and that request must stand.
+      for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
+        if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
+          e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
+        }
+      }
       for (java.util.function.Consumer<String> listener : goneListeners) {
         try {
           listener.accept(gone);
         } catch (RuntimeException e) {
           System.err.println("device bus: " + gone + " gone: " + e);
-        }
-      }
-      for (Map.Entry<Long, Waiting> e : waiting.entrySet()) {
-        if (e.getValue().to.equals(gone) && waiting.remove(e.getKey()) != null) {
-          e.getValue().future.completeExceptionally(new IllegalStateException(gone + " is gone"));
         }
       }
       return;

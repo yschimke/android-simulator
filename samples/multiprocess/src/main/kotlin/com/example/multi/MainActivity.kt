@@ -73,6 +73,15 @@ class MainActivity : Activity() {
     sendBroadcast(
       Intent(this, RemoteReceiver::class.java).putExtra("text", "hello :remote"),
     )
+    // A PendingIntent of this process's, which :remote cancels: cancelled here too.
+    val toCancel =
+      android.app.PendingIntent.getBroadcast(
+        this,
+        7,
+        Intent("com.example.multi.CANCELLED").setPackage(packageName),
+        android.app.PendingIntent.FLAG_IMMUTABLE,
+      )
+    startService(Intent(this, CancelService::class.java).putExtra("pending", toCancel))
     bindService(
       Intent(this, RemoteService::class.java),
       object : ServiceConnection {
@@ -120,6 +129,18 @@ class MainActivity : Activity() {
           check("a service started from Application.onCreate runs in its process") {
             val lines = File(filesDir, "processes.log").readLines()
             require("StartupService $remoteName" in lines) { "$lines" }
+          }
+          check("a PendingIntent cancelled in :remote is cancelled here") {
+            val lines = File(filesDir, "processes.log").readLines()
+            require("CancelService cancelled in $remoteName" in lines) { "$lines" }
+            // The cancel reaches this process just after :remote logs it: up to a second.
+            var cancelled = false
+            for (attempt in 1..20) {
+              cancelled = runCatching { toCancel.send() }.isFailure
+              if (cancelled) break
+              Thread.sleep(50)
+            }
+            require(cancelled) { "send() still went through" }
           }
           check("a PendingIntent from Application.onCreate comes back from :remote") {
             val lines = File(filesDir, "processes.log").readLines()

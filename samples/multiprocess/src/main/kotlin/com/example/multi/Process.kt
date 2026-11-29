@@ -66,6 +66,18 @@ class MultiApp : Application() {
   }
 }
 
+/** In `:remote`: cancels the PendingIntent it is handed, one of the main process's. */
+class CancelService : Service() {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    intent?.getParcelableExtra("pending", android.app.PendingIntent::class.java)?.cancel()
+    log(this, "CancelService cancelled in ${Application.getProcessName()}")
+    stopSelf(startId)
+    return START_NOT_STICKY
+  }
+
+  override fun onBind(intent: Intent): IBinder? = null
+}
+
 /** In `:remote`, started by the main process's `Application.onCreate`. */
 class StartupService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
