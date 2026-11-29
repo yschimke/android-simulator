@@ -565,12 +565,23 @@ public final class DeviceProviders {
           try (InputStream in =
               provider != null ? input(provider, uri) : resolver.openInputStream(uri)) {
             if (in == null) throw new FileNotFoundException(uri.toString());
-            return out.put("bytes", Base64.getEncoder().encodeToString(in.readAllBytes())).object();
+            return out.put("bytes", Base64.getEncoder().encodeToString(readAll(in))).object();
           }
         }
       default:
         throw new IllegalArgumentException("no provider method " + body.getString("method"));
     }
+  }
+
+  /**
+   * All of [in], read until its end: a file, or a pipe a provider streams into (openPipeHelper).
+   * Not the JDK's FileInputStream.readAllBytes, which asks a pipe for its position and fails.
+   */
+  private static byte[] readAll(InputStream in) throws IOException {
+    java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream();
+    byte[] buffer = new byte[8192];
+    for (int n; (n = in.read(buffer)) >= 0; ) all.write(buffer, 0, n);
+    return all.toByteArray();
   }
 
   private static InputStream input(ContentProvider provider, Uri uri) throws IOException {

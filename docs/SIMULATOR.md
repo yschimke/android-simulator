@@ -2715,7 +2715,10 @@ What the apps share:
   file in the other app, which reads what this one wrote and writes what it reads, opened there at
   the position it had. Unlike a descriptor passed over the binder, it is not one open file: each
   side moves its own offset from then on, so two sides writing through one descriptor in turn
-  overwrite rather than append (a JVM cannot pass an open descriptor to another). `onBind` sees the
+  overwrite rather than append (a JVM cannot pass an open descriptor to another). A pipe (`ParcelFileDescriptor.createPipe()`, a provider's
+  `openPipeHelper`) is a real one, a named FIFO, within an app and across apps: its reader waits
+  for what the writer has not written yet and sees the end only when the writer closes, where
+  Robolectric's pipe is a file whose reader ran out early. `onBind` sees the
   bind's intent, its action included, once per distinct intent, and the last unbind calls
   `onUnbind` and destroys a service that was not started.
 - **Binders inside a call.** A binder object an app passes to another, in a service call, its

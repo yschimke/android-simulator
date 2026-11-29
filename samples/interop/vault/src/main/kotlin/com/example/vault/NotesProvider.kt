@@ -93,6 +93,19 @@ class NotesProvider : ContentProvider() {
   }
 
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+    if (matcher.match(uri) == STREAM) {
+      // Generated as it is read, through a pipe, as a provider streams content it makes: the
+      // reader waits for each chunk, and sees the end only when the writer closes.
+      return openPipeHelper(uri, "text/plain", null, null) { output, _, _, _, _ ->
+        ParcelFileDescriptor.AutoCloseOutputStream(output).use { out ->
+          for (line in STREAMED.lines().filter { it.isNotEmpty() }) {
+            out.write("$line\n".toByteArray())
+            out.flush()
+            Thread.sleep(100)
+          }
+        }
+      }
+    }
     if (matcher.match(uri) != ATTACHMENT) throw FileNotFoundException("No file at $uri")
     lastOpener = callingPackage
     val file = File(context!!.filesDir, "attachments/${uri.pathSegments[1]}.txt")
@@ -256,11 +269,16 @@ class NotesProvider : ContentProvider() {
     private const val NOTES_ALL = 1
     private const val NOTE = 2
     private const val ATTACHMENT = 3
+    private const val STREAM = 4
+
+    /** What the stream URI writes, a chunk at a time, while the reader reads. */
+    val STREAMED = (0 until 5).joinToString("") { "chunk $it\n" }
     private val matcher =
       UriMatcher(UriMatcher.NO_MATCH).apply {
         addURI(AUTHORITY, "notes", NOTES_ALL)
         addURI(AUTHORITY, "notes/#", NOTE)
         addURI(AUTHORITY, "notes/#/attachment", ATTACHMENT)
+        addURI(AUTHORITY, "stream", STREAM)
       }
   }
 }

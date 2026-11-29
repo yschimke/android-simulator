@@ -326,6 +326,41 @@ class ClientActivity : ComponentActivity() {
             pfd.close()
             require(file.readText() == "written by vault") { file.readText() }
           }
+          check("fd: a pipe written while it is read, in this app") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            val expected = (0 until 5).joinToString("") { "chunk $it\n" }
+            Thread {
+              android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                for (line in expected.lines().filter { it.isNotEmpty() }) {
+                  out.write("$line\n".toByteArray())
+                  out.flush()
+                  Thread.sleep(50)
+                }
+              }
+            }
+              .start()
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == expected) { "read <$text>" }
+          }
+          check("fd: a provider's stream, written as it is read (openPipeHelper)") {
+            val text =
+              contentResolver
+                .openInputStream(Uri.parse("content://$NotesAuthorityName/stream"))!!
+                .use { it.readBytes().decodeToString() }
+            val expected = (0 until 5).joinToString("") { "chunk $it\n" }
+            require(text == expected) { "read <$text>" }
+          }
+          check("fd: a pipe's read end from the vault, written as it is read") {
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(vault.streamReport()).use {
+                it.readBytes().decodeToString()
+              }
+            val expected = (0 until 5).joinToString("") { "part $it\n" }
+            require(text == expected) { "read <$text>" }
+          }
           check("fd: a pipe the vault writes into") {
             val (read, write) = android.os.ParcelFileDescriptor.createPipe()
             vault.writeInto(write)

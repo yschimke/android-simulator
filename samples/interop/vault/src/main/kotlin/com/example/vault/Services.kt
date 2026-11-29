@@ -53,6 +53,21 @@ class VaultService : Service() {
         )
       }
 
+      override fun streamReport(): android.os.ParcelFileDescriptor {
+        val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+        Thread {
+          android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+            for (i in 0 until 5) {
+              out.write("part $i\n".toByteArray())
+              out.flush()
+              Thread.sleep(100)
+            }
+          }
+        }
+          .start()
+        return read
+      }
+
       override fun writeInto(target: android.os.ParcelFileDescriptor) {
         android.os.ParcelFileDescriptor.AutoCloseOutputStream(target).use {
           it.write("written by vault".toByteArray())
