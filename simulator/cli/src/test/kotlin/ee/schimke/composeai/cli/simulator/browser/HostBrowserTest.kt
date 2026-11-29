@@ -44,6 +44,12 @@ class HostBrowserTest {
   private val base = "http://127.0.0.1:${server.address.port}"
   private val sent = LinkedBlockingQueue<JsonObject>()
   private val events = LinkedBlockingQueue<JsonObject>()
+  /** The events taken so far, for a failure's message. */
+  private val seen = mutableListOf<JsonObject>()
+
+  /** What the broker reported, taken or not yet: why a wait ran out. */
+  private fun seen() = seen + events.toList()
+
   private val device = DeviceLink { command ->
     sent += command
     CompletableFuture.completedFuture(JsonObject(emptyMap()))
@@ -77,14 +83,17 @@ class HostBrowserTest {
 
   private fun nextEvent(op: String): JsonObject {
     while (true) {
-      val event = assertNotNull(events.poll(20, TimeUnit.SECONDS), "no $op event")
+      val event =
+        assertNotNull(events.poll(WAIT_S, TimeUnit.SECONDS), "no $op event; saw ${seen()}")
+      seen += event
       if (event["op"] == JsonPrimitive(op)) return event
       if (event["op"] == JsonPrimitive("error")) throw AssertionError("browser error: $event")
     }
   }
 
   private fun startedData(): String {
-    val command = assertNotNull(sent.poll(20, TimeUnit.SECONDS), "nothing was started")
+    val command =
+      assertNotNull(sent.poll(WAIT_S, TimeUnit.SECONDS), "nothing was started; saw ${seen()}")
     assertEquals(JsonPrimitive("startActivity"), command["cmd"])
     return ((command["intent"] as JsonObject)["data"] as JsonPrimitive).content
   }
@@ -120,7 +129,8 @@ class HostBrowserTest {
     broker.onEvent(handoff("$base/intent"))
     nextEvent("open")
     command("op" to "click", "selector" to "text=open the app")
-    val command = assertNotNull(sent.poll(20, TimeUnit.SECONDS))
+    val command =
+      assertNotNull(sent.poll(WAIT_S, TimeUnit.SECONDS), "nothing was started; saw ${seen()}")
     val intent = command["intent"] as JsonObject
     assertEquals(JsonPrimitive("myapp://cb?y=2"), intent["data"])
     assertEquals(JsonPrimitive("com.example"), intent["package"])
@@ -160,6 +170,12 @@ class HostBrowserTest {
   }
 
   companion object {
+    /**
+     * Longer than [HostChromium]'s own start budget (30 s): the first test of a run starts a cold
+     * Chromium, which on a busy CI runner can take most of that before any page loads.
+     */
+    private const val WAIT_S = 60L
+
     private val PAGES =
       mapOf(
         "/button" to
