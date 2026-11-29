@@ -105,7 +105,8 @@ A failing test leaves a screenshot and the simulator's stderr tail under `build/
 simulator/              (or scripts/simulator/)
   fixtures/*.yaml       --state files: the devices in range or plugged in, the services, the flags
   devices/*.json        the devices the app talks to, as data: a radio's contacts, a drive's label
-  peers/                their behaviour: the protocol on top of GattPeripheral
+  peers/                their behaviour: the protocol on top of GattPeripheral, runnable as a
+                        simulator peer (`Simulator.peer()`) that a fixture's `peer` section starts
   *_test.py / src/test  the scenarios
 ```
 

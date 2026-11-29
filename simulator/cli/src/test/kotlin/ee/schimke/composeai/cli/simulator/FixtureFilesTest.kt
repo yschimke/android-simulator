@@ -153,6 +153,28 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun aPeerRunsFromItsFilesDirectoryOrADirRelativeToIt() {
+    File(dir, "sim/fixtures").mkdirs()
+    val fixture =
+      file(
+        "sim/fixtures/radio.yaml",
+        """
+        peer:
+          - { name: radio, dir: .., command: [python3, radio.py], addresses: ["C0:FF:EE:12:34:56"] }
+          - { name: sensor, command: sensor.sh, events: [ready] }
+        """
+          .trimIndent(),
+      )
+    val peers =
+      Json.parseToJsonElement(StateFiles.merge(listOf(fixture))!!).jsonObject["peer"]!!.jsonArray
+    assertEquals(
+      listOf(File(dir, "sim").canonicalPath, File(dir, "sim/fixtures").canonicalPath),
+      peers.map { File(it.jsonObject["dir"]!!.jsonPrimitive.content).canonicalPath },
+    )
+    assertEquals("python3", peers[0].jsonObject["command"]!!.jsonArray[0].jsonPrimitive.content)
+  }
+
+  @Test
   fun aServiceNeedsSomethingToStartOrWaitFor() {
     val bad = file("bad.yaml", "services:\n  - name: nothing\n")
     val e = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(bad)) }

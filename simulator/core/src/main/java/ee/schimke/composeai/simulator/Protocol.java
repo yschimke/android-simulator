@@ -28,6 +28,10 @@ public final class Protocol {
 
   private final PrintStream out;
 
+  /** Who else hears every event (peers), whether or not the control channel is on. */
+  private final java.util.List<java.util.function.Consumer<JSONObject>> listeners =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+
   private Protocol(PrintStream out) {
     this.out = out;
   }
@@ -40,6 +44,11 @@ public final class Protocol {
 
   boolean enabled() {
     return out != null;
+  }
+
+  /** [listener] gets every event line from now on, on the thread that reports it. */
+  public void addListener(java.util.function.Consumer<JSONObject> listener) {
+    listeners.add(listener);
   }
 
   void ok(Object id, JSONObject result) {
@@ -117,6 +126,13 @@ public final class Protocol {
       throw new IllegalStateException(e);
     }
     send(line);
+    for (java.util.function.Consumer<JSONObject> listener : listeners) {
+      try {
+        listener.accept(line);
+      } catch (RuntimeException e) {
+        System.err.println("simulator: event listener failed: " + e);
+      }
+    }
   }
 
   private synchronized void send(JSONObject line) {

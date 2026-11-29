@@ -164,6 +164,22 @@ backup and restore.
 
 **Depends**: T2. **Done when**: the MeshCore radio runs as a peer from a fixture, and a manual run
 (`android-simulator app.apk --devices meshcore.yaml`) pairs with it.
+**Status**: done in this item's PR, with the MeshCore side in yschimke/meshcore-mobile (its
+`scripts/simulator/fixtures/companion.yaml`). What was built:
+
+- **The `peer` command**, so a fixture's `peer` section is one more command section, with `dir`
+  resolved against its file. A peer is started in the simulator's JVM, with or without
+  `--control`. It gets the events for its `addresses` (or the names in `events`) on stdin. Its
+  stdout lines run as commands on the main thread, and the replies go back to it alone. It is
+  ended, with what it started, on `stop` or exit.
+- **`Simulator.peer()`** in the Python client, so `GattPeripheral` and a device's protocol code
+  run unchanged as a peer.
+
+Against MeshCore's debug build, `--state fixtures/companion.yaml` with nothing played by the test
+pairs end to end: the scan lists MeshCore-SIM1, Connect completes the handshake to SimNode's
+screen, and contacts, the room, the repeater and the queued inbox message sync from the peer. The
+real Home Assistant instance is T2's `services` (a fixture starting the container) and T8's
+shared fixture. A Kotlin peer API and an `RfcommPeer` (T1c) are left to follow-ups.
 
 ### T4. RFCOMM sockets (classic Bluetooth control channels)
 
