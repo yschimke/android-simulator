@@ -78,6 +78,16 @@ class RemoteService : Service() {
   override fun onCreate() {
     super.onCreate()
     log(this, "RemoteService.onCreate ${Application.getProcessName()}")
+    // A runtime receiver in :remote, for a broadcast the app sends to its own package.
+    registerReceiver(
+      object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          log(context, "sibling ${Application.getProcessName()} ${intent.getStringExtra("text")}")
+        }
+      },
+      android.content.IntentFilter("com.example.multi.SIBLING"),
+      RECEIVER_NOT_EXPORTED,
+    )
   }
 
   override fun onBind(intent: Intent): IBinder = binder

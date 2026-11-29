@@ -121,6 +121,11 @@ class MainActivity : Activity() {
             val there = remote.readLog()
             require("onCreate $packageName" in there) { there }
           }
+          sendBroadcast(
+            Intent("com.example.multi.SIBLING")
+              .setPackage(packageName)
+              .putExtra("text", "to siblings"),
+          )
           check("running processes") {
             val names =
               getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().map {
@@ -131,6 +136,10 @@ class MainActivity : Activity() {
           }
           main.postDelayed(
             {
+              check("a broadcast to the app's own package reaches :remote's runtime receiver") {
+                val lines = File(filesDir, "processes.log").readLines()
+                require("sibling $remoteName to siblings" in lines) { "$lines" }
+              }
               check("receiver in :remote") {
                 val lines = File(filesDir, "processes.log").readLines()
                 require("RemoteReceiver $remoteName hello :remote" in lines) { "$lines" }

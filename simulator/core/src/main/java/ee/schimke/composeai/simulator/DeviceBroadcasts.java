@@ -137,6 +137,7 @@ public final class DeviceBroadcasts {
    * here.
    */
   public static boolean send(Intent intent, String receiverPermission) {
+    toSiblings(intent, receiverPermission);
     String process = otherProcess(intent);
     if (process == null && !crosses(intent)) return false;
     if (process == null) grant(intent);
@@ -155,6 +156,37 @@ public final class DeviceBroadcasts {
       DeviceBus.broadcast(EVENT, body);
     }
     return target != null;
+  }
+
+  /**
+   * [intent], which names this app's package but no component, to each other process of the app's:
+   * its receivers there, registered at run time or in the manifest, hear it as this process's do.
+   * A process with a manifest receiver it reaches is started for it.
+   */
+  private static void toSiblings(Intent intent, String receiverPermission) {
+    Application self = app;
+    if (self == null || receiving || !AppProcesses.multi() || intent.getComponent() != null) return;
+    if (!self.getPackageName().equals(intent.getPackage())) return;
+    java.util.Set<String> manifest = new java.util.HashSet<>();
+    for (ResolveInfo info : self.getPackageManager().queryBroadcastReceivers(intent, 0)) {
+      String process = info.activityInfo == null ? null : AppProcesses.elsewhere(info.activityInfo);
+      if (process != null) manifest.add(process);
+    }
+    for (String process : AppProcesses.others()) {
+      JSONObject body =
+          new Protocol.Json()
+              .put("to", process)
+              .put("intent", Parcels.encode(intent))
+              .put("permission", receiverPermission)
+              // Relayed already: the receiving process does not pass it on again.
+              .put("origin", DeviceBus.self())
+              .object();
+      if (DeviceBus.isRunning(process)) {
+        DeviceBus.broadcast(EVENT, body);
+      } else if (manifest.contains(process)) {
+        DeviceBus.whenRunning(process).thenRun(() -> DeviceBus.broadcast(EVENT, body));
+      }
+    }
   }
 
   /**

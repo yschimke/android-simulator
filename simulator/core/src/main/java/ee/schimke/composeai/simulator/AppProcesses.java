@@ -112,6 +112,16 @@ public final class AppProcesses {
     return process.equals(current()) || !all().contains(process) ? null : address(process);
   }
 
+  /** The bus addresses of the app's processes other than this one; none for an app of one. */
+  static List<String> others() {
+    List<String> out = new ArrayList<>();
+    if (!multi()) return out;
+    for (String process : all()) {
+      if (!process.equals(current())) out.add(address(process));
+    }
+    return out;
+  }
+
   /** The package of [address], a bus address: a package, or one of its processes. */
   static String packageOf(String address) {
     if (address == null) return null;

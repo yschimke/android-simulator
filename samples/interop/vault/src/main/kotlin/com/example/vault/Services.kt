@@ -141,6 +141,8 @@ class FireService : Service() {
       )
     } catch (e: android.app.PendingIntent.CanceledException) {
       Log.w(NotesProvider.TAG, "fire: cancelled", e)
+      // Tells the app that handed it over that it was cancelled.
+      sendBroadcast(Intent("com.example.client.FIRE_CANCELED").setPackage(pending?.creatorPackage))
     }
     stopSelf(startId)
     return START_NOT_STICKY

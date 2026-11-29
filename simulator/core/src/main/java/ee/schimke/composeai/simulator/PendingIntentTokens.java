@@ -83,18 +83,23 @@ public final class PendingIntentTokens {
   /** Answers the other apps' sends of this app's PendingIntents. */
   static void serve(Application application) {
     app = application;
-    DeviceBus.on(
+    // Answered on a binder thread: the sender waits for it, and this app's main thread may itself
+    // be waiting on the sender (a startService whose onStartCommand sends it).
+    DeviceBus.onBinderThread(
         SEND,
         (from, body, reply) -> {
           PendingIntent pending = exported.get(body.getLong("id"));
-          if (pending == null) {
+          // Cancelled by this app since it was handed over: the sender's send() throws.
+          if (pending == null
+              || Shadow.<ShadowPendingIntent>extract(pending).isCanceled()) {
             reply.send(new Protocol.Json().put("canceled", true).object());
             return;
           }
           Intent fillIn = Parcels.decode(Protocol.string(body, "fillIn"), Intent.CREATOR);
           sendHere(pending, body.optInt("code"), fillIn);
           reply.send(new JSONObject());
-        });
+        },
+        (from, body) -> null);
   }
 
   /** Whether PendingIntents are parcelled as tokens: on a device of several apps or processes. */
@@ -177,18 +182,36 @@ public final class PendingIntentTokens {
    * A {@code send} of [pending], which this handles when it is another app's stand-in or a pending
    * result: true when it did, false to let Robolectric send it.
    */
-  public static boolean send(PendingIntent pending, int code, Intent fillIn) {
+  public static boolean send(PendingIntent pending, int code, Intent fillIn)
+      throws PendingIntent.CanceledException {
     String token = tokens.get(pending);
     if (token != null) {
       int split = token.lastIndexOf('\u0001');
-      DeviceBus.request(
-          token.substring(0, split),
-          SEND,
-          new Protocol.Json()
-              .put("id", Long.parseLong(token.substring(split + 1)))
-              .put("code", code)
-              .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
-              .object());
+      String owner = token.substring(0, split);
+      JSONObject answer;
+      try {
+        // The creating app answers at once, before it sends: whether it still holds the intent.
+        answer =
+            DeviceBus.request(
+                    owner,
+                    SEND,
+                    new Protocol.Json()
+                        .put("id", Long.parseLong(token.substring(split + 1)))
+                        .put("code", code)
+                        .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
+                        .object())
+                .get(10, java.util.concurrent.TimeUnit.SECONDS);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new PendingIntent.CanceledException(e);
+      } catch (java.util.concurrent.ExecutionException
+          | java.util.concurrent.TimeoutException e) {
+        // The app that made it is gone: as a device's, its PendingIntent is dead.
+        throw new PendingIntent.CanceledException(e);
+      }
+      if (answer.optBoolean("canceled") || answer.has("busError")) {
+        throw new PendingIntent.CanceledException(owner + " cancelled " + pending);
+      }
       return true;
     }
     if (results.containsKey(pending)) {
@@ -218,7 +241,15 @@ public final class PendingIntentTokens {
                 return;
               }
               try {
-                if (navigator != null) {
+                ShadowPendingIntent shadow = Shadow.extract(pending);
+                if (shadow.isService() || shadow.isForegroundService()) {
+                  // Through the app's own startService, which runs a service of another of its
+                  // processes there (DeviceServices).
+                  Intent start = new Intent(shadow.getSavedIntent());
+                  if (fillIn != null && !shadow.isImmutable()) start.fillIn(fillIn, 0);
+                  if (shadow.isForegroundService()) app.startForegroundService(start);
+                  else app.startService(start);
+                } else if (navigator != null) {
                   PendingIntents.send(pending, fillIn, navigator);
                 } else {
                   pending.send(app, code, fillIn);

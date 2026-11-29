@@ -702,6 +702,27 @@ class ClientActivity : ComponentActivity() {
         ),
       )
     }
+    var canceled = false
+    registerReceiver(
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          canceled = true
+        }
+      },
+      android.content.IntentFilter("com.example.client.FIRE_CANCELED"),
+      RECEIVER_EXPORTED,
+    )
+    check("PendingIntent cancelled before it is sent") {
+      val pending =
+        android.app.PendingIntent.getBroadcast(
+          this,
+          3,
+          Intent(this, CallbackReceiver::class.java).putExtra("mine", "cancelled"),
+          flags,
+        )
+      pending.cancel()
+      fire(pending)
+    }
     check("createPendingResult handed over") {
       fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
     }
@@ -731,6 +752,7 @@ class ClientActivity : ComponentActivity() {
         )
         expect("PendingIntent activity keeps its extras", activity?.getStringExtra("mine"), "kept")
         val result = Callbacks.result
+        expect("PendingIntent cancelled: the vault's send() threw", canceled, true)
         expect("createPendingResult code", result?.first, RESULT_OK)
         expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
         done("pending")
