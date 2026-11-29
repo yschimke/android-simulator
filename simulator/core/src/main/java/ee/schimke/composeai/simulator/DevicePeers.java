@@ -52,9 +52,12 @@ public final class DevicePeers {
   /** Before {@code Application.onCreate()}. */
   static void install(Application app) {
     String peers = System.getProperty(DeviceBus.PEERS_PROPERTY);
-    if (peers == null || peers.isEmpty()) return;
+    // An app of several processes alone on its device still needs one uid across them.
+    if ((peers == null || peers.isEmpty()) && !AppProcesses.multi()) return;
+    if (peers == null) peers = "";
     ShadowPackageManager manager = Shadow.extract(app.getPackageManager());
-    for (String path : peers.split(File.pathSeparator)) {
+    // Each APK once, whoever passed it twice.
+    for (String path : new java.util.LinkedHashSet<>(java.util.List.of(peers.split(File.pathSeparator)))) {
       if (path.isEmpty()) continue;
       try {
         // PackageParser.Package is hidden: reached by reflection, as ApkAppLoader parses the app.
@@ -69,12 +72,49 @@ public final class DevicePeers {
             ClassParameter.from(parsed.getClass(), parsed));
         String packageName = ReflectionHelpers.getField(parsed, "packageName");
         PackageSignatures.install(app, packageName, path);
-        packages.add(packageName);
+        if (!packages.contains(packageName)) packages.add(packageName);
       } catch (RuntimeException e) {
         System.err.println("device: cannot install " + path + ": " + e);
       }
     }
     assignUids(app, manager);
+    reviewPeerPermissions(app);
+  }
+
+  /**
+   * The install-time grants of permissions the other apps declare, made before their manifests were
+   * known, reviewed as a device grants them: one another app declares {@code dangerous} is a runtime
+   * permission, not granted until asked for; one it declares {@code signature} is granted only to an
+   * app signed with the same key as the declaring app.
+   */
+  private static void reviewPeerPermissions(Application app) {
+    android.content.pm.PackageManager pm = app.getPackageManager();
+    String[] requested;
+    try {
+      requested =
+          pm.getPackageInfo(app.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS)
+              .requestedPermissions;
+    } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+      return;
+    }
+    if (requested == null) return;
+    org.robolectric.shadows.ShadowApplication shadowApp = Shadow.extract(app);
+    for (String name : requested) {
+      android.content.pm.PermissionInfo info;
+      try {
+        info = pm.getPermissionInfo(name, 0);
+      } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+        continue;
+      }
+      if (info.packageName == null || !isPeer(info.packageName)) continue;
+      int protection = info.getProtection();
+      boolean deny =
+          protection == android.content.pm.PermissionInfo.PROTECTION_DANGEROUS
+              || (protection == android.content.pm.PermissionInfo.PROTECTION_SIGNATURE
+                  && pm.checkSignatures(app.getPackageName(), info.packageName)
+                      != android.content.pm.PackageManager.SIGNATURE_MATCH);
+      if (deny) shadowApp.denyPermissions(name);
+    }
   }
 
   /**
@@ -209,7 +249,8 @@ public final class DevicePeers {
   /** [pkg]'s uid, as [app]'s package manager knows the device's apps; its own when unknown. */
   static int uidOf(Application app, String pkg) {
     try {
-      return app.getPackageManager().getPackageUid(pkg, 0);
+      // One of an app's processes (`<package>:remote`) has the app's uid.
+      return app.getPackageManager().getPackageUid(AppProcesses.packageOf(pkg), 0);
     } catch (android.content.pm.PackageManager.NameNotFoundException e) {
       return android.os.Process.myUid();
     }
@@ -228,7 +269,7 @@ public final class DevicePeers {
         org.robolectric.shadows.ShadowBinder.setCallingIdentityForCurrentThread(
             org.robolectric.shadows.ShadowBinder.CallingIdentity.newBuilder()
                 .setUid(uid)
-                .setPid(android.os.Process.myPid())
+                .setPid(DeviceBus.pidOf(from))
                 .setUserHandle(android.os.UserHandle.getUserHandleForUid(uid))
                 .build());
     try {

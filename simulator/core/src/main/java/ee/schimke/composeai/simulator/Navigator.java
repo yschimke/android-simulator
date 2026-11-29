@@ -2125,6 +2125,14 @@ public final class Navigator {
    * so it goes through the same delivery path (and {@code goAsync}) as a dynamic one.
    */
   JSONObject broadcast(Intent intent) {
+    // One the system sends on the app's behalf (an alarm's or a notification's PendingIntent),
+    // naming the app: its receivers in the app's other processes get it there too.
+    DeviceBroadcasts.toOwnProcesses(intent);
+    return deliver(intent);
+  }
+
+  /** {@link #broadcast}'s delivery to this process's own receivers alone. */
+  private JSONObject deliver(Intent intent) {
     Set<String> dynamic = new HashSet<>();
     JSONArray delivered = new JSONArray();
     for (ShadowApplication.Wrapper wrapper : shadowApp.getRegisteredReceivers()) {
@@ -2145,6 +2153,8 @@ public final class Navigator {
       if (receiver == null || dynamic.contains(receiver.name)) continue;
       // Another app of the device's: its receiver runs in its own simulator (DeviceBroadcasts).
       if (!app.getPackageName().equals(receiver.packageName)) continue;
+      // One the app declares in another of its processes runs there, not here (DeviceBroadcasts).
+      if (AppProcesses.elsewhere(receiver) != null) continue;
       BroadcastReceiver instance =
           instantiate(
               () -> factory().instantiateReceiver(app.getClassLoader(), receiver.name, intent));
@@ -2195,6 +2205,14 @@ public final class Navigator {
   private static final ThreadLocal<Boolean> delivering = new ThreadLocal<>();
 
   /**
+   * Whether this thread's {@code sendBroadcast} is {@link #broadcast}'s own, its local delivery of
+   * one the app already sent: not to be sent on again.
+   */
+  static boolean delivering() {
+    return Boolean.TRUE.equals(delivering.get());
+  }
+
+  /**
    * The app's own {@code sendBroadcast}, from {@link SimulatorShadowContextImpl}: an explicit one
    * (a component or a package named) that a manifest receiver handles is delivered as {@link
    * #broadcast} delivers it, on the main thread as the system would, and true is returned. Others
@@ -2218,7 +2236,8 @@ public final class Navigator {
         .post(
             () -> {
               try {
-                navigator.broadcast(copy);
+                // Sent on to the app's other processes already (DeviceBroadcasts.send).
+                navigator.deliver(copy);
               } catch (RuntimeException e) {
                 navigator.protocol.event(
                     "error",

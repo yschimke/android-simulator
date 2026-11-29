@@ -2650,7 +2650,17 @@ What the apps share:
 
 - **Their manifests.** Each app's `PackageManager` holds the others, parsed from their APKs as the
   system parses them at install: `getPackageInfo`, `queryIntentActivities` / `queryIntentServices`
-  and package visibility find them, and `packages` (`pm list packages`) lists every app.
+  find them, and `packages` (`pm list packages`) lists every app.
+- **Package visibility.** An app that targets API 30 or later sees another app only when its
+  `<queries>` names it (its package, an intent one of its components handles, or one of its
+  providers' authorities), it holds `QUERY_ALL_PACKAGES`, or the other app has called into it.
+  Otherwise `getPackageInfo` / `getApplicationInfo` throw `NameNotFoundException`, and
+  `getInstalledPackages`, the `queryIntent*` and `resolve*` calls leave it out. Only the app's own
+  code (its libraries' included) is filtered: the simulator's navigation and system UI see every
+  app.
+- **Permissions another app declares.** One it declares `dangerous` is a runtime permission, not
+  granted at install; one it declares `signature` is granted only to an app signed with the same
+  key.
 - **Their uids.** Each app has a uid of its own, the same in every app's simulator (worked out from
   the package names): `Process.myUid()` in one app is the `Binder.getCallingUid()` another sees it
   call with, and `getPackageUid` / `getPackagesForUid` agree everywhere.
@@ -2672,8 +2682,9 @@ What the apps share:
     receivers included.
   - An ordered broadcast goes to every app's receivers one at a time, highest priority first, each
     seeing the result code, data and extras the last left, until one calls `abortBroadcast`; the
-    sender's result receiver then gets the final result. One no other app receives keeps
-    Robolectric's own delivery.
+    sender's result receiver then gets the final result. Receivers in another app's other
+    processes (`android:process`) are steps of the chain too, the process started for a named
+    receiver of its own. One no other app receives keeps Robolectric's own delivery.
   - A sticky broadcast is kept by every app, so a receiver another app registers later gets it.
   - A receiver permission is checked against the receiving app's permissions. Each app that gets
     one reports a `broadcast` event naming the sender (`from`). The system's own implicit
@@ -2691,15 +2702,20 @@ What the apps share:
     broadcast, or an activity result's `setResult` data) with `FLAG_GRANT_READ_URI_PERMISSION` / `FLAG_GRANT_WRITE_URI_PERMISSION` on its
     data, clip or `EXTRA_STREAM` (`FLAG_GRANT_PREFIX_URI_PERMISSION` covers the URIs under it), or
     by `grantUriPermission`, until `revokeUriPermission`. An exported provider's read or write
-    permission is checked against the caller, which a grant also satisfies.
+    permission is checked against the caller, which a grant also satisfies, and so are its
+    `<path-permission>`s, as `ContentProvider` checks them.
   - A change an app's provider reports with `notifyChange` on its own authority reaches the other
     apps' `ContentObserver`s.
 - **Services.** `startService`, `startForegroundService`, `stopService`, `bindService` and
   `unbindService` naming another app's service run it in that app's simulator: started there, it
   gets `onStartCommand` and is destroyed on `stopService`. Bound, the caller's connection gets a
   binder whose every `transact` the service's own binder runs in its app, the `Parcel`s marshalled
-  each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A file
-  descriptor inside a call does not cross. `onBind` sees the
+  each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A
+  `ParcelFileDescriptor` inside a call (an argument, a return value, a pipe's end) is the same
+  file in the other app, which reads what this one wrote and writes what it reads, opened there at
+  the position it had. Unlike a descriptor passed over the binder, it is not one open file: each
+  side moves its own offset from then on, so two sides writing through one descriptor in turn
+  overwrite rather than append (a JVM cannot pass an open descriptor to another). `onBind` sees the
   bind's intent, its action included, once per distinct intent, and the last unbind calls
   `onUnbind` and destroys a service that was not started.
 - **Binders inside a call.** A binder object an app passes to another, in a service call, its
@@ -2710,9 +2726,28 @@ What the apps share:
   its own call does not deadlock. One object is one proxy in each app, so `RemoteCallbackList`
   recognises a callback registered twice or unregistered; a proxy whose app has gone fails with
   `DeadObjectException`.
+- **Death.** When an app or process ends (its JVM exits, or `Process.killProcess` of one of an
+  app's other processes), the others hear it as from the binder driver: the `linkToDeath`
+  recipients of its binders get `binderDied`, a connection to its service gets
+  `onServiceDisconnected` and, bound with `BIND_AUTO_CREATE`, is bound again (which starts the
+  app or process again where it starts on demand) and gets `onServiceConnected`; the bindings it
+  made to the others' services are unbound.
+- **PendingIntents.** A `PendingIntent` an app hands another (in an intent's extras, a service
+  call, a result) reaches it as a stand-in whose `getCreatorPackage()` and `getCreatorUid()` name
+  the app that made it; each `send` goes back to that app, which sends its own as the system sends
+  one on its creator's behalf (an activity started, a broadcast to its receivers, those not
+  exported among them, a service started), with the sender's fill-in intent; a `send` naming a
+  receiver permission reaches only the receivers that hold it, and its `OnFinished` is called once
+  the send is done. Robolectric's own
+  parcelling of one is an index into its JVM's list, which another app's simulator could not read.
+  `Activity.createPendingResult` gives one that, sent by any app, delivers its result code and
+  data to the activity's `onActivityResult`.
 - **Clipboard and settings.** The device has one clipboard: a primary clip one app sets, or a
   command to it sets, every app reads, marshalled with its URIs and intents, and their
-  `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. Likewise
+  `OnPrimaryClipChangedListener`s hear of it; clearing it clears it everywhere. As since Android 10,
+  an app that targets API 29 or later reads no clip while it is in the background (another app on
+  screen, or one of an app's other processes): `getPrimaryClip()` is null and `hasPrimaryClip()`
+  false until it comes on screen. Likewise
   `Settings.System`, `Settings.Secure` and `Settings.Global`: a value one app writes, or the
   `settings` command writes through it, every app reads, and their observers of that setting's URI
   hear of it. What the system does on a setting (`font_scale`, the radios'
@@ -2737,6 +2772,31 @@ compose-preview android-simulator agent.apk --install probe.apk --sdk 36 --contr
     the probe's service runs with callingPackage ee.schimke.agent, and the agent's receiver gets 42)
 → {"id":2,"device":"phone/ee.schimke.probe","cmd":"logcat","op":"dump","filters":{"Probe":"V"}}
 ```
+
+### An app's other processes
+
+A component an app declares in another process (`android:process=":remote"`, or a full process
+name) runs in a simulator JVM of its own, as it runs in a process of its own on a device. The app's
+default process starts with the launch; each other one starts the first time something calls into
+it: a start or bind of its service, a call into its content provider, or a broadcast naming its
+receiver. A service the default process starts or binds from its `Application.onCreate()`, before
+it joins the device's bus, goes to its process once it has. Each process:
+
+- runs `Application.onCreate()`, and has its own statics, its own `Process.myPid()` (its JVM's) and
+  `Application.getProcessName()` (`<package>:remote`), and the app's uid;
+- opens the app's one data directory: what one process writes to its files, preferences or
+  databases, another reads, with no more coordination than on a device;
+- runs only its own components. A service, provider or receiver of another process is reached over
+  the device's bus, as the binder reaches it: its AIDL arguments are marshalled (an `in` argument
+  is a copy), `Stub.asInterface` gives a proxy, and `Binder.getCallingPid()` is the caller's.
+
+`ActivityManager.getRunningAppProcesses()` lists the app's processes running now.
+`Process.killProcess` of one of the app's other processes ends its JVM, as on a device: what was
+bound to it hears it die ([above](#several-apps-on-one-device)), and the next call starts it again. Activities stay in
+the default process, whatever `android:process` they declare. With `--control stdio` each other
+process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
+`AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before.
+`samples/multiprocess` checks all of this.
 
 ### A directory of apps, started when needed
 

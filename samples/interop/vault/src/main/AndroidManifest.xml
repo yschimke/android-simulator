@@ -5,10 +5,20 @@
     <permission
         android:name="com.example.vault.permission.WRITE_NOTES"
         android:protectionLevel="normal" />
+    <!-- A runtime permission another app must ask the person for: not granted at install. -->
+    <permission
+        android:name="com.example.vault.permission.READ_DIARY"
+        android:protectionLevel="dangerous" />
+    <!-- Granted at install to an app signed with the vault's key, as the client is in this sample. -->
+    <permission
+        android:name="com.example.vault.permission.SAME_SIGNER"
+        android:protectionLevel="signature" />
     <!-- No app but the vault holds this: its locked service refuses everyone else. -->
     <permission
         android:name="com.example.vault.permission.LOCKED"
         android:protectionLevel="signature" />
+
+    <uses-permission android:name="android.permission.BROADCAST_STICKY" />
 
     <application android:label="Vault">
         <activity android:name=".VaultActivity" android:exported="true">
@@ -36,7 +46,12 @@
             android:name=".NotesProvider"
             android:authorities="com.example.vault.notes"
             android:exported="true"
-            android:writePermission="com.example.vault.permission.WRITE_NOTES" />
+            android:writePermission="com.example.vault.permission.WRITE_NOTES">
+            <!-- Reading under /private takes a permission the client does not hold. -->
+            <path-permission
+                android:pathPrefix="/private"
+                android:readPermission="com.example.vault.permission.LOCKED" />
+        </provider>
 
         <!-- Not exported: another app reads one of its URIs only through a grant. -->
         <provider
@@ -53,6 +68,15 @@
         <service android:name=".MessengerService" android:exported="true" />
         <service android:name=".JournalService" android:exported="true" />
         <service android:name=".HiddenService" android:exported="false" />
+        <!-- A manifest receiver: since API 26 only an explicit broadcast (package or component) reaches it. -->
+        <receiver android:name=".PingReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.example.vault.PING" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Fires the PendingIntent it is handed, as a system service or another app does. -->
+        <service android:name=".FireService" android:exported="true" />
         <service
             android:name=".LockedService"
             android:exported="true"

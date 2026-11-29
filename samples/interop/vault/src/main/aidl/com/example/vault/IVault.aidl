@@ -17,6 +17,10 @@ interface IVault {
     String ask(IVaultQuestion question);
     /** As ask, with a question that itself calls the vault back (re-entrant). */
     String askAgain(IVaultQuestion question);
+    /** A file of the vault's, opened for the caller to read. */
+    ParcelFileDescriptor openReport();
+    /** Writes "written by vault" into [target], which the caller opened, and closes it. */
+    void writeInto(in ParcelFileDescriptor target);
     /** Registers or unregisters [callback] in a RemoteCallbackList: how many are registered. */
     int listen(IVaultCallback callback, boolean on);
 }

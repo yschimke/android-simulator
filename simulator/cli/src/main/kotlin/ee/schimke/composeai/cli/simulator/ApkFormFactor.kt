@@ -82,6 +82,20 @@ internal enum class ApkFormFactor(
     fun detect(apk: File): ApkFormFactor = inspect(apk).formFactor
 
     /** [apk]'s manifest `package`, or null when it cannot be read. */
+    /**
+     * [apk]'s processes ([ManifestSignals.processes]): its default process first, then each other
+     * one a component declares with `android:process`; empty when the APK cannot be read.
+     */
+    fun processesOf(apk: File): List<String> = runCatching {
+      ZipFile(apk).use { zip ->
+        zip.getEntry("AndroidManifest.xml")?.let {
+          ManifestSignals.read(zip.getInputStream(it).readBytes()).processes
+        }
+      }
+    }
+      .getOrNull()
+      .orEmpty()
+
     fun packageOf(apk: File): String? = runCatching {
       ZipFile(apk).use { zip ->
         zip.getEntry("AndroidManifest.xml")?.let {
@@ -257,9 +271,30 @@ internal data class ManifestSignals(
   /** The manifest's `versionCode` and `versionName`, when it has them. */
   val versionCode: Long? = null,
   val versionName: String? = null,
+  /** `<application android:process="…">`, the app's default process, when it names one. */
+  val applicationProcess: String? = null,
   /** `<application android:hasCode>`: false for a resource-only APK, whose dex is ignored. */
   val hasCode: Boolean = true,
 ) {
+  /**
+   * The app's processes, each fully named as `Application.getProcessName()` gives it: its default
+   * process first (the package, unless `<application android:process>` names another), then each
+   * other `android:process` its components declare (`:remote` is `<package>:remote`).
+   */
+  val processes: List<String>
+    get() {
+      val main = processName(applicationProcess) ?: packageName
+      return (listOf(main) + components.mapNotNull { processName(it.process) }).distinct()
+    }
+
+  /** [declared], an `android:process` value, fully named; null when none is declared. */
+  fun processName(declared: String?): String? =
+    when {
+      declared.isNullOrEmpty() -> null
+      declared.startsWith(":") -> packageName + declared
+      else -> declared
+    }
+
   /**
    * An `<activity>`, `<activity-alias>`, `<service>`, `<receiver>` or `<provider>` ([kind]): its
    * intent filters' actions and categories, and a provider's authorities.
@@ -270,6 +305,8 @@ internal data class ManifestSignals(
     val actions: List<String> = emptyList(),
     val categories: List<String> = emptyList(),
     val authorities: List<String> = emptyList(),
+    /** Its `android:process`, as declared (`:remote`, or a full name); null for the default. */
+    val process: String? = null,
   )
 
   companion object {
@@ -279,6 +316,7 @@ internal data class ManifestSignals(
     private const val RES_XML_END_ELEMENT_TYPE = 0x0103
     private val COMPONENTS = setOf("activity", "activity-alias", "service", "receiver", "provider")
     private const val ATTR_AUTHORITIES = 0x01010018
+    private const val ATTR_PROCESS = 0x01010011
     private const val ATTR_VERSION_CODE = 0x0101021b
     private const val ATTR_VERSION_NAME = 0x0101021c
     private const val UTF8_FLAG = 0x100
@@ -308,6 +346,7 @@ internal data class ManifestSignals(
       var packageName = ""
       var versionCode: Long? = null
       var versionName: String? = null
+      var applicationProcess: String? = null
       var hasCode = true
       val components = mutableListOf<Component>()
       // The component being read, its filters' actions and categories collected as they come.
@@ -363,6 +402,7 @@ internal data class ManifestSignals(
               var manifestPackage: String? = null
               var parsedMinSdk: Int? = null
               var authorities: String? = null
+              var process: String? = null
               for (i in 0 until count) {
                 val at = ext + attributeStart + i * attributeSize
                 val nameIndex = buffer.getInt(at + 4)
@@ -393,6 +433,7 @@ internal data class ManifestSignals(
                   element == "application" && (id == ATTR_HAS_CODE || attribute == "hasCode") ->
                     hasCode =
                       if (dataType == TYPE_INT_BOOLEAN) data != 0 else text?.toBoolean() ?: true
+                  id == ATTR_PROCESS || attribute == "process" -> process = text
                   element == "manifest" &&
                     (id == ATTR_VERSION_CODE || attribute == "versionCode") ->
                     versionCode =
@@ -422,11 +463,13 @@ internal data class ManifestSignals(
                     element,
                     qualify(packageName, name),
                     authorities = authorities?.split(';')?.filter { it.isNotBlank() }.orEmpty(),
+                    process = process,
                   )
               }
               if (element == "action" && name != null && open != null) actions += name
               if (element == "category" && name != null && open != null) categories += name
               if (element == "manifest") packageName = manifestPackage ?: ""
+              if (element == "application") applicationProcess = process
               if (
                 (element == "activity" || element == "activity-alias") &&
                   name != null &&
@@ -450,6 +493,7 @@ internal data class ManifestSignals(
         components,
         versionCode,
         versionName,
+        applicationProcess,
         hasCode,
       )
     }

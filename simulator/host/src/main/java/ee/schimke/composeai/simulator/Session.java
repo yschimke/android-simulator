@@ -291,7 +291,8 @@ public final class Session {
             }
           }
         });
-    DeviceBus.start(app.getPackageName());
+    // On the bus as its process: the package, or `<package>:remote` for another of its processes.
+    DeviceBus.start(AppProcesses.busAddress(), app.getPackageName());
     // What this app set while starting goes out now, and the apps already there answer.
     DeviceClipboard.joined();
     DeviceSettings.joined();

@@ -104,4 +104,132 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
       return null;
     }
   }
+
+  // -----------------------------------------------------------------------------------------------
+  // Package visibility (PackageVisibility): another app the app's <queries> does not name is hidden.
+
+  private static PackageManager.NameNotFoundException hidden(String packageName) {
+    return new PackageManager.NameNotFoundException(packageName);
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.PackageInfo getPackageInfo(String packageName, int flags)
+      throws PackageManager.NameNotFoundException {
+    if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
+      throw hidden(packageName);
+    }
+    return super.getPackageInfo(packageName, flags);
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+  @Override
+  protected android.content.pm.PackageInfo getPackageInfo(
+      String packageName,
+      @ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags)
+      throws PackageManager.NameNotFoundException {
+    if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
+      throw hidden(packageName);
+    }
+    return super.getPackageInfo(packageName, flags);
+  }
+
+  @Implementation
+  @Override
+  protected ApplicationInfo getApplicationInfo(String packageName, int flags)
+      throws PackageManager.NameNotFoundException {
+    if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
+      throw hidden(packageName);
+    }
+    return super.getApplicationInfo(packageName, flags);
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.TIRAMISU)
+  @Override
+  protected ApplicationInfo getApplicationInfo(
+      String packageName,
+      @ClassName("android.content.pm.PackageManager$ApplicationInfoFlags") Object flags)
+      throws PackageManager.NameNotFoundException {
+    if (ee.schimke.composeai.simulator.PackageVisibility.hidden(packageName)) {
+      throw hidden(packageName);
+    }
+    return super.getApplicationInfo(packageName, flags);
+  }
+
+  @Implementation
+  @Override
+  public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(int flags) {
+    java.util.List<android.content.pm.PackageInfo> all = super.getInstalledPackages(flags);
+    all.removeIf(p -> ee.schimke.composeai.simulator.PackageVisibility.hidden(p.packageName));
+    return all;
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<ApplicationInfo> getInstalledApplications(int flags) {
+    java.util.List<ApplicationInfo> all = super.getInstalledApplications(flags);
+    all.removeIf(a -> ee.schimke.composeai.simulator.PackageVisibility.hidden(a.packageName));
+    return all;
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(
+      android.content.Intent intent, int flags) {
+    return ee.schimke.composeai.simulator.PackageVisibility.filter(
+        super.queryIntentActivities(intent, flags));
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentServices(
+      android.content.Intent intent, int flags) {
+    return ee.schimke.composeai.simulator.PackageVisibility.filter(
+        super.queryIntentServices(intent, flags));
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryBroadcastReceivers(
+      android.content.Intent intent, int flags) {
+    return ee.schimke.composeai.simulator.PackageVisibility.filter(
+        super.queryBroadcastReceivers(intent, flags));
+  }
+
+  @Implementation
+  @Override
+  protected java.util.List<android.content.pm.ResolveInfo> queryIntentContentProviders(
+      android.content.Intent intent, int flags) {
+    return ee.schimke.composeai.simulator.PackageVisibility.filter(
+        super.queryIntentContentProviders(intent, flags));
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.ResolveInfo resolveActivity(android.content.Intent intent, int flags) {
+    android.content.pm.ResolveInfo info = super.resolveActivity(intent, flags);
+    return ee.schimke.composeai.simulator.PackageVisibility.hidden(
+            ee.schimke.composeai.simulator.PackageVisibility.packageOf(info))
+        ? null
+        : info;
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.ResolveInfo resolveService(android.content.Intent intent, int flags) {
+    android.content.pm.ResolveInfo info = super.resolveService(intent, flags);
+    return ee.schimke.composeai.simulator.PackageVisibility.hidden(
+            ee.schimke.composeai.simulator.PackageVisibility.packageOf(info))
+        ? null
+        : info;
+  }
+
+  @Implementation
+  @Override
+  protected android.content.pm.ProviderInfo resolveContentProvider(String authority, int flags) {
+    android.content.pm.ProviderInfo info = super.resolveContentProvider(authority, flags);
+    return info != null && ee.schimke.composeai.simulator.PackageVisibility.hidden(info.packageName)
+        ? null
+        : info;
+  }
 }

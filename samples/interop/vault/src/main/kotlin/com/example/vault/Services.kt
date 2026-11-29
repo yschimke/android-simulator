@@ -45,6 +45,20 @@ class VaultService : Service() {
       override fun askAgain(question: IVaultQuestion): String =
         "again: ${question.answer("call me back")}"
 
+      override fun openReport(): android.os.ParcelFileDescriptor {
+        val report = File(filesDir, "report.txt").apply { writeText("the vault's report") }
+        return android.os.ParcelFileDescriptor.open(
+          report,
+          android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+        )
+      }
+
+      override fun writeInto(target: android.os.ParcelFileDescriptor) {
+        android.os.ParcelFileDescriptor.AutoCloseOutputStream(target).use {
+          it.write("written by vault".toByteArray())
+        }
+      }
+
       override fun listen(callback: IVaultCallback, on: Boolean): Int {
         if (on) listeners.register(callback) else listeners.unregister(callback)
         return listeners.registeredCallbackCount
@@ -109,4 +123,53 @@ class HiddenService : Service() {
 /** Exported behind a signature permission the client does not hold. */
 class LockedService : Service() {
   override fun onBind(intent: Intent): IBinder = Binder()
+}
+
+/**
+ * Sends the `PendingIntent` in its start's `pending` extra, as the app that made it would be sent
+ * one by another app: with a fill-in intent naming who sent it and who made it.
+ */
+class FireService : Service() {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val pending = intent?.getParcelableExtra("pending", android.app.PendingIntent::class.java)
+    Log.i(NotesProvider.TAG, "fire $pending from ${pending?.creatorPackage}")
+    try {
+      repeat(intent?.getIntExtra("times", 1) ?: 1) {
+        val fillIn =
+          Intent()
+            .putExtra("firedBy", packageName)
+            .putExtra("creator", pending?.creatorPackage)
+            // What the vault, holding it, sees of its mutability.
+            .putExtra("holderImmutable", pending?.isImmutable)
+        val permission = intent?.getStringExtra("permission")
+        if (permission != null) {
+          // Only to receivers that hold [permission].
+          pending?.send(this, intent.getIntExtra("code", 0), fillIn, null, null, permission)
+        } else if (intent?.getBooleanExtra("finished", false) == true) {
+          // With a completion callback: it tells the app that handed it over.
+          pending?.send(
+            this,
+            intent.getIntExtra("code", 0),
+            fillIn,
+            { sent, _, _, _, _ ->
+              sendBroadcast(
+                Intent("com.example.client.FIRE_FINISHED").setPackage(sent.creatorPackage),
+              )
+            },
+            null,
+          )
+        } else {
+          pending?.send(this, intent?.getIntExtra("code", 0) ?: 0, fillIn)
+        }
+      }
+    } catch (e: android.app.PendingIntent.CanceledException) {
+      Log.w(NotesProvider.TAG, "fire: cancelled", e)
+      // Tells the app that handed it over that it was cancelled.
+      sendBroadcast(Intent("com.example.client.FIRE_CANCELED").setPackage(pending?.creatorPackage))
+    }
+    stopSelf(startId)
+    return START_NOT_STICKY
+  }
+
+  override fun onBind(intent: Intent): IBinder? = null
 }

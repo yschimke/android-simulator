@@ -521,6 +521,10 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       }
       hostAbis();
       nativeLibraryDir(app);
+      // Which of the app's processes this is, and their shared data directory, before a file opens.
+      AppProcesses.install(app);
+      // Its services in its other processes, and other apps', from its onCreate on.
+      DeviceServices.install(app);
       Logcat.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();
@@ -536,10 +540,13 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
         keyguard.setIsDeviceSecure(true);
         keyguard.setIsKeyguardSecure(true);
       }
-      int restored = AppFiles.restore(app);
+      // The app's default process restores its data; its other processes share that directory.
+      int restored = AppProcesses.isMain() ? AppFiles.restore(app) : 0;
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
       NetworkSim.connect(app);
       Permissions.grantInstallTime(app);
+      // Another of the app's processes: the runtime grants its default process made, one uid's.
+      AppProcesses.applySharedPermissions(app);
       bluetoothOn(app);
       watchFeature(app);
       formFactorFeatures(app);

@@ -111,11 +111,11 @@ class ClientActivity : ComponentActivity() {
       packageName,
     )
 
-    var changes = 0
+    val changes = java.util.concurrent.atomic.AtomicInteger()
     val observer =
       object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-          changes++
+          changes.incrementAndGet()
         }
       }
     resolver.registerContentObserver(NOTES, true, observer)
@@ -182,11 +182,48 @@ class ClientActivity : ComponentActivity() {
       null,
     )
     expect("provider delete", resolver.delete(Uri.withAppendedPath(NOTES, "$id"), null, null), 1)
+    expectThrows<SecurityException>("provider path permission the client lacks") {
+      resolver.query(Uri.parse("content://$NotesAuthorityName/private"), null, null, null, null)
+    }
+    expect(
+      "permission: another app's dangerous one is not granted at install",
+      checkSelfPermission("com.example.vault.permission.READ_DIARY"),
+      android.content.pm.PackageManager.PERMISSION_DENIED,
+    )
+    expect(
+      "permission: another app's signature one, same signer",
+      checkSelfPermission("com.example.vault.permission.SAME_SIGNER"),
+      android.content.pm.PackageManager.PERMISSION_GRANTED,
+    )
+    // A third app, which the client's <queries> does not name (the e2e run installs one).
+    expectThrows<android.content.pm.PackageManager.NameNotFoundException>(
+      "visibility: an app not in <queries> is hidden",
+    ) {
+      packageManager.getPackageInfo("com.example.multi", 0)
+    }
+    check("visibility: installed packages") {
+      val names = packageManager.getInstalledPackages(0).map { it.packageName }
+      require(VAULT in names && "com.example.multi" !in names) { "$names" }
+      names.size
+    }
     main.postDelayed(
       {
-        resolver.unregisterContentObserver(observer)
-        report(changes >= 3, "provider ContentObserver across apps", "$changes changes")
-        done("providers")
+        // The vault's changes come over the device bus, in real time, which the main thread's
+        // clock may have run ahead of: up to five seconds more for them, off the main thread.
+        Thread {
+          val until = System.currentTimeMillis() + 5000
+          while (changes.get() < 3 && System.currentTimeMillis() < until) Thread.sleep(50)
+          main.post {
+            resolver.unregisterContentObserver(observer)
+            report(
+              changes.get() >= 3,
+              "provider ContentObserver across apps",
+              "${changes.get()} changes",
+            )
+            done("providers")
+          }
+        }
+          .start()
       },
       1500,
     )
@@ -268,6 +305,38 @@ class ClientActivity : ComponentActivity() {
               .getOrElse { it },
             "again: 42",
           )
+          check("fd: read a file the vault opened") {
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(vault.openReport()).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == "the vault's report") { text }
+            text
+          }
+          check("fd: the vault writes into the client's file") {
+            val file = File(filesDir, "from-vault.txt")
+            val pfd =
+              android.os.ParcelFileDescriptor.open(
+                file,
+                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY or
+                  android.os.ParcelFileDescriptor.MODE_CREATE or
+                  android.os.ParcelFileDescriptor.MODE_TRUNCATE,
+              )
+            vault.writeInto(pfd)
+            pfd.close()
+            require(file.readText() == "written by vault") { file.readText() }
+          }
+          check("fd: a pipe the vault writes into") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            vault.writeInto(write)
+            write.close()
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == "written by vault") { text }
+            text
+          }
           val listener =
             object : IVaultCallback.Stub() {
               override fun onPong(text: String?) {}
@@ -402,7 +471,7 @@ class ClientActivity : ComponentActivity() {
           android.content.pm.PackageManager.GET_PROVIDERS or
             android.content.pm.PackageManager.GET_SERVICES,
         )
-      require(info.services!!.size == 5) { "services ${info.services?.map { it.name }}" }
+      require(info.services!!.size == 6) { "services ${info.services?.map { it.name }}" }
       require(packageManager.resolveContentProvider("com.example.vault.notes", 0) != null) {
         "no notes provider"
       }
@@ -476,6 +545,327 @@ class ClientActivity : ComponentActivity() {
   private fun startPick() {
     begin()
     pickSecret.launch(Intent(PICK_SECRET).putExtra("name", "door"))
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Broadcasts, the clipboard and settings, shared with another app
+
+  private var settingChanges = 0
+  private var clipChanges = 0
+
+  private fun heard(): List<String> =
+    contentResolver.call(NotesAuthority, "heard", null, null)!!.getStringArrayList("lines")!!
+
+  private fun broadcasts() {
+    begin()
+    sendBroadcast(Intent("com.example.interop.HELLO").putExtra("text", "hi"))
+    sendBroadcast(
+      Intent("com.example.interop.HELLO").putExtra("text", "guarded"),
+      "com.example.client.permission.HEAR",
+    )
+    sendBroadcast(Intent("com.example.interop.PRIVATE"))
+    sendBroadcast(Intent("com.example.vault.PING").putExtra("how", "implicit"))
+    sendBroadcast(Intent("com.example.vault.PING").setPackage(VAULT).putExtra("how", "explicit"))
+    // A third app's receiver in its :remote process (the e2e run checks it heard).
+    sendBroadcast(
+      Intent()
+        .setComponent(ComponentName("com.example.multi", "com.example.multi.RemoteReceiver"))
+        .putExtra("text", "from client"),
+    )
+    // ...and ordered: the chain reaches it in :remote too.
+    sendOrderedBroadcast(
+      Intent()
+        .setComponent(ComponentName("com.example.multi", "com.example.multi.RemoteReceiver"))
+        .putExtra("text", "ordered from client"),
+      null,
+    )
+    @Suppress("DEPRECATION")
+    sendStickyBroadcast(Intent("com.example.interop.STICKY").putExtra("text", "stuck"))
+    // The client's own ordered receiver, below the vault's (priority 10).
+    var ownOrdered = 0
+    val own =
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          ownOrdered++
+          resultData = "$resultData,client"
+        }
+      }
+    registerReceiver(
+      own,
+      android.content.IntentFilter("com.example.interop.ORDERED"),
+      RECEIVER_EXPORTED,
+    )
+    val finals = mutableListOf<String?>()
+    fun ordered(abort: Boolean) =
+      sendOrderedBroadcast(
+        Intent("com.example.interop.ORDERED").putExtra("abort", abort),
+        null,
+        object : android.content.BroadcastReceiver() {
+          override fun onReceive(context: Context, intent: Intent) {
+            finals += resultData
+          }
+        },
+        main,
+        0,
+        "start",
+        null,
+      )
+    ordered(abort = false)
+    ordered(abort = true)
+    getSystemService(android.content.ClipboardManager::class.java)
+      .setPrimaryClip(android.content.ClipData.newPlainText("client", "from client"))
+    main.postDelayed(
+      {
+        val heard = runCatching { heard() }.getOrElse { listOf("$it") }
+        expect(
+          "broadcast: implicit reaches the vault's runtime receiver",
+          "hello hi" in heard,
+          true,
+        )
+        expect(
+          "broadcast: not to a receiver without its permission",
+          "hello guarded" in heard,
+          false,
+        )
+        expect("broadcast: not to a receiver not exported", "private" in heard, false)
+        expect(
+          "broadcast: explicit reaches the vault's manifest receiver",
+          "ping explicit" in heard,
+          true,
+        )
+        expect(
+          "broadcast: implicit does not reach a manifest receiver",
+          "ping implicit" in heard,
+          false,
+        )
+        expect("broadcast: ordered, priority first", finals.getOrNull(0), "start,vault,client")
+        expect("broadcast: ordered, aborted by the vault", finals.getOrNull(1), "start,vault")
+        expect("broadcast: the aborted one skips the client's receiver", ownOrdered, 1)
+        unregisterReceiver(own)
+        expect(
+          "broadcast: sticky, for a receiver registered later",
+          contentResolver.call(NotesAuthority, "sticky", null, null)?.getString("text"),
+          "stuck",
+        )
+        expect(
+          "clipboard: hidden from the vault in the background",
+          contentResolver.call(NotesAuthority, "clip", null, null)?.getString("text"),
+          null,
+        )
+        val before = clipChanges
+        contentResolver.call(NotesAuthority, "setClip", "from vault", null)
+        main.postDelayed(
+          {
+            expect(
+              "clipboard: the vault's clip, read on screen",
+              getSystemService(android.content.ClipboardManager::class.java)
+                .primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+              "from vault",
+            )
+            expect("clipboard: the client's listener heard it", clipChanges > before, true)
+            expect(
+              "settings: a global setting written through the vault",
+              android.provider.Settings.Global.getString(contentResolver, "interop_flag"),
+              "on",
+            )
+            expect("settings: the client's observer heard it", settingChanges > 0, true)
+            expect(
+              "settings: the vault reads it too",
+              contentResolver
+                .call(NotesAuthority, "setting", "interop_flag", null)
+                ?.getString("value"),
+              "on",
+            )
+            done("broadcasts")
+          },
+          1000,
+        )
+      },
+      2000,
+    )
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // PendingIntents handed to another app
+
+  private fun fire(
+    pending: android.app.PendingIntent,
+    code: Int = 0,
+    finished: Boolean = false,
+    permission: String? = null,
+  ) {
+    startService(
+      vaultIntent("FireService")
+        .putExtra("pending", pending)
+        .putExtra("code", code)
+        .putExtra("finished", finished)
+        .putExtra("permission", permission),
+    )
+  }
+
+  private fun guarded(requestCode: Int, mine: String) =
+    android.app.PendingIntent.getBroadcast(
+      this,
+      requestCode,
+      Intent(this, GuardedReceiver::class.java).putExtra("mine", mine),
+      android.app.PendingIntent.FLAG_IMMUTABLE,
+    )
+
+  private fun pendingIntents() {
+    begin()
+    Callbacks.broadcast = null
+    Callbacks.activity = null
+    Callbacks.result = null
+    Callbacks.oneShot = 0
+    Callbacks.guarded.clear()
+    val flags =
+      android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+    var finished = false
+    registerReceiver(
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          finished = true
+        }
+      },
+      android.content.IntentFilter("com.example.client.FIRE_FINISHED"),
+      RECEIVER_EXPORTED,
+    )
+    check("PendingIntent broadcast handed over") {
+      fire(
+        android.app.PendingIntent.getBroadcast(
+          this,
+          1,
+          Intent(this, CallbackReceiver::class.java).putExtra("mine", "kept"),
+          flags,
+        ),
+        finished = true,
+      )
+    }
+    check("PendingIntent activity handed over") {
+      fire(
+        android.app.PendingIntent.getActivity(
+          this,
+          2,
+          Intent(this, CallbackActivity::class.java).putExtra("mine", "kept"),
+          flags,
+        ),
+      )
+    }
+    var canceled = false
+    registerReceiver(
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          canceled = true
+        }
+      },
+      android.content.IntentFilter("com.example.client.FIRE_CANCELED"),
+      RECEIVER_EXPORTED,
+    )
+    check("PendingIntent cancelled before it is sent") {
+      val pending =
+        android.app.PendingIntent.getBroadcast(
+          this,
+          3,
+          Intent(this, CallbackReceiver::class.java).putExtra("mine", "cancelled"),
+          flags,
+        )
+      pending.cancel()
+      fire(pending)
+    }
+    check("one-shot PendingIntent sent twice") {
+      startService(
+        vaultIntent("FireService")
+          .putExtra(
+            "pending",
+            android.app.PendingIntent.getBroadcast(
+              this,
+              4,
+              Intent(this, OneShotReceiver::class.java),
+              android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            ),
+          )
+          .putExtra("times", 2),
+      )
+    }
+    check("PendingIntent sent with a receiver permission") {
+      // The client holds WRITE_NOTES, but not the vault's LOCKED.
+      fire(guarded(5, "held"), permission = "com.example.vault.permission.WRITE_NOTES")
+      fire(guarded(6, "not held"), permission = "com.example.vault.permission.LOCKED")
+    }
+    expectThrows<android.app.PendingIntent.CanceledException>(
+      "createPendingResult cancelled, then sent",
+    ) {
+      createPendingResult(PENDING_RESULT + 1, Intent(), flags).apply { cancel() }.send()
+    }
+    expectThrows<android.app.PendingIntent.CanceledException>(
+      "createPendingResult one-shot, sent twice",
+    ) {
+      val once =
+        createPendingResult(
+          PENDING_RESULT + 2,
+          Intent(),
+          android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+      once.send()
+      once.send()
+    }
+    check("createPendingResult handed over") {
+      fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
+    }
+    main.postDelayed(
+      {
+        val broadcast = Callbacks.broadcast
+        expect(
+          "PendingIntent broadcast sent by the vault",
+          broadcast?.getStringExtra("firedBy"),
+          VAULT,
+        )
+        expect(
+          "PendingIntent broadcast keeps its extras",
+          broadcast?.getStringExtra("mine"),
+          "kept",
+        )
+        expect(
+          "PendingIntent creator seen by the vault",
+          broadcast?.getStringExtra("creator"),
+          packageName,
+        )
+        expect(
+          "PendingIntent mutable as the vault holds it",
+          broadcast?.getBooleanExtra("holderImmutable", true),
+          false,
+        )
+        val activity = Callbacks.activity
+        expect(
+          "PendingIntent activity started by the vault",
+          activity?.getStringExtra("firedBy"),
+          VAULT,
+        )
+        expect("PendingIntent activity keeps its extras", activity?.getStringExtra("mine"), "kept")
+        val result = Callbacks.result
+        expect("PendingIntent cancelled: the vault's send() threw", canceled, true)
+        expect("one-shot PendingIntent ran once", Callbacks.oneShot, 1)
+        expect("PendingIntent send's OnFinished called in the vault", finished, true)
+        expect(
+          "PendingIntent receiver permission: only the receiver holding it",
+          Callbacks.guarded.sorted(),
+          listOf("held"),
+        )
+        expect("createPendingResult code", result?.first, RESULT_OK)
+        expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
+        done("pending")
+      },
+      2500,
+    )
+  }
+
+  @Deprecated("createPendingResult answers through onActivityResult")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == PENDING_RESULT) Callbacks.result = resultCode to data
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -622,6 +1012,24 @@ class ClientActivity : ComponentActivity() {
       val text = contentResolver.openInputStream(granted)!!.use { it.readBytes().decodeToString() }
       require(text == "granted to you") { text }
       text
+    }
+    check("MediaStore: another app's download, granted write-only") {
+      val uri =
+        Uri.parse(
+          contentResolver
+            .call(NotesAuthority, "grantWriteOnly", "write-only.txt", null)!!
+            .getString("uri"),
+        )
+      contentResolver.openOutputStream(uri, "w")!!.use {
+        it.write("client wrote this".toByteArray())
+      }
+      val back =
+        contentResolver.call(NotesAuthority, "readUri", uri.toString(), null)!!.getString("text")
+      require(back == "client wrote this") { "the vault read <$back>" }
+      require(runCatching { contentResolver.openInputStream(uri) }.isFailure) {
+        "readable without a read grant"
+      }
+      back
     }
     check("MediaStore move by RELATIVE_PATH") {
       val uri =
@@ -787,6 +1195,18 @@ class ClientActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    contentResolver.registerContentObserver(
+      android.provider.Settings.Global.getUriFor("interop_flag"),
+      false,
+      object : ContentObserver(main) {
+        override fun onChange(selfChange: Boolean) {
+          settingChanges++
+        }
+      },
+    )
+    getSystemService(android.content.ClipboardManager::class.java).addPrimaryClipChangedListener {
+      clipChanges++
+    }
     log = TextView(this).apply { setTextColor(Color.WHITE) }
     fun button(text: String, action: () -> Unit) =
       Button(this).apply {
@@ -806,6 +1226,8 @@ class ClientActivity : ComponentActivity() {
             addView(button("Echo", ::startEcho))
             addView(button("Pick secret", ::startPick))
             addView(button("Storage", ::storage))
+            addView(button("Pending intents", ::pendingIntents))
+            addView(button("Broadcasts", ::broadcasts))
             addView(button("Open document") { openDocument.launch(arrayOf("text/plain")) })
             addView(button("Create document") { createDocument.launch("report.txt") })
             addView(button("Open tree") { openTree.launch(null) })
@@ -818,6 +1240,7 @@ class ClientActivity : ComponentActivity() {
 
   companion object {
     const val TAG = "Interop"
+    const val PENDING_RESULT = 77
     const val VAULT = "com.example.vault"
     const val VAULT_BIND = "com.example.vault.action.BIND"
     const val PICK_SECRET = "com.example.vault.action.PICK_SECRET"

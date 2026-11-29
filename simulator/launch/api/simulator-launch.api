@@ -53,14 +53,17 @@ public final class ee/schimke/composeai/simulator/launch/ApkConverter {
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorApp {
-	public fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;)V
+	public fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public final fun component2 ()Ljava/lang/String;
-	public final fun copy (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/AppSimulatorApp;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorApp;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/AppSimulatorApp;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorApp;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDevice ()Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public final fun getPackageName ()Ljava/lang/String;
+	public final fun getProcess ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -91,8 +94,8 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch$Companion;
 	public static final field DEFAULT_SDK I
 	public static final field MIN_SDK I
-	public fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;Z)V
-	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZ)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Z
@@ -101,8 +104,9 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public final fun component6 ()Ljava/util/Map;
 	public final fun component7 ()Ljava/util/Map;
 	public final fun component8 ()Z
-	public final fun copy (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;Z)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
+	public final fun component9 ()Z
+	public final fun copy (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZ)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApks ()Ljava/util/Map;
 	public final fun getBundle ()Ljava/util/List;
@@ -111,6 +115,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public final fun getLazyInstalls ()Z
 	public final fun getMaxHeap ()Ljava/lang/String;
 	public final fun getNetwork ()Ljava/lang/String;
+	public final fun getOneProcess ()Z
 	public final fun getProperties ()Ljava/util/Map;
 	public final fun getSdk ()I
 	public fun hashCode ()I
@@ -196,12 +201,16 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DATALAYER_NODE Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_BACKGROUND Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_BUS Ljava/lang/String;
+	public static final field PROPERTY_DEVICE_ONE_PROCESS Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_PEERS Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_SDCARD Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
 	public static final field PROPERTY_NETWORK Ljava/lang/String;
 	public static final field PROPERTY_NO_LAUNCH Ljava/lang/String;
+	public static final field PROPERTY_PROCESS Ljava/lang/String;
+	public static final field PROPERTY_PROCESSES Ljava/lang/String;
+	public static final field PROPERTY_PROCESS_DATA Ljava/lang/String;
 	public static final field PROPERTY_QUALIFIERS Ljava/lang/String;
 	public static final field PROPERTY_SHOW_AGENT Ljava/lang/String;
 	public final fun baseProperties (ILjava/lang/String;Ljava/lang/String;)Ljava/util/LinkedHashMap;
