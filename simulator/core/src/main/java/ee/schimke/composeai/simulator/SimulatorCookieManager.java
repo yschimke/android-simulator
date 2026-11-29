@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.chromium.Chromium;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.RoboCookieManager;

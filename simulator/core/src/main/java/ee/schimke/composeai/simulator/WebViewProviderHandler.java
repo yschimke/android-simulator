@@ -1,5 +1,7 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.chromium.Cdp;
+import ee.schimke.composeai.chromium.Chromium;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
@@ -71,7 +73,7 @@ import org.json.JSONObject;
  *
  * <p>Calls that drive the page run in order on the view's engine thread, so the main thread never
  * waits on Chromium except where an answer is due at once (the accessibility nodes, and a picture
- * after a touch). The page's events come back on Chromium's socket thread and are posted to the
+ * after a touch). The page's events come back on the connection's events thread and are posted to the
  * main thread, where the app's {@link WebViewClient} and {@link WebChromeClient} hear them as on a
  * device; {@code shouldInterceptRequest} and {@code @JavascriptInterface} methods run on threads of
  * their own, as there.
@@ -955,7 +957,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   }
 
   // -------------------------------------------------------------------------------------------
-  // The page's events, on Chromium's socket thread
+  // The page's events, on the connection's events thread
 
   @Override
   public void frame(byte[] jpeg, JSONObject metadata) {

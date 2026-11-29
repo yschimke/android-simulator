@@ -1,5 +1,9 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.chromium.Cdp;
+import ee.schimke.composeai.chromium.Chromium;
+import ee.schimke.composeai.chromium.ExternalNavigations;
+import ee.schimke.composeai.chromium.WebSchemes;
 import static ee.schimke.composeai.simulator.ChromiumTab.json;
 
 import java.nio.charset.StandardCharsets;
@@ -27,7 +31,7 @@ import org.json.JSONObject;
  * main frame the page starts (a link, a script's {@code location}, a form, a server's redirect) is
  * paused and handed to {@link Client#request}, which continues, fulfils or fails it. A navigation to
  * a scheme that is not the web's never reaches Chromium's own handling (the device browser's guard,
- * {@link ChromiumTab#GUARD_SCRIPT}) and comes to {@link Client#external}. {@code
+ * {@link ExternalNavigations#GUARD_SCRIPT}) and comes to {@link Client#external}. {@code
  * file:///android_asset/} and the Java bridge's synchronous calls are paused the same way; with
  * {@link #interceptAll} so is every request, for {@code shouldInterceptRequest}.
  *
@@ -37,7 +41,7 @@ import org.json.JSONObject;
  */
 final class WebViewTab implements AutoCloseable {
 
-  /** What the page does. Called on the CDP receiver thread: post, never block. */
+  /** What the page does. Called on the connection's events thread: post or send, never wait for an answer. */
   interface Client {
     /** A new picture of the viewport (JPEG) and its scroll metadata. */
     void frame(byte[] jpeg, JSONObject metadata);
@@ -341,10 +345,10 @@ final class WebViewTab implements AutoCloseable {
     cdp.call(session, "Network.enable", null);
     cdp.call(session, "Runtime.enable", null);
     cdp.call(session, "Page.setLifecycleEventsEnabled", json("enabled", Boolean.TRUE));
-    cdp.call(session, "Runtime.addBinding", json("name", ChromiumTab.BINDING));
+    cdp.call(session, "Runtime.addBinding", json("name", ExternalNavigations.BINDING));
     cdp.call(session, "Runtime.addBinding", json("name", BRIDGE_BINDING));
     cdp.call(
-        session, "Page.addScriptToEvaluateOnNewDocument", json("source", ChromiumTab.GUARD_SCRIPT));
+        session, "Page.addScriptToEvaluateOnNewDocument", json("source", ExternalNavigations.GUARD_SCRIPT));
     tab.fetchPatterns();
     cdp.call("", "Target.setDiscoverTargets", json("discover", Boolean.TRUE));
     tab.userAgent(userAgent);
@@ -834,7 +838,7 @@ final class WebViewTab implements AutoCloseable {
       case "Fetch.requestPaused" -> paused(params);
       case "Runtime.bindingCalled" -> {
         String name = params.optString("name");
-        if (ChromiumTab.BINDING.equals(name)) {
+        if (ExternalNavigations.BINDING.equals(name)) {
           external(params.optString("payload"), false, true, true);
         } else if (BRIDGE_BINDING.equals(name)) {
           client.bridge(params.optString("payload"));
@@ -990,7 +994,7 @@ final class WebViewTab implements AutoCloseable {
 
   /** [target] goes to the client once, however many of Chromium's events report it. */
   private void external(String target, boolean redirect, boolean main, boolean guarded) {
-    if (target == null || target.isEmpty() || BrowserUrls.isWeb(target)) return;
+    if (target == null || target.isEmpty() || WebSchemes.isWeb(target)) return;
     if (target.startsWith("file:")) return;
     if (!guarded && target.equals(lastExternal)) {
       lastExternal = null;
@@ -1021,7 +1025,7 @@ final class WebViewTab implements AutoCloseable {
           }
         }
       }
-      if (location != null && !BrowserUrls.isWeb(location) && !location.startsWith("file:")) {
+      if (location != null && !WebSchemes.isWeb(location) && !location.startsWith("file:")) {
         cdp.send(
             session, "Fetch.failRequest", json("requestId", requestId, "errorReason", "Aborted"));
         external(location, true, isMainFrame(params.optString("frameId")), true);
