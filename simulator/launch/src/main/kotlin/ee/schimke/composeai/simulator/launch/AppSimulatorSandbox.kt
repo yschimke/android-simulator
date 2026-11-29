@@ -20,17 +20,34 @@ public sealed class AppSimulatorNetwork {
   public object None : AppSimulatorNetwork()
 
   /**
-   * Through the proxy, to [allowHosts] (exactly, or as a suffix after a dot; empty for any public
-   * host). The host's own loopback is never reachable, and with [blockPrivateNetworks] (the default
-   * here, unlike the desktop's) neither are private, link-local or shared addresses: the server's
-   * neighbours and its cloud's metadata service.
+   * Through the proxy, to [allowHosts] (exactly, or as a suffix after a dot), at [ports]. An empty
+   * list is refused unless [anyHost] says every public host is meant: forgetting the list never
+   * opens the network. The host's own loopback and addresses are never reachable, and with
+   * [blockPrivateNetworks] (the default here, unlike the desktop's) neither are private, link-local
+   * or shared addresses: the server's neighbours and its cloud's metadata service.
    */
   public data class Proxy(
     public val allowHosts: Set<String> = emptySet(),
     public val blockPrivateNetworks: Boolean = true,
     /** Told each host the proxy refused. */
     public val onRefused: (String) -> Unit = {},
-  ) : AppSimulatorNetwork()
+    /** The ports an allowed host is reached at: HTTP's and HTTPS's. */
+    public val ports: Set<Int> = WEB_PORTS,
+    /** With an empty [allowHosts], every public host. */
+    public val anyHost: Boolean = false,
+  ) : AppSimulatorNetwork() {
+    init {
+      require(allowHosts.isNotEmpty() || anyHost) {
+        "a proxy network names the hosts it allows (or says anyHost); AppSimulatorNetwork.None " +
+          "is no network"
+      }
+      require(ports.isNotEmpty() && ports.all { it in 1..65535 }) { "ports are 1..65535" }
+    }
+
+    public companion object {
+      public val WEB_PORTS: Set<Int> = setOf(80, 443)
+    }
+  }
 }
 
 /**
@@ -121,6 +138,7 @@ public class AppSimulatorSandbox(
             allow = it.allowHosts.map(String::lowercase).toSet(),
             onBlocked = it.onRefused,
             blockPrivateNetworks = it.blockPrivateNetworks,
+            ports = it.ports,
           )
           .start()
       }

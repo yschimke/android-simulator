@@ -59,4 +59,28 @@ class SandboxFilesTest {
     }
     assertFalse(stolen.exists())
   }
+
+  @Test
+  fun `deleting a tree goes through directories the app made unreadable`() {
+    val shared = File(root, "shared").apply { mkdirs() }
+    val locked = File(shared, "home/locked").apply { mkdirs() }
+    File(locked, "inner").mkdirs()
+    File(locked, "inner/blob").writeText("x".repeat(1024))
+    link(File(locked, "escape"), outside)
+    // chmod 000 on both: left on disk for good before (audit F-07).
+    File(locked, "inner").setReadable(false, false)
+    File(locked, "inner").setExecutable(false, false)
+    Files.setPosixFilePermissions(locked.toPath(), emptySet())
+    SandboxFiles.deleteTree(shared)
+    assertFalse(shared.exists())
+    assertEquals("secret", canary.readText())
+  }
+
+  @Test
+  fun `deleting a tree that is itself a link deletes the link`() {
+    val linked = link(File(root, "shared"), outside)
+    SandboxFiles.deleteTree(linked)
+    assertFalse(linked.toPath().let { Files.exists(it, java.nio.file.LinkOption.NOFOLLOW_LINKS) })
+    assertEquals("secret", canary.readText())
+  }
 }

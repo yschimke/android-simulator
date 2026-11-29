@@ -51,7 +51,22 @@ public class SandboxProxy(
    * apps turns it on.
    */
   private val blockPrivateNetworks: Boolean = false,
+  /**
+   * The ports the app may reach on an allowed host; null for any. A server running other people's
+   * apps passes 80 and 443: `CONNECT mail.example.com:25` is a tunnel like any other.
+   */
+  private val ports: Set<Int>? = null,
 ) : AutoCloseable {
+
+  /** The proxy as it was before [ports]: kept for binary compatibility. */
+  public constructor(
+    socket: File,
+    allow: Set<String>,
+    hostPorts: Set<Int>,
+    onBlocked: (String) -> Unit,
+    proxies: ProxySelector?,
+    blockPrivateNetworks: Boolean,
+  ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, null)
 
   /** Per host the app asked for: connections made, and refused. */
   public class HostStats {
@@ -67,9 +82,23 @@ public class SandboxProxy(
 
   private val table = ConcurrentHashMap<String, HostStats>()
 
-  /** Each host the app asked for, lower case, and what came of it. */
+  /** What came of the hosts asked for once [MAX_HOSTS] had their own entry. */
+  private val others = HostStats()
+
+  /**
+   * Each host the app asked for, lower case, and what came of it: the first [MAX_HOSTS] of them,
+   * since the app chooses the names. The rest are counted together under [OTHER_HOSTS].
+   */
   public val hosts: Map<String, HostStats>
-    get() = table
+    get() =
+      if (others.connections + others.refused == 0L) table else table + (OTHER_HOSTS to others)
+
+  private fun statsFor(host: String): HostStats =
+    table[host]
+      ?: if (table.size >= MAX_HOSTS) others else table.computeIfAbsent(host) { HostStats() }
+
+  /** Connections being served; one past [MAX_CONNECTIONS] is closed as it arrives. */
+  private val slots = java.util.concurrent.Semaphore(MAX_CONNECTIONS)
 
   private val server: ServerSocketChannel =
     ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
@@ -84,13 +113,35 @@ public class SandboxProxy(
     pool.execute {
       while (server.isOpen) {
         val client = runCatching { server.accept() }.getOrNull() ?: break
-        pool.execute {
-          runCatching {
-            serve(ChannelStreams.input(client), ChannelStreams.output(client)) {
-              client.shutdownOutput()
-            }
-          }
+        // Each connection is two threads here, and the app chooses how many it opens.
+        if (!slots.tryAcquire()) {
           runCatching { client.close() }
+          continue
+        }
+        pool.execute {
+          // A request head not sent in time holds a thread for nothing: the connection is closed.
+          val headRead = java.util.concurrent.atomic.AtomicBoolean(false)
+          val deadline =
+            DEADLINES.schedule(
+              { if (!headRead.get()) runCatching { client.close() } },
+              HEAD_TIMEOUT_MS,
+              java.util.concurrent.TimeUnit.MILLISECONDS,
+            )
+          try {
+            runCatching {
+              serve(
+                ChannelStreams.input(client),
+                ChannelStreams.output(client),
+                onHead = { headRead.set(true) },
+              ) {
+                client.shutdownOutput()
+              }
+            }
+          } finally {
+            deadline.cancel(false)
+            runCatching { client.close() }
+            slots.release()
+          }
         }
       }
     }
@@ -107,8 +158,14 @@ public class SandboxProxy(
    * One client connection: a `CONNECT` tunnel, or one plain HTTP request. [endOutput] half-closes
    * the client's side, so a response that ends when the server closes ends for the app too.
    */
-  private fun serve(input: InputStream, output: OutputStream, endOutput: () -> Unit) {
+  private fun serve(
+    input: InputStream,
+    output: OutputStream,
+    onHead: () -> Unit = {},
+    endOutput: () -> Unit,
+  ) {
     val head = readHead(input) ?: return
+    onHead()
     val lines = head.split("\r\n")
     val (method, target) = lines.first().split(' ').let { it.getOrNull(0) to it.getOrNull(1) }
     if (method == null || target == null) return reply(output, 400, "Bad Request")
@@ -121,8 +178,10 @@ public class SandboxProxy(
     val port =
       if (connect) target.substringAfterLast(':').toIntOrNull() ?: 443
       else uri?.port?.takeIf { it > 0 } ?: 80
-    if (host.isNullOrEmpty()) return reply(output, 400, "Bad Request")
-    val stats = table.computeIfAbsent(host.lowercase()) { HostStats() }
+    if (host.isNullOrEmpty() || host.length > MAX_HOST_LENGTH) {
+      return reply(output, 400, "Bad Request")
+    }
+    val stats = statsFor(host.lowercase())
     val alias = host == HOST_ALIAS
     val refusal =
       when {
@@ -132,6 +191,7 @@ public class SandboxProxy(
         isLoopback(host) -> LOOPBACK_REFUSAL
         blockPrivateNetworks && isPrivateLiteral(host) -> PRIVATE_REFUSAL
         !allows(host) -> "$host is not on the app's --allow-host list"
+        ports != null && port !in ports -> "port $port is not one the app may reach"
         else -> null
       }
     if (refusal != null) {
@@ -184,12 +244,17 @@ public class SandboxProxy(
           if (remote.viaProxy) lines.first()
           else
             "$method ${uri!!.rawPath.ifEmpty { "/" }}${uri.rawQuery?.let { "?$it" } ?: ""} ${lines.first().substringAfterLast(' ')}"
+        // The host checked is the host asked: the client's own `Host` could name another site
+        // behind the same address (a CDN's), so it is replaced.
         val headers =
           lines.drop(1).filterNot {
             it.startsWith("Proxy-", ignoreCase = true) ||
               it.startsWith("Connection:", ignoreCase = true) ||
-              it.startsWith("Keep-Alive:", ignoreCase = true)
-          } + "Connection: close"
+              it.startsWith("Keep-Alive:", ignoreCase = true) ||
+              it.startsWith("Host:", ignoreCase = true)
+          } +
+            "Host: ${if (port == 80) authorityHost(host) else authority(host, port)}" +
+            "Connection: close"
         remote.output.write((listOf(requestLine) + headers).joinToString("\r\n").toByteArray())
         remote.output.write("\r\n\r\n".toByteArray())
         back.start()
@@ -230,6 +295,8 @@ public class SandboxProxy(
       // no later lookup can answer differently.
       if (resolved.isNullOrEmpty()) throw Refused("$host does not resolve here")
       if (resolved.any(::isPrivate)) throw Refused(PRIVATE_REFUSAL)
+      // This host's own addresses, public ones too: its services, by the address the world uses.
+      if (resolved.any(::isLocalInterface)) throw Refused(LOOPBACK_REFUSAL)
     }
     if (proxy == null) {
       val address = resolved?.firstOrNull() ?: throw java.net.UnknownHostException(host)
@@ -283,8 +350,35 @@ public class SandboxProxy(
         "service) are not the app's to reach"
 
     /** `host:port`, with an IPv6 address in brackets again, as an authority must have it. */
-    internal fun authority(host: String, port: Int): String =
-      if (':' in host) "[$host]:$port" else "$host:$port"
+    internal fun authority(host: String, port: Int): String = "${authorityHost(host)}:$port"
+
+    private fun authorityHost(host: String): String = if (':' in host) "[$host]" else host
+
+    /** The most connections served at once, per proxy (per jail). */
+    public const val MAX_CONNECTIONS: Int = 64
+
+    /** How many hosts [hosts] names; the rest are counted under [OTHER_HOSTS]. */
+    public const val MAX_HOSTS: Int = 256
+
+    /** [hosts]' entry for the hosts asked for beyond [MAX_HOSTS]. */
+    public const val OTHER_HOSTS: String = "(other hosts)"
+
+    /** The longest host name DNS allows. */
+    private const val MAX_HOST_LENGTH = 253
+
+    private const val HEAD_TIMEOUT_MS = 30_000L
+    private const val MAX_LINE = 8 * 1024
+
+    private val DEADLINES =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "sandbox-proxy-deadlines").apply { isDaemon = true }
+      }
+
+    /** Whether [address] is one of this machine's own interfaces' addresses. */
+    internal fun isLocalInterface(address: InetAddress): Boolean = runCatching {
+      java.net.NetworkInterface.getByInetAddress(address) != null
+    }
+      .getOrDefault(false)
 
     /** Whether [host] names the host's loopback without a lookup: `localhost`, or an address. */
     internal fun isLoopback(host: String): Boolean {
@@ -330,14 +424,34 @@ public class SandboxProxy(
       }
       val b = address.address.map { it.toInt() and 0xFF }
       return when (b.size) {
-        4 -> b[0] == 100 && b[1] in 64..127 || b[0] == 0
-        16 ->
+        4 ->
+          b[0] == 0 ||
+            (b[0] == 100 && b[1] in 64..127) ||
+            // IETF protocol assignments, benchmarking, the documentation blocks, and 240/4
+            // (reserved, with the broadcast address): none is a public host.
+            (b[0] == 192 && b[1] == 0 && b[2] in setOf(0, 2)) ||
+            (b[0] == 198 && b[1] in 18..19) ||
+            (b[0] == 198 && b[1] == 51 && b[2] == 100) ||
+            (b[0] == 203 && b[1] == 0 && b[2] == 113) ||
+            b[0] >= 240
+        16 -> {
+          fun embedded(from: Int) =
+            isPrivate(InetAddress.getByAddress(address.address.copyOfRange(from, from + 4)))
           (b[0] and 0xFE) == 0xFC ||
-            // ::ffff:a.b.c.d, which Java usually unwraps itself; checked as IPv4 when it does not.
+            // ::ffff:a.b.c.d, which Java usually unwraps itself, and ::a.b.c.d (IPv4-compatible):
+            // checked as the IPv4 they carry.
             (b.subList(0, 10).all { it == 0 } &&
-              b[10] == 0xFF &&
-              b[11] == 0xFF &&
-              isPrivate(InetAddress.getByAddress(address.address.copyOfRange(12, 16))))
+              ((b[10] == 0xFF && b[11] == 0xFF) || (b[10] == 0 && b[11] == 0)) &&
+              embedded(12)) ||
+            // Translated to IPv4 by a gateway, so an address it carries may be private: NAT64
+            // (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32), and the
+            // documentation (2001:db8::/32) and discard (100::/64) prefixes.
+            (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B) ||
+            (b[0] == 0x20 && b[1] == 0x02) ||
+            (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) ||
+            (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) ||
+            (b[0] == 0x01 && b[1] == 0x00 && b.subList(2, 8).all { it == 0 })
+        }
         else -> false
       }
     }
@@ -385,15 +499,16 @@ public class SandboxProxy(
       }
     }
 
-    /** A CRLF-terminated line, without it; null at end of input. */
+    /** A CRLF-terminated line, without it; null at end of input or past [MAX_LINE]. */
     private fun readLine(input: InputStream): String? {
       val bytes = ByteArrayOutputStream()
-      while (true) {
+      while (bytes.size() <= MAX_LINE) {
         val b = input.read()
         if (b < 0) return null
         if (b == '\n'.code) return bytes.toString(Charsets.ISO_8859_1).removeSuffix("\r")
         bytes.write(b)
       }
+      return null
     }
 
     /** An HTTP message's head, up to the blank line, without it; null at end of input. */

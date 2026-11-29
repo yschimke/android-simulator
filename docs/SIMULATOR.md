@@ -179,19 +179,35 @@ Android's grammar (`AndroidNames`) is refused before it is launched, by the laun
 `--desktop` alike. A jail's environment is `AppSimulatorSandbox.environment` (`PATH`, the locale
 and the time zone by default), never the host's.
 `network` is `AppSimulatorNetwork.None` (the default) or `Proxy(allowHosts)`: the app's HTTP clients
-go through a `SandboxProxy` on a socket in its directory, which refuses the host's loopback and, by
-default here, private, link-local and shared addresses, a cloud's metadata service among them
-(`blockPrivateNetworks`, off for `--desktop`, whose user may want a backend on their LAN). `start`
-and `unavailableReason` refuse a sandbox that cannot run here rather than run unsandboxed.
+go through a `SandboxProxy` on a socket in its directory, which refuses the host's loopback and own
+addresses and, by default here, private, link-local, shared and reserved addresses (IPv6 prefixes
+that a gateway turns into IPv4, such as NAT64 and 6to4, included), a cloud's metadata service among
+them (`blockPrivateNetworks`, off for `--desktop`, whose user may want a backend on their LAN). It
+reaches an allowed host only at `ports` (80 and 443), sends a plain request's `Host` as the host it
+checked, and serves at most 64 connections a jail. An empty `allowHosts` is refused unless
+`anyHost` says every public host is meant. `start` and `unavailableReason` refuse a sandbox that
+cannot run here rather than run unsandboxed.
+
+What one hostile app can cost the host process is bounded too. Each line a simulator prints is read
+up to a cap (16 MB on its control channel, which ends a simulator that sends more, and 2,000 bytes a
+line of its stderr). An APK's manifest is read up to 4 MB, its strings decoded only when asked
+for, and a conversion is ended after an hour. An app may run at most `maxProcesses` JVMs (4) and
+start each at most `MAX_STARTS` times a session. Each JVM's jail is closed with it, once it has
+exited. A hub accepts a limited number of connections, closes one that says no `hello` within 30
+seconds, reads a frame as its bytes arrive, and holds at most 4 MB of requests for apps being
+started. bubblewrap always makes a user namespace, drops every capability, forbids a nested user
+namespace (`--disable-userns`, so bubblewrap 0.8 or later) and sizes the jail's `/tmp` at 256 MB.
+None of this limits memory, processes or CPU across a session: that is the host's cgroup's to do.
 
 A sandboxed session of several JVMs (a pair, `installs`, an app's other processes) meets over Unix
 sockets rather than the host's loopback, which a jail's network namespace cannot reach: each
-`DataLayerHub` also listens on a socket (`listenOn`) in a directory of the session's own under
-`workDir`, a jailed simulator is told the socket's path where others get the port
+`DataLayerHub` listens on a socket alone (`startOn`, with no loopback port) in a directory of the
+session's own under `workDir`, a jailed simulator is told the socket's path where others get the port
 (`composeai.simulator.datalayer.hub` and `composeai.simulator.device.bus` take either), and each
 jail is given, read-only, only the sockets it uses and its device's other APKs, and, writable, its
 device's shared `/sdcard` and its app's data directory. The session's directory is deleted with it,
-without following links. Each sandboxed launch also copies Robolectric's runtime assets into its own temporary
+without following links, each directory opened relative to its parent, through any the app made
+unreadable. Each sandboxed launch also copies Robolectric's runtime assets into its own temporary
 directory (about 165 MB, 1.2 s), which `--desktop` avoids with `RuntimeAssetCache`'s warm-up.
 
 ```kotlin
