@@ -875,6 +875,9 @@ class AndroidSimulatorCommand(
       }
     val headless =
       "--headless" in args ||
+        // An agent's channel shows nothing by default: a window opening over the user's work for
+        // every test is a distraction. --window brings it back, to watch the agent drive the app.
+        (agentControl != null && "--window" !in args) ||
         // The shell draws the frames; the simulator JVM shows nothing itself.
         desktop ||
         scenarioFile != null ||
@@ -1357,7 +1360,7 @@ class AndroidSimulatorCommand(
             !options.onDemand && outlivesExits(live != null, control != null, liveWatch),
           // The watch of a pair is not what reloads: no second JVM waiting for it.
           standby = standby && control != null && (device == null || device == reloadable),
-          hideDisplay = desktop,
+          hideDisplay = desktop || (headless && !adb),
           // A restart's snapshot of the app's data, where a sandboxed simulator can write it.
           scratch = desktopWork?.takeIf { sandboxed },
         )
@@ -3129,9 +3132,9 @@ class AndroidSimulatorCommand(
       read the UI hierarchy, take screenshots, start activities and services, send broadcasts,
       query providers; "restart" and "update" {"apk":…} replace the app in a fresh JVM, its
       data kept. See docs/SIMULATOR.md. This is what agents and the MCP server use. The
-      window stays up, so you watch the agent drive the app: each tap and swipe it sends is
-      drawn over the window (never into its screenshots) and the command shown along the
-      bottom. --headless drops the window; with no display there is none anyway.
+      simulator has no window by default; --window shows one, so you watch the agent drive the
+      app: each tap and swipe it sends is drawn over the window (never into its screenshots) and
+      the command shown along the bottom.
 
       --desktop runs the app as a desktop app: a window of its own that resizes the app's display
       as you resize it, the host's browser for its links, the host's file dialogs for its pickers,
@@ -3182,7 +3185,9 @@ class AndroidSimulatorCommand(
                               With the proxy, ports of this machine's own loopback the app
                               may reach as 10.0.2.2 (a local backend, the Firebase
                               emulators), e.g. 8080,9099.
-        --headless            No window (the default when there is no display).
+        --headless            No window (the default with --control stdio, and when there is no
+                              display).
+        --window              With --control stdio, show the window too.
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).

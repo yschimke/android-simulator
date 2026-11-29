@@ -11,8 +11,8 @@ control channel an agent drives instead. No emulator, no device, no `adb`.
 
 ```
 compose-preview android-simulator app-debug.apk                               # a window
-compose-preview android-simulator app-debug.apk --control stdio               # a window an agent drives
-compose-preview android-simulator app-debug.apk --control stdio --headless    # the agent, no window
+compose-preview android-simulator app-debug.apk --control stdio               # the agent, no window
+compose-preview android-simulator app-debug.apk --control stdio --window      # a window an agent drives
 compose-preview android-simulator app-debug.apk --prepare                     # convert and cache only
 compose-preview android-simulator phone.apk --pair wear.apk --control stdio   # a phone and its watch, paired
 compose-preview android-simulator app-debug.apk --display 1280x720,name=TV    # with an external display
@@ -25,12 +25,14 @@ compose-preview android-simulator agent.apk --install app.apk --control stdio # 
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
 ```
 
-With `--control stdio` the window stays up, so a person can watch the agent work: every tap
+With `--control stdio` there is no window, so an agent's runs do not open one over a person's
+work; add `--window` and a person can watch the agent work: every tap
 the agent sends is drawn as a ring (filled for a long press), every swipe as a trail, and the
 command along the bottom of the window and in its title. The overlay lives on the Swing window's
 glass pane, not in the Android display, so the agent's own screenshots never contain it, and the
-person's clicks still reach the app. `--hide-agent` turns it off; `--headless` drops the window
-(the default when there is no display, as in CI or a cloud sandbox).
+person's clicks still reach the app. `--hide-agent` turns it off. `--headless` is the default with `--control stdio`, and
+when there is no display, as in CI or a cloud sandbox: the simulator's JVM is started without
+`DISPLAY`, since Robolectric opens a window whenever one is set.
 
 **Zoom.** The window, and each secondary display's, is resizable: dragging its edge fits the
 display to the window, letterboxed. ⌘ `=` / `-` / `0` (Ctrl on Linux and Windows), or the

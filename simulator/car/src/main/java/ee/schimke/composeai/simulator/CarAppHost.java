@@ -137,7 +137,7 @@ final class CarAppHost {
     try {
       Object direct = topTemplate();
       if (direct != null) {
-        listener.template(direct.getClass().getMethod("getTemplate").invoke(direct), null);
+        listener.template(direct, null);
         return;
       }
       call(
@@ -311,27 +311,30 @@ final class CarAppHost {
   }
 
   /**
-   * The top screen's template, taken from the app's {@code ScreenManager} without the library's
-   * serialization; null when it cannot be reached, and the app's own {@code getTemplate} is asked
-   * instead. That {@code getTemplate} serializes
-   * every template field by reflection, which fails on a {@code CarSpan}: Robolectric instruments
-   * the framework's {@code CharacterStyle}, the span's base, with a public transient {@code
-   * __robo_data__} the serializer cannot tell from app data. Everything the host reads is a getter
-   * on the template, which the app's own objects answer as the copies would.
+   * The top screen's template, from the app's own public API: the service's current session, its
+   * {@code CarContext}'s {@code ScreenManager}, and the top {@code Screen}'s {@code
+   * onGetTemplate()}; null when any is missing, and the app's own {@code getTemplate} is asked
+   * instead. That one serializes every template field by reflection, which fails on a {@code
+   * CarSpan}: Robolectric instruments the framework's {@code CharacterStyle}, the span's base, with
+   * a public transient {@code __robo_data__} the serializer cannot tell from app data. Everything
+   * the host reads is a getter on the template, which the app's own objects answer as the copies
+   * would.
    */
   private Object topTemplate() {
     try {
-      java.lang.reflect.Field outer = appManager.getClass().getDeclaredField("this$0");
-      outer.setAccessible(true);
-      Object manager = outer.get(appManager);
-      java.lang.reflect.Field context = manager.getClass().getDeclaredField("mCarContext");
-      context.setAccessible(true);
-      Object carContext = context.get(manager);
+      Object service = navigator.runningService(component);
+      if (service == null) return null;
+      Object session = service.getClass().getMethod("getCurrentSession").invoke(service);
+      if (session == null) return null;
+      Object carContext = session.getClass().getMethod("getCarContext").invoke(session);
       Object screens =
-          carContext.getClass().getMethod("getCarService", Class.class).invoke(carContext, load("ScreenManager"));
-      java.lang.reflect.Method top = screens.getClass().getDeclaredMethod("getTopTemplate");
-      top.setAccessible(true);
-      return top.invoke(screens);
+          carContext
+              .getClass()
+              .getMethod("getCarService", Class.class)
+              .invoke(carContext, load("ScreenManager"));
+      Object top = screens.getClass().getMethod("getTop").invoke(screens);
+      if (top == null) return null;
+      return load("Screen").getMethod("onGetTemplate").invoke(top);
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("car: no direct template: " + e);
       return null;
