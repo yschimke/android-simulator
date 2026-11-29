@@ -23,7 +23,8 @@ with `DONE <group> <passed>/<total>`:
 
 The services group also checks file descriptors across the apps: a file each way, a pipe written
 while it is read (in the client, a provider's `openPipeHelper` stream, a pipe's read end the vault
-returns while it writes), and a pipe the vault writes into. The providers group checks package
+returns while it writes, its write end the vault returns while it reads), a pipe's writer failing
+once its reader is gone, and a pipe the vault writes into. The providers group checks package
 visibility from the vault, which has no `<queries>`.
 
 They are the fixtures for `AppSimulatorLauncherTest`'s interop run. Build them and point the test at

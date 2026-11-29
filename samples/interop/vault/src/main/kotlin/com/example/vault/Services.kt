@@ -68,6 +68,26 @@ class VaultService : Service() {
         return read
       }
 
+      @Volatile private var sink: java.util.concurrent.CompletableFuture<String>? = null
+
+      override fun openSink(): android.os.ParcelFileDescriptor {
+        val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+        val text = java.util.concurrent.CompletableFuture<String>()
+        sink = text
+        Thread {
+          android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+            text.complete(it.readBytes().decodeToString())
+          }
+        }
+          .start()
+        return write
+      }
+
+      override fun sinkText(): String = runCatching {
+        sink!!.get(5, java.util.concurrent.TimeUnit.SECONDS)
+      }
+        .getOrElse { "none: $it" }
+
       override fun writeInto(target: android.os.ParcelFileDescriptor) {
         android.os.ParcelFileDescriptor.AutoCloseOutputStream(target).use {
           it.write("written by vault".toByteArray())

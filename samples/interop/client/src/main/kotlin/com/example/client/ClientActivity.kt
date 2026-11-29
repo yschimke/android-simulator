@@ -368,6 +368,33 @@ class ClientActivity : ComponentActivity() {
             val expected = (0 until 5).joinToString("") { "part $it\n" }
             require(text == expected) { "read <$text>" }
           }
+          check("fd: a pipe's write end from the vault, which reads the other end") {
+            android.os.ParcelFileDescriptor.AutoCloseOutputStream(vault.openSink()).use {
+              it.write("to the vault".toByteArray())
+            }
+            val text = vault.sinkText()
+            require(text == "to the vault") { "the vault read <$text>" }
+          }
+          check("fd: a pipe's writer fails once its reader is gone") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            read.close()
+            // More than a pipe holds: a writer that also counted as a reader would block here.
+            val failed = java.util.concurrent.CompletableFuture<Throwable?>()
+            Thread {
+              failed.complete(
+                runCatching {
+                  android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use {
+                    it.write(ByteArray(1 shl 20))
+                  }
+                }
+                  .exceptionOrNull(),
+              )
+            }
+              .apply { isDaemon = true }
+              .start()
+            val error = runCatching { failed.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+            require(error.getOrNull() is java.io.IOException) { "the writer gave $error" }
+          }
           check("fd: a pipe the vault writes into") {
             val (read, write) = android.os.ParcelFileDescriptor.createPipe()
             vault.writeInto(write)
