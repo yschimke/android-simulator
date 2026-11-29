@@ -45,11 +45,6 @@ public data class AppSimulatorLaunch(
   public val network: String? = null,
   /** `--launcher`: a home screen (phone) or the watch face and system UI (watch) under the app. */
   public val launcher: Boolean = false,
-  /**
-   * `--webview`: `chromium` (null, the default) draws the app's WebView with a host Chromium where
-   * one is installed; `none` keeps Robolectric's, which loads nothing and starts no Chromium.
-   */
-  public val webview: String? = null,
   /** Each simulator JVM's `-Xmx`; null is [SimulatorJvm.defaultMaxHeap]. */
   public val maxHeap: String? = null,
   /** The Android API level simulated. */
@@ -82,6 +77,12 @@ public data class AppSimulatorLaunch(
    * into it are marshalled as the binder marshals them.
    */
   public val oneProcess: Boolean = false,
+  /**
+   * `--webview`: `chromium` (null, the default) draws the app's WebView with a host Chromium where
+   * one is installed; `none` keeps Robolectric's, which loads nothing and starts no Chromium. Last,
+   * so the constructor's earlier parameters keep their positions.
+   */
+  public val webview: String? = null,
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
