@@ -17,7 +17,9 @@ public final class Tshark {
   /** An explicit {@code tshark} to use instead of the one on the {@code PATH}. */
   public static final String PROPERTY = "composeai.simulator.tshark";
 
-  static final long TIMEOUT_SECONDS = 30;
+  /** How long a summary may take before tshark is stopped; tests shorten it. */
+  static volatile long timeoutSeconds = 30;
+
   static final int MAX_OUTPUT = 64 * 1024;
   static final List<String> LOADER_VARIABLES =
       List.of("LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES");
@@ -67,21 +69,45 @@ public final class Tshark {
    */
   public static String summary(File capture) throws IOException {
     if (find() == null) return null;
+    // A named pipe has no end until its writer stops: tshark would read it for as long.
+    if (!capture.isFile()) return capture + " is not a file tshark can read to its end (a pipe?)";
     Process process =
         command(capture, "-q", "-z", "conv,tcp", "-z", "http,tree")
             .redirectErrorStream(true)
             .start();
     process.getOutputStream().close();
-    byte[] output = process.getInputStream().readNBytes(MAX_OUTPUT);
+    // Read on a thread of its own, so the timeout below holds even when tshark writes nothing
+    // and never exits; past MAX_OUTPUT the rest is drained, so tshark never blocks writing it.
+    java.util.concurrent.CompletableFuture<byte[]> output =
+        new java.util.concurrent.CompletableFuture<>();
+    Thread reader =
+        new Thread(
+            () -> {
+              try (java.io.InputStream in = process.getInputStream()) {
+                byte[] kept = in.readNBytes(MAX_OUTPUT);
+                in.transferTo(java.io.OutputStream.nullOutputStream());
+                output.complete(kept);
+              } catch (IOException e) {
+                output.complete(new byte[0]);
+              }
+            },
+            "tshark-output");
+    reader.setDaemon(true);
+    reader.start();
+    long timeout = timeoutSeconds;
     try {
-      if (!process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+      if (!process.waitFor(timeout, TimeUnit.SECONDS)) {
         process.destroyForcibly();
-        return "tshark did not finish in " + TIMEOUT_SECONDS + " s";
+        return "tshark did not finish in " + timeout + " s";
       }
+      return new String(output.get(timeout, TimeUnit.SECONDS), StandardCharsets.UTF_8).strip();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       process.destroyForcibly();
+      return "tshark was interrupted";
+    } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+      process.destroyForcibly();
+      return "tshark's output did not end: " + e;
     }
-    return new String(output, StandardCharsets.UTF_8).strip();
   }
 }
