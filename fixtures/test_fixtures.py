@@ -186,6 +186,33 @@ class OAuthBrowserTest(unittest.TestCase):
             if peer.poll() is None:
                 peer.kill()
 
+    def test_events_during_the_replay_wait_for_it_and_keep_their_order(self):
+        import _client
+
+        class FakeSim:
+            def __init__(self, events):
+                self.events, self.live = events, None
+
+            def on(self, match, handler):
+                self.live = handler
+
+        first, second, third = ({"event": "w", "n": n} for n in (1, 2, 3))
+        sim = FakeSim([first, second])
+        got = []
+
+        def handler(event):
+            if event is first:
+                # Mid-replay, the event thread dispatches `second` again and then a new `third`.
+                sim.live(second)
+                sim.live(third)
+            got.append(event["n"])
+
+        _client.on_every(sim, lambda e: e["event"] == "w", handler)
+        sim.live({"event": "other"})
+        fourth = {"event": "w", "n": 4}
+        sim.live(fourth)
+        self.assertEqual([1, 2, 3, 4], got)
+
     def test_the_device_alias_for_this_machine_is_mapped(self):
         self.assertEqual("http://127.0.0.1:8123", self.oauth.host_base("http://10.0.2.2:8123/auth/x"))
 
