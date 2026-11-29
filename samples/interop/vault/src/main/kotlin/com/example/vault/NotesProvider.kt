@@ -121,6 +121,14 @@ class NotesProvider : ContentProvider() {
   override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
     when (method) {
       "whoami" -> Bundle().apply { putString("caller", callingPackage) }
+      // Whether the vault, which has no <queries>, sees package [arg] (API 30+ visibility).
+      "sees" ->
+        Bundle().apply {
+          putBoolean(
+            "sees",
+            runCatching { context!!.packageManager.getPackageInfo(arg!!, 0) }.isSuccess,
+          )
+        }
       "heard" -> Bundle().apply { putStringArrayList("lines", ArrayList(Heard.lines)) }
       "sticky" -> Bundle().apply { putString("text", Heard.sticky(context!!)) }
       "clip" -> Bundle().apply { putString("text", Heard.clip(context!!)) }

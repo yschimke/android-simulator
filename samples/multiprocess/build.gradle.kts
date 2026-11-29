@@ -17,6 +17,17 @@ android {
     versionCode = 1
     versionName = "1.0"
   }
+  // A key of its own, not the debug key the interop client and vault share: an app of another
+  // signer, which their signature permission is refused to (the interop e2e run checks it).
+  signingConfigs {
+    create("otherSigner") {
+      storeFile = file("other-signer.keystore")
+      storePassword = "android"
+      keyAlias = "other"
+      keyPassword = "android"
+    }
+  }
+  buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("otherSigner") } }
   buildFeatures { aidl = true }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17

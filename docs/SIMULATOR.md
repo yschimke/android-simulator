@@ -2798,8 +2798,12 @@ it joins the device's bus, goes to its process once it has. Each process:
 bound to it hears it die ([above](#several-apps-on-one-device)), and the next call starts it again. Activities stay in
 the default process, whatever `android:process` they declare. With `--control stdio` each other
 process is a `device` of the channel, `phone/<package>:remote`. `--one-process` (or
-`AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before.
-`samples/multiprocess` checks all of this.
+`AppSimulatorLaunch.oneProcess`) runs every component in the app's one simulator, as before, and
+another app's components are then reached at that app. Another app calls a component of this app's
+other processes there directly (its exported service, provider or receiver), and sees this app's
+runtime permissions, which the default process shares with the others. Each app on a device has its
+JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` checks all of this,
+and with the interop pair, what another app reaches in its `:remote` process.
 
 ### A directory of apps, started when needed
 

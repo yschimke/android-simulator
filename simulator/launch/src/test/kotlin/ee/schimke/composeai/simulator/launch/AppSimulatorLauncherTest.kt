@@ -654,7 +654,15 @@ class AppSimulatorLauncherTest {
           client,
           buildJsonObject {
             put("cmd", "permissions")
-            put("grant", JsonArray(listOf(JsonPrimitive("android.permission.READ_MEDIA_IMAGES"))))
+            put(
+              "grant",
+              JsonArray(
+                listOf(
+                  JsonPrimitive("android.permission.READ_MEDIA_IMAGES"),
+                  JsonPrimitive("android.permission.POST_NOTIFICATIONS"),
+                ),
+              ),
+            )
           },
         )
         session.command(
@@ -768,6 +776,54 @@ class AppSimulatorLauncherTest {
                 "RemoteReceiver com.example.multi:remote ordered from client" in messages
             }
           }
+        // Another app's :remote process, called from the client: its exported service and
+        // provider, broadcasts to its package, and its PendingIntents as the client's
+        // notification's content and action, which the system (this test) taps.
+        session.apps
+          .firstOrNull { it.process == "com.example.multi:remote" }
+          ?.let { remote ->
+            tap(client, "Remote app")
+            done("remote")
+            assertTrue(
+              lines()
+                .containsAll(
+                  listOf(
+                    "INFO remote provider process com.example.multi:remote",
+                    "INFO remote service process com.example.multi:remote",
+                  ),
+                ),
+              "${lines().filter { it.startsWith("INFO remote") }}",
+            )
+            for (op in listOf("tap", "action")) {
+              session.command(
+                client,
+                buildJsonObject {
+                  put("cmd", "notification")
+                  put("key", 86)
+                  put("op", op)
+                  if (op == "action") put("index", 0)
+                },
+              )
+            }
+            awaitTrue("the client's notification never reached :remote", timeoutMillis = 30_000) {
+              val dump =
+                session.command(
+                  remote,
+                  buildJsonObject {
+                    put("cmd", "logcat")
+                    put("op", "dump")
+                    put("filters", buildJsonObject { put("Multi", "V") })
+                    put("default", "S")
+                  },
+                ) as JsonObject
+              val messages =
+                (dump["entries"] as JsonArray).map {
+                  (it.jsonObject["message"] as JsonPrimitive).content
+                }
+              "RemoteReceiver com.example.multi:remote from a notification" in messages &&
+                "heard service from an action" in messages
+            }
+          }
         tap(client, "Open document")
         pick(listOf("/sdcard/Download/client-note.txt"))
         done("open")
@@ -782,8 +838,85 @@ class AppSimulatorLauncherTest {
         File(e2e, "interop-results.txt").writeText(results.joinToString("\n"))
         assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
         val groups = results.filter { it.startsWith("DONE ") }
-        assertEquals(11, groups.size, "$groups")
+        // Eleven groups, and a twelfth (remote) when the third app is installed.
+        val third = session.apps.any { it.process == "com.example.multi:remote" }
+        assertEquals(if (third) 12 else 11, groups.size, "$groups")
         assertTrue(results.count { it.startsWith("PASS") } >= 110, "$results")
+      }
+  }
+
+  /**
+   * The interop client, vault and `multiprocess.apk` with every app in one JVM
+   * (`AppSimulatorLaunch.oneProcess`, `--one-process`): the client's Remote app checks reach the
+   * third app's components, declared in `:remote`, in that app's one JVM, as a device would run
+   * them with no process of their own. Off unless `APP_SIMULATOR_E2E_DIR` holds the three APKs.
+   */
+  @Test
+  fun `in one-process mode another app's remote components are reached in its one JVM`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue(
+      "APP_SIMULATOR_E2E_DIR not set",
+      e2e != null &&
+        listOf("interop-client.apk", "interop-vault.apk", "multiprocess.apk").all {
+          File(e2e!!, it).isFile
+        },
+    )
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "interop-client.apk")),
+          network = "offline",
+          installs =
+            mapOf(
+              AppSimulatorDevice.PHONE to
+                listOf(File(e2e, "interop-vault.apk"), File(e2e, "multiprocess.apk")),
+            ),
+          oneProcess = true,
+        ),
+      )
+      .use { session ->
+        assertTrue(session.awaitReady(180_000), "never ready")
+        assertTrue(session.apps.none { it.process != null }, "${session.apps}")
+        val client = session.apps.first()
+        fun lines(): List<String> {
+          val dump =
+            session.command(
+              client,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("Interop", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          return (dump["entries"] as JsonArray).map {
+            (it.jsonObject["message"] as JsonPrimitive).content
+          }
+        }
+        awaitTrue("no Remote app button") {
+          session.command(
+            client,
+            buildJsonObject {
+              put("cmd", "tap")
+              put("text", "Remote app")
+            },
+          )
+          true
+        }
+        awaitTrue("the client never finished remote: ${lines().takeLast(5)}") {
+          lines().any { it.startsWith("DONE remote ") }
+        }
+        val results = lines()
+        File(e2e, "one-process-results.txt").writeText(results.joinToString("\n"))
+        assertEquals(emptyList(), results.filter { it.startsWith("FAIL") })
+        assertTrue(
+          results.containsAll(
+            listOf(
+              "INFO remote provider process com.example.multi",
+              "INFO remote service process com.example.multi",
+            ),
+          ),
+          "${results.filter { it.startsWith("INFO remote") }}",
+        )
       }
   }
 

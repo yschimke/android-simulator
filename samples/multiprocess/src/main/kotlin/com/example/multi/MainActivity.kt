@@ -152,6 +152,10 @@ class MainActivity : Activity() {
             val lines = File(filesDir, "processes.log").readLines()
             require("startup pending heard in $packageName" in lines) { "$lines" }
           }
+          check("a PendingIntent from :remote read in Application.onCreate") {
+            val lines = File(filesDir, "processes.log").readLines()
+            require("startup read pending $packageName" in lines) { "$lines" }
+          }
           check("a provider in :remote answers Application.onCreate") {
             val lines = File(filesDir, "processes.log").readLines()
             require("startup provider $remoteName" in lines) { "$lines" }
@@ -280,14 +284,57 @@ class MainActivity : Activity() {
     val disconnected = java.util.concurrent.atomic.AtomicBoolean()
     var firstPid = 0
     var secondPid = 0
+    var oldBinder: IBinder? = null
+    // Two more bindings of the same service: one delivered inline (on the binder thread, not the
+    // main one), bound again after the death as BIND_AUTO_CREATE says; one that unbinds when it
+    // is disconnected, and so is not bound again.
+    val inlineConnects = java.util.concurrent.atomic.AtomicInteger()
+    val inline =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          inlineConnects.incrementAndGet()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      }
+    val releaseConnects = java.util.concurrent.atomic.AtomicInteger()
+    val release =
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          releaseConnects.incrementAndGet()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+          unbindService(this)
+        }
+      }
+    bindService(
+      Intent(this, RemoteService::class.java),
+      BIND_AUTO_CREATE,
+      java.util.concurrent.Executor { it.run() },
+      inline,
+    )
+    bindService(Intent(this, RemoteService::class.java), release, BIND_AUTO_CREATE)
     val connection =
       object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
           val remote = IRemote.Stub.asInterface(binder)
           if (firstPid == 0) {
             firstPid = remote.pid()
+            oldBinder = binder
             binder.linkToDeath({ died.set(true) }, 0)
-            remote.die()
+            // Killed once all three bindings are connected.
+            val kill =
+              object : Runnable {
+                override fun run() {
+                  if (inlineConnects.get() < 1 || releaseConnects.get() < 1) {
+                    main.postDelayed(this, 50)
+                  } else {
+                    runCatching { remote.die() }
+                  }
+                }
+              }
+            main.post(kill)
           } else {
             secondPid = runCatching { remote.pid() }.getOrDefault(-1)
           }
@@ -304,7 +351,9 @@ class MainActivity : Activity() {
     val finish =
       object : Runnable {
         override fun run() {
-          if (secondPid == 0 && System.currentTimeMillis() < deadline) {
+          if (
+            (secondPid == 0 || inlineConnects.get() < 2) && System.currentTimeMillis() < deadline
+          ) {
             main.postDelayed(this, 500)
             return
           }
@@ -314,6 +363,14 @@ class MainActivity : Activity() {
             require(secondPid > 0 && secondPid != firstPid) { "pids $firstPid then $secondPid" }
             secondPid
           }
+          expect("an inline binding is bound again", inlineConnects.get(), 2)
+          expect("one unbound in onServiceDisconnected is not", releaseConnects.get(), 1)
+          check("a binder of the dead process stays dead") {
+            val stale = oldBinder!!
+            require(!stale.isBinderAlive) { "isBinderAlive" }
+            val call = runCatching { IRemote.Stub.asInterface(stale).pid() }
+            require(call.exceptionOrNull() is android.os.RemoteException) { "pid() gave $call" }
+          }
           check("provider answers from the new process") {
             val pid =
               contentResolver
@@ -322,6 +379,7 @@ class MainActivity : Activity() {
             require(pid == secondPid) { "pid $pid, the service's $secondPid" }
           }
           unbindService(connection)
+          unbindService(inline)
           val line = "DONE kill $passed/$total"
           Log.i(TAG, line)
           log.append(line + "\n")

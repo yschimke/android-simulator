@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.BROADCAST_STICKY" />
     <uses-permission android:name="com.example.vault.permission.READ_DIARY" />
     <uses-permission android:name="com.example.vault.permission.SAME_SIGNER" />
+    <!-- A notification of its own, whose actions are another app's PendingIntents. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Only an app holding this hears the client's guarded broadcast: the vault does not. -->
     <permission
@@ -18,6 +20,8 @@
         <intent>
             <action android:name="com.example.vault.action.PICK_SECRET" />
         </intent>
+        <!-- The third app (samples/multiprocess), whose exported :remote provider it calls. -->
+        <provider android:authorities="com.example.multi.shared" />
     </queries>
 
     <!-- No action bar: at targetSdk 36 the content starts at the top of the window, under it. -->

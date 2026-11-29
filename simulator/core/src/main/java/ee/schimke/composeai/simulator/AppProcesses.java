@@ -156,12 +156,13 @@ public final class AppProcesses {
   public static void install(Application app) {
     AppProcesses.app = app;
     packageName = app.getPackageName();
+    // The JVM's own pid, where Robolectric's is 0 for all: each app and process on a device has
+    // one, and the others see it as Binder.getCallingPid() of its calls (each bus frame's pid).
+    if (multi() || DeviceBus.enabled()) ShadowProcess.setPid((int) ProcessHandle.current().pid());
     if (!multi()) return;
     String name = current();
     ShadowProcess.setProcessName(name);
     ShadowApplication.setProcessName(name);
-    // The JVM's own pid: each process has one, where Robolectric's is 0 for all.
-    ShadowProcess.setPid((int) ProcessHandle.current().pid());
     shareData(app);
     running(app);
   }

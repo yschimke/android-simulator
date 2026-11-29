@@ -62,6 +62,15 @@ class MultiApp : Application() {
       }
         .getOrElse { "failed: $it" }
       log(this, "startup provider $where")
+      // One of :remote's PendingIntents, read here before this process serves.
+      val creator = runCatching {
+        contentResolver
+          .call(android.net.Uri.parse("content://com.example.multi.shared"), "pending", null, null)
+          ?.getParcelable("broadcast", android.app.PendingIntent::class.java)
+          ?.creatorPackage
+      }
+        .getOrElse { "failed: $it" }
+      log(this, "startup read pending $creator")
     }
   }
 }
