@@ -800,6 +800,23 @@ public final class Navigator {
   // ---------------------------------------------------------------------------------------------
   // The home screen
 
+  private Application systemApplication;
+
+  /** The system UI's Application: the app's context, none of the app's lifecycle callbacks. */
+  private Application systemApplication() {
+    if (systemApplication == null) {
+      Application system = new Application();
+      ReflectionHelpers.callInstanceMethod(
+          Application.class,
+          system,
+          "attach",
+          ReflectionHelpers.ClassParameter.from(Context.class, app.getBaseContext()));
+      systemApplication = system;
+    }
+    return systemApplication;
+  }
+
+
   /**
    * Puts [activity], the simulator's home screen, at the bottom of the default display's stack and
    * creates it, resumed if nothing of the app's is there yet. It is not the app's, so it is built
@@ -807,6 +824,12 @@ public final class Navigator {
    */
   Entry startHome(Activity activity, Intent intent) {
     ActivityController<? extends Activity> controller = ActivityController.of(activity, intent);
+    // A launcher is another process on a device: the app's Application never hears its lifecycle.
+    // Here it shares the app's process, and every Activity reports to getApplication(), so the
+    // home screen would count as one of the app's activities started — ProcessLifecycleOwner and
+    // any "is the app in the foreground" check would never see the app go to the background.
+    // The home activity reports to an Application of its own instead.
+    ReflectionHelpers.setField(Activity.class, activity, "mApplication", systemApplication());
     controller.setup();
     Entry entry = new Entry(controller, intent, null, -1, Display.DEFAULT_DISPLAY);
     entry.system = true;
