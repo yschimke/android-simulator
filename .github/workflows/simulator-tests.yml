@@ -1,0 +1,314 @@
+name: Simulator tests
+
+# A reusable workflow: an app repository's simulator tests against a released android-simulator,
+# with a failing test's screenshot, UI tree and logs uploaded and summarised. See docs/TESTING.md,
+# "In CI: the reusable workflow".
+#
+#   jobs:
+#     simulator:
+#       uses: yschimke/android-simulator/.github/workflows/simulator-tests.yml@v0.7.0
+#       with:
+#         version: 0.7.0
+#         build: ./gradlew :app:assembleDebug
+#         test: python3 -m unittest discover -s simulator
+#
+# How it finds its own files. In a reusable workflow, `uses: ./…` names a path in the *caller's*
+# checkout, not this repository, and `uses:` cannot take an expression, so the install action
+# cannot be referenced at "the ref this workflow was called at". Instead the workflow checks this
+# repository out at `simulator-ref` (default `v<version>`, the release tag) into
+# `.android-simulator/` and runs the install action, the Python client and the report from there:
+# the CLI, client, action and report all come from the one tag. A caller pins the workflow and
+# `version` to the same release.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The android-simulator release to test against, without the `v` (0.7.0 or later).
+        type: string
+        required: true
+      build:
+        description: Shell command that builds the APK(s), e.g. `./gradlew :app:assembleDebug`.
+        type: string
+        default: ''
+      apk-artifact:
+        description: Instead of (or before) `build`, download this artifact of the run (an APK built by an earlier job).
+        type: string
+        default: ''
+      apk-path:
+        description: Where `apk-artifact` is downloaded to.
+        type: string
+        default: build/apk
+      test:
+        description: >
+          Shell command that runs the tests. `python3 -m unittest …` runs as
+          `python3 -m android_simulator.testing …` (the same, plus JUnit XML) unless `junit` is false,
+          and a pytest run gets `--junitxml`. Optional only with `common-checks`.
+        type: string
+        default: ''
+      python:
+        description: Set up Python and install the android_simulator client.
+        type: boolean
+        default: true
+      python-version:
+        type: string
+        default: '3.13'
+      junit:
+        description: Make unittest and pytest runs write JUnit XML into the artifacts, for the summary.
+        type: boolean
+        default: true
+      java-version:
+        description: The JDK the build runs on (JAVA_HOME). The simulator always runs on a JDK 21.
+        type: string
+        default: '21'
+      java-distribution:
+        type: string
+        default: temurin
+      sdk-packages:
+        description: Android SDK packages (android-actions/setup-android). The simulator needs platforms;android-36.
+        type: string
+        default: platform-tools platforms;android-36
+      gradle:
+        description: Set up Gradle (gradle/actions/setup-gradle, its cache read-only off the default branch).
+        type: boolean
+        default: true
+      capture-network:
+        description: >
+          Python sessions record HTTP (--inspect-network) and capture TCP (--pcap); a failing test
+          keeps its HAR and pcapng.
+        type: boolean
+        default: false
+      common-checks:
+        description: Also run `android-simulator check <apk>` (the CLI's common checks) into the same report.
+        type: boolean
+        default: false
+      apk:
+        description: The APK `common-checks` runs on.
+        type: string
+        default: ''
+      check-args:
+        description: Further `android-simulator check` arguments, e.g. `--only firstFrame,recreate`.
+        type: string
+        default: ''
+      secret-env:
+        description: >
+          Space-separated names of the caller's secrets to export as environment variables to
+          `build` and `test` (pass `secrets: inherit`, or the secrets by name).
+        type: string
+        default: ''
+      artifact-name:
+        type: string
+        default: simulator-report
+      artifacts-path:
+        description: Further paths to upload beside SIM_ARTIFACTS (one per line).
+        type: string
+        default: build/simulator
+      timeout-minutes:
+        type: number
+        default: 45
+      runs-on:
+        type: string
+        default: ubuntu-latest
+      simulator-ref:
+        description: The android-simulator ref the action, client and report come from. Default `v<version>`.
+        type: string
+        default: ''
+      cli-path:
+        description: >
+          An android-simulator launcher to use instead of the release (in the workspace after
+          `build`). For testing android-simulator itself; `version` then only names caches.
+        type: string
+        default: ''
+    outputs:
+      artifact-name:
+        description: The uploaded artifact's name.
+        value: ${{ inputs.artifact-name }}
+      artifact-url:
+        description: The uploaded artifact's URL, else the run's.
+        value: ${{ jobs.simulator.outputs.artifact-url }}
+      failed-count:
+        description: Failed tests in the JUnit XML reports (empty when no report step ran).
+        value: ${{ jobs.simulator.outputs.failed-count }}
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: Simulator tests
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      artifact-url: ${{ steps.upload.outputs.artifact-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+      failed-count: ${{ steps.report.outputs.failed-count }}
+    steps:
+      - name: Check the inputs
+        env:
+          TEST: ${{ inputs.test }}
+          CHECKS: ${{ inputs.common-checks }}
+          APK: ${{ inputs.apk }}
+        run: |
+          if [ -z "$TEST" ] && [ "$CHECKS" != "true" ]; then
+            echo "::error::simulator-tests: give a \`test\` command, or \`common-checks: true\` with an \`apk\`"
+            exit 1
+          fi
+          if [ "$CHECKS" = "true" ] && [ -z "$APK" ]; then
+            echo "::error::simulator-tests: \`common-checks\` needs the \`apk\` to check"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # This repository at the release (see the top of this file): the install action, the Python
+      # client and the report. Under a dot directory, which pytest and `unittest discover` skip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yschimke/android-simulator
+          ref: ${{ inputs.simulator-ref || format('v{0}', inputs.version) }}
+          path: .android-simulator
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/
+            /clients/python/
+
+      # The simulator's JDK 21 first, then the build's (JAVA_HOME) when that is another.
+      - id: jdk21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: '21'
+      - if: inputs.java-version != '21'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: ${{ inputs.java-version }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ inputs.sdk-packages }}
+
+      - if: inputs.gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Export the named secrets
+        if: inputs.secret-env != ''
+        env:
+          NAMES: ${{ inputs.secret-env }}
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          set -euo pipefail
+          for name in $NAMES; do
+            if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+              echo "::error::secret-env: '$name' is not an environment variable name"; exit 1
+            fi
+            value="$(jq -r --arg n "$name" '.[$n] // empty' <<<"$SECRETS_JSON")"
+            if [ -z "$value" ]; then
+              echo "::warning::secret-env: no secret $name (pass secrets: inherit, or it by name)"
+              continue
+            fi
+            delimiter="EOF_$(openssl rand -hex 16)"
+            printf '%s<<%s\n%s\n%s\n' "$name" "$delimiter" "$value" "$delimiter" >> "$GITHUB_ENV"
+          done
+
+      - if: inputs.python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - if: inputs.python
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: android-simulator-pip-${{ runner.os }}-${{ inputs.python-version }}-${{ inputs.version }}
+          restore-keys: android-simulator-pip-${{ runner.os }}-${{ inputs.python-version }}-
+
+      - name: Download the APK artifact
+        if: inputs.apk-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: ${{ inputs.apk-path }}
+
+      - name: Build
+        if: inputs.build != ''
+        env:
+          BUILD: ${{ inputs.build }}
+        run: bash -eo pipefail -c "$BUILD"
+
+      - name: Install android-simulator
+        uses: ./.android-simulator/.github/actions/install
+        with:
+          version: ${{ inputs.version }}
+          cli-path: ${{ inputs.cli-path }}
+          python-client: ${{ inputs.python }}
+          java-home: ${{ steps.jdk21.outputs.path }}
+
+      - name: Run the tests
+        if: inputs.test != ''
+        env:
+          TEST: ${{ inputs.test }}
+          JUNIT: ${{ inputs.junit && inputs.python }}
+          SIM_CAPTURE_NETWORK: ${{ inputs.capture-network }}
+        run: |
+          set -euo pipefail
+          command="$TEST"
+          if [ "$JUNIT" = "true" ]; then
+            # `python3 -m unittest …` → `python3 -m android_simulator.testing …`: the same run, and JUnit XML.
+            command="$(sed -E 's/^([[:space:]]*python[0-9.]*) -m unittest( |$)/\1 -m android_simulator.testing\2/' <<<"$command")"
+            export SIM_JUNIT="$SIM_ARTIFACTS/junit/unittest.xml"
+            case "$command" in
+              *pytest*) export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --junitxml=$SIM_ARTIFACTS/junit/pytest.xml" ;;
+            esac
+          fi
+          [ "$command" = "$TEST" ] || printf 'Running:\n%s\n' "$command"
+          bash -eo pipefail -c "$command"
+
+      - name: android-simulator check
+        if: ${{ !cancelled() && inputs.common-checks }}
+        env:
+          APK: ${{ inputs.apk }}
+          CHECK_ARGS: ${{ inputs.check-args }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if ! "$SIM_CLI" check --help 2>&1 | grep -q 'android-simulator check <app.apk>'; then
+            echo "::error::common-checks: android-simulator $VERSION has no \`check\` command; it needs a release that does (0.7.0 or later)"
+            exit 1
+          fi
+          if [ ! -f "$APK" ]; then
+            echo "::error::common-checks: no APK at $APK (build it with \`build\`, or download it with \`apk-artifact\`)"
+            exit 1
+          fi
+          # shellcheck disable=SC2086 # check-args are words
+          "$SIM_CLI" check "$APK" --out "$SIM_ARTIFACTS/check" --junit "$SIM_ARTIFACTS/junit/check.xml" $CHECK_ARGS
+
+      - name: Upload the simulator report
+        id: upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: |
+            ${{ env.SIM_ARTIFACTS || 'build/simulator/artifacts' }}
+            ${{ inputs.artifacts-path }}
+          if-no-files-found: ignore
+
+      - name: Summarise
+        id: report
+        if: always()
+        env:
+          SCAN: ${{ inputs.artifacts-path }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          report=.android-simulator/clients/python/android_simulator/report.py
+          if [ ! -f "$report" ]; then
+            echo "::warning::no report: the android-simulator checkout is missing"
+            exit 0
+          fi
+          python3 "$report" --scan "$SCAN" --artifacts "${SIM_ARTIFACTS:-build/simulator/artifacts}" \
+            --artifact-url "$ARTIFACT_URL" --job-status "$JOB_STATUS"

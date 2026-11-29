@@ -1,0 +1,129 @@
+name: 'Install android-simulator'
+description: >
+  The android-simulator CLI from a GitHub release of yschimke/android-simulator (its .tar.gz, cached
+  by version) and its Python client from the same tag, for an app's simulator tests. Sets SIM_CLI,
+  COMPOSE_PREVIEW_SIMULATOR_JAVA (a JDK 21) and SIM_ARTIFACTS (where a failing test's screenshot,
+  UI tree and logs go). Needs ANDROID_HOME. Use it as
+  yschimke/android-simulator/.github/actions/install@v<version>, with the same version.
+inputs:
+  version:
+    description: >
+      The android-simulator release to install, without the `v` (e.g. 0.7.0). With `cli-path`, it
+      only names the caches.
+    required: true
+  cli-path:
+    description: >
+      An android-simulator launcher to use instead of the release, e.g. a build of
+      `:simulator-cli:installDist`. For testing android-simulator itself.
+    required: false
+    default: ''
+  python-client:
+    description: Install the Python client (android_simulator) from this action's own checkout.
+    required: false
+    default: 'true'
+  java-home:
+    description: >
+      The JDK 21 the simulator runs on. Default: JAVA_HOME when it is a 21, else JAVA_HOME_21_X64
+      (or _ARM64), which setup-java and GitHub's runner images set.
+    required: false
+    default: ''
+  artifacts:
+    description: The SIM_ARTIFACTS directory. Default `build/simulator/artifacts` in the workspace.
+    required: false
+    default: ''
+outputs:
+  cli:
+    description: The android-simulator launcher (also SIM_CLI).
+    value: ${{ steps.env.outputs.cli }}
+  artifacts:
+    description: The artifacts directory (also SIM_ARTIFACTS).
+    value: ${{ steps.env.outputs.artifacts }}
+runs:
+  using: 'composite'
+  steps:
+    - name: Ensure the simulator's Android platform
+      shell: bash
+      run: |
+        sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?ANDROID_HOME must point at an Android SDK}}"
+        if [ ! -f "$sdk/platforms/android-36/android.jar" ]; then
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
+        fi
+
+    - id: cli-cache
+      if: inputs.cli-path == ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/android-simulator-cli
+        key: android-simulator-release-${{ runner.os }}-${{ inputs.version }}
+
+    - name: Download the android-simulator release
+      if: inputs.cli-path == '' && steps.cli-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        url="https://github.com/yschimke/android-simulator/releases/download/v${VERSION}/android-simulator-${VERSION}.tar.gz"
+        curl -fsSL --retry 4 --retry-all-errors -o "$RUNNER_TEMP/android-simulator.tar.gz" "$url"
+        rm -rf "$RUNNER_TEMP/android-simulator-cli" "$RUNNER_TEMP/android-simulator-unpack"
+        mkdir -p "$RUNNER_TEMP/android-simulator-unpack"
+        tar -xzf "$RUNNER_TEMP/android-simulator.tar.gz" -C "$RUNNER_TEMP/android-simulator-unpack"
+        mv "$RUNNER_TEMP/android-simulator-unpack/android-simulator-${VERSION}" "$RUNNER_TEMP/android-simulator-cli"
+        rm -f "$RUNNER_TEMP/android-simulator.tar.gz"
+        test -x "$RUNNER_TEMP/android-simulator-cli/bin/android-simulator"
+
+    # From this action's own checkout: the client of the same tag as the action, with no second
+    # download. GitHub fetches the whole repository at that ref for a `uses:` action.
+    - name: Install the Python client
+      if: inputs.python-client == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        client="$(cd "$GITHUB_ACTION_PATH/../../../clients/python" && pwd)"
+        # A runner's system Python is externally managed (PEP 668): fall back to the user site.
+        python3 -m pip install --quiet "$client" \
+          || python3 -m pip install --quiet --user --break-system-packages "$client"
+
+    # Robolectric's runtime jars and native runtime, downloaded on the first launch.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cache/composeai/robolectric-deps
+          ~/.cache/composeai/robolectric-native
+        key: android-simulator-runtime-${{ runner.os }}-${{ inputs.version }}
+        restore-keys: android-simulator-runtime-${{ runner.os }}-
+
+    - id: env
+      name: Point the tests at the simulator
+      shell: bash
+      env:
+        CLI_PATH: ${{ inputs.cli-path }}
+        JAVA_INPUT: ${{ inputs.java-home }}
+        ARTIFACTS: ${{ inputs.artifacts }}
+      run: |
+        set -euo pipefail
+        if [ -n "$CLI_PATH" ]; then
+          cli="$(cd "$(dirname "$CLI_PATH")" && pwd)/$(basename "$CLI_PATH")"
+          test -x "$cli" || { echo "::error::cli-path $CLI_PATH is not an executable"; exit 1; }
+        else
+          cli="$RUNNER_TEMP/android-simulator-cli/bin/android-simulator"
+        fi
+        is21() { [ -n "${1:-}" ] && grep -q '^JAVA_VERSION="21' "$1/release" 2>/dev/null; }
+        java=""
+        for candidate in "$JAVA_INPUT" "${JAVA_HOME:-}" "${JAVA_HOME_21_X64:-}" "${JAVA_HOME_21_ARM64:-}"; do
+          if is21 "$candidate"; then java="$candidate"; break; fi
+        done
+        if [ -z "$java" ]; then
+          echo "::error::android-simulator runs on Java 21: set up a JDK 21 (actions/setup-java) or pass java-home"
+          exit 1
+        fi
+        artifacts="${ARTIFACTS:-build/simulator/artifacts}"
+        case "$artifacts" in /*) ;; *) artifacts="$GITHUB_WORKSPACE/$artifacts" ;; esac
+        mkdir -p "$artifacts"
+        {
+          echo "SIM_CLI=$cli"
+          echo "COMPOSE_PREVIEW_SIMULATOR_JAVA=$java"
+          echo "SIM_ARTIFACTS=$artifacts"
+        } >> "$GITHUB_ENV"
+        echo "cli=$cli" >> "$GITHUB_OUTPUT"
+        echo "artifacts=$artifacts" >> "$GITHUB_OUTPUT"
