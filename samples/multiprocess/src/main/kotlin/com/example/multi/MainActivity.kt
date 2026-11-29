@@ -269,8 +269,9 @@ class MainActivity : Activity() {
   private fun kill() {
     passed = 0
     total = 0
-    var died = false
-    var disconnected = false
+    // Set on a binder thread (binderDied) and the main thread: read on the main one.
+    val died = java.util.concurrent.atomic.AtomicBoolean()
+    val disconnected = java.util.concurrent.atomic.AtomicBoolean()
     var firstPid = 0
     var secondPid = 0
     val connection =
@@ -279,7 +280,7 @@ class MainActivity : Activity() {
           val remote = IRemote.Stub.asInterface(binder)
           if (firstPid == 0) {
             firstPid = remote.pid()
-            binder.linkToDeath({ died = true }, 0)
+            binder.linkToDeath({ died.set(true) }, 0)
             remote.die()
           } else {
             secondPid = runCatching { remote.pid() }.getOrDefault(-1)
@@ -287,7 +288,7 @@ class MainActivity : Activity() {
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-          disconnected = true
+          disconnected.set(true)
         }
       }
     bindService(Intent(this, RemoteService::class.java), connection, BIND_AUTO_CREATE)
@@ -301,8 +302,8 @@ class MainActivity : Activity() {
             main.postDelayed(this, 500)
             return
           }
-          expect("binderDied", died, true)
-          expect("onServiceDisconnected", disconnected, true)
+          expect("binderDied", died.get(), true)
+          expect("onServiceDisconnected", disconnected.get(), true)
           check("bound again to a new process") {
             require(secondPid > 0 && secondPid != firstPid) { "pids $firstPid then $secondPid" }
             secondPid

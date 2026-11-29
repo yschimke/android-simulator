@@ -179,9 +179,12 @@ final class AppFiles {
     int externalFiles = external != null && external.isDirectory()
         ? copy(external, new File(to, "external"))
         : 0;
+    // Play services' data for this app is the device's, so a restart keeps it too.
+    int playServices = PlayServicesData.writeTo(to, PlayServicesData.Move.DEVICE);
     return new Protocol.Json()
         .put("hostPath", to.getPath())
         .put("files", data + externalFiles)
+        .put("playServices", playServices)
         .object();
   }
 
@@ -195,14 +198,37 @@ final class AppFiles {
     String from = System.getProperty(RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return 0;
     try {
-      return DataSnapshots.restoreInto(
-          new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
+      PlayServicesData.restoreFrom(new File(from));
+      int files =
+          DataSnapshots.restoreInto(
+              new File(from), app.getDataDir(), Environment.getExternalStorageDirectory());
+      // A backup set's external domain, which is getExternalFilesDir(null).
+      File externalFiles = new File(from, AppBackup.EXTERNAL_FILES);
+      File target = app.getExternalFilesDir(null);
+      if (externalFiles.isDirectory() && target != null) {
+        files += DataSnapshots.restoreInto(externalFiles, target);
+      }
+      return files;
     } catch (IOException | RuntimeException e) {
       System.err.println("compose-preview: could not restore the app's data from " + from);
       e.printStackTrace();
       System.setProperty(Startup.RESTORE_ERROR_PROPERTY, String.valueOf(e));
       return 0;
     }
+  }
+
+  /**
+   * After {@link #restore} from a backup set (not a restart's snapshot), once the platform services
+   * it needs are installed and before the application starts: the app's backup agent's {@code
+   * onRestoreFinished}, as a restored phone's backup manager calls it.
+   */
+  static void runRestoreAgent(android.app.Application app) {
+    String from = System.getProperty(RESTORE_PROPERTY);
+    if (from == null || from.isEmpty() || System.getProperty(Startup.RESTORE_ERROR_PROPERTY) != null) {
+      return;
+    }
+    String agent = AppBackup.runRestoreAgent(app, new File(from));
+    if (agent != null) System.setProperty(Startup.RESTORE_AGENT_PROPERTY, agent);
   }
 
   /** Deletes everything in the app's data and external storage: {@code pm clear}. */

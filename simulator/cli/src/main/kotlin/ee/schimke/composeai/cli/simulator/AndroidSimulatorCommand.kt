@@ -1037,6 +1037,10 @@ class AndroidSimulatorCommand(
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
+            // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
+            // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
+            (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
+            else emptyMap()) +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -1983,7 +1987,13 @@ class AndroidSimulatorCommand(
         }
     val hasWatch = devices.any(LaunchTopology::isWatch)
     fun optionsOf(app: LaunchTopology.App): Options {
-      var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+      var own =
+        deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+          // A device --app named picks its devices: section; one the launcher named (phone,
+          // watch) goes by the app's form factor, as a lone launch does.
+          .copy(
+            stateDevice = app.device.takeIf { d -> topology.any { it.named && it.device == d } },
+          )
       processData[app.device to app.apk]?.let { data ->
         own =
           own.copy(
@@ -2263,6 +2273,11 @@ class AndroidSimulatorCommand(
     val playServices: String? = null,
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
     val state: String? = null,
+    /**
+     * The `--app` device this JVM is (its `devices:` state section); else from [dataLayer] or the
+     * form factor.
+     */
+    val stateDevice: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
@@ -2965,7 +2980,13 @@ class AndroidSimulatorCommand(
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
-      options.state?.let { properties["composeai.simulator.state"] = it }
+      // The shared sections and this JVM's device's: an --app device, else the form factor's.
+      val stateDevice =
+        options.stateDevice
+          ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
+      StateFiles.forDevice(options.state, stateDevice)?.let {
+        properties["composeai.simulator.state"] = it
+      }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
@@ -3181,6 +3202,11 @@ class AndroidSimulatorCommand(
                               and ATD capabilities: google_apis_playstore (default; aliases
                               playstore, play), google_apis (google, gms), google_atd,
                               aosp (default), or aosp_atd (atd).
+        --screen-lock         Start with a screen lock set (KeyguardManager.isDeviceSecure),
+                              as {"cmd":"biometric","secure":true} sets one later: cloud
+                              backup and cloud-backed restore keys need one. For
+                              --instrument and --android-test runs, which have no
+                              control channel.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an

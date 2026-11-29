@@ -41,4 +41,55 @@ class StateFilesTest {
     val e = assertFailsWith<IllegalArgumentException> { StateFiles.merge(listOf(bad)) }
     assertTrue("battery" in e.message.orEmpty(), e.message)
   }
+
+  @Test
+  fun includeMergesFirstAndRelativeToTheIncludingFile() {
+    val dir = kotlin.io.path.createTempDirectory("state").toFile().apply { deleteOnExit() }
+    File(dir, "shared").mkdirs()
+    File(dir, "shared/base.yaml").writeText("name: base\nbattery:\n  level: 80\n")
+    val top =
+      File(dir, "top.json").apply {
+        writeText("""{"include":"shared/base.yaml","name":"top","battery":{"level":9}}""")
+      }
+    val merged = Json.parseToJsonElement(StateFiles.merge(listOf(top))!!).jsonObject
+    assertEquals("base + top", merged["name"]!!.jsonPrimitive.content)
+    assertEquals(
+      listOf("80", "9"),
+      merged["battery"]!!.jsonArray.map { it.jsonObject["level"]!!.jsonPrimitive.content },
+    )
+    assertNull(merged["include"])
+  }
+
+  @Test
+  fun anIncludeCycleIsAnError() {
+    val dir = kotlin.io.path.createTempDirectory("state").toFile().apply { deleteOnExit() }
+    File(dir, "a.json").writeText("""{"include":"b.json"}""")
+    File(dir, "b.json").writeText("""{"include":["a.json"]}""")
+    val e =
+      assertFailsWith<IllegalArgumentException> { StateFiles.merge(listOf(File(dir, "a.json"))) }
+    assertTrue("cycle" in e.message.orEmpty(), e.message)
+  }
+
+  @Test
+  fun devicesApplyAfterTheSharedSectionsForThatDeviceOnly() {
+    val state =
+      file(
+        ".yaml",
+        "battery:\n  level: 50\ndevices:\n  watch:\n    battery:\n      level: 20\n" +
+          "    auth:\n      signedIn: false\n",
+      )
+    val merged = StateFiles.merge(listOf(state))
+    val watch = Json.parseToJsonElement(StateFiles.forDevice(merged, "watch")!!).jsonObject
+    assertEquals(
+      listOf("50", "20"),
+      watch["battery"]!!.jsonArray.map { it.jsonObject["level"]!!.jsonPrimitive.content },
+    )
+    assertEquals(1, watch["auth"]!!.jsonArray.size)
+    assertNull(watch["devices"])
+    val phone = Json.parseToJsonElement(StateFiles.forDevice(merged, "phone")!!).jsonObject
+    assertEquals(1, phone["battery"]!!.jsonArray.size)
+    assertNull(phone["auth"])
+    assertNull(phone["devices"])
+    assertNull(StateFiles.forDevice(null, "phone"))
+  }
 }

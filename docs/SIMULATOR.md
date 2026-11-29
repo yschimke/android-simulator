@@ -442,8 +442,8 @@ car API level, `onAppCreate` / start / resume, then the `app` manager's template
 own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
 sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
 views: the header (its back or app-icon action, title and end actions), the action strip, rows
-with their texts and toggles, grid items, and actions. A tap sends the item's click (or a toggle's
-checked change) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
+with their texts and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+checked change, or a selectable list's selection of its row) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
 `invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
 `samples/car` is a small app to try it on.
 
@@ -536,7 +536,10 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `permissions` | `policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`? | how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
-| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
+| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
+| `restoreCredential` | `action`? (`state` / `clear`), `package`? | Restore Credentials' restore keys, one per app, and the recent calls ([below](#backup-restore-and-restore-credentials)); `clear` deletes the app's key, as an uninstall does |
+| `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
+| `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
 | `alarms` | `fire`? (an index, or `"next"`), `exact`? (bool) | the alarms set through every context, soonest first, with `inMs`; `fire` delivers one now; `exact` grants or revokes exact alarms ([below](#alarms-jobs-and-downloads)) |
 | `jobs` | `run`? (a job id) | the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now |
@@ -547,7 +550,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `id`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
@@ -571,7 +574,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `restart` | `keepData`? (true), `settle`? (true) | the app again in a fresh simulator JVM, its data kept; see [Restart and update](#restart-and-update) |
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps) |
+| `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), and Play services' data for the app (`play-services.json`) |
 | `quit` | | exits |
 
 ### Runtime permissions
@@ -641,12 +645,84 @@ each request is a `credentials` event that waits for `answer`: `{"id","password"
 as `{"type","data"}` (the bundle a provider returns, such as a passkey's
 `androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON`), `save`, `none` or `cancel`.
 
+**Sign in with Google** through Credential Manager (`GetGoogleIdOption`,
+`GetSignInWithGoogleOption`, API 34+) is answered, under `auto`, with the device's Google account,
+the one the `auth` command signs in and out (`simulator@example.com` by default): a
+`GoogleIdTokenCredential` whose ID token is a JWT for the request's server client id (`aud`) and
+`nonce`, signed by nobody, so a server that checks Google's signature rejects it (set one with
+`auth` `idToken`). As on a device, `filterByAuthorizedAccounts = true` finds no account until it has
+signed in to the app once (`auth` `authorized: true` makes it a returning user), and a signed-out
+device has none. Under `ask`, `"answer":"google"` answers with it.
+
 **AndroidKeyStore** is a JCA provider of the simulator's: `KeyStore.getInstance("AndroidKeyStore")`,
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
+
+### Backup, restore and Restore Credentials
+
+Google Play's quality checks ask that an app survives a move to a new phone: its data comes back from
+the cloud backup or a device-to-device transfer, and a signed-in user is still signed in (zero-tap
+sign-in restoration, built on Credential Manager's Restore Credentials). Each part can be checked here.
+
+**Restore Credentials.** androidx.credentials sends `CreateRestoreCredentialRequest`,
+`GetRestoreCredentialOption` and `ClearCredentialStateRequest(TYPE_CLEAR_RESTORE_CREDENTIAL)` to Play
+services on every API level, and the simulated Play services answers them: one restore key per app
+(a create replaces it), a discoverable P-256 credential whose registration and assertion responses
+verify (the assertion's `userHandle` is the `user.id` it was created with, its origin the app's
+`android:apk-key-hash:`), `NoCredentialException` when the app has none, and
+`E2eeUnavailableException` for `isCloudBackupEnabled = true` on a device without a screen lock or
+while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` starts with one (the
+way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
+sets one while the app runs. A request
+without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
+(`clearData`) deletes the app's key, as on a device.
+
+**Backup.** `{"cmd":"backup","to":"/tmp/set","transport":"cloud"}` writes what auto backup would take,
+read from the manifest:
+
+- `android:allowBackup="false"`: no cloud backup; a device-to-device transfer (`d2d`) still copies an
+  app targeting API 31+, and nothing below it.
+- `android:dataExtractionRules` (target API 31+): its `<cloud-backup>` or `<device-transfer>`, a missing
+  section meaning everything. `disableIfNoEncryptionCapabilities="true"` turns cloud backup off on a
+  device without a screen lock: `{"cmd":"biometric","secure":true}` sets one.
+- Otherwise `android:fullBackupContent` for both (`"false"`: nothing), else everything.
+- `<include>` limits the set to what it names, `<exclude>` takes away, `requireFlags`
+  (`clientSideEncryption`, `deviceToDeviceTransfer`) keeps an include only on such a transport; the
+  `file`, `database` (with `-wal`, `-shm`, `-journal`), `sharedpref`, `root` and `external` domains.
+- Never: `cache/`, `code_cache/`, `no_backup/` (`noBackupFilesDir`), `lib/`. The `external` domain is
+  `getExternalFilesDir(null)` (the set's `external-files/`), so the external cache beside it is never
+  in a set. A cloud set over
+  25 MB is refused, as the transport refuses it.
+- A key/value `android:backupAgent` (without `fullBackupOnly`) is the app's own code; the reply says
+  it is not run, and backs up no files.
+
+The reply lists the `rules` used, `included` and `excluded` files (each with `why`), and `disabled`
+with the reason when nothing of the app's was taken. Play services' own data goes in the set whatever
+the app's settings, as `play-services.json`: on `cloud`, Block Store entries stored with
+`setShouldBackupToCloud(true)` and restore keys created with `isCloudBackupEnabled`, both only while
+E2EE is available; on `d2d`, all of them; on `reinstall` (Play restoring the cloud backup after an
+uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it.
+
+**Restore.** `{"cmd":"restore","from":"/tmp/set"}` starts the app on a new phone: a fresh simulator JVM
+(an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before
+the application starts, and, for an app with a full-backup `android:backupAgent`, its
+`onRestoreFinished` called first, where the Restore Credentials guide reads the restore key (the
+reply's `startup.restoreAgent`), once the keystore and Play services' Block Store and Restore
+Credentials are ready. An agent that throws makes the restore fail (`startup.restoreError`). A
+restore without `from` that fails to start or restore keeps its backup set, and the next `restart`
+restores from it. Without `from`, `restore` takes a backup now (`transport`) and
+restores from it. A `restart` keeps Play services' data too, as the same device does.
+
+```
+→ {"id":1,"cmd":"biometric","secure":true}
+→ {"id":2,"cmd":"backup","to":"/tmp/set","transport":"cloud"}
+← {"id":2,"ok":true,"result":{"rules":"dataExtractionRules <cloud-backup>","files":4,"included":["file:credential_vault.json",…],"excluded":[{"file":"root:no_backup/credential_vault_dek.json","why":"no_backup/ is never backed up"},…],"playServices":{"restoreCredentials":{…}}}}
+→ {"id":3,"cmd":"restore","from":"/tmp/set"}
+← {"id":3,"ok":true,"result":{"reason":"restore","startup":{"restoredFiles":4,…},…}}
+```
 
 ### Signing certificates
 
@@ -1052,6 +1128,28 @@ whatever a command sets can be preset. The file is JSON or YAML (the subset scen
 field. A section for a command the device lacks (`auth` on an image without Google Play services,
 `widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
 a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+A file can pull in others and keep state per device:
+
+```yaml
+# paired.yaml
+include: [shared/signed-in.yaml]    # relative to this file; merged first, so this file wins
+battery: { level: 60 }
+devices:
+  watch:                            # only the watch's simulator
+    battery: { level: 15 }
+    auth: { signedIn: false }
+```
+
+`include` takes a path or a list, resolved against the including file; a cycle is an error.
+`devices` maps a device's name to sections for it alone, applied after the shared ones: an
+[`--app`](#devices-and-their-apps) device's name, else `watch` for a Wear app and the form factor
+(`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
+resolved sections only, and rejects either key.
+
+The control channel's `id` is the request's, on every command, so `auth` names the account's id
+`userId`; `billing` `addProduct`, `maps` `tapMarker` and `cast` `addDevice` still read their own
+`id`, so send those without a request id, or use `cast`'s `deviceId`.
 
 The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
 `gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
@@ -2415,11 +2513,12 @@ Gradle compiles instead, and the reload's `build` says why:
   sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
   entry point such as a function's `$default` (its default arguments), removed or changed; a
   non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
-  arguments, `T & Any`, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  arguments, `T & Any`, platform types from Java, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
   descriptors do not show) removed or changed; a new abstract member, which the other files'
-  implementations lack; a new overload of a name the class, or for a top-level declaration the
-  package's other files in the module, already had, which a call in another file may now resolve
-  to; a new enum constant, or a new class extending or implementing one of the module's
+  implementations lack; a new overload of a name the class or what it inherits within the module,
+  or for a top-level declaration the package's other files in the module, already had, which a
+  call in another file may now resolve to; a new member of a class extending one outside the
+  module (an `Activity`, a `ViewModel`), whose inherited names it cannot see; a new enum constant, or a new class extending or implementing one of the module's
   types (a sealed type's new subtype), which an exhaustive `when` in another file does not
   handle; or a named class removed or renamed (a removed anonymous class, which only its file
   used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed
@@ -3413,8 +3512,14 @@ What does not, or not yet:
 - **Prompts and credentials.** The biometric and device-credential prompts, voice input and
   Credential Manager are answered, not drawn ([above](#prompts-sign-in-and-the-keystore)); a
   `CryptoObject` passed to a prompt is not checked against its key, Credential Manager below API 34 (Play
-  services' path) is not simulated, and `prepareGetCredential` is not answered. The keystore's
+  services' path) is not simulated, except Restore Credentials, and `prepareGetCredential` is not answered. The keystore's
   keys are software keys, kept in memory only.
+- **Backup.** Auto backup's rules are applied to the files ([above](#backup-restore-and-restore-credentials)),
+  but a key/value `BackupAgent`'s `onBackup` / `onRestore` are not run, `bmgr` is not mapped, and a
+  backup is taken when asked, not on the device's daily schedule. Whether Block Store keeps an entry
+  stored without `setShouldBackupToCloud` across an uninstall is not modelled: a `reinstall` keeps only
+  the cloud's. Block Store's E2EE (`blockstore` `e2ee`) does not follow the screen lock, as a device's
+  does; Restore Credentials and the backup rules do.
 - **Background work.** Alarms, jobs and downloads run ([above](#alarms-jobs-and-downloads)), but
   there is no Doze, App Standby bucket or battery optimisation deferring them; a job's
   battery-not-low, storage-not-low and content-URI triggers are not checked, and a

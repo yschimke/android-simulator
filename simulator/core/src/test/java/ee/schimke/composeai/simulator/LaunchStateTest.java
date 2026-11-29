@@ -45,4 +45,14 @@ public class LaunchStateTest {
   public void rejectsAScalarSection() throws Exception {
     LaunchState.parse(new JSONObject("{\"battery\":12}"));
   }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void rejectsAnUnresolvedInclude() throws Exception {
+    LaunchState.parse(new JSONObject("{\"include\":\"base.yaml\"}"));
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void rejectsUnresolvedDevices() throws Exception {
+    LaunchState.parse(new JSONObject("{\"devices\":{\"watch\":{}}}"));
+  }
 }

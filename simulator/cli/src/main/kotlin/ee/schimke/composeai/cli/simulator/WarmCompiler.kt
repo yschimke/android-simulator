@@ -554,9 +554,13 @@ internal class WarmCompiler(
         if (before.header != after.header)
           return "${name.removeSuffix(".class")}'s declaration changed (its JVM class header)"
         if (!strict)
-          kotlinChange(name.removeSuffix(".class"), before, after) {
-              topLevelNames(outputDir, name)
-            }
+          kotlinChange(
+              name.removeSuffix(".class"),
+              before,
+              after,
+              packageNames = { topLevelNames(outputDir, name) },
+              inherited = { inheritedNames(outputDir, it) },
+            )
             ?.let {
               return it
             }
@@ -601,6 +605,11 @@ internal class WarmCompiler(
     after: Abi,
     /** The top-level declarations of the package's other files, which an overload competes with. */
     packageNames: () -> Set<String>,
+    /**
+     * The names a class with these supertypes inherits, and the first supertype whose members
+     * cannot be read (one outside the module), if any.
+     */
+    inherited: (List<String>) -> Pair<Set<String>, String?>,
   ): String? {
     val old = before.kotlin
     val new = after.kotlin
@@ -619,6 +628,15 @@ internal class WarmCompiler(
     if (added.isEmpty()) return null
     val existing = old.names.values.toMutableSet()
     if (new.topLevel) existing += packageNames()
+    else {
+      val (names, unknown) = inherited(new.supertypes)
+      existing += names
+      // An addition may overload what it inherits from there, which calls elsewhere would take.
+      val concrete = added.firstOrNull { it !in new.abstract }
+      if (unknown != null && concrete != null)
+        return "$name.${new.names.getValue(concrete)} is new, and $name inherits from " +
+          "$unknown, whose members are outside the module"
+    }
     for (member in added) {
       val memberName = new.names.getValue(member)
       if (member in new.abstract) return "$name.$memberName is a new abstract member"
@@ -626,6 +644,30 @@ internal class WarmCompiler(
         return "$name.$memberName is a new overload, which calls in other files may now resolve to"
     }
     return null
+  }
+
+  /**
+   * The member names a class with [supertypes] inherits from those in [outputDir], and the first
+   * supertype that is not there (outside the module), if any. `kotlin/Any` has nothing an addition
+   * could overload unseen.
+   */
+  private fun inheritedNames(
+    outputDir: File,
+    supertypes: List<String>,
+  ): Pair<Set<String>, String?> {
+    val names = HashSet<String>()
+    val seen = HashSet<String>()
+    val queue = ArrayDeque(supertypes)
+    while (queue.isNotEmpty()) {
+      val type = queue.removeFirst()
+      if (type == "kotlin/Any" || !seen.add(type)) continue
+      val file = File(outputDir, "$type.class")
+      val kotlin =
+        (if (file.isFile) Abi.of(file.readBytes()).kotlin else null) ?: return names to type
+      names += kotlin.names.values
+      queue += kotlin.supertypes
+    }
+    return names to null
   }
 
   /**

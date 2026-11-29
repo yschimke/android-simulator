@@ -66,7 +66,10 @@ public final class PlayCore {
   private volatile boolean allowImmediate = true;
   private volatile int installStatus = INSTALL_STATUS_UNKNOWN;
   private volatile long bytesDownloaded = 0L;
-  private volatile long totalBytesToDownload = 10_000_000L;
+  /** An update's size unless the {@code playCore} command or {@code --state} says otherwise. */
+  public static final long DEFAULT_TOTAL_BYTES_TO_DOWNLOAD = 10_000_000L;
+
+  private volatile long totalBytesToDownload = DEFAULT_TOTAL_BYTES_TO_DOWNLOAD;
   private volatile String updateFlowOutcome = "ok"; // ok, canceled, error
   private volatile String reviewOutcome = "ok"; // ok, error
 
@@ -698,7 +701,7 @@ public final class PlayCore {
       allowImmediate = true;
       installStatus = INSTALL_STATUS_UNKNOWN;
       bytesDownloaded = 0L;
-      totalBytesToDownload = 10_000_000L;
+      totalBytesToDownload = DEFAULT_TOTAL_BYTES_TO_DOWNLOAD;
       updateFlowOutcome = "ok";
       reviewOutcome = "ok";
       reviewPromptCount.set(0);

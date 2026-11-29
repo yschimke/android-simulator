@@ -18,14 +18,17 @@ internal object LaunchTopology {
 
   /**
    * One app of the topology, on [device]. A [lazy] app (`--apps`) is installed but its simulator is
-   * started only when something needs it. A [process] is one of an app's processes other than its
-   * default one (`android:process=":remote"`, fully named): a simulator of the same APK that runs
-   * only that process's components, started when something calls into them.
+   * started only when something needs it. [named] when `--app` named its device, rather than the
+   * launcher calling it `phone` or `watch` for the APK argument, `--pair` or `--install`. A
+   * [process] is one of an app's processes other than its default one (`android:process=":remote"`,
+   * fully named): a simulator of the same APK that runs only that process's components, started
+   * when something calls into them.
    */
   data class App(
     val device: String,
     val apk: File,
     val lazy: Boolean = false,
+    val named: Boolean = false,
     val process: String? = null,
   )
 
@@ -36,8 +39,7 @@ internal object LaunchTopology {
   fun withProcesses(apps: List<App>, processesOf: (File) -> List<String>): List<App> =
     apps.flatMap { app ->
       if (app.process != null) return@flatMap listOf(app)
-      listOf(app) +
-        processesOf(app.apk).drop(1).map { App(app.device, app.apk, lazy = true, process = it) }
+      listOf(app) + processesOf(app.apk).drop(1).map { app.copy(lazy = true, process = it) }
     }
 
   /** The apps' [App.process]es of [app]'s APK on its device, [app] among them: its processes. */
@@ -58,7 +60,7 @@ internal object LaunchTopology {
     require(DEVICE.matches(device)) {
       "--app's device is a lower-case name, as phone, watch or tablet; not $device"
     }
-    return App(device, File(spec.substring(colon + 1)).absoluteFile)
+    return App(device, File(spec.substring(colon + 1)).absoluteFile, named = true)
   }
 
   fun isWatch(device: String): Boolean = device == "watch" || device.startsWith("watch-")

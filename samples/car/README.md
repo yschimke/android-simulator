@@ -9,6 +9,7 @@ car's templates host binds its `CarAppService`, and the simulator is that host.
 | `RoomsCarAppService` | the `androidx.car.app.CarAppService` action, which makes the APK a car app; `ALLOW_ALL_HOSTS_VALIDATOR`, since the simulator's host is not a signed Android Auto or AAOS host |
 | `RoomsScreen` | `ListTemplate`: a header with the app icon, rows with texts and a click that pushes a screen, a row with a `Toggle`, and an action strip |
 | `RoomScreen` | `PaneTemplate` with the back action, and an action that changes state and calls `invalidate()` |
+| `ModeScreen` | a selectable `ListTemplate` (`setOnSelectedListener`): a tap selects the row through the list's delegate |
 | `ScenesScreen` | `GridTemplate`, whose items show a `CarToast` |
 
 ```
