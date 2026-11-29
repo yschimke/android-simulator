@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.launch
 
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
@@ -92,35 +93,27 @@ public class ApkConversionCache(
           apkDir.setLastModified(System.currentTimeMillis())
           if (!(classesJar.isFile && summaryFile.isFile)) {
             entryDir.mkdirs()
-            val partial = File(entryDir, "$CLASSES_JAR.partial")
-            fun clean() {
-              partial.delete()
-              indexOf(partial).delete()
+            // The converter (jailed, where a host jails it) writes into a scratch directory of its
+            // own, never the entry: what it leaves there is taken only as regular files, opened
+            // without following links, and copied into the entry, which no converter could write.
+            // A compromised converter's symbolic link (`conversion.json -> /host/file`) would
+            // otherwise have been written through, or moved into place, by this process.
+            val scratch = Files.createTempDirectory(apkDir.toPath(), ".convert-").toFile()
+            try {
+              val partial = File(scratch, "$CLASSES_JAR.partial")
+              val previous = previousBuild(source, converterStamp, apkDir)
+              // The previous build's entry stays put while it is read.
+              val summary =
+                use(previous?.parentFile?.parentFile).use { convert(partial, previous).trim() }
+              check(isRegularFile(partial)) { "the converter wrote no classes for $apk" }
+              val partialIndex = indexOf(partial)
+              if (isRegularFile(partialIndex)) copyIn(partialIndex, indexOf(classesJar))
+              copyIn(partial, classesJar)
+              summaryFile.writeText(summary + "\n")
+              converted = true
+            } finally {
+              SandboxFiles.deleteTree(scratch)
             }
-            clean()
-            val previous = previousBuild(source, converterStamp, apkDir)
-            // The previous build's entry stays put while it is read.
-            val summary =
-              use(previous?.parentFile?.parentFile).use {
-                try {
-                  convert(partial, previous).trim()
-                } catch (e: Exception) {
-                  clean()
-                  throw e
-                }
-              }
-            check(partial.isFile) { "the converter wrote no classes for $apk" }
-            val partialIndex = indexOf(partial)
-            if (partialIndex.isFile) {
-              Files.move(
-                partialIndex.toPath(),
-                indexOf(classesJar).toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-              )
-            }
-            Files.move(partial.toPath(), classesJar.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            summaryFile.writeText(summary + "\n")
-            converted = true
           }
           summaryText = summaryFile.readText().trim()
         }
@@ -130,6 +123,29 @@ public class ApkConversionCache(
     }
     prune(apkDir, converterStamp, source, superseded = converted)
     return Entry(classesJar, summaryText, cached = !converted)
+  }
+
+  /** Whether [file] is a regular file itself, not a link to one. */
+  private fun isRegularFile(file: File): Boolean =
+    Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+
+  /**
+   * Copies [source], a converter's output, to [target] in an entry: opened without following a
+   * link, written to a new file beside [target] and moved over it, so [target] is whole or absent.
+   */
+  private fun copyIn(source: File, target: File) {
+    val temp = File(target.parentFile, ".${target.name}.copy-${ProcessHandle.current().pid()}")
+    temp.delete()
+    Files.newByteChannel(
+        source.toPath(),
+        setOf(java.nio.file.StandardOpenOption.READ, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+      )
+      .use { input ->
+        Files.newOutputStream(temp.toPath(), java.nio.file.StandardOpenOption.CREATE_NEW).use {
+          java.nio.channels.Channels.newInputStream(input).copyTo(it)
+        }
+      }
+    Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
   }
 
   /**
@@ -188,7 +204,7 @@ public class ApkConversionCache(
       apkDir
         .listFiles { f -> f.isDirectory && f.name != converterStamp }
         .orEmpty()
-        .forEach { it.deleteRecursively() }
+        .forEach(SandboxFiles::deleteTree)
     }
     val others = apkDirs().filter { it != apkDir }
     // Earlier builds of this APK path: the new conversion has taken what it could from them.
@@ -215,7 +231,9 @@ public class ApkConversionCache(
     withExclusive(dir.name) {
       // The lock files stay: unlinking one while another process waits on its inode would let a
       // third lock a new file at the same path, and both would convert into the same entry.
-      dir.deleteRecursively()
+      // Never following a link: a scratch directory a killed conversion left may hold the
+      // converter's.
+      SandboxFiles.deleteTree(dir)
     }
 
   /**
