@@ -50,7 +50,9 @@ public final class PackageVisibility {
     }
     Application app = RuntimeEnvironment.getApplication();
     if (app == null || pkg.equals(app.getPackageName())) return false;
-    if (app.getApplicationInfo().targetSdkVersion < 30) return false;
+    // The APK's own target, which startup code (Application.onCreate, a provider's onCreate) runs
+    // before Robolectric sets on the ApplicationInfo.
+    if (Permissions.targetSdk(app) < 30) return false;
     if (interacted.contains(pkg)) return false;
     if (calledBySimulator()) return false;
     if (app.checkSelfPermission("android.permission.QUERY_ALL_PACKAGES")
