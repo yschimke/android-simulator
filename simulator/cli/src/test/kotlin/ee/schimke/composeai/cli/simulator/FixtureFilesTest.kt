@@ -208,6 +208,29 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun aServiceWhoseSetupFailsIsStoppedWithItsStopCommand() {
+    val port = freePort()
+    val spec =
+      FixtureServices.Spec(
+        name = "half-set-up",
+        command = listOf("python3", "-m", "http.server", "$port", "--bind", "127.0.0.1"),
+        dir = dir,
+        env = emptyMap(),
+        ready = FixtureServices.Ready(port = port, timeoutMs = 30_000),
+        setup = listOf(listOf("sh", "-c", "echo seeding failed; exit 1")),
+        stop = listOf("sh", "-c", "touch stop-ran"),
+        reuse = true,
+      )
+    val e =
+      assertFailsWith<IllegalStateException> {
+        FixtureServices.start(listOf(spec), File(dir, "logs"))
+      }
+    assertTrue("seeding failed" in e.message.orEmpty(), e.message)
+    assertFalse(FixtureServices.isReady(spec.ready!!))
+    assertTrue(File(dir, "stop-ran").exists())
+  }
+
+  @Test
   fun aServiceThatExitsBeforeItIsReadyFailsWithItsLog() {
     val spec =
       FixtureServices.Spec(

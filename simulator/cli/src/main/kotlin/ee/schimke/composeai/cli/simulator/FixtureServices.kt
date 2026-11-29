@@ -181,7 +181,7 @@ internal object FixtureServices {
   fun start(specs: List<Spec>, logDir: File, verbose: Boolean = false): Running {
     val running = Running()
     try {
-      for (spec in specs) running.add(startOne(spec, logDir, verbose))
+      for (spec in specs) startOne(spec, logDir, verbose, running)
     } catch (e: Exception) {
       running.close()
       throw e
@@ -189,19 +189,26 @@ internal object FixtureServices {
     return running
   }
 
-  private fun startOne(spec: Spec, logDir: File, verbose: Boolean): Started {
+  /**
+   * Starts [spec] and registers it with [running] as soon as its process exists, before waiting for
+   * it or setting it up: the launcher being stopped meanwhile (the shutdown hook) still stops it,
+   * and runs its `stop`. A failure here is cleaned up by [start] closing [running].
+   */
+  private fun startOne(spec: Spec, logDir: File, verbose: Boolean, running: Running) {
     val say = { line: String ->
       System.err.println("android-simulator: service ${spec.name}: $line")
     }
     if (spec.reuse && spec.ready != null && isReady(spec.ready)) {
       say("reusing what answers at ${spec.ready}")
-      return Started(spec, process = null, log = null)
+      running.add(Started(spec, process = null, log = null))
+      return
     }
     if (spec.command == null) {
       // Only waited for: something else starts it.
       await(spec, null, null)
       say("ready at ${spec.ready}")
-      return Started(spec, process = null, log = null)
+      running.add(Started(spec, process = null, log = null))
+      return
     }
     logDir.mkdirs()
     val log = File(logDir, "${spec.name.replace(Regex("[^A-Za-z0-9._-]"), "_")}.log")
@@ -220,16 +227,10 @@ internal object FixtureServices {
           e,
         )
       }
-    val started = Started(spec, process, log)
-    try {
-      await(spec, process, log)
-      for (step in spec.setup) run(spec, step, log)
-    } catch (e: Exception) {
-      started.close()
-      throw e
-    }
+    running.add(Started(spec, process, log))
+    await(spec, process, log)
+    for (step in spec.setup) run(spec, step, log)
     say(if (spec.ready != null) "ready at ${spec.ready}" else "started")
-    return started
   }
 
   private fun await(spec: Spec, process: Process?, log: File?) {
@@ -279,8 +280,12 @@ internal object FixtureServices {
   }
 
   internal class Started(val spec: Spec, val process: Process?, val log: File?) : Closeable {
+    private val closed = java.util.concurrent.atomic.AtomicBoolean()
+
+    /** Stops it once: from [Running.close] or the shutdown hook, whichever comes first. */
     override fun close() {
       val process = process ?: return
+      if (!closed.compareAndSet(false, true)) return
       spec.stop?.let { stop ->
         runCatching {
           ProcessBuilder(stop)
