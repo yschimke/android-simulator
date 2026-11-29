@@ -117,6 +117,8 @@ public class AppSimulatorSandbox(
     /** What the simulator JVM is told: its temporary directory, and its proxy's socket. */
     val properties: Map<String, String> = buildMap {
       put("java.io.tmpdir", tmp.path)
+      // Java reads user.home from the account's passwd entry, not HOME: the jail's, too.
+      put("user.home", home.path)
       proxy?.let { put(SimulatorJvm.PROPERTY_PROXY_SOCKET, it.socket.path) }
       relayPort?.let { put(SimulatorJvm.PROPERTY_PROXY_PORT, "$it") }
     }

@@ -141,20 +141,29 @@ public class AppSimulatorHost(
    * environment, directory and any prefix to the command are the host's to set.
    */
   public val processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
+) {
   /**
    * The jail every child JVM runs in, the converter's and each simulator's; null runs them as they
    * are. [processBuilder] is given the sandboxed command line.
    */
-  public val sandbox: AppSimulatorSandbox? = null,
-) {
-  /** The host as it was before [sandbox]: kept for binary compatibility. */
+  public var sandbox: AppSimulatorSandbox? = null
+    private set
+
+  /**
+   * A host whose child JVMs run in [sandbox]. A constructor of its own, not a parameter of the
+   * primary one, so that one's signatures (default arguments included) stay as compiled callers
+   * know them.
+   */
   public constructor(
-    home: File?,
-    java: File?,
-    cacheDir: File?,
-    robolectricDepsDir: File?,
-    processBuilder: (List<String>) -> ProcessBuilder,
-  ) : this(home, java, cacheDir, robolectricDepsDir, processBuilder, null)
+    home: File? = null,
+    java: File? = null,
+    cacheDir: File? = null,
+    robolectricDepsDir: File? = null,
+    processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
+    sandbox: AppSimulatorSandbox?,
+  ) : this(home, java, cacheDir, robolectricDepsDir, processBuilder) {
+    this.sandbox = sandbox
+  }
 }
 
 /**

@@ -91,6 +91,7 @@ class AppSimulatorSandboxTest {
     try {
       assertTrue(first.dir != second.dir)
       assertEquals(File(first.dir, "tmp").path, first.properties["java.io.tmpdir"])
+      assertEquals(File(first.dir, "home").path, first.properties["user.home"])
       assertNull(first.properties[SimulatorJvm.PROPERTY_PROXY_SOCKET], "no network, no proxy")
       first.wrap(listOf("java"), extraRead = emptySet())
       val policy = sandbox.policies.single()
@@ -210,7 +211,9 @@ class AppSimulatorSandboxTest {
           report("read-host-file", () -> Files.readString(Path.of(args[0].substring(1))));
           report("write-outside", () -> { Files.writeString(Path.of(args[2].substring(1), "planted.txt"), "x"); return "ok"; });
           report("write-own-home", () -> {
-            Files.writeString(Path.of(System.getProperty("user.home"), "mine.txt"), "x"); return "ok"; });
+            Files.writeString(Path.of(System.getProperty("user.home"), "mine.txt"), "x");
+            Path jailHome = Path.of(System.getProperty("java.io.tmpdir")).getParent().resolve("home");
+            return Path.of(System.getProperty("user.home")).equals(jailHome) ? "ok" : "elsewhere"; });
           report("host-loopback", () -> {
             try (Socket s = new Socket()) {
               s.connect(new InetSocketAddress("127.0.0.1", Integer.parseInt(args[1])), 2000);

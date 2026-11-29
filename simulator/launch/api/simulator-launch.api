@@ -84,6 +84,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorDevice : ja
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 	public fun <init> ()V
 	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;)V
 	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCacheDir ()Ljava/io/File;
