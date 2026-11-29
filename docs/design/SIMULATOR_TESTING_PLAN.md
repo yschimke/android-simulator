@@ -80,8 +80,12 @@ In both clients:
 - **`touchpad(gesture)`** (`swipe_forward|swipe_backward|swipe_up|swipe_down|tap`): Glimmer is
   focus-driven, so a user reaches an item by swiping focus to it and tapping, not by tapping at a
   label's position.
-- **A `browser` helper**: wait for `browser` `op: open`, then answer with a redirect URL or cancel
-  (`--browser script`, #105).
+- **A `browser` helper** for every mode (`--browser device|script|host|none`, #105, #112, #113):
+  wait for `browser` `op: open`; in `script` answer with a redirect URL or cancel; in `host` fill,
+  click and wait on the page (the CLI's `browser` command); in `device` the page is on the device,
+  so `tap` / `text` / `wait_for` reach its fields (#113 exposes them with `resourceId` = the
+  element id and the label as `desc` / `hint`); and say whether a browser is available at all
+  (`browser` answers `available: false` when no Chromium starts).
 - **`type_text(replace=True)`**: replace a pre-filled field (Terrazzo's URL field) without sending
   Ctrl+A and DEL first. This needs a `text` command option in the simulator.
 - **An `RfcommPeer`** like `GattPeripheral`, for T4's sockets.
@@ -109,7 +113,9 @@ by the clients, so a manual run, a scenario and a test start from the same setup
   plus onboarding of owner, `core_config` and `analytics`), or Confetti's Firebase emulator. A
   fixture can name a service with its start, readiness and setup steps, or point at a peer that
   runs one.
-- **The browser mode** (`--browser script|host|device`, #105) is settable from a fixture.
+- **The browser mode** (`--browser device|script|host|none`) is settable from a fixture
+  (`launch: { browser: … }`, #117); an explicit flag still wins, and unset, the launch's default
+  applies (`device` for a driven launch, `none` for unattended runs and `--desktop`, #113).
 
 **Depends**: nothing. **Done when**: `--devices` applies a file covering each kind; documented;
 tested in `:simulator-host` or `:simulator-cli`.
@@ -205,6 +211,11 @@ Additions from other sessions:
     "restore key retrieval"); report it when it doesn't;
   - `transport: reinstall` must not come back signed in silently.
 
+- **Links and sign-in pages:** unattended runs default to `--browser none` (#113), so the suite
+  asks for `device` when a Chromium is available and checks that an http(s) link or Custom Tab the
+  app opens loads without an error page and that Back or close returns to the app; reported as
+  skipped, not failed, without a Chromium.
+
 **Depends**: T1 (Kotlin, for the implementation). **Done when**: it runs in CI for one sample APK
 and reports at least one real finding class from the four apps.
 
@@ -214,7 +225,9 @@ The scenario runner (`--scenario`) is watch-face shaped today. For phone apps it
 - assertions that don't fetch `watchface status`;
 - `waitFor` steps for a label or an event;
 - the label rules of T1;
-- a `browser` step (answer an OAuth page with its redirect URL);
+- a `browser` step for each mode (answer an OAuth page with its redirect URL in `script`; fill and
+  click in `host`; taps and text in `device`). A scenario runs with `--browser none` unless it or
+  its fixture asks for a mode (#113);
 - reusable step groups (`include`);
 - a matrix (device × locale × font scale × theme).
 
@@ -226,6 +239,9 @@ scenario plus its peer (T3).
 A `SimulatorDevice` rule for `androidTest` suites run on the simulator (Gradle Managed Device or
 `--android-test`): `device.usb.attach(…)`, `device.bluetooth.connect(…)` from inside the test, over
 a channel the simulator gives the instrumentation process.
+
+The rule also takes the browser mode: `--android-test` runs default to `--browser none` (#113), so
+a UI test that signs in through a Custom Tab asks for `device`.
 
 **Depends**: nothing. **Done when**: a Compose UI test in `samples/` attaches a USB device mid-test
 and asserts on the UI.
@@ -251,9 +267,9 @@ For each app (MeshCore, Cadence, Confetti, Home Assistant):
 
 App-specific scenarios:
 - **Terrazzo:** sign in → backup → restore → zero-tap, on a real Home Assistant instance and
-  `--browser host` (or `script`): in progress, homeassistant-remotecompose#1827 (`simulator/`, on
-  `android_simulator`, with a reinstall control). It can replace `:app-container-tests`'
-  `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
+  `--browser host` (or `script`): in review, homeassistant-remotecompose#1827 (`simulator/`, on
+  `android_simulator`, with a reinstall control), green in CI on a stock runner. It can replace
+  `:app-container-tests`' `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
 - **Home Assistant Companion (home-assistant/android):** once T10 exists, its frontend in the
   WebView against the same real instance: onboarding and sign-in in the WebView, the external bus
   (`externalApp` V1) authenticating, the dashboard loading.
@@ -286,12 +302,42 @@ same engine inside the app's own view:
 - androidx.webkit's `WebViewFeature` reports what is supported, so an app falls back cleanly
   (Home Assistant's V2 bridge, `addWebMessageListener`, falls back to V1).
 
-Reuse #113's `Chromium` / `ChromiumTab` / `WebSurface`, and fold the CLI's `browser/Cdp.kt` and
-core's `Cdp.java` into one client.
+Reuse #113's `ChromiumTab` / `WebSurface`, on T11's one launcher and DevTools client.
 
-**Depends**: #113. **Done when**: Home Assistant Companion (home-assistant/android, minimal
+**Depends**: #113, T11. **Done when**: Home Assistant Companion (home-assistant/android, minimal
 flavor) loads its frontend in the simulator against a real Home Assistant instance, its external
 bus authenticates, and it is signed in, with a test that runs in CI.
+
+### T11. One Chromium launcher and DevTools client
+
+The browser modes grew two of each: the CLI's `HostChromium` and `browser/Cdp.kt` (`--browser host`,
+#105, #112) and core's `Chromium` and `Cdp.java` (`--browser device`, #113). They have drifted
+already: #112's runner sandbox rule had to be copied into #113, and they find a Chromium in a
+different order (core also reads `-Dcomposeai.simulator.chromium`, `$CHROME_PATH`,
+`/opt/pw-browsers` and `chrome-headless-shell`; the CLI also reads Playwright's cache). Make one of
+each, in a module both the CLI and the simulator JVM can use:
+
+- **Discovery**, one order, documented: `$COMPOSE_PREVIEW_CHROMIUM` (and the system property),
+  `$CHROME_PATH`, the Chromium family on `PATH`, macOS `/Applications`, Playwright's caches
+  (`$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`, `/opt/pw-browsers`), and
+  `chrome-headless-shell` where it is the only one.
+- **Launch**: the temporary profile, `--remote-debugging-port=0` read from `DevToolsActivePort`,
+  the `10.0.2.2` host alias, headless when there is no window, the environment without
+  `LD_LIBRARY_PATH` / `LD_PRELOAD`, one sandbox rule (root, or
+  `kernel.apparmor_restrict_unprivileged_userns=1`, plus one retry without the sandbox when it
+  exits blaming it), and a failure that carries Chromium's log tail.
+- **The DevTools client**: one JDK-WebSocket client (sessions, events, timeouts), with the lesson
+  of #118 built in: no lock a caller holds while waiting on a reply is one the receiver thread
+  needs.
+- **External schemes**: one way to stop a navigation to a non-web URL before a full Chromium shows
+  its (invisible) external-protocol dialog, which leaves the tab taking no input; #113 does this
+  in the page, `--browser host` does not yet.
+- The `browser` command's events and `browser` state the same in `host` and `device` where they
+  mean the same thing (`tab` and `id` today).
+
+**Depends**: nothing. **Done when**: `--browser host`, `--browser device` and their tests run on the
+one launcher and client, the duplicates are gone, and `host` no longer leaves a tab stuck on the
+external-protocol dialog.
 
 ## Conventions for sessions picking up an item
 
@@ -307,6 +353,13 @@ bus authenticates, and it is signed in, with a test that runs in CI.
 
   In a cloud sandbox, `SandboxTest > auto falls back…` fails because bubblewrap can't run there.
   It is not a regression.
+- **Browser runs** (`--browser device`, the default for a driven launch, and `host`) need a
+  Chromium: `$COMPOSE_PREVIEW_CHROMIUM`, else the discovery order of T11. On GitHub's Ubuntu
+  runners it runs without its sandbox (unprivileged user namespaces are restricted). A browser
+  test skips without a Chromium and waits longer than Chromium's own 30 s start budget (#115).
+  `--browser none` keeps a run from starting one, for reproducibility. The Python and Kotlin
+  clients launch with `--control stdio`, a driven launch, so a client test gets `device` (and starts
+  a Chromium when one is installed) unless it passes `--browser none` or sets it in its fixture.
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
   - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
@@ -318,8 +371,8 @@ bus authenticates, and it is signed in, with a test that runs in CI.
 - **Where the apps come from**:
   - Cadence and Terrazzo (the Home Assistant client tested here: yschimke/homeassistant-remotecompose,
     `ee.schimke.harc`, also built with `./gradlew :app:assembleDebug`) publish release APKs on
-    their GitHub releases. "Home Assistant" in this plan means Terrazzo, not the official
-    Companion app.
+    their GitHub releases. "Terrazzo" is that client; "Home Assistant Companion" is the official
+    app (home-assistant/android, `./gradlew :app:assembleMinimalDebug`), T10's target.
   - Confetti's car UI: until it ships its car service in a buildable module, add the
     `ConfettiCarAppService` `<service>` and the `androidx.car.app.minCarApiLevel` meta-data to
     `androidApp`'s manifest and launch with `--form-factor car`; without the meta-data the host
@@ -366,6 +419,11 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | `--browser host` could not start Chromium on GitHub's runners (unprivileged user namespaces restricted, no sandbox) | fixed, #112 |
 | simulator | `--browser host` missed a popup's first navigation (attached after it started) | fixed, #112 |
 | simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | open, T10 |
+| simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
+| simulator | device browser: a caller that started the browser for a result never got `RESULT_CANCELED` (the stored request was the rewritten intent) | fixed, #118 |
+| simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
+| simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | open, T11 |
+| simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | open, T11 |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
