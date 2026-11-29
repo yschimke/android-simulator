@@ -1147,9 +1147,10 @@ devices:
 (`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
 resolved sections only, and rejects either key.
 
-The control channel's `id` is the request's, on every command, so `auth` names the account's id
-`userId`; `billing` `addProduct`, `maps` `tapMarker` and `cast` `addDevice` still read their own
-`id`, so send those without a request id, or use `cast`'s `deviceId`.
+The control channel's `id` is the request's, on every command, so commands name their own ids
+apart: `auth`'s `userId`, `billing` `addProduct`'s `productId`, `maps` `tapMarker`'s `markerId`
+and `cast` `addDevice`'s `deviceId`. The last three still read a bare `id` when that key is
+missing, for older scripts that send no request id.
 
 The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
 `gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,

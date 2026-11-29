@@ -99,6 +99,11 @@ public class GmsMapsTest {
     JSONObject tapMarker =
         maps.command(new JSONObject().put("action", "tapMarker").put("id", marker.id));
     assertTrue(tapMarker.getBoolean("markerTapped"));
+    // markerId wins over the control channel's request id.
+    JSONObject byMarkerId =
+        maps.command(
+            new JSONObject().put("id", 9).put("action", "tapMarker").put("markerId", marker.id));
+    assertTrue(byMarkerId.getBoolean("markerTapped"));
 
     JSONObject cleared = maps.command(new JSONObject().put("action", "clear"));
     assertEquals(0, cleared.getJSONArray("markers").length());

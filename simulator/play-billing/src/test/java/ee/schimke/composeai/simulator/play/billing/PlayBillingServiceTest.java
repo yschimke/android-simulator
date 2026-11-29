@@ -161,4 +161,17 @@ public class PlayBillingServiceTest {
     org.json.JSONObject cleared = billing.command(new org.json.JSONObject().put("action", "clear"));
     assertEquals(PlayBillingService.DEFAULT_COUNTRY_CODE, cleared.getString("countryCode"));
   }
+
+  @Test
+  public void productIdIsNotTheRequestId() throws Exception {
+    billing.command(
+        new JSONObject()
+            .put("id", 3)
+            .put("action", "addProduct")
+            .put("productId", "gems_100")
+            .put("title", "100 gems"));
+    List<String> details = billing.queryDetailsJson("inapp", List.of("gems_100"), false);
+    assertEquals(1, details.size());
+    assertTrue(details.get(0), details.get(0).contains("100 gems"));
+  }
 }

@@ -528,7 +528,11 @@ public final class GmsMaps {
         }
       case "tapMarker":
         {
-          String key = c.has("id") ? c.getString("id") : c.getString("title");
+          // markerId: "id" is also the control channel's request id, on every command.
+          String key =
+              c.has("markerId")
+                  ? c.getString("markerId")
+                  : c.has("id") ? c.getString("id") : c.getString("title");
           boolean matched = dispatchMarkerClick(key);
           JSONObject out = describe();
           out.put("markerTapped", matched);

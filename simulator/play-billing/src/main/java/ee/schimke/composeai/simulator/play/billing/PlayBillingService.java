@@ -512,7 +512,8 @@ public final class PlayBillingService {
         return describe();
       case "addProduct":
         {
-          String id = c.getString("id");
+          // productId: "id" is also the control channel's request id, on every command.
+          String id = c.has("productId") ? c.getString("productId") : c.getString("id");
           String type = c.optString("type", "inapp");
           String title = c.optString("title", id);
           String desc = c.optString("description", title);
