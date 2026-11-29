@@ -22,6 +22,7 @@ import ee.schimke.composeai.cli.simulator.desktop.StillWriter
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
 import ee.schimke.composeai.io.composeAiCacheDir
+import ee.schimke.composeai.simulator.launch.AndroidNames
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.ApkConverter
 import ee.schimke.composeai.simulator.launch.DataLayerHub
@@ -1799,6 +1800,18 @@ class AndroidSimulatorCommand(
           )
         }
       }
+    }
+    // The package and process names each APK chose reach its simulator's command line (and a
+    // sandbox's mounts): refused unless they are Android's own.
+    for (app in apps.distinctBy { it.apk }) {
+      runCatching {
+        AndroidNames.requireValid(
+          app.apk,
+          ApkFormFactor.packageOf(app.apk),
+          ApkFormFactor.processesOf(app.apk),
+        )
+      }
+        .onFailure { fail(it.message ?: "$it") }
     }
     // Each app's other processes (android:process), each a simulator of its own started when
     // something calls into it; --one-process runs every component in the app's one simulator.
