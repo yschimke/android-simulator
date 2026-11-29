@@ -3129,6 +3129,16 @@ How the pieces fit:
   they slide in. `pressBack` and `pressHome` go where the `key` command sends them: Back to the
   shade, the home screen's sheets (it cancels a widget pin request) or the app's
   `OnBackInvokedCallback`.
+- **Accessibility.** A test that connects `UiAutomation` (`getUiAutomation()`, which
+  `UiDevice.getInstance` calls) turns accessibility on, as the system server does on a device:
+  `AccessibilityManager.isEnabled()` reads true in the app from then on (touch exploration stays
+  off, as without TalkBack), and the `AccessibilityEvent`s views send (clicks, focus, scrolls,
+  window state and content changes, live regions) reach `executeAndWaitForEvent` and the listener
+  UiAutomator sets. So `clickAndWait(Until.newWindow())` returns true when the click opens a
+  window, and `scroll`, `scrollUntil` and `fling` report the end of a list, instead of timing out.
+  Google's Accessibility Test Framework runs unchanged, through Espresso's `AccessibilityChecks`,
+  Compose's `enableAccessibilityChecks()` or on UiAutomation's nodes with a screenshot for its
+  contrast checks; [`samples/accessibility`](../samples/accessibility) covers each.
 - **Which tests run.** As AndroidJUnitRunner's filters: a test whose `@SdkSuppress` (on the
   method, else the class) excludes the simulated API level and code name is left out, as is one
   marked `@RequiresDevice`.
@@ -3205,7 +3215,9 @@ Not yet:
   the device tool's text. Screenshots through
   `DeviceCapture`, and permissions granted with `GrantPermissionRule` are untried. UiAutomator
   searches only the active window (multi-window search needs `AccessibilityWindowInfo`s the
-  simulator does not provide).
+  simulator does not provide), and logs that it cannot verify its service flags, since
+  `UiAutomation.getServiceInfo()` is null. An `AccessibilityEvent`'s `getSource()` is null: it
+  needs a service's connection to the window.
 - A crash on the main thread ends the simulator, as it ends the process on a device; the run then
   reports no summary.
 - `--instrument` is not combined with `--control`, `--pair`, `--install` or `--app`; with

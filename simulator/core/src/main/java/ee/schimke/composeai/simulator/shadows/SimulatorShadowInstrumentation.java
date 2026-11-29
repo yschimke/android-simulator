@@ -45,6 +45,20 @@ public class SimulatorShadowInstrumentation extends ShadowInstrumentation {
         ClassParameter.from(Context.class, context));
   }
 
+  /**
+   * The test's {@code UiAutomation}. Connecting it turns accessibility on, as the system server
+   * does on a device ({@link SimulatorShadowAccessibilityManager}); the simulator's own connection
+   * at boot, before the tests start, does not.
+   */
+  @Implementation
+  @Override
+  protected android.app.UiAutomation getUiAutomation(int flags) {
+    android.app.UiAutomation ui = super.getUiAutomation(flags);
+    Application app = ee.schimke.composeai.simulator.InstrumentationRun.testsRunning();
+    if (app != null) SimulatorShadowAccessibilityManager.uiAutomationConnected(app);
+    return ui;
+  }
+
   @Implementation
   @Override
   protected ActivityResult execStartActivity(
