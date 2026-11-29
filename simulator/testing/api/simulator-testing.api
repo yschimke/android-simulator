@@ -90,10 +90,16 @@ public final class ee/schimke/composeai/simulator/testing/CliSession : ee/schimk
 }
 
 public final class ee/schimke/composeai/simulator/testing/CommonChecks {
+	public static final field Companion Lee/schimke/composeai/simulator/testing/CommonChecks$Companion;
 	public fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;I)V
 	public synthetic fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun run (Ljava/util/Set;)Ljava/util/List;
 	public static synthetic fun run$default (Lee/schimke/composeai/simulator/testing/CommonChecks;Ljava/util/Set;ILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/testing/CommonChecks$Companion {
+	public final fun getNAMES ()Ljava/util/List;
+	public final fun requireKnown (Ljava/util/Set;)V
 }
 
 public final class ee/schimke/composeai/simulator/testing/CommonChecksKt {

@@ -122,7 +122,7 @@ class CommonChecksTest {
               continue
           print(json.dumps({"event": "echo", "cmd": c["cmd"]}), flush=True)
           if c["cmd"] == "installed":
-              print(json.dumps({"event": "foreground", "device": "phone/other.app"}), flush=True)
+              print(json.dumps({"event": "foreground", "device": "phone/other.app", "onScreen": True}), flush=True)
           print(json.dumps({"id": c["id"], "ok": True, "result": {"cmd": c["cmd"], "argv": sys.argv[1:], "device": c.get("device")}}), flush=True)
       """
         .trimIndent(),
@@ -152,6 +152,8 @@ class CommonChecksTest {
           .toString()
       assertEquals("null", deviceFor("installed"))
       assertEquals("\"phone/other.app\"", deviceFor("permissions"))
+      // Its `foreground` event put it on screen.
+      assertEquals("other.app", session.onScreen(AppSimulatorDevice.PHONE).packageName)
       val deadline = System.currentTimeMillis() + 5000
       while (
         events.none { it["event"]!!.jsonPrimitive.content == "echo" } &&
@@ -164,6 +166,17 @@ class CommonChecksTest {
         events.map { it["event"]!!.jsonPrimitive.content }.take(2),
       )
     }
+  }
+
+  @Test
+  fun aCheckNameThatIsNoCheckFails() {
+    CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
+    CommonChecks.requireKnown(null)
+    val failure =
+      assertFailsWith<IllegalArgumentException> {
+        CommonChecks.requireKnown(setOf("firstFrame", "firstframe"))
+      }
+    assertTrue("no check named firstframe" in failure.message!!, failure.message)
   }
 
   @Test

@@ -41,8 +41,9 @@ public class CommonChecks(
   private val maxLabels: Int = 8,
 ) {
 
-  /** The checks in order; [only] runs the named ones. */
+  /** The checks in order; [only] runs the named ones, each of which must be one of [NAMES]. */
   public fun run(only: Set<String>? = null): List<CheckResult> {
+    requireKnown(only)
     val checks =
       listOf<Pair<String, () -> String>>(
         "firstFrame" to ::firstFrame,
@@ -58,9 +59,38 @@ public class CommonChecks(
         "deniedPermissions" to ::deniedPermissions,
         "ignoredPermissions" to ::ignoredPermissions,
       )
+    check(checks.map { it.first } == NAMES) { "NAMES is out of step with the checks" }
     return checks
       .filter { only == null || it.first in only }
       .map { (name, check) -> run(name, check) }
+  }
+
+  public companion object {
+    private const val SKIP = "skip:"
+
+    /** Every check's name, in the order [run] runs them. */
+    public val NAMES: List<String> =
+      listOf(
+        "firstFrame",
+        "navigation",
+        "recreate",
+        "darkTheme",
+        "fontScale",
+        "rightToLeft",
+        "offline",
+        "notifications",
+        "unhandledIntents",
+        "deniedPermissions",
+        "ignoredPermissions",
+      )
+
+    /** Fails on a name in [only] that is no check, so a misspelling never runs nothing. */
+    public fun requireKnown(only: Set<String>?) {
+      val unknown = only.orEmpty() - NAMES.toSet()
+      require(unknown.isEmpty()) {
+        "no check named ${unknown.joinToString()}; the checks are ${NAMES.joinToString()}"
+      }
+    }
   }
 
   private val shots = mutableListOf<File>()
@@ -375,10 +405,6 @@ public class CommonChecks(
   }
 
   private fun safe(label: String) = label.replace(Regex("[^A-Za-z0-9]+"), "-").trim('-').take(40)
-
-  private companion object {
-    const val SKIP = "skip:"
-  }
 }
 
 /** Writes [results] as one JUnit XML test suite, which CI systems show per check. */

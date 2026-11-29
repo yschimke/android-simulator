@@ -34,6 +34,7 @@ internal class CheckCommand(private val args: List<String>) {
       args.flagValue("--junit")?.let { File(it).absoluteFile } ?: File(out, "check-results.xml")
     val only =
       args.flagValue("--only")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
+    runCatching { CommonChecks.requireKnown(only) }.onFailure { fail(it.message.orEmpty()) }
     val maxLabels = args.flagValue("--max-labels")?.toIntOrNull() ?: 8
     // Everything else is a launch option, passed on as given.
     val launch = rest.toMutableList().apply { remove(apkArg) }

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -58,6 +59,8 @@ public class CliSession(
   private val nextId = AtomicLong()
   private val pending = ConcurrentHashMap<Long, LinkedBlockingQueue<JsonObject>>()
   private val ready = ConcurrentHashMap<AppSimulatorDevice, String>()
+  /** The package on each device's screen: its first app, until another comes forward. */
+  private val screen = ConcurrentHashMap<AppSimulatorDevice, String>()
   private val readyLock = Object()
   private val tail = ArrayDeque<String>()
 
@@ -75,7 +78,7 @@ public class CliSession(
   override fun isRunning(app: AppSimulatorApp): Boolean = app.device in devices && alive
 
   override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
-    AppSimulatorApp(device, ready[device] ?: "")
+    AppSimulatorApp(device, screen[device] ?: ready[device] ?: "")
 
   override fun awaitReady(timeoutMillis: Long): Boolean {
     val deadline = System.currentTimeMillis() + timeoutMillis
@@ -195,10 +198,21 @@ public class CliSession(
             val pkg =
               message.string("package")
                 ?: (message["info"] as? JsonObject)?.string("package").orEmpty()
+            screen.putIfAbsent(device, pkg)
             synchronized(readyLock) {
               ready[device] = pkg
               (readyLock as Object).notifyAll()
             }
+          }
+          // As the CLI routes a device's commands (`LaunchTopology.Screens`): an app put on screen.
+          if (
+            message.string("event") == "foreground" &&
+              (message["onScreen"] as? JsonPrimitive)?.booleanOrNull == true
+          ) {
+            val pkg =
+              message.string("device")?.substringAfter('/', "")?.ifEmpty { null }
+                ?: message.string("package")
+            if (!pkg.isNullOrEmpty()) screen[device] = pkg
           }
           onEvent(device, message)
         } else {
