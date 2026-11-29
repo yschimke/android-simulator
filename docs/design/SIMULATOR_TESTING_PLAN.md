@@ -75,8 +75,8 @@ The control channel with the helpers above, so a test holds only its scenario.
 
 In both clients:
 - **`display=` on every helper** (default 0), next to `device`. A glasses app's projected activity
-  runs on the phone's second display ("Show on glasses"). `tap` passes the selector through today,
-  but `scroll_to` (`swipe`, `info`), `wait_still` and `texts()` use only display 0.
+  runs on the phone's second display ("Show on glasses"). Done: every UI helper takes it, `info`
+  and `wait until:still` take it in the simulator, and `key` is a helper.
 - **`touchpad(gesture)`** (`swipe_forward|swipe_backward|swipe_up|swipe_down|tap`): Glimmer is
   focus-driven, so a user reaches an item by swiping focus to it and tapping, not by tapping at a
   label's position.

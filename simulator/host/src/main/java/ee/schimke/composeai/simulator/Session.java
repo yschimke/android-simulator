@@ -484,12 +484,15 @@ public final class Session {
       if (name.equals("wait") && "still".equals(command.optString("until"))) {
         // Answers once the screen has come to rest (or at the timeout), not after a fixed delay.
         long now = SystemClock.uptimeMillis();
+        // With `display`, that display's picture: a projected activity's on the glasses' display.
+        Integer stillDisplay = command.has("display") ? displays.target(command) : null;
         untilStill(
             id,
             new Stillness(
                 now,
                 command.optLong("quietMs", Stillness.DEFAULT_QUIET_MS),
                 command.optLong("ms", Stillness.DEFAULT_TIMEOUT_MS)),
+            stillDisplay,
             null,
             System.nanoTime());
         return;
@@ -516,12 +519,13 @@ public final class Session {
   }
 
   /**
-   * Samples the default display once per {@link Stillness#pollMs()} until [still] says the wait is
+   * Samples [display] (the default one when null) once per {@link Stillness#pollMs()} until [still] says the wait is
    * over, then answers [id] with whether the screen came to rest ({@code still}), {@code waitedMs}
    * on the simulator's (virtual) clock and {@code wallMs} of real time since [startNanos]. Further
    * commands wait behind it, as behind any settle.
    */
-  private void untilStill(Object id, Stillness still, int[] previous, long startNanos) {
+  private void untilStill(
+      Object id, Stillness still, Integer display, int[] previous, long startNanos) {
     later(
         still.pollMs(),
         () -> {
@@ -529,8 +533,9 @@ public final class Session {
             long now = SystemClock.uptimeMillis();
             int[] pixels;
             try {
-              pixels = pixels(ui.takeScreenshot());
-            } catch (RuntimeException e) {
+              pixels =
+                  pixels(display == null ? ui.takeScreenshot() : Displays.capture(display));
+            } catch (Exception e) {
               pixels = null;
             }
             boolean changed = previous == null || !Arrays.equals(previous, pixels);
@@ -543,7 +548,7 @@ public final class Session {
                       .put("wallMs", (System.nanoTime() - startNanos) / 1_000_000)
                       .object());
             } else {
-              untilStill(id, still, pixels, startNanos);
+              untilStill(id, still, display, pixels, startNanos);
             }
           } catch (Throwable t) {
             protocol.error(id, describe(t));
@@ -793,7 +798,7 @@ public final class Session {
       case "hotswap":
         return HotReload.swap(c, navigator);
       case "info":
-        return info();
+        return c.has("display") ? info(displays.target(c)) : info();
       case "wait":
         // The settle delay is the whole command.
         return new Protocol.Json().put("waitedMs", c.optLong("settleMs", c.optLong("ms"))).object();
@@ -1212,6 +1217,23 @@ public final class Session {
 
   // ---------------------------------------------------------------------------------------------
   // Read
+
+  /**
+   * {@link #info()}, with {@code width}, {@code height}, {@code density} and {@code activity} those
+   * of display [displayId]: its size in pixels and its top activity.
+   */
+  JSONObject info(int displayId) throws JSONException {
+    JSONObject json = info();
+    if (displayId == android.view.Display.DEFAULT_DISPLAY) return json;
+    JSONObject d = displays.describe(displayId);
+    json.put("width", d.getInt("width"));
+    json.put("height", d.getInt("height"));
+    json.put("density", d.getInt("densityDpi") / 160f);
+    Navigator.Entry top = navigator.top(displayId);
+    json.put("activity", top == null ? null : top.activity().getClass().getName());
+    json.put("displayId", displayId);
+    return json;
+  }
 
   JSONObject info() {
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
