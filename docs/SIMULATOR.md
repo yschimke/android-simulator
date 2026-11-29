@@ -2580,8 +2580,9 @@ What the apps share:
     receivers included.
   - An ordered broadcast goes to every app's receivers one at a time, highest priority first, each
     seeing the result code, data and extras the last left, until one calls `abortBroadcast`; the
-    sender's result receiver then gets the final result. One no other app receives keeps
-    Robolectric's own delivery.
+    sender's result receiver then gets the final result. Receivers in another app's other
+    processes (`android:process`) are steps of the chain too, the process started for a named
+    receiver of its own. One no other app receives keeps Robolectric's own delivery.
   - A sticky broadcast is kept by every app, so a receiver another app registers later gets it.
   - A receiver permission is checked against the receiving app's permissions. Each app that gets
     one reports a `broadcast` event naming the sender (`from`). The system's own implicit

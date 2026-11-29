@@ -572,6 +572,13 @@ class ClientActivity : ComponentActivity() {
         .setComponent(ComponentName("com.example.multi", "com.example.multi.RemoteReceiver"))
         .putExtra("text", "from client"),
     )
+    // ...and ordered: the chain reaches it in :remote too.
+    sendOrderedBroadcast(
+      Intent()
+        .setComponent(ComponentName("com.example.multi", "com.example.multi.RemoteReceiver"))
+        .putExtra("text", "ordered from client"),
+      null,
+    )
     @Suppress("DEPRECATION")
     sendStickyBroadcast(Intent("com.example.interop.STICKY").putExtra("text", "stuck"))
     // The client's own ordered receiver, below the vault's (priority 10).

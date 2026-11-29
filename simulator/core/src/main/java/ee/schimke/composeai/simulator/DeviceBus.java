@@ -161,6 +161,23 @@ public final class DeviceBus {
   /** The apps heard from on the bus, and not gone since: those running now. */
   private static final java.util.Set<String> running = ConcurrentHashMap.newKeySet();
 
+  /**
+   * The running apps and processes of the device's other apps: each running process of theirs,
+   * {@code <package>:remote} among them, has receivers of its own.
+   */
+  static java.util.List<String> runningPeers() {
+    java.util.List<String> out = new java.util.ArrayList<>();
+    for (String pkg : DevicePeers.packages()) if (isRunning(pkg)) out.add(pkg);
+    for (String address : running) {
+      String pkg = packages.get(address);
+      if (!out.contains(address) && pkg != null && !pkg.equals(address)
+          && DevicePeers.isPeer(pkg)) {
+        out.add(address);
+      }
+    }
+    return out;
+  }
+
   /** Whether [packageName] is known to be running: heard from on the bus, and not gone since. */
   static boolean isRunning(String packageName) {
     return running.contains(packageName);

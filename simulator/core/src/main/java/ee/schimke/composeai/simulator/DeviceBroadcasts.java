@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
 import android.os.Handler;
@@ -233,10 +234,9 @@ public final class DeviceBroadcasts {
     boolean named = target != null;
     // An implicit broadcast reaches apps' runtime receivers, so only running apps: one installed
     // but not running (--apps) has none, and since API 26 its manifest's are not woken for it.
-    List<String> apps =
-        named
-            ? List.of(target)
-            : DevicePeers.packages().stream().filter(DeviceBus::isRunning).toList();
+    // A named app's receivers may be declared in its other processes (android:process), each of
+    // which runs its own; an implicit broadcast reaches the running processes of every app.
+    List<String> apps = named ? addressesOf(target, intent) : DeviceBus.runningPeers();
     String encoded = Parcels.encode(intent);
     List<Step> chain = new ArrayList<>();
     if (!named) {
@@ -286,6 +286,21 @@ public final class DeviceBroadcasts {
               else deliverFinal.run();
             });
     return true;
+  }
+
+  /** The bus addresses of [pkg]'s processes whose manifest receivers [intent] names. */
+  private static List<String> addressesOf(String pkg, Intent intent) {
+    java.util.Set<String> out = new java.util.LinkedHashSet<>();
+    out.add(pkg);
+    for (ResolveInfo info : app.getPackageManager().queryBroadcastReceivers(intent, 0)) {
+      ActivityInfo receiver = info.activityInfo;
+      if (receiver == null || !pkg.equals(receiver.packageName)) continue;
+      String process = receiver.processName;
+      String main =
+          receiver.applicationInfo == null ? null : receiver.applicationInfo.processName;
+      if (process != null && !process.equals(pkg) && !process.equals(main)) out.add(process);
+    }
+    return new ArrayList<>(out);
   }
 
   private static Result deliverRemote(Step step, String encoded, boolean named, Result in) {

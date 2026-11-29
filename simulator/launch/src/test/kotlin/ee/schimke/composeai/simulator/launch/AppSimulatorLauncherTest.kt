@@ -739,12 +739,16 @@ class AppSimulatorLauncherTest {
         )
         tap(client, "Broadcasts")
         done("broadcasts")
-        // The client's explicit broadcast to the third app's receiver, declared in its :remote
-        // process: that process started for it and heard it.
+        // The client's explicit broadcasts, plain and ordered, to the third app's receiver,
+        // declared in
+        // its :remote process: that process started for them and heard them.
         session.apps
           .firstOrNull { it.process == "com.example.multi:remote" }
           ?.let { remote ->
-            awaitTrue("the :remote receiver never heard the client", timeoutMillis = 90_000) {
+            awaitTrue(
+              "the :remote receiver never heard the client's two broadcasts",
+              timeoutMillis = 90_000,
+            ) {
               val dump =
                 session.command(
                   remote,
@@ -755,10 +759,13 @@ class AppSimulatorLauncherTest {
                     put("default", "S")
                   },
                 ) as JsonObject
-              (dump["entries"] as JsonArray).any {
-                (it.jsonObject["message"] as JsonPrimitive).content ==
-                  "RemoteReceiver com.example.multi:remote from client"
-              }
+              val messages =
+                (dump["entries"] as JsonArray).map {
+                  (it.jsonObject["message"] as JsonPrimitive).content
+                }
+              // Both its plain and its ordered broadcast.
+              "RemoteReceiver com.example.multi:remote from client" in messages &&
+                "RemoteReceiver com.example.multi:remote ordered from client" in messages
             }
           }
         tap(client, "Open document")
