@@ -112,6 +112,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--network",
     "--output",
     "--pair",
+    "--pair-module",
     "--pair-qualifiers",
     "--play-services",
     "--profile",

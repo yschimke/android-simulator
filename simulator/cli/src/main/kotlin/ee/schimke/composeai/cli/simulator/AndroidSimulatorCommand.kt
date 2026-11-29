@@ -159,6 +159,14 @@ class AndroidSimulatorCommand(
       DesktopCommand(args.drop(1), environment).run()
       return
     }
+    // `android-simulator start|cmd|events|logs|stop|sessions`: background session daemon + CLI.
+    val sessionVerb = commandLine.firstOrNull()
+    if (
+      sessionVerb in setOf("start", "cmd", "events", "logs", "stop", "sessions", "session-daemon")
+    ) {
+      SimulatorSession.runVerb(sessionVerb!!, commandLine.drop(1))
+      return
+    }
     if ("--help" in args || "-h" in args) {
       println(USAGE)
       return
@@ -431,7 +439,19 @@ class AndroidSimulatorCommand(
     if (adb && args.flagValue("--project") != null) {
       fail("--project reloads a supervised simulator; --adb runs its own device: drop one")
     }
+    val pairModule = args.flagValue("--pair-module")
+    if (pairModule != null) {
+      if (args.flagValue("--project") == null) {
+        fail("--pair-module builds the paired watch app from --project: add --project <dir>")
+      }
+      if (args.flagValue("--pair") != null) {
+        fail("--pair-module and --pair both pick the paired watch app; drop one")
+      }
+      if (androidTest) fail("--android-test runs one module's tests; drop --pair-module")
+      if (adb) fail("--adb runs one device; drop --pair-module")
+    }
     val live = liveReload()
+    val pairLive = pairModule?.let { liveReload(it) }
     val liveWatch = "--live" in args
     // A warm JVM waiting for the next restart: worth its memory when restarts are the loop.
     val standby =
@@ -514,19 +534,44 @@ class AndroidSimulatorCommand(
     val homePackage = homeApk?.let {
       ApkFormFactor.packageOf(it) ?: fail("cannot read the package of --home $it")
     }
+    var pairFromProject: File? = null
     val apk =
       positional
         ?: appSpecs.firstOrNull()?.apk
         ?: projectRun?.appApk
         ?: live?.let { reload ->
-          System.err.println(
-            "compose-preview android-simulator: building ${reload.assembleTask} for the APK to launch",
-          )
-          val (build, built) = reload.assemble()
-          built ?: fail("${reload.assembleTask} failed:\n" + build.errors.joinToString("\n"))
+          if (pairLive != null) {
+            System.err.println(
+              "compose-preview android-simulator: building ${reload.assembleTask} and ${pairLive.assembleTask} for the paired APKs to launch",
+            )
+            val (build, built) = reload.assembleWith(pairLive)
+            val (phoneApk, watchApk) = built
+            if (phoneApk == null || watchApk == null) {
+              fail(
+                "${reload.assembleTask} ${pairLive.assembleTask} failed:\n" +
+                  build.errors.joinToString("\n"),
+              )
+            }
+            pairFromProject = watchApk
+            phoneApk
+          } else {
+            System.err.println(
+              "compose-preview android-simulator: building ${reload.assembleTask} for the APK to launch",
+            )
+            val (build, built) = reload.assemble()
+            built ?: fail("${reload.assembleTask} failed:\n" + build.errors.joinToString("\n"))
+          }
         }
         // With no app of its own, the device boots to its home app, as a device boots home.
         ?: homeApk
+    if (pairFromProject == null && pairLive != null) {
+      System.err.println(
+        "compose-preview android-simulator: building ${pairLive.assembleTask} for the paired APK to launch",
+      )
+      val (build, built) = pairLive.assemble()
+      pairFromProject =
+        built ?: fail("${pairLive.assembleTask} failed:\n" + build.errors.joinToString("\n"))
+    }
     if (apk != null && !apk.isFile) fail("no such APK: $apk")
     if (standby && apk == null)
       fail("--standby restarts an app: android-simulator <app.apk> --standby")
@@ -847,7 +892,7 @@ class AndroidSimulatorCommand(
         .flagValue("--pair")
         ?.let { File(it).absoluteFile }
         ?.also { if (!it.exists()) fail("no such APK to pair: $it") }
-        ?.let(::asApk)
+        ?.let(::asApk) ?: pairFromProject
     if (adb && pair != null) fail("--adb runs one device; drop --pair")
     if (apk == null && pair != null)
       fail("--pair needs the phone's APK: android-simulator <phone.apk> --pair <watch.apk>")
@@ -940,6 +985,11 @@ class AndroidSimulatorCommand(
         .getOrElse { fail(it.message ?: "a --state service failed to start") }
     }
     val firebaseProject = args.flagValue("--firebase-project")
+    val inferredFirebaseProject =
+      if (firebaseProject.isNullOrBlank()) {
+        listOfNotNull(apk, pair)
+          .firstNotNullOfOrNull(FirebaseEmulatorProcess::inferProjectIdFromApk)
+      } else null
     val firebaseEmulator =
       args.flagValue("--firebase-emulator")?.let { spec ->
         runCatching {
@@ -947,6 +997,7 @@ class AndroidSimulatorCommand(
             spec = spec,
             projectId = firebaseProject,
             verbose = verbose,
+            inferredProjectId = inferredFirebaseProject,
           )
         }
           .getOrElse { fail(it.message ?: "invalid --firebase-emulator: $spec") }
@@ -1561,14 +1612,19 @@ class AndroidSimulatorCommand(
               "desktop" ->
                 desktopSession?.command(json)
                   ?: throw IllegalStateException("desktop answers in a --desktop launch")
-              "reload" ->
-                live
-                  ?.takeIf { device == null || device == reloadable }
-                  ?.let { reload(it, supervisor, json) }
+              "reload" -> {
+                val targetLive =
+                  when {
+                    live != null && (device == null || device == reloadable) -> live
+                    pairLive != null && device == WATCH -> pairLive
+                    else -> null
+                  }
+                targetLive?.let { reload(it, supervisor, json) }
                   ?: throw IllegalStateException(
                     if (live != null) "reload is $reloadable's: --project builds that app"
                     else "reload needs a launch with --project <dir>, the app's Gradle build",
                   )
+              }
               else -> null
             }
           },
@@ -1725,6 +1781,7 @@ class AndroidSimulatorCommand(
     }
     // What every reload compares against: the classes this APK was built from.
     live?.recordBaseline()
+    pairLive?.recordBaseline()
     val classes = conversion.entry.classesJar
 
     // The APK argument is the first app of its device: the watch's for a Wear app, else the
@@ -1942,6 +1999,7 @@ class AndroidSimulatorCommand(
           )
         }
       live?.close()
+      pairLive?.close()
       finish(exit)
     }
 
@@ -2913,15 +2971,14 @@ class AndroidSimulatorCommand(
   }
 
   /** `--project`: the app's Gradle build, for `reload` and `--live`. */
-  private fun liveReload(): LiveReload? {
+  private fun liveReload(moduleArg: String? = args.flagValue("--module")): LiveReload? {
     // --android-test uses the project for one test run (ProjectTests), not a reloading session.
     if ("--android-test" in args) return null
     val project = args.flagValue("--project")?.let { File(it).absoluteFile } ?: return null
     if (!File(project, "settings.gradle.kts").isFile && !File(project, "settings.gradle").isFile) {
       fail("--project $project is not a Gradle build (no settings.gradle(.kts))")
     }
-    val module =
-      (args.flagValue("--module") ?: "app").let { if (it.startsWith(":")) it else ":$it" }
+    val module = (moduleArg ?: "app").let { if (it.startsWith(":")) it else ":$it" }
     val workDir = java.nio.file.Files.createTempDirectory("compose-preview-live").toFile()
     Runtime.getRuntime().addShutdownHook(Thread { workDir.deleteRecursively() })
     lateinit var live: LiveReload
@@ -3715,14 +3772,15 @@ class AndroidSimulatorCommand(
         --firebase-emulator <spec>
                               Connect Firebase SDKs (Auth, Firestore, Realtime Database,
                               Storage, Functions) to a real Firebase Local Emulator Suite:
-                              `auto` (discover via Hub at 127.0.0.1:4400), `hub=host:port`,
-                              `auth=9099,firestore=8080,...`, or a `firebase.json` path
-                              (starts and tears down `firebase emulators:start` if its Hub
-                              is not already running).
+                              `auth` or `auth,firestore` (auto-starts the requested emulators
+                              via `firebase` or `npx firebase-tools` with a temporary
+                              `firebase.json` if not already running), `auto` (discover via
+                              Hub at 127.0.0.1:4400), `hub=host:port`,
+                              `auth=9099,firestore=8080,...`, or a `firebase.json` path.
         --firebase-project <id>
                               Firebase project ID override for emulator admin/wiring
-                              (defaults to `.firebaserc`, the app's FirebaseOptions, or
-                              `demo-simulator`).
+                              (defaults to `.firebaserc`, the APK's `project_id` string
+                              resource from `google-services.json`, or `demo-simulator`).
         --display <spec>      Connect a secondary display at launch (repeatable): a size in
                               dp with an optional density, then name=, type= (external,
                               virtual, rear) — e.g. 1280x720@mdpi,name=TV. Each gets its
@@ -3837,6 +3895,8 @@ class AndroidSimulatorCommand(
                               what a rotation keeps kept), or restarts the app on just the changed
                               classes, with no dexing or APK.
         --module <name>       With --project: the app module (default app).
+        --pair-module <name>  With --project: also build this Wear OS module and pair it as
+                              the watch (`--pair`), assembling both in one Gradle run.
         --variant <name>      With --project: the variant (default debug).
         --live                With --project: reload after every edit to the sources.
         --no-warm-compile     With --project: compile every reload with Gradle. By default an

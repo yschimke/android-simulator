@@ -68,7 +68,10 @@ done
 say "installed android-simulator $VERSION: $BIN_DIR/android-simulator"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) say "add $BIN_DIR to your PATH to run it as android-simulator" ;;
+  *)
+    say "add $BIN_DIR to your PATH (or invoke $BIN_DIR/android-simulator directly in non-interactive shells):"
+    say "  export PATH=\"$BIN_DIR:\$PATH\""
+    ;;
 esac
 say "update with: android-simulator self-update"
 say "for an agent: register the stdio MCP server \`android-simulator mcp serve\`"

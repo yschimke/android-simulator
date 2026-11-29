@@ -14,7 +14,14 @@ class SimulatorFlagsTest {
       ),
     )
     for (flag in
-      listOf("--app", "--allow-host-ports", "--dwf-runtime", "--report-dir", "--state")) {
+      listOf(
+        "--app",
+        "--allow-host-ports",
+        "--dwf-runtime",
+        "--pair-module",
+        "--report-dir",
+        "--state",
+      )) {
       assertEquals("app.apk", firstSimulatorPositional(listOf(flag, "value", "app.apk")), flag)
     }
   }

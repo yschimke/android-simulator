@@ -1,0 +1,209 @@
+package ee.schimke.composeai.cli.simulator
+
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+
+class SimulatorSessionTest {
+
+  @Test
+  fun parsesCliFlagsAndRawJsonCommands() {
+    val tap = SimulatorSession.parseCmdCliArgs(listOf("tap", "--text", "Settings"))
+    assertEquals(SimulatorSession.DEFAULT_SESSION, tap.session)
+    assertEquals("tap", tap.command["cmd"]?.jsonPrimitive?.content)
+    assertEquals("Settings", tap.command["text"]?.jsonPrimitive?.content)
+
+    val numericText = SimulatorSession.parseCmdCliArgs(listOf("tap", "--text", "12345"))
+    assertTrue(numericText.command["text"]?.jsonPrimitive?.isString == true)
+    assertEquals("12345", numericText.command["text"]?.jsonPrimitive?.content)
+
+    val watchCmd =
+      SimulatorSession.parseCmdCliArgs(
+        listOf(
+          "--session",
+          "pair",
+          "--device",
+          "watch",
+          "--timeout",
+          "5000",
+          "swipe",
+          "--x1",
+          "100",
+          "--y1=200",
+          "x2=300",
+          "--smooth",
+        ),
+      )
+    assertEquals("pair", watchCmd.session)
+    assertEquals(5_000L, watchCmd.timeoutMs)
+    assertEquals("swipe", watchCmd.command["cmd"]?.jsonPrimitive?.content)
+    assertEquals("watch", watchCmd.command["device"]?.jsonPrimitive?.content)
+    assertEquals(100, watchCmd.command["x1"]?.jsonPrimitive?.int)
+    assertEquals(200, watchCmd.command["y1"]?.jsonPrimitive?.int)
+    assertEquals(300, watchCmd.command["x2"]?.jsonPrimitive?.int)
+    assertEquals(true, watchCmd.command["smooth"]?.jsonPrimitive?.boolean)
+
+    val raw =
+      SimulatorSession.parseCmdCliArgs(
+        listOf("--device", "watch", """{"cmd":"dataLayer","action":"send"}"""),
+      )
+    assertEquals("dataLayer", raw.command["cmd"]?.jsonPrimitive?.content)
+    assertEquals("send", raw.command["action"]?.jsonPrimitive?.content)
+    assertEquals("watch", raw.command["device"]?.jsonPrimitive?.content)
+
+    val nested =
+      SimulatorSession.parseCmdCliArgs(
+        listOf("startActivity", "--intent", """{"action":"android.intent.action.VIEW"}"""),
+      )
+    assertEquals(
+      "android.intent.action.VIEW",
+      nested.command["intent"]?.jsonObject?.get("action")?.jsonPrimitive?.content,
+    )
+  }
+
+  @Test
+  fun daemonDemultiplexesAsyncEventsAndMatchesRepliesById() {
+    val dir = Files.createTempDirectory("sim-session-test").toFile()
+    val socket = File(dir, "test.sock")
+    val script =
+      File(dir, "fake_sim.py").apply {
+        writeText(
+          """
+          import json, sys
+
+          def emit(obj):
+              sys.stdout.write(json.dumps(obj) + "\n")
+              sys.stdout.flush()
+
+          sys.stderr.write("[phone] boot line 1\n")
+          sys.stderr.write("[watch] boot line 2\n")
+          sys.stderr.flush()
+
+          emit({"event": "launch", "apps": ["phone", "watch"]})
+          emit({"device": "phone", "event": "ready", "activity": "MainActivity"})
+          emit({"device": "watch", "event": "ready", "activity": "WearActivity"})
+
+          for line in sys.stdin:
+              line = line.strip()
+              if not line:
+                  continue
+              req = json.loads(line)
+              # Emit unsolicited async events before replying, to verify demultiplexing.
+              emit({"device": req.get("device", "phone"), "event": "activity", "name": "SettingsActivity"})
+              emit({"device": "watch", "event": "datalayer", "path": "/sync"})
+              emit({"id": req["id"], "ok": True, "echo": req["cmd"], "device": req.get("device", "phone")})
+          """
+            .trimIndent(),
+        )
+      }
+
+    val daemon =
+      SimulatorSession.Daemon("test", socket) {
+        ProcessBuilder("python3", "-u", script.absolutePath).start()
+      }
+    try {
+      daemon.start()
+      // Wait for socket to be bound and ready.
+      val ready =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "waitReady")
+            put("timeoutMs", 10_000L)
+          },
+        )
+      assertEquals(true, ready["ok"]?.jsonPrimitive?.boolean)
+      assertEquals("test", ready["session"]?.jsonPrimitive?.content)
+      val apps = ready["apps"]?.jsonArray?.map { it.jsonPrimitive.content }
+      assertEquals(listOf("phone", "watch"), apps)
+
+      // Send a command: unsolicited events arrive first, but reply must match id.
+      val reply =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "cmd")
+            put(
+              "command",
+              buildJsonObject {
+                put("cmd", "tap")
+                put("text", "Settings")
+                put("device", "phone")
+              },
+            )
+            put("timeoutMs", 5_000L)
+          },
+        )
+      assertEquals(true, reply["ok"]?.jsonPrimitive?.boolean)
+      assertEquals("tap", reply["echo"]?.jsonPrimitive?.content)
+      assertNotNull(reply["id"]?.jsonPrimitive?.contentOrNull)
+
+      // Buffered async events include launch, ready, activity, and datalayer.
+      val eventsRes =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "events")
+            put("event", "datalayer")
+          },
+        )
+      val dlEvents = eventsRes["events"]?.jsonArray.orEmpty()
+      assertEquals(1, dlEvents.size)
+      assertEquals("/sync", dlEvents.first().jsonObject["path"]?.jsonPrimitive?.content)
+      val lastSeq = eventsRes["lastSeq"]!!.jsonPrimitive.long
+      assertTrue(lastSeq >= 4L)
+
+      // Querying since lastSeq returns empty list.
+      val sinceRes =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "events")
+            put("since", lastSeq)
+          },
+        )
+      assertEquals(JsonArray(emptyList()), sinceRes["events"])
+
+      // Logs filtering by device.
+      val watchLogs =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "logs")
+            put("device", "watch")
+          },
+        )
+      assertEquals(
+        listOf("[watch] boot line 2"),
+        watchLogs["lines"]?.jsonArray?.map { it.jsonPrimitive.content },
+      )
+
+      // Stop shuts down cleanly and removes socket.
+      val stopRes = SimulatorSession.request(socket, buildJsonObject { put("op", "stop") })
+      assertEquals(true, stopRes["ok"]?.jsonPrimitive?.boolean)
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (socket.exists() && System.nanoTime() < deadline) {
+        Thread.sleep(50)
+      }
+      assertFalse(socket.exists())
+    } finally {
+      daemon.close()
+      dir.deleteRecursively()
+    }
+  }
+}
