@@ -126,6 +126,7 @@ public class WebViewTabTest {
     final BlockingQueue<String> events = new LinkedBlockingQueue<>();
     final BlockingQueue<WebViewTab.Request> navigations = new LinkedBlockingQueue<>();
     final BlockingQueue<String> bridge = new LinkedBlockingQueue<>();
+    final BlockingQueue<String> refused = new LinkedBlockingQueue<>();
     volatile boolean override;
 
     @Override
@@ -235,6 +236,11 @@ public class WebViewTabTest {
     @Override
     public void closed() {
       events.add("closed");
+    }
+
+    @Override
+    public void refusedCookie() {
+      refused.add("refused cookie");
     }
 
     String await(String prefix) throws InterruptedException {
@@ -409,22 +415,17 @@ public class WebViewTabTest {
     try {
       tab.evaluateNow("document.cookie = 'fromPage=1; path=/'");
       assertEquals("", tab.evaluateNow("document.cookie"));
-      // A server's Set-Cookie is stored by Chromium before Fetch sees it: the context is
-      // cleared after it (CookieManager keeps the app's cookies aside meanwhile).
+      // A server's Set-Cookie is stored by Chromium before Fetch sees it: it is reported, for
+      // the cookie jar to clear the context after it (SimulatorCookieManager).
       load(base + "/set-cookie");
-      long deadline = System.currentTimeMillis() + 5_000;
-      String left = WebViewTab.cookieHeader(WebViewTab.cookies(chromium), base + "/", now);
-      while (left != null && System.currentTimeMillis() < deadline) {
-        Thread.sleep(50);
-        left = WebViewTab.cookieHeader(WebViewTab.cookies(chromium), base + "/", now);
-      }
-      assertNull("the context's cookies after a refused Set-Cookie", left);
+      assertEquals("refused cookie", recorder.refused.poll(10, TimeUnit.SECONDS));
     } finally {
       tab.acceptCookies(true);
     }
     load(base + "/set-cookie");
     load(base + "/echo-cookie");
-    assertEquals("cookie:fromServer=1", tab.evaluateNow("document.title"));
+    // The page clears nothing itself (the jar does, on the report): both are sent.
+    assertEquals("cookie:stored=1; fromServer=1", tab.evaluateNow("document.title"));
     WebViewTab.clearCookies(chromium);
   }
 

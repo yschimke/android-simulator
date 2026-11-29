@@ -224,6 +224,79 @@ public class WebViewLifecycleTest {
     }
   }
 
+  @Test
+  public void aCookieWrittenTwiceBeforeTheStartIsTheLatestOnly() {
+    SimulatorCookieManager cookies = new SimulatorCookieManager();
+    String site = "http://twice.test/";
+    cookies.setCookie(site, "token=old; path=/");
+    cookies.setCookie(site, "token=new; path=/");
+    cookies.setAcceptCookie(false);
+    Chromium browser = WebViews.chromium();
+    try {
+      cookies.started(browser);
+      assertEquals("token=new", cookies.getCookie(site));
+    } finally {
+      cookies.setAcceptCookie(true);
+    }
+    // Accepted, the context has the latest one only.
+    long now = System.currentTimeMillis() / 1000;
+    assertEquals(
+        "token=new", WebViewTab.cookieHeader(WebViewTab.cookies(browser), site, now));
+    WebViewTab.clearCookies(browser);
+  }
+
+  @Test
+  public void anExpiredWriteBeforeTheStartDeletesTheCookie() {
+    SimulatorCookieManager cookies = new SimulatorCookieManager();
+    String site = "http://expired.test/";
+    cookies.setCookie(site, "gone=1; path=/");
+    cookies.setCookie(site, "kept=1; path=/");
+    cookies.setCookie(site, "gone=1; path=/; Max-Age=0");
+    cookies.setAcceptCookie(false);
+    Chromium browser = WebViews.chromium();
+    try {
+      cookies.started(browser);
+      assertEquals("kept=1", cookies.getCookie(site));
+    } finally {
+      cookies.setAcceptCookie(true);
+      WebViewTab.clearCookies(browser);
+    }
+  }
+
+  @Test
+  public void aCookieSetWhileCookiesAreAcceptedAgainIsKept() throws Exception {
+    SimulatorCookieManager cookies = new SimulatorCookieManager();
+    Chromium browser = WebViews.chromium();
+    WebViewTab.clearCookies(browser);
+    cookies.started(browser);
+    String site = "http://accept.test/";
+    cookies.setCookie(site, "before=1; path=/");
+    cookies.setAcceptCookie(false);
+    Thread[] writer = new Thread[1];
+    SimulatorCookieManager.duringAccept =
+        () -> {
+          writer[0] = new Thread(() -> cookies.setCookie(site, "raced=1; path=/"));
+          writer[0].start();
+          try {
+            // Long enough for a write that does not wait for the transition to happen now.
+            writer[0].join(300);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    try {
+      cookies.setAcceptCookie(true);
+    } finally {
+      SimulatorCookieManager.duringAccept = null;
+    }
+    writer[0].join(5_000);
+    try {
+      assertEquals("before=1; raced=1", cookies.getCookie(site));
+    } finally {
+      WebViewTab.clearCookies(browser);
+    }
+  }
+
   /** A WebView made, loaded and let go of; its id. */
   private static int drop(Activity activity) {
     WebView webView = new WebView(activity);

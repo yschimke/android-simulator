@@ -1820,6 +1820,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
       WebViewProviderHandler h = get();
       if (h != null) h.closed();
     }
+
+    @Override
+    public void refusedCookie() {
+      // The jar's, not this WebView's: reported even when the view has gone.
+      SimulatorCookieManager.get().refusedCookieArrived();
+    }
   }
 
   /** A request as the {@link WebViewClient} sees it. */

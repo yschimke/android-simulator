@@ -89,6 +89,12 @@ final class WebViewTab implements AutoCloseable {
 
     /** The page's renderer or the browser went away. */
     void closed();
+
+    /**
+     * A response set a cookie while cookies are refused ({@link #acceptCookies}): Chromium kept it
+     * before DevTools saw the response, so the context's cookies are to be cleared again.
+     */
+    default void refusedCookie() {}
   }
 
   /** A request the page made, as the WebView reports it. */
@@ -414,10 +420,10 @@ final class WebViewTab implements AutoCloseable {
   /**
    * {@code CookieManager.setAcceptCookie} for this page: with [accept] off it keeps none, as a
    * device's WebView then does. {@code document.cookie} is off ({@code
-   * Emulation.setDocumentCookieDisabled}), and a response that sets one anyway has the context's
-   * cookies cleared after it: Chromium stores a {@code Set-Cookie} before {@code Fetch} sees the
-   * response, so it cannot be dropped there. The context holds none to send while cookies are
-   * refused ({@link SimulatorCookieManager} keeps them aside).
+   * Emulation.setDocumentCookieDisabled}), and a response that sets one anyway is reported ({@link
+   * Client#refusedCookie}) so the context is cleared after it: Chromium stores a {@code Set-Cookie}
+   * before {@code Fetch} sees the response, so it cannot be dropped there. The context holds none
+   * to send while cookies are refused ({@link SimulatorCookieManager} holds them).
    */
   void acceptCookies(boolean accept) {
     if (cookiesBlocked == !accept) return;
@@ -1043,11 +1049,8 @@ final class WebViewTab implements AutoCloseable {
       case "Network.loadingFinished" -> requests.remove(params.optString("requestId"));
       case "Network.responseReceivedExtraInfo" -> {
         if (cookiesBlocked && setsCookie(params.optJSONObject("headers"))) {
-          // Refused: what the server set goes again (sent, not waited for).
-          String refused = contextIfStarted();
-          if (refused != null) {
-            cdp.send("", "Storage.clearCookies", json("browserContextId", refused));
-          }
+          // Refused: what the server set goes again, by the cookie jar's own thread and lock.
+          client.refusedCookie();
         }
       }
       case "Network.loadingFailed" -> {
