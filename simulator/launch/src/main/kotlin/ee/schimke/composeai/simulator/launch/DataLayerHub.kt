@@ -124,10 +124,14 @@ public class DataLayerHub(
     val file = path.absoluteFile
     file.parentFile?.mkdirs()
     file.delete()
-    val channel =
-      ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
-        bind(UnixDomainSocketAddress.of(file.toPath()))
-      }
+    val channel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+    try {
+      // A path over the platform's limit for a socket fails here, or in naming it.
+      channel.bind(UnixDomainSocketAddress.of(file.toPath()))
+    } catch (e: Throwable) {
+      runCatching { channel.close() }
+      throw e
+    }
     unixServer = channel
     socket = file
     thread("datalayer-hub-unix") {

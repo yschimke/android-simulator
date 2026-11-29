@@ -137,4 +137,21 @@ class DataLayerHubTest {
       dir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `a socket path too long to bind fails, and the hub can still listen on another`() {
+    val dir = Files.createTempDirectory("hub").toFile()
+    try {
+      DataLayerHub().start().use { hub ->
+        val long = java.io.File(dir, "d".repeat(120) + "/dl.sock")
+        kotlin.test.assertFails { hub.listenOn(long) }
+        assertEquals(null, hub.socket)
+        // Nothing of the failed attempt is kept: a socket that fits binds afterwards.
+        hub.listenOn(java.io.File(dir, "dl.sock"))
+        assertEquals(java.io.File(dir, "dl.sock").path, hub.address)
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
 }
