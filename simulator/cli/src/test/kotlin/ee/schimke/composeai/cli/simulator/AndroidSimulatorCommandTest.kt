@@ -764,6 +764,44 @@ class LaunchCommandTest {
   }
 
   @Test
+  fun `each simulator JVM gets the shared state and its own device's`() {
+    val state =
+      """{"schema":"android-simulator-state/v1","battery":[{"level":50}],""" +
+        """"devices":{"watch":{"battery":[{"level":20}]}}}"""
+    fun property(formFactor: String, dataLayer: AndroidSimulatorCommand.DataLayerNode?) =
+      AndroidSimulatorCommand.simulatorCommand(
+          java = File("java"),
+          classpath = emptyList(),
+          apk = File("app.apk"),
+          classes = emptyList(),
+          options =
+            AndroidSimulatorCommand.Options(
+              sdk = 35,
+              qualifiers = AndroidSimulatorCommand.DEFAULT_QUALIFIERS,
+              fontScale = null,
+              headless = true,
+              control = true,
+              installProviders = true,
+              formFactor = formFactor,
+              state = state,
+              dataLayer = dataLayer,
+            ),
+          robolectricProperties = emptyMap(),
+          robolectricJvmArgs = emptyList(),
+        )
+        .single { it.startsWith("-Dcomposeai.simulator.state=") }
+        .removePrefix("-Dcomposeai.simulator.state=")
+    val watch = property(ApkFormFactor.WEAR.id, null)
+    assertTrue(""""level":20""" in watch, watch)
+    assertFalse("devices" in watch, watch)
+    val phone = property(ApkFormFactor.PHONE.id, null)
+    assertFalse(""""level":20""" in phone, phone)
+    // An --app device's name wins over the form factor.
+    val named = property(ApkFormFactor.PHONE.id, AndroidSimulatorCommand.DataLayerNode(0, "watch"))
+    assertTrue(""""level":20""" in named, named)
+  }
+
+  @Test
   fun `a Play services state becomes a system property, and installed is the default`() {
     fun command(playServices: String?) =
       AndroidSimulatorCommand.simulatorCommand(

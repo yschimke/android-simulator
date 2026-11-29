@@ -119,7 +119,7 @@ public final class GmsAuth {
 
   /**
    * Sets any of the account and behaviour fields present in {@code c}; absent keys keep their
-   * value. {@code id} (or {@code userId}), {@code email}, {@code displayName}, {@code givenName},
+   * value. {@code userId}, {@code email}, {@code displayName}, {@code givenName},
    * {@code familyName}, {@code idToken}, {@code accessToken}, {@code serverAuthCode}, {@code
    * scopes} (an array), {@code signedIn}, {@code errorCode} and {@code fidoAvailable}. Changing
    * the account without giving an {@code idToken} rebuilds it, so the token's claims match the
@@ -127,8 +127,9 @@ public final class GmsAuth {
    */
   public synchronized void configure(JSONObject c) throws JSONException {
     boolean accountChanged = false;
-    if (c.has("id") || c.has("userId")) {
-      userId = c.has("id") ? c.getString("id") : c.getString("userId");
+    // Not "id": that is the control channel's request id, on every command.
+    if (c.has("userId")) {
+      userId = c.getString("userId");
       accountChanged = true;
     }
     if (c.has("email")) {
@@ -316,8 +317,10 @@ public final class GmsAuth {
           return ctor.newInstance(userId, email, displayName, idToken());
         }
       }
-    } catch (ReflectiveOperationException | JSONException ignored) {
+    } catch (ReflectiveOperationException | JSONException e) {
+      unbuilt("GoogleSignInAccount", e);
     }
+    unbuilt("GoogleSignInAccount", null);
     return null;
   }
 
@@ -339,8 +342,10 @@ public final class GmsAuth {
           return ctor.newInstance(email, displayName, idToken(), null);
         }
       }
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("SignInCredential", e);
     }
+    unbuilt("SignInCredential", null);
     return null;
   }
 
@@ -358,7 +363,8 @@ public final class GmsAuth {
       Constructor<?> ctor = cls.getDeclaredConstructor(PendingIntent.class);
       ctor.setAccessible(true);
       return ctor.newInstance(pi);
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("BeginSignInResult", e);
       return null;
     }
   }
@@ -387,8 +393,10 @@ public final class GmsAuth {
           return ctor.newInstance(serverAuthCode, accessToken, idToken());
         }
       }
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("AuthorizationResult", e);
     }
+    unbuilt("AuthorizationResult", null);
     return null;
   }
 
@@ -419,9 +427,27 @@ public final class GmsAuth {
       Constructor<?> ctor = cls.getDeclaredConstructor(PendingIntent.class);
       ctor.setAccessible(true);
       return ctor.newInstance(pi);
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt(className.substring(className.lastIndexOf('.') + 1), e);
       return null;
     }
+  }
+
+  private static final java.util.Set<String> warned =
+      java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+  /**
+   * Says once, on stderr, that a Play services type could not be built (a newer or obfuscated
+   * {@code play-services-auth} than these reflection paths know): the app then gets null, which
+   * would otherwise look like no account rather than a simulator gap.
+   */
+  private static void unbuilt(String type, Throwable cause) {
+    if (!warned.add(type)) return;
+    System.err.println(
+        "android-simulator: auth could not build "
+            + type
+            + (cause == null ? " (no constructor it knows)" : " (" + cause + ")")
+            + "; the app gets null");
   }
 
   private JSONObject accountJson() throws JSONException {
@@ -495,7 +521,7 @@ public final class GmsAuth {
     JSONObject out = new JSONObject();
     out.put("signedIn", signedIn);
     if (signedIn || full) {
-      out.put("id", userId);
+      out.put("userId", userId);
       out.put("email", email);
       out.put("displayName", displayName);
     }

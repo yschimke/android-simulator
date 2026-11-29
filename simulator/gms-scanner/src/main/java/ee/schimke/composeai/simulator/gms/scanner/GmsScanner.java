@@ -140,9 +140,11 @@ public final class GmsScanner {
   private volatile Navigator attachedNavigator;
 
   private final Queue<BarcodeSpec> barcodeQueue = new ArrayDeque<>();
+  /** What a scan returns unless the {@code scanner} command or {@code --state} queues another. */
+  public static final String DEFAULT_BARCODE_VALUE = "https://example.com/sim-qr";
+
   private volatile BarcodeSpec defaultBarcode =
-      new BarcodeSpec(
-          "https://example.com/sim-qr", "https://example.com/sim-qr", FORMAT_QR_CODE, TYPE_URL);
+      new BarcodeSpec(DEFAULT_BARCODE_VALUE, DEFAULT_BARCODE_VALUE, FORMAT_QR_CODE, TYPE_URL);
   private volatile String barcodeOutcome = "ok"; // ok, canceled, error
   private volatile int barcodeErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
 
@@ -826,8 +828,7 @@ public final class GmsScanner {
         barcodeQueue.clear();
       }
       defaultBarcode =
-          new BarcodeSpec(
-              "https://example.com/sim-qr", "https://example.com/sim-qr", FORMAT_QR_CODE, TYPE_URL);
+          new BarcodeSpec(DEFAULT_BARCODE_VALUE, DEFAULT_BARCODE_VALUE, FORMAT_QR_CODE, TYPE_URL);
       barcodeOutcome = "ok";
       barcodeErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
       documentOutcome = "ok";

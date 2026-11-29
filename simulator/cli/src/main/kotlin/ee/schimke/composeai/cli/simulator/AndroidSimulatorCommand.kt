@@ -2915,7 +2915,13 @@ class AndroidSimulatorCommand(
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
-      options.state?.let { properties["composeai.simulator.state"] = it }
+      // The shared sections and this JVM's device's: an --app device, else the form factor's.
+      val stateDevice =
+        options.dataLayer?.device
+          ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
+      StateFiles.forDevice(options.state, stateDevice)?.let {
+        properties["composeai.simulator.state"] = it
+      }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }

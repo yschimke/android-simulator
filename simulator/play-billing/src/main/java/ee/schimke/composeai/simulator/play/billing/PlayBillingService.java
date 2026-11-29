@@ -91,7 +91,10 @@ public final class PlayBillingService {
   private volatile boolean billingAvailable = true;
   private volatile int nextPurchaseOutcome = RESULT_OK;
   private volatile boolean nextPurchasePending = false;
-  private volatile String countryCode = "US";
+  /** The Play Store country unless the {@code billing} command or {@code --state} says otherwise. */
+  public static final String DEFAULT_COUNTRY_CODE = "US";
+
+  private volatile String countryCode = DEFAULT_COUNTRY_CODE;
 
   private final Map<String, Product> products = Collections.synchronizedMap(new LinkedHashMap<>());
   private final Map<String, PurchaseRecord> purchases =
@@ -505,6 +508,7 @@ public final class PlayBillingService {
         billingAvailable = true;
         nextPurchaseOutcome = RESULT_OK;
         nextPurchasePending = false;
+        countryCode = DEFAULT_COUNTRY_CODE;
         return describe();
       case "addProduct":
         {
@@ -632,7 +636,7 @@ public final class PlayBillingService {
     try {
       return new JSONObject().put("countryCode", countryCode).toString();
     } catch (JSONException e) {
-      return "{\"countryCode\":\"US\"}";
+      return "{\"countryCode\":\"" + DEFAULT_COUNTRY_CODE + "\"}";
     }
   }
 
