@@ -91,9 +91,10 @@ and no JVM until something opens or calls into one (lazy, as `--apps`' apps are)
   another platform: `bundle.json` records it, and only the converter and shared-library stamps are
   checked. Converting one APK against `android-36` and `android-37.0` gives the same classes but for
   the local-variable slots of about a fifth of them.
-- **Not shrunk.** An R8-optimised Compose build fails the JVM's verifier after conversion (a
-  `VerifyError`, "Call to wrong `<init>` method"), so each ships unshrunk, about 8 MB; fixing the
-  converter would make them about 1 MB.
+- **Shrunk.** Each is an R8-minified release build, about 1 MB as an APK and 3.5 MB as a bundle.
+  That needed the converter to follow a constructor R8 inlined through loops and branches
+  (`ApkClassConverter.allocatedTypes`); before, the converted classes failed the JVM's verifier
+  ("Call to wrong `<init>` method") and the apps shipped unshrunk, about 22 MB each as bundles.
 
 ## Settings that change the asking app
 

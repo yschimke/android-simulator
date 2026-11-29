@@ -24,10 +24,11 @@ android {
   }
   buildTypes {
     getByName("release") {
-      // Not shrunk: the simulator's converter does not yet translate every R8-optimised Compose
-      // method (a VerifyError, "Call to wrong <init> method"). Signed with the debug key, as a
+      // Shrunk, so the bundle the release carries is small; signed with the debug key, as a
       // simulator checks no signature but reports it.
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
       signingConfig = signingConfigs.getByName("debug")
     }
   }
