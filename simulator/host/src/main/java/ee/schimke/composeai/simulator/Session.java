@@ -151,6 +151,24 @@ public final class Session {
     return event.getAction() == android.view.KeyEvent.ACTION_UP;
   }
 
+  /**
+   * A touchpad gesture from a glasses display's window ({@link GlassesTouchpad#installWindowKeys}),
+   * on the main thread. A key held down repeats faster than a stroke plays, so one that comes while
+   * the last stroke, or anything else deferred, is still playing is dropped.
+   */
+  static void windowTouchpad(int displayId, String gesture) {
+    Session session = current;
+    if (session == null || session.busyUntil() > SystemClock.uptimeMillis()) return;
+    try {
+      JSONObject command =
+          new JSONObject().put("cmd", "touchpad").put("gesture", gesture).put("display", displayId);
+      session.overlay.status(summary("touchpad", command));
+      session.touchpad(command);
+    } catch (JSONException | RuntimeException e) {
+      System.err.println("glasses: touchpad " + gesture + ": " + e);
+    }
+  }
+
   Session(Application app, UiAutomation ui, Protocol protocol) {
     current = this;
     this.app = app;
@@ -160,6 +178,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
@@ -169,6 +188,10 @@ public final class Session {
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
     if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
+    // A glasses display's window plays its arrow keys as touchpad strokes.
+    if (ProjectedGlasses.enabled() || FormFactor.current() == FormFactor.GLIMMER) {
+      GlassesTouchpad.installWindowKeys();
+    }
     this.notifications = new NotificationStream(app, navigator, protocol);
     this.wear = WearSystemUi.create(app, navigator, protocol, notifications);
     this.wearStatusBar = WearStatusBar.create(app, wear);

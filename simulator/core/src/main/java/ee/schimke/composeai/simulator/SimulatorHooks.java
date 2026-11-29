@@ -146,6 +146,7 @@ public final class SimulatorHooks {
   private static volatile SystemKeyHandler systemKeyHandler;
   private static volatile SystemKeyHandler wearKeyInterceptor;
   private static volatile Runnable cycleNowHandler;
+  private static volatile java.util.function.BiConsumer<Integer, String> touchpadHandler;
   private static volatile java.util.function.Function<String, String> shellHandler;
   private static final java.lang.reflect.Method ALLOC_METHOD = findAllocMethod();
 
@@ -165,6 +166,17 @@ public final class SimulatorHooks {
   public static boolean wearInterceptsKey(android.view.KeyEvent event, int displayId) {
     SystemKeyHandler h = wearKeyInterceptor;
     return h != null && h.onSystemKey(event, displayId);
+  }
+
+  /** Plays a touchpad gesture on a display, as the {@code touchpad} command does; by Session. */
+  public static void setTouchpadHandler(java.util.function.BiConsumer<Integer, String> handler) {
+    touchpadHandler = handler;
+  }
+
+  /** The glasses touchpad's [gesture] on display [displayId], on the main thread. */
+  public static void touchpad(int displayId, String gesture) {
+    java.util.function.BiConsumer<Integer, String> h = touchpadHandler;
+    if (h != null) h.accept(displayId, gesture);
   }
 
   public static void setCycleNowHandler(Runnable handler) {

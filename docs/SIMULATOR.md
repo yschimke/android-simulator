@@ -446,13 +446,21 @@ touchnavigation tap|swipe` sends the same.
 → {"id":2,"cmd":"touchpad","gesture":"tap"}
 ```
 
+In the glasses display's window (display 1 on a phone launch, the window itself on a `glimmer`
+launch) the keyboard stands in for the touchpad: → and ← swipe forward and backward, ↑ and ↓ swipe
+up and down, and Enter or Space taps. A key held down repeats at the strokes' pace. With a
+modifier held, a key is the window's own (zoom) or goes to the app as before.
+
+**The glasses' D-pad.** Glasses Core also gives each glasses display a virtual D-pad,
+`projection-dpad-N` (`KEYBOARD | DPAD`). A D-pad key sent there by `key` (or `adb shell input -d
+<id> keyevent`) comes from that device, with its sources, and the window first leaves touch mode,
+so Compose moves focus with it as on the glasses. Other keys go as they would anywhere else.
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
   flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
   30 fps);
-- the glasses' virtual D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
-  strokes;
 - the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
   magnetometer, light, temperature and game rotation vector), camera and microphone, and the
   projected device's own permissions and system services (`createProjectedDeviceContext` returns
