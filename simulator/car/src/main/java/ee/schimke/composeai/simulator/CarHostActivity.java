@@ -195,7 +195,21 @@ public final class CarHostActivity extends Activity {
       String empty = carText(get(itemList, "getNoItemsMessage"));
       if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
     }
-    for (Object item : items) body.addView(item(item));
+    // A selectable list (ItemList.Builder.setOnSelectedListener): its rows have no click of their
+    // own, and a tap selects the row's index through the list's delegate.
+    Object onSelected = get(itemList, "getOnSelectedDelegate");
+    Object selectedIndex = get(itemList, "getSelectedIndex");
+    for (int i = 0; i < items.size(); i++) {
+      View row = item(items.get(i));
+      if (onSelected != null) {
+        int index = i;
+        boolean selected = Integer.valueOf(i).equals(selectedIndex);
+        TextView title = (TextView) ((LinearLayout) row).getChildAt(0);
+        title.setText((selected ? "(•) " : "( ) ") + title.getText());
+        row.setOnClickListener(v -> host.select(onSelected, index));
+      }
+      body.addView(row);
+    }
   }
 
   private void grid(Object itemList) {

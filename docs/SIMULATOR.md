@@ -442,8 +442,8 @@ car API level, `onAppCreate` / start / resume, then the `app` manager's template
 own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
 sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
 views: the header (its back or app-icon action, title and end actions), the action strip, rows
-with their texts and toggles, grid items, and actions. A tap sends the item's click (or a toggle's
-checked change) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
+with their texts and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+checked change, or a selectable list's selection of its row) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
 `invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
 `samples/car` is a small app to try it on.
 

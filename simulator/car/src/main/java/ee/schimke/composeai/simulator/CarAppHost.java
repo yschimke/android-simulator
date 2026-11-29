@@ -156,6 +156,19 @@ final class CarAppHost {
     }
   }
 
+  /** {@code OnSelectedDelegate.sendSelected}, as a tap on a row of a selectable list does. */
+  void select(Object delegate, int index) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendSelected", int.class, load("OnDoneCallback"))
+          .invoke(delegate, index, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
   /** {@code OnCheckedChangeDelegate.sendCheckedChange}, as a tap on a row's toggle does. */
   void checkedChange(Object delegate, boolean checked) {
     if (delegate == null) return;

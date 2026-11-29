@@ -35,9 +35,11 @@ class RoomsCarAppService : CarAppService() {
 object House {
   val lights = linkedMapOf("Living room" to true, "Kitchen" to false, "Bedroom" to false)
   var away = false
+  val modes = listOf("Home", "Night", "Vacation")
+  var mode = 0
 }
 
-/** A [ListTemplate] of rooms, an "Away" toggle row, and "Scenes" in the action strip. */
+/** A [ListTemplate] of rooms, a "Mode" row, an "Away" toggle row, and "Scenes" in the strip. */
 class RoomsScreen(carContext: CarContext) : Screen(carContext) {
   override fun onGetTemplate(): Template {
     val list = ItemList.Builder()
@@ -50,6 +52,13 @@ class RoomsScreen(carContext: CarContext) : Screen(carContext) {
           .build(),
       )
     }
+    list.addItem(
+      Row.Builder()
+        .setTitle("Mode")
+        .addText(House.modes[House.mode])
+        .setOnClickListener { screenManager.push(ModeScreen(carContext)) }
+        .build(),
+    )
     list.addItem(
       Row.Builder()
         .setTitle("Away")
@@ -120,6 +129,24 @@ class ScenesScreen(carContext: CarContext) : Screen(carContext) {
     }
     return GridTemplate.Builder()
       .setHeader(Header.Builder().setTitle("Scenes").setStartHeaderAction(Action.BACK).build())
+      .setSingleList(list.build())
+      .build()
+  }
+}
+
+/** A selectable [ListTemplate]: its rows have no clicks, the list's selection listener picks. */
+class ModeScreen(carContext: CarContext) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val list =
+      ItemList.Builder()
+        .setOnSelectedListener { index ->
+          House.mode = index
+          invalidate()
+        }
+        .setSelectedIndex(House.mode)
+    for (mode in House.modes) list.addItem(Row.Builder().setTitle(mode).build())
+    return ListTemplate.Builder()
+      .setHeader(Header.Builder().setTitle("Mode").setStartHeaderAction(Action.BACK).build())
       .setSingleList(list.build())
       .build()
   }
