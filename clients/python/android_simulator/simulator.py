@@ -521,6 +521,16 @@ class Simulator:
         """One exchange in full: headers and bodies (credential headers redacted unless asked)."""
         return self.cmd("http", exchange=exchange_id, redact=redact, **_device(device))
 
+    def start_pcap(self, path: str, device: str | None = None) -> dict:
+        """Starts a Wireshark capture (pcapng) of the app's TCP connections at [path]."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("pcap", path=path, **_device(device))
+
+    def stop_pcap(self, summary: bool = False, device: str | None = None) -> dict:
+        """Ends the capture; with [summary], tshark's summary of it when tshark is installed."""
+        return self.cmd("pcap", stop=True, summary=summary, **_device(device))
+
     def save_har(self, path: str, redact: bool = True, device: str | None = None) -> str:
         """Writes the kept exchanges as a HAR 1.2 file at [path] (directories made)."""
         path = os.path.abspath(path)

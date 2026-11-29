@@ -127,6 +127,9 @@ final class GatedSocketImpl extends SocketImpl {
   private volatile InetSocketAddress remote;
   private volatile boolean cut;
 
+  /** This connection in the running {@link PcapCapture}; null when none runs. */
+  private PcapCapture.Flow flow;
+
   /** Set by a write, cleared by the read after it: that read waits out the latency first. */
   private volatile boolean awaitingResponse;
 
@@ -145,6 +148,8 @@ final class GatedSocketImpl extends SocketImpl {
   /** Drops the connection, as a device does when its network goes. */
   void cut() {
     cut = true;
+    PcapCapture.Flow captured = flow();
+    if (captured != null) captured.closed(true);
     try {
       call(CLOSE);
     } catch (IOException e) {
@@ -210,6 +215,24 @@ final class GatedSocketImpl extends SocketImpl {
     host = name;
     remote = effective != null ? effective : target;
     NetworkGate.opened(this);
+    flow();
+  }
+
+  /** This connection's flow in the running capture, begun on first use; null when none runs. */
+  private synchronized PcapCapture.Flow flow() {
+    if (remote == null) return null;
+    flow = PcapCapture.flow(flow, this::localAddress, remote, host);
+    return flow;
+  }
+
+  private InetSocketAddress localAddress() {
+    try {
+      InetAddress bound =
+          (InetAddress) ((SocketOptions) delegate).getOption(SocketOptions.SO_BINDADDR);
+      return new InetSocketAddress(bound, getLocalPort());
+    } catch (RuntimeException | java.net.SocketException e) {
+      return null;
+    }
   }
 
   @Override
@@ -246,7 +269,11 @@ final class GatedSocketImpl extends SocketImpl {
         }
         checkCut();
         int n = super.read(b, off, limit(len));
-        if (n > 0) throttle(n);
+        if (n > 0) {
+          PcapCapture.Flow captured = flow();
+          if (captured != null) captured.received(b, off, n);
+          throttle(n);
+        }
         return n;
       }
     };
@@ -268,6 +295,8 @@ final class GatedSocketImpl extends SocketImpl {
         while (done < len) {
           int chunk = limit(len - done);
           out.write(b, off + done, chunk);
+          PcapCapture.Flow captured = flow();
+          if (captured != null) captured.sent(b, off + done, chunk);
           throttle(chunk);
           done += chunk;
         }
@@ -312,6 +341,8 @@ final class GatedSocketImpl extends SocketImpl {
   @Override
   protected void close() throws IOException {
     NetworkGate.closed(this);
+    PcapCapture.Flow captured = flow();
+    if (captured != null) captured.closed(false);
     call(CLOSE);
   }
 
