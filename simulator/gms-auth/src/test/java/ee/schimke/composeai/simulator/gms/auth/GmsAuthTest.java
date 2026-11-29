@@ -10,6 +10,7 @@ import android.content.Intent;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Task;
+import ee.schimke.composeai.simulator.LaunchState;
 import ee.schimke.composeai.simulator.PlayServices;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
@@ -34,6 +35,7 @@ public class GmsAuthTest {
 
   @After
   public void tearDown() {
+    LaunchState.reset();
     GmsAuth.resetCurrent();
     PlayServices.set(PlayServices.State.INSTALLED);
   }
@@ -154,5 +156,75 @@ public class GmsAuthTest {
     Object status = call(saving, "getStatusFromIntent", new Class<?>[] {Intent.class}, (Object) null);
     assertEquals(
         "com.google.android.gms.common.api.Status", status.getClass().getName());
+  }
+
+  @Test
+  public void defaultsAreOverridableWithoutAnAction() throws Exception {
+    JSONObject full =
+        auth.command(
+            new JSONObject()
+                .put("signedIn", false)
+                .put("email", "bob@example.com")
+                .put("scopes", new org.json.JSONArray().put("openid").put("drive"))
+                .put("full", true));
+    assertFalse(full.getBoolean("signedIn"));
+    assertEquals("bob@example.com", full.getString("email"));
+    assertEquals("drive", full.getJSONArray("scopes").getString(1));
+  }
+
+  @Test
+  public void idTokenFollowsTheAccountUnlessSet() throws Exception {
+    String defaults = auth.describe(true).getString("idToken");
+    auth.command(new JSONObject().put("email", "carol@example.com"));
+    String changed = auth.describe(true).getString("idToken");
+    String payload =
+        new String(
+            java.util.Base64.getUrlDecoder().decode(changed.split("\\.")[1]),
+            java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(payload, payload.contains("carol@example.com"));
+    assertFalse(defaults.equals(changed));
+
+    auth.command(new JSONObject().put("idToken", "fixed.token.value").put("email", "d@example.com"));
+    assertEquals("fixed.token.value", auth.describe(true).getString("idToken"));
+  }
+
+  @Test
+  public void launchStateIsTheBaselineAndClearReturnsToIt() throws Exception {
+    LaunchState.load(
+        new JSONObject(
+            "{\"auth\":[{\"email\":\"preset@example.com\",\"signedIn\":false},"
+                + "{\"displayName\":\"Preset\"}],\"battery\":{\"level\":10}}"));
+    GmsAuth preset = GmsAuth.installForTest(null, queue::add);
+    JSONObject before = preset.describe(true);
+    assertFalse(before.getBoolean("signedIn"));
+    assertEquals("preset@example.com", before.getString("email"));
+    assertEquals("Preset", before.getString("displayName"));
+    // Taken by the engine, so Session does not apply it again; battery is left for Session.
+    assertFalse(LaunchState.remaining().containsKey("auth"));
+    assertTrue(LaunchState.remaining().containsKey("battery"));
+
+    preset.command(new JSONObject().put("action", "signIn").put("email", "other@example.com"));
+    assertEquals("other@example.com", preset.describe().getString("email"));
+    JSONObject cleared = preset.command(new JSONObject().put("action", "clear").put("full", true));
+    assertEquals("preset@example.com", cleared.getString("email"));
+    assertFalse(cleared.getBoolean("signedIn"));
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void unknownActionIsAnError() throws Exception {
+    auth.command(new JSONObject().put("action", "signin"));
+  }
+
+  @Test
+  public void launchStateActionsMeanWhatTheCommandsMean() throws Exception {
+    LaunchState.load(new JSONObject("{\"auth\":{\"action\":\"signOut\"}}"));
+    GmsAuth preset = GmsAuth.installForTest(null, queue::add);
+    assertFalse(preset.isSignedIn());
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void smsIsNotALaunchState() throws Exception {
+    LaunchState.load(new JSONObject("{\"auth\":{\"action\":\"sms\",\"message\":\"1\"}}"));
+    GmsAuth.installForTest(null, queue::add);
   }
 }
