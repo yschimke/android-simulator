@@ -1,0 +1,34 @@
+# MeshCore: pair a companion radio over BLE, with the radio played by a peer.
+#
+# The radio is meshcore-mobile's fixture, scripts/simulator/fixtures/companion.yaml: it advertises
+# MeshCore-SIM1 and starts meshcore_radio.py as a peer that answers the app's GATT writes. Its
+# Python needs the simulator's client on PYTHONPATH:
+#
+#   PYTHONPATH=clients/python android-simulator app-debug.apk \
+#     --state <meshcore-mobile>/scripts/simulator/fixtures/companion.yaml \
+#     --scenario samples/scenarios/meshcore/pair_companion.yaml --report-dir build/meshcore-pair
+#
+# Kept beside that fixture (scripts/simulator/scenarios/), `state: ../fixtures/companion.yaml`
+# here names it instead of --state.
+name: meshcore-pair-companion
+
+groups:
+  # The scanner's BLE tab, through its permission gate when it shows one.
+  open-ble-scanner:
+    - tap: BLE
+    - tap: { label: Grant permission, optional: true }
+
+steps:
+  - permissions: { policy: grant }
+  - { cmd: wait, until: still, ms: 5000 }
+  - include: open-ble-scanner
+  - waitFor: { label: MeshCore-SIM1, timeoutMs: 30000 }
+    snapshot: scan
+  - tap: Connect
+  # The handshake: the radio's self-info names the node, then its contacts sync.
+  - waitFor: { label: SimNode, timeoutMs: 40000 }
+  - waitFor: { label: Alice, timeoutMs: 40000 }
+    snapshot: connected
+    expect:
+      shown: [SimNode, Alice]
+      events.contains: { event: gatt, op: write }

@@ -81,14 +81,47 @@ class AndroidSimulatorCommand(
   /** The `--state` files, resolved once: their sections, `launch` flags and `services`. */
   private val fixtures: StateFiles.Resolved by lazy {
     runCatching {
-      StateFiles.resolve(commandLine.flagValuesAll("--state").map { File(it).absoluteFile })
+      StateFiles.resolve(
+        scenario?.state.orEmpty() +
+          commandLine.flagValuesAll("--state").map { File(it).absoluteFile },
+      )
     }
       .getOrElse { fail(it.message ?: "invalid --state") }
   }
 
-  /** The command line, plus the flags a `--state` file's `launch` sets that it doesn't. */
+  /** The `--scenario` file, parsed once: its steps, and the fixtures and flags it starts with. */
+  private val scenario: ScenarioRunner.ScenarioSpec? by lazy {
+    commandLine
+      .flagValue("--scenario")
+      ?.let { File(it).absoluteFile }
+      ?.takeIf { it.isFile }
+      ?.let { file ->
+        runCatching { ScenarioRunner.parseScenarioFile(file) }
+          .getOrElse { fail("--scenario $file: ${it.message}") }
+      }
+  }
+
+  /** The matrix cell this launch runs ([ScenarioMatrix.run] starts one launch per cell). */
+  private val matrixCell: ScenarioMatrix.Cell? by lazy { ScenarioMatrix.currentCell() }
+
+  /**
+   * The command line, plus the flags a matrix cell, the scenario's `launch` (and `browser`) and the
+   * `--state` files' `launch` set that it doesn't, in that order of precedence.
+   */
   private val args: List<String> by lazy {
-    StateFiles.withLaunchFlags(commandLine, fixtures.launch)
+    val scenarioFlags =
+      scenario?.launch?.let {
+        runCatching { StateFiles.launchFlags(it, "--scenario") }
+          .getOrElse { e -> fail(e.message ?: "invalid --scenario launch") }
+      } ?: emptyMap()
+    val cellFlags = matrixCell?.let(ScenarioMatrix::flags) ?: emptyMap()
+    StateFiles.withLaunchFlags(
+      StateFiles.withLaunchFlags(
+        commandLine,
+        cellFlags + scenarioFlags.filterKeys { it !in cellFlags },
+      ),
+      fixtures.launch,
+    )
   }
 
   fun run() {
@@ -140,6 +173,34 @@ class AndroidSimulatorCommand(
             .absoluteFile
         }
     if (adb && scenarioFile != null) fail("--adb and --scenario are not combined")
+    // A scenario's `matrix`: one launch of this CLI per cell, each with its flags and report.
+    val matrix = scenario?.matrix
+    if (matrix != null && matrixCell == null) {
+      val cells = runCatching {
+        ScenarioMatrix.cells(matrix)
+      }
+        .getOrElse { fail("--scenario: ${it.message}") }
+      val clash =
+        cells
+          .flatMap { ScenarioMatrix.flags(it).keys }
+          .distinct()
+          .filter { flag -> commandLine.any { it == flag || it.startsWith("$flag=") } }
+      if (clash.isNotEmpty()) {
+        fail(
+          "the scenario's matrix sets ${clash.joinToString(", ")}; drop it from the command line",
+        )
+      }
+      exitProcess(
+        ScenarioMatrix.run(cells, reportDir!!) { cell, dir ->
+          ScenarioMatrix.relaunch(ScenarioMatrix.childArgs(commandLine, dir), cell)
+        },
+      )
+    }
+    // What a scenario's steps run with: the browser mode (`none` unless it or a fixture asks), and
+    // a matrix cell's locale and theme before its own steps.
+    val scenarioBrowser =
+      browserMode(args.flagValue("--browser"), desktop = false, unattended = true)
+    val scenarioPrologue = matrixCell?.let(ScenarioMatrix::prologue).orEmpty()
     // `--project <dir> --android-test`: the module's androidTest suite from what the compiler
     // wrote, over APKs converted once (ProjectTests). Built and compiled here, before anything
     // below needs the APKs.
@@ -231,12 +292,13 @@ class AndroidSimulatorCommand(
     val agentControl = args.flagValue("--control") ?: if (scenarioFile != null) "stdio" else null
     if (agentControl != null && agentControl != "stdio") fail("--control supports only `stdio`")
     // `--browser host`: the host's Chromium is the app's browser (BrowserBroker), driven from this
-    // process over the simulator's channel, agent or not.
+    // process over the simulator's channel, agent or not. A one-app `--scenario` takes it too.
     val browserHost = args.flagValue("--browser") == BROWSER_HOST
     if (browserHost) {
       val clash =
-        listOf("--adb", "--scenario", "--pair", "--install", "--app", "--apps", "--instrument")
-          .filter { it in args }
+        listOf("--adb", "--pair", "--install", "--app", "--apps", "--instrument").filter {
+          it in args
+        }
       if (clash.isNotEmpty()) {
         fail("--browser host serves one app's launch; drop ${clash.joinToString(", ")}")
       }
@@ -273,6 +335,11 @@ class AndroidSimulatorCommand(
     }
     args.flagValue("--browser")?.let {
       if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
+    }
+    args.flagValue("--asset-links")?.let {
+      if (it !in ASSET_LINKS_MODES) {
+        fail("--asset-links is ${ASSET_LINKS_MODES.joinToString(", ")}, not $it")
+      }
     }
     args.flagValue("--map-tiles")?.let {
       if (!validMapTiles(it)) fail("--map-tiles is osm, none or a URL with {z}/{x}/{y}, not $it")
@@ -917,6 +984,15 @@ class AndroidSimulatorCommand(
             else composeAiCacheDir("simulator").resolve("map-tiles")
           mapOf(MAP_TILES_PROPERTY to spec, MAP_TILES_CACHE_PROPERTY to cache.absolutePath)
         } ?: emptyMap()
+    // Digital Asset Links for Restore Credentials: the mode, and copies read instead of the
+    // network.
+    val assetLinksProperties = runCatching {
+      assetLinksProperties(
+        args.flagValue("--asset-links"),
+        args.flagValuesAll("--asset-links-file"),
+      )
+    }
+      .getOrElse { fail(it.message ?: "invalid --asset-links") }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
       when {
@@ -1116,6 +1192,7 @@ class AndroidSimulatorCommand(
               ?.let { mapOf(BROWSER_PROPERTY to it) }
               .orEmpty() +
             mapTilesProperties +
+            assetLinksProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -1653,6 +1730,8 @@ class AndroidSimulatorCommand(
             reportDir = reportDir!!,
             expectedDevices = 1,
             verbose = verbose,
+            browserMode = scenarioBrowser,
+            prologue = scenarioPrologue,
           ) { input, output ->
             val supervisor =
               supervise(
@@ -1717,6 +1796,8 @@ class AndroidSimulatorCommand(
             // Only the apps started with the launch say ready; --apps' others start when needed.
             expectedDevices = topology.count { !it.lazy },
             verbose = verbose,
+            browserMode = scenarioBrowser,
+            prologue = scenarioPrologue,
           ) { input, output ->
             launchTopology(
               topology,
@@ -1804,11 +1885,28 @@ class AndroidSimulatorCommand(
           reportDir = reportDir!!,
           expectedDevices = 1,
           verbose = verbose,
+          browserMode = scenarioBrowser,
+          prologue = scenarioPrologue,
         ) { input, output ->
-          val supervisor = supervise(null, conversion, options, emit = output)
+          // `--browser host`: the broker answers the `browser` command, and its events go to the
+          // scenario with the simulator's.
+          var scenarioSupervisor: SimulatorSupervisor? = null
+          if (browserHost) {
+            browserBroker =
+              BrowserLaunch.broker(
+                browserHeadless,
+                BrowserLaunch.link { scenarioSupervisor!! },
+                { output(it.toString()) },
+                PairedLaunch::log,
+              )
+          }
+          val supervisor =
+            supervise(null, conversion, options, emit = BrowserLaunch.tap(output) { browserBroker })
+          scenarioSupervisor = supervisor
           PairedLaunch(listOf(PHONE to supervisor), control = true, input = input, output = output)
             .run()
         }
+      browserBroker?.close()
       live?.close()
       finish(exit)
     }
@@ -3368,6 +3466,17 @@ class AndroidSimulatorCommand(
                               Unattended runs (--instrument, --android-test, --scenario)
                               and --desktop default to none.
                               none: no browser; a link is a handoff event.
+        --asset-links <mode>  Digital Asset Links on a Restore Credential's create: the
+                              rp.id's https://<rp.id>/.well-known/assetlinks.json must
+                              name the app's package and its signing certificate's
+                              SHA-256 with delegate_permission/common.get_login_creds
+                              (or .handle_all_urls). report (default): the result is in
+                              restoreCredential's state and an event, the create goes
+                              ahead. enforce: a failed check fails the create, as Play
+                              services fails a request it cannot validate. off: no check.
+        --asset-links-file <host=path>
+                              A copy of host's assetlinks.json, read instead of fetching
+                              it (offline CI). Repeatable.
         --map-tiles <src>     Raster map tiles under Google Maps' MapView / GoogleMap and
                               the car host's map templates: osm (OpenStreetMap's tile
                               server), none (default: a plain grid, the same offline and
@@ -3423,7 +3532,9 @@ class AndroidSimulatorCommand(
                               (API 37.2, defaults --sdk to 37). Only activates for apps targeting
                               API 35+ with com.google.wear.ENABLE_GLOBAL_STATUS_BAR=true.
         --scenario <file>     Run a declarative JSON/YAML scenario over the simulator control
-                              channel, write snapshots + report.json, and exit 0/2.
+                              channel, write snapshots + report.json, and exit 0/2. Its
+                              state, launch and browser keys add fixtures and flags; its
+                              matrix runs it once per device, locale, font scale and theme.
         --report-dir <dir>    Output directory for --scenario snapshots and report.json.
         --instrument <test.apk>
                               Run an instrumentation APK's tests (assembleDebugAndroidTest)

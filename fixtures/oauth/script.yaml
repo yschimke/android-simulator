@@ -1,0 +1,15 @@
+# OAuth sign-in through a Custom Tab (AppAuth and the like), with no browser: `--browser script`
+# holds each page the app opens and peers/oauth_browser.py answers it as the person would. It
+# signs in to a Home Assistant (fixtures/home-assistant) through HA's own login flow, and declines
+# any other authorization request (error=access_denied), so the app's real redirect handling runs.
+#   android-simulator app.apk --state fixtures/oauth/script.yaml
+# Set OAUTH_ANSWER=none in the peer's environment (or answer first) to answer from the test.
+schema: android-simulator-state/v1
+name: OAuth sign-in, scripted browser
+launch:
+  browser: script
+peer:
+  - name: oauth
+    dir: ..
+    command: [python3, peers/oauth_browser.py]
+    events: [browser]

@@ -1,0 +1,9 @@
+# OAuth sign-in through a Custom Tab in a real browser of the host's: `--browser host` loads the
+# sign-in page in a Chromium the CLI drives, and hands the redirect to the app's scheme back to the
+# device. The test completes the page with the CLI's `browser` command (`fill`, `click`, `wait`).
+# Needs a Chromium ($COMPOSE_PREVIEW_CHROMIUM, else one on PATH or Playwright's cache).
+#   android-simulator app.apk --state fixtures/oauth/host.yaml
+schema: android-simulator-state/v1
+name: OAuth sign-in, host browser
+launch:
+  browser: host

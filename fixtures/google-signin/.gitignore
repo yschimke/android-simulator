@@ -1,0 +1,2 @@
+# What `firebase emulators:start` leaves in its directory.
+*-debug.log

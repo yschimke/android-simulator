@@ -5,6 +5,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorHost
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
+import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.serialization.json.JsonArray
@@ -47,7 +48,8 @@ public class Simulator(
 
     /**
      * Starts [apk] on a phone (or a watch, for a Wear OS [formFactor]), with [pair] on a paired
-     * watch, as `android-simulator <apk> [--pair <pair>]`.
+     * watch, as `android-simulator <apk> [--pair <pair>]`. [assetLinks] is `--asset-links`
+     * (`report`, `enforce` or `off`; null is the simulator's default, `report`).
      *
      * [browser] is the `--browser` mode: `device` (a page on the device's screen, in a Chromium of
      * the host's), `script` (the test answers each page, [Browser.answer]) or `none`; null is
@@ -67,6 +69,7 @@ public class Simulator(
       host: AppSimulatorHost = AppSimulatorHost(),
       readyTimeoutMillis: Long = READY_TIMEOUT_MILLIS,
       browser: String? = null,
+      assetLinks: String? = null,
     ): Simulator {
       require(browser == null || browser in BROWSER_MODES) {
         "browser is ${BROWSER_MODES.joinToString(", ")}, not $browser" +
@@ -84,7 +87,9 @@ public class Simulator(
           network = network,
           launcher = launcher,
           sdk = sdk,
-          properties = browser?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty(),
+          properties =
+            browser?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
+              assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),
         ),
         host,
         readyTimeoutMillis,
