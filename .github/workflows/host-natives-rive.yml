@@ -1,0 +1,49 @@
+name: Host Natives Rive
+
+# Builds, verifies and (on main) publishes the rive host-natives recipe, through
+# host-natives-recipe.yml. It runs only when the recipe or what builds or verifies it changes: a
+# dependency bump elsewhere does not rebuild it. After a change the path filters don't see (a
+# Robolectric bump the verify step runs on), run it by hand (workflow_dispatch).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host-natives/rive/**'
+      - 'host-natives/angle/**'
+      - 'samples/rive/**'
+      - '.github/scripts/simulator_smoke.py'
+      - 'host-natives/build.sh'
+      - '.github/workflows/host-natives-recipe.yml'
+      - '.github/workflows/host-natives-rive.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'host-natives/rive/**'
+      - 'host-natives/angle/**'
+      - 'samples/rive/**'
+      - '.github/scripts/simulator_smoke.py'
+      - 'host-natives/build.sh'
+      - '.github/workflows/host-natives-recipe.yml'
+      - '.github/workflows/host-natives-rive.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rive:
+    uses: ./.github/workflows/host-natives-recipe.yml
+    # The publish job, on main, creates the release and opens the index PR.
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    with:
+      recipe: rive
+      linux-timeout: 60
+      macos-timeout: 240

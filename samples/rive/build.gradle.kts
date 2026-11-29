@@ -4,7 +4,7 @@
 // row is Rive's Compose API, which needs a GPU the host build lacks, so its worker must fail
 // cleanly. Each logs `RiveSample: PASS|FAIL ...`; `samples/rive/README.md` has the launch command.
 //
-// host-natives.yml's verify-rive job builds and runs it; it is not published.
+// host-natives-rive.yml's verify-rive job builds and runs it; it is not published.
 plugins {
   id("composeai.base-conventions")
   alias(libs.plugins.android.application)

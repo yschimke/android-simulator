@@ -7,7 +7,7 @@ downloads the builds it names. Each build is one archive URL per platform, its s
 of the library inside it. Two kinds of archive appear, both handled the same way:
 
 - **Built here:** a recipe under `host-natives/<recipe>/`, released per LIBRARY version as
-  `host-natives-<recipe>-<version>` by `host-natives.yml`, which runs `add-release` and opens the
+  `host-natives-<recipe>-<version>` by `host-natives-<recipe>.yml`, which runs `add-release` and opens the
   PR. A later library version whose native API is unchanged reuses that build: `watch` adds it
   pointing at the same archives, and reports the versions whose native API changed, which need a
   recipe bump (a new release) instead.
@@ -45,6 +45,7 @@ import re
 import struct
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -233,7 +234,27 @@ def _open(url: str, headers: dict[str, str], timeout: int):
                 raise
         except (urllib.error.URLError, TimeoutError, OSError):
             pass
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    return _open_public(url, headers, timeout)
+
+
+# What a busy public host answers (Maven Central rate-limits CI runners with 429): worth a retry,
+# not a failure of the archive.
+RETRY_STATUSES = {429, 502, 503, 504}
+
+
+def _open_public(url: str, headers: dict[str, str], timeout: int, retries: int = 4, sleep=time.sleep):
+    """[url] from its public host, retrying a 429 or 502-504 up to [retries] times: after its
+    Retry-After when it gives one (up to a minute), else after 2, 4, 8, 16 seconds."""
+    for attempt in range(retries + 1):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in RETRY_STATUSES or attempt == retries:
+                raise
+            after = e.headers.get("Retry-After") if e.headers else None
+            delay = min(int(after), 60) if after and after.isdigit() else 2 ** (attempt + 1)
+            sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def fetch(url: str) -> bytes:
@@ -372,7 +393,7 @@ def watch(index: dict, fetch_versions=maven_versions, fetch_bytes=fetch) -> list
 
 
 def add_release(index: dict, dist: Path) -> list[str]:
-    """Record the recipe tarballs in [dist] (host-natives.yml's publish output).
+    """Record the recipe tarballs in [dist] (host-natives-recipe.yml's publish output).
 
     Each tarball's `host-natives.properties` names its recipe, release tag, platform, library
     version and file; the index library whose `release.recipe` matches gets a build at that version

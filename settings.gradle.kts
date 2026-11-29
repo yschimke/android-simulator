@@ -128,7 +128,7 @@ include(":simulator-testing")
 
 project(":simulator-testing").projectDir = file("simulator/testing")
 
-// An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
+// An Android app for host-natives-rive.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
 // A responsive, fold-aware app for the display and fold commands, not part of the published
