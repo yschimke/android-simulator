@@ -394,7 +394,7 @@ detection, `--qualifiers` the display.
 | --- | --- | --- | --- |
 | phone | anything else | `w360dp-h640dp-hdpi` | |
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
-| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | |
+| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | `touchpad` (the glasses' touchpad) |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h640dp-large-land-night-xhdpi`, the Android XR emulator's Home Space panel (2048×1280 at 320 dpi) | |
 | car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
@@ -408,7 +408,9 @@ corners), and the window paints the corners black. `rotary` sends the crown's ro
 deliver them as touches.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
-pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
+pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
+reaches them with the touchpad instead: `touchpad` strokes it, as the glasses' companion replays
+their touchpad on the phone (see below). When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
 as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
@@ -422,18 +424,33 @@ the phone half's "show on glasses" starts the projected activity there, in the p
 process as on the emulator pair, beside the phone, where `screenshot` (`"display":"all"`), `tap`
 and `hierarchy` reach it by its display id.
 
+**The glasses' touchpad.** On the emulator pair the glasses stream their touchpad's raw touches to
+the phone, where Glasses Core replays them from a virtual navigation touchpad on the glasses'
+display (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296).
+`touchpad` does the same: `{"cmd":"touchpad","gesture":"swipe_forward"}` (or `swipe_backward`,
+`swipe_up`, `swipe_down`, `tap`), a stroke of its own (`x1`, `y1`, `x2`, `y2`), or a tap at `x`,
+`y`, in touchpad coordinates, from a touchpad registered with those ranges, so Compose takes X as
+the stroke's primary axis. The `SOURCE_TOUCH_NAVIGATION` events go to the focused view of the
+display's focused window, by default the connected glasses' display, else the default display.
+That window leaves touch mode, as on a display nobody touches, so it has a focused view. Compose
+turns the stroke into an indirect pointer event for the focused node: a Glimmer list moves its
+focus on a swipe forward or backward (about two items for the default 220-pixel swipe) and clicks
+the focused item on a tap; the first stroke focuses the first item. `adb shell input
+touchnavigation tap|swipe` sends the same.
+
+```
+→ {"id":1,"cmd":"touchpad","gesture":"swipe_forward"}
+← {"id":1,"ok":true,"result":{"gesture":"swipe_forward","display":1,"x1":661,"y1":148.5,"x2":881,"y2":148.5,"durationMs":150}}
+→ {"id":2,"cmd":"touchpad","gesture":"tap"}
+```
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
   flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
   30 fps);
-- the glasses' input. On the emulator pair the glasses recognise TAP and SWIPE_FORWARD, _BACKWARD,
-  _UP and _DOWN on their touchpad, but with on-glasses gesture detection off they stream the raw
-  touches to the phone, where Glasses Core attaches a virtual navigation touchpad
-  (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296, the
-  glasses' touchpad) and a virtual D-pad (`projection-dpad-N`) to each display. In the simulator
-  neither a touch-navigation stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a
-  Glimmer list; the window's Compose view never took input focus;
+- the glasses' virtual D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
+  strokes;
 - the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
   magnetometer, light, temperature and game rotation vector), camera and microphone, and the
   projected device's own permissions and system services (`createProjectedDeviceContext` returns
@@ -535,6 +552,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `swipe` | `x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`? | `holdMs` holds still first, as a drag starts |
 | `touch` | `action` (`down` / `move` / `up`), `x`, `y`, `display`? | one pointer event, answered at once without settling: for relaying a person's touches as they happen (what the emulator gRPC endpoint of [`--adb`](#as-a-device-adb-and-android-studio) sends) |
 | `rotary` | `delta`? (-1), `count`? (1), `intervalMs`? (20) | turns a watch's crown: rotary-encoder `ACTION_SCROLL`s to the focused view; negative scrolls down. The scroll animates: `wait` a second or two before a `screenshot` |
+| `touchpad` | `gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`? | a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors)) |
 | `key` | `key` (`"BACK"`, `"ENTER"`, a code, or an array of them), `longPress`? | key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode) |
 | `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.onBackPressed` or `system` |
 | `text` | `text` | types into the focused field |

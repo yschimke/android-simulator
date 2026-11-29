@@ -160,9 +160,15 @@ class Simulator:
             if self.verbose:
                 print("->", line[:400], file=sys.stderr)
             if self.process.poll() is not None:
+                self._pending.pop(ident, None)
                 raise SimulatorError(f"the simulator exited with {self.process.returncode}")
-            self.process.stdin.write(line + "\n")
-            self.process.stdin.flush()
+            try:
+                self.process.stdin.write(line + "\n")
+                self.process.stdin.flush()
+            except (BrokenPipeError, ValueError):
+                # It exited between the poll and the write: its stdin is closed.
+                self._pending.pop(ident, None)
+                raise SimulatorError("the simulator exited") from None
         try:
             reply = replies.get(timeout=timeout)
         except queue.Empty:
@@ -319,6 +325,27 @@ class Simulator:
     def type_text(self, text: str, device: str | None = None) -> Any:
         """Types into the focused field."""
         return self.cmd("text", text=text, **_device(device))
+
+    def touchpad(
+        self,
+        gesture: str = "tap",
+        *,
+        display: int | None = None,
+        settle: bool = True,
+        device: str | None = None,
+        **stroke: Any,
+    ) -> Any:
+        """A stroke on AI glasses' touchpad: `tap`, `swipe_forward`, `swipe_backward`, `swipe_up`
+        or `swipe_down`, to the focused item, by default on the connected glasses' display. A
+        Glimmer list moves its focus on a swipe and clicks the focused item on a tap. [stroke] may
+        give `x1`, `y1`, `x2`, `y2` (or `x`, `y`) in touchpad coordinates instead of a gesture."""
+        args = dict(stroke) if stroke else {"gesture": gesture}
+        if display is not None:
+            args["display"] = display
+        reply = self.cmd("touchpad", **args, **_device(device))
+        if settle:
+            self.wait_still(1500, device=device)
+        return reply
 
     def back(self, device: str | None = None) -> Any:
         reply = self.cmd("back", **_device(device))

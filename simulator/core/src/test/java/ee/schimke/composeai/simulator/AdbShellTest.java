@@ -265,6 +265,15 @@ public class AdbShellTest {
   @Test
   public void input() {
     assertEquals(Map.of("cmd", "tap", "x", 10.0, "y", 20.5), t("input touchscreen tap 10 20.5"));
+    // A touch-navigation pad (the AI glasses') strokes in its own coordinates.
+    assertEquals(
+        Map.of("cmd", "touchpad", "x", 770.0, "y", 148.0),
+        t("input touchnavigation tap 770 148"));
+    assertEquals(
+        Map.of(
+            "cmd", "touchpad", "x1", 660.0, "y1", 148.0, "x2", 880.0, "y2", 148.0, "durationMs",
+            150L),
+        t("input touchnavigation swipe 660 148 880 148 150"));
     Map<String, Object> swipe = t("input swipe 1 2 3 4 500");
     assertEquals("swipe", swipe.get("cmd"));
     assertEquals(500L, swipe.get("durationMs"));
