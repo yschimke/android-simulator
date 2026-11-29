@@ -330,6 +330,8 @@ internal object FixtureServices {
   /** The services this launch started, stopped in reverse order on [close] or at JVM exit. */
   internal class Running : Closeable {
     private val started = mutableListOf<Started>()
+    private val stopping = Any()
+
     /** Setup steps running now, ended first on a stop. */
     private val setups = mutableSetOf<Process>()
     private val hook = Thread({ stopAll() }, "android-simulator-services-stop")
@@ -362,11 +364,19 @@ internal object FixtureServices {
       stopAll()
     }
 
-    private fun stopAll() {
-      val steps = synchronized(setups) { setups.toList().also { setups.clear() } }
-      steps.forEach { runCatching { terminate(it.toHandle()) } }
-      val all = synchronized(started) { started.reversed().also { started.clear() } }
-      all.forEach { runCatching { it.close() } }
-    }
+    /**
+     * Ends the setup steps, then the services. One stop at a time: the shutdown hook and a [close]
+     * on another thread (a setup step that failed because the hook ended it) can both get here, and
+     * whichever comes second waits for the first to finish. The JVM exits once the hook returns,
+     * without waiting for other threads, so the hook must not return while another thread is still
+     * stopping services. Both collections are claimed before anything is ended.
+     */
+    private fun stopAll() =
+      synchronized(stopping) {
+        val steps = synchronized(setups) { setups.toList().also { setups.clear() } }
+        val all = synchronized(started) { started.reversed().also { started.clear() } }
+        steps.forEach { runCatching { terminate(it.toHandle()) } }
+        all.forEach { runCatching { it.close() } }
+      }
   }
 }

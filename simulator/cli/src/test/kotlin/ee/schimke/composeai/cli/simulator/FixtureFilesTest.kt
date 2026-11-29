@@ -265,6 +265,33 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun aSecondStopWaitsForTheFirstToFinishStoppingTheServices() {
+    val running = FixtureServices.Running()
+    val server = ProcessBuilder("sleep", "600").start()
+    val stopped = File(dir, "slow-stop-done")
+    val spec =
+      FixtureServices.Spec(
+        name = "slow-stop",
+        command = listOf("sleep", "600"),
+        dir = dir,
+        env = emptyMap(),
+        ready = null,
+        setup = emptyList(),
+        stop = listOf("sh", "-c", "sleep 1; touch ${stopped.path}"),
+        reuse = true,
+      )
+    running.add(FixtureServices.Started(spec, server, null))
+    // The shutdown hook and a failing start() closing at once: the one that finds nothing left
+    // must still return only once the services are stopped.
+    val first = Thread { running.close() }.apply { start() }
+    Thread.sleep(200)
+    running.close()
+    assertTrue(stopped.exists())
+    assertFalse(server.isAlive)
+    first.join(10_000)
+  }
+
+  @Test
   fun aServiceThatExitsBeforeItIsReadyFailsWithItsLog() {
     val spec =
       FixtureServices.Spec(
