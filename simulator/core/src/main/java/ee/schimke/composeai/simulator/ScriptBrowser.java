@@ -58,6 +58,8 @@ final class ScriptBrowser {
   private final Application app;
   private final Protocol protocol;
   private final Navigator navigator;
+  /** Resumes an activity the browser uncovers, as the screen and keyguard allow. */
+  private final java.util.function.Consumer<Navigator.Entry> uncover;
   private final List<Request> pending = new ArrayList<>();
   /**
    * The app's activity the browser covered (stopped) when its first page opened, or null when none
@@ -66,10 +68,15 @@ final class ScriptBrowser {
   private Navigator.Entry covered;
   private int nextId = 1;
 
-  private ScriptBrowser(Application app, Protocol protocol, Navigator navigator) {
+  private ScriptBrowser(
+      Application app,
+      Protocol protocol,
+      Navigator navigator,
+      java.util.function.Consumer<Navigator.Entry> uncover) {
     this.app = app;
     this.protocol = protocol;
     this.navigator = navigator;
+    this.uncover = uncover;
     navigator.addSystemUi(this::handle);
   }
 
@@ -80,8 +87,12 @@ final class ScriptBrowser {
   }
 
   /** Installs the script browser when {@code --browser script} asked for it; else null. */
-  static ScriptBrowser installIfEnabled(Application app, Protocol protocol, Navigator navigator) {
-    return SCRIPT.equals(mode()) ? new ScriptBrowser(app, protocol, navigator) : null;
+  static ScriptBrowser installIfEnabled(
+      Application app,
+      Protocol protocol,
+      Navigator navigator,
+      java.util.function.Consumer<Navigator.Entry> uncover) {
+    return SCRIPT.equals(mode()) ? new ScriptBrowser(app, protocol, navigator, uncover) : null;
   }
 
   private boolean handle(Intent intent, int requestCode, Activity requester) {
@@ -164,10 +175,11 @@ final class ScriptBrowser {
     return false;
   }
 
-  /** The app's activity the browser covered comes back. */
+  /** The app's activity the browser covered comes back, once the screen and keyguard let it. */
   private void uncover() {
-    navigator.screenOn(covered);
+    Navigator.Entry entry = covered;
     covered = null;
+    uncover.accept(entry);
   }
 
   /** The intent a browser starts for a link it does not open itself. */

@@ -260,7 +260,7 @@ public final class Session {
           return black;
         });
     // --browser script: a link for the browser stays open until the `browser` command answers it.
-    this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator);
+    this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
