@@ -24,6 +24,7 @@ compose-preview android-simulator --adb                                       # 
 compose-preview android-simulator agent.apk --install app.apk --control stdio # two apps on one device
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
 compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
+compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -553,6 +554,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
+| `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
@@ -860,12 +862,46 @@ device's browser stay:
   filters, so an OAuth redirect to the app's scheme (`rcha://auth-callback?code=…&state=…`) reaches
   the activity that takes it, AppAuth's `RedirectUriReceiverActivity` among them. An `intent:` URL is
   parsed as Chrome parses one, its component dropped. `{"cmd":"browser","cancel":true}` closes it with
-  nothing handed back, as backing out of the browser does. While any page is open the browser covers the app: its top activity is paused and stopped, and
-  comes back when the last page is cancelled (AppAuth's `onResume` then reports the user cancelled),
+  nothing handed back, as backing out of the browser does. While any page is open the browser
+  covers the app: its top activity is paused and stopped, and comes back when the last page is cancelled (AppAuth's `onResume` then reports the user cancelled),
   or under the activity a returned URL starts. A `url` none of the app's activities takes is an error
   and leaves the page open, to answer again. A caller that started the browser for a
   result gets `RESULT_CANCELED` either way, which is what a browser returns. `answer` names the page,
   else the oldest open one; the events that follow are `op: return` (with `to`) and `op: closed`.
+- **`host`**: the page loads in a real browser, a Chromium of the host's that the CLI starts and
+  drives over its DevTools protocol, with a profile of its own deleted at exit. It is headless when
+  the app's window is (no display, `--headless`, or `--control stdio` without `--window`), else it
+  opens a window beside the app's. The device's alias for the host, `10.0.2.2`, is mapped to
+  `127.0.0.1` for it (`--host-resolver-rules="MAP 10.0.2.2 127.0.0.1"`), as for the app's own
+  traffic, so a sign-in page on a server of the host's loads there too. When a page navigates to a
+  URL the browser does not load itself (a scheme that is not the web's, `rcha://auth-callback?code=…`,
+  or an `intent:` URL), by script, a link, a form or a server's redirect, the navigation is stopped
+  and the CLI starts it on the device as a browser does, with `startActivity`: `VIEW` of the URL,
+  `BROWSABLE`, a new task (an `intent:` URL as Chrome parses it, its component dropped). The tab then
+  closes, as a Custom Tab does when it hands back; one the device refused stays open. Popups
+  (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
+  with `--desktop` (where it takes the links the host's default browser would get), and with neither
+  (the events then go to stderr). The browser is `$COMPOSE_PREVIEW_CHROMIUM`, else the first of
+  `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable`, `chrome` and
+  `microsoft-edge` on `PATH`, the macOS `/Applications` builds, or Playwright's cache
+  (`$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`); as root it runs with `--no-sandbox`.
+
+  `browser` events report each tab by its number, from 1: `op: open` (`url`, `opener`?,
+  `headless`), `navigate` (the top frame's `url`), `return` (`to`, the `intent` started, `ok`, and
+  `error` if the device refused it), `closed` (`reason`: `returned`, `command`, `page` or `browser`),
+  and `error` when the browser cannot start. The `browser` command is the CLI's in this mode, never
+  the simulator's, so an agent can complete a page no one sees. Its selectors search open shadow
+  roots at every step (a web component's inner `input` matches `input[name=username]`); `text=Log in`
+  is the innermost element containing that text, and `a >>> b` searches `b` inside each `a`. `fill`
+  focuses the element, clears it and types as a keyboard does (`Input.insertText`), so the page's
+  own listeners see the input; `click` scrolls it into view and clicks its centre with the mouse.
+  Both wait up to `timeoutMs` for the element to appear.
+
+  How a navigation is caught: Chromium hands a non-web scheme to its external-protocol handler, not
+  its network stack, so `Fetch.requestPaused` never sees it; `Network.requestWillBeSent` for the
+  document does (with its `urlFragment`, which an `intent:` URL needs), for a script's `location`,
+  a link and a `302 Location: myapp://…` alike, and `Page.frameRequestedNavigation` reports a
+  renderer-initiated one first. Each URL is handed back once.
 
 The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
 system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
@@ -876,6 +912,21 @@ system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each brows
 → {"id":2,"cmd":"browser","url":"rcha://auth-callback?code=6f1…&state=…"}
 ← {"event":"browser","id":1,"op":"return","to":"rcha://auth-callback?code=6f1…&state=…",…}
 ← {"id":2,"ok":true,"result":{"answer":"return","started":{…"activity":"net.openid.appauth.RedirectUriReceiverActivity"…},…}}
+```
+
+With `--browser host`, the same sign-in, completed in the page:
+
+```
+→ {"id":1,"cmd":"tap","text":"Connect"}
+← {"event":"handoff","handler":"com.android.browser","intent":{"action":"android.intent.action.VIEW","data":"http://10.0.2.2:8123/auth/authorize?…",…},…}
+← {"event":"browser","mode":"host","op":"open","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…","headless":true}
+← {"event":"browser","mode":"host","op":"navigate","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…"}
+→ {"id":2,"cmd":"browser","op":"fill","selector":"input[name=username]","value":"restore"}
+→ {"id":3,"cmd":"browser","op":"fill","selector":"input[name=password]","value":"…"}
+→ {"id":4,"cmd":"browser","op":"click","selector":"text=Log in"}
+← {"event":"browser","mode":"host","op":"return","tab":1,"to":"rcha://auth-callback?code=…&state=…","intent":{…},"ok":true}
+← {"event":"activity","state":"resumed","activity":"net.openid.appauth.RedirectUriReceiverActivity",…}
+← {"event":"browser","mode":"host","op":"closed","tab":1,"reason":"returned"}
 ```
 
 ### App Actions, AppSearch and App Functions

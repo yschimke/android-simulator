@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
+import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
+import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
 import ee.schimke.composeai.cli.simulator.desktop.ApkLauncherInfo
 import ee.schimke.composeai.cli.simulator.desktop.DeskClock
 import ee.schimke.composeai.cli.simulator.desktop.DeskClockComplications
@@ -214,7 +216,18 @@ class AndroidSimulatorCommand(
     val desktop = "--desktop" in args || deskClock
     val agentControl = args.flagValue("--control") ?: if (scenarioFile != null) "stdio" else null
     if (agentControl != null && agentControl != "stdio") fail("--control supports only `stdio`")
-    val control = agentControl ?: if (desktop) "desktop" else null
+    // `--browser host`: the host's Chromium is the app's browser (BrowserBroker), driven from this
+    // process over the simulator's channel, agent or not.
+    val browserHost = args.flagValue("--browser") == BROWSER_HOST
+    if (browserHost) {
+      val clash =
+        listOf("--adb", "--scenario", "--pair", "--install", "--app", "--apps", "--instrument")
+          .filter { it in args }
+      if (clash.isNotEmpty()) {
+        fail("--browser host serves one app's launch; drop ${clash.joinToString(", ")}")
+      }
+    }
+    val control = agentControl ?: if (desktop) "desktop" else if (browserHost) "browser" else null
     if (desktop) {
       val clash =
         listOf(
@@ -1292,6 +1305,18 @@ class AndroidSimulatorCommand(
     var reloadable = PHONE
     // The shell's `desktop` command answers from here (--desktop).
     var desktopSession: DesktopSession? = null
+    // `--browser host`'s broker: the `browser` command answers from here.
+    var browserBroker: BrowserBroker? = null
+    // The host's browser shows a window when the app does: not without a display, with
+    // --headless, or for an agent's channel without --window.
+    val browserHeadless =
+      "--headless" in args ||
+        GraphicsEnvironment.isHeadless() ||
+        (agentControl != null && !desktop && "--window" !in args)
+    fun browserEvent(json: JsonObject) {
+      if (agentControl != null) PairedLaunch.emit(json.toString())
+      else PairedLaunch.log("compose-preview android-simulator: $json")
+    }
     // Robolectric's native runtime assets, warmed once without any app and read-only to every
     // sandboxed one (RuntimeAssetCache); set once the system package is known, below.
     var runtimeAssets: () -> File? = { null }
@@ -1344,6 +1369,8 @@ class AndroidSimulatorCommand(
           extraCommand = { supervisor, cmd, json ->
             when (cmd) {
               "update" -> update(supervisor, json)
+              // Null without --browser host: the simulator's own, if it has one.
+              "browser" -> browserBroker?.command(json)
               "desktop" ->
                 desktopSession?.command(json)
                   ?: throw IllegalStateException("desktop answers in a --desktop launch")
@@ -1812,6 +1839,12 @@ class AndroidSimulatorCommand(
           initialHeightDp = DesktopLaunch.HEIGHT_DP,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
+          browser =
+            if (!browserHost) null
+            else
+              { link ->
+                BrowserLaunch.broker(browserHeadless, link, ::browserEvent, PairedLaunch::log)
+              },
           inbox = desktopInbox,
           copyOut =
             desktopWork
@@ -1884,6 +1917,7 @@ class AndroidSimulatorCommand(
             },
         )
       desktopSession = session
+      browserBroker = session.browserBroker
       // The data the app had when it last closed, put back before its Application starts.
       val restore =
         desktopProfile
@@ -1912,9 +1946,31 @@ class AndroidSimulatorCommand(
       desktopInbox?.let(SandboxFiles::deleteTree)
       finish(exit)
     }
-    val supervisor = supervise(null, conversion, options)
+    var browserSupervisor: SimulatorSupervisor? = null
+    if (browserHost) {
+      browserBroker =
+        BrowserLaunch.broker(
+          browserHeadless,
+          BrowserLaunch.link { browserSupervisor!! },
+          ::browserEvent,
+          PairedLaunch::log,
+        )
+    }
+    val supervisor =
+      supervise(
+        null,
+        conversion,
+        options,
+        // With no agent (`--browser host` alone) the channel is the broker's: nothing on stdout.
+        emit =
+          BrowserLaunch.tap(if (agentControl != null) PairedLaunch::emit else { _ -> }) {
+            browserBroker
+          },
+      )
+    browserSupervisor = supervisor
     if (live != null && liveWatch) watch(live, supervisor)
-    val exit = PairedLaunch(listOf(PHONE to supervisor), control = control != null).run()
+    val exit = PairedLaunch(listOf(PHONE to supervisor), control = agentControl != null).run()
+    browserBroker?.close()
     live?.close()
     finish(exit)
   }
@@ -3222,6 +3278,11 @@ class AndroidSimulatorCommand(
                               script: the page stays open until the browser command
                               answers it with the URL the browser went to (an OAuth
                               redirect reaches the app's intent filter) or closes it.
+                              host: the page opens in the host's Chromium (headless with no
+                              display or with --headless; 10.0.2.2 is mapped to 127.0.0.1);
+                              its navigation to the app's scheme (myapp://…, intent:) is
+                              started on the device and the tab closes. The browser command
+                              fills, clicks, evaluates and screenshots its pages.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
@@ -3377,8 +3438,11 @@ class AndroidSimulatorCommand(
   }
 }
 
+/** `--browser host`: the host's Chromium, driven by the CLI ([BrowserBroker]). */
+internal const val BROWSER_HOST = "host"
+
 /** The browser modes `--browser` takes. */
-internal val BROWSER_MODES = listOf("script")
+internal val BROWSER_MODES = listOf("script", BROWSER_HOST)
 
 /** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
 internal const val BROWSER_PROPERTY = "composeai.simulator.browser"
