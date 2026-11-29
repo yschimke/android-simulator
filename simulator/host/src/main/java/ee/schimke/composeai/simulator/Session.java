@@ -60,6 +60,8 @@ public final class Session {
   private final UiAutomation ui;
   private final Protocol protocol;
   private final Navigator navigator;
+  /** The app's settings a device's Settings changes (the {@code appSettings} command). */
+  private final AppSettings appSettings;
   private final Device device;
   private final Logcat logcat;
   private final AppFiles files;
@@ -328,6 +330,7 @@ public final class Session {
           }
         });
     this.background = new BackgroundWork(app, protocol, navigator);
+    this.appSettings = new AppSettings(app, protocol, navigator::broadcast);
     this.firebase = ee.schimke.composeai.simulator.firebase.FirebaseServices.forApp(app);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
     this.pickers = new SystemPickers(app, protocol, navigator, files);
@@ -1091,6 +1094,9 @@ public final class Session {
         return navigator.permissions.command(c);
       case "appops":
         return appops(c);
+      case "appSettings":
+        checkPackage(c);
+        return appSettings.command(c);
       case "accessibility":
         return accessibilityDump();
       case "pick":
@@ -1131,6 +1137,7 @@ public final class Session {
           File to = new File(c.getString("to")).getAbsoluteFile();
           JSONObject snapshot = files.snapshot(to);
           navigator.permissions.saveTo(to);
+          appSettings.saveTo(to);
           return snapshot;
         }
       case "backup":
@@ -2257,6 +2264,15 @@ public final class Session {
             case "foreground" -> android.app.AppOpsManager.MODE_FOREGROUND;
             default -> android.app.AppOpsManager.MODE_DEFAULT;
           };
+      // An op Settings owns for this app goes through its settings, with what a device sends.
+      AppSettings.Setting setting =
+          pkg.equals(app.getPackageName()) ? AppSettings.forOp(opStr) : null;
+      if (setting != null
+          && (mode == android.app.AppOpsManager.MODE_ALLOWED
+              || mode == android.app.AppOpsManager.MODE_ERRORED
+              || mode == android.app.AppOpsManager.MODE_IGNORED)) {
+        appSettings.set(setting, mode == android.app.AppOpsManager.MODE_ALLOWED);
+      }
       if (aom != null && !opStr.isEmpty()) {
         org.robolectric.shadows.ShadowAppOpsManager shadow =
             org.robolectric.shadow.api.Shadow.extract(aom);

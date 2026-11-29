@@ -666,6 +666,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `shell` | `command` (an adb shell line) or `args` (its argv) | runs the [equivalent command](#adb-equivalents); replies `{command, result}` |
 | `components` | | the manifest's activities, services, receivers, providers |
 | `permissions` | `policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`? | how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good |
+| `appSettings` | `set`? (`{"<setting>": true \| false}`), `channels`? (`{"<id>": "none" \| "min" \| "low" \| "default" \| "high"}`) | the app's settings a device's Settings changes, each as the app reads it, and its channels' importance; `set` and `channels` change them, as the user does in Settings, and the reply names what `changed` ([below](#app-settings)) |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
@@ -754,6 +755,45 @@ Every request ends with a `permissions` event, `state: "answered"`, listing what
 
 An empty request throws `IllegalArgumentException` in the app, as on a device; a second request
 from an activity whose first is still waiting is cancelled (empty arrays), as the platform does.
+
+### App settings
+
+Some of what an app may do the system keeps for it, and only the user changes, in Settings: the
+screens an app sends them to with `Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`,
+`ACTION_REQUEST_SCHEDULE_EXACT_ALARM`, `ACTION_MANAGE_OVERLAY_PERMISSION` and the rest, and
+whether its notifications and each of its channels are on. Each is held where the app's own call
+reads it:
+
+| Setting | The app reads it with | A fresh install | When it changes |
+| --- | --- | --- | --- |
+| `unrestrictedBattery` | `PowerManager.isIgnoringBatteryOptimizations` | `false` | |
+| `exactAlarms` | `AlarmManager.canScheduleExactAlarms` (API 31+) and the `SCHEDULE_EXACT_ALARM` app op | whether the manifest asks for `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` | a grant sends `ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` to the app; a revocation sends nothing |
+| `overlay` | `Settings.canDrawOverlays` and the `SYSTEM_ALERT_WINDOW` app op | `false` | |
+| `writeSettings` | `Settings.System.canWrite` and the `WRITE_SETTINGS` app op | `false` | |
+| `installUnknownApps` | `PackageManager.canRequestPackageInstalls` and the `REQUEST_INSTALL_PACKAGES` app op | `false` | |
+| `allFilesAccess` | `Environment.isExternalStorageManager` (API 30+) and the `MANAGE_EXTERNAL_STORAGE` app op | `false` | |
+| `fullScreenIntent` | `NotificationManager.canUseFullScreenIntent` (API 34+) | whether the manifest asks for `USE_FULL_SCREEN_INTENT` | |
+| `notifications` | `NotificationManager.areNotificationsEnabled` | `true` | `ACTION_APP_BLOCK_STATE_CHANGED` with `EXTRA_BLOCKED_STATE` |
+| a channel's importance | `NotificationChannel.getImportance` | as the app created it | blocking or unblocking one sends `ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED` with its id |
+
+`write settings` and `all-files access` start denied, as on a device; Robolectric's app ops start
+allowed, which is what an app saw before.
+
+```
+→ {"id":1,"cmd":"appSettings","set":{"unrestrictedBattery":true,"exactAlarms":true},"channels":{"news":"none"}}
+← {"event":"appSettings","setting":"unrestrictedBattery","value":true}
+← {"event":"appSettings","setting":"exactAlarms","value":true}
+← {"event":"appSettings","channel":"news","importance":"none"}
+← {"id":1,"ok":true,"result":{"unrestrictedBattery":true,"exactAlarms":true,"overlay":false,…,"channels":{"news":"none"},"changed":{…}}}
+```
+
+Each change is an `appSettings` event, however it was made: the command, `alarms` `exact`, or adb's
+`appops set <package> <op> allow|deny` (for the ops above) and `dumpsys deviceidle whitelist
++<package>` / `-<package>` (`cmd deviceidle` too). A `restart` keeps them, as a device keeps an
+app's settings when its process starts again. Another app on the device cannot change them yet: the device's
+Settings app ([system apps](#pickers-sharing-and-other-apps)) answers its requests with a result
+code only, until it calls the platform's own privileged APIs (the next step of
+[the design](design/SIMULATOR_SYSTEM_APPS.md)).
 
 ### Prompts, sign-in and the keystore
 
@@ -2863,6 +2903,8 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `am kill` | `kill` | the task comes back from its saved state on the next start; partly: see below |
 | `am stack list` | `activities` | |
 | `pm grant` / `revoke` | `permissions` `grant` / `deny` | short names (`CAMERA`) take `android.permission.`; the answer also applies to later requests; a grant lifts "don't ask again" |
+| `appops set <pkg> <op> allow\|deny` / `appops get <pkg> <op>` (`cmd appops` too) | `appops` | an op an [app setting](#app-settings) is (`SYSTEM_ALERT_WINDOW`, `WRITE_SETTINGS`, `MANAGE_EXTERNAL_STORAGE`, `REQUEST_INSTALL_PACKAGES`, `SCHEDULE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`) changes that setting, with its broadcast and event |
+| `dumpsys deviceidle whitelist [+\|-]<pkg>` (`cmd deviceidle` too) | `appSettings` `unrestrictedBattery` | with no package, the app's settings |
 | `pm reset-permissions` | `permissions` `reset` | runtime permissions revoked and never asked about, policy back to grant |
 | `pm clear` | `clearData` | partly: see below |
 | `pm list packages` / `pm path` / `pm dump` | `packages` / `package` | the one installed package |

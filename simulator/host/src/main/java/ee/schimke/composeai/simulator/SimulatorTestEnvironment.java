@@ -596,6 +596,9 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       AndroidKeyStoreProvider.install();
       SystemPrompts.install(app);
       Alarms.grantExact(app);
+      // The app's settings: full-screen intents as its manifest asks, then a restart's, over the
+      // install-time exact-alarm grant above.
+      AppSettings.install(app);
       // The app's signing certificates, from its APK, as an app checking its own signature reads.
       PackageSignatures.installApp(app);
       // The other apps of the device (--install): their manifests, here; their code, elsewhere.
