@@ -475,17 +475,28 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
 `samples/car` is a small app to try it on.
 
+A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
+where their coordinates fall relative to each other and labelled with the place's marker label (else
+the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
+`geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
+phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
+its end action leaves; anything else starts as an activity. Each is a `car` event, `op:
+"startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
+`action` and the `data`.
+
 Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
 at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
 `SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
-list or actions they have (a `PlaceListMapTemplate` or `PlaceListNavigationTemplate` draws its place
-list, not the map); alerts, the microphone and location from the host; the car hardware
-manager (`CarHardwareManager`: speed, fuel, sensors); `CarContext.startCarApp` (a "Navigate to…"
-action); and media apps (`MediaBrowserService`, which Android Auto draws itself). Host validation is
-the simulator's: it replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app
-that allow-lists Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read
-from its `ScreenManager` rather than through the library's serialization, which Robolectric's
-`__robo_data__` field on a `CarSpan` (`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService` runs its phone UI by default;
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); and media apps (`MediaBrowserService`, which
+Android Auto draws itself). Host validation is the simulator's: it replaces the app's
+`HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists Android Auto's and
+AAOS's signed hosts runs unchanged. The app's template is read from its `ScreenManager` rather than
+through the library's serialization, which Robolectric's `__robo_data__` field on a `CarSpan`
+(`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService`
+runs its phone UI by default;
 `--form-factor car` shows its car screen instead.
 
 ## The control channel
@@ -609,7 +620,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), and Play services' data for the app (`play-services.json`) |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `quit` | | exits |
 
 ### Runtime permissions

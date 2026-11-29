@@ -968,7 +968,12 @@ public final class Session {
         checkPackage(c);
         return files.command(c);
       case "snapshotData":
-        return files.snapshot(new File(c.getString("to")).getAbsoluteFile());
+        {
+          File to = new File(c.getString("to")).getAbsoluteFile();
+          JSONObject snapshot = files.snapshot(to);
+          navigator.permissions.saveTo(to);
+          return snapshot;
+        }
       case "backup":
         checkPackage(c);
         return new AppBackup(app).command(c);
