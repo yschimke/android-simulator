@@ -338,8 +338,11 @@ class Simulator:
         """A stroke on AI glasses' touchpad: `tap`, `swipe_forward`, `swipe_backward`, `swipe_up`
         or `swipe_down`, to the focused item, by default on the connected glasses' display. A
         Glimmer list moves its focus on a swipe and clicks the focused item on a tap. [stroke] may
-        give `x1`, `y1`, `x2`, `y2` (or `x`, `y`) in touchpad coordinates instead of a gesture."""
-        args = dict(stroke) if stroke else {"gesture": gesture}
+        give `x1`, `y1`, `x2`, `y2` (or `x`, `y`) in touchpad coordinates instead of a gesture, and
+        `durationMs` with either."""
+        args = dict(stroke)
+        if "x1" not in stroke and "x" not in stroke:
+            args["gesture"] = gesture
         if display is not None:
             args["display"] = display
         reply = self.cmd("touchpad", **args, **_device(device))

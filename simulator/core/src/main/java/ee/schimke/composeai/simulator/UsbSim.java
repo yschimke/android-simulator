@@ -376,13 +376,21 @@ public final class UsbSim {
         for (int i = 0; i < parser.getAttributeCount(); i++) {
           attributes.put(parser.getAttributeName(i), parser.getAttributeValue(i));
         }
+        int[][] classes = new int[1 + device.getInterfaceCount()][];
+        classes[0] =
+            new int[] {device.getDeviceClass(), device.getDeviceSubclass(), device.getDeviceProtocol()};
+        for (int i = 0; i < device.getInterfaceCount(); i++) {
+          android.hardware.usb.UsbInterface intf = device.getInterface(i);
+          classes[i + 1] =
+              new int[] {
+                intf.getInterfaceClass(), intf.getInterfaceSubclass(), intf.getInterfaceProtocol()
+              };
+        }
         if (UsbFilters.matches(
             attributes,
             device.getVendorId(),
             device.getProductId(),
-            device.getDeviceClass(),
-            device.getDeviceSubclass(),
-            device.getDeviceProtocol(),
+            classes,
             device.getManufacturerName(),
             device.getProductName(),
             device.getSerialNumber())) {

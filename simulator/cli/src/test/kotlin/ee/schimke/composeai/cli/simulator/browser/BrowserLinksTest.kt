@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator.browser
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
@@ -109,5 +110,13 @@ class BrowserLinksTest {
       )) {
       assertNull(BrowserBroker.linkOf(json(other)), other)
     }
+  }
+
+  @Test
+  fun `the sandbox is off where it cannot start`() {
+    assertTrue(HostChromium.sandboxUnavailable("root") { false })
+    // A runner's user, on Ubuntu with unprivileged user namespaces restricted.
+    assertTrue(HostChromium.sandboxUnavailable("runner") { true })
+    assertFalse(HostChromium.sandboxUnavailable("runner") { false })
   }
 }

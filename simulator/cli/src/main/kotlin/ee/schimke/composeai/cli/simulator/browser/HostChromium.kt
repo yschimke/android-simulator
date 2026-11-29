@@ -47,6 +47,8 @@ private constructor(
     const val LOG_NAME = "chromium.log"
     const val HOST_ALIAS_RULE = "MAP 10.0.2.2 127.0.0.1"
     private const val START_TIMEOUT_MS = 30_000L
+    /** Where the kernel says whether unprivileged user namespaces are restricted (Ubuntu). */
+    private const val USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
     private const val STOP_GRACE_MS = 3_000L
     private const val HEADLESS_WINDOW = "1280,900"
     private val LIBRARY_PATH_VARIABLES =
@@ -123,7 +125,7 @@ private constructor(
     }
 
     /** The command line [launch] runs. */
-    fun command(binary: File, profile: File, headless: Boolean, root: Boolean): List<String> =
+    fun command(binary: File, profile: File, headless: Boolean, noSandbox: Boolean): List<String> =
       buildList {
         add(binary.path)
         add("--remote-debugging-port=0")
@@ -139,18 +141,44 @@ private constructor(
           add("--headless=new")
           add("--window-size=$HEADLESS_WINDOW")
         }
-        // Chromium refuses to run as root with its sandbox on (a container's usual user).
-        if (root) add("--no-sandbox")
+        // Where Chromium's sandbox cannot start ([sandboxUnavailable]).
+        if (noSandbox) add("--no-sandbox")
         add("about:blank")
       }
 
-    /** Starts [binary] and waits for its DevTools endpoint. */
+    /**
+     * Whether Chromium's sandbox cannot start here: as root, which Chromium refuses with it on (a
+     * container's usual user), or where AppArmor keeps unprivileged processes from making user
+     * namespaces (`kernel.apparmor_restrict_unprivileged_userns`, on by default since Ubuntu 23.10
+     * and on GitHub's runners), which a browser without the distribution's own AppArmor profile
+     * then needs. The pages are the app's own sign-in pages, in a throwaway profile.
+     */
+    fun sandboxUnavailable(
+      user: String? = System.getProperty("user.name"),
+      userNamespacesRestricted: () -> Boolean = {
+        runCatching { File(USERNS_RESTRICTION).readText().trim() == "1" }.getOrDefault(false)
+      },
+    ): Boolean = user == "root" || userNamespacesRestricted()
+
+    /**
+     * Starts [binary] and waits for its DevTools endpoint. A browser that exits blaming its sandbox
+     * is started once more without it.
+     */
     fun launch(binary: File, headless: Boolean): HostChromium {
+      val noSandbox = sandboxUnavailable()
+      return try {
+        launch(binary, headless, noSandbox)
+      } catch (e: IllegalStateException) {
+        if (noSandbox || e.message?.contains("sandbox", ignoreCase = true) != true) throw e
+        launch(binary, headless, noSandbox = true)
+      }
+    }
+
+    private fun launch(binary: File, headless: Boolean, noSandbox: Boolean): HostChromium {
       val dir = Files.createTempDirectory("compose-preview-browser").toFile()
       val profile = File(dir, "profile").also(File::mkdirs)
-      val root = System.getProperty("user.name") == "root"
       val process =
-        ProcessBuilder(command(binary, profile, headless, root))
+        ProcessBuilder(command(binary, profile, headless, noSandbox))
           .redirectErrorStream(true)
           .redirectOutput(File(dir, LOG_NAME))
           .apply {
