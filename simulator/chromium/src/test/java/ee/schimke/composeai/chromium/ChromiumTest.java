@@ -96,6 +96,41 @@ public class ChromiumTest {
   }
 
   @Test
+  public void aHeadlessLaunchTakesTheHeadlessShellFirstAfterAnExplicitChoice() throws IOException {
+    File chromium = executable("bin/chromium");
+    File shell =
+        executable(
+            "home/.cache/ms-playwright/chromium_headless_shell-1200/"
+                + "chrome-headless-shell-linux64/chrome-headless-shell");
+    Map<String, String> env = new HashMap<>();
+    env.put("PATH", new File(root, "bin").getPath());
+    assertEquals("a window: the full Chromium", chromium, find(null, env));
+    assertEquals(
+        "headless: the lighter shell", shell, ChromiumFinder.find(lookup(null, env), true));
+    env.put("CHROME_PATH", "/somewhere/chrome");
+    assertEquals(
+        "$CHROME_PATH, which other tools share, is for a window",
+        new File("/somewhere/chrome"),
+        find(null, env));
+    assertEquals(
+        "headless: the shell before $CHROME_PATH", shell, ChromiumFinder.find(lookup(null, env), true));
+    env.put("COMPOSE_PREVIEW_CHROMIUM", "/elsewhere/chromium");
+    assertEquals(
+        "the simulator's own choice still wins",
+        new File("/elsewhere/chromium"),
+        ChromiumFinder.find(lookup(null, env), true));
+    assertEquals(
+        new File("/the/property"), ChromiumFinder.find(lookup("/the/property", env), true));
+  }
+
+  @Test
+  public void aHeadlessLaunchWithNoShellTakesTheFullChromium() throws IOException {
+    File chromium = executable("bin/chromium");
+    Map<String, String> env = Map.of("PATH", new File(root, "bin").getPath());
+    assertEquals(chromium, ChromiumFinder.find(lookup(null, env), true));
+  }
+
+  @Test
   public void nothingFoundIsNull() {
     assertNull(find(null, Map.of("PATH", new File(root, "bin").getPath())));
   }
