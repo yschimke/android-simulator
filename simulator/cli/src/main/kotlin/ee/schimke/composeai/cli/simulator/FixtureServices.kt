@@ -229,7 +229,7 @@ internal object FixtureServices {
       }
     running.add(Started(spec, process, log))
     await(spec, process, log)
-    for (step in spec.setup) run(spec, step, log)
+    for (step in spec.setup) run(spec, step, log, running)
     say(if (spec.ready != null) "ready at ${spec.ready}" else "started")
   }
 
@@ -251,7 +251,12 @@ internal object FixtureServices {
     )
   }
 
-  private fun run(spec: Spec, step: List<String>, log: File) {
+  /**
+   * Runs one setup [step], registered with [running] while it runs: a launcher stopped meanwhile
+   * ends it and what it started, rather than leaving it changing fixture data after its service is
+   * gone.
+   */
+  private fun run(spec: Spec, step: List<String>, log: File, running: Running) {
     log.appendText("\n# setup: ${step.joinToString(" ")}\n")
     val p =
       ProcessBuilder(step)
@@ -261,8 +266,9 @@ internal object FixtureServices {
         .also { it.environment().putAll(spec.env) }
         .start()
     val timeoutMs = spec.ready?.timeoutMs ?: 120_000
-    if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-      p.destroyForcibly()
+    val finished = running.whileRunning(p) { p.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }
+    if (!finished) {
+      terminate(p.toHandle())
       throw IllegalStateException("service ${spec.name}: setup ${step[0]} timed out" + tail(log))
     }
     if (p.exitValue() != 0) {
@@ -299,21 +305,33 @@ internal object FixtureServices {
             .waitFor(30, TimeUnit.SECONDS)
         }
       }
-      if (process.isAlive) {
-        val children = process.descendants().toList()
-        process.destroy()
-        children.forEach { it.destroy() }
-        if (!process.waitFor(10, TimeUnit.SECONDS)) {
-          children.forEach { it.destroyForcibly() }
-          process.destroyForcibly()
-        }
-      }
+      terminate(process.toHandle())
     }
+  }
+
+  /**
+   * Ends [root] and everything under it: each is asked to stop, waited for (the whole tree, not
+   * only [root]: a shell that exits at once on SIGTERM can leave a child that ignores it), and
+   * killed if it outlives [graceMs]. The tree is taken before anything is signalled, so a child
+   * whose parent exits first is still found.
+   */
+  internal fun terminate(root: ProcessHandle, graceMs: Long = 10_000) {
+    val tree = listOf(root) + root.descendants().toList()
+    tree.forEach { it.destroy() }
+    val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs)
+    for (handle in tree) {
+      val left = deadline - System.nanoTime()
+      if (left <= 0) break
+      runCatching { handle.onExit().get(left, TimeUnit.NANOSECONDS) }
+    }
+    tree.filter { it.isAlive }.forEach { it.destroyForcibly() }
   }
 
   /** The services this launch started, stopped in reverse order on [close] or at JVM exit. */
   internal class Running : Closeable {
     private val started = mutableListOf<Started>()
+    /** Setup steps running now, ended first on a stop. */
+    private val setups = mutableSetOf<Process>()
     private val hook = Thread({ stopAll() }, "android-simulator-services-stop")
 
     init {
@@ -329,12 +347,24 @@ internal object FixtureServices {
     fun startedHere(name: String) =
       synchronized(started) { started.any { it.spec.name == name && it.process != null } }
 
+    /** Runs [block] with [process] registered as a running setup step. */
+    internal fun <T> whileRunning(process: Process, block: () -> T): T {
+      synchronized(setups) { setups += process }
+      try {
+        return block()
+      } finally {
+        synchronized(setups) { setups -= process }
+      }
+    }
+
     override fun close() {
       runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
       stopAll()
     }
 
     private fun stopAll() {
+      val steps = synchronized(setups) { setups.toList().also { setups.clear() } }
+      steps.forEach { runCatching { terminate(it.toHandle()) } }
       val all = synchronized(started) { started.reversed().also { started.clear() } }
       all.forEach { runCatching { it.close() } }
     }
