@@ -658,6 +658,12 @@ public object AppSimulatorLauncher {
             } ?: emptyMap())
         val classes = conversion(i).classesJar
         val jail = host.sandbox?.simulator()?.also { held += it }
+        // With no provisioned directory, Robolectric resolves android-all from the host's Maven
+        // repository, bound in read-only; named, since the jail's user.home has none.
+        val mavenDir = if (jail != null && robolectric.isEmpty()) robolectricMavenDir() else null
+        val jailProperties =
+          jail?.properties.orEmpty() +
+            (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) } ?: emptyMap())
         val command =
           command(
             environment = environment,
@@ -667,10 +673,10 @@ public object AppSimulatorLauncher {
             classes = classes,
             hubPort = dataLayer?.port,
             robolectricProperties = robolectric,
-            deviceProperties = deviceProperties + jail?.properties.orEmpty(),
+            deviceProperties = deviceProperties + jailProperties,
           )
         check(!closed.get()) { "the session closed" }
-        val jailed = jail?.wrap(command, extraRead = setOfNotNull(robolectricMavenDir())) ?: command
+        val jailed = jail?.wrap(command, extraRead = setOfNotNull(mavenDir)) ?: command
         val process =
           host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
         return DeviceProcess(apps[i], process)
@@ -744,10 +750,17 @@ public object AppSimulatorLauncher {
    * directory is named: read-only to a sandboxed simulator, which has no network to download it.
    */
   private fun robolectricMavenDir(): File? =
-    (System.getProperty("maven.repo.local")?.let(::File)
+    (System.getProperty(MAVEN_REPO_PROPERTY)?.let(::File)
         ?: File(System.getProperty("user.home") ?: ".", ".m2/repository"))
+      .absoluteFile
       .resolve("org/robolectric")
       .takeIf { it.isDirectory }
+
+  /** The repository [robolectricMavenDir] (its `org/robolectric`) is in. Pure, for tests. */
+  internal fun mavenRepository(robolectricDir: File): File = robolectricDir.parentFile.parentFile
+
+  /** Robolectric's local Maven repository, else `user.home`'s `.m2/repository`. */
+  internal const val MAVEN_REPO_PROPERTY: String = "maven.repo.local"
 
   /** Offline properties for [dir] when it holds [fileName]; none otherwise. Pure, for tests. */
   internal fun offlineProperties(dir: File?, fileName: String?): Map<String, String> =

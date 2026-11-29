@@ -70,6 +70,13 @@ class AppSimulatorSandboxTest {
   }
 
   @Test
+  fun `a jailed simulator is told the host's Maven repository, which its new home lacks`() {
+    val repo = File(root, "m2/repository")
+    assertEquals(repo, AppSimulatorLauncher.mavenRepository(File(repo, "org/robolectric")))
+    assertEquals("maven.repo.local", AppSimulatorLauncher.MAVEN_REPO_PROPERTY)
+  }
+
+  @Test
   fun `the converter writes only its cache entry's directory, with no network`() {
     val sandbox = Recording()
     val out = File(root, "cache/entry/classes.jar")
