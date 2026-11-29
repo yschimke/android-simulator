@@ -43,6 +43,7 @@ activity-compose = { module = "androidx.activity:activity-compose", version.ref 
 androidx-activity = { module = "androidx.activity:activity", version.ref = "activity-compose" }
 car-app = { module = "androidx.car.app:app", version = "1.7.0" }
 play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version = "19.0.0" }
+play-services-maps = { module = "com.google.android.gms:play-services-maps", version = "19.2.0" }
 compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "compose-bom-stable" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 androidx-window = { module = "androidx.window:window", version.ref = "androidx-window" }
