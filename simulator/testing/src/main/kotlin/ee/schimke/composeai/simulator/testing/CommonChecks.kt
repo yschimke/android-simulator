@@ -143,12 +143,20 @@ public class CommonChecks(
           return@forEachIndexed
         }
       shot("navigation-${i + 1}-${safe(label)}")
-      sim.appErrors(mark).forEach { problems += "\"$label\": ${describe(it)}" }
+      // The app's errors from the tap, and later from Back, all since [mark]: each reported once.
+      val reported = mutableSetOf<JsonObject>()
+      fun errorsSoFar() =
+        sim
+          .appErrors(mark)
+          .filter { reported.add(it) }
+          .forEach { problems += "\"$label\": ${describe(it)}" }
+      errorsSoFar()
       // A tap that changed nothing on screen (a text field taking focus, a toggle) is not
       // navigation, and Back from the first screen would leave the app.
       if (sim.activity() == home && sim.texts().toSet() == homeTexts) return@forEachIndexed
       opened++
       sim.back()
+      errorsSoFar()
       val back = sim.activity()
       when {
         // Back from where the label led left the app: a one-way flow (onboarding's "Skip"), as

@@ -177,7 +177,10 @@ public class CliSession(
         if ("event" in message) {
           val device = deviceOf(message)
           if (message.string("event") == "ready") {
-            val pkg = (message["info"] as? JsonObject)?.string("package").orEmpty()
+            // The CLI's `ready` carries `info()`'s fields at its top level.
+            val pkg =
+              message.string("package")
+                ?: (message["info"] as? JsonObject)?.string("package").orEmpty()
             synchronized(readyLock) {
               ready[device] = pkg
               (readyLock as Object).notifyAll()

@@ -111,7 +111,7 @@ class CommonChecksTest {
       """
       import json, sys
       print("a log line, not JSON", flush=True)
-      print(json.dumps({"event": "ready", "info": {"package": "fake.app"}}), flush=True)
+      print(json.dumps({"event": "ready", "package": "fake.app", "activity": "fake.app.Main"}), flush=True)
       for line in sys.stdin:
           c = json.loads(line)
           if c["cmd"] == "quit":
