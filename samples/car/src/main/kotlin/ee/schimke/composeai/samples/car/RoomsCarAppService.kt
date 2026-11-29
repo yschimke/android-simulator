@@ -1,0 +1,153 @@
+package ee.schimke.composeai.samples.car
+
+import android.content.Intent
+import androidx.car.app.CarAppService
+import androidx.car.app.CarContext
+import androidx.car.app.CarToast
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
+import androidx.car.app.model.Header
+import androidx.car.app.model.ItemList
+import androidx.car.app.model.ListTemplate
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import androidx.car.app.model.Toggle
+import androidx.car.app.validation.HostValidator
+
+/** The car app: one session, which opens on [RoomsScreen]. */
+class RoomsCarAppService : CarAppService() {
+  // Any host: the simulator's car host is not a known Android Auto or AAOS host.
+  override fun createHostValidator(): HostValidator = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+
+  override fun onCreateSession(): Session =
+    object : Session() {
+      override fun onCreateScreen(intent: Intent): Screen = RoomsScreen(carContext)
+    }
+}
+
+/** The house, shared by the screens. */
+object House {
+  val lights = linkedMapOf("Living room" to true, "Kitchen" to false, "Bedroom" to false)
+  var away = false
+  val modes = listOf("Home", "Night", "Vacation")
+  var mode = 0
+}
+
+/** A [ListTemplate] of rooms, a "Mode" row, an "Away" toggle row, and "Scenes" in the strip. */
+class RoomsScreen(carContext: CarContext) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val list = ItemList.Builder()
+    for ((room, on) in House.lights) {
+      list.addItem(
+        Row.Builder()
+          .setTitle(room)
+          .addText(if (on) "Lights on" else "Lights off")
+          .setOnClickListener { screenManager.push(RoomScreen(carContext, room)) }
+          .build(),
+      )
+    }
+    list.addItem(
+      Row.Builder()
+        .setTitle("Mode")
+        .addText(House.modes[House.mode])
+        .setOnClickListener { screenManager.push(ModeScreen(carContext)) }
+        .build(),
+    )
+    list.addItem(
+      Row.Builder()
+        .setTitle("Away")
+        .setToggle(
+          Toggle.Builder { checked ->
+              House.away = checked
+              invalidate()
+            }
+            .setChecked(House.away)
+            .build(),
+        )
+        .build(),
+    )
+    return ListTemplate.Builder()
+      .setHeader(Header.Builder().setTitle("Rooms").setStartHeaderAction(Action.APP_ICON).build())
+      .setSingleList(list.build())
+      .setActionStrip(
+        ActionStrip.Builder()
+          .addAction(
+            Action.Builder()
+              .setTitle("Scenes")
+              .setOnClickListener { screenManager.push(ScenesScreen(carContext)) }
+              .build(),
+          )
+          .build(),
+      )
+      .build()
+  }
+}
+
+/** A [PaneTemplate] for one room, with an action that switches its lights. */
+class RoomScreen(carContext: CarContext, private val room: String) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val on = House.lights.getValue(room)
+    val pane =
+      Pane.Builder()
+        .addRow(Row.Builder().setTitle("Lights").addText(if (on) "On" else "Off").build())
+        .addAction(
+          Action.Builder()
+            .setTitle(if (on) "Turn off" else "Turn on")
+            .setOnClickListener {
+              House.lights[room] = !on
+              invalidate()
+            }
+            .build(),
+        )
+        .build()
+    return PaneTemplate.Builder(pane)
+      .setHeader(Header.Builder().setTitle(room).setStartHeaderAction(Action.BACK).build())
+      .build()
+  }
+}
+
+/** A [GridTemplate] of scenes; picking one shows a toast. */
+class ScenesScreen(carContext: CarContext) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val list = ItemList.Builder()
+    for (scene in listOf("Arrive home", "Movie night", "Good night")) {
+      list.addItem(
+        GridItem.Builder()
+          .setTitle(scene)
+          .setImage(androidx.car.app.model.CarIcon.APP_ICON)
+          .setOnClickListener {
+            CarToast.makeText(carContext, "$scene started", CarToast.LENGTH_SHORT).show()
+          }
+          .build(),
+      )
+    }
+    return GridTemplate.Builder()
+      .setHeader(Header.Builder().setTitle("Scenes").setStartHeaderAction(Action.BACK).build())
+      .setSingleList(list.build())
+      .build()
+  }
+}
+
+/** A selectable [ListTemplate]: its rows have no clicks, the list's selection listener picks. */
+class ModeScreen(carContext: CarContext) : Screen(carContext) {
+  override fun onGetTemplate(): Template {
+    val list =
+      ItemList.Builder()
+        .setOnSelectedListener { index ->
+          House.mode = index
+          invalidate()
+        }
+        .setSelectedIndex(House.mode)
+    for (mode in House.modes) list.addItem(Row.Builder().setTitle(mode).build())
+    return ListTemplate.Builder()
+      .setHeader(Header.Builder().setTitle("Mode").setStartHeaderAction(Action.BACK).build())
+      .setSingleList(list.build())
+      .build()
+  }
+}

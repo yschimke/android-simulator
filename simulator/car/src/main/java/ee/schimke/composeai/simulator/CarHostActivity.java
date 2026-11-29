@@ -1,0 +1,347 @@
+package ee.schimke.composeai.simulator;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.pm.ActivityInfo;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowPackageManager;
+
+/**
+ * The car's screen for a Car App Library app: what Android Auto's or Android Automotive OS's
+ * templates host draws for it. {@link CarAppHost} drives the app's {@code CarAppService}; this
+ * draws each template it returns as plain views — a header with the back action, title and action
+ * strip, then the template's rows, grid items, pane or message, and its actions — and sends taps
+ * back as the template's click and checked-change delegates. The car's back key is the host's
+ * back.
+ *
+ * <p>The templates draw as text: icons and images ({@code CarIcon}), colours ({@code CarColor}),
+ * spans and the navigation / map templates' surfaces are left out. A template this does not know
+ * shows its class name, and whatever rows or actions it has.
+ *
+ * <p>Declared to the package manager by {@link #register}, not by any manifest: {@link
+ * ApkAppLoader} starts it in place of the launcher when the launch is a car's.
+ */
+public final class CarHostActivity extends Activity {
+
+  private static final int BACKGROUND = 0xFF0E1114;
+  private static final int SURFACE = 0xFF1F242A;
+  private static final int ON_SURFACE = 0xFFE8EAED;
+  private static final int SECONDARY = 0xFF9AA0A6;
+  private static final int ACCENT = 0xFF8AB4F8;
+
+  private CarAppHost host;
+  private LinearLayout header;
+  private LinearLayout body;
+
+  public CarHostActivity() {}
+
+  /** Declares this activity to the package manager, as {@code NoAppActivity} is declared. */
+  public static ActivityInfo register(android.app.Application application) {
+    ActivityInfo info = new ActivityInfo();
+    info.name = CarHostActivity.class.getName();
+    info.packageName = application.getPackageName();
+    info.applicationInfo = application.getApplicationInfo();
+    info.exported = false;
+    info.enabled = true;
+    info.theme = android.R.style.Theme_DeviceDefault_NoActionBar;
+    info.configChanges = 0x7fffffff;
+    info.screenOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    info.flags |= ActivityInfo.FLAG_HARDWARE_ACCELERATED;
+    ShadowPackageManager shadow = Shadow.extract(application.getPackageManager());
+    shadow.addOrUpdateActivity(info);
+    return info;
+  }
+
+  /** Whether the app has a {@code CarAppService} for a car launch to host. */
+  public static boolean hosts(android.app.Application application) {
+    return CarAppHost.find(application) != null;
+  }
+
+  @Override
+  protected void onCreate(Bundle savedInstanceState) {
+    setTheme(android.R.style.Theme_DeviceDefault_NoActionBar);
+    super.onCreate(savedInstanceState);
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setBackgroundColor(BACKGROUND);
+    header = new LinearLayout(this);
+    header.setOrientation(LinearLayout.HORIZONTAL);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    header.setPadding(dp(16), dp(12), dp(16), dp(12));
+    root.addView(header, new LinearLayout.LayoutParams(-1, -2));
+    ScrollView scroll = new ScrollView(this);
+    body = new LinearLayout(this);
+    body.setOrientation(LinearLayout.VERTICAL);
+    body.setPadding(dp(16), 0, dp(16), dp(16));
+    scroll.addView(body, new ViewGroup.LayoutParams(-1, -2));
+    root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+    setContentView(root);
+
+    ComponentName service = CarAppHost.find(getApplication());
+    if (service == null) {
+      showError("This app has no CarAppService (action " + CarAppHost.SERVICE_ACTION + ")");
+      return;
+    }
+    host =
+        new CarAppHost(
+            getApplication(),
+            Navigator.current(),
+            service,
+            (template, error) -> {
+              if (error != null) showError(error);
+              else render(template);
+            });
+    host.start();
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (host != null) host.back();
+    else super.onBackPressed();
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (host != null) host.stop();
+    super.onDestroy();
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Templates
+
+  private void showError(String error) {
+    System.err.println("car: " + error);
+    header.removeAllViews();
+    body.removeAllViews();
+    header.addView(text("Car app error", 22, ON_SURFACE, true));
+    body.addView(text(error, 16, SECONDARY, false));
+  }
+
+  private void render(Object template) {
+    header.removeAllViews();
+    body.removeAllViews();
+    String kind = template.getClass().getSimpleName();
+    System.err.println("car: showing " + kind);
+
+    Object head = get(template, "getHeader");
+    Object startAction = get(head, "getStartHeaderAction");
+    if (startAction == null) startAction = get(template, "getHeaderAction");
+    if (startAction != null) header.addView(action(startAction, true));
+    String title = carText(get(head, "getTitle"));
+    if (title == null) title = carText(get(template, "getTitle"));
+    TextView titleView = text(title != null ? title : "", 22, ON_SURFACE, true);
+    header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+    for (Object end : list(get(head, "getEndHeaderActions"))) header.addView(action(end, false));
+    Object strip = get(template, "getActionStrip");
+    for (Object a : list(get(strip, "getActions"))) header.addView(action(a, false));
+
+    if (Boolean.TRUE.equals(get(template, "isLoading"))) {
+      body.addView(text("Loading…", 18, SECONDARY, false));
+    }
+    switch (kind) {
+      case "ListTemplate":
+        items(get(template, "getSingleList"));
+        for (Object section : list(get(template, "getSectionedLists"))) {
+          String sectionTitle = carText(get(section, "getHeader"));
+          if (sectionTitle != null) body.addView(text(sectionTitle, 14, ACCENT, true));
+          items(get(section, "getItemList"));
+        }
+        break;
+      case "GridTemplate":
+        grid(get(template, "getSingleList"));
+        break;
+      case "PaneTemplate":
+        Object pane = get(template, "getPane");
+        if (Boolean.TRUE.equals(get(pane, "isLoading"))) {
+          body.addView(text("Loading…", 18, SECONDARY, false));
+        }
+        for (Object row : list(get(pane, "getRows"))) body.addView(item(row));
+        actions(list(get(pane, "getActions")));
+        break;
+      case "MessageTemplate":
+      case "LongMessageTemplate":
+        String message = carText(get(template, "getMessage"));
+        if (message != null) body.addView(text(message, 18, ON_SURFACE, false));
+        String debug = (String) get(template, "getDebugMessage");
+        if (debug != null) body.addView(text(debug, 14, SECONDARY, false));
+        actions(list(get(template, "getActions")));
+        actions(list(get(template, "getActionList")));
+        break;
+      default:
+        // A template this host does not draw: its name, and any list or actions it has.
+        body.addView(text(kind + " (not drawn by the simulator's car host)", 16, SECONDARY, false));
+        items(get(template, "getItemList"));
+        items(get(template, "getSingleList"));
+        actions(list(get(template, "getActions")));
+    }
+  }
+
+  private void items(Object itemList) {
+    if (itemList == null) return;
+    List<Object> items = list(get(itemList, "getItems"));
+    if (items.isEmpty()) {
+      String empty = carText(get(itemList, "getNoItemsMessage"));
+      if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
+    }
+    // A selectable list (ItemList.Builder.setOnSelectedListener): its rows have no click of their
+    // own, and a tap selects the row's index through the list's delegate.
+    Object onSelected = get(itemList, "getOnSelectedDelegate");
+    Object selectedIndex = get(itemList, "getSelectedIndex");
+    for (int i = 0; i < items.size(); i++) {
+      View row = item(items.get(i));
+      if (onSelected != null) {
+        int index = i;
+        boolean selected = Integer.valueOf(i).equals(selectedIndex);
+        TextView title = (TextView) ((LinearLayout) row).getChildAt(0);
+        title.setText((selected ? "(•) " : "( ) ") + title.getText());
+        row.setOnClickListener(v -> host.select(onSelected, index));
+      }
+      body.addView(row);
+    }
+  }
+
+  private void grid(Object itemList) {
+    if (itemList == null) return;
+    List<Object> items = list(get(itemList, "getItems"));
+    int columns = 4;
+    LinearLayout row = null;
+    for (int i = 0; i < items.size(); i++) {
+      if (i % columns == 0) {
+        row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(row, new LinearLayout.LayoutParams(-1, -2));
+      }
+      View cell = item(items.get(i));
+      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+      params.setMargins(dp(4), dp(4), dp(4), dp(4));
+      row.addView(cell, params);
+    }
+    while (row != null && row.getChildCount() < columns) {
+      row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+    }
+  }
+
+  /** A {@code Row}, {@code GridItem} or other item: its title, its texts, and its click. */
+  private View item(Object item) {
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(16), dp(12), dp(16), dp(12));
+    box.setBackground(rounded(SURFACE));
+    String title = carText(get(item, "getTitle"));
+    Object toggle = get(item, "getToggle");
+    if (toggle != null) {
+      boolean checked = Boolean.TRUE.equals(get(toggle, "isChecked"));
+      title = (title != null ? title : "") + (checked ? "  [on]" : "  [off]");
+      Object delegate = get(toggle, "getOnCheckedChangeDelegate");
+      box.setOnClickListener(v -> host.checkedChange(delegate, !checked));
+    }
+    box.addView(text(title != null ? title : item.getClass().getSimpleName(), 18, ON_SURFACE, false));
+    for (Object line : list(get(item, "getTexts"))) {
+      String value = carText(line);
+      if (value != null) box.addView(text(value, 14, SECONDARY, false));
+    }
+    String single = carText(get(item, "getText"));
+    if (single != null) box.addView(text(single, 14, SECONDARY, false));
+    Object click = get(item, "getOnClickDelegate");
+    if (click != null && toggle == null) box.setOnClickListener(v -> host.click(click));
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+    params.setMargins(0, dp(4), 0, dp(4));
+    box.setLayoutParams(params);
+    return box;
+  }
+
+  private void actions(List<Object> actions) {
+    if (actions.isEmpty()) return;
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setPadding(0, dp(8), 0, 0);
+    for (Object a : actions) row.addView(action(a, false));
+    body.addView(row);
+  }
+
+  /** An {@code Action}: its title, or its standard type's ({@code BACK}, {@code APP_ICON}). */
+  private View action(Object action, boolean start) {
+    String title = carText(get(action, "getTitle"));
+    Object type = get(action, "getType");
+    // Action.TYPE_APP_ICON is 65538, TYPE_BACK 65539 (TYPE_STANDARD | 2, | 3).
+    boolean back = Integer.valueOf(65539).equals(type);
+    if (title == null) {
+      title =
+          back
+              ? "←"
+              : Integer.valueOf(65538).equals(type) ? "●" : start ? "" : "(icon)";
+    }
+    TextView view = text(title, 16, back ? ON_SURFACE : ACCENT, true);
+    view.setPadding(dp(12), dp(8), dp(12), dp(8));
+    Object click = get(action, "getOnClickDelegate");
+    if (back && click == null) {
+      view.setOnClickListener(v -> host.back());
+    } else if (click != null) {
+      view.setOnClickListener(v -> host.click(click));
+    }
+    if (!back && !start) view.setBackground(rounded(SURFACE));
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+    params.setMargins(dp(4), 0, dp(4), 0);
+    view.setLayoutParams(params);
+    return view;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Views and reflection
+
+  private TextView text(String value, int sp, int color, boolean bold) {
+    TextView view = new TextView(this);
+    view.setText(value);
+    view.setTextColor(color);
+    view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+    if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
+    view.setPadding(0, dp(2), 0, dp(2));
+    return view;
+  }
+
+  private GradientDrawable rounded(int color) {
+    GradientDrawable drawable = new GradientDrawable();
+    drawable.setColor(color);
+    drawable.setCornerRadius(dp(12));
+    return drawable;
+  }
+
+  private int dp(int value) {
+    return Math.round(value * getResources().getDisplayMetrics().density);
+  }
+
+  /** {@code CarText.toString()}: its first variant's text; null for none. */
+  private static String carText(Object carText) {
+    if (carText == null) return null;
+    String text = carText instanceof CharSequence ? carText.toString() : String.valueOf(carText);
+    return text.isEmpty() ? null : text;
+  }
+
+  /** [target]'s no-argument [getter], or null when it has none or [target] is null. */
+  private static Object get(Object target, String getter) {
+    if (target == null) return null;
+    try {
+      return target.getClass().getMethod(getter).invoke(target);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static List<Object> list(Object value) {
+    List<Object> out = new ArrayList<>();
+    if (value instanceof Iterable<?>) for (Object o : (Iterable<?>) value) out.add(o);
+    return out;
+  }
+}

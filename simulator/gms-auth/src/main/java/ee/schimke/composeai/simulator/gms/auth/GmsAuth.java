@@ -41,28 +41,164 @@ public final class GmsAuth {
   private final Context context;
   private final Executor main;
 
-  private volatile boolean signedIn = true;
-  private volatile String userId = "sim-google-user-1";
-  private volatile String email = "simulator@example.com";
-  private volatile String displayName = "Simulator User";
-  private volatile String givenName = "Simulator";
-  private volatile String familyName = "User";
-  private volatile String idToken =
-      "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzaW0tZ29vZ2xlLXVzZXItMSIsImVtYWlsIjoic2ltdWxhdG9yQGV4YW1wbGUuY29tIn0.sim-sig";
-  private volatile String accessToken = "ya29.simulator-access-token";
-  private volatile String serverAuthCode = "4/0simulator-auth-code";
-  private volatile int errorCode = 0;
-  private volatile boolean fidoAvailable = true;
-  private volatile boolean smsRetrieverActive = false;
-  private volatile String lastSmsMessage = null;
+  /**
+   * What the simulator signs in as when nothing says otherwise. These are defaults, not
+   * behaviour: a state file's {@code auth} section, the {@code auth} command and {@link
+   * #configure} replace any of them, and {@link #reset} returns to them plus the state file.
+   */
+  public static final String DEFAULT_USER_ID = "sim-google-user-1";
+
+  public static final String DEFAULT_EMAIL = "simulator@example.com";
+  public static final String DEFAULT_DISPLAY_NAME = "Simulator User";
+  public static final String DEFAULT_GIVEN_NAME = "Simulator";
+  public static final String DEFAULT_FAMILY_NAME = "User";
+  public static final String DEFAULT_ACCESS_TOKEN = "ya29.simulator-access-token";
+  public static final String DEFAULT_SERVER_AUTH_CODE = "4/0simulator-auth-code";
+  private static final List<String> DEFAULT_SCOPES = List.of("openid", "email", "profile");
+
+  private volatile boolean signedIn;
+  private volatile String userId;
+  private volatile String email;
+  private volatile String displayName;
+  private volatile String givenName;
+  private volatile String familyName;
+  /** Null until configured: the token is then built from the account's claims. */
+  private volatile String idToken;
+
+  private volatile String accessToken;
+  private volatile String serverAuthCode;
+  private volatile List<String> scopes;
+  private volatile int errorCode;
+  private volatile boolean fidoAvailable;
+  private volatile boolean smsRetrieverActive;
+  private volatile String lastSmsMessage;
+
+  /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
+  private volatile boolean authorized;
+
+  /** The {@code auth} entries of the launch state; {@link #reset} applies them again. */
+  private final List<JSONObject> baseline = new java.util.ArrayList<>();
 
   GmsAuth(Context context, Executor main) {
     this.context = context;
     this.main = main;
+    resetToDefaults();
+    baseline.addAll(ee.schimke.composeai.simulator.LaunchState.take("auth"));
+    applyBaseline();
+  }
+
+  private void resetToDefaults() {
+    signedIn = true;
+    userId = DEFAULT_USER_ID;
+    email = DEFAULT_EMAIL;
+    displayName = DEFAULT_DISPLAY_NAME;
+    givenName = DEFAULT_GIVEN_NAME;
+    familyName = DEFAULT_FAMILY_NAME;
+    idToken = null;
+    accessToken = DEFAULT_ACCESS_TOKEN;
+    serverAuthCode = DEFAULT_SERVER_AUTH_CODE;
+    scopes = DEFAULT_SCOPES;
+    errorCode = 0;
+    fidoAvailable = true;
+    smsRetrieverActive = false;
+    lastSmsMessage = null;
+    authorized = false;
+  }
+
+  private void applyBaseline() {
+    for (JSONObject entry : baseline) {
+      try {
+        apply(entry, true);
+      } catch (JSONException e) {
+        throw new IllegalArgumentException("invalid auth state: " + e.getMessage(), e);
+      }
+    }
+  }
+
+  /** Back to the defaults plus whatever the launch state set: what a fresh launch would show. */
+  public synchronized void reset() {
+    resetToDefaults();
+    applyBaseline();
+  }
+
+  /**
+   * Sets any of the account and behaviour fields present in {@code c}; absent keys keep their
+   * value. {@code userId}, {@code email}, {@code displayName}, {@code givenName},
+   * {@code familyName}, {@code idToken}, {@code accessToken}, {@code serverAuthCode}, {@code
+   * scopes} (an array), {@code signedIn}, {@code errorCode}, {@code fidoAvailable} and {@code
+   * authorized} (a returning Sign in with Google user, for {@code filterByAuthorizedAccounts}). Changing
+   * the account without giving an {@code idToken} rebuilds it, so the token's claims match the
+   * account the app reads.
+   */
+  public synchronized void configure(JSONObject c) throws JSONException {
+    boolean accountChanged = false;
+    // Not "id": that is the control channel's request id, on every command.
+    if (c.has("userId")) {
+      userId = c.getString("userId");
+      accountChanged = true;
+    }
+    if (c.has("email")) {
+      email = c.getString("email");
+      accountChanged = true;
+    }
+    if (c.has("displayName")) {
+      displayName = c.getString("displayName");
+      accountChanged = true;
+    }
+    if (c.has("givenName")) givenName = c.getString("givenName");
+    if (c.has("familyName")) familyName = c.getString("familyName");
+    if (accountChanged && !c.has("idToken")) idToken = null;
+    if (c.has("idToken")) idToken = c.isNull("idToken") ? null : c.getString("idToken");
+    if (c.has("accessToken")) accessToken = c.getString("accessToken");
+    if (c.has("serverAuthCode")) serverAuthCode = c.getString("serverAuthCode");
+    if (c.has("scopes")) {
+      JSONArray array = c.getJSONArray("scopes");
+      List<String> out = new java.util.ArrayList<>();
+      for (int i = 0; i < array.length(); i++) out.add(array.getString(i));
+      scopes = Collections.unmodifiableList(out);
+    }
+    if (c.has("signedIn")) signedIn = c.getBoolean("signedIn");
+    if (c.has("errorCode")) errorCode = c.getInt("errorCode");
+    if (c.has("fidoAvailable")) fidoAvailable = c.getBoolean("fidoAvailable");
+    if (c.has("authorized")) authorized = c.getBoolean("authorized");
+    if (c.has("signedIn") && !signedIn) authorized = false;
+  }
+
+  /** The ID token: the configured one, else an unsigned-looking JWT for the current account. */
+  String idToken() {
+    String configured = idToken;
+    if (configured != null) return configured;
+    try {
+      java.util.Base64.Encoder b64 = java.util.Base64.getUrlEncoder().withoutPadding();
+      JSONObject claims =
+          new JSONObject().put("sub", userId).put("email", email).put("name", displayName);
+      return b64.encodeToString("{\"alg\":\"RS256\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+          + "."
+          + b64.encodeToString(claims.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
+          + ".sim-sig";
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   public static GmsAuth install(Application app) {
     return install(app, null);
+  }
+
+  /**
+   * The app's {@link GmsAuth}, created if this is the first call for [app], with the device's
+   * Google account registered for Credential Manager's Sign in with Google: before the
+   * application starts, so a request from {@code Application.onCreate} or a startup provider finds
+   * it. {@link #install(Application, ee.schimke.composeai.simulator.Navigator)} keeps it.
+   */
+  public static GmsAuth installEarly(Application app) {
+    GmsAuth existing = active;
+    if (existing != null && existing.context == app) return existing;
+    Handler handler = new Handler(Looper.getMainLooper());
+    GmsAuth instance = new GmsAuth(app, handler::post);
+    active = instance;
+    ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
+    return instance;
   }
 
   /**
@@ -73,8 +209,7 @@ public final class GmsAuth {
    */
   public static GmsAuth install(
       Application app, ee.schimke.composeai.simulator.Navigator navigator) {
-    Handler handler = new Handler(Looper.getMainLooper());
-    GmsAuth instance = new GmsAuth(app, handler::post);
+    GmsAuth instance = installEarly(app);
     if (navigator != null) {
       navigator.addSystemUi(
           (intent, requestCode, requester) -> {
@@ -95,8 +230,52 @@ public final class GmsAuth {
             return true;
           });
     }
-    active = instance;
     return instance;
+  }
+
+  // ---- Sign in with Google through Credential Manager ----
+
+  static final String GOOGLE_ID_PREFIX = "com.google.android.libraries.identity.googleid.";
+
+  /**
+   * The device's Google account for Credential Manager's {@code GetGoogleIdOption} and {@code
+   * GetSignInWithGoogleOption}, as Play services' provider offers it: none while signed out;
+   * with {@code filterByAuthorizedAccounts}, only once the account has signed in to this app (a
+   * returning user), so an app's "sign in, else sign up" fallback is exercised; the ID token a
+   * JWT for the request's server client id and nonce.
+   */
+  ee.schimke.composeai.simulator.Credentials.GoogleAccounts googleAccounts() {
+    return new ee.schimke.composeai.simulator.Credentials.GoogleAccounts() {
+      @Override
+      public android.os.Bundle credential(android.os.Bundle option) {
+        if (!signedIn) return null;
+        boolean siwg = option != null && option.containsKey(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GOOGLE_ID_TOKEN_SUBTYPE");
+        String prefix = siwg ? GOOGLE_ID_PREFIX + "siwg." : GOOGLE_ID_PREFIX;
+        if (!siwg
+            && option != null
+            && option.getBoolean(GOOGLE_ID_PREFIX + "BUNDLE_KEY_FILTER_BY_AUTHORIZED_ACCOUNTS", false)
+            && !authorized) {
+          return null;
+        }
+        String audience = option == null ? null : option.getString(prefix + "BUNDLE_KEY_SERVER_CLIENT_ID");
+        String nonce = option == null ? null : option.getString(prefix + "BUNDLE_KEY_NONCE");
+        authorized = true;
+        android.os.Bundle data = new android.os.Bundle();
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID", email);
+        data.putString(
+            GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID_TOKEN",
+            idToken != null ? idToken : GoogleIdTokens.mint(userId, email, displayName, givenName, familyName, audience, nonce, context == null ? null : context.getPackageName()));
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_DISPLAY_NAME", displayName);
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GIVEN_NAME", givenName);
+        data.putString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_FAMILY_NAME", familyName);
+        return data;
+      }
+
+      @Override
+      public String describe(android.os.Bundle credential) {
+        return credential.getString(GOOGLE_ID_PREFIX + "BUNDLE_KEY_ID");
+      }
+    };
   }
 
   static GmsAuth installForTest(Context context, Executor main) {
@@ -201,11 +380,13 @@ public final class GmsAuth {
       for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
         if (ctor.getParameterCount() == 4) {
           ctor.setAccessible(true);
-          return ctor.newInstance(userId, email, displayName, idToken);
+          return ctor.newInstance(userId, email, displayName, idToken());
         }
       }
-    } catch (ReflectiveOperationException | JSONException ignored) {
+    } catch (ReflectiveOperationException | JSONException e) {
+      unbuilt("GoogleSignInAccount", e);
     }
+    unbuilt("GoogleSignInAccount", null);
     return null;
   }
 
@@ -220,15 +401,17 @@ public final class GmsAuth {
         if (p.length == 9) {
           ctor.setAccessible(true);
           return ctor.newInstance(
-              email, displayName, givenName, familyName, (Uri) null, null, idToken, null, null);
+              email, displayName, givenName, familyName, (Uri) null, null, idToken(), null, null);
         }
         if (p.length == 4) {
           ctor.setAccessible(true);
-          return ctor.newInstance(email, displayName, idToken, null);
+          return ctor.newInstance(email, displayName, idToken(), null);
         }
       }
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("SignInCredential", e);
     }
+    unbuilt("SignInCredential", null);
     return null;
   }
 
@@ -246,7 +429,8 @@ public final class GmsAuth {
       Constructor<?> ctor = cls.getDeclaredConstructor(PendingIntent.class);
       ctor.setAccessible(true);
       return ctor.newInstance(pi);
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("BeginSignInResult", e);
       return null;
     }
   }
@@ -265,18 +449,20 @@ public final class GmsAuth {
           return ctor.newInstance(
               serverAuthCode,
               accessToken,
-              idToken,
-              Collections.singletonList("openid"),
+              idToken(),
+              scopes,
               account,
               null);
         }
         if (p.length == 3 && p[0] == String.class && p[1] == String.class) {
           ctor.setAccessible(true);
-          return ctor.newInstance(serverAuthCode, accessToken, idToken);
+          return ctor.newInstance(serverAuthCode, accessToken, idToken());
         }
       }
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt("AuthorizationResult", e);
     }
+    unbuilt("AuthorizationResult", null);
     return null;
   }
 
@@ -307,79 +493,113 @@ public final class GmsAuth {
       Constructor<?> ctor = cls.getDeclaredConstructor(PendingIntent.class);
       ctor.setAccessible(true);
       return ctor.newInstance(pi);
-    } catch (ReflectiveOperationException ignored) {
+    } catch (ReflectiveOperationException e) {
+      unbuilt(className.substring(className.lastIndexOf('.') + 1), e);
       return null;
     }
+  }
+
+  private static final java.util.Set<String> warned =
+      java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+
+  /**
+   * Says once, on stderr, that a Play services type could not be built (a newer or obfuscated
+   * {@code play-services-auth} than these reflection paths know): the app then gets null, which
+   * would otherwise look like no account rather than a simulator gap.
+   */
+  private static void unbuilt(String type, Throwable cause) {
+    if (!warned.add(type)) return;
+    System.err.println(
+        "android-simulator: auth could not build "
+            + type
+            + (cause == null ? " (no constructor it knows)" : " (" + cause + ")")
+            + "; the app gets null");
   }
 
   private JSONObject accountJson() throws JSONException {
     JSONObject json = new JSONObject();
     json.put("id", userId);
-    json.put("tokenId", idToken);
+    json.put("tokenId", idToken());
     json.put("email", email);
     json.put("displayName", displayName);
     json.put("givenName", givenName);
     json.put("familyName", familyName);
     json.put("expirationTime", System.currentTimeMillis() / 1000L + 3600L);
     json.put("obfuscatedIdentifier", userId);
-    json.put("grantedScopes", new JSONArray(List.of("openid", "email", "profile")));
+    json.put("grantedScopes", new JSONArray(scopes));
     return json;
   }
 
   // ---- Control-channel command ("auth") ----
 
+  /**
+   * The {@code auth} control command. {@code action}: {@code signIn} (signs in, and sets any account
+   * field given), {@code signOut}, {@code sms} ({@code message}), {@code clear} (as a fresh
+   * launch: the defaults plus the launch state), or none, to {@link #configure} the fields given.
+   * Every reply is {@link #describe}; {@code "full": true} adds the tokens and scopes.
+   */
   public JSONObject command(JSONObject c) throws JSONException {
+    apply(c, false);
+    return describe(c.optBoolean("full", false));
+  }
+
+  /**
+   * One {@code auth} entry, from the control channel or the launch state: the same {@code action}s
+   * mean the same thing in both. At launch ({@code baseline}) an action that only makes sense
+   * against a running app ({@code sms}, {@code clear}) is an error rather than skipped.
+   */
+  private void apply(JSONObject c, boolean baseline) throws JSONException {
     String action = c.optString("action", "");
+    if (baseline && (action.equals("sms") || action.equals("clear") || action.equals("reset"))) {
+      throw new IllegalArgumentException(
+          "auth action '" + action + "' cannot be part of the launch state; send it as a command");
+    }
     switch (action) {
       case "signIn":
         signedIn = true;
         errorCode = 0;
-        if (c.has("id")) userId = c.getString("id");
-        if (c.has("email")) email = c.getString("email");
-        if (c.has("displayName")) displayName = c.getString("displayName");
-        if (c.has("givenName")) givenName = c.getString("givenName");
-        if (c.has("familyName")) familyName = c.getString("familyName");
-        if (c.has("idToken")) idToken = c.getString("idToken");
-        if (c.has("accessToken")) accessToken = c.getString("accessToken");
-        if (c.has("serverAuthCode")) serverAuthCode = c.getString("serverAuthCode");
-        return describe();
+        configure(c);
+        break;
       case "signOut":
         signedIn = false;
-        return describe();
+        authorized = false;
+        break;
       case "sms":
         injectSms(c.getString("message"), null);
-        return describe();
-      case "clear":
-        signedIn = true;
-        userId = "sim-google-user-1";
-        email = "simulator@example.com";
-        displayName = "Simulator User";
-        givenName = "Simulator";
-        familyName = "User";
-        errorCode = 0;
-        fidoAvailable = true;
-        smsRetrieverActive = false;
-        lastSmsMessage = null;
-        return describe();
-      default:
         break;
+      case "clear":
+      case "reset":
+        reset();
+        break;
+      case "":
+        configure(c);
+        break;
+      default:
+        throw new IllegalArgumentException(
+            "auth action must be signIn, signOut, sms, clear or empty, not '" + action + "'");
     }
-    if (c.has("errorCode")) {
-      errorCode = c.getInt("errorCode");
-    }
-    if (c.has("fidoAvailable")) {
-      fidoAvailable = c.getBoolean("fidoAvailable");
-    }
-    return describe();
   }
 
   public JSONObject describe() throws JSONException {
+    return describe(false);
+  }
+
+  public JSONObject describe(boolean full) throws JSONException {
     JSONObject out = new JSONObject();
     out.put("signedIn", signedIn);
-    if (signedIn) {
-      out.put("id", userId);
+    if (signedIn || full) {
+      out.put("userId", userId);
       out.put("email", email);
       out.put("displayName", displayName);
+      out.put("authorized", authorized);
+    }
+    if (full) {
+      out.put("givenName", givenName);
+      out.put("familyName", familyName);
+      out.put("idToken", idToken());
+      out.put("accessToken", accessToken);
+      out.put("serverAuthCode", serverAuthCode);
+      out.put("scopes", new JSONArray(scopes));
     }
     out.put("errorCode", errorCode);
     out.put("fidoAvailable", fidoAvailable);

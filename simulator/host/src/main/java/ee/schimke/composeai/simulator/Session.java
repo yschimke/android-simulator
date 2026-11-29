@@ -165,6 +165,8 @@ public final class Session {
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
     this.displays = new Displays(app, navigator, protocol);
+    // A glasses app's phone half: its glasses are connected, for it to project onto.
+    if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
     this.notifications = new NotificationStream(app, navigator, protocol);
     this.wear = WearSystemUi.create(app, navigator, protocol, notifications);
     this.wearStatusBar = WearStatusBar.create(app, wear);
@@ -215,6 +217,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
@@ -317,6 +320,12 @@ public final class Session {
     }
     if (home != null) home.start();
     if (phoneUi != null) phoneUi.start();
+    // What --state set that no engine took when it installed (battery, network, location, ...).
+    try {
+      configure(LaunchState.remaining());
+    } catch (Exception e) {
+      throw new IllegalStateException(e.getMessage(), e);
+    }
     // Created before Application.onCreate(); reported now that the channel is open.
     JSONArray providers = Providers.installed();
     if (providers.length() > 0) {
@@ -542,6 +551,8 @@ public final class Session {
       return true;
     }
     switch (name) {
+      // A state document's sections are commands that may change the UI; settle as they would.
+      case "configure":
       case "tap":
       case "longPress":
       case "swipe":
@@ -578,6 +589,7 @@ public final class Session {
       case "auth":
       case "billing":
       case "blockstore":
+      case "restoreCredential":
       case "cast":
       case "gmsHome":
       case "gmsLocation":
@@ -592,6 +604,40 @@ public final class Session {
       default:
         return false;
     }
+  }
+
+  /**
+   * Applies a state document's sections as the commands they name, in order: the {@code
+   * configure} command's {@code state}, and at launch the sections no engine took at install (see
+   * {@link LaunchState}). A section the device has no command for (an {@code auth} section on an
+   * image without Google Play services, a {@code widgets} one on a watch) is reported and skipped,
+   * so one file can describe several form factors; a command that fails stops the launch.
+   */
+  private JSONObject configure(java.util.Map<String, List<JSONObject>> sections) throws Exception {
+    JSONArray applied = new JSONArray();
+    JSONArray skipped = new JSONArray();
+    for (java.util.Map.Entry<String, List<JSONObject>> section : sections.entrySet()) {
+      boolean ran = false;
+      for (JSONObject entry : section.getValue()) {
+        try {
+          run(section.getKey(), entry);
+          ran = true;
+        } catch (IllegalArgumentException e) {
+          if (e.getMessage() == null || !e.getMessage().startsWith("unknown command")) {
+            throw new IllegalArgumentException(
+                "state section '" + section.getKey() + "': " + e.getMessage(), e);
+          }
+          System.err.println(
+              "android-simulator: state section '" + section.getKey() + "' skipped: " + e.getMessage());
+          break;
+        } catch (Exception e) {
+          throw new IllegalStateException(
+              "state section '" + section.getKey() + "': " + e.getMessage(), e);
+        }
+      }
+      (ran ? applied : skipped).put(section.getKey());
+    }
+    return new Protocol.Json().put("applied", applied).put("skipped", skipped).object();
   }
 
   private JSONObject run(String name, JSONObject c) throws Exception {
@@ -630,6 +676,12 @@ public final class Session {
         && "blockstore".equals(name)
         && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
       emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
+    }
+    if (emulated == null
+        && "restoreCredential".equals(name)
+        && ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
+      emulated =
+          ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current().command(c);
     }
     if (emulated == null
         && "cast".equals(name)
@@ -758,6 +810,8 @@ public final class Session {
           }
           return state;
         }
+      case "configure":
+        return configure(LaunchState.parse(c.getJSONObject("state")));
       case "playServices":
         if (c.has("state")) PlayServicesPackages.change(app, c.getString("state"));
         return PlayServicesPackages.describe();
@@ -914,6 +968,9 @@ public final class Session {
         return files.command(c);
       case "snapshotData":
         return files.snapshot(new File(c.getString("to")).getAbsoluteFile());
+      case "backup":
+        checkPackage(c);
+        return new AppBackup(app).command(c);
       case "forceStop":
         {
           checkPackage(c);
@@ -928,6 +985,11 @@ public final class Session {
           app.getSystemService(NotificationManager.class).cancelAll();
           navigator.permissions.reset();
           int deleted = files.clear();
+          // Clearing an app's data deletes its restore key, as an uninstall does.
+          if (ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
+            ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current()
+                .appDataCleared(app.getPackageName());
+          }
           return new Protocol.Json()
               .put("stopped", stopped)
               .put("deletedFiles", deleted)

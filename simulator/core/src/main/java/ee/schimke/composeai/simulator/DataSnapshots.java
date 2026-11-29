@@ -41,6 +41,11 @@ final class DataSnapshots {
     return count;
   }
 
+  /** Copies the directory [from] into [to]; the number of files. */
+  static int restoreInto(File from, File to) throws IOException {
+    return copy(from, to);
+  }
+
   private static int copy(File from, File to) throws IOException {
     int count = 0;
     try (Stream<Path> walk = Files.walk(from.toPath())) {

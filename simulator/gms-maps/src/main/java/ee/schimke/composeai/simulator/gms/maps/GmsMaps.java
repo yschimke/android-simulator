@@ -37,9 +37,15 @@ public final class GmsMaps {
   private final Executor main;
   private final AtomicInteger nextId = new AtomicInteger(1);
 
-  private volatile double cameraLat = 37.4220;
-  private volatile double cameraLng = -122.0841;
-  private volatile float cameraZoom = 12f;
+  /** Where the camera starts unless the {@code maps} command or {@code --state} moves it. */
+  public static final double DEFAULT_CAMERA_LAT = 37.4220;
+
+  public static final double DEFAULT_CAMERA_LNG = -122.0841;
+  public static final float DEFAULT_CAMERA_ZOOM = 12f;
+
+  private volatile double cameraLat = DEFAULT_CAMERA_LAT;
+  private volatile double cameraLng = DEFAULT_CAMERA_LNG;
+  private volatile float cameraZoom = DEFAULT_CAMERA_ZOOM;
   private volatile float cameraTilt = 0f;
   private volatile float cameraBearing = 0f;
   private volatile int mapType = MAP_TYPE_NORMAL;
@@ -119,7 +125,13 @@ public final class GmsMaps {
 
   GmsMaps(Executor main) {
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("maps");
 
   public static GmsMaps install(Application app) {
     Handler handler = new Handler(Looper.getMainLooper());
@@ -496,11 +508,15 @@ public final class GmsMaps {
   // ---- Control-channel command ("maps") ----
 
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "");
     switch (action) {
       case "clear":
         clearOverlays();
-        setCamera(37.4220, -122.0841, 12f, 0f, 0f);
+        setCamera(DEFAULT_CAMERA_LAT, DEFAULT_CAMERA_LNG, DEFAULT_CAMERA_ZOOM, 0f, 0f);
         mapType = MAP_TYPE_NORMAL;
         return describe();
       case "tap":

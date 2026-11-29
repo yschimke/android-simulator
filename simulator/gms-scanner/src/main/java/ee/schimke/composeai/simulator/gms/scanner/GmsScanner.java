@@ -140,9 +140,11 @@ public final class GmsScanner {
   private volatile Navigator attachedNavigator;
 
   private final Queue<BarcodeSpec> barcodeQueue = new ArrayDeque<>();
+  /** What a scan returns unless the {@code scanner} command or {@code --state} queues another. */
+  public static final String DEFAULT_BARCODE_VALUE = "https://example.com/sim-qr";
+
   private volatile BarcodeSpec defaultBarcode =
-      new BarcodeSpec(
-          "https://example.com/sim-qr", "https://example.com/sim-qr", FORMAT_QR_CODE, TYPE_URL);
+      new BarcodeSpec(DEFAULT_BARCODE_VALUE, DEFAULT_BARCODE_VALUE, FORMAT_QR_CODE, TYPE_URL);
   private volatile String barcodeOutcome = "ok"; // ok, canceled, error
   private volatile int barcodeErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
 
@@ -169,7 +171,13 @@ public final class GmsScanner {
     this.app = app;
     this.main = main;
     resetDefaultDocumentFixtures();
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("scanner");
 
   private void resetDefaultDocumentFixtures() {
     String jpegUri = ensureDefaultJpegFixture();
@@ -810,14 +818,17 @@ public final class GmsScanner {
   // ---------------------------------------------------------------------------
 
   public JSONObject command(JSONObject c) {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) {
     String action = c.optString("action", "");
     if ("clear".equals(action)) {
       synchronized (barcodeQueue) {
         barcodeQueue.clear();
       }
       defaultBarcode =
-          new BarcodeSpec(
-              "https://example.com/sim-qr", "https://example.com/sim-qr", FORMAT_QR_CODE, TYPE_URL);
+          new BarcodeSpec(DEFAULT_BARCODE_VALUE, DEFAULT_BARCODE_VALUE, FORMAT_QR_CODE, TYPE_URL);
       barcodeOutcome = "ok";
       barcodeErrorCode = GmsScannerTasks.MLKIT_INTERNAL;
       documentOutcome = "ok";

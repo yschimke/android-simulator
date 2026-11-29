@@ -162,6 +162,12 @@ public final class ApkAppLoader implements Runnable {
         System.err.println("No activity " + requested + " in the manifest; starting the launcher");
       }
     }
+    if (FormFactor.current() == FormFactor.CAR) {
+      // A Car App Library app has no activity of its own on a car: the car's templates host binds
+      // its CarAppService and draws its templates (CarHostActivity, in :simulator-car).
+      ActivityInfo carHost = carHost(application);
+      if (carHost != null) return carHost;
+    }
     if (DeviceHome.isHome(application)) {
       // The device's home app (--home) boots to its home screen, as a device does.
       List<ResolveInfo> home =
@@ -183,6 +189,24 @@ public final class ApkAppLoader implements Runnable {
       throw new IllegalArgumentException("Could not find a launcher Activity in provided manifest");
     }
     return found.get(0).activityInfo;
+  }
+
+  /**
+   * The car's templates host, declared to the package manager, when the app has a {@code
+   * CarAppService}; null when it has none (an Android Automotive OS app with activities of its own),
+   * or {@code :simulator-car} is not on the classpath.
+   */
+  private static ActivityInfo carHost(Application application) {
+    try {
+      Class<?> host = Class.forName("ee.schimke.composeai.simulator.CarHostActivity");
+      if (!(Boolean) host.getMethod("hosts", Application.class).invoke(null, application)) {
+        return null;
+      }
+      return (ActivityInfo) host.getMethod("register", Application.class).invoke(null, application);
+    } catch (ReflectiveOperationException e) {
+      System.err.println("car: no templates host: " + e);
+      return null;
+    }
   }
 
   /** Declares {@link NoAppActivity} to the package manager, as {@code HomeScreen} does its own. */

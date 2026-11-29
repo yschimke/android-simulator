@@ -202,6 +202,9 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     add("android.software.app_widgets")
     if (device.config.formFactor == ApkFormFactor.WEAR) {
       add("android.hardware.type.watch")
+    } else if (device.config.formFactor == ApkFormFactor.CAR) {
+      add("android.hardware.screen.landscape")
+      add(ApkFormFactor.AUTOMOTIVE_FEATURE)
     } else {
       add("android.hardware.screen.landscape")
       add("android.software.home_screen")

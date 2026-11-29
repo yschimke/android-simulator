@@ -52,12 +52,18 @@ public final class GmsPay {
   private final Executor main;
   private volatile Navigator navigator;
 
+  /** The card a payment returns unless the {@code pay} command or {@code --state} says otherwise. */
+  public static final String DEFAULT_CARD_NETWORK = "VISA";
+
+  public static final String DEFAULT_CARD_LAST4 = "4242";
+  public static final String DEFAULT_PAYMENT_TOKEN = "sim-google-pay-token";
+
   private volatile boolean readyToPay = true;
   private volatile boolean payApiAvailable = true;
   private volatile String nextOutcome = "ok"; // ok, canceled, error, developer_error
-  private volatile String cardNetwork = "VISA";
-  private volatile String cardLast4 = "4242";
-  private volatile String paymentToken = "sim-google-pay-token";
+  private volatile String cardNetwork = DEFAULT_CARD_NETWORK;
+  private volatile String cardLast4 = DEFAULT_CARD_LAST4;
+  private volatile String paymentToken = DEFAULT_PAYMENT_TOKEN;
   private volatile String savePassesOutcome = "ok"; // ok, canceled, error
 
   private final List<String> savedPasses = Collections.synchronizedList(new ArrayList<>());
@@ -65,7 +71,13 @@ public final class GmsPay {
   private GmsPay(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("pay");
 
   public static GmsPay install(Application app) {
     return install(app, null);
@@ -335,14 +347,18 @@ public final class GmsPay {
    * </ul>
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "");
     if ("clear".equalsIgnoreCase(action)) {
       readyToPay = true;
       payApiAvailable = true;
       nextOutcome = "ok";
-      cardNetwork = "VISA";
-      cardLast4 = "4242";
-      paymentToken = "sim-google-pay-token";
+      cardNetwork = DEFAULT_CARD_NETWORK;
+      cardLast4 = DEFAULT_CARD_LAST4;
+      paymentToken = DEFAULT_PAYMENT_TOKEN;
       savePassesOutcome = "ok";
       savedPasses.clear();
       return describe();

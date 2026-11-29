@@ -772,6 +772,10 @@ class AndroidSimulatorCommand(
           fail("--play-services takes ${PLAY_SERVICES_STATES.joinToString(" | ")}")
         }
       }
+    val state = runCatching {
+      StateFiles.merge(args.flagValuesAll("--state").map { File(it).absoluteFile })
+    }
+      .getOrElse { fail(it.message ?: "invalid --state") }
     val firebaseProject = args.flagValue("--firebase-project")
     val firebaseEmulator =
       args.flagValue("--firebase-emulator")?.let { spec ->
@@ -808,6 +812,8 @@ class AndroidSimulatorCommand(
     // the projected one runs. Without one (a launcher that is itself projected, or a forced
     // `--form-factor glimmer`), the launcher does.
     val launchActivity = detected.projectedActivity.takeIf { formFactor == ApkFormFactor.GLIMMER }
+    // Launched as a phone, a glasses app's phone half has its glasses connected to project onto.
+    val projectedGlasses = detected.projectedActivity != null && formFactor == ApkFormFactor.PHONE
     if (formFactor != ApkFormFactor.PHONE) {
       System.err.println(
         "compose-preview android-simulator: ${formFactor.id} ${if (hostApk == null) "device" else "app"}; " +
@@ -967,10 +973,12 @@ class AndroidSimulatorCommand(
         formFactor = formFactor.id,
         globalStatusBar = globalStatusBar,
         launchActivity = launchActivity,
+        projectedGlasses = projectedGlasses,
         device = device,
         network = network,
         image = image,
         playServices = playServices,
+        state = state,
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
         fontScale = args.flagValue("--font-scale"),
@@ -1029,6 +1037,10 @@ class AndroidSimulatorCommand(
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
+            // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
+            // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
+            (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
+            else emptyMap()) +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -1959,7 +1971,13 @@ class AndroidSimulatorCommand(
       }
     val hasWatch = devices.any(LaunchTopology::isWatch)
     fun optionsOf(app: LaunchTopology.App): Options {
-      var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+      var own =
+        deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+          // A device --app named picks its devices: section; one the launcher named (phone,
+          // watch) goes by the app's form factor, as a lone launch does.
+          .copy(
+            stateDevice = app.device.takeIf { d -> topology.any { it.named && it.device == d } },
+          )
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
         own =
@@ -2183,6 +2201,10 @@ class AndroidSimulatorCommand(
     val globalStatusBar: Boolean = false,
     /** The activity to start instead of the launcher: a Glimmer app's projected activity. */
     val launchActivity: String? = null,
+    /**
+     * Connect a pair of AI glasses (a projected display) to the phone: a glasses app's phone half.
+     */
+    val projectedGlasses: Boolean = false,
     val fontScale: String?,
     val headless: Boolean,
     val control: Boolean,
@@ -2199,6 +2221,13 @@ class AndroidSimulatorCommand(
     val image: String? = null,
     /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
     val playServices: String? = null,
+    /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
+    val state: String? = null,
+    /**
+     * The `--app` device this JVM is (its `devices:` state section); else from [dataLayer] or the
+     * form factor.
+     */
+    val stateDevice: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
@@ -2483,6 +2512,7 @@ class AndroidSimulatorCommand(
       gradleArguments = args.flagValuesAll("--gradle-arg"),
       stateDir = ProjectTests.stateDir(composeAiCacheDir("simulator"), project, module, variant),
       log = { System.err.println(it) },
+      warmCompile = "--no-warm-compile" !in args,
     )
   }
 
@@ -2895,10 +2925,18 @@ class AndroidSimulatorCommand(
       val properties =
         SimulatorJvm.baseProperties(options.sdk, options.qualifiers, options.formFactor)
       options.launchActivity?.let { properties["composeai.simulator.launchActivity"] = it }
+      if (options.projectedGlasses) properties["composeai.simulator.projectedGlasses"] = "true"
       options.device?.let { properties["composeai.simulator.device"] = it }
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
+      // The shared sections and this JVM's device's: an --app device, else the form factor's.
+      val stateDevice =
+        options.stateDevice
+          ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
+      StateFiles.forDevice(options.state, stateDevice)?.let {
+        properties["composeai.simulator.state"] = it
+      }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
@@ -2966,6 +3004,7 @@ class AndroidSimulatorCommand(
             qualifiers = pairQualifiers ?: ApkFormFactor.WEAR.qualifiers,
             formFactor = ApkFormFactor.WEAR.id,
             launchActivity = null,
+            projectedGlasses = false,
             device = null,
             displays = emptyList(),
             widgets = emptyList(),
@@ -3097,10 +3136,12 @@ class AndroidSimulatorCommand(
         --hide-agent          Do not draw the control channel's actions over the window.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
-        --form-factor <f>     phone | wear | glimmer | xr; detected from the APK when absent.
+        --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.
                               phone ${ApkFormFactor.PHONE.qualifiers}, wear ${ApkFormFactor.WEAR.qualifiers}
                               (drawn round), glimmer ${ApkFormFactor.GLIMMER.qualifiers},
-                              xr ${ApkFormFactor.XR.qualifiers} (a home-space panel).
+                              xr ${ApkFormFactor.XR.qualifiers} (a home-space panel),
+                              car ${ApkFormFactor.CAR.qualifiers} (a Car App Library
+                              app's templates, drawn by the simulator's car host).
         --device <preset>     Start as phone, foldable (open, with its fold), foldable-folded,
                               tablet or desktop, at hdpi; in place of --qualifiers.
         --network <mode>      Start on wifi (default), cellular (metered), ethernet, vpn,
@@ -3111,10 +3152,20 @@ class AndroidSimulatorCommand(
                               and ATD capabilities: google_apis_playstore (default; aliases
                               playstore, play), google_apis (google, gms), google_atd,
                               aosp (default), or aosp_atd (atd).
+        --screen-lock         Start with a screen lock set (KeyguardManager.isDeviceSecure),
+                              as {"cmd":"biometric","secure":true} sets one later: cloud
+                              backup and cloud-backed restore keys need one. For
+                              --instrument and --android-test runs, which have no
+                              control channel.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
                               app's error paths. With --pair, both devices.
+        --state <file>        Start the device in a known state: a JSON or YAML file whose
+                              keys are control commands and values their arguments
+                              (`auth: {email: ...}`, `battery: {level: 12}`). Repeat to
+                              layer files; a later one wins. Defaults apply to whatever
+                              a file leaves out. See docs/SIMULATOR.md "Device state".
         --firebase-emulator <spec>
                               Connect Firebase SDKs (Auth, Firestore, Realtime Database,
                               Storage, Functions) to a real Firebase Local Emulator Suite:

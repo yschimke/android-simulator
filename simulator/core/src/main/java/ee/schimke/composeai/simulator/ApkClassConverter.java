@@ -62,7 +62,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import java.util.zip.ZipOutputStream;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -208,10 +207,12 @@ public final class ApkClassConverter {
     String[] keys = new String[count];
     Path translated = Files.createTempFile(out.toAbsolutePath().getParent(), "dex2jar-", ".jar");
     try (ZipFile previousJar = before.isEmpty() ? null : new ZipFile(previous.toFile());
+        RawZip.Reader previousRaw = before.isEmpty() ? null : new RawZip.Reader(previous);
         ZipFile platform = new ZipFile(platformJar.toFile())) {
       // Pass 1: dex2jar, one class at a time, for each class the previous conversion lacks.
       Set<String> translatedNames = new HashSet<>();
-      try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(translated))) {
+      // A scratch jar, read back once: stored, as deflating it would only be undone.
+      try (RawZip.Writer zip = new RawZip.Writer(translated, 0)) {
         for (int i = 0; i < count; i++) {
           if (providedBySimulator(
               internalName(names.get(i)) + ".class", ApkClassConverter.class.getClassLoader())) {
@@ -255,9 +256,7 @@ public final class ApkClassConverter {
           if (fresh[i].entryName != null && !translatedNames.add(fresh[i].entryName)) {
             fresh[i] = null;
           } else if (fresh[i].entryName != null) {
-            zip.putNextEntry(new ZipEntry(fresh[i].entryName));
-            zip.write(fresh[i].bytes);
-            zip.closeEntry();
+            zip.add(fresh[i].entryName, fresh[i].bytes);
             fresh[i].bytes = null;
           }
         }
@@ -285,13 +284,13 @@ public final class ApkClassConverter {
       // Pass 2: interface calls, synthesized forwarding <init>s, frames and access, with the whole
       // hierarchy to hand.
       try (ZipFile pass1 = new ZipFile(translated.toFile());
-          ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(out));
           Index.Writer index = new Index.Writer(indexOf(out))) {
         int level = Integer.getInteger(ZIP_LEVEL_PROPERTY, java.util.zip.Deflater.DEFAULT_COMPRESSION);
         // Level 0 stores the classes: no deflate here, and no inflate when the next build or the
         // simulator's class loader reads them.
         boolean stored = level == 0;
-        zip.setLevel(level);
+        // A reused class is copied as the previous jar stored it, not inflated and deflated again.
+        RawZip.Writer zip = new RawZip.Writer(out, level);
         Map<String, ClassHierarchy.Header> appClasses = new HashMap<>();
         for (int i = 0; i < count; i++) {
           byte[] bytes = null;
@@ -311,12 +310,19 @@ public final class ApkClassConverter {
             String synthEncoded = String.join(" ", synth);
             Index.Entry entry;
             byte[] bytes;
+            RawZip.Entry raw = null;
             if (reused[i] != null
                 && reused[i].synthesizedInits.equals(synthEncoded)
                 && hierarchy.resolvesAsBefore(reused[i].dependencies)) {
               entry = reused[i];
               entry.dex = dexOf == null ? "" : dexOf[i];
-              bytes = entryBytes(previousJar, entry.entryName);
+              raw = previousRaw.get(entry.entryName);
+              bytes = null;
+              // Stored as this conversion stores, or it is compressed (or not) again.
+              if (raw == null || (raw.method == RawZip.STORED) != stored) {
+                raw = null;
+                bytes = entryBytes(previousJar, entry.entryName);
+              }
               summary.reused++;
             } else {
               Translation translation = fresh[i];
@@ -363,11 +369,12 @@ public final class ApkClassConverter {
             if (!written.add(entry.entryName)) continue;
             summary.add(entry);
             index.write(entry);
-            zip.putNextEntry(outEntry(entry.entryName, bytes, stored));
-            zip.write(bytes);
-            zip.closeEntry();
+            if (raw != null) zip.copy(previousRaw, raw);
+            else zip.add(entry.entryName, bytes);
           }
           copyJavaResources(apk, zip, written);
+        } finally {
+          zip.close();
         }
       }
     } finally {
@@ -383,7 +390,7 @@ public final class ApkClassConverter {
    * {@code assets/}, {@code lib/}, signing files, and Android ART {@code dexmaker} Mockito plugin
    * descriptors) are left out so JVM-side tools like Mockito's ByteBuddy mock maker work natively.
    */
-  private static void copyJavaResources(Path apk, ZipOutputStream out, Set<String> written)
+  private static void copyJavaResources(Path apk, RawZip.Writer out, Set<String> written)
       throws IOException {
     try (ZipFile apkZip = new ZipFile(apk.toFile())) {
       Enumeration<? extends ZipEntry> entries = apkZip.entries();
@@ -397,9 +404,7 @@ public final class ApkClassConverter {
         }
         if (!shouldCopyResource(name, data)) continue;
         if (!written.add(name)) continue;
-        out.putNextEntry(new ZipEntry(name));
-        out.write(data);
-        out.closeEntry();
+        out.add(name, data);
       }
     } catch (IOException e) {
       // Not a zip (e.g. a bare .dex in unit tests): nothing to copy.
@@ -523,19 +528,6 @@ public final class ApkClassConverter {
       for (int i = 0; i < dexOf.length; i++) dexOf[i] = dexByClass.get(names.get(i));
       return new Dex(reader, dexOf);
     }
-  }
-
-  private static ZipEntry outEntry(String name, byte[] bytes, boolean stored) {
-    ZipEntry entry = new ZipEntry(name);
-    if (stored) {
-      java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-      crc.update(bytes);
-      entry.setMethod(ZipEntry.STORED);
-      entry.setSize(bytes.length);
-      entry.setCompressedSize(bytes.length);
-      entry.setCrc(crc.getValue());
-    }
-    return entry;
   }
 
   private static byte[] entryBytes(ZipFile jar, String name) throws IOException {

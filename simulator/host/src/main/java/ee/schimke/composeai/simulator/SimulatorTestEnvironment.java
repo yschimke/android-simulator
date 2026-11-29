@@ -86,6 +86,25 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * The features a car or an XR headset reports, which Robolectric leaves out whatever the
+   * qualifiers say: {@code android.hardware.type.automotive} in the {@code car} UI mode (Android
+   * Automotive OS; the Car App Library and apps branch on it), and on an {@code xr} launch the
+   * Jetpack XR features ({@code android.software.xr.api.spatial}, {@code openxr}), which
+   * {@code LocalSpatialConfiguration.hasXrSpatialFeature} reads to offer full space.
+   */
+  static void formFactorFeatures(Application app) {
+    ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
+    int type = app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+    if (type == Configuration.UI_MODE_TYPE_CAR || FormFactor.current() == FormFactor.CAR) {
+      shadow.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
+    }
+    if (FormFactor.current() == FormFactor.XR) {
+      shadow.setSystemFeature("android.software.xr.api.spatial", true);
+      shadow.setSystemFeature("android.software.xr.api.openxr", true);
+    }
+  }
+
+  /**
    * A device always has a keyboard chosen: {@code Settings.Secure.DEFAULT_INPUT_METHOD} and {@code
    * ENABLED_INPUT_METHODS} name it. Robolectric leaves both unset, and launchers that tune their
    * search field to the keyboard (KISS reads the default's id and lower-cases it) throw on the
@@ -509,12 +528,21 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       DeviceStorage.install(app);
       primaryVolume();
       // A restarted or updated simulator's data, before anything opens a file.
+      // --screen-lock: before the app or a restore's backup agent asks the keyguard.
+      if (Boolean.getBoolean("composeai.simulator.screenLock")) {
+        org.robolectric.shadows.ShadowKeyguardManager keyguard =
+            org.robolectric.shadow.api.Shadow.extract(
+                app.getSystemService(android.app.KeyguardManager.class));
+        keyguard.setIsDeviceSecure(true);
+        keyguard.setIsKeyguardSecure(true);
+      }
       int restored = AppFiles.restore(app);
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
       NetworkSim.connect(app);
       Permissions.grantInstallTime(app);
       bluetoothOn(app);
       watchFeature(app);
+      formFactorFeatures(app);
       inputMethod(app);
       displayModes(app);
       userUnlocked(app);
@@ -567,6 +595,18 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           // The app has no wear-phone-interactions.
         }
       }
+      // Play services' Block Store and Restore Credentials, with what a restart or restore carried,
+      // before a backup agent or the app's startup reads them.
+      if (SystemImageProfile.current()
+          .supports(SystemImageProfile.Capability.GMS, android.os.Build.VERSION.SDK_INT)) {
+        ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
+        ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+        // The device's Google account, for Sign in with Google from the app's startup.
+        ee.schimke.composeai.simulator.gms.auth.GmsAuth.installEarly(app);
+      }
+      // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
+      // backup manager calls it, with the keystore and the app's signatures in place.
+      AppFiles.runRestoreAgent(app);
       Startup.mark(Startup.PROVIDERS);
       Providers.installBeforeOnCreate(app);
       // Wire Firebase emulators and FCM IPC right after FirebaseInitProvider and before

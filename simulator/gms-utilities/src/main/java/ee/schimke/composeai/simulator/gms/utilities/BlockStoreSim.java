@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import ee.schimke.composeai.simulator.PlayServices;
+import ee.schimke.composeai.simulator.PlayServicesData;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -59,12 +60,20 @@ public final class BlockStoreSim {
   private final Application app;
   private final Executor main;
   private final Map<String, Map<String, byte[]>> packages = new ConcurrentHashMap<>();
+  /** Package → the keys stored with {@code setShouldBackupToCloud(true)}. */
+  private final Map<String, java.util.Set<String>> cloudKeys = new ConcurrentHashMap<>();
   private volatile boolean e2eeAvailable = true;
 
   private BlockStoreSim(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("blockstore");
 
   public static BlockStoreSim install(Application app) {
     BlockStoreSim existing = active;
@@ -72,6 +81,7 @@ public final class BlockStoreSim {
     Handler handler = new Handler(Looper.getMainLooper());
     BlockStoreSim engine = new BlockStoreSim(app, handler::post);
     active = engine;
+    PlayServicesData.register("blockstore", engine.store());
     return engine;
   }
 
@@ -90,9 +100,24 @@ public final class BlockStoreSim {
   }
 
   public static BlockStoreSim getOrCreate() {
+    return getOrCreate(null);
+  }
+
+  /**
+   * The engine, created with {@code context}'s application when the app reaches Block Store before
+   * the session installs it (from {@code Application.onCreate}): so a launch-state entry without a
+   * {@code package} is the app's, and the later {@link #install} keeps this engine and its data.
+   */
+  public static synchronized BlockStoreSim getOrCreate(android.content.Context context) {
     BlockStoreSim cur = active;
     if (cur != null) return cur;
-    BlockStoreSim created = new BlockStoreSim(null, GmsUtilitiesTasks.defaultMainExecutor());
+    Application app = null;
+    if (context != null) {
+      android.content.Context appContext = context.getApplicationContext();
+      if (appContext instanceof Application) app = (Application) appContext;
+      else if (context instanceof Application) app = (Application) context;
+    }
+    BlockStoreSim created = new BlockStoreSim(app, GmsUtilitiesTasks.defaultMainExecutor());
     active = created;
     return created;
   }
@@ -122,9 +147,84 @@ public final class BlockStoreSim {
   }
 
   public void putBytes(String pkg, String key, byte[] bytes) {
+    putBytes(pkg, key, bytes, false);
+  }
+
+  public void putBytes(String pkg, String key, byte[] bytes, boolean backupToCloud) {
     String effectiveKey = (key == null || key.isEmpty()) ? DEFAULT_BYTES_DATA_KEY : key;
     byte[] copy = bytes == null ? new byte[0] : Arrays.copyOf(bytes, bytes.length);
     packageMap(pkg).put(effectiveKey, copy);
+    java.util.Set<String> cloud =
+        cloudKeys.computeIfAbsent(normalizePackage(pkg), k -> ConcurrentHashMap.newKeySet());
+    if (backupToCloud) cloud.add(effectiveKey);
+    else cloud.remove(effectiveKey);
+  }
+
+  // --- Moving with the app's data ----------------------------------------------------------------
+
+  PlayServicesData.Store store() {
+    return new PlayServicesData.Store() {
+      @Override
+      public JSONObject save(PlayServicesData.Move move) throws JSONException {
+        return BlockStoreSim.this.save(move);
+      }
+
+      @Override
+      public void load(JSONObject saved) throws JSONException {
+        BlockStoreSim.this.load(saved);
+      }
+    };
+  }
+
+  /**
+   * What goes with the app's data on [move]: everything on a restart and a device-to-device
+   * transfer; on a cloud restore or a reinstall (which restores from the cloud backup), only the
+   * entries stored with {@code setShouldBackupToCloud(true)} while end-to-end encryption was
+   * available.
+   */
+  JSONObject save(PlayServicesData.Move move) throws JSONException {
+    JSONObject out = new JSONObject();
+    boolean cloudOnly =
+        move == PlayServicesData.Move.CLOUD || move == PlayServicesData.Move.REINSTALL;
+    if (cloudOnly && !e2eeAvailable) return out;
+    for (Map.Entry<String, Map<String, byte[]>> pkgEntry : packages.entrySet()) {
+      java.util.Set<String> cloud = cloudKeys.getOrDefault(pkgEntry.getKey(), Collections.emptySet());
+      JSONObject entries = new JSONObject();
+      synchronized (pkgEntry.getValue()) {
+        for (Map.Entry<String, byte[]> kv : pkgEntry.getValue().entrySet()) {
+          if (cloudOnly && !cloud.contains(kv.getKey())) continue;
+          entries.put(
+              kv.getKey(),
+              new JSONObject()
+                  .put("base64", Base64.getEncoder().encodeToString(kv.getValue()))
+                  .put("cloud", cloud.contains(kv.getKey())));
+        }
+      }
+      if (entries.length() > 0) out.put(pkgEntry.getKey(), entries);
+    }
+    if (out.length() > 0) out = new JSONObject().put("packages", out).put("e2ee", e2eeAvailable);
+    return out;
+  }
+
+  void load(JSONObject saved) throws JSONException {
+    packages.clear();
+    cloudKeys.clear();
+    if (saved.has("e2ee")) e2eeAvailable = saved.getBoolean("e2ee");
+    JSONObject pkgs = saved.optJSONObject("packages");
+    if (pkgs == null) return;
+    for (java.util.Iterator<String> it = pkgs.keys(); it.hasNext(); ) {
+      String pkg = it.next();
+      JSONObject entries = pkgs.getJSONObject(pkg);
+      for (java.util.Iterator<String> keys = entries.keys(); keys.hasNext(); ) {
+        String key = keys.next();
+        JSONObject entry = entries.getJSONObject(key);
+        putBytes(
+            pkg,
+            key,
+            Base64.getDecoder().decode(entry.getString("base64")),
+            entry.optBoolean("cloud", false));
+      }
+    }
   }
 
   public byte[] getBytes(String pkg, String key) {
@@ -187,7 +287,7 @@ public final class BlockStoreSim {
     byte[] bytes = invokeBytes(storeBytesData, "getBytes");
     String key = invokeString(storeBytesData, "getKey");
     if (bytes == null) bytes = new byte[0];
-    putBytes(pkg, key, bytes);
+    putBytes(pkg, key, bytes, invokeBoolean(storeBytesData, "shouldBackupToCloud"));
     return GmsUtilitiesTasks.deferredResult(loader, main, Integer.valueOf(bytes.length));
   }
 
@@ -401,6 +501,10 @@ public final class BlockStoreSim {
    * </ul>
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "").trim().toLowerCase(Locale.ROOT);
     String pkg = c.has("package") ? c.getString("package") : defaultPackageName();
 
@@ -420,7 +524,7 @@ public final class BlockStoreSim {
           } else {
             bytes = new byte[0];
           }
-          putBytes(pkg, key, bytes);
+          putBytes(pkg, key, bytes, c.optBoolean("cloud", false));
           return describe();
         }
       case "delete":

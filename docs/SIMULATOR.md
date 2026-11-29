@@ -219,6 +219,13 @@ matches and whose lookups still resolve the same way, and translates the rest. P
 `classesN.dex`, because D8 reshuffles dex files between builds. A three-class edit to Now in Android
 reconverts in 31 s instead of 115 s.
 
+A copied class keeps the bytes the previous jar stored it as, deflated, so only the classes
+translated again are compressed; the relocation pass below copies its unchanged classes the same
+way. Every entry has the same fixed time, so the same classes make the same jar. For Cadence
+(56,446 classes), a two-class edit reconverts in 7 s instead of 15 s, and relocates in 4.3 s
+instead of 12 s; a first conversion takes 84 s instead of 91 s, since dex2jar's intermediate jar
+is no longer compressed.
+
 Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a running simulator uses
 (`<sha>.inuse`, a shared lock each launch holds): after a conversion the earlier build of the same
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
@@ -377,7 +384,7 @@ JVM's verifier does not.
 ## Form factors
 
 `launch` reads the APK's binary manifest and its dex for the device it was built for, and picks the
-display and the input that device has. `--form-factor phone|wear|glimmer|xr` overrides the
+display and the input that device has. `--form-factor phone|wear|glimmer|xr|car` overrides the
 detection, `--qualifiers` the display.
 
 | Form factor | Detected by | Display | Input beyond touch |
@@ -386,6 +393,7 @@ detection, `--qualifiers` the display.
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
 | glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w960dp-h720dp-land-mdpi`, the AI-glasses display the Glimmer previews use (30 pixels per degree at density 1) | |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h720dp-land-mdpi`, a Home Space panel | |
+| car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
 qualifiers, so `Configuration.isScreenRound()` and the `watch` UI mode read as on a watch and Wear
@@ -400,7 +408,15 @@ deliver them as touches.
 pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
-as with `--form-factor glimmer` on an app without one, the launcher is. The glasses' touchpad is not
+as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
+(`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
+connected: a virtual device named `ProjectionDevice` with one display, `ProjectionDisplay`
+(960×720 at density 1), which is what Jetpack XR's `ProjectedContext` looks for. So
+`isProjectedDeviceConnected` reads true, `createProjectedActivityOptions` names that display, and
+the phone half's "show on glasses" starts the projected activity there, beside the phone, where
+`screenshot` (`"display":"all"`), `tap` and `hierarchy` reach it by its display id. The glasses'
+camera, microphone and their own system services and permissions are not simulated
+(`createProjectedDeviceContext` returns a context whose services are the phone's). The glasses' touchpad is not
 simulated yet: Glimmer navigates by moving focus, and in the simulator neither a touch-navigation
 stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a Glimmer list; the window's
 Compose view never took input focus.
@@ -409,6 +425,38 @@ Compose view never took input focus.
 asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
 branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
 `Orbiter` included, composes with no XR runtime on the classpath.
+
+An `xr` launch also reports the Jetpack XR system features (`android.software.xr.api.spatial` and
+`android.software.xr.api.openxr`), which `LocalSpatialConfiguration.hasXrSpatialFeature` reads: an
+app then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
+XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
+in Home Space. Full Space, `Subspace` / `SpatialPanel` layout, anchors and ARCore, and Meta's
+Spatial SDK (Quest apps, which need Horizon OS's native runtime) are not simulated.
+
+**Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
+display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
+app (Android Auto, or AAOS templates) has no activity to start: the simulator is its templates host
+(`:simulator-car`'s `CarHostActivity`, started in place of a launcher). It binds the app's
+`CarAppService` and speaks the library's host AIDL in process — the handshake at the app's latest
+car API level, `onAppCreate` / start / resume, then the `app` manager's template — with the app's
+own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
+sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
+views: the header (its back or app-icon action, title and end actions), the action strip, rows
+with their texts and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+checked change, or a selectable list's selection of its row) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
+`invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
+`samples/car` is a small app to try it on.
+
+Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
+at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
+`SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); media apps (`MediaBrowserService`, which
+Android Auto draws itself); and host validation — the host's package is
+`ee.schimke.composeai.simulator.carhost`, which a validator that allow-lists Android Auto's and
+AAOS's signed hosts rejects, so an app needs `HostValidator.ALLOW_ALL_HOSTS_VALIDATOR` in the
+build it runs here. A phone app that also has a `CarAppService` runs its phone UI by default;
+`--form-factor car` shows its car screen instead.
 
 ## The control channel
 
@@ -488,7 +536,10 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `permissions` | `policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`? | how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
-| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
+| `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
+| `restoreCredential` | `action`? (`state` / `clear`), `package`? | Restore Credentials' restore keys, one per app, and the recent calls ([below](#backup-restore-and-restore-credentials)); `clear` deletes the app's key, as an uninstall does |
+| `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
+| `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
 | `alarms` | `fire`? (an index, or `"next"`), `exact`? (bool) | the alarms set through every context, soonest first, with `inMs`; `fire` delivers one now; `exact` grants or revokes exact alarms ([below](#alarms-jobs-and-downloads)) |
 | `jobs` | `run`? (a job id) | the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now |
@@ -499,6 +550,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold, upright |
@@ -521,7 +574,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `restart` | `keepData`? (true), `settle`? (true) | the app again in a fresh simulator JVM, its data kept; see [Restart and update](#restart-and-update) |
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps) |
+| `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), and Play services' data for the app (`play-services.json`) |
 | `quit` | | exits |
 
 ### Runtime permissions
@@ -591,12 +645,84 @@ each request is a `credentials` event that waits for `answer`: `{"id","password"
 as `{"type","data"}` (the bundle a provider returns, such as a passkey's
 `androidx.credentials.BUNDLE_KEY_AUTHENTICATION_RESPONSE_JSON`), `save`, `none` or `cancel`.
 
+**Sign in with Google** through Credential Manager (`GetGoogleIdOption`,
+`GetSignInWithGoogleOption`, API 34+) is answered, under `auto`, with the device's Google account,
+the one the `auth` command signs in and out (`simulator@example.com` by default): a
+`GoogleIdTokenCredential` whose ID token is a JWT for the request's server client id (`aud`) and
+`nonce`, signed by nobody, so a server that checks Google's signature rejects it (set one with
+`auth` `idToken`). As on a device, `filterByAuthorizedAccounts = true` finds no account until it has
+signed in to the app once (`auth` `authorized: true` makes it a returning user), and a signed-out
+device has none. Under `ask`, `"answer":"google"` answers with it.
+
 **AndroidKeyStore** is a JCA provider of the simulator's: `KeyStore.getInstance("AndroidKeyStore")`,
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
 `EncryptedSharedPreferences` and Tink's Android keysets start. The keys are software keys in memory:
 the spec's purposes, user-authentication requirement and attestation are not enforced, and a
 `restart` starts with an empty keystore.
+
+### Backup, restore and Restore Credentials
+
+Google Play's quality checks ask that an app survives a move to a new phone: its data comes back from
+the cloud backup or a device-to-device transfer, and a signed-in user is still signed in (zero-tap
+sign-in restoration, built on Credential Manager's Restore Credentials). Each part can be checked here.
+
+**Restore Credentials.** androidx.credentials sends `CreateRestoreCredentialRequest`,
+`GetRestoreCredentialOption` and `ClearCredentialStateRequest(TYPE_CLEAR_RESTORE_CREDENTIAL)` to Play
+services on every API level, and the simulated Play services answers them: one restore key per app
+(a create replaces it), a discoverable P-256 credential whose registration and assertion responses
+verify (the assertion's `userHandle` is the `user.id` it was created with, its origin the app's
+`android:apk-key-hash:`), `NoCredentialException` when the app has none, and
+`E2eeUnavailableException` for `isCloudBackupEnabled = true` on a device without a screen lock or
+while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` starts with one (the
+way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
+sets one while the app runs. A request
+without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
+(`clearData`) deletes the app's key, as on a device.
+
+**Backup.** `{"cmd":"backup","to":"/tmp/set","transport":"cloud"}` writes what auto backup would take,
+read from the manifest:
+
+- `android:allowBackup="false"`: no cloud backup; a device-to-device transfer (`d2d`) still copies an
+  app targeting API 31+, and nothing below it.
+- `android:dataExtractionRules` (target API 31+): its `<cloud-backup>` or `<device-transfer>`, a missing
+  section meaning everything. `disableIfNoEncryptionCapabilities="true"` turns cloud backup off on a
+  device without a screen lock: `{"cmd":"biometric","secure":true}` sets one.
+- Otherwise `android:fullBackupContent` for both (`"false"`: nothing), else everything.
+- `<include>` limits the set to what it names, `<exclude>` takes away, `requireFlags`
+  (`clientSideEncryption`, `deviceToDeviceTransfer`) keeps an include only on such a transport; the
+  `file`, `database` (with `-wal`, `-shm`, `-journal`), `sharedpref`, `root` and `external` domains.
+- Never: `cache/`, `code_cache/`, `no_backup/` (`noBackupFilesDir`), `lib/`. The `external` domain is
+  `getExternalFilesDir(null)` (the set's `external-files/`), so the external cache beside it is never
+  in a set. A cloud set over
+  25 MB is refused, as the transport refuses it.
+- A key/value `android:backupAgent` (without `fullBackupOnly`) is the app's own code; the reply says
+  it is not run, and backs up no files.
+
+The reply lists the `rules` used, `included` and `excluded` files (each with `why`), and `disabled`
+with the reason when nothing of the app's was taken. Play services' own data goes in the set whatever
+the app's settings, as `play-services.json`: on `cloud`, Block Store entries stored with
+`setShouldBackupToCloud(true)` and restore keys created with `isCloudBackupEnabled`, both only while
+E2EE is available; on `d2d`, all of them; on `reinstall` (Play restoring the cloud backup after an
+uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it.
+
+**Restore.** `{"cmd":"restore","from":"/tmp/set"}` starts the app on a new phone: a fresh simulator JVM
+(an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before
+the application starts, and, for an app with a full-backup `android:backupAgent`, its
+`onRestoreFinished` called first, where the Restore Credentials guide reads the restore key (the
+reply's `startup.restoreAgent`), once the keystore and Play services' Block Store and Restore
+Credentials are ready. An agent that throws makes the restore fail (`startup.restoreError`). A
+restore without `from` that fails to start or restore keeps its backup set, and the next `restart`
+restores from it. Without `from`, `restore` takes a backup now (`transport`) and
+restores from it. A `restart` keeps Play services' data too, as the same device does.
+
+```
+→ {"id":1,"cmd":"biometric","secure":true}
+→ {"id":2,"cmd":"backup","to":"/tmp/set","transport":"cloud"}
+← {"id":2,"ok":true,"result":{"rules":"dataExtractionRules <cloud-backup>","files":4,"included":["file:credential_vault.json",…],"excluded":[{"file":"root:no_backup/credential_vault_dek.json","why":"no_backup/ is never backed up"},…],"playServices":{"restoreCredentials":{…}}}}
+→ {"id":3,"cmd":"restore","from":"/tmp/set"}
+← {"id":3,"ok":true,"result":{"reason":"restore","startup":{"restoredFiles":4,…},…}}
+```
 
 ### Signing certificates
 
@@ -749,9 +875,12 @@ The emulator's extended controls, over the same channel. Every display command i
 configuration change made as a device makes one: Robolectric's display and resources change, then
 the top activity gets `onConfigurationChanged` if its manifest `configChanges` covers what changed
 (`screenSize|smallestScreenSize|screenLayout|orientation` for a resize), and is recreated
-otherwise. A resize derives the smallest width, the `small`…`xlarge` and `long` buckets and the
-orientation from the new size, as the framework does (Robolectric's `+` merge would keep the old
-ones); locale, night mode and density carry over. Each reply is the `display` object.
+otherwise, through the app's `AppComponentFactory` (an activity Metro or Dagger constructs has no
+no-argument constructor) and keeping its `ViewModel`s. A resize derives the smallest width, the
+`small`…`xlarge` and `long` buckets and the orientation from the new size, as the framework does
+(Robolectric's `+` merge would keep the old ones); locale, night mode and density carry over. Each
+reply is the `display` object. [`samples/adaptive`](../samples/adaptive) is a responsive,
+fold-aware app to try them on.
 
 The presets are Android Studio's reference devices: `phone` 411×891dp, `foldable` 673×841dp open
 with a flat vertical fold, `foldable-folded` its 411×891dp outer screen with none, `tablet`
@@ -976,6 +1105,63 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+### Device state
+
+Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
+reports a full battery, and so on, but every such default can be replaced. `--state <file>` starts
+the device in a known state; the same document works at run time with the `configure` command, so a
+[scenario](#running-an-apk-in-the-robolectric-simulator) step and a launch share one format.
+
+```yaml
+# signed-out-low-battery.yaml
+schema: android-simulator-state/v1   # optional
+name: signed-out, low battery
+auth:    { signedIn: false, fidoAvailable: false }
+battery: { level: 9, plugged: none }
+pay:     [ { readyToPay: false } ]
+```
+
+Every key but `schema`, `name` and `description` is a control command, and its value that
+command's arguments (one object, or a list applied in order), so there is nothing new to learn and
+whatever a command sets can be preset. The file is JSON or YAML (the subset scenarios use).
+`--state` repeats: files layer in order, each section's entries concatenated, so a shared
+`base.yaml` plus a per-test `low-battery.yaml` composes, and the later file wins where both set a
+field. A section for a command the device lacks (`auth` on an image without Google Play services,
+`widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
+a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+A file can pull in others and keep state per device:
+
+```yaml
+# paired.yaml
+include: [shared/signed-in.yaml]    # relative to this file; merged first, so this file wins
+battery: { level: 60 }
+devices:
+  watch:                            # only the watch's simulator
+    battery: { level: 15 }
+    auth: { signedIn: false }
+```
+
+`include` takes a path or a list, resolved against the including file; a cycle is an error.
+`devices` maps a device's name to sections for it alone, applied after the shared ones: an
+[`--app`](#devices-and-their-apps) device's name, else `watch` for a Wear app and the form factor
+(`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
+resolved sections only, and rejects either key.
+
+The control channel's `id` is the request's, on every command, so `auth` names the account's id
+`userId`; `billing` `addProduct`, `maps` `tapMarker` and `cast` `addDevice` still read their own
+`id`, so send those without a request id, or use `cast`'s `deviceId`.
+
+The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
+`gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
+`scanner`) read their section when they are created, before `Application.onCreate`, so the app's
+first read already sees it: owned purchases, Block Store entries and Health Connect records can be
+there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
+the built-in defaults, so a section cannot itself contain a `clear` (nor, for `auth`, an `sms`).
+Every other section is applied as a command when the session starts. In a Robolectric test, call
+`LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
+afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
 ### Home screen and widgets
 
@@ -2304,6 +2490,15 @@ alone:
   fragment arguments: the other fragments' declarations come from that output. The classes go
   where Gradle's compile writes them, all but the module's `.kotlin_module`, which lists every
   file's top-level declarations and must not be replaced by one listing only these.
+- An edit spanning compilations (a library module and its caller, an app and its tests) compiles
+  them in the order their class paths reach into each other, and each later one compiles against
+  what the earlier ones just wrote, ahead of the jars Gradle last built. What the warm compiler
+  wrote since Gradle's last build stays ahead of those jars for the edits after it, and is a
+  friend path (for `internal`) only within its own module.
+- A compilation owns the files its arguments list, and the files under its source sets'
+  directories: an Android module's arguments list only its Java sources, so its `src/main`,
+  `src/<variant>` and `src/<build type>` (and `src/androidTest…` for its tests) are inferred from
+  where it writes.
 - After the build that first shows it the arguments, the compiler starts in the background and
   compiles the module's largest file once, so the first edit does not pay for a cold compiler.
 
@@ -2313,18 +2508,23 @@ Gradle compiles instead, and the reload's `build` says why:
   compile may have cleared its outputs);
 - for a file added or removed, an edit to anything but a `.kt` file (resources, Java, build
   scripts, version catalogs, and every file of `buildSrc/` and included builds) or to a file no
-  compilation seen lists, and for an edit spanning more than one compilation (a library and its
-  caller, which Gradle compiles in order);
+  compilation seen lists, and for compilations whose class paths reach into each other both ways;
 - when the compile fails, so Gradle reports the errors as they are;
-- when an edit changes what other files use: a class's declaration, including Kotlin's own view of
-  it in `@kotlin.Metadata` (nullability, variance, `suspend`, which the JVM descriptors do not
-  show); a non-private member's
-  signature, access or constant value, or a synthetic entry point such as a function's `$default`
-  (its default arguments), removed or changed; a new abstract member, which the other files'
-  implementations lack; a new enum constant, or a new class extending or implementing one of the
-  module's types (a sealed type's new subtype), which an exhaustive `when` in another file does
-  not handle; or a named class removed or renamed (a removed anonymous class, which only its file
-  used, is deleted);
+- when an edit changes what other files use: a class's declaration (its JVM header, and Kotlin's
+  own view of it: supertypes with their type arguments, type parameters, modifiers, enum entries,
+  sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
+  entry point such as a function's `$default` (its default arguments), removed or changed; a
+  non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
+  arguments, `T & Any`, platform types from Java, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  descriptors do not show) removed or changed; a new abstract member, which the other files'
+  implementations lack; a new overload of a name the class or what it inherits within the module,
+  or for a top-level declaration the package's other files in the module, already had, which a
+  call in another file may now resolve to; a new member of a class extending one outside the
+  module (an `Activity`, a `ViewModel`), whose inherited names it cannot see; a new enum constant, or a new class extending or implementing one of the module's
+  types (a sealed type's new subtype), which an exhaustive `when` in another file does not
+  handle; or a named class removed or renamed (a removed anonymous class, which only its file
+  used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed
+  whenever it differs at all;
 - in a module an annotation processor reads (its compilation includes KSP or kapt output), when
   any declaration, private ones included, or an annotation value changes: the processor's output
   would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
@@ -2890,9 +3090,12 @@ android-simulator --project . --module app --android-test --tests com.example.Lo
 - The first run builds the app and test APKs (`assemble<Variant>`, `assemble<Variant>AndroidTest`)
   and converts both, as `--instrument` would. They are the run's base, and the fingerprint of the
   class directories they were built from is kept beside it, under `<cache>/simulator/project-tests/`.
-- Each later run compiles the app and its tests in one Gradle build
-  (`compile<Variant>JavaWithJavac`, `compile<Variant>AndroidTestJavaWithJavac`) and diffs both
-  against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
+- Each later run compiles the edit with the [warm compiler](#warm-compile), the app's modules and
+  its tests in order, and otherwise in one Gradle build (`compile<Variant>JavaWithJavac`,
+  `compile<Variant>AndroidTestJavaWithJavac`). What the warm compiler has learned (the
+  compilations' arguments, and what it compiled since Gradle last did) is kept beside the base, so
+  the next run, a process of its own, starts from it; the compiler itself starts cold in each run.
+  `--no-warm-compile` always uses Gradle. Then it diffs both against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
   relinked resources too, when they changed), and the tests' changed classes over the converted
   test APK's in one jar, which the runner reads its tests from.
 - What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
@@ -2914,6 +3117,16 @@ s the tests. Rebuilding both APKs and running `--instrument` took about 127 s. A
 app function changed in one edit ran from the overlays alone: a new test method, calling a new
 function, passed; changing what the function returns failed it. With nothing changed since the
 base, a run takes 12 s.
+
+With the warm compiler, the same suite's `MainActivityLaunchTest` after its base:
+
+| Edit | Compile | Run |
+| --- | --- | --- |
+| A body in `shared` and its caller's test, with Gradle | 20–42 s | 30–73 s |
+| A new test method | 4.2 s (warm) | 13.9 s |
+| A new function in `shared` and a test calling it (two compilations, in order) | 4.8 s (warm) | 14.3 s |
+| That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
+| Its return type made nullable | Gradle, 22 s | — |
 
 ### Sharding
 
@@ -3020,6 +3233,16 @@ How the pieces fit:
   they slide in. `pressBack` and `pressHome` go where the `key` command sends them: Back to the
   shade, the home screen's sheets (it cancels a widget pin request) or the app's
   `OnBackInvokedCallback`.
+- **Accessibility.** A test that connects `UiAutomation` (`getUiAutomation()`, which
+  `UiDevice.getInstance` calls) turns accessibility on, as the system server does on a device:
+  `AccessibilityManager.isEnabled()` reads true in the app from then on (touch exploration stays
+  off, as without TalkBack), and the `AccessibilityEvent`s views send (clicks, focus, scrolls,
+  window state and content changes, live regions) reach `executeAndWaitForEvent` and the listener
+  UiAutomator sets. So `clickAndWait(Until.newWindow())` returns true when the click opens a
+  window, and `scroll`, `scrollUntil` and `fling` report the end of a list, instead of timing out.
+  Google's Accessibility Test Framework runs unchanged, through Espresso's `AccessibilityChecks`,
+  Compose's `enableAccessibilityChecks()` or on UiAutomation's nodes with a screenshot for its
+  contrast checks; [`samples/accessibility`](../samples/accessibility) covers each.
 - **Which tests run.** As AndroidJUnitRunner's filters: a test whose `@SdkSuppress` (on the
   method, else the class) excludes the simulated API level and code name is left out, as is one
   marked `@RequiresDevice`.
@@ -3096,7 +3319,9 @@ Not yet:
   the device tool's text. Screenshots through
   `DeviceCapture`, and permissions granted with `GrantPermissionRule` are untried. UiAutomator
   searches only the active window (multi-window search needs `AccessibilityWindowInfo`s the
-  simulator does not provide).
+  simulator does not provide), and logs that it cannot verify its service flags, since
+  `UiAutomation.getServiceInfo()` is null. An `AccessibilityEvent`'s `getSource()` is null: it
+  needs a service's connection to the window.
 - A crash on the main thread ends the simulator, as it ends the process on a device; the run then
   reports no summary.
 - `--instrument` is not combined with `--control`, `--pair`, `--install` or `--app`; with
@@ -3229,8 +3454,14 @@ What does not, or not yet:
 - **Prompts and credentials.** The biometric and device-credential prompts, voice input and
   Credential Manager are answered, not drawn ([above](#prompts-sign-in-and-the-keystore)); a
   `CryptoObject` passed to a prompt is not checked against its key, Credential Manager below API 34 (Play
-  services' path) is not simulated, and `prepareGetCredential` is not answered. The keystore's
+  services' path) is not simulated, except Restore Credentials, and `prepareGetCredential` is not answered. The keystore's
   keys are software keys, kept in memory only.
+- **Backup.** Auto backup's rules are applied to the files ([above](#backup-restore-and-restore-credentials)),
+  but a key/value `BackupAgent`'s `onBackup` / `onRestore` are not run, `bmgr` is not mapped, and a
+  backup is taken when asked, not on the device's daily schedule. Whether Block Store keeps an entry
+  stored without `setShouldBackupToCloud` across an uninstall is not modelled: a `reinstall` keeps only
+  the cloud's. Block Store's E2EE (`blockstore` `e2ee`) does not follow the screen lock, as a device's
+  does; Restore Credentials and the backup rules do.
 - **Background work.** Alarms, jobs and downloads run ([above](#alarms-jobs-and-downloads)), but
   there is no Doze, App Standby bucket or battery optimisation deferring them; a job's
   battery-not-low, storage-not-low and content-URI triggers are not checked, and a

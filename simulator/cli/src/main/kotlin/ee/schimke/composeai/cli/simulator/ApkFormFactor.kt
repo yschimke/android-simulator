@@ -9,7 +9,8 @@ import java.util.zip.ZipFile
 /**
  * The device an APK is built for, which picks `android-simulator`'s display: a round watch for Wear
  * OS, the AI-glasses display for a Jetpack Compose Glimmer app, a home-space panel for an Android
- * XR app, and a phone for everything else (`docs/SIMULATOR.md` → Form factors).
+ * XR app, a car's centre display for an Android Automotive OS or Car App Library app, and a phone
+ * for everything else (`docs/SIMULATOR.md` → Form factors).
  *
  * Read from the APK itself, so no `aapt2` is needed:
  * - **Wear**: the manifest's `<uses-feature android:name="android.hardware.type.watch">` with
@@ -21,6 +22,10 @@ import java.util.zip.ZipFile
  *   references Jetpack XR's spatial UI (`androidx.xr.compose`, `androidx.xr.scenecore`) alone is
  *   not enough: a phone app adds it for an optional spatial mode and runs on phones (Home Assistant
  *   RemoteCompose's does), where its tests expect a phone's status bar and keyboard.
+ * - **Car**: a required `<uses-feature android:name="android.hardware.type.automotive">` (an
+ *   Android Automotive OS app), or a Car App Library `CarAppService` in an APK with no launcher
+ *   activity. A phone app that adds a `CarAppService` for Android Auto stays a phone;
+ *   `--form-factor car` shows its car screen.
  */
 internal enum class ApkFormFactor(
   /** The `--form-factor` spelling and the `composeai.simulator.formFactor` value. */
@@ -47,7 +52,13 @@ internal enum class ApkFormFactor(
    * A home-space panel: Android XR's default 2D panel for an app, 1024×720dp, at density 1.0 so it
    * fits on a laptop screen.
    */
-  XR("xr", "w1024dp-h720dp-land-mdpi");
+  XR("xr", "w1024dp-h720dp-land-mdpi"),
+
+  /**
+   * A car's centre display: the Android Automotive OS emulator's 1024×768 landscape panel at
+   * density 1.0, in the `car` UI mode the car resource qualifier and Car App Library read.
+   */
+  CAR("car", "w1024dp-h768dp-land-car-mdpi");
 
   /**
    * What [inspect] found. [projectedActivity] is the fully qualified class (or alias) of the first
@@ -87,7 +98,7 @@ internal enum class ApkFormFactor(
      * cannot be read.
      */
     fun inspect(apk: File): Detected =
-      decode(FileFacts.remember(apk, "form-factor-4") { encode(inspectNow(apk)) })
+      decode(FileFacts.remember(apk, "form-factor-5") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
 
     /** [Detected] as one line of `key=value` pairs, for [FileFacts]. */
@@ -156,6 +167,16 @@ internal enum class ApkFormFactor(
       ) {
         return WEAR
       }
+      if (AUTOMOTIVE_FEATURE in signals.requiredFeatures) return CAR
+      if (
+        signals.components.any { it.kind == "service" && CAR_APP_SERVICE in it.actions } &&
+          signals.components.none {
+            (it.kind == "activity" || it.kind == "activity-alias") &&
+              LAUNCHER_CATEGORY in it.categories
+          }
+      ) {
+        return CAR
+      }
       if (signals.projectedActivities.isNotEmpty()) return GLIMMER
       // Required only: `required="false"` is Android XR's differentiated app, a phone app with an
       // optional spatial mode, which a phone installs and runs as a phone.
@@ -184,6 +205,10 @@ internal enum class ApkFormFactor(
     const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
     const val PUSH_WATCH_FACES_PERMISSION = "com.google.wear.permission.PUSH_WATCH_FACES"
     const val XR_FEATURE_PREFIX = "android.software.xr.api."
+    const val AUTOMOTIVE_FEATURE = "android.hardware.type.automotive"
+    /** The Car App Library's `CarAppService` action, which a car's templates host binds. */
+    const val CAR_APP_SERVICE = "androidx.car.app.CarAppService"
+    private const val LAUNCHER_CATEGORY = "android.intent.category.LAUNCHER"
     /** Jetpack XR's two spellings of the projected (glasses) display category. */
     val XR_PROJECTED = setOf("android.hardware.display.category.XR_PROJECTED", "xr_projected")
     private val XR_PREFIX = "Landroidx/xr/".toByteArray()

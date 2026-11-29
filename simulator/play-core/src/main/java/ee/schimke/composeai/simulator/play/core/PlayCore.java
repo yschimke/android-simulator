@@ -66,7 +66,10 @@ public final class PlayCore {
   private volatile boolean allowImmediate = true;
   private volatile int installStatus = INSTALL_STATUS_UNKNOWN;
   private volatile long bytesDownloaded = 0L;
-  private volatile long totalBytesToDownload = 10_000_000L;
+  /** An update's size unless the {@code playCore} command or {@code --state} says otherwise. */
+  public static final long DEFAULT_TOTAL_BYTES_TO_DOWNLOAD = 10_000_000L;
+
+  private volatile long totalBytesToDownload = DEFAULT_TOTAL_BYTES_TO_DOWNLOAD;
   private volatile String updateFlowOutcome = "ok"; // ok, canceled, error
   private volatile String reviewOutcome = "ok"; // ok, error
 
@@ -76,7 +79,13 @@ public final class PlayCore {
   private PlayCore(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("playCore");
 
   public static PlayCore install(Application app) {
     return install(app, null);
@@ -678,6 +687,10 @@ public final class PlayCore {
   // ---- Control command ----
 
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "");
     if ("clear".equalsIgnoreCase(action)) {
       updateAvailability = UPDATE_NOT_AVAILABLE;
@@ -688,7 +701,7 @@ public final class PlayCore {
       allowImmediate = true;
       installStatus = INSTALL_STATUS_UNKNOWN;
       bytesDownloaded = 0L;
-      totalBytesToDownload = 10_000_000L;
+      totalBytesToDownload = DEFAULT_TOTAL_BYTES_TO_DOWNLOAD;
       updateFlowOutcome = "ok";
       reviewOutcome = "ok";
       reviewPromptCount.set(0);

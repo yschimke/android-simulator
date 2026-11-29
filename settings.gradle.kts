@@ -36,6 +36,10 @@ include(":simulator-mobile")
 
 project(":simulator-mobile").projectDir = file("simulator/mobile")
 
+include(":simulator-car")
+
+project(":simulator-car").projectDir = file("simulator/car")
+
 include(":simulator-wear")
 
 project(":simulator-wear").projectDir = file("simulator/wear")
@@ -123,11 +127,19 @@ project(":simulator-cli").projectDir = file("simulator/cli")
 // An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
+// A responsive, fold-aware app for the display and fold commands, not part of the published
+// simulator.
+include(":samples:adaptive")
+
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
 
 // A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
 include(":samples:watchface")
+
+// A Car App Library app for the car form factor (`--form-factor car`), not part of the published
+// simulator.
+include(":samples:car")
 
 // A phone app and a watch app of one package, paired over the Wearable Data Layer: the fixtures for
 // the paired and bundle tests (`AppSimulatorLauncherTest`), not part of the published simulator.
@@ -149,3 +161,7 @@ project(":samples:interop-vault").projectDir = file("samples/interop/vault")
 include(":samples:interop-client")
 
 project(":samples:interop-client").projectDir = file("samples/interop/client")
+
+// An androidTest suite over the simulator's accessibility surface (UiAutomation's node tree,
+// UiAutomator, ATF), not part of the published simulator.
+include(":samples:accessibility")

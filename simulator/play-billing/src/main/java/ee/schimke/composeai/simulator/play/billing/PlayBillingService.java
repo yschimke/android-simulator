@@ -91,7 +91,10 @@ public final class PlayBillingService {
   private volatile boolean billingAvailable = true;
   private volatile int nextPurchaseOutcome = RESULT_OK;
   private volatile boolean nextPurchasePending = false;
-  private volatile String countryCode = "US";
+  /** The Play Store country unless the {@code billing} command or {@code --state} says otherwise. */
+  public static final String DEFAULT_COUNTRY_CODE = "US";
+
+  private volatile String countryCode = DEFAULT_COUNTRY_CODE;
 
   private final Map<String, Product> products = Collections.synchronizedMap(new LinkedHashMap<>());
   private final Map<String, PurchaseRecord> purchases =
@@ -232,7 +235,13 @@ public final class PlayBillingService {
     this.app = app;
     this.main = main;
     this.binder = app != null ? new BillingBinder() : null;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("billing");
 
   /** Installs the {@code IInAppBillingService} binder into {@code com.android.vending}. */
   public static PlayBillingService install(Application app) {
@@ -487,6 +496,10 @@ public final class PlayBillingService {
   // ---- Control-channel command ("billing") ----
 
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "");
     switch (action) {
       case "clear":
@@ -495,6 +508,7 @@ public final class PlayBillingService {
         billingAvailable = true;
         nextPurchaseOutcome = RESULT_OK;
         nextPurchasePending = false;
+        countryCode = DEFAULT_COUNTRY_CODE;
         return describe();
       case "addProduct":
         {
@@ -622,7 +636,7 @@ public final class PlayBillingService {
     try {
       return new JSONObject().put("countryCode", countryCode).toString();
     } catch (JSONException e) {
-      return "{\"countryCode\":\"US\"}";
+      return "{\"countryCode\":\"" + DEFAULT_COUNTRY_CODE + "\"}";
     }
   }
 
