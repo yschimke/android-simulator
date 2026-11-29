@@ -28,6 +28,8 @@ internal object DeskClock {
      * with no default (the desktop's data may fill it). Empty when unknown (an androidx face).
      */
     val slotDefaults: List<String?> = emptyList(),
+    /** The XML's `slotId` of each of [slotDefaults], in the same order. */
+    val slotIds: List<Int> = emptyList(),
   )
 
   /** A slot whose own default provider the face keeps: the desktop has nothing like it. */
@@ -53,20 +55,24 @@ internal object DeskClock {
    * [xml]'s (a WFF `<WatchFace>` document) complication slots in order, each with its stand-in
    * ([standIn]), or null for a slot without a `DefaultProviderPolicy`.
    */
-  fun slotDefaults(xml: String): List<String?> =
+  fun slotDefaults(xml: String): List<String?> = slots(xml).map { it.second }
+
+  /** [xml]'s complication slots in order: each `slotId` and its [slotDefaults] entry. */
+  fun slots(xml: String): List<Pair<Int?, String?>> =
     Regex("""<ComplicationSlot\b(.*?)</ComplicationSlot>""", RegexOption.DOT_MATCHES_ALL)
       .findAll(xml)
       .map { slot ->
-        Regex("""<DefaultProviderPolicy\b([^>]*)>""")
-          .find(slot.groupValues[1])
-          ?.groupValues
-          ?.get(1)
-          ?.takeIf { attrs ->
-            // `EMPTY` (or no provider at all) is a default of nothing.
-            Regex("""(primaryProvider|secondaryProvider)="[^"]+"""").containsMatchIn(attrs) ||
-              Regex("""defaultSystemProvider="(?!EMPTY")[^"]+"""").containsMatchIn(attrs)
-          }
-          ?.let(::standIn)
+        Regex("""slotId="(\d+)"""").find(slot.groupValues[1])?.groupValues?.get(1)?.toIntOrNull() to
+          Regex("""<DefaultProviderPolicy\b([^>]*)>""")
+            .find(slot.groupValues[1])
+            ?.groupValues
+            ?.get(1)
+            ?.takeIf { attrs ->
+              // `EMPTY` (or no provider at all) is a default of nothing.
+              Regex("""(primaryProvider|secondaryProvider)="[^"]+"""").containsMatchIn(attrs) ||
+                Regex("""defaultSystemProvider="(?!EMPTY")[^"]+"""").containsMatchIn(attrs)
+            }
+            ?.let(::standIn)
       }
       .toList()
 
@@ -111,7 +117,11 @@ internal object DeskClock {
         .getOrNull() ?: return null
     val face = of(signals, detected.isWffWatchFace) ?: return null
     if (face.kind != Kind.WFF) return face
-    return face.copy(slotDefaults = watchFaceXml(apk)?.let(::slotDefaults).orEmpty())
+    val slots = watchFaceXml(apk)?.let(::slots).orEmpty()
+    return face.copy(
+      slotDefaults = slots.map { it.second },
+      slotIds = slots.map { it.first ?: -1 },
+    )
   }
 
   /** The watch face [signals] declare: a WFF face when [wff], else its first face service. */
