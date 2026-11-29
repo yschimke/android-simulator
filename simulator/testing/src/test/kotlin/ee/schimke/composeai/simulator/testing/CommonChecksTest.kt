@@ -169,7 +169,7 @@ class CommonChecksTest {
   }
 
   @Test
-  fun aCliSessionHasTheAppsTheCliAnnouncesAndWaitsForEachToBeReady() {
+  fun aCliSessionHasTheAppsTheCliAnnouncesAndWaitsForEachDevicesLaunchedApp() {
     // No --pair: the watch comes from the CLI's `launch` event (an `--app watch:…`, a fixture).
     val cli =
       listOf(
@@ -180,7 +180,7 @@ class CommonChecksTest {
         def say(m): print(json.dumps(m), flush=True)
         say({"event": "launch", "apps": ["phone/a.b", "phone/c.d", "watch"]})
         say({"event": "ready", "device": "phone/a.b", "package": "a.b"})
-        say({"event": "ready", "device": "phone/c.d", "package": "c.d"})
+        # phone/c.d shares the phone: installed, not launched, it sends no ready.
         time.sleep(1.5)
         say({"event": "ready", "device": "watch", "package": "w.x"})
         for line in sys.stdin:

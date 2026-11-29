@@ -28,10 +28,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * simulator JVM directly and takes only what [AppSimulatorLaunch] has.
  *
  * Its [devices] and [apps] are those the CLI announces it launches (its `launch` event: `--pair`,
- * `--app`, `--install` and a fixture's `launch` alike), and [awaitReady] waits for each of those
- * apps; a command names its device when there are two. Before that event (and from a CLI that sends
- * none) they are [AppSimulatorDevice.PHONE], with [AppSimulatorDevice.WATCH] when `--pair` is
- * given.
+ * `--app`, `--install` and a fixture's `launch` alike), and [awaitReady] waits for each device's
+ * first app, the one launched; a command names its device when there are two. Before that event
+ * (and from a CLI that sends none) they are [AppSimulatorDevice.PHONE], with
+ * [AppSimulatorDevice.WATCH] when `--pair` is given.
  */
 public class CliSession(
   /** The command line: the CLI and its arguments; `--control stdio` is added. */
@@ -102,8 +102,12 @@ public class CliSession(
     return true
   }
 
+  // Each device's first app is the one launched; the others sharing it are installed and started
+  // without an activity (`noLaunch`), so they send no `ready`.
   private fun isReady(): Boolean =
-    launched?.let { readyByName.keys.containsAll(it) } ?: (ready.size >= guessed.size)
+    launched?.let { names ->
+      readyByName.keys.containsAll(names.distinctBy { it.substringBefore('/') })
+    } ?: (ready.size >= guessed.size)
 
   private fun deviceNamed(id: String): AppSimulatorDevice =
     AppSimulatorDevice.entries.firstOrNull { it.id == id }
