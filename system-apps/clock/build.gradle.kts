@@ -59,3 +59,5 @@ androidComponents.onVariants(androidComponents.selector().withBuildType("release
     variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK),
   )
 }
+
+dependencies { testImplementation(libs.junit) }

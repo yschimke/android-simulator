@@ -26,10 +26,18 @@ data class Alarm(
   val enabled: Boolean,
   /** When a snooze rings it again, in epoch millis; null when it is not snoozed. */
   val snoozedUntil: Long? = null,
+  /**
+   * A repeating alarm's occurrence that was dismissed before it rang, in epoch millis: it rings
+   * next on the day after. Null when none was.
+   */
+  val skipped: Long? = null,
 ) {
   /** `07:30`. */
   val time: String
     get() = "%02d:%02d".format(hour, minutes)
+
+  /** [nextAt] in epoch millis. */
+  fun upcoming(now: ZonedDateTime): Long? = nextAt(now)?.toInstant()?.toEpochMilli()
 
   /** When it next rings after [now], or null when it is off. */
   fun nextAt(now: ZonedDateTime): ZonedDateTime? {
@@ -37,8 +45,11 @@ data class Alarm(
     snoozedUntil?.let {
       return Instant.ofEpochMilli(it).atZone(now.zone)
     }
-    var at = now.with(LocalTime.of(hour, minutes)).withSecond(0).withNano(0)
-    if (!at.isAfter(now)) at = at.plusDays(1)
+    // After a dismissed occurrence, the search starts from it, so the next one is a later day.
+    val from =
+      skipped?.let { Instant.ofEpochMilli(it).atZone(now.zone) }?.takeIf { it.isAfter(now) } ?: now
+    var at = from.with(LocalTime.of(hour, minutes)).withSecond(0).withNano(0)
+    if (!at.isAfter(from)) at = at.plusDays(1)
     if (days.isNotEmpty()) while (at.dayOfWeek !in days) at = at.plusDays(1)
     return at
   }
@@ -80,6 +91,7 @@ class ClockStore(private val context: Context) {
         days = o.optJSONArray("days").ints().map(DayOfWeek::of).toSet(),
         enabled = o.optBoolean("enabled", true),
         snoozedUntil = if (o.has("snoozedUntil")) o.getLong("snoozedUntil") else null,
+        skipped = if (o.has("skipped")) o.getLong("skipped") else null,
       )
     }
 
@@ -93,7 +105,7 @@ class ClockStore(private val context: Context) {
     val existing =
       alarms().firstOrNull { it.hour == hour && it.minutes == minutes && it.label == label }
     val alarm =
-      existing?.copy(enabled = true, days = days, snoozedUntil = null)
+      existing?.copy(enabled = true, days = days, snoozedUntil = null, skipped = null)
         ?: Alarm(nextId(), hour, minutes, label, days, enabled = true)
     saveAlarms(alarms().filter { it.id != alarm.id } + alarm)
     return alarm
@@ -103,7 +115,8 @@ class ClockStore(private val context: Context) {
   fun setEnabled(alarm: Alarm, enabled: Boolean) {
     saveAlarms(
       alarms().map {
-        if (it.id == alarm.id) it.copy(enabled = enabled, snoozedUntil = null) else it
+        if (it.id == alarm.id) it.copy(enabled = enabled, snoozedUntil = null, skipped = null)
+        else it
       },
     )
   }
@@ -118,16 +131,18 @@ class ClockStore(private val context: Context) {
    * Dismisses alarms, as `ACTION_DISMISS_ALARM` asks: a one-off alarm turns off, a repeating one
    * skips to its next day. Returns how many it dismissed.
    */
-  fun dismiss(matching: (Alarm) -> Boolean): Int {
+  fun dismiss(now: ZonedDateTime = now(), matching: (Alarm) -> Boolean): Int {
     val hits = alarms().filter { it.enabled && matching(it) }
-    if (hits.any { it.id == preferences.getInt(RINGING, NONE) }) {
-      preferences.edit().remove(RINGING).commit()
-    }
+    val ringing = preferences.getInt(RINGING, NONE)
+    if (hits.any { it.id == ringing }) preferences.edit().remove(RINGING).commit()
     saveAlarms(
       alarms().map { alarm ->
         if (alarm !in hits) alarm
         else if (alarm.days.isEmpty()) alarm.copy(enabled = false, snoozedUntil = null)
-        else alarm.copy(snoozedUntil = null)
+        // The one ringing is done with; a repeating one dismissed ahead skips its next occurrence.
+        else if (alarm.id == ringing) alarm.copy(snoozedUntil = null)
+        else
+          alarm.copy(snoozedUntil = null, skipped = alarm.copy(snoozedUntil = null).upcoming(now))
       },
     )
     return hits.size
@@ -195,7 +210,8 @@ class ClockStore(private val context: Context) {
           .put("label", alarm.label)
           .put("days", JSONArray(alarm.days.map { it.value }.sorted()))
           .put("enabled", alarm.enabled)
-          .apply { alarm.snoozedUntil?.let { put("snoozedUntil", it) } },
+          .apply { alarm.snoozedUntil?.let { put("snoozedUntil", it) } }
+          .apply { alarm.skipped?.let { put("skipped", it) } },
       )
     }
     preferences.edit().putString(ALARMS, json.toString()).commit()
