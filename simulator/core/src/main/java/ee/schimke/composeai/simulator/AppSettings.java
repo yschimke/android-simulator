@@ -178,6 +178,7 @@ public final class AppSettings {
     broadcast(setting, on);
     protocol.event(
         "appSettings", new Protocol.Json().put("setting", setting.id).put("value", on).object());
+    share();
     return true;
   }
 
@@ -255,6 +256,7 @@ public final class AppSettings {
     }
     protocol.event(
         "appSettings", new Protocol.Json().put("channel", id).put("importance", name).object());
+    share();
     return true;
   }
 
@@ -335,16 +337,32 @@ public final class AppSettings {
 
   /** Keeps every setting beside a restart's snapshot of the app's data ({@code snapshotData}). */
   public void saveTo(File dir) throws IOException, JSONException {
+    Files.write(
+        new File(dir, SNAPSHOT_FILE).toPath(), state().toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * Every setting as the app reads it, and the channel importances the user set (only those: the
+   * app may still change the others when it creates them): what a restart keeps and the app's other
+   * processes share ({@link #applySaved}).
+   */
+  JSONObject state() throws JSONException {
     JSONObject saved = describe();
     saved.remove("package");
-    // Only the channels the user set: the app may still change the others when it creates them.
     JSONObject channels = new JSONObject();
     for (Map.Entry<String, Integer> kept : keptChannels.entrySet()) {
       channels.put(kept.getKey(), importanceName(kept.getValue()));
     }
-    saved.put("channels", channels);
-    Files.write(
-        new File(dir, SNAPSHOT_FILE).toPath(), saved.toString().getBytes(StandardCharsets.UTF_8));
+    return saved.put("channels", channels);
+  }
+
+  /** After a change: the app's other processes (android:process) hold the same settings. */
+  private void share() {
+    try {
+      AppProcesses.shareAppSettings(state());
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -373,23 +391,36 @@ public final class AppSettings {
     File file = new File(from, SNAPSHOT_FILE);
     if (!file.isFile()) return;
     try {
-      JSONObject saved =
-          new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-      for (Setting setting : Setting.values()) {
-        if (!saved.has(setting.id)) continue;
-        boolean on = saved.getBoolean(setting.id);
-        apply(app, setting, on);
-        setOp(app, setting, on);
-      }
-      JSONObject channels = saved.optJSONObject("channels");
-      if (channels != null) {
-        for (Iterator<String> it = channels.keys(); it.hasNext(); ) {
-          String id = it.next();
-          keptChannels.put(id, importanceOf(channels.getString(id)));
-        }
-      }
+      applySaved(
+          app,
+          new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)));
     } catch (IOException | JSONException e) {
       System.err.println("compose-preview: could not read the saved app settings: " + e);
+    }
+  }
+
+  /**
+   * [saved] ({@link #state}) applied where the app's calls read it, with no broadcast: a restart's
+   * snapshot, or the default process's settings in another of the app's processes. A channel the
+   * app has already created takes its kept importance now; one it creates later, then.
+   */
+  static void applySaved(Application app, JSONObject saved) throws JSONException {
+    for (Setting setting : Setting.values()) {
+      if (!saved.has(setting.id)) continue;
+      boolean on = saved.getBoolean(setting.id);
+      apply(app, setting, on);
+      setOp(app, setting, on);
+    }
+    JSONObject channels = saved.optJSONObject("channels");
+    if (channels == null) return;
+    NotificationManager manager = app.getSystemService(NotificationManager.class);
+    for (Iterator<String> it = channels.keys(); it.hasNext(); ) {
+      String id = it.next();
+      int importance = importanceOf(channels.getString(id));
+      keptChannels.put(id, importance);
+      NotificationChannel channel =
+          manager == null || Build.VERSION.SDK_INT < 26 ? null : manager.getNotificationChannel(id);
+      if (channel != null) channel.setImportance(importance);
     }
   }
 

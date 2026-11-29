@@ -244,9 +244,71 @@ public final class AppProcesses {
           if (current == null || !packageName.equals(packageOf(from))) return;
           applyGrants(current, body.optJSONObject("grants"));
         });
+    // The default process's app settings (AppSettings), as Settings changes them.
+    DeviceBus.onBroadcast(
+        APP_SETTINGS,
+        (from, body) -> {
+          Application current = app;
+          if (current == null || !packageName.equals(packageOf(from))) return;
+          applyAppSettings(current, body.optJSONObject("settings"));
+        });
     // And any made between this process's start and now.
     Application current = app;
-    if (current != null) applySharedPermissions(current);
+    if (current != null) {
+      applySharedPermissions(current);
+      applySharedAppSettings(current);
+    }
+  }
+
+  private static final String APP_SETTINGS = "processAppSettings";
+
+  /** The file beside the shared data directory that holds the app's settings. */
+  private static Path appSettingsFile() {
+    String shared = System.getProperty(DATA_PROPERTY);
+    if (shared == null || shared.isEmpty()) return null;
+    Path data = Path.of(shared);
+    return data.resolveSibling(data.getFileName() + ".app-settings.json");
+  }
+
+  /**
+   * The default process's app settings ({@link AppSettings#state}), which the app's other
+   * processes share, as the system keeps them per package: kept for a process that starts later,
+   * and sent to those running.
+   */
+  static void shareAppSettings(org.json.JSONObject settings) {
+    if (!multi() || !isMain()) return;
+    Path file = appSettingsFile();
+    if (file != null) {
+      try {
+        Files.writeString(file, settings.toString());
+      } catch (IOException e) {
+        System.err.println("process " + current() + ": cannot share app settings: " + e);
+      }
+    }
+    if (DeviceBus.enabled()) {
+      DeviceBus.broadcast(APP_SETTINGS, new Protocol.Json().put("settings", settings).object());
+    }
+  }
+
+  /** In one of the app's other processes: the app settings the default process shared. */
+  static void applySharedAppSettings(Application application) {
+    if (!multi() || isMain()) return;
+    Path file = appSettingsFile();
+    if (file == null || !Files.isRegularFile(file)) return;
+    try {
+      applyAppSettings(application, new org.json.JSONObject(Files.readString(file)));
+    } catch (IOException | org.json.JSONException e) {
+      System.err.println("process " + current() + ": cannot read shared app settings: " + e);
+    }
+  }
+
+  private static void applyAppSettings(Application application, org.json.JSONObject settings) {
+    if (settings == null) return;
+    try {
+      AppSettings.applySaved(application, settings);
+    } catch (org.json.JSONException e) {
+      System.err.println("process " + current() + ": cannot apply shared app settings: " + e);
+    }
   }
 
   private static final String PERMISSIONS = "processPermissions";

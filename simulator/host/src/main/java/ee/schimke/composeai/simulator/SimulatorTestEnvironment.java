@@ -596,13 +596,15 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       AndroidKeyStoreProvider.install();
       SystemPrompts.install(app);
       Alarms.grantExact(app);
-      // The app's settings: full-screen intents as its manifest asks, then a restart's, over the
-      // install-time exact-alarm grant above.
-      AppSettings.install(app);
       // The app's signing certificates, from its APK, as an app checking its own signature reads.
       PackageSignatures.installApp(app);
       // The other apps of the device (--install): their manifests, here; their code, elsewhere.
       DevicePeers.install(app);
+      // The app's settings: full-screen intents as its manifest asks, then a restart's, over the
+      // install-time exact-alarm grant above. After the device's uids, as app ops are kept by uid.
+      AppSettings.install(app);
+      // Another of the app's processes: the settings its default process holds, one package's.
+      AppProcesses.applySharedAppSettings(app);
       // The device's home app (--home) holds the HOME role.
       DeviceHome.install(app);
       // Watch Face Format resource APKs hosted by DeclarativeWatchFaceRuntime (--dwf-runtime).
