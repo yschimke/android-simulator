@@ -1457,9 +1457,9 @@ places. `MAP_TYPE_NONE` stays blank.
 
 Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
 each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
-under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<server>/z/x/y.png`, shared by
-every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
-alone for ten minutes. The map credits the server in its corner. Fetches go through the device's
+under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<host>-<hash of the URL template>/z/x/y.png`,
+shared by every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
+alone for ten minutes, queued tiles included. The map credits the server in its corner. Fetches go through the device's
 network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
 its square blank until it arrives and the map redraws.
 
