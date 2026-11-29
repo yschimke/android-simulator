@@ -1087,7 +1087,10 @@ Robolectric's.
 
 The simulated device has Google Play services, as a phone or watch from a store does, so an app
 that gates code on `GoogleApiAvailability.isGooglePlayServicesAvailable(context) == SUCCESS` takes
-that path. Only availability is simulated, not Play services itself:
+that path. Play services itself does not run: its common clients are answered by simulated ones,
+each with its control command (`auth`, `blockstore`, `restoreCredential`, `gmsLocation`, `maps`,
+`billing`, `playCore`, `cast`, `nearby`, `pay`, `ads`, `scanner`, `referrer`, `healthConnect`), and
+availability is answered as follows:
 
 | Check | Answer (`installed`, the default) |
 | --- | --- |
