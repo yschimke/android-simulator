@@ -346,7 +346,8 @@ each, in a module both the CLI and the simulator JVM can use:
 - **Discovery**, one order, documented: `$COMPOSE_PREVIEW_CHROMIUM` (and the system property),
   `$CHROME_PATH`, the Chromium family on `PATH`, macOS `/Applications`, Playwright's caches
   (`$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`, `/opt/pw-browsers`), and
-  `chrome-headless-shell` where it is the only one.
+  `chrome-headless-shell` where it is the only one, or first for a headless launch (it needs
+  about 40% less memory).
 - **Launch**: the temporary profile, `--remote-debugging-port=0` read from `DevToolsActivePort`,
   the `10.0.2.2` host alias, headless when there is no window, the environment without
   `LD_LIBRARY_PATH` / `LD_PRELOAD`, one sandbox rule (root, or
@@ -430,6 +431,23 @@ offline fixture copy, and `enforce` fails `create` with the error a phone gives.
   it in its fixture; the Kotlin client's `Simulator.start` uses `AppSimulatorLauncher` in-process,
   which sets no browser mode, so a Kotlin test gets the handoff (`none`) and has no way to ask for
   `device` yet (T1c).
+- **Memory in an agent's cloud session** (16 GB, 4 CPUs, often shared with subagents): the
+  build daemons, not the simulator, run it out of memory. A zero-tap run peaks at about 1.6 GB
+  (simulator JVM 830 MB, CLI 145 MB, Chromium 373 MB, Home Assistant 262 MB); two Gradle and two
+  Kotlin daemons held 9.2 GB beside it, and the kernel killed a 2.5 GB JVM and Chromium.
+  - Build with `--max-workers=2`.
+  - This repo compiles Kotlin inside the Gradle daemon (`kotlin.compiler.execution.strategy`):
+    one JVM per checkout, not two. Another repo's checkout still starts its own daemons, and each
+    Gradle version its own: `./gradlew --stop` before moving to another repo.
+  - A user-level `org.gradle.jvmargs` in `~/.gradle/gradle.properties` (a sandbox's setup script
+    that adds a trust store this way) replaces this repo's, and with it the daemon's `-Xmx`. Put
+    the trust store in `systemProp.javax.net.ssl.trustStore` there instead.
+  - A headless browser run takes `chrome-headless-shell` when it is installed (T11's finder):
+    232 MB against 373 MB for the same sign-in.
+  - Leave the simulator JVM's collector alone: its periodic G1 collection keeps an animating
+    app's native graphics memory flat (`SimulatorJvm.JVM_ARGS`). Serial GC saved 6% on a short
+    sign-in and has no periodic collection, and a lower `-Xmx` doesn't lower its footprint (the
+    heap commits about 380 MB whatever the cap).
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
   - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
