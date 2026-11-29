@@ -51,7 +51,10 @@ class AlarmTest {
     val at = monday7.plusMinutes(10)
     assertEquals(
       at,
-      alarm().copy(snoozedUntil = at.toInstant().toEpochMilli()).nextAt(monday7)?.withZoneSameInstant(ZoneOffset.UTC),
+      alarm()
+        .copy(snoozedUntil = at.toInstant().toEpochMilli())
+        .nextAt(monday7)
+        ?.withZoneSameInstant(ZoneOffset.UTC),
     )
     assertNull(alarm().copy(enabled = false).nextAt(monday7))
   }
