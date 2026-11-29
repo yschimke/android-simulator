@@ -30,7 +30,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import _client  # noqa: F401  (puts android_simulator on the path)
+import _client  # puts android_simulator on the path
 from android_simulator import Simulator
 
 ANSWER = os.environ.get("OAUTH_ANSWER", "login")
@@ -123,12 +123,19 @@ def answer(sim: Simulator, event: dict) -> None:
         print(f"answering page {event.get('id')} failed: {e}")
 
 
+def attach(sim: Simulator) -> None:
+    """Answers each page the app opens, those it opened while this peer was starting included."""
+    if ANSWER == "none":
+        return
+    _client.on_every(
+        sim,
+        lambda e: e.get("event") == "browser" and e.get("op") == "open" and e.get("waiting"),
+        # Off the event thread: the sign-in calls a server, and the reply arrives on the reader.
+        lambda e: threading.Thread(target=answer, args=(sim, e), daemon=True).start(),
+    )
+
+
 if __name__ == "__main__":
     sim = Simulator.peer()
-    if ANSWER != "none":
-        sim.on(
-            lambda e: e.get("event") == "browser" and e.get("op") == "open" and e.get("waiting"),
-            # Off the event thread: the sign-in calls a server, and the reply arrives on the reader.
-            lambda e: threading.Thread(target=answer, args=(sim, e), daemon=True).start(),
-        )
+    attach(sim)
     sim.serve()

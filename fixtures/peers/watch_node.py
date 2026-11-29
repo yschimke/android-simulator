@@ -11,9 +11,8 @@ the test answers it (`dataLayer` `reply`) or the request times out.
 """
 
 import json
-import threading
 
-import _client  # noqa: F401  (puts android_simulator on the path)
+import _client  # puts android_simulator on the path
 from android_simulator import Simulator
 
 
@@ -30,20 +29,9 @@ def describe(event: dict) -> str:
 
 if __name__ == "__main__":
     sim = Simulator.peer()
-    seen: set[int] = set()
-    lock = threading.Lock()
-
-    def log(event: dict) -> None:
-        if event.get("event") != "datalayer" or event.get("kind") != "send":
-            return
-        with lock:
-            if id(event) in seen:
-                return
-            seen.add(id(event))
-        print(describe(event))
-
-    sim.on(lambda e: True, log)
-    # Frames read before the handler was registered.
-    for event in sim.events:
-        log(event)
+    _client.on_every(
+        sim,
+        lambda e: e.get("event") == "datalayer" and e.get("kind") == "send",
+        lambda e: print(describe(e)),
+    )
     sim.serve()
