@@ -400,8 +400,15 @@ public final class DeviceProviders {
       if (info.providers == null) continue;
       for (ProviderInfo provider : info.providers) {
         if (provider.authority == null) continue;
+        // One the other app declares in another of its processes is called there directly, so it
+        // sees this app as its caller, not its own default process relaying the call.
+        String process = provider.processName;
+        String main =
+            provider.applicationInfo == null ? null : provider.applicationInfo.processName;
+        String owner =
+            process != null && !process.equals(peer) && !process.equals(main) ? process : peer;
         for (String authority : provider.authority.split(";")) {
-          Forwarding forwarding = new Forwarding(peer, authority, provider);
+          Forwarding forwarding = new Forwarding(owner, authority, provider);
           forwarding.attachInfo(app, provider);
           ShadowContentResolver.registerProviderInternal(authority, forwarding);
         }
