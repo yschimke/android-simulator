@@ -52,9 +52,9 @@ jobs:
             platform: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
             timeout: ${{ inputs.linux-timeout }}
-          # One universal (arm64 + x86_64) dylib, built with Apple's toolchain.
+          # Apple silicon only (arm64), built with Apple's toolchain; Intel Macs are not supported.
           - runner: macos-latest
-            platform: macos-universal
+            platform: macos-arm64
             container: ''
             timeout: ${{ inputs.macos-timeout }}
     steps:
@@ -175,11 +175,8 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux-x86_64
-          # Each slice of the universal dylib, on its own architecture.
           - runner: macos-latest
-            platform: macos-universal
-          - runner: macos-15-intel
-            platform: macos-universal
+            platform: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,6 +186,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
@@ -229,11 +236,9 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux-x86_64
-          # Each slice of the universal dylib, on its own architecture, over ANGLE on Metal.
+          # Over ANGLE on Metal.
           - runner: macos-latest
-            platform: macos-universal
-          - runner: macos-15-intel
-            platform: macos-universal
+            platform: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,6 +254,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
@@ -295,9 +310,9 @@ jobs:
             library: librive-android.so
             files: ''
             cache: linux-x86_64
-          # The universal library's arm64 slice; the simulator picks its host's. ANGLE beside it.
+          # Apple silicon, with ANGLE beside the library.
           - runner: macos-latest
-            platform: macos-universal
+            platform: macos-arm64
             library: librive-android.dylib
             files: ./libEGL.dylib ./libGLESv2.dylib
             cache: macos-arm64
@@ -319,6 +334,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
@@ -368,11 +393,16 @@ jobs:
 
   publish:
     name: Publish
-    needs: [verify, verify-filament, verify-rive]
-    # Two of the three verify jobs are skipped (they belong to the other recipes): publish once the
-    # one that ran has passed.
+    needs: [build, verify, verify-filament, verify-rive]
+    # Two of the three verify jobs are skipped: they belong to the other recipes. Publish only when
+    # every build leg succeeded and this recipe's own verify job ran and succeeded: a failed build
+    # leg skips every verify job, and an archive nothing verified must not be released.
     if: >-
-      always() && !cancelled() && !contains(needs.*.result, 'failure') &&
+      always() && !cancelled() &&
+      needs.build.result == 'success' &&
+      ((inputs.recipe == 'graphics-path' && needs.verify.result == 'success') ||
+       (inputs.recipe == 'filament' && needs.verify-filament.result == 'success') ||
+       (inputs.recipe == 'rive' && needs.verify-rive.result == 'success')) &&
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10

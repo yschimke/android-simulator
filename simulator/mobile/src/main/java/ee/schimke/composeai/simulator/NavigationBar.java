@@ -333,7 +333,7 @@ final class NavigationBar {
     BarView(android.content.Context context, boolean vertical) {
       super(context);
       this.vertical = vertical;
-      this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      this.slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
       setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 

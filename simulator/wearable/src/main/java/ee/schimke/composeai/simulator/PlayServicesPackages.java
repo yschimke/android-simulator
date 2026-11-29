@@ -1,7 +1,9 @@
 package ee.schimke.composeai.simulator;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -15,15 +17,26 @@ import org.robolectric.shadows.ShadowPackageManager;
  * {@code com.google.android.gms} and {@code com.android.vending} in {@code PackageManager}, as a
  * device with Play services lists them, at {@link PlayServices}' version: what an app reading
  * {@code getPackageInfo("com.google.android.gms", 0).versionCode}, or checking the Play Store is
- * there before opening a {@code market://} link, sees. Neither has components: nothing binds or
- * resolves to them. Absent with {@code --play-services none}; disabled with {@code disabled}.
+ * there before opening a {@code market://} link, sees. Play services has no components; the Play
+ * Store has one activity, for {@code market:} links ({@link #STORE_ACTIVITY}). Absent with {@code
+ * --play-services none}; disabled with {@code disabled}.
  */
 final class PlayServicesPackages {
+
+  /**
+   * The Play Store's details page, which a {@code market://details?id=…} link opens: a stand-in of
+   * {@link SystemApps}, answered by {@code Handoffs}.
+   */
+  static final ComponentName STORE_ACTIVITY =
+      new ComponentName(
+          PlayServices.STORE_PACKAGE, "com.google.android.finsky.activities.MainActivity");
 
   /** Installs, updates or removes both packages to match {@link PlayServices#state()}. */
   static void sync(Context context) {
     ShadowPackageManager packages = Shadow.extract(context.getPackageManager());
     if (!PlayServices.installed()) {
+      packages.removeActivity(STORE_ACTIVITY);
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, false);
       packages.removePackage(PlayServices.GMS_PACKAGE);
       packages.removePackage(PlayServices.STORE_PACKAGE);
       return;
@@ -35,13 +48,18 @@ final class PlayServicesPackages {
             PlayServices.versionName(),
             PlayServices.enabled()));
     if (SystemImageProfile.current().hasPlayStore()) {
-      packages.installPackage(
+      PackageInfo store =
           info(
               PlayServices.STORE_PACKAGE,
               PlayServices.STORE_VERSION_CODE,
               PlayServices.STORE_VERSION_NAME,
-              true));
+              true);
+      packages.installPackage(store);
+      SystemApps.addActivity(packages, store.applicationInfo, STORE_ACTIVITY, marketFilter());
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, true);
     } else {
+      packages.removeActivity(STORE_ACTIVITY);
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, false);
       packages.removePackage(PlayServices.STORE_PACKAGE);
     }
     // installPackage leaves the enabled setting as it was; disabled is that setting on a device.
@@ -87,6 +105,14 @@ final class PlayServicesPackages {
     }
     out.put("states", PlayServices.State.ids());
     return out;
+  }
+
+  private static IntentFilter marketFilter() {
+    return SystemApps.filter(
+        new String[] {Intent.ACTION_VIEW},
+        new String[] {Intent.CATEGORY_BROWSABLE},
+        new String[] {"market"},
+        new String[] {});
   }
 
   private static PackageInfo info(String name, long versionCode, String versionName, boolean on) {

@@ -1,0 +1,63 @@
+public final class ee/schimke/simulator/device/SimulatorCommandException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getCommand ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+}
+
+public final class ee/schimke/simulator/device/SimulatorDevice : org/junit/rules/TestRule {
+	public static final field Companion Lee/schimke/simulator/device/SimulatorDevice$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun afterTest (Lkotlin/jvm/functions/Function0;)V
+	public fun apply (Lorg/junit/runners/model/Statement;Lorg/junit/runner/Description;)Lorg/junit/runners/model/Statement;
+	public final fun command (Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun command (Ljava/lang/String;Lorg/json/JSONObject;)Lorg/json/JSONObject;
+	public static synthetic fun command$default (Lee/schimke/simulator/device/SimulatorDevice;Ljava/lang/String;Lorg/json/JSONObject;ILjava/lang/Object;)Lorg/json/JSONObject;
+	public final fun getBluetooth ()Lee/schimke/simulator/device/SimulatorDevice$Bluetooth;
+	public final fun getBrowserMode ()Ljava/lang/String;
+	public final fun getUsb ()Lee/schimke/simulator/device/SimulatorDevice$Usb;
+	public static final fun isAvailable ()Z
+	public final fun shell (Ljava/lang/String;)Lorg/json/JSONObject;
+}
+
+public final class ee/schimke/simulator/device/SimulatorDevice$Bluetooth {
+	public final fun advertise (Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun advertise (Ljava/lang/String;Lorg/json/JSONObject;)Lorg/json/JSONObject;
+	public static synthetic fun advertise$default (Lee/schimke/simulator/device/SimulatorDevice$Bluetooth;Ljava/lang/String;Lorg/json/JSONObject;ILjava/lang/Object;)Lorg/json/JSONObject;
+	public final fun battery (Ljava/lang/String;I)Lorg/json/JSONObject;
+	public final fun connect (Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun connect (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lorg/json/JSONObject;
+	public final fun connect (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;)Lorg/json/JSONObject;
+	public final fun connect (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;Ljava/util/List;)Lorg/json/JSONObject;
+	public static synthetic fun connect$default (Lee/schimke/simulator/device/SimulatorDevice$Bluetooth;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/Integer;Ljava/util/List;ILjava/lang/Object;)Lorg/json/JSONObject;
+	public final fun disable ()Lorg/json/JSONObject;
+	public final fun disconnect (Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun enable ()Lorg/json/JSONObject;
+	public final fun remove (Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun rfcomm (Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun status ()Lorg/json/JSONObject;
+}
+
+public final class ee/schimke/simulator/device/SimulatorDevice$Companion {
+	public final fun isAvailable ()Z
+}
+
+public final class ee/schimke/simulator/device/SimulatorDevice$Usb {
+	public final fun answer (Z)Lorg/json/JSONObject;
+	public final fun attach (II)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun attach (IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;Z)Ljava/lang/String;
+	public static synthetic fun attach$default (Lee/schimke/simulator/device/SimulatorDevice$Usb;IILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
+	public final fun detach ()Lorg/json/JSONObject;
+	public final fun detach (Ljava/lang/String;)Lorg/json/JSONObject;
+	public static synthetic fun detach$default (Lee/schimke/simulator/device/SimulatorDevice$Usb;Ljava/lang/String;ILjava/lang/Object;)Lorg/json/JSONObject;
+	public final fun policy (Ljava/lang/String;)Lorg/json/JSONObject;
+	public final fun status ()Lorg/json/JSONObject;
+}
+

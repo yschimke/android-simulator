@@ -102,7 +102,7 @@ final class EdgeBackGesture {
     return new EdgeSwipe(
         size.x,
         EDGE_DP * metrics.density,
-        ViewConfiguration.get(context).getScaledTouchSlop(),
+        SystemWork.viewConfiguration(context).getScaledTouchSlop(),
         TRIGGER_DP * metrics.density);
   }
 

@@ -8,6 +8,29 @@ native libraries.
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
 [`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/yschimke/android-simulator/main/scripts/install.sh | bash
+```
+
+installs the newest release's `android-simulator-<version>.tar.gz` under
+`~/.local/share/android-simulator/` and links `~/.local/bin/android-simulator`; it needs Java 21.
+`android-simulator self-update` installs the newest release over it later (`self-update <version>`
+for a given one). The installer packages below bring their own Java and update through their own
+package manager.
+
+### For agents
+
+`android-simulator mcp serve` is an MCP server on stdio with the `simulator_*` tools: launch an APK,
+drive it, take screenshots and read its logs. Register it with your agent host as a stdio server
+whose command is `android-simulator` and whose arguments are `mcp serve`, for example in Claude
+Code:
+
+```sh
+claude mcp add android-simulator -- android-simulator mcp serve
+```
+
 ## Downloads
 
 Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:
@@ -16,9 +39,12 @@ Each [release](https://github.com/yschimke/android-simulator/releases/latest) ha
 |---|---|
 | `android-simulator-<version>-linux-x64.deb` | Debian and Ubuntu: `/opt/android-simulator`, with `android-simulator` on the `PATH` |
 | `android-simulator-<version>-windows-x64.msi` | Windows: `Program Files\android-simulator\android-simulator.exe` |
-| `android-simulator-<version>-macos-arm64.dmg`, `-macos-x64.dmg` | macOS (Apple silicon, Intel): `android-simulator.app` |
-| `android-simulator-<version>.tar.gz` | any OS with Java 21: `bin/android-simulator` |
+| `android-simulator-<version>-macos-arm64.dmg` | macOS on Apple silicon: `android-simulator.app` |
+| `android-simulator-<version>.tar.gz` | any supported OS with Java 21: `bin/android-simulator` |
 | `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
+
+The simulator runs on Linux, Windows and Apple silicon Macs. Intel Macs are not supported: there is
+no installer or host native library build for them.
 
 The installers bring their own Java 21, which runs the simulator too. Every way needs an Android
 SDK platform for the simulator's `android.jar`, which no installer can carry (the SDK's license
@@ -48,6 +74,8 @@ own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
 - `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and module assembly.
 - `simulator/cli` — `android-simulator` CLI, supervisor, pool, paired launch, live reload,
   scenario runner, virtual ADB/gRPC device, DWF runtime resolver, and `HostNativesProvision`.
+- `system-apps/` — real apps standing in for those an emulator comes with (a clock, Settings),
+  bundled ahead of time into the release's `lib-apps/`.
 - `host-natives/` — desktop host builds of Android native libraries (`graphics-path`, `filament`,
   `rive`) and their index.
 

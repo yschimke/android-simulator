@@ -127,6 +127,12 @@ final class GatedSocketImpl extends SocketImpl {
   private volatile InetSocketAddress remote;
   private volatile boolean cut;
 
+  /** This socket in the network inspector's {@link SocketLog}; 0 when it was not recording. */
+  private long logId;
+
+  /** This connection in the running {@link PcapCapture}; null when none runs. */
+  private PcapCapture.Flow flow;
+
   /** Set by a write, cleared by the read after it: that read waits out the latency first. */
   private volatile boolean awaitingResponse;
 
@@ -145,6 +151,9 @@ final class GatedSocketImpl extends SocketImpl {
   /** Drops the connection, as a device does when its network goes. */
   void cut() {
     cut = true;
+    PcapCapture.Flow captured = flow();
+    if (captured != null) captured.closed(true);
+    SocketLog.add(logId, SocketLog.Kind.CUT, null, null, null, 0, null);
     try {
       call(CLOSE);
     } catch (IOException e) {
@@ -206,10 +215,47 @@ final class GatedSocketImpl extends SocketImpl {
     }
     pause(NetworkGate.latencyMs());
     InetSocketAddress effective = NetworkGate.rewriteAddress(target);
-    call(CONNECT_ADDRESS, effective != null ? effective : address, timeout);
+    InetSocketAddress reaching = effective != null ? effective : target;
+    logId = SocketLog.open();
+    String to = reaching == null ? String.valueOf(address) : endpoint(reaching);
+    SocketLog.add(logId, SocketLog.Kind.CONNECT_START, name, to, null, 0, null);
+    try {
+      call(CONNECT_ADDRESS, effective != null ? effective : address, timeout);
+    } catch (IOException | RuntimeException e) {
+      SocketLog.add(logId, SocketLog.Kind.CONNECT_FAILED, name, to, null, 0, String.valueOf(e));
+      throw e;
+    }
+    InetSocketAddress local = localAddress();
+    SocketLog.add(
+        logId, SocketLog.Kind.CONNECTED, name, to, local == null ? null : endpoint(local), 0, null);
     host = name;
     remote = effective != null ? effective : target;
     NetworkGate.opened(this);
+    flow();
+  }
+
+  /** [address] as {@code host:port}, an IPv6 address in brackets. */
+  private static String endpoint(InetSocketAddress address) {
+    InetAddress ip = address.getAddress();
+    String host = ip == null ? address.getHostString() : ip.getHostAddress();
+    return (host.indexOf(':') >= 0 ? "[" + host + "]" : host) + ":" + address.getPort();
+  }
+
+  /** This connection's flow in the running capture, begun on first use; null when none runs. */
+  private synchronized PcapCapture.Flow flow() {
+    if (remote == null) return null;
+    flow = PcapCapture.flow(flow, this::localAddress, remote, host);
+    return flow;
+  }
+
+  private InetSocketAddress localAddress() {
+    try {
+      InetAddress bound =
+          (InetAddress) ((SocketOptions) delegate).getOption(SocketOptions.SO_BINDADDR);
+      return new InetSocketAddress(bound, getLocalPort());
+    } catch (RuntimeException | java.net.SocketException e) {
+      return null;
+    }
   }
 
   @Override
@@ -246,7 +292,12 @@ final class GatedSocketImpl extends SocketImpl {
         }
         checkCut();
         int n = super.read(b, off, limit(len));
-        if (n > 0) throttle(n);
+        if (n > 0) {
+          PcapCapture.Flow captured = flow();
+          if (captured != null) captured.received(b, off, n);
+          SocketLog.add(logId, SocketLog.Kind.RECEIVED, null, null, null, n, null);
+          throttle(n);
+        }
         return n;
       }
     };
@@ -268,6 +319,9 @@ final class GatedSocketImpl extends SocketImpl {
         while (done < len) {
           int chunk = limit(len - done);
           out.write(b, off + done, chunk);
+          PcapCapture.Flow captured = flow();
+          if (captured != null) captured.sent(b, off + done, chunk);
+          SocketLog.add(logId, SocketLog.Kind.SENT, null, null, null, chunk, null);
           throttle(chunk);
           done += chunk;
         }
@@ -312,6 +366,9 @@ final class GatedSocketImpl extends SocketImpl {
   @Override
   protected void close() throws IOException {
     NetworkGate.closed(this);
+    PcapCapture.Flow captured = flow();
+    if (captured != null) captured.closed(false);
+    SocketLog.add(logId, SocketLog.Kind.CLOSED, null, null, null, 0, null);
     call(CLOSE);
   }
 

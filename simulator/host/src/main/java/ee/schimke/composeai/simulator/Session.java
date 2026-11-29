@@ -16,6 +16,8 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
+import ee.schimke.composeai.simulator.inspect.HttpExchange;
+import ee.schimke.composeai.simulator.inspect.HttpInspector;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -232,6 +234,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setCommandHandler(Session::inProcess);
     SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
@@ -278,7 +281,7 @@ public final class Session {
                     throw new IllegalStateException(e);
                   }
                 },
-                text -> text(text, android.view.Display.DEFAULT_DISPLAY))
+                text -> text(text, android.view.Display.DEFAULT_DISPLAY, false))
             : null;
     if (phoneUi != null) screen.lockScreen(phoneUi.lockScreen);
     // Only when paired: DataLayer needs the app's Play services classes to load at all.
@@ -296,7 +299,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app, protocol::event);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
@@ -312,6 +315,18 @@ public final class Session {
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
     Credentials.protocol = protocol;
+    // The window's layout inspector reads what `hierarchy` reads, and outlines on the overlay.
+    LayoutInspectorWindow.source = () -> snapshot(android.view.Display.DEFAULT_DISPLAY);
+    LayoutInspectorWindow.overlay = overlay;
+    // The network inspector's exchanges, each as it ends.
+    HttpInspector.addListener(
+        exchange -> {
+          if (exchange == null) return;
+          HttpExchange.State state = exchange.state();
+          if (state == HttpExchange.State.COMPLETE || state == HttpExchange.State.FAILED) {
+            protocol.event("http", HttpInspector.summary(exchange));
+          }
+        });
     this.background = new BackgroundWork(app, protocol, navigator);
     this.firebase = ee.schimke.composeai.simulator.firebase.FirebaseServices.forApp(app);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
@@ -340,6 +355,8 @@ public final class Session {
     this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
     // --browser device: a browser screen on the device, its page a host Chromium's.
     this.deviceBrowser = DeviceBrowser.installIfEnabled(app, protocol, navigator);
+    // WebView on the host Chromium: its events go to the control channel.
+    if (WebViews.enabled()) WebViews.install(protocol);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -701,6 +718,7 @@ public final class Session {
       case "content":
       case "pick":
       case "browser":
+      case "webview":
       case "assistant":
       case "appfunctions":
       case "setprop":
@@ -944,6 +962,12 @@ public final class Session {
         } catch (IOException e) {
           throw new IllegalStateException(e.getMessage(), e);
         }
+      case "http":
+        return HttpInspector.command(c);
+      case "pcap":
+        return pcap(c);
+      case "inspector":
+        return WindowZoom.openTool(c.getString("open"));
       case "hierarchy":
         {
           List<Hierarchy.Node> windows = snapshot(displays.target(c));
@@ -960,6 +984,13 @@ public final class Session {
           JSONArray array = new JSONArray();
           for (Hierarchy.Node window : windows) array.put(window.toJson(true));
           return new Protocol.Json().put("windows", array).object();
+        }
+      case "nodeAt":
+        {
+          // The layout inspector's pick, for agents: the node drawn at a device pixel.
+          Hierarchy.Node node =
+              Hierarchy.nodeAt(snapshot(displays.target(c)), c.getInt("x"), c.getInt("y"));
+          return new Protocol.Json().put("node", node == null ? null : node.toJson(false)).object();
         }
       case "find":
         {
@@ -1005,7 +1036,7 @@ public final class Session {
       case "back":
         return key(KeyEvent.KEYCODE_BACK, false, displays.target(c));
       case "text":
-        return text(c.getString("text"), displays.target(c));
+        return text(c.getString("text"), displays.target(c), c.optBoolean("replace", false));
       case "finish":
         return navigator.finishTop(displays.target(c));
       case "screenshot":
@@ -1026,6 +1057,8 @@ public final class Session {
           if (homeApp && isHomeIntent(intent)) return deviceApps.goHome();
           JSONObject inOtherApp = deviceApps.startInOtherApp(intent);
           if (inOtherApp != null) return inOtherApp;
+          JSONObject inSystemApp = navigator.startInSystemApp(intent);
+          if (inSystemApp != null) return inSystemApp;
           android.os.Bundle savedState = savedState(c);
           if (c.optBoolean("forceStop", false)) navigator.forceStop();
           return navigator.startActivity(intent, -1, launchOptions(c), savedState);
@@ -1064,6 +1097,8 @@ public final class Session {
         return pickers.command(c);
       case "browser":
         return browser(c);
+      case "webview":
+        return WebViews.command(c);
       case "settings":
         return device.settings(c);
       case "display":
@@ -1400,7 +1435,12 @@ public final class Session {
    * "display":"all"} one per display: {@code path} for the default display and {@code
    * <path>-display<id>.png} beside it for each other one.
    */
+  /** The {@code screenshot} command, as the system takes one ({@link SystemWork}). */
   private JSONObject screenshot(JSONObject c) throws Exception {
+    return SystemWork.run(() -> screenshotNow(c));
+  }
+
+  private JSONObject screenshotNow(JSONObject c) throws Exception {
     if ("all".equals(c.optString("display"))) {
       JSONArray shots = new JSONArray();
       JSONArray all = displays.list();
@@ -1691,7 +1731,7 @@ public final class Session {
       if (i == 0) turn.run();
       else later(interval * i, turn);
     }
-    float factor = android.view.ViewConfiguration.get(app).getScaledVerticalScrollFactor();
+    float factor = SystemWork.viewConfiguration(app).getScaledVerticalScrollFactor();
     return new Protocol.Json()
         .put("delta", delta)
         .put("count", count)
@@ -1907,12 +1947,60 @@ public final class Session {
     return volume;
   }
 
-  private JSONObject text(String text, int displayId) {
+  /**
+   * The time a field gets between the keys of {@code text}'s {@code replace}: a Compose text field
+   * whose state the app holds takes a select-all only once it has recomposed with it, so a Delete
+   * sent in the same frame deletes one character at the cursor.
+   */
+  private static final long REPLACE_STEP_MS = 50;
+
+  /**
+   * Types [text] into the focused field of [displayId]'s focused window, as a keyboard does. With
+   * [replace], what the field held goes first: a {@code TextView}'s text is emptied (its watchers
+   * see the edit); any other field (a Compose text field, the device browser's page) is sent
+   * select-all and Delete, as a hardware keyboard's Ctrl+A and Delete, a frame apart, and the text
+   * after them (the next command waits for it).
+   */
+  private JSONObject text(String text, int displayId, boolean replace) {
     KeyEvent[] events =
         KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
     if (events == null) throw new IllegalArgumentException("cannot type " + text);
-    for (KeyEvent event : events) inject(event, displayId);
-    return new Protocol.Json().put("typed", text.length()).object();
+    Protocol.Json reply = new Protocol.Json().put("typed", text.length());
+    Runnable type =
+        () -> {
+          for (KeyEvent event : events) inject(event, displayId);
+        };
+    if (!replace) {
+      type.run();
+    } else if (clearEditable(displayId)) {
+      reply.put("cleared", "editable");
+      type.run();
+    } else {
+      reply.put("cleared", "keys");
+      press(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON, displayId);
+      later(REPLACE_STEP_MS, () -> press(KeyEvent.KEYCODE_DEL, 0, displayId));
+      later(2 * REPLACE_STEP_MS, type);
+    }
+    return reply.object();
+  }
+
+  /** Empties the focused field on [displayId] when it is an editable {@code TextView}. */
+  private boolean clearEditable(int displayId) {
+    android.view.View window = Displays.focusedWindow(displayId);
+    android.view.View focus = window == null ? null : window.findFocus();
+    if (!(focus instanceof android.widget.TextView)) return false;
+    android.widget.TextView field = (android.widget.TextView) focus;
+    CharSequence held = field.getText();
+    if (!field.onCheckIsTextEditor() || !(held instanceof android.text.Editable)) return false;
+    ((android.text.Editable) held).clear();
+    return true;
+  }
+
+  /** A key's down and up on [displayId]'s focused window. */
+  private void press(int code, int meta, int displayId) {
+    long now = SystemClock.uptimeMillis();
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta), displayId);
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta), displayId);
   }
 
   private JSONObject qualifiers(String value) {
@@ -1992,6 +2080,45 @@ public final class Session {
     }
   }
 
+  /**
+   * A control-channel command from code in this process ({@link SimulatorHooks#command}): an
+   * instrumentation test's {@code SimulatorDevice} rule. It runs as a line of {@code --control}
+   * runs, a {@code shell} line translated first, but its answer is not held for a settle: the test
+   * waits for what it expects itself (Compose's {@code waitUntil}, Espresso's idling), on its own
+   * thread, while the main thread keeps looping. On the main thread.
+   */
+  static String inProcess(String json) {
+    Session session = current;
+    try {
+      if (session == null) throw new IllegalStateException("no simulator session");
+      JSONObject command = new JSONObject(json);
+      String name = command.getString("cmd");
+      if (name.equals("shell")) {
+        command = shellCommand(command);
+        name = command.getString("cmd");
+        if (name.equals("shell")) throw new IllegalArgumentException("shell inside shell");
+      }
+      switch (name) {
+        case "quit":
+        case "wait":
+          throw new IllegalArgumentException(
+              name + " is not run from a test: the test's own thread waits, and the run ends"
+                  + " with its last test");
+        default:
+          break;
+      }
+      session.overlay.status(summary(name, command));
+      JSONObject result = session.run(name, command);
+      return new JSONObject().put("ok", true).put("result", result).toString();
+    } catch (Throwable t) {
+      try {
+        return new JSONObject().put("ok", false).put("error", describe(t)).toString();
+      } catch (JSONException e) {
+        return "{\"ok\":false,\"error\":\"" + t.getClass().getName() + "\"}";
+      }
+    }
+  }
+
   /** A command translated from {@code command} (an adb shell line) or {@code args} (its argv). */
   private static JSONObject shellCommand(JSONObject c) throws JSONException {
     java.util.Map<String, Object> translated;
@@ -2027,6 +2154,31 @@ public final class Session {
   }
 
   /** A file a command writes: a host path, or a device path when the shell translation says so. */
+  /**
+   * The control channel's {@code pcap}: {@code path} starts a Wireshark capture there, {@code
+   * stop} ends it, neither reports; {@code summary} adds {@code tshark}'s view of the file when
+   * {@code tshark} is installed.
+   */
+  private JSONObject pcap(JSONObject c) throws Exception {
+    java.util.Map<String, Object> state;
+    if (c.optBoolean("stop", false)) {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.stop();
+    } else if (c.has("path")) {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.start(outputFile(c));
+    } else {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.state();
+    }
+    Protocol.Json out = new Protocol.Json();
+    for (java.util.Map.Entry<String, Object> e : state.entrySet()) out.put(e.getKey(), e.getValue());
+    if (c.optBoolean("summary", false) && state.get("path") != null) {
+      String summary =
+          ee.schimke.composeai.simulator.net.Tshark.summary(new File((String) state.get("path")));
+      out.put("tshark", summary != null);
+      out.put("summary", summary != null ? summary : "tshark is not installed: open the file in Wireshark");
+    }
+    return out.object();
+  }
+
   private File outputFile(JSONObject c) throws JSONException {
     String path = c.getString("path");
     // `screencap -p s.png` or `/sdcard/s.png` writes on the "device", where a later pull by the

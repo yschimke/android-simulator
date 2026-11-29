@@ -108,7 +108,7 @@ public final class Chromium implements AutoCloseable {
    */
   public static synchronized Chromium shared() throws Exception {
     if (shared != null && shared.isAlive()) return shared;
-    File binary = find();
+    File binary = ChromiumFinder.find(true);
     if (binary == null) {
       throw new IllegalStateException(
           "--browser device needs a Chromium: none found on PATH or in the usual places; set "

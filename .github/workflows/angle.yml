@@ -1,12 +1,13 @@
 name: ANGLE
 
-# Builds ANGLE (OpenGL ES over Metal) for macOS once per pinned commit and publishes it, so the
+# Builds ANGLE (OpenGL ES over Metal) for macOS on Apple silicon (arm64; Intel Macs are not
+# supported) once per pinned commit and publishes it, so the
 # Host Natives builds that ship it (filament-jni's and librive-android's macOS libraries) download
 # it instead of spending an hour on it in every pull request and main commit.
 #
 # host-natives/angle/angle.properties pins the commit and a revision; the release is
 # `angle-<commit, 12>-<revision>`, a prerelease never marked latest, holding
-# angle-macos-universal.tar.gz (libEGL.dylib, libGLESv2.dylib, include/, LICENSE) and its
+# angle-macos-arm64.tar.gz (libEGL.dylib, libGLESv2.dylib, include/, LICENSE) and its
 # SHA256SUMS. A tag that exists is never replaced: change the build, bump the revision.
 #
 # Pull requests that change it build it here without publishing, and their Host Natives builds
@@ -34,7 +35,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build ANGLE macos-universal
+    name: Build ANGLE macos-arm64
     runs-on: macos-latest
     timeout-minutes: 180
     outputs:
@@ -70,15 +71,18 @@ jobs:
           mkdir -p build
           host-natives/angle/build.sh "$PWD/build/angle" "$commit"
           mkdir -p dist
-          tar -czf dist/angle-macos-universal.tar.gz -C build/angle \
+          tar -czf dist/angle-macos-arm64.tar.gz -C build/angle \
             libEGL.dylib libGLESv2.dylib include LICENSE
-          (cd dist && shasum -a 256 angle-macos-universal.tar.gz > SHA256SUMS && cat SHA256SUMS)
-          lipo -info build/angle/libEGL.dylib build/angle/libGLESv2.dylib
+          (cd dist && shasum -a 256 angle-macos-arm64.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          for lib in libEGL libGLESv2; do
+            lipo -info "build/angle/$lib.dylib"
+            test "$(lipo -archs "build/angle/$lib.dylib")" = arm64
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.tag.outputs.published == 'false'
         with:
-          name: angle-macos-universal
+          name: angle-macos-arm64
           path: dist
 
   publish:
@@ -94,7 +98,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: angle-macos-universal
+          name: angle-macos-arm64
           path: dist
 
       - name: Publish
@@ -105,9 +109,9 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$TAG" dist/angle-macos-universal.tar.gz dist/SHA256SUMS \
+          gh release create "$TAG" dist/angle-macos-arm64.tar.gz dist/SHA256SUMS \
             --target "$GITHUB_SHA" \
             --title "ANGLE ${TAG#angle-}" \
-            --notes "ANGLE (OpenGL ES over Metal) for macOS, universal, built by \`angle.yml\` at $GITHUB_SHA from the commit \`host-natives/angle/angle.properties\` pins. Not an android-simulator release: filament-jni's and librive-android's macOS host builds ship it beside themselves." \
+            --notes "ANGLE (OpenGL ES over Metal) for macOS on Apple silicon (arm64), built by \`angle.yml\` at $GITHUB_SHA from the commit \`host-natives/angle/angle.properties\` pins. Not an android-simulator release: filament-jni's and librive-android's macOS host builds ship it beside themselves." \
             --prerelease \
             --latest=false

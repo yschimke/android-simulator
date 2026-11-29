@@ -28,7 +28,10 @@ import tempfile
 import sys
 import threading
 import time
-from typing import Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
+
+if TYPE_CHECKING:
+    from .browser import Browser
 
 Event = dict
 Predicate = Callable[[Event], bool]
@@ -68,6 +71,9 @@ class Simulator:
     `launch` flags the setup needs and the `services` it talks to (see docs/SIMULATOR.md, "Device
     state"). They layer in order; a dict's relative `include` and `dir` resolve against the
     working directory.
+
+    `browser` is the `--browser` mode (`device`, `script`, `host` or `none`); unset, the CLI's
+    default for a driven launch, `device`, unless a fixture's `launch` says otherwise.
     """
 
     def __init__(
@@ -78,6 +84,7 @@ class Simulator:
         state: Iterable["str | os.PathLike[str] | dict"] = (),
         cli: list[str] | None = None,
         window: bool = False,
+        browser: str | None = None,
         log: str | None = None,
         env: dict[str, str] | None = None,
         ready_timeout: float = 900,
@@ -86,6 +93,8 @@ class Simulator:
         command = [*(cli or default_cli()), *apks, "--control", "stdio"]
         if window:
             command.append("--window")
+        if browser:
+            command.extend(["--browser", browser])
         self._state_files: list[str] = []
         for fixture in state:
             command.extend(["--state", self._state_path(fixture)])
@@ -142,6 +151,7 @@ class Simulator:
         self._cond = threading.Condition()
         self._handlers: list[tuple[Predicate, Callable[[Event], Any]]] = []
         self._dispatch: queue.Queue = queue.Queue()
+        self._closers: list[Callable[[], Any]] = []
         threading.Thread(target=self._read, name="simulator-reader", daemon=True).start()
         threading.Thread(target=self._run_handlers, name="simulator-events", daemon=True).start()
 
@@ -175,10 +185,24 @@ class Simulator:
                     raise SimulatorError("timed out waiting for the simulator to be ready")
                 self._cond.wait(min(left, 1))
 
+    def on_close(self, action: Callable[[], Any]) -> None:
+        """Runs [action] when the session closes, after its event handlers have stopped: a device
+        peer stops its worker here."""
+        self._closers.append(action)
+
+    def _run_closers(self) -> None:
+        closers, self._closers = self._closers, []
+        for action in closers:
+            try:
+                action()
+            except Exception as e:  # one failing must not keep the others from stopping
+                print(f"android_simulator: close hook failed: {e!r}", file=sys.stderr)
+
     def close(self) -> None:
         if self._peer:
             # The simulator owns a peer's lifetime; closing only stops the handlers.
             self._dispatch.put(None)
+            self._run_closers()
             return
         if self.process.poll() is None:
             try:
@@ -191,6 +215,7 @@ class Simulator:
             self.process.kill()
             self.process.wait()
         self._dispatch.put(None)
+        self._run_closers()
         for stream in (self.process.stdin, self.process.stdout):
             try:
                 stream.close()
@@ -418,9 +443,24 @@ class Simulator:
             self.wait_still(1500, device=device, display=display)
         raise SimulatorError(f"{label or selector} is not shown after {max_swipes} swipes")
 
-    def type_text(self, text: str, device: str | None = None, display: int | None = None) -> Any:
-        """Types into the focused field."""
-        return self.cmd("text", text=text, **_target(device, display))
+    def type_text(
+        self,
+        text: str,
+        device: str | None = None,
+        display: int | None = None,
+        *,
+        replace: bool = False,
+    ) -> Any:
+        """Types into the focused field. [replace] empties it first (a pre-filled URL field), in
+        the simulator: no Ctrl+A or Delete to send."""
+        args = {"replace": True} if replace else {}
+        return self.cmd("text", text=text, **args, **_target(device, display))
+
+    def browser(self, device: str | None = None) -> "Browser":
+        """The app's browser, in this run's `--browser` mode: see `android_simulator.browser`."""
+        from .browser import Browser
+
+        return Browser(self, device)
 
     def touchpad(
         self,
@@ -466,6 +506,42 @@ class Simulator:
         path = os.path.abspath(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         return self.cmd("screenshot", path=path, **args, **_target(device, display))
+
+    # -- network inspector -------------------------------------------------------------------------
+
+    def record_network(self, on: bool = True, device: str | None = None) -> Any:
+        """Starts (or stops) the network inspector recording the app's OkHttp 5 traffic."""
+        return self.cmd("http", record=on, **_device(device))
+
+    def exchanges(self, limit: int = 50, device: str | None = None) -> list[dict]:
+        """The newest HTTP exchanges the inspector kept, oldest first."""
+        return self.cmd("http", limit=limit, **_device(device))["exchanges"]
+
+    def exchange(self, exchange_id: int, redact: bool = True, device: str | None = None) -> dict:
+        """One exchange in full: headers and bodies (credential headers redacted unless asked)."""
+        return self.cmd("http", exchange=exchange_id, redact=redact, **_device(device))
+
+    def save_netlog(self, path: str, redact: bool = True, device: str | None = None) -> str:
+        """Writes the kept exchanges and their sockets as a Chrome NetLog at [path]."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("http", netlog=path, redact=redact, **_device(device))["netlog"]
+
+    def start_pcap(self, path: str, device: str | None = None) -> dict:
+        """Starts a Wireshark capture (pcapng) of the app's TCP connections at [path]."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("pcap", path=path, **_device(device))
+
+    def stop_pcap(self, summary: bool = False, device: str | None = None) -> dict:
+        """Ends the capture; with [summary], tshark's summary of it when tshark is installed."""
+        return self.cmd("pcap", stop=True, summary=summary, **_device(device))
+
+    def save_har(self, path: str, redact: bool = True, device: str | None = None) -> str:
+        """Writes the kept exchanges as a HAR 1.2 file at [path] (directories made)."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("http", har=path, redact=redact, **_device(device))["har"]
 
     def activity(self, device: str | None = None, display: int | None = None) -> str | None:
         """The activity on top of [display]."""

@@ -77,9 +77,18 @@ public data class AppSimulatorLaunch(
    * into it are marshalled as the binder marshals them.
    */
   public val oneProcess: Boolean = false,
+  /**
+   * `--webview`: `chromium` (null, the default) draws the app's WebView with a host Chromium where
+   * one is installed; `none` keeps Robolectric's, which loads nothing and starts no Chromium. Last,
+   * so the constructor's earlier parameters keep their positions.
+   */
+  public val webview: String? = null,
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
+    require(webview == null || webview in WEBVIEW_MODES) {
+      "webview is ${WEBVIEW_MODES.joinToString(", ")}, not $webview"
+    }
     require(installs.keys.all { it in apks }) {
       "installs go beside a device's app: ${installs.keys - apks.keys} has no entry in apks"
     }
@@ -100,6 +109,9 @@ public data class AppSimulatorLaunch(
 
     /** The level `android-simulator` simulates when not told otherwise. */
     public const val DEFAULT_SDK: Int = 36
+
+    /** The modes [webview] takes, as `--webview`. */
+    public val WEBVIEW_MODES: List<String> = listOf("chromium", "none")
   }
 }
 
@@ -698,6 +710,7 @@ public object AppSimulatorLauncher {
         put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
         launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
         if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+        launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
         hubPort?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
         putAll(deviceProperties)
         putAll(launch.properties)

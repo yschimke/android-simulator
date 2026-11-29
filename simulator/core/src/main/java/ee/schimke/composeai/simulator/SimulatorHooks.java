@@ -197,6 +197,29 @@ public final class SimulatorHooks {
     return h != null ? h.apply(commandLine) : "";
   }
 
+  private static volatile java.util.function.Function<String, String> commandHandler;
+
+  /** Runs a control-channel command for a test in the simulator's process; by Session. */
+  public static void setCommandHandler(java.util.function.Function<String, String> handler) {
+    commandHandler = handler;
+  }
+
+  /**
+   * A control-channel command ({@code {"cmd":"usb","op":"attach",…}}, as one line of {@code
+   * --control}) run on the main thread for code in the simulator's own process: an instrumentation
+   * test's {@code SimulatorDevice} rule ({@code :simulator-device}), which calls this by
+   * reflection. Its answer is {@code {"ok":true,"result":{…}}} or {@code
+   * {"ok":false,"error":"…"}}, as JSON text, so nothing but strings crosses between the test's
+   * classes and the simulator's. From any thread; a command from the main thread runs at once.
+   */
+  public static String command(String json) {
+    java.util.function.Function<String, String> h = commandHandler;
+    if (h == null) {
+      return "{\"ok\":false,\"error\":\"no simulator session to run the command\"}";
+    }
+    return MainThread.get(() -> h.apply(json));
+  }
+
   private static java.lang.reflect.Method findAllocMethod() {
     try {
       Class<?> cls = Class.forName("com.sun.management.ThreadMXBean");

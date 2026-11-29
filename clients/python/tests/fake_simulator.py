@@ -1,7 +1,10 @@
 """A stand-in for `android-simulator --control stdio`: answers the commands the client sends from a
 scripted screen, so the client is tested without a JVM. The screen is FAKE_SCREEN (JSON: a list of
 nodes); `fakeEmit` commands make it print events, as the simulator does unasked, and `sent` lists
-the commands so far with the display each named."""
+the commands so far with the display each named, and `log` every command with its arguments.
+FAKE_BROWSER is the `--browser` mode the `browser` command answers as (default `none`: it fails, as
+the simulator's does without a browser); FAKE_BROWSER_AVAILABLE=0 makes a device browser report
+`available: false`."""
 
 import json
 import os
@@ -11,6 +14,9 @@ screen = json.loads(os.environ.get("FAKE_SCREEN", "[]"))
 taps = []
 bluetooth = []
 sent = []
+log = []
+browser_mode = os.environ.get("FAKE_BROWSER", "none")
+pages = []
 
 
 def matches(node, sel):
@@ -22,6 +28,8 @@ def matches(node, sel):
         if key == "textContains" and want not in (node.get("text") or ""):
             return False
         if key == "descContains" and want not in (node.get("desc") or ""):
+            return False
+        if key == "resourceId" and node.get("resourceId") != want:
             return False
     return True
 
@@ -37,8 +45,9 @@ for line in sys.stdin:
     c = json.loads(line)
     name, ident = c.pop("cmd"), c.pop("id")
     c.pop("device", None)
-    if name != "sent":
+    if name not in ("sent", "log"):
         sent.append({"cmd": name, "display": c.get("display")})
+        log.append({"cmd": name, **c})
     if name == "quit":
         out({"id": ident, "ok": True, "result": {}})
         break
@@ -57,6 +66,25 @@ for line in sys.stdin:
         out({"id": ident, "ok": True, "result": {"tapped": found[c.get("index", 0)]}})
     elif name == "touchpad":
         out({"id": ident, "ok": True, "result": c})
+    elif name == "log":
+        out({"id": ident, "ok": True, "result": {"log": log}})
+    elif name == "browser":
+        if browser_mode == "none":
+            out({"id": ident, "ok": False, "error": "no browser: links are handed off (a handoff event)"})
+        elif browser_mode == "script" and ("url" in c or c.get("cancel")):
+            answer = "closed" if c.get("cancel") else "return"
+            out({"id": ident, "ok": True, "result": {"id": c.get("answer", 1), "answer": answer, "to": c.get("url")}})
+        elif browser_mode == "host" and c.get("op") not in (None, "state"):
+            out({"id": ident, "ok": True, "result": {"tab": c.get("tab", 1), "met": True, "value": 42}})
+        else:
+            result = {"mode": browser_mode}
+            if browser_mode == "device":
+                result["pages"] = [{"url": "http://10.0.2.2:8123/auth/authorize?x=1", "customTab": True}]
+                if os.environ.get("FAKE_BROWSER_AVAILABLE") == "0":
+                    result.update(available=False, error="no Chromium")
+                elif c.get("start"):
+                    result["available"] = True
+            out({"id": ident, "ok": True, "result": result})
     elif name == "sent":
         out({"id": ident, "ok": True, "result": {"sent": sent}})
     elif name == "taps":
@@ -64,6 +92,17 @@ for line in sys.stdin:
     elif name == "bluetooth":
         bluetooth.append(c)
         out({"id": ident, "ok": True, "result": {"delivered": 1, "calls": bluetooth}})
+    elif name == "http":
+        result = {"recording": c.get("record", False), "exchanges": [{"id": 1, "code": 200}]}
+        if "exchange" in c:
+            result = {"id": c["exchange"], "redacted": c.get("redact")}
+        if "har" in c:
+            result["har"] = c["har"]
+        if "netlog" in c:
+            result["netlog"] = c["netlog"]
+        out({"id": ident, "ok": True, "result": result})
+    elif name == "pcap":
+        out({"id": ident, "ok": True, "result": {"capturing": "path" in c, **c}})
     elif name == "fakeEmit":
         for event in c["events"]:
             out(event)

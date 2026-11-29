@@ -1,0 +1,20 @@
+# A paired watch over the Wearable Data Layer, with no second simulator: `--data-layer agent`
+# plays the watch node, connected from the start, and peers/watch_node.py logs what the phone app
+# sends it (messages, requests, data items with their DataMaps, channels) as `[peer watch] …`.
+# The watch node has no capabilities of its own; a file including this one adds the ones its app
+# looks for:
+#   include: [path/to/fixtures/paired-watch.yaml]
+#   dataLayer: [{ action: capabilities, capabilities: [horologist_watch] }]
+# Needs --control stdio (the Python client's, a scenario's): the agent's node lives on the
+# control channel.
+schema: android-simulator-state/v1
+name: paired watch
+launch:
+  dataLayer: agent
+# The peer first, so it hears the app's first frames when the watch connects.
+peer:
+  - name: watch
+    command: [python3, peers/watch_node.py]
+    events: [datalayer]
+dataLayer:
+  - { action: connect, node: watch-agent, name: "Pixel Watch 3", nearby: true }

@@ -55,7 +55,6 @@
           "linux-x86_64": "natives/linux_x64/libsqliteJni.so",
           "linux-arm64": "natives/linux_arm64/libsqliteJni.so",
           "macos-arm64": "natives/osx_arm64/libsqliteJni.dylib",
-          "macos-x86_64": "natives/osx_x64/libsqliteJni.dylib",
           "windows-x86_64": "natives/windows_x64/sqliteJni.dll"
         }
       },
@@ -351,7 +350,6 @@
           "linux-x86_64": "linux/amd64/libzstd-jni-{version}.so",
           "linux-arm64": "linux/aarch64/libzstd-jni-{version}.so",
           "macos-arm64": "darwin/aarch64/libzstd-jni-{version}.dylib",
-          "macos-x86_64": "darwin/x86_64/libzstd-jni-{version}.dylib",
           "windows-x86_64": "win/amd64/libzstd-jni-{version}.dll"
         }
       },
@@ -779,7 +777,6 @@
           "linux-x86_64": "com/sun/jna/linux-x86-64/libjnidispatch.so",
           "linux-arm64": "com/sun/jna/linux-aarch64/libjnidispatch.so",
           "macos-arm64": "com/sun/jna/darwin-aarch64/libjnidispatch.jnilib",
-          "macos-x86_64": "com/sun/jna/darwin-x86-64/libjnidispatch.jnilib",
           "windows-x86_64": "com/sun/jna/win32-x86-64/jnidispatch.dll"
         }
       },
@@ -1104,7 +1101,6 @@
         "entries": {
           "linux-x86_64": "libsignal_jni_amd64.so",
           "macos-arm64": "libsignal_jni_aarch64.dylib",
-          "macos-x86_64": "libsignal_jni_amd64.dylib",
           "windows-x86_64": "signal_jni_amd64.dll"
         }
       },
@@ -1305,7 +1301,42 @@
       "release": {
         "recipe": "rive"
       },
-      "builds": []
+      "builds": [
+        {
+          "version": "11.17.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-linux-x86_64.tar.gz",
+              "sha256": "8c645674e3b9db75ccb675263dfbc8313260c475a3cb530b734cdbb816c70a65",
+              "entry": "librive-android.so"
+            },
+            "macos-arm64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            },
+            "macos-x86_64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-rive-11.17.0-r5/host-natives-rive-11.17.0-macos-universal.tar.gz",
+              "sha256": "a69beb32f6ab94f7177e506bf0feaa158aa92e3fcb0d263175c190a2829245d5",
+              "entry": "librive-android.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
+            }
+          },
+          "androidBuildIds": [
+            "0b347d88cfad0eb37697a5f5822fa03e0a4ed6f3",
+            "3f5254508de5229fbf7d2dd2cba1e4f19d947c41",
+            "84ec72273837387209018fb413aa87f2c15503ca",
+            "a0ae6e00d78f601f03238fa6b665d8f80fb48c3b"
+          ]
+        }
+      ]
     }
   ]
 }

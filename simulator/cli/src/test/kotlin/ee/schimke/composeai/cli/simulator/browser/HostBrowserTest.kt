@@ -119,6 +119,18 @@ class HostBrowserTest {
   }
 
   @Test
+  fun `a click whose hand-back closes the tab before the mouse is released succeeds`() {
+    // The page hands back on the press, and the broker closes the tab: the click's release goes
+    // to a tab that is gone, which Chromium fails ("Target closed"), as a click on a page that
+    // hands back on release can race.
+    broker.onEvent(handoff("$base/closes"))
+    nextEvent("open")
+    command("op" to "click", "selector" to "#go")
+    assertEquals("myapp://cb?on=down", startedData())
+    assertEquals(JsonPrimitive("returned"), nextEvent("closed")["reason"])
+  }
+
+  @Test
   fun `a server's redirect to a custom scheme hands it to the device`() {
     broker.onEvent(handoff("$base/redirect"))
     assertEquals("myapp://cb?via=302", startedData())
@@ -218,6 +230,9 @@ class HostBrowserTest {
         "/button" to
           """<title>Button</title>
             <button id="go" onclick="location.href='myapp://cb?x=1'">Go</button>""",
+        "/closes" to
+          """<title>Closes</title>
+            <button id="go" onmousedown="location.href='myapp://cb?on=down'">Done</button>""",
         "/popup" to
           """<title>Popup</title>
             <button id="pop" onclick="window.open('/redirect')">Sign in</button>""",

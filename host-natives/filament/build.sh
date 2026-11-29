@@ -17,7 +17,7 @@
 #       - common/CallbackUtils.{h,cpp}: their `#ifdef __ANDROID__` (posting callbacks to an
 #         android.os.Handler, plain JNI) is widened to the host, where apps pass Handlers too.
 #
-# macOS (macos-universal) is build-macos.sh: the same layer on ANGLE, as macOS has no OpenGL ES.
+# macOS (macos-arm64, Apple silicon) is build-macos.sh: the same layer on ANGLE, as macOS has no OpenGL ES.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
