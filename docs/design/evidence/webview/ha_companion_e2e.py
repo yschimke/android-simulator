@@ -143,8 +143,8 @@ def main() -> None:
             if "Close sheet" in sim.texts():
                 shot("2-notifications.png")
                 sim.tap("Close sheet")
-            # The frontend's connection is the owner's, with the token the app gave it (its user
-            # is a placeholder until auth/current_user answers).
+            # The frontend's connection is the owner's, with the token the app gave it (`user`
+            # fills in once auth/current_user answers).
             deadline = time.time() + 60
             while True:
                 user = sim.cmd(
