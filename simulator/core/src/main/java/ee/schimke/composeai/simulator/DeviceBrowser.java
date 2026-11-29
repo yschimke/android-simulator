@@ -176,8 +176,13 @@ final class DeviceBrowser {
     protocol.event("browser", body);
   }
 
-  /** The {@code browser} command, in device mode: the open pages. */
+  /**
+   * The {@code browser} command, in device mode: the open pages. With {@code start}, the engine
+   * starts now rather than on the first link, so the reply's {@code available} says whether there
+   * is one.
+   */
   JSONObject command(JSONObject c) throws JSONException {
+    if (c.optBoolean("start", false)) engineReady();
     if (c.has("url")) {
       // As a person opens a link from anywhere: the browser comes up with it.
       String url = c.getString("url");
@@ -197,6 +202,7 @@ final class DeviceBrowser {
     if (!open.isEmpty()) state.put("tab", open.get(open.size() - 1).describe().opt("tab"));
     // Without an engine, links are handed off: the reply says why.
     if (unavailable != null) state.put("available", false).put("error", unavailable);
+    else if (c.optBoolean("start", false)) state.put("available", true);
     return state;
   }
 

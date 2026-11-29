@@ -51,6 +51,11 @@ public class Simulator(
      * watch, as `android-simulator <apk> [--pair <pair>]`. [assetLinks] is `--asset-links`
      * (`report`, `enforce` or `off`; null is the simulator's default, `report`).
      *
+     * [browser] is the `--browser` mode: `device` (a page on the device's screen, in a Chromium of
+     * the host's), `script` (the test answers each page, [Browser.answer]) or `none`; null is
+     * `none`, a link handed off. `host` is the CLI's (it drives the host's Chromium), not one a
+     * simulator started here can take.
+     *
      * @throws IllegalStateException when the simulator is unavailable here
      *   ([AppSimulatorLauncher.unavailableReason]) or the app did not come up in time.
      */
@@ -63,8 +68,14 @@ public class Simulator(
       watch: Boolean = false,
       host: AppSimulatorHost = AppSimulatorHost(),
       readyTimeoutMillis: Long = READY_TIMEOUT_MILLIS,
+      browser: String? = null,
       assetLinks: String? = null,
     ): Simulator {
+      require(browser == null || browser in BROWSER_MODES) {
+        "browser is ${BROWSER_MODES.joinToString(", ")}, not $browser" +
+          if (browser == "host") " (host is the CLI's: run the test through android-simulator)"
+          else ""
+      }
       val first = if (watch) AppSimulatorDevice.WATCH else AppSimulatorDevice.PHONE
       val apks = buildMap {
         put(first, apk)
@@ -76,7 +87,9 @@ public class Simulator(
           network = network,
           launcher = launcher,
           sdk = sdk,
-          properties = assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),
+          properties =
+            browser?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
+              assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),
         ),
         host,
         readyTimeoutMillis,
@@ -103,6 +116,12 @@ public class Simulator(
       }
       return Simulator(session, log)
     }
+
+    /** The system property the `--browser` mode is, for [AppSimulatorLaunch.properties]. */
+    public const val BROWSER_PROPERTY: String = "composeai.simulator.browser"
+
+    /** The `--browser` modes a simulator [start]ed here takes. */
+    public val BROWSER_MODES: Set<String> = setOf("device", "script", "none")
 
     /**
      * `startService` / `bindService` intents to Google Play services' own internal services. The
@@ -330,10 +349,22 @@ public class Simulator(
     error("\"$label\" is not shown after $maxSwipes swipes")
   }
 
-  /** Types into the focused field. */
-  public fun typeText(text: String, display: Int? = null, on: AppSimulatorDevice = device) {
-    command("text", "text" to text, *at(display), on = on)
+  /**
+   * Types into the focused field. [replace] empties it first (a pre-filled URL field), in the
+   * simulator: no select-all or Delete to send.
+   */
+  public fun typeText(
+    text: String,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+    replace: Boolean = false,
+  ): JsonObject {
+    val args = if (replace) arrayOf<Pair<String, Any?>>("replace" to true) else emptyArray()
+    return command("text", "text" to text, *args, *at(display), on = on)
   }
+
+  /** The app's browser on [on], in this run's `--browser` mode: see [Browser]. */
+  public fun browser(on: AppSimulatorDevice = device): Browser = Browser(this, on)
 
   /** Back, as the system delivers it. */
   public fun back(display: Int? = null, on: AppSimulatorDevice = device) {
@@ -388,9 +419,23 @@ public class Simulator(
     }
   }
 
+  private val closers = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+  /** Runs [action] when the session closes, after its events stop: a device peer's worker ends. */
+  internal fun onClose(action: () -> Unit) {
+    closers += action
+  }
+
   override fun close() {
-    session.close()
-    log.close()
+    try {
+      session.close()
+    } finally {
+      log.close()
+      for (action in closers) {
+        runCatching(action).onFailure { System.err.println("simulator-testing: close hook: $it") }
+      }
+      closers.clear()
+    }
   }
 }
 

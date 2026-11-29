@@ -93,6 +93,41 @@ In both clients:
 - **An `RfcommPeer`** like `GattPeripheral`, for T4's sockets.
 
 **Depends**: T1. **Done when**: each has a client test and is used by one app's scenario.
+**Status**: done in this item's PR (`display=` and `touchpad` landed earlier). What was built, in
+both clients:
+
+- **`Browser`** (`sim.browser()`): `state`, `mode`, `available(start=…)` with its `reason`,
+  `wait_open` / `wait_navigate` / `wait_return` / `wait_closed`, `answer` and `cancel` (`script`),
+  and `fill`, `click`, `wait`, `eval`, `screenshot` and `close`, which go to the CLI's `browser`
+  command in `host` mode and tap and type into the page's nodes in `device` mode (`#id` and
+  `text=Label` select alike in both). The simulator's device `browser` command takes `start`, so a
+  test learns whether there is a Chromium before the first link. `Simulator(browser=…)` in Python
+  and `Simulator.start(browser = …)` in Kotlin set the mode; the Kotlin client takes `device`,
+  `script` and `none` (`host` needs the CLI).
+- **`type_text(replace=True)`** / `typeText(replace = true)`: the `text` command's `replace`. A
+  `TextView` is cleared through its `Editable`; anything else (a Compose field, the device browser's
+  page) gets Ctrl+A, then Delete, then the text, a frame (50 ms) apart.
+- **`RfcommPeer`**: `connect` (bonded, `uuids` offered, `profiles`, `battery`), `on_data` answering
+  each write in order on its socket, `send`, `close`, `wait_open`, `wait_closed`, `writes`, and the
+  open `sockets`.
+
+Tests: `clients/python/tests/test_browser.py` (each mode, `replace`, `RfcommPeer`) and
+`SimulatorTest` (the same against the fake session), `DeviceBrowserTest` for `start`. Against real
+apps:
+
+- Cadence 0.1.41, an `RfcommPeer` headset offering `0xFEF0`: the probe verifies it, MP3 and the
+  Vocal EQ each round-trip on a socket of their own, from Python and from Kotlin
+  (`SimulatorIntegrationTest.anOpenSwimHeadsetAnswersOverRfcomm`).
+- Terrazzo 0.1.107: `type_text("http://127.0.0.1:8123", replace=True)` replaces the pre-filled
+  `http://homeassistant:8123` (the old script sent `MOVE_END` and 30 Deletes). Then Connect opens the
+  authorize page in each mode: `script` (cancelled: "Login failed: User cancelled flow", also from
+  Kotlin, `BrowserIntegrationTest`), and `device` and `host` against a stand-in login page on the
+  host, where `fill("#username", …)`, `fill("#password", …)` and `click("text=Log in")` hand
+  `rcha://auth-callback?code=code-restore&state=…` back and the app posts that code to
+  `/auth/token`.
+
+Not done: a Kotlin `device`-mode run against a real app (the Python one covers the simulator side,
+and the Kotlin client sets the same property), and a scenario in an app's own repository.
 
 ### T1b. MeshCore on the Python client
 
@@ -181,7 +216,7 @@ Against MeshCore's debug build, `--state fixtures/companion.yaml` with nothing p
 pairs end to end: the scan lists MeshCore-SIM1, Connect completes the handshake to SimNode's
 screen, and contacts, the room, the repeater and the queued inbox message sync from the peer. The
 real Home Assistant instance is T2's `services` (a fixture starting the container) and T8's
-shared fixture. A Kotlin peer API and an `RfcommPeer` (T1c) are left to follow-ups.
+shared fixture. A Kotlin peer API is left to a follow-up; `RfcommPeer` landed with T1c.
 
 ### T4. RFCOMM sockets (classic Bluetooth control channels)
 
@@ -193,8 +228,7 @@ rfcomm` writes. Robolectric's `ShadowBluetoothSocket` has piped streams to build
 volume or EQ command round-trip against a test-played device, documented in `SIMULATOR.md`.
 **Status**: done, #109 (writes off the main thread: #114). Against Cadence 0.1.41, a renamed headset offering `0xFEF0` is
 probed and verified over RFCOMM; switching to MP3 and choosing the Vocal EQ each round-trip; each
-socket reports `open`, `write` and `close`. A Python or Kotlin `RfcommPeer` like `GattPeripheral`
-is left to a follow-up (T1 clients).
+socket reports `open`, `write` and `close`. The clients' `RfcommPeer` (T1c) plays it.
 
 ### T5. `android-simulator check`: the common-checks suite
 
@@ -508,8 +542,8 @@ zero-tap test passes unchanged in `report`; see Findings for what it reports.
   the Python client runs the CLI with `--control stdio`, a driven launch, so a Python test gets
   `device` (and starts a Chromium when one is installed) unless it passes `--browser none` or sets
   it in its fixture; the Kotlin client's `Simulator.start` uses `AppSimulatorLauncher` in-process,
-  which sets no browser mode, so a Kotlin test gets the handoff (`none`) and has no way to ask for
-  `device` yet (T1c).
+  which sets no browser mode, so a Kotlin test gets the handoff (`none`) unless it passes
+  `Simulator.start(browser = "device")` (or `script`; T1c).
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
   - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
@@ -547,6 +581,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | Firebase admin actions used the app's project, not the emulator's | fixed, #98 |
 | simulator | no USB, removable storage or Bluetooth audio | fixed, #103 |
 | simulator | no BLE pairing (PIN, bonding prompt, "insufficient authentication" errors) | open |
+| simulator | replacing a pre-filled Compose field took Ctrl+A and Delete from the test, and sent in one frame they delete one character: a field whose state the app holds (Terrazzo's URL) takes the select-all only once it has recomposed | fixed, T1c (`text` `replace`, a frame apart) |
+| simulator | whether the device browser has a Chromium was known only after the first link had been handed off | fixed, T1c (`browser` `start`) |
+| simulator | the `browser` command fails under `--browser none` rather than answering `mode: none` (the clients report it as not available) | open |
 | simulator | a command ignores arguments it doesn't know, so a fixture's `network: { type: none }` silently does nothing; the state schema catches it, the simulator doesn't | open |
 | simulator | `:simulator-testing` can't take `--state` fixtures (resolved only by the CLI) | open |
 | simulator | a YAML flow list of plain paths (`include: [instance.yaml, ../oauth/script.yaml]`, the documented form) failed with "include takes paths": its items parse as unquoted JSON literals | fixed, T8 |

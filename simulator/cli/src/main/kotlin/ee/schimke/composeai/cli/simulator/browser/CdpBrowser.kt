@@ -197,7 +197,15 @@ private constructor(
         params.put("button", "left")
         params.put("clickCount", 1)
       }
-      call("Input.dispatchMouseEvent", params, session)
+      try {
+        call("Input.dispatchMouseEvent", params, session)
+      } catch (e: RuntimeException) {
+        // The click handed the app its URL (on the press, or on the release before Chromium
+        // answered it) and the tab was closed: Chromium fails what was left of the click
+        // ("Session with given id not found", "Target closed"). The click did what it was for.
+        if (goneSoon(tab)) return
+        throw e
+      }
     }
   }
 
@@ -250,6 +258,19 @@ private constructor(
     }
     val value = result.optJSONObject("result")?.opt("value")
     return if (value == JSONObject.NULL) null else value
+  }
+
+  /**
+   * Whether [tab] is gone, or goes within [GONE_WAIT_MS]: a call to it can fail before the broker's
+   * close or Chromium's `targetDestroyed` has been seen here.
+   */
+  private fun goneSoon(tab: Int): Boolean {
+    val deadline = System.nanoTime() + GONE_WAIT_MS * 1_000_000
+    while (byTarget.values.any { it.tab == tab }) {
+      if (System.nanoTime() > deadline) return false
+      Thread.sleep(POLL_MS)
+    }
+    return true
   }
 
   private fun stateOf(tab: Int): TabState =
@@ -351,6 +372,8 @@ private constructor(
 
     /** A call's budget: a page script's promise (`eval`) may take a while. */
     private const val CALL_TIMEOUT_MS = 30_000L
+    /** How long a failed call waits to learn that its tab closed. */
+    private const val GONE_WAIT_MS = 2_000L
 
     /** Starts [binary] ([Chromium.launch]) and connects to it. */
     fun start(binary: File, headless: Boolean, listener: BrowserHost.Listener): CdpBrowser {
