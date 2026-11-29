@@ -128,9 +128,11 @@ public class CliSession(
       return listOf(states[device] ?: notStarted)
     }
     // A package no app's name has, on a device whose apps are all `<device>/<package>`: one started
-    // on demand, not yet started. The device itself (no package) is all of its apps.
+    // on demand, not yet started. The device itself (no package) is every JVM it has: the apps
+    // `launch` listed and those started since, on demand.
     if (app.packageName.isNotEmpty()) return listOf(notStarted)
-    return apps
+    return (apps + states.keys)
+      .distinct()
       .filter { it.substringBefore('/') == device }
       .map { states[it] ?: notStarted }
       .ifEmpty { listOf(notStarted) }

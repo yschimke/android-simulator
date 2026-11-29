@@ -330,6 +330,44 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aDeviceWideQueryCountsTheAppsStartedOnDemand() {
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, subprocess, sys
+        def say(m): print(json.dumps(m), flush=True)
+        jvms = []
+        def start(name):
+            jvms.append(subprocess.Popen(["sleep", "60"]))
+            say({"event": "started", "device": name, "pid": jvms[-1].pid})
+        say({"event": "launch", "apps": ["phone/a.b", "phone/c.d"]})
+        start("phone/a.b")
+        start("phone/c.d")
+        say({"event": "ready", "device": "phone/a.b", "package": "a.b"})
+        for line in sys.stdin:
+            c = json.loads(line)
+            if c["cmd"] == "startOnDemand": start("phone/od.app")
+            say({"id": c["id"], "ok": True, "result": {}})
+            if c["cmd"] == "quit":
+                for j in jvms: j.kill()
+                break
+        """
+          .trimIndent(),
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      assertTrue(session.awaitReady(10_000))
+      val device = AppSimulatorApp(AppSimulatorDevice.PHONE, "")
+      assertEquals(2, session.pids(device).size)
+      session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", "startOnDemand") })
+      val all = session.pids(device)
+      assertEquals(3, all.size)
+      assertTrue(all.containsAll(session.pids(AppSimulatorApp(AppSimulatorDevice.PHONE, "od.app"))))
+    }
+  }
+
+  @Test
   fun aCliSessionWithoutAppEventsAnswersForTheWholeSession() {
     CliSession(fakeCli, onEvent = { _, _ -> }).use { session ->
       assertTrue(session.awaitReady(10_000))
