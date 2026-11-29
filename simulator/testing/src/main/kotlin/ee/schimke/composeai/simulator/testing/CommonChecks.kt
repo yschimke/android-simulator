@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.testing
 import java.io.File
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 
 /** How one check came out. */
 public enum class CheckOutcome {
@@ -261,37 +262,29 @@ public class CommonChecks(
 
   /** Permission requests the platform ignores (FINE without COARSE, say), over the run so far. */
   private fun ignoredPermissions(): String {
-    val ignored =
-      sim.events.filter { it.string("event") == "permissions" && it.string("by") == "ignored" }
+    val ignored = permissionResults(sim.events).filter { it.string("by") == "ignored" }
     if (ignored.isNotEmpty()) {
       fail(
-        ignored.joinToString("\n") {
-          "${it["permissions"] ?: it["permission"]}: ${it.string("reason")}"
-        },
+        ignored
+          .distinctBy { it.string("permission") }
+          .joinToString("\n") { "${it.string("permission")}: ${it.string("reason") ?: "ignored"}" },
       )
     }
     return "no permission request was ignored"
   }
 
-  /** Every runtime permission denied, then a fresh start: the app copes without them. */
+  /**
+   * Every runtime permission revoked and denied, then a fresh start: the app copes without them.
+   * `reset` revokes what the app was already granted (on its start, in the navigation sweep) and
+   * clears earlier answers, which `policy` alone would leave in place across the restart.
+   */
   private fun deniedPermissions(): String {
     val mark = sim.mark()
-    sim.permissions("policy" to "deny")
+    sim.permissions("reset" to true, "policy" to "deny")
     sim.command("restart", timeoutMillis = 300_000)
     sim.waitStill(5000)
     shot("permissions-denied")
-    // Asking for each permission the app wants, as it would once it is told no.
-    val requested =
-      sim.events
-        .drop(mark)
-        .filter { it.string("event") == "permissions" }
-        .flatMap { event ->
-          (event["denied"] ?: event["permissions"])
-            ?.let {
-              runCatching { it.jsonArray.mapNotNull { p -> p.toString().trim('"') } }.getOrNull()
-            }
-            .orEmpty()
-        }
+    val requested = permissionResults(sim.events.drop(mark)).mapNotNull { it.string("permission") }
     noErrors(mark, "with every permission denied")
     return if (requested.isEmpty()) "started with every permission denied"
     else "started with every permission denied (asked for: ${requested.distinct().joinToString()})"
@@ -304,6 +297,14 @@ public class CommonChecks(
     sim.command("restart", timeoutMillis = 300_000)
     sim.waitStill()
   }
+
+  /** Each per-permission result of the `permissions` events among [events]. */
+  internal fun permissionResults(events: List<JsonObject>): List<JsonObject> =
+    events
+      .filter { it.string("event") == "permissions" }
+      .flatMap { event ->
+        runCatching { event["results"]!!.jsonArray.map { it.jsonObject } }.getOrDefault(emptyList())
+      }
 
   /**
    * What a user reads on each clickable thing: its own text or description, else the first label

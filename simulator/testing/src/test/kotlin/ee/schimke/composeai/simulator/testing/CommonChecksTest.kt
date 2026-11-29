@@ -46,6 +46,42 @@ class CommonChecksTest {
   }
 
   @Test
+  fun permissionResultsComeFromEachEventsResults() {
+    fun result(permission: String, by: String) = buildJsonObject {
+      put("permission", permission)
+      put("granted", false)
+      put("by", by)
+      put("reason", "$permission by $by")
+    }
+    val events =
+      listOf(
+        buildJsonObject {
+          put("event", "permissions")
+          put("state", "answered")
+          put(
+            "results",
+            JsonArray(
+              listOf(
+                result("android.permission.ACCESS_FINE_LOCATION", "ignored"),
+                result("android.permission.CAMERA", "policy"),
+              ),
+            ),
+          )
+        },
+        buildJsonObject { put("event", "activity") },
+      )
+    val checks = CommonChecks(Simulator(NoSession, EventLog()), File("unused"))
+    val results = checks.permissionResults(events)
+    assertEquals(2, results.size)
+    assertEquals(
+      listOf("android.permission.ACCESS_FINE_LOCATION"),
+      results
+        .filter { it["by"]!!.jsonPrimitive.content == "ignored" }
+        .map { it["permission"]!!.jsonPrimitive.content },
+    )
+  }
+
+  @Test
   fun junitXmlCountsEachOutcomeAndEscapesMessages() {
     val file = File.createTempFile("checks", ".xml").apply { deleteOnExit() }
     writeJUnitXml(
