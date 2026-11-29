@@ -96,6 +96,12 @@ internal class SimulatorSupervisor(
    */
   @Volatile var onStarted: ((Long) -> Unit)? = null
 
+  /**
+   * Called with the exit code when a JVM [onStarted] announced ends while the session goes on: a
+   * replacement that never became ready. The session's own end is [awaitExit].
+   */
+  @Volatile var onStopped: ((Int) -> Unit)? = null
+
   /** The running simulator JVM's pid, or null when none is. */
   val pid: Long?
     get() = current?.process?.takeIf { it.isAlive }?.pid()
@@ -390,6 +396,9 @@ internal class SimulatorSupervisor(
         child.retired = true
         destroyTree(child.process)
         current = null
+        onStopped?.invoke(
+          if (child.process.waitFor(5, TimeUnit.SECONDS)) child.process.exitValue() else -1,
+        )
         // Kept for the next restart, update or reload: the app it came from is gone.
         orphanedData = snapshot ?: restoreFrom?.takeIf { retryingOrphan }
         throw IllegalStateException("${lastFailure}\n${tail()}")

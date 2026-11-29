@@ -232,7 +232,8 @@ class CommonChecksTest {
         def end(name):
             jvms[name].kill()
             say({"event": "exited", "device": name, "code": jvms.pop(name).wait()})
-        say({"event": "launch", "apps": ["phone", "watch", "phone/od.app"]})
+        # As the CLI's: an app started on demand is not among those `launch` lists.
+        say({"event": "launch", "apps": ["phone", "watch"]})
         start("phone")
         start("watch")
         say({"event": "ready", "device": "phone", "package": "p.app"})

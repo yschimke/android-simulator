@@ -103,9 +103,10 @@ public class CliSession(
   /**
    * The states of the JVMs that run [app], or null when the CLI sends no `started` / `exited` (then
    * the whole session answers for every app). An app's `:process` is `<device>/<process>`; an app
-   * sharing its device `<device>/<package>`; else its device's own name, or — an app named by its
-   * device alone with several apps on it — every app of that device. A name with no `started` yet
-   * (an app started on demand, a process not yet asked for) has not started.
+   * sharing its device `<device>/<package>`; else its device's own name, which is the device's
+   * first app; a device's app with no package is every app of that device. A name with no `started`
+   * yet (an app started on demand, which `launch` does not list, a process not yet asked for) has
+   * not started.
    */
   private fun statesOf(app: AppSimulatorApp): List<AppState>? {
     if (states.isEmpty()) return null
@@ -118,7 +119,17 @@ public class CliSession(
     val named = "$device/${app.packageName}"
     if (app.packageName.isNotEmpty() && (named in apps || states.containsKey(named)))
       return listOf(states[named] ?: notStarted)
-    if (device in apps || states.containsKey(device)) return listOf(states[device] ?: notStarted)
+    if (device in apps || states.containsKey(device)) {
+      // The device's own name is its first app: another package (one started on demand, which
+      // `launch` does not list) has not started until its own name has.
+      val first = readyByName[device]
+      if (app.packageName.isNotEmpty() && first != null && first != app.packageName)
+        return listOf(notStarted)
+      return listOf(states[device] ?: notStarted)
+    }
+    // A package no app's name has, on a device whose apps are all `<device>/<package>`: one started
+    // on demand, not yet started. The device itself (no package) is all of its apps.
+    if (app.packageName.isNotEmpty()) return listOf(notStarted)
     return apps
       .filter { it.substringBefore('/') == device }
       .map { states[it] ?: notStarted }

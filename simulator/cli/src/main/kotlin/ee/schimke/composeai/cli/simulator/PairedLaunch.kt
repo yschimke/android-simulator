@@ -87,9 +87,14 @@ internal class PairedLaunch(
     }
   }
 
-  /** With the control channel, each JVM [supervisor] starts for [name] is a `started` event. */
+  /**
+   * With the control channel, each JVM [supervisor] starts for [name] is a `started` event, and one
+   * a failed restart leaves dead an `exited`.
+   */
   private fun announce(name: String, supervisor: SimulatorSupervisor) {
-    if (control) supervisor.onStarted = { pid -> output(startedEvent(name, pid)) }
+    if (!control) return
+    supervisor.onStarted = { pid -> output(startedEvent(name, pid)) }
+    supervisor.onStopped = { code -> output(exitedEvent(name, code)) }
   }
 
   fun run(): Int {
