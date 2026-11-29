@@ -165,6 +165,8 @@ public final class Session {
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
     this.displays = new Displays(app, navigator, protocol);
+    // A glasses app's phone half: its glasses are connected, for it to project onto.
+    if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
     this.notifications = new NotificationStream(app, navigator, protocol);
     this.wear = WearSystemUi.create(app, navigator, protocol, notifications);
     this.wearStatusBar = WearStatusBar.create(app, wear);

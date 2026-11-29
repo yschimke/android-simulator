@@ -167,6 +167,36 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `a required automotive feature, or a car app service with no launcher, makes a car app`() {
+    val automotive =
+      ManifestSignals.read(
+        manifest(Element("uses-feature", mapOf("name" to "android.hardware.type.automotive"))),
+      )
+    assertEquals(ApkFormFactor.CAR, ApkFormFactor.classify(automotive, emptySequence()))
+
+    val carService =
+      ManifestSignals.Component(
+        "service",
+        "com.example.CarService",
+        actions = listOf(ApkFormFactor.CAR_APP_SERVICE),
+      )
+    val carOnly = ManifestSignals(components = listOf(carService))
+    assertEquals(ApkFormFactor.CAR, ApkFormFactor.classify(carOnly, emptySequence()))
+
+    // A phone app that adds Android Auto stays a phone; `--form-factor car` shows its car screen.
+    val launcher =
+      ManifestSignals.Component(
+        "activity",
+        "com.example.Main",
+        actions = listOf("android.intent.action.MAIN"),
+        categories = listOf("android.intent.category.LAUNCHER"),
+      )
+    val phoneWithAuto = ManifestSignals(components = listOf(launcher, carService))
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(phoneWithAuto, emptySequence()))
+    assertEquals("w1024dp-h768dp-land-car-mdpi", ApkFormFactor.byId("car")?.qualifiers)
+  }
+
+  @Test
   fun `form factors are named for the flag`() {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
     assertEquals(null, ApkFormFactor.byId("tv"))

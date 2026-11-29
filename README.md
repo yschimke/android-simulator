@@ -1,8 +1,9 @@
 # android-simulator
 
-Run Android and Wear OS APKs directly on the JVM via Robolectric's simulator — with a desktop
-window, a JSON-lines `--control stdio` channel for agents, virtual ADB/gRPC device hosting,
-paired phone + watch Data Layer, live reload, and desktop host builds of native libraries.
+Run Android, Wear OS, car, AI-glasses and Android XR APKs directly on the JVM via Robolectric's
+simulator — with a desktop window, a JSON-lines `--control stdio` channel for agents, virtual
+ADB/gRPC device hosting, paired phone + watch Data Layer, live reload, and desktop host builds of
+native libraries.
 
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
 [`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
@@ -41,6 +42,7 @@ own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
 - `simulator/wearable` — paired phone + Wear OS Wearable Data Layer and companion shadows.
 - `simulator/mobile` — phone launcher, system UI, lock screen, AppWidget hosting.
 - `simulator/wear` — Wear OS launcher, tiles, watch faces, Watch Face Push, complications.
+- `simulator/car` — a Car App Library templates host for the car form factor.
 - `simulator/gms-auth` — Google Play services Auth & Identity simulation.
 - `simulator/firebase*` — Firebase services, emulator wiring, messaging, and telemetry hosts.
 - `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and module assembly.

@@ -384,7 +384,7 @@ JVM's verifier does not.
 ## Form factors
 
 `launch` reads the APK's binary manifest and its dex for the device it was built for, and picks the
-display and the input that device has. `--form-factor phone|wear|glimmer|xr` overrides the
+display and the input that device has. `--form-factor phone|wear|glimmer|xr|car` overrides the
 detection, `--qualifiers` the display.
 
 | Form factor | Detected by | Display | Input beyond touch |
@@ -393,6 +393,7 @@ detection, `--qualifiers` the display.
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
 | glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w960dp-h720dp-land-mdpi`, the AI-glasses display the Glimmer previews use (30 pixels per degree at density 1) | |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h720dp-land-mdpi`, a Home Space panel | |
+| car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
 qualifiers, so `Configuration.isScreenRound()` and the `watch` UI mode read as on a watch and Wear
@@ -407,7 +408,15 @@ deliver them as touches.
 pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
-as with `--form-factor glimmer` on an app without one, the launcher is. The glasses' touchpad is not
+as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
+(`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
+connected: a virtual device named `ProjectionDevice` with one display, `ProjectionDisplay`
+(960×720 at density 1), which is what Jetpack XR's `ProjectedContext` looks for. So
+`isProjectedDeviceConnected` reads true, `createProjectedActivityOptions` names that display, and
+the phone half's "show on glasses" starts the projected activity there, beside the phone, where
+`screenshot` (`"display":"all"`), `tap` and `hierarchy` reach it by its display id. The glasses'
+camera, microphone and their own system services and permissions are not simulated
+(`createProjectedDeviceContext` returns a context whose services are the phone's). The glasses' touchpad is not
 simulated yet: Glimmer navigates by moving focus, and in the simulator neither a touch-navigation
 stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a Glimmer list; the window's
 Compose view never took input focus.
@@ -416,6 +425,38 @@ Compose view never took input focus.
 asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
 branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
 `Orbiter` included, composes with no XR runtime on the classpath.
+
+An `xr` launch also reports the Jetpack XR system features (`android.software.xr.api.spatial` and
+`android.software.xr.api.openxr`), which `LocalSpatialConfiguration.hasXrSpatialFeature` reads: an
+app then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
+XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
+in Home Space. Full Space, `Subspace` / `SpatialPanel` layout, anchors and ARCore, and Meta's
+Spatial SDK (Quest apps, which need Horizon OS's native runtime) are not simulated.
+
+**Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
+display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
+app (Android Auto, or AAOS templates) has no activity to start: the simulator is its templates host
+(`:simulator-car`'s `CarHostActivity`, started in place of a launcher). It binds the app's
+`CarAppService` and speaks the library's host AIDL in process — the handshake at the app's latest
+car API level, `onAppCreate` / start / resume, then the `app` manager's template — with the app's
+own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
+sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
+views: the header (its back or app-icon action, title and end actions), the action strip, rows
+with their texts and toggles, grid items, and actions. A tap sends the item's click (or a toggle's
+checked change) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
+`invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
+`samples/car` is a small app to try it on.
+
+Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
+at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
+`SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); media apps (`MediaBrowserService`, which
+Android Auto draws itself); and host validation — the host's package is
+`ee.schimke.composeai.simulator.carhost`, which a validator that allow-lists Android Auto's and
+AAOS's signed hosts rejects, so an app needs `HostValidator.ALLOW_ALL_HOSTS_VALIDATOR` in the
+build it runs here. A phone app that also has a `CarAppService` runs its phone UI by default;
+`--form-factor car` shows its car screen instead.
 
 ## The control channel
 
