@@ -45,6 +45,9 @@ final class SimulatorCookieManager extends RoboCookieManager {
   void started(Chromium browser) {
     List<String[]> pending;
     synchronized (early) {
+      // Every WebView's page reports the shared context's start; only the first hands it the
+      // early cookies. A later one must not touch the cookies kept aside while refused.
+      if (live != null) return;
       pending = new ArrayList<>(early);
       early.clear();
       live = browser;

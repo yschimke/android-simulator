@@ -116,6 +116,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private Bitmap frame;
   private volatile String url;
   private volatile String originalUrl;
+  /** loadDataWithBaseURL's {base URL, history URL}, until that load commits. */
+  private String[] historyUrl;
   private volatile String title = "";
   private volatile int progress = 100;
   private volatile boolean canGoBack;
@@ -540,6 +542,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     }
     url = target;
     originalUrl = target;
+    historyUrl = null;
     Map<String, String> sent = headers == null ? Map.of() : new HashMap<>(headers);
     run(t -> t.navigate(target, new WebViewTab.Load(sent, null, null)));
   }
@@ -547,6 +550,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private void post(String target, byte[] body) {
     url = target;
     originalUrl = target;
+    historyUrl = null;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null, body)));
   }
 
@@ -559,6 +563,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                 + Base64.getEncoder().encodeToString(utf8(data));
     url = target;
     originalUrl = target;
+    historyUrl = null;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null)));
   }
 
@@ -585,6 +590,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
             : utf8(data == null ? "" : data);
     url = historyUrl != null && !historyUrl.isEmpty() ? historyUrl : baseUrl;
     originalUrl = url;
+    // The page loads at the base URL; the app named its history entry: that is its original URL.
+    this.historyUrl = historyUrl != null && !historyUrl.isEmpty() ? new String[] {baseUrl, url} : null;
     String contentType = mime.contains("charset") ? mime : mime + "; charset=utf-8";
     run(t -> t.navigate(baseUrl, new WebViewTab.Load(null, body, contentType)));
   }
@@ -1038,7 +1045,13 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         () -> {
           if (destroyed) return;
           url = started;
-          originalUrl = original;
+          String[] synthetic = historyUrl;
+          if (synthetic != null && synthetic[0].equals(started)) {
+            originalUrl = synthetic[1];
+          } else {
+            originalUrl = original;
+          }
+          historyUrl = null;
           title = "";
           WebViewClient now = client;
           if (now != null) now.onPageStarted(view, started, null);

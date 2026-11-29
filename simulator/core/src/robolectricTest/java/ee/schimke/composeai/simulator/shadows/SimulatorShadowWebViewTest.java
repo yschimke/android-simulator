@@ -400,6 +400,39 @@ public class SimulatorShadowWebViewTest {
   }
 
   @Test
+  public void refusedCookiesSurviveAnotherWebViewOpening() {
+    CookieManager cookies = CookieManager.getInstance();
+    load(base + "/");
+    cookies.removeAllCookies(null);
+    cookies.setCookie(base, "fromApp=2; path=/");
+    cookies.setAcceptCookie(false);
+    WebView second = new WebView(activity);
+    try {
+      // The second WebView's page is open once a script runs in it: the context has been told
+      // it started again by then.
+      String[] ran = new String[1];
+      second.evaluateJavascript("1", value -> ran[0] = value);
+      await("the second WebView's page", () -> ran[0] != null);
+      assertEquals("the kept cookies", "fromApp=2", cookies.getCookie(base + "/"));
+    } finally {
+      second.destroy();
+      cookies.setAcceptCookie(true);
+    }
+    load(base + "/cookie");
+    assertEquals("restored and sent", "fromApp=2", webView.getTitle());
+    cookies.removeAllCookies(null);
+  }
+
+  @Test
+  public void loadDataWithBaseUrlKeepsItsHistoryUrlAsTheOriginal() {
+    events.clear();
+    webView.loadDataWithBaseURL(
+        base + "/", "<title>data</title>", "text/html", null, "https://history.example/entry");
+    awaitEvent("finished " + base + "/");
+    assertEquals("https://history.example/entry", webView.getOriginalUrl());
+  }
+
+  @Test
   public void blockNetworkLoadsFailsTheLoad() {
     webView.getSettings().setBlockNetworkLoads(true);
     String url = base + "/";
