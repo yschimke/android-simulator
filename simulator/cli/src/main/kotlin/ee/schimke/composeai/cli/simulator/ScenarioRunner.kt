@@ -179,6 +179,8 @@ internal object ScenarioRunner {
     browserMode: String = BROWSER_NONE,
     /** Steps run before the scenario's own: a matrix cell's locale and theme ([ScenarioMatrix]). */
     prologue: List<JsonObject> = emptyList(),
+    /** The topology's device aliases (a package for its app), once the launch has made them. */
+    deviceAliases: () -> Map<String, String> = { emptyMap() },
     launchRunner: (input: java.io.Reader, output: (String) -> Unit) -> Int,
   ): Int {
     val parsed = parseScenarioFile(scenarioFile)
@@ -203,6 +205,7 @@ internal object ScenarioRunner {
           transport = transport,
           expectedDevices = expectedDevices,
           browserMode = browserMode,
+          deviceAliases = deviceAliases,
         )
       } finally {
         runCatching { transport.close() }
@@ -219,9 +222,10 @@ internal object ScenarioRunner {
     transport: Transport,
     expectedDevices: Int = 1,
     browserMode: String = BROWSER_NONE,
+    deviceAliases: () -> Map<String, String> = { emptyMap() },
   ): ScenarioReport {
     reportDir.mkdirs()
-    val phone = ScenarioPhoneSteps(transport, browserMode)
+    val phone = ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases)
     val startNs = System.nanoTime()
     val snapshots = LinkedHashMap<String, SnapshotRecord>()
     val stepOutcomes = mutableListOf<StepOutcome>()
