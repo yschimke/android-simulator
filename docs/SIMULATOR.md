@@ -749,9 +749,12 @@ The emulator's extended controls, over the same channel. Every display command i
 configuration change made as a device makes one: Robolectric's display and resources change, then
 the top activity gets `onConfigurationChanged` if its manifest `configChanges` covers what changed
 (`screenSize|smallestScreenSize|screenLayout|orientation` for a resize), and is recreated
-otherwise. A resize derives the smallest width, the `small`…`xlarge` and `long` buckets and the
-orientation from the new size, as the framework does (Robolectric's `+` merge would keep the old
-ones); locale, night mode and density carry over. Each reply is the `display` object.
+otherwise, through the app's `AppComponentFactory` (an activity Metro or Dagger constructs has no
+no-argument constructor) and keeping its `ViewModel`s. A resize derives the smallest width, the
+`small`…`xlarge` and `long` buckets and the orientation from the new size, as the framework does
+(Robolectric's `+` merge would keep the old ones); locale, night mode and density carry over. Each
+reply is the `display` object. [`samples/adaptive`](../samples/adaptive) is a responsive,
+fold-aware app to try them on.
 
 The presets are Android Studio's reference devices: `phone` 411×891dp, `foldable` 673×841dp open
 with a flat vertical fold, `foldable-folded` its 411×891dp outer screen with none, `tablet`

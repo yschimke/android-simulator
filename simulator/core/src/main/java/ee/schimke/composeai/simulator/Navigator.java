@@ -262,6 +262,37 @@ public final class Navigator {
     }
   }
 
+  /**
+   * The default display's configuration changed to [config] (a resize, rotation, fold or density
+   * change): [top] gets it through {@code onConfigurationChanged} when its manifest {@code
+   * configChanges} covers the change, and is otherwise re-created, keeping what a configuration
+   * change keeps. Robolectric's {@code configurationChange} re-creates through the activity's
+   * no-argument constructor, past the app's factory, so for an app with a factory (Metro, Dagger,
+   * Koin: constructor injection) an unhandled change re-creates through the factory here instead.
+   */
+  void defaultDisplayChanged(Entry top, Configuration config, DisplayMetrics metrics) {
+    if (!top.system && factory().getClass() != AppComponentFactory.class) {
+      Activity activity = top.activity();
+      Configuration current = ReflectionHelpers.getField(activity, "mCurrentConfig");
+      int changes = current != null ? current.diff(config) : ~0;
+      // As Robolectric's filterConfigChanges: no manifest declares the window configuration
+      // (ActivityInfo.CONFIG_WINDOW_CONFIGURATION, hidden).
+      changes &= ~0x20000000;
+      int handled = 0;
+      try {
+        handled =
+            app.getPackageManager().getActivityInfo(activity.getComponentName(), 0).configChanges;
+      } catch (PackageManager.NameNotFoundException e) {
+        // Not in the manifest: handles nothing.
+      }
+      if (changes != 0 && (handled & changes) != changes) {
+        relaunch(top, true);
+        return;
+      }
+    }
+    top.controller.configurationChange(config, metrics);
+  }
+
   /** Destroys [entry]'s activity and creates it again in its place, from its saved state. */
   private void relaunch(Entry entry) {
     relaunch(entry, false);

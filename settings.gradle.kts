@@ -123,6 +123,10 @@ project(":simulator-cli").projectDir = file("simulator/cli")
 // An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
+// A responsive, fold-aware app for the display and fold commands, not part of the published
+// simulator.
+include(":samples:adaptive")
+
 // The desktop mode's test app (`--desktop`), not part of the published simulator.
 include(":samples:desktop")
 

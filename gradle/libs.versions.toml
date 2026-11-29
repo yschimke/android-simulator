@@ -2,6 +2,8 @@
 # host-natives/verify (FilamentTest, GraphicsPathCheck) only.
 androidx-collection = "1.7.0"
 android-emulator-proto = "32.5.2"
+# samples/adaptive only.
+androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha24"
 composeai-contracts = "3.47.0"
 grpc = "1.85.1"
@@ -42,6 +44,12 @@ androidx-activity = { module = "androidx.activity:activity", version.ref = "acti
 play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version = "19.0.0" }
 compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "compose-bom-stable" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
+androidx-window = { module = "androidx.window:window", version.ref = "androidx-window" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-material3-adaptive = { module = "androidx.compose.material3.adaptive:adaptive" }
+compose-material3-adaptive-layout = { module = "androidx.compose.material3.adaptive:adaptive-layout" }
+compose-material3-adaptive-navigation = { module = "androidx.compose.material3.adaptive:adaptive-navigation" }
+compose-material3-adaptive-navigation-suite = { module = "androidx.compose.material3:material3-adaptive-navigation-suite" }
 compose-ui = { module = "androidx.compose.ui:ui" }
 android-emulator-proto = { module = "com.android.tools.emulator:proto", version.ref = "android-emulator-proto" }
 # Signs the APKs of :simulator-core's signing-certificate tests; its version follows AGP's.
