@@ -711,8 +711,9 @@ uninstall), the cloud's Block Store entries and no restore key, since an uninsta
 the application starts, and, for an app with a full-backup `android:backupAgent`, its
 `onRestoreFinished` called first, where the Restore Credentials guide reads the restore key (the
 reply's `startup.restoreAgent`), once the keystore and Play services' Block Store and Restore
-Credentials are ready. A restore without `from` that fails to start keeps its backup set, and the
-next `restart` restores from it. Without `from`, `restore` takes a backup now (`transport`) and
+Credentials are ready. An agent that throws makes the restore fail (`startup.restoreError`). A
+restore without `from` that fails to start or restore keeps its backup set, and the next `restart`
+restores from it. Without `from`, `restore` takes a backup now (`transport`) and
 restores from it. A `restart` keeps Play services' data too, as the same device does.
 
 ```

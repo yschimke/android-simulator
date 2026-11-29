@@ -340,6 +340,10 @@ final class AppBackup {
     } catch (Throwable e) {
       System.err.println("compose-preview: the app's backup agent " + agent + " failed: " + e);
       e.printStackTrace();
+      // An incomplete restore, as a failed file copy is: startup.restoreError, so the CLI keeps
+      // the backup set for another try rather than deleting the only copy.
+      System.setProperty(
+          Startup.RESTORE_ERROR_PROPERTY, "the backup agent " + agent + " failed: " + e);
       return agent + " (failed: " + e + ")";
     }
   }
