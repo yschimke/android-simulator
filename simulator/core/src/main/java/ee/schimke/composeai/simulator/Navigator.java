@@ -1945,6 +1945,12 @@ public final class Navigator {
     return binder;
   }
 
+  /** The running instance of the service [component] names, or null when it is not running. */
+  public Service runningService(ComponentName component) {
+    Running running = services.get(component);
+    return running == null ? null : running.controller.get();
+  }
+
   JSONObject unbindService(Intent intent) {
     ComponentName component = resolveService(intent);
     Running running = services.get(component);
