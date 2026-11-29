@@ -64,6 +64,18 @@ final class PendingIntents {
       return json.put("kind", "broadcast").put("result", navigator.broadcast(last)).object();
     }
     if (shadow.isService() || shadow.isForegroundService()) {
+      // One of the app's services that another of its processes runs (android:process), or
+      // another app's: started there, through the app's own process-aware startService.
+      if (DeviceServices.ownerOf(last) != null) {
+        android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        android.content.ComponentName started =
+            shadow.isForegroundService()
+                ? app.startForegroundService(last)
+                : app.startService(last);
+        return json.put("kind", "service")
+            .put("result", started == null ? null : started.flattenToString())
+            .object();
+      }
       return json.put("kind", "service").put("result", navigator.startService(last)).object();
     }
     throw new IllegalStateException("unknown PendingIntent kind for " + last);

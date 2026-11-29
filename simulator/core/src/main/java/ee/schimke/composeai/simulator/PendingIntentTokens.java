@@ -227,7 +227,8 @@ public final class PendingIntentTokens {
   }
 
   private static PendingIntent standIn(String token, String owner) {
-    Application context = app;
+    // Before Session serves (a provider's answer to Application.onCreate): the app itself.
+    Application context = app != null ? app : org.robolectric.RuntimeEnvironment.getApplication();
     if (context == null) throw new IllegalStateException("no app to hold " + token);
     PendingIntent pending =
         PendingIntent.getBroadcast(
