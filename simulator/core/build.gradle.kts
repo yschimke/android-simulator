@@ -47,6 +47,8 @@ val androidxStubs: SourceSet = sourceSets.create("androidxStubs")
 
 dependencies {
   compileOnly(androidxStubs.output)
+  // Finding, launching and driving the host Chromium of `--browser device` (and `--browser host`).
+  api(project(":simulator-chromium"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
     listOf(

@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.browser
 
+import ee.schimke.composeai.chromium.Chromium
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -114,9 +115,9 @@ class BrowserLinksTest {
 
   @Test
   fun `the sandbox is off where it cannot start`() {
-    assertTrue(HostChromium.sandboxUnavailable("root") { false })
+    assertTrue(Chromium.sandboxUnavailable("root", null))
     // A runner's user, on Ubuntu with unprivileged user namespaces restricted.
-    assertTrue(HostChromium.sandboxUnavailable("runner") { true })
-    assertFalse(HostChromium.sandboxUnavailable("runner") { false })
+    assertTrue(Chromium.sandboxUnavailable("runner", "1\n"))
+    assertFalse(Chromium.sandboxUnavailable("runner", "0\n"))
   }
 }

@@ -161,6 +161,8 @@ internal class BrowserBroker(
       event("closed") {
         put("tab", tab)
         put("reason", reason)
+        // As in device mode: whether the tab handed the app a URL.
+        put("returned", reason == CLOSED_RETURNED)
       },
     )
   }

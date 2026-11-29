@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.browser
 
+import ee.schimke.composeai.chromium.WebSchemes
 import java.net.URLDecoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,32 +21,11 @@ internal object BrowserLinks {
   /** Core's `Intents` name for `FLAG_ACTIVITY_NEW_TASK`: a browser starts a link in a new task. */
   const val FLAG_NEW_TASK = "NEW_TASK"
 
-  /** Schemes the browser loads, or that never leave it: no intent for these. */
-  private val BROWSER_SCHEMES =
-    setOf(
-      "http",
-      "https",
-      "about",
-      "data",
-      "blob",
-      "javascript",
-      "file",
-      "filesystem",
-      "ws",
-      "wss",
-      "chrome",
-      "chrome-error",
-      "chrome-extension",
-      "chrome-untrusted",
-      "devtools",
-      "view-source",
-    )
-
-  /** Whether [url] is one the browser loads itself (`http(s)`, `about:` and the like). */
-  fun loadsItself(url: String): Boolean {
-    val scheme = schemeOf(url) ?: return true
-    return scheme in BROWSER_SCHEMES
-  }
+  /**
+   * Whether [url] is one the browser loads itself (`http(s)`, `about:` and the like,
+   * [WebSchemes.WEB]), or has no scheme: no intent for these.
+   */
+  fun loadsItself(url: String): Boolean = WebSchemes.isWeb(url)
 
   /** The scheme of [url], lower case; null when it has none. */
   fun schemeOf(url: String): String? {

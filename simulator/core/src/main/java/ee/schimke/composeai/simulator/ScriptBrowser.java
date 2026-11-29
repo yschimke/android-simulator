@@ -251,6 +251,8 @@ final class ScriptBrowser {
     Protocol.Json json =
         new Protocol.Json()
             .put("id", request.id)
+            // The name the device and host modes give a page; `id` is what `answer` names.
+            .put("tab", request.id)
             .put("mode", mode)
             .put("url", String.valueOf(request.intent.getData()))
             .put("customTab", request.intent.hasExtra(EXTRA_CUSTOM_TABS_SESSION))

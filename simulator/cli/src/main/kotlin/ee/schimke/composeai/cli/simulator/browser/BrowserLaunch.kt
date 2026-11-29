@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator.browser
 
+import ee.schimke.composeai.chromium.ChromiumFinder
 import ee.schimke.composeai.cli.simulator.SimulatorSupervisor
 import ee.schimke.composeai.cli.simulator.desktop.DeviceLink
 import java.util.concurrent.CompletableFuture
@@ -13,8 +14,8 @@ internal object BrowserLaunch {
   private const val HANDOFF_MARKER = "\"event\":\"handoff\""
 
   /**
-   * The broker for a launch: its browser is the host's Chromium ([HostChromium.find]), headless
-   * when [headless]; its events go to [emit].
+   * The broker for a launch: its browser is the host's Chromium ([ChromiumFinder]), headless when
+   * [headless]; its events go to [emit].
    */
   fun broker(
     headless: Boolean,
@@ -27,9 +28,9 @@ internal object BrowserLaunch {
       emit = emit,
       browser = { listener ->
         val binary =
-          HostChromium.find()
+          ChromiumFinder.find()
             ?: throw IllegalStateException(
-              "no Chromium, Chrome or Edge found: install one, or set ${HostChromium.BINARY_ENV}",
+              "no Chromium, Chrome or Edge found: install one, or set ${ChromiumFinder.BINARY_ENV}",
             )
         CdpBrowser.start(binary, headless, listener)
       },
