@@ -47,6 +47,8 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(200, self.sim.exchanges()[0]["code"])
         self.assertEqual({"id": 1, "redacted": True}, self.sim.exchange(1))
         self.assertEqual(os.path.abspath("out/n.har"), self.sim.save_har("out/n.har"))
+        self.assertTrue(self.sim.start_pcap("out/n.pcapng")["capturing"])
+        self.assertEqual({"capturing": False, "stop": True, "summary": True}, self.sim.stop_pcap(True))
 
     def test_labels_resolve_to_text_then_description_then_contained_text(self):
         self.assertEqual("Sign in", self.sim.find("Sign in")[0]["text"])

@@ -961,6 +961,8 @@ public final class Session {
         }
       case "http":
         return HttpInspector.command(c);
+      case "pcap":
+        return pcap(c);
       case "inspector":
         return WindowZoom.openTool(c.getString("open"));
       case "hierarchy":
@@ -2135,6 +2137,31 @@ public final class Session {
   }
 
   /** A file a command writes: a host path, or a device path when the shell translation says so. */
+  /**
+   * The control channel's {@code pcap}: {@code path} starts a Wireshark capture there, {@code
+   * stop} ends it, neither reports; {@code summary} adds {@code tshark}'s view of the file when
+   * {@code tshark} is installed.
+   */
+  private JSONObject pcap(JSONObject c) throws Exception {
+    java.util.Map<String, Object> state;
+    if (c.optBoolean("stop", false)) {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.stop();
+    } else if (c.has("path")) {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.start(outputFile(c));
+    } else {
+      state = ee.schimke.composeai.simulator.net.PcapCapture.state();
+    }
+    Protocol.Json out = new Protocol.Json();
+    for (java.util.Map.Entry<String, Object> e : state.entrySet()) out.put(e.getKey(), e.getValue());
+    if (c.optBoolean("summary", false) && state.get("path") != null) {
+      String summary =
+          ee.schimke.composeai.simulator.net.Tshark.summary(new File((String) state.get("path")));
+      out.put("tshark", summary != null);
+      out.put("summary", summary != null ? summary : "tshark is not installed: open the file in Wireshark");
+    }
+    return out.object();
+  }
+
   private File outputFile(JSONObject c) throws JSONException {
     String path = c.getString("path");
     // `screencap -p s.png` or `/sdcard/s.png` writes on the "device", where a later pull by the
