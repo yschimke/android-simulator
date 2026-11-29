@@ -101,15 +101,15 @@ public data class SandboxPolicy(
         }
       }
       // The JDK behind the java binary (bin/java → its home), as it really is.
-      arguments
-        .firstOrNull()
-        ?.let { File(it) }
-        ?.takeIf { it.isFile }
-        ?.let { java ->
-          val home = java.canonicalFile.parentFile?.parentFile
-          if (home != null && File(home, "lib").isDirectory) found += home
-        }
+      arguments.firstOrNull()?.let { jdkOf(File(it)) }?.let { found += it }
       return found
+    }
+
+    /** The JDK a `java` binary belongs to (`bin/java` → its home), through symlinks; or null. */
+    public fun jdkOf(java: File): File? {
+      if (!java.isFile) return null
+      val home = java.canonicalFile.parentFile?.parentFile ?: return null
+      return home.takeIf { File(it, "lib").isDirectory }
     }
   }
 }

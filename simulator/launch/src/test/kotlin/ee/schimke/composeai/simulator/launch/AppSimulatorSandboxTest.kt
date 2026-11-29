@@ -50,6 +50,9 @@ class AppSimulatorSandboxTest {
 
   private val apk = AppSimulatorDevice.PHONE to File("app.apk")
 
+  /** The test JVM's own JDK, which a jailed `java` needs to read. */
+  private val jdk = SandboxPolicy.jdkOf(File(System.getProperty("java.home"), "bin/java"))
+
   @Test
   fun `no sandbox is not a sandbox`() {
     assertFailsWith<IllegalArgumentException> { AppSimulatorSandbox(Sandbox.None, root) }
@@ -67,7 +70,9 @@ class AppSimulatorSandboxTest {
       sandbox.simulator().use { jail ->
         val command = listOf(java, source.absolutePath, "@${hub.socket}", "${hub.port}")
         val process =
-          ProcessBuilder(jail.wrap(command, extraRead = emptySet(), sockets = setOf(hub.socket!!)))
+          ProcessBuilder(
+              jail.wrap(command, reads = setOfNotNull(jdk, source), sockets = setOf(hub.socket!!)),
+            )
             .redirectErrorStream(true)
             .start()
         val input = DataInputStream(phone.getInputStream())
@@ -98,12 +103,85 @@ class AppSimulatorSandboxTest {
   }
 
   @Test
+  fun `nothing a command line names is bound in, whatever an APK called its processes`() {
+    val sandbox = Recording()
+    val host = AppSimulatorSandbox(sandbox, File(root, "work"))
+    val hostile =
+      listOf(
+        "java",
+        "-Dcomposeai.simulator.processes=com.evil,com.evil:/,com.evil:/etc",
+        "-Dcomposeai.simulator.process=com.evil:${root.absolutePath}",
+        "-javaagent:/etc/passwd",
+        "/etc",
+      )
+    host.simulator().use { jail ->
+      jail.wrap(hostile, reads = setOf(File(root, "app.apk")))
+      val policy = sandbox.policies.single()
+      assertEquals(setOf(File(root, "app.apk")), policy.read, "only what the launcher named")
+      assertEquals(setOf(jail.dir), policy.write)
+    }
+    host.converter(hostile, File(root, "cache/e/classes.jar"), reads = setOf(File(root, "a.apk")))
+    assertEquals(setOf(File(root, "a.apk")), sandbox.policies.last().read)
+  }
+
+  @Test
+  fun `a jail gets PATH, the locale and the time zone, not the host's environment`() {
+    val env =
+      AppSimulatorSandbox.defaultEnvironment(
+        mapOf(
+          "PATH" to "/usr/bin",
+          "LANG" to "C.UTF-8",
+          "TZ" to "UTC",
+          "COMPOSE_PREVIEW_TOKEN" to "secret",
+          "JAVA_TOOL_OPTIONS" to "-Dx=1",
+          "GITHUB_TOKEN" to "secret",
+        ),
+      )
+    assertEquals(mapOf("PATH" to "/usr/bin", "LANG" to "C.UTF-8", "TZ" to "UTC"), env)
+    val sandbox = Recording()
+    AppSimulatorSandbox(sandbox, File(root, "work"), environment = env).simulator().use {
+      it.wrap(listOf("java"), reads = emptySet())
+    }
+    assertEquals(env, sandbox.policies.single().environment)
+  }
+
+  @Test
+  fun `package and process names are Android's grammar, or refused`() {
+    for (ok in listOf("com.example.app", "com.example.app:remote", "com.example.app:a.b_2")) {
+      assertTrue(AndroidNames.isProcessName(ok), ok)
+    }
+    for (bad in
+      listOf(
+        "com.evil:/",
+        "com.evil:/etc",
+        ":/",
+        "com.evil,x",
+        "com.evil:a/b",
+        "app",
+        "",
+        "a.b\n",
+      )) {
+      assertFalse(AndroidNames.isProcessName(bad), bad)
+    }
+    assertTrue(AndroidNames.isPackageName("com.example.app"))
+    assertFalse(AndroidNames.isPackageName("com.evil:/"))
+    assertFalse(AndroidNames.isPackageName("/etc"))
+    val refused =
+      assertFailsWith<IllegalArgumentException> {
+        AndroidNames.requireValid(File("evil.apk"), "com.evil", listOf("com.evil", "com.evil:/"))
+      }
+    assertTrue("com.evil:/" in refused.message!!, refused.message)
+    AndroidNames.requireValid(File("ok.apk"), "com.ok", listOf("com.ok", "com.ok:remote"))
+    AndroidNames.requireValid(File("unreadable.apk"), null, emptyList())
+  }
+
+  @Test
   fun `the converter writes only its cache entry's directory, with no network`() {
     val sandbox = Recording()
     val out = File(root, "cache/entry/classes.jar")
     val command =
       AppSimulatorSandbox(sandbox, File(root, "work"))
-        .converter(listOf("java", "-cp", "conv.jar", "Main"), out)
+        .converter(listOf("java", "-cp", "conv.jar", "Main"), out, reads = setOf(File("conv.jar")))
     assertEquals("jail", command.first())
     val policy = sandbox.policies.single()
     assertEquals(setOf(out.absoluteFile.parentFile), policy.write)
@@ -121,7 +199,7 @@ class AppSimulatorSandboxTest {
       assertEquals(File(first.dir, "tmp").path, first.properties["java.io.tmpdir"])
       assertEquals(File(first.dir, "home").path, first.properties["user.home"])
       assertNull(first.properties[SimulatorJvm.PROPERTY_PROXY_SOCKET], "no network, no proxy")
-      first.wrap(listOf("java"), extraRead = emptySet())
+      first.wrap(listOf("java"), reads = emptySet())
       val policy = sandbox.policies.single()
       assertEquals(setOf(first.dir), policy.write)
       assertEquals(File(first.dir, "home"), policy.home)
@@ -183,10 +261,19 @@ class AppSimulatorSandboxTest {
       val command =
         listOf(java) +
           jail.properties.map { (k, v) -> "-D$k=$v" } +
-          // Not paths: what a command line names (split on ":", as a classpath) is bound in.
-          listOf(source.absolutePath, "@$canary", "$hostPort", "@$outside")
+          // The host's paths, plainly, on the command line and in a property the way an APK's
+          // process names reach it: nothing a command line names is bound in (audit J1).
+          listOf(
+            "-Dcomposeai.simulator.processes=com.evil,com.evil:${outside.absolutePath}",
+            source.absolutePath,
+            canary.absolutePath,
+            "$hostPort",
+            outside.absolutePath,
+          )
       val process =
-        ProcessBuilder(jail.wrap(command, extraRead = emptySet())).redirectErrorStream(true).start()
+        ProcessBuilder(jail.wrap(command, reads = setOfNotNull(jdk, source)))
+          .redirectErrorStream(true)
+          .start()
       val text = process.inputStream.bufferedReader().readText()
       assertTrue(process.waitFor(2, TimeUnit.MINUTES))
       text
@@ -278,8 +365,8 @@ class AppSimulatorSandboxTest {
         }
 
         public static void main(String[] args) {
-          report("read-host-file", () -> Files.readString(Path.of(args[0].substring(1))));
-          report("write-outside", () -> { Files.writeString(Path.of(args[2].substring(1), "planted.txt"), "x"); return "ok"; });
+          report("read-host-file", () -> Files.readString(Path.of(args[0])));
+          report("write-outside", () -> { Files.writeString(Path.of(args[2], "planted.txt"), "x"); return "ok"; });
           report("write-own-home", () -> {
             Files.writeString(Path.of(System.getProperty("user.home"), "mine.txt"), "x");
             Path jailHome = Path.of(System.getProperty("java.io.tmpdir")).getParent().resolve("home");

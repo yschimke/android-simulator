@@ -55,8 +55,18 @@ public class AppSimulatorSandbox(
   /** Where each sandboxed JVM's own writable directory is made, and deleted when it ends. */
   public val workDir: File,
   public val network: AppSimulatorNetwork = AppSimulatorNetwork.None,
-  /** More paths every sandboxed JVM may read, at their own paths. */
+  /**
+   * More paths every sandboxed JVM may read, at their own paths. A jail reads only what the
+   * launcher names (the JDK, the simulator's jars, the APK and its classes, Robolectric's
+   * `android-all`) and these: a path a host puts in [AppSimulatorLaunch.properties] is bound only
+   * if it is listed here, since nothing is found by reading a command line.
+   */
   public val read: Set<File> = emptySet(),
+  /**
+   * The whole environment a sandboxed JVM gets, of which the sandbox keeps only what a JVM needs.
+   * Not this process's: a host's environment holds its secrets, and an app can read its own.
+   */
+  public val environment: Map<String, String> = defaultEnvironment(),
 ) {
   init {
     require(sandbox !is Sandbox.None) { "an AppSimulatorSandbox needs a sandbox, not none" }
@@ -73,13 +83,21 @@ public class AppSimulatorSandbox(
       else -> null
     }
 
-  /** [command], the converter writing only [out]'s directory, with no network. */
-  internal fun converter(command: List<String>, out: File): List<String> {
+  /**
+   * [command], the converter reading [reads] and writing only [out]'s directory, with no network.
+   * What it may read is named by the caller, never found in [command]: a command line carries
+   * strings from the APK (its package and process names), and a path among them would be bound in.
+   */
+  internal fun converter(command: List<String>, out: File, reads: Set<File>): List<String> {
     val writable = out.absoluteFile.parentFile
     return sandbox.wrap(
       command,
-      SandboxPolicy(read = read, write = setOf(writable), home = writable)
-        .withPathsOf(command, System.getenv()),
+      SandboxPolicy(
+        read = read + reads,
+        write = setOf(writable),
+        home = writable,
+        environment = environment,
+      ),
     )
   }
 
@@ -125,23 +143,28 @@ public class AppSimulatorSandbox(
       relayPort?.let { put(SimulatorJvm.PROPERTY_PROXY_PORT, "$it") }
     }
 
+    /**
+     * [command] in this jail, reading only [reads] (and the sandbox's own [read]), writing only its
+     * directory and [extraWrite], connecting only to [sockets]. Nothing is found in [command]
+     * itself: it carries the APK's package and process names, and a path among them would be bound.
+     */
     fun wrap(
       command: List<String>,
-      extraRead: Set<File>,
+      reads: Set<File>,
       extraWrite: Set<File> = emptySet(),
       sockets: Set<File> = emptySet(),
     ): List<String> =
       owner.sandbox.wrap(
         command,
         SandboxPolicy(
-            read = owner.read + extraRead,
-            write = setOf(dir) + extraWrite,
-            network = SandboxPolicy.Network.NONE,
-            home = home,
-            loopbackPorts = setOfNotNull(relayPort),
-            sockets = sockets,
-          )
-          .withPathsOf(command, System.getenv()),
+          read = owner.read + reads,
+          write = setOf(dir) + extraWrite,
+          network = SandboxPolicy.Network.NONE,
+          home = home,
+          environment = owner.environment,
+          loopbackPorts = setOfNotNull(relayPort),
+          sockets = sockets,
+        ),
       )
 
     override fun close() {
@@ -149,5 +172,15 @@ public class AppSimulatorSandbox(
       // What the app wrote there may be links to anywhere: deleted, never followed.
       runCatching { SandboxFiles.deleteTree(dir) }
     }
+  }
+
+  public companion object {
+    /** What a JVM needs of an environment and nothing else: `PATH`, the locale and time zone. */
+    public fun defaultEnvironment(env: Map<String, String> = System.getenv()): Map<String, String> =
+      buildMap {
+        put("PATH", env["PATH"] ?: "/usr/local/bin:/usr/bin:/bin")
+        env["LANG"]?.let { put("LANG", it) }
+        env["TZ"]?.let { put("TZ", it) }
+      }
   }
 }

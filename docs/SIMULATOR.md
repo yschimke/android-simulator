@@ -171,7 +171,13 @@ AppSimulatorLauncher.start(
 Bubblewrap(), workDir, network))` runs every child JVM in the same jail as `--desktop` (**The
 sandbox**, below): each APK's converter with no network, writing only its cache entry, and each
 simulator with one directory of its own under `workDir` (its `HOME` and `java.io.tmpdir`, deleted
-without following links when the session ends) and the rest of the machine read-only or absent.
+without following links when the session ends) and the rest of the machine read-only or absent. What a jail may read is the list the launcher
+builds from the files it put on the command line (the JDK, the simulator's jars, the APK and its
+classes, Robolectric's `android-all`), never what it finds by reading the command line, which
+carries strings the APK chose; and an APK whose package or `android:process` names are not
+Android's grammar (`AndroidNames`) is refused before it is launched, by the launcher and by
+`--desktop` alike. A jail's environment is `AppSimulatorSandbox.environment` (`PATH`, the locale
+and the time zone by default), never the host's.
 `network` is `AppSimulatorNetwork.None` (the default) or `Proxy(allowHosts)`: the app's HTTP clients
 go through a `SandboxProxy` on a socket in its directory, which refuses the host's loopback and, by
 default here, private, link-local and shared addresses, a cloud's metadata service among them

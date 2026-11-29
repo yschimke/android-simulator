@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
@@ -516,7 +517,17 @@ public object AppSimulatorLauncher {
         // only its cache entry.
         processBuilder =
           if (sandbox == null) host.processBuilder
-          else { command -> host.processBuilder(sandbox.converter(command, out)) },
+          else
+            { command ->
+              val reads =
+                setOfNotNull(
+                  SandboxPolicy.jdkOf(environment.java),
+                  apk,
+                  environment.androidJar,
+                  previous,
+                ) + converterJars + provided
+              host.processBuilder(sandbox.converter(command, out, reads))
+            },
       )
     }
   }
@@ -545,6 +556,10 @@ public object AppSimulatorLauncher {
     try {
       // Absolute: a host's processBuilder may start each JVM in a directory of its own.
       val apps0 = launch.bundle.map { (device, apk) -> device to apk.absoluteFile }
+      // Names the APK chose, refused unless Android's own: they reach each JVM's command line.
+      for ((_, apk) in apps0.distinct()) {
+        AndroidNames.requireValid(apk, ApkPackage.name(apk), ApkPackage.processes(apk))
+      }
       // Each app's other processes (android:process): the same APK, a JVM each, started when
       // something calls into them.
       val processes =
@@ -690,8 +705,18 @@ public object AppSimulatorLauncher {
         val jailed =
           jail?.wrap(
             command,
-            extraRead =
-              setOfNotNull(mavenDir) +
+            // Exactly what this launcher put on the command line, never found in it.
+            reads =
+              setOfNotNull(
+                SandboxPolicy.jdkOf(environment.java),
+                apk,
+                classes,
+                environment.androidJar,
+                mavenDir,
+                robolectric["robolectric.dependency.dir"]?.let(::File),
+              ) +
+                environment.simulatorJars +
+                environment.robolectricJars +
                 // The device's other apps' APKs, whose manifests this one reads.
                 bundle.filter { it.first == device }.map { it.second },
             sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
