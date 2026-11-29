@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * - It can see the metadata of the directories above each path it may read (their names, not their
  *   other entries), which resolving a path needs.
  */
-public class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : Sandbox {
+public class Seatbelt(internal val binary: String = "/usr/bin/sandbox-exec") : Sandbox {
   override val name: String = "seatbelt"
 
   override val sharesHostLoopback: Boolean

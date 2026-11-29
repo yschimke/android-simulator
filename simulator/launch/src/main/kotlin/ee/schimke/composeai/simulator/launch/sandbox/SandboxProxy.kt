@@ -147,7 +147,7 @@ public class SandboxProxy(
             Socket().apply { connect(InetSocketAddress(LOOPBACK, port), CONNECT_TIMEOUT_MS) },
             false,
           )
-        } else open(host, port, tunnel = connect || port == 443)
+        } else open(host, port, tunnel = connect || port == 443 || blockPrivateNetworks)
       } catch (e: Refused) {
         stats.refusedCount.incrementAndGet()
         onBlocked(host)
@@ -224,8 +224,12 @@ public class SandboxProxy(
     if (resolved != null && resolved.any { it.isLoopbackAddress || it.isAnyLocalAddress }) {
       throw Refused(LOOPBACK_REFUSAL)
     }
-    if (blockPrivateNetworks && resolved != null && resolved.any(::isPrivate)) {
-      throw Refused(PRIVATE_REFUSAL)
+    if (blockPrivateNetworks) {
+      // Fail closed: a name this host cannot resolve might resolve, through the host's proxy, to
+      // anywhere; and every connection below goes to the address checked here, never the name, so
+      // no later lookup can answer differently.
+      if (resolved.isNullOrEmpty()) throw Refused("$host does not resolve here")
+      if (resolved.any(::isPrivate)) throw Refused(PRIVATE_REFUSAL)
     }
     if (proxy == null) {
       val address = resolved?.firstOrNull() ?: throw java.net.UnknownHostException(host)
@@ -240,10 +244,13 @@ public class SandboxProxy(
         connect(InetSocketAddress(address.hostString, address.port), CONNECT_TIMEOUT_MS)
       }
     if (!tunnel) return Upstream(socket, true)
-    // HTTPS through the host's proxy: tunnel there too, and pass the tunnel on.
+    // HTTPS through the host's proxy: tunnel there too, and pass the tunnel on. Blocking private
+    // networks, every request tunnels, to the address checked above: the host's proxy resolves
+    // nothing for it.
+    val target = if (blockPrivateNetworks) resolved!!.first().hostAddress else host
     val out = socket.getOutputStream()
     out.write(
-      "CONNECT ${authority(host, port)} HTTP/1.1\r\nHost: ${authority(host, port)}\r\n\r\n"
+      "CONNECT ${authority(target, port)} HTTP/1.1\r\nHost: ${authority(target, port)}\r\n\r\n"
         .toByteArray(),
     )
     out.flush()

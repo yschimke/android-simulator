@@ -326,4 +326,54 @@ class SandboxProxyTest {
       "names are resolved later",
     )
   }
+
+  @Test
+  fun `through the host's proxy, a server's proxy sends only checked addresses, and refuses unresolved names`() {
+    // The host's own proxy: records each request head, answers a tunnel, then the request in it.
+    val heads = CopyOnWriteArrayList<String>()
+    val upstream = server { s ->
+      val input = s.getInputStream()
+      val connect = SandboxProxy.readHead(input) ?: return@server
+      heads += connect.lineSequence().first()
+      s.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+      val request = SandboxProxy.readHead(input) ?: return@server
+      heads += request.lineSequence().first()
+      s.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nhello".toByteArray())
+    }
+    val selector =
+      object : java.net.ProxySelector() {
+        override fun select(uri: java.net.URI) =
+          listOf(
+            java.net.Proxy(
+              java.net.Proxy.Type.HTTP,
+              java.net.InetSocketAddress("127.0.0.1", upstream),
+            ),
+          )
+
+        override fun connectFailed(
+          uri: java.net.URI,
+          sa: java.net.SocketAddress,
+          e: java.io.IOException,
+        ) {}
+      }
+    SandboxProxy(File(dir, "h.sock"), proxies = selector, blockPrivateNetworks = true)
+      .start()
+      .use { proxy ->
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("CONNECT internal-only.invalid:443 HTTP/1.1\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+          assertTrue(reply.startsWith("HTTP/1.1 403"), reply)
+        }
+        assertTrue(heads.isEmpty(), "an unresolved name never reaches the host's proxy: $heads")
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("GET http://8.8.8.8/status HTTP/1.0\r\nHost: 8.8.8.8\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).readBytes().decodeToString()
+          assertTrue(reply.endsWith("hello"), reply)
+        }
+      }
+    // Plain HTTP tunnels too, to the address, and the request in the tunnel is origin-form.
+    assertEquals(listOf("CONNECT 8.8.8.8:80 HTTP/1.1", "GET /status HTTP/1.0"), heads.toList())
+  }
 }

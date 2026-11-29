@@ -182,7 +182,7 @@ public interface Sandbox {
  * their own places, a private `/tmp`, and nothing of the user's home but what the policy names. It
  * dies with its parent, in a session of its own (so it cannot type into the terminal).
  */
-public class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
+public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
   override val name: String = "bwrap"
 
   override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = buildList {
