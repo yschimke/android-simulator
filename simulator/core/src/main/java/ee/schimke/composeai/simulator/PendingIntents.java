@@ -30,6 +30,16 @@ final class PendingIntents {
    */
   static JSONObject send(
       PendingIntent pending, Intent fillIn, Navigator navigator, boolean accepted) {
+    // Another app's or process's, which this one holds (a notification action, an alarm's
+    // operation), or an activity's pending result: sent as its creator sends it.
+    if (!accepted && PendingIntentTokens.owns(pending)) {
+      try {
+        PendingIntentTokens.send(pending, 0, fillIn);
+      } catch (PendingIntent.CanceledException e) {
+        throw new IllegalStateException("the PendingIntent was cancelled", e);
+      }
+      return new Protocol.Json().put("kind", "creator").object();
+    }
     ShadowPendingIntent shadow = Shadow.extract(pending);
     if (shadow.isCanceled() && !accepted) {
       throw new IllegalStateException("the PendingIntent was cancelled");

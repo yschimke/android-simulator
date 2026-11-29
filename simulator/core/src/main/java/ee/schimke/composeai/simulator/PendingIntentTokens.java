@@ -179,6 +179,14 @@ public final class PendingIntentTokens {
     return false;
   }
 
+  /**
+   * Whether a send of [pending] is this class's: a stand-in for another app's or process's
+   * PendingIntent, or a {@code createPendingResult} one.
+   */
+  static boolean owns(PendingIntent pending) {
+    return tokens.containsKey(pending) || results.containsKey(pending);
+  }
+
   /** Whether PendingIntents are parcelled as tokens: on a device of several apps or processes. */
   public static boolean tokenize() {
     return DeviceBus.enabled();
