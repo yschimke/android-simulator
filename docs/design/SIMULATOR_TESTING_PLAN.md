@@ -113,6 +113,22 @@ by the clients, so a manual run, a scenario and a test start from the same setup
 
 **Depends**: nothing. **Done when**: `--devices` applies a file covering each kind; documented;
 tested in `:simulator-host` or `:simulator-cli`.
+**Status**: done in this item's PR, as `--state` rather than a new `--devices`. `--state` already
+existed, and it was most of this item: a file of control-channel sections (so `bluetooth`,
+`usb`, `battery`, `network`, `location`, `auth` and the rest are each a device kind), with
+`include`, per-`devices` sections and layering. This item added:
+
+- `launch`: the flags a setup needs, `browser` among them. The command line wins.
+- `services`: started before the simulator, waited for on a URL or port, set up, and stopped
+  after it. One that already answers is reused.
+- `Simulator(state=[...])` in the Python client.
+- `docs/schema/android-simulator-state.schema.json`.
+
+Against Cadence 0.1.41, one file includes a pool fixture and adds a local feed server and
+`launcher: true`. With it, the OpenSwim Pro is connected (A2DP/HFP, 70%) and the SWIM PRO drive
+is mounted at launch, with the battery at 40% and the home screen up. The server is up and set
+up before the app starts, and gone once the simulator exits. The Kotlin client doesn't take
+fixtures yet: it launches without the CLI, which resolves them (a follow-up, with T7).
 
 ### T3. Peers: device behaviour as processes
 
@@ -151,7 +167,7 @@ rfcomm` writes. Robolectric's `ShadowBluetoothSocket` has piped streams to build
 
 **Depends**: nothing (#103 has the audio connection). **Done when**: Cadence's OpenSwim probe and a
 volume or EQ command round-trip against a test-played device, documented in `SIMULATOR.md`.
-**Status**: done in this item's PR. Against Cadence 0.1.41, a renamed headset offering `0xFEF0` is
+**Status**: done, #109 (writes off the main thread: #114). Against Cadence 0.1.41, a renamed headset offering `0xFEF0` is
 probed and verified over RFCOMM; switching to MP3 and choosing the Vocal EQ each round-trip; each
 socket reports `open`, `write` and `close`. A Python or Kotlin `RfcommPeer` like `GattPeripheral`
 is left to a follow-up (T1 clients).
@@ -328,6 +344,8 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | Firebase admin actions used the app's project, not the emulator's | fixed, #98 |
 | simulator | no USB, removable storage or Bluetooth audio | fixed, #103 |
 | simulator | no BLE pairing (PIN, bonding prompt, "insufficient authentication" errors) | open |
+| simulator | a command ignores arguments it doesn't know, so a fixture's `network: { type: none }` silently does nothing; the state schema catches it, the simulator doesn't | open |
+| simulator | `:simulator-testing` can't take `--state` fixtures (resolved only by the CLI) | open |
 | simulator | no companion-device presence (`startObservingDevicePresence`) | open |
 | simulator | no RFCOMM sockets | fixed, T4 |
 | simulator | Robolectric's `createRfcommSocketToServiceRecord` returns one static socket for every device and call: after one close, no RFCOMM socket connects again | fixed, T4 |

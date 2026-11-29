@@ -71,11 +71,25 @@ import kotlinx.serialization.json.put
  * as-is.
  */
 class AndroidSimulatorCommand(
-  private val args: List<String>,
+  /** The command line as given; [args] adds what the `--state` files' `launch` sets. */
+  private val commandLine: List<String>,
   /** The verb that reached this command: `android-simulator`, or its `launch` trampoline. */
   private val invokedAs: String = NAME,
   private val environment: SimulatorHostEnvironment = SimulatorHostEnvironment.STANDALONE,
 ) {
+
+  /** The `--state` files, resolved once: their sections, `launch` flags and `services`. */
+  private val fixtures: StateFiles.Resolved by lazy {
+    runCatching {
+      StateFiles.resolve(commandLine.flagValuesAll("--state").map { File(it).absoluteFile })
+    }
+      .getOrElse { fail(it.message ?: "invalid --state") }
+  }
+
+  /** The command line, plus the flags a `--state` file's `launch` sets that it doesn't. */
+  private val args: List<String> by lazy {
+    StateFiles.withLaunchFlags(commandLine, fixtures.launch)
+  }
 
   fun run() {
     if ("--pool-stop" in args) {
@@ -788,10 +802,20 @@ class AndroidSimulatorCommand(
           fail("--play-services takes ${PLAY_SERVICES_STATES.joinToString(" | ")}")
         }
       }
-    val state = runCatching {
-      StateFiles.merge(args.flagValuesAll("--state").map { File(it).absoluteFile })
+    val state = fixtures.state
+    if (fixtures.services.isNotEmpty()) {
+      // Up (and set up) before the simulator starts; stopped when this process exits.
+      runCatching {
+        FixtureServices.start(
+          fixtures.services,
+          logDir =
+            reportDir?.resolve("services")
+              ?: File(System.getProperty("java.io.tmpdir"), "android-simulator-services"),
+          verbose = verbose,
+        )
+      }
+        .getOrElse { fail(it.message ?: "a --state service failed to start") }
     }
-      .getOrElse { fail(it.message ?: "invalid --state") }
     val firebaseProject = args.flagValue("--firebase-project")
     val firebaseEmulator =
       args.flagValue("--firebase-emulator")?.let { spec ->
