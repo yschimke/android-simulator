@@ -101,6 +101,9 @@ jobs:
           name: angle-macos-arm64
           path: dist
 
+      # GitHub refused this (HTTP 403 "Resource not accessible by integration") on the push of a
+      # commit that also changed workflow files (#153): GITHUB_TOKEN may not create the tag there.
+      # If it happens, run this workflow by hand (workflow_dispatch) on a later main commit.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
