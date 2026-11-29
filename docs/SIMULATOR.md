@@ -451,12 +451,14 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
 at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
 `SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
-list or actions they have; alerts, the microphone and location from the host; the car hardware
-manager (`CarHardwareManager`: speed, fuel, sensors); media apps (`MediaBrowserService`, which
-Android Auto draws itself); and host validation — the host's package is
-`ee.schimke.composeai.simulator.carhost`, which a validator that allow-lists Android Auto's and
-AAOS's signed hosts rejects, so an app needs `HostValidator.ALLOW_ALL_HOSTS_VALIDATOR` in the
-build it runs here. A phone app that also has a `CarAppService` runs its phone UI by default;
+list or actions they have (a `PlaceListMapTemplate` or `PlaceListNavigationTemplate` draws its place
+list, not the map); alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); `CarContext.startCarApp` (a "Navigate to…"
+action); and media apps (`MediaBrowserService`, which Android Auto draws itself). Host validation is
+the simulator's: it replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app
+that allow-lists Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read
+from its `ScreenManager` rather than through the library's serialization, which Robolectric's
+`__robo_data__` field on a `CarSpan` (`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService` runs its phone UI by default;
 `--form-factor car` shows its car screen instead.
 
 ## The control channel

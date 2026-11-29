@@ -10,6 +10,7 @@ car's templates host binds its `CarAppService`, and the simulator is that host.
 | `RoomsScreen` | `ListTemplate`: a header with the app icon, rows with texts and a click that pushes a screen, a row with a `Toggle`, and an action strip |
 | `RoomScreen` | `PaneTemplate` with the back action, and an action that changes state and calls `invalidate()` |
 | `ModeScreen` | a selectable `ListTemplate` (`setOnSelectedListener`): a tap selects the row through the list's delegate |
+| `PlacesScreen` | `PlaceListMapTemplate` with `DistanceSpan` and `ForegroundCarColorSpan` text, as a point-of-interest app (Confetti) writes it |
 | `ScenesScreen` | `GridTemplate`, whose items show a `CarToast` |
 
 ```

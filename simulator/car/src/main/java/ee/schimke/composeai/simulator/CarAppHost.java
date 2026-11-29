@@ -80,6 +80,7 @@ final class CarAppHost {
       IBinder binder = navigator.bindForHost(new Intent(SERVICE_ACTION).setComponent(component));
       if (binder == null) throw new IllegalStateException(component + " returned no binder");
       carApp = asInterface("ICarApp", binder);
+      allowThisHost(binder);
       int level = latestApiLevel();
       Object handshake =
           load("HandshakeInfo")
@@ -112,10 +113,33 @@ final class CarAppHost {
     }
   }
 
+  /**
+   * Makes the app's binder accept this host. An app's validator allow-lists the signed Android Auto
+   * and AAOS hosts by package and certificate, which the simulator's is neither; the library's
+   * {@code CarAppBinder} caches the validator it gets from {@code createHostValidator()}, so
+   * putting {@code HostValidator.ALLOW_ALL_HOSTS_VALIDATOR} there first means no app needs a
+   * simulator-only build. Best effort: a library without that field keeps its own validator.
+   */
+  private void allowThisHost(IBinder binder) {
+    try {
+      Object allowAll = load("validation.HostValidator").getField("ALLOW_ALL_HOSTS_VALIDATOR").get(null);
+      java.lang.reflect.Field field = binder.getClass().getDeclaredField("mHostValidator");
+      field.setAccessible(true);
+      field.set(binder, allowAll);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("car: host validator left as the app's: " + e);
+    }
+  }
+
   /** Asks the app for its current template. */
   void refresh() {
     if (appManager == null) return;
     try {
+      Object direct = topTemplate();
+      if (direct != null) {
+        listener.template(direct.getClass().getMethod("getTemplate").invoke(direct), null);
+        return;
+      }
       call(
           appManager,
           "getTemplate",
@@ -284,6 +308,34 @@ final class CarAppHost {
                 });
     ((Binder) appHostBinder)
         .attachInterface(host, (String) type.getField("DESCRIPTOR").get(null));
+  }
+
+  /**
+   * The top screen's template, taken from the app's {@code ScreenManager} without the library's
+   * serialization; null when it cannot be reached, and the app's own {@code getTemplate} is asked
+   * instead. That {@code getTemplate} serializes
+   * every template field by reflection, which fails on a {@code CarSpan}: Robolectric instruments
+   * the framework's {@code CharacterStyle}, the span's base, with a public transient {@code
+   * __robo_data__} the serializer cannot tell from app data. Everything the host reads is a getter
+   * on the template, which the app's own objects answer as the copies would.
+   */
+  private Object topTemplate() {
+    try {
+      java.lang.reflect.Field outer = appManager.getClass().getDeclaredField("this$0");
+      outer.setAccessible(true);
+      Object manager = outer.get(appManager);
+      java.lang.reflect.Field context = manager.getClass().getDeclaredField("mCarContext");
+      context.setAccessible(true);
+      Object carContext = context.get(manager);
+      Object screens =
+          carContext.getClass().getMethod("getCarService", Class.class).invoke(carContext, load("ScreenManager"));
+      java.lang.reflect.Method top = screens.getClass().getDeclaredMethod("getTopTemplate");
+      top.setAccessible(true);
+      return top.invoke(screens);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("car: no direct template: " + e);
+      return null;
+    }
   }
 
   /** An {@code IOnDoneCallback} that hands a success's value to [onSuccess] and logs a failure. */
