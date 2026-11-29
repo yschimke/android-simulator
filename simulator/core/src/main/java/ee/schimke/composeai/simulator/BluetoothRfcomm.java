@@ -8,6 +8,9 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import org.json.JSONArray;
 import org.robolectric.shadow.api.Shadow;
@@ -23,8 +26,11 @@ import org.robolectric.shadows.ShadowBluetoothSocket;
  *
  * <p>A connected socket's bytes are the test's: what the app writes is an {@code rfcomm} event
  * ({@code op: write}, hex {@code value}, the {@code socket} id), as it arrives; {@code bluetooth
- * rfcomm} writes into what the app reads, and {@code bluetooth rfcommClose} ends that stream (the
- * app's read returns -1). The app closing its socket is {@code op: close}.
+ * rfcomm} writes into what the app reads, and {@code bluetooth rfcommClose} closes the channel (both
+ * directions end). The app closing its socket is {@code op: close}. A write is queued, in order,
+ * on a worker of the socket's own, so an app that stops reading fills its pipe without holding up
+ * the simulator. {@code rfcommClose} lets what is queued reach the pipe first (for up to a second),
+ * and a device going away discards it.
  */
 final class BluetoothRfcomm {
 
@@ -38,6 +44,8 @@ final class BluetoothRfcomm {
     final BluetoothDevice device;
     final UUID uuid;
     final ShadowBluetoothSocket shadow;
+    /** Writes into what the app reads, in order: a full pipe blocks this thread, not the caller. */
+    final ExecutorService feeder;
     boolean closed;
 
     Link(int id, BluetoothDevice device, UUID uuid, ShadowBluetoothSocket shadow) {
@@ -45,6 +53,13 @@ final class BluetoothRfcomm {
       this.device = device;
       this.uuid = uuid;
       this.shadow = shadow;
+      this.feeder =
+          Executors.newSingleThreadExecutor(
+              r -> {
+                Thread t = new Thread(r, "rfcomm-feed-" + id);
+                t.setDaemon(true);
+                return t;
+              });
     }
   }
 
@@ -99,15 +114,23 @@ final class BluetoothRfcomm {
       if (link.closed) return;
       link.closed = true;
     }
+    link.feeder.shutdownNow();
     event("close", link.device, link.uuid, link.id, null);
   }
 
   /** {@code bluetooth rfcomm}: [value] into what the app reads on [address]'s socket. */
-  int write(String address, Integer socketId, byte[] value) throws IOException {
+  int write(String address, Integer socketId, byte[] value) {
     Link link = find(address, socketId);
     OutputStream feeder = link.shadow.getInputStreamFeeder();
-    feeder.write(value);
-    feeder.flush();
+    link.feeder.execute(
+        () -> {
+          try {
+            feeder.write(value);
+            feeder.flush();
+          } catch (IOException e) {
+            // The socket closed (or the wait for the app to read was interrupted by closing it).
+          }
+        });
     return link.id;
   }
 
@@ -116,7 +139,15 @@ final class BluetoothRfcomm {
    * RFCOMM disconnect does: the app's reads return -1, its writes fail, and the reader stops.
    */
   int close(String address, Integer socketId) {
-    return drop(find(address, socketId));
+    Link link = find(address, socketId);
+    // What the device sent before closing reaches the pipe first, unless the app isn't reading.
+    link.feeder.shutdown();
+    try {
+      link.feeder.awaitTermination(1, TimeUnit.SECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+    return drop(link);
   }
 
   /** The device went: both directions end, the app's reads return -1 and its writes fail. */
@@ -145,6 +176,8 @@ final class BluetoothRfcomm {
       if (link.closed) return link.id;
       link.closed = true;
     }
+    // A write still waiting for the app to read is interrupted; queued ones are dropped.
+    link.feeder.shutdownNow();
     event("close", link.device, link.uuid, link.id, null);
     return link.id;
   }
