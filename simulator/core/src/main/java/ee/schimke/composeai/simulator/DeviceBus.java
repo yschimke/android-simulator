@@ -177,6 +177,13 @@ public final class DeviceBus {
     return address == null ? null : packages.get(address);
   }
 
+  /**
+   * This JVM's life, in every token it hands out (a binder, a PendingIntent): a process that died
+   * and started again at the same address counts its ids from 1 again, and a token from its earlier
+   * life must not name one of the new life's objects.
+   */
+  static final String LIFE = Long.toHexString(new java.security.SecureRandom().nextLong());
+
   /** This JVM's pid, which each request carries: its {@code Binder.getCallingPid()} elsewhere. */
   private static final int PID = (int) ProcessHandle.current().pid();
 

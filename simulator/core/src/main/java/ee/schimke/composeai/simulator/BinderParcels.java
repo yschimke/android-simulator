@@ -74,7 +74,11 @@ final class BinderParcels {
     DeviceBus.onBinderThread(
         TRANSACT,
         (from, body, reply) -> {
-          IBinder binder = exported.get(body.getLong("binder"));
+          // A token from this address's earlier life names nothing here: that binder died with it.
+          IBinder binder =
+              DeviceBus.LIFE.equals(body.optString("life"))
+                  ? exported.get(body.getLong("binder"))
+                  : null;
           if (binder == null) {
             reply.send(DeviceBus.error("no binder " + body.getLong("binder")));
             return;
@@ -231,18 +235,32 @@ final class BinderParcels {
       }
       id = known;
     }
-    return TOKEN + String.valueOf(DeviceBus.self()) + "\u0001" + id;
+    return TOKEN + String.valueOf(DeviceBus.self()) + "\u0001" + DeviceBus.LIFE + "\u0001" + id;
   }
 
+  /** The lives of the apps and processes that died: their tokens name dead binders from now on. */
+  private static final java.util.Set<String> deadLives = ConcurrentHashMap.newKeySet();
+
   private static IBinder binder(String token) {
-    String[] parts = token.substring(TOKEN.length()).split("\u0001", 2);
-    String owner = parts[0];
-    long id = Long.parseLong(parts[1]);
-    if (owner.equals(String.valueOf(DeviceBus.self()))) {
+    String rest = token.substring(TOKEN.length());
+    int last = rest.lastIndexOf('\u0001');
+    int middle = rest.lastIndexOf('\u0001', last - 1);
+    String owner = rest.substring(0, middle);
+    String life = rest.substring(middle + 1, last);
+    long id = Long.parseLong(rest.substring(last + 1));
+    if (owner.equals(String.valueOf(DeviceBus.self())) && life.equals(DeviceBus.LIFE)) {
       IBinder own = exported.get(id);
       if (own != null) return own;
     }
-    return peers.computeIfAbsent(token, t -> new Peer(t, owner, id));
+    return peers.computeIfAbsent(
+        token,
+        t -> {
+          Peer peer = new Peer(t, owner, life, id);
+          // One of a process that died since: dead as it is reparcelled, not a call into whatever
+          // its restarted process exported under the same id.
+          if (deadLives.contains(owner + "\u0001" + life)) peer.dead = true;
+          return peer;
+        });
   }
 
   /**
@@ -252,6 +270,7 @@ final class BinderParcels {
   private static void gone(String gone) {
     for (Peer peer : new java.util.ArrayList<>(peers.values())) {
       if (!peer.owner.equals(gone)) continue;
+      deadLives.add(peer.owner + "\u0001" + peer.life);
       peers.remove(peer.token);
       peer.dead = true;
       died(peer);
@@ -281,14 +300,16 @@ final class BinderParcels {
   static final class Peer extends Binder {
     final String token;
     private final String owner;
+    private final String life;
     private final long id;
 
     /** Set when its app or process died ({@link #gone}). */
     volatile boolean dead;
 
-    Peer(String token, String owner, long id) {
+    Peer(String token, String owner, String life, long id) {
       this.token = token;
       this.owner = owner;
+      this.life = life;
       this.id = id;
     }
 
@@ -299,6 +320,7 @@ final class BinderParcels {
       JSONObject request =
           new Protocol.Json()
               .put("binder", id)
+              .put("life", life)
               .put("code", code)
               .put("flags", flags)
               .put("data", Base64.getEncoder().encodeToString(marshall(data)))

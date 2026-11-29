@@ -52,12 +52,8 @@ public final class PendingIntentTokens {
   private static final Map<PendingIntent, Long> ids = new IdentityHashMap<>();
   private static final AtomicLong nextId = new AtomicLong(1);
 
-  /**
-   * This JVM's life, in every token it makes: a process that died and started again at the same
-   * address counts its ids from 1 again, and a token from its earlier life must not name one of the
-   * new life's PendingIntents. Such a token is refused as cancelled, as a dead process's is.
-   */
-  private static final String LIFE = Long.toHexString(new java.security.SecureRandom().nextLong());
+  /** This JVM's life ({@link DeviceBus#LIFE}): a token from another is refused as cancelled. */
+  private static final String LIFE = DeviceBus.LIFE;
 
   /** The stand-ins for the other apps' PendingIntents, by token, and their tokens. */
   private static final Map<String, PendingIntent> standIns = new ConcurrentHashMap<>();

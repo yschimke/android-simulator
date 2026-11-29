@@ -160,6 +160,8 @@ class RemoteProvider : ContentProvider() {
 /** In `:remote`: notes the broadcast in the shared log. */
 class RemoteReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
+    // An ordered one's sender reads where it ran in its result.
+    if (isOrderedBroadcast) resultData = "RemoteReceiver in ${Application.getProcessName()}"
     val line = "RemoteReceiver ${Application.getProcessName()} ${intent.getStringExtra("text")}"
     Log.i("Multi", line)
     log(context, line)

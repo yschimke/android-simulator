@@ -229,22 +229,30 @@ public final class DeviceBroadcasts {
       int initialCode,
       String initialData,
       Bundle initialExtras) {
-    if (!crosses(intent)) return false;
     String target = target(intent);
+    // One naming this app (its package, or a receiver of its): across its processes, when it has
+    // several, each running its own receivers.
+    boolean own = target != null && app != null && target.equals(app.getPackageName());
+    if (own ? receiving || !AppProcesses.multi() || !DeviceBus.enabled() : !crosses(intent)) {
+      return false;
+    }
     boolean named = target != null;
     // An implicit broadcast reaches apps' runtime receivers, so only running apps: one installed
     // but not running (--apps) has none, and since API 26 its manifest's are not woken for it.
     // A named app's receivers may be declared in its other processes (android:process), each of
     // which runs its own; an implicit broadcast reaches the running processes of every app.
-    List<String> apps = named ? addressesOf(target, intent) : new ArrayList<>(DeviceBus.runningPeers());
+    List<String> apps =
+        own
+            ? ownProcessesFor(intent)
+            : named ? addressesOf(target, intent) : new ArrayList<>(DeviceBus.runningPeers());
     // ...and this app's own other running processes, whose receivers it registered there.
     if (!named && AppProcesses.multi()) {
       for (String sibling : AppProcesses.others()) if (DeviceBus.isRunning(sibling)) apps.add(sibling);
     }
     String encoded = Parcels.encode(intent);
     List<Step> chain = new ArrayList<>();
-    if (!named) {
-      List<Target> local = targets(intent, false, true);
+    if (!named || own) {
+      List<Target> local = targets(intent, own, true);
       for (int i = 0; i < local.size(); i++) chain.add(new Step(null, i, local.get(i).priority));
     }
     boolean remote = false;
@@ -265,15 +273,16 @@ public final class DeviceBroadcasts {
         remote = true;
       }
     }
-    if (!remote && !named) return false;
-    grant(intent);
+    if (!remote && (!named || own)) return false;
+    if (!own) grant(intent);
     // Highest priority first; among equals, the order they were gathered in.
     chain.sort(Comparator.comparingInt((Step s) -> s.priority).reversed());
     new Handler(Looper.getMainLooper())
         .post(
             () -> {
               Result result = new Result(initialCode, initialData, initialExtras, false);
-              List<Target> local = named ? List.of() : targets(intent, false, true);
+              List<Target> local =
+                  named && !own ? List.of() : targets(intent, own, true);
               for (Step step : chain) {
                 if (step.app == null && step.index >= local.size()) continue;
                 result =
@@ -299,6 +308,30 @@ public final class DeviceBroadcasts {
   private static boolean sameApp(String address) {
     Application self = app;
     return self != null && self.getPackageName().equals(AppProcesses.packageOf(address));
+  }
+
+  /**
+   * This app's other processes an ordered broadcast naming it reaches: those its manifest
+   * receivers run in, started for it, and for one naming no receiver every running one, whose
+   * runtime receivers hear it.
+   */
+  private static List<String> ownProcessesFor(Intent intent) {
+    java.util.Set<String> out = new java.util.LinkedHashSet<>();
+    ComponentName component = intent.getComponent();
+    for (ResolveInfo info : app.getPackageManager().queryBroadcastReceivers(intent, 0)) {
+      ActivityInfo receiver = info.activityInfo;
+      if (receiver == null
+          || !app.getPackageName().equals(receiver.packageName)
+          || (component != null && !component.getClassName().equals(receiver.name))) {
+        continue;
+      }
+      String process = AppProcesses.elsewhere(receiver);
+      if (process != null) out.add(process);
+    }
+    if (component == null) {
+      for (String sibling : AppProcesses.others()) if (DeviceBus.isRunning(sibling)) out.add(sibling);
+    }
+    return new ArrayList<>(out);
   }
 
   /** The bus addresses of [pkg]'s processes whose manifest receivers [intent] names. */

@@ -130,6 +130,36 @@ class MainActivity : Activity() {
             val there = remote.readLog()
             require("onCreate $packageName" in there) { there }
           }
+          // Ordered, naming the app: its :remote manifest receiver, and by package its :remote
+          // runtime receiver, are steps.
+          var orderedNamed: String? = null
+          var orderedPackage: String? = null
+          sendOrderedBroadcast(
+            Intent().setComponent(ComponentName(this@MainActivity, RemoteReceiver::class.java)),
+            null,
+            object : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                orderedNamed = resultData
+              }
+            },
+            null,
+            RESULT_OK,
+            null,
+            null,
+          )
+          sendOrderedBroadcast(
+            Intent("com.example.multi.ORDERED").setPackage(packageName),
+            null,
+            object : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                orderedPackage = resultData
+              }
+            },
+            null,
+            RESULT_OK,
+            null,
+            null,
+          )
           // An implicit ordered broadcast: :remote's runtime receiver, not exported, is a step.
           var orderedResult: String? = null
           sendOrderedBroadcast(
@@ -179,6 +209,16 @@ class MainActivity : Activity() {
               expect(
                 "an ordered broadcast reaches :remote's runtime receiver",
                 orderedResult,
+                "heard in $remoteName",
+              )
+              expect(
+                "an ordered broadcast to :remote's manifest receiver",
+                orderedNamed,
+                "RemoteReceiver in $remoteName",
+              )
+              expect(
+                "an ordered broadcast to the app's package reaches :remote",
+                orderedPackage,
                 "heard in $remoteName",
               )
               unbindService(this)
