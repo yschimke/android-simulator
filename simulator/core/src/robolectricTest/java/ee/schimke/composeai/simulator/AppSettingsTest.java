@@ -188,6 +188,8 @@ public class AppSettingsTest {
     NotificationManager manager = app.getSystemService(NotificationManager.class);
     manager.createNotificationChannel(
         new NotificationChannel("alerts", "Alerts", NotificationManager.IMPORTANCE_HIGH));
+    manager.createNotificationChannel(
+        new NotificationChannel("other", "Other", NotificationManager.IMPORTANCE_HIGH));
     settings.command(new JSONObject().put("channels", new JSONObject().put("alerts", "none")));
     File dir = Files.createTempDirectory("snapshot").toFile();
     settings.saveTo(dir);
@@ -203,7 +205,8 @@ public class AppSettingsTest {
     assertEquals(
         NotificationManager.IMPORTANCE_NONE,
         manager.getNotificationChannel("alerts").getImportance());
-    // A channel the user left alone keeps what the app asks for.
+    // A channel the user left alone, there before the restart, takes what the app asks for now.
+    manager.deleteNotificationChannel("other");
     manager.createNotificationChannel(
         new NotificationChannel("other", "Other", NotificationManager.IMPORTANCE_LOW));
     assertEquals(

@@ -326,6 +326,12 @@ public final class AppSettings {
   public void saveTo(File dir) throws IOException, JSONException {
     JSONObject saved = describe();
     saved.remove("package");
+    // Only the channels the user set: the app may still change the others when it creates them.
+    JSONObject channels = new JSONObject();
+    for (Map.Entry<String, Integer> kept : keptChannels.entrySet()) {
+      channels.put(kept.getKey(), importanceName(kept.getValue()));
+    }
+    saved.put("channels", channels);
     Files.write(
         new File(dir, SNAPSHOT_FILE).toPath(), saved.toString().getBytes(StandardCharsets.UTF_8));
   }
