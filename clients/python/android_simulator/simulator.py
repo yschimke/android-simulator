@@ -22,6 +22,7 @@ import os
 import queue
 import shlex
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -59,6 +60,12 @@ class Simulator:
     `apks` are the APKs as the CLI takes them (the first is the app on screen); `args` are further
     CLI flags (`--launcher`, `--pair`, `--app`, `--network`, …). `log` is a file for the
     simulator's stderr (the app's logcat and Robolectric's output), else it is discarded.
+
+    `state` are device fixtures, each a `--state` file path or a dict of the same document: the
+    Bluetooth, USB and other devices present at launch, the battery, network and accounts, the
+    `launch` flags the setup needs and the `services` it talks to (see docs/SIMULATOR.md, "Device
+    state"). They layer in order; a dict's relative `include` and `dir` resolve against the
+    working directory.
     """
 
     def __init__(
@@ -66,6 +73,7 @@ class Simulator:
         apks: Iterable[str] = (),
         *,
         args: Iterable[str] = (),
+        state: Iterable["str | os.PathLike[str] | dict"] = (),
         cli: list[str] | None = None,
         window: bool = False,
         log: str | None = None,
@@ -76,6 +84,9 @@ class Simulator:
         command = [*(cli or default_cli()), *apks, "--control", "stdio"]
         if window:
             command.append("--window")
+        self._state_files: list[str] = []
+        for fixture in state:
+            command.extend(["--state", self._state_path(fixture)])
         command.extend(args)
         self.verbose = verbose
         self.ready_timeout = ready_timeout
@@ -145,6 +156,21 @@ class Simulator:
                 pass
         if self._log is not subprocess.DEVNULL:
             self._log.close()
+        for path in self._state_files:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+    def _state_path(self, fixture: "str | os.PathLike[str] | dict") -> str:
+        if not isinstance(fixture, dict):
+            return os.fspath(fixture)
+        # Written where a relative include resolves as it would for a file in the working directory.
+        fd, path = tempfile.mkstemp(prefix=".simulator-state-", suffix=".json", dir=os.getcwd())
+        with os.fdopen(fd, "w") as f:
+            json.dump(fixture, f)
+        self._state_files.append(path)
+        return path
 
     # -- commands ----------------------------------------------------------------------------------
 

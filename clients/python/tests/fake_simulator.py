@@ -62,6 +62,8 @@ for line in sys.stdin:
         for event in c["events"]:
             out(event)
         out({"id": ident, "ok": True, "result": {}})
+    elif name == "argv":
+        out({"id": ident, "ok": True, "result": {"argv": sys.argv[1:]}})
     elif name == "fail":
         out({"id": ident, "ok": False, "error": "it failed"})
     else:

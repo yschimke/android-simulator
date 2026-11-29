@@ -121,6 +121,23 @@ class ClientTest(unittest.TestCase):
         self.assertEqual([b"\x01\x02"], radio.writes(rx))
 
 
+class StateTest(unittest.TestCase):
+    def test_state_files_and_dicts_become_state_flags_and_a_dict_is_removed_on_close(self):
+        fixture = {"bluetooth": [{"op": "connect", "address": "A4:C1:38:00:5A:02"}], "launch": {"launcher": True}}
+        sim = Simulator(cli=FAKE, env={"FAKE_SCREEN": "[]"}, state=["base.yaml", fixture], args=["--launcher"])
+        try:
+            sim.wait_ready(devices=1, timeout=20)
+            reply = sim.cmd("argv")
+            argv = reply["argv"]
+            self.assertEqual("base.yaml", argv[argv.index("--state") + 1])
+            written = [a for i, a in enumerate(argv) if i and argv[i - 1] == "--state"][1]
+            self.assertEqual(fixture, json.loads(open(written).read()))
+            self.assertEqual("--launcher", argv[-1])
+        finally:
+            sim.close()
+        self.assertFalse(os.path.exists(written))
+
+
 class ExitTest(unittest.TestCase):
     def test_a_simulator_that_exits_fails_waiting_commands(self):
         sim = start()
