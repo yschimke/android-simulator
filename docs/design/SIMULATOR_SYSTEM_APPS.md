@@ -95,6 +95,31 @@ and no JVM until something opens or calls into one (lazy, as `--apps`' apps are)
   `VerifyError`, "Call to wrong `<init>` method"), so each ships unshrunk, about 8 MB; fixing the
   converter would make them about 1 MB.
 
+## Settings that change the asking app
+
+On an emulator, Settings changes another app's state through privileged system APIs, and
+`system_server` holds that state. Here each app's simulator holds its own, so the protocol is three
+steps:
+
+1. **Each app's settings, where its calls read them** (done: [App settings](../SIMULATOR.md#app-settings)).
+   `AppSettings` holds battery optimisation, exact alarms, overlays, write settings, unknown
+   sources, all-files access, full-screen intents, notifications and channel importance, with the
+   broadcasts a device sends, an `appSettings` command, adb's `appops set` and `dumpsys deviceidle
+   whitelist`, and a `restart`'s snapshot.
+2. **Settings calls the platform's privileged APIs, and the device's bus carries them** (next):
+   `AppOpsManager.setMode`, `PowerExemptionManager.addToPermanentAllowList`,
+   `PackageManager.grantRuntimePermission` and `NotificationManager`'s per-package calls, called by
+   reflection in the Settings app. In a system app's simulator each is a bus request to the target
+   app's simulator, which applies it as `appSettings` does. The target checks the caller as a
+   device checks those APIs' signature permissions (`MANAGE_APP_OPS_MODES`, `DEVICE_POWER`,
+   `GRANT_RUNTIME_PERMISSIONS`): the caller must be signed with the platform key. The decision is a
+   platform test key checked into the repo, as AOSP publishes its test keys, with the stand-in
+   platform certificate derived from it and the system apps signed with it, rather than treating
+   whatever is in `lib-apps/` as privileged: a real AOSP Settings given with `--apps` and signed
+   with that key would work the same way.
+3. **The device-wide next alarm**: the clock's `setAlarmClock` seen by every app's
+   `AlarmManager.getNextAlarmClock`, with `ACTION_NEXT_ALARM_CLOCK_CHANGED`.
+
 ## Follow-ups: stand-ins with behaviour
 
 Each is a small in-process answer instead of `RESULT_CANCELED`, where a device changes state an app

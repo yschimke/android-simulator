@@ -185,17 +185,10 @@ final class Alarms {
         .object();
   }
 
+  /** The {@code exact} grant, as Settings' "Alarms & reminders" switch sets it ({@link AppSettings}). */
   private void setExact(boolean exact) {
     if (Build.VERSION.SDK_INT < 31) return;
-    boolean was = alarms.canScheduleExactAlarms();
-    ShadowAlarmManager.setCanScheduleExactAlarms(exact);
-    if (exact && !was) {
-      // Sent to the app alone when the grant arrives, never when it is taken away (the system
-      // kills the app instead; here it simply cannot schedule exact alarms from now on).
-      navigator.broadcast(
-          new Intent(AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED)
-              .setPackage(app.getPackageName()));
-    }
+    new AppSettings(app, protocol, navigator::broadcast).set(AppSettings.Setting.EXACT_ALARMS, exact);
   }
 
   private JSONObject describe(ShadowAlarmManager.ScheduledAlarm alarm, int index) {

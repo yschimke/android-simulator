@@ -670,6 +670,10 @@ final class AdbShell {
         return am(a);
       case "settings":
         return settings(a);
+      case "deviceidle":
+        return deviceIdle(a);
+      case "appops":
+        return appops(a);
       case "input":
         return input(a);
       case "uimode":
@@ -1081,9 +1085,34 @@ final class AdbShell {
       case "accessibility":
         a.rest();
         return cmd("accessibility");
+      case "deviceidle":
+        return deviceIdle(a);
       default:
         throw new UnsupportedException("dumpsys " + service + " is not supported");
     }
+  }
+
+  /**
+   * {@code dumpsys deviceidle whitelist [+<pkg> | -<pkg>]} (and {@code cmd deviceidle}): the
+   * battery optimisation exemption, Settings' "Unrestricted" battery use, as the {@code
+   * appSettings} command's {@code unrestrictedBattery}; with no package, the app's settings.
+   */
+  private static Map<String, Object> deviceIdle(Args a) {
+    String what = a.required("deviceidle command");
+    if (!what.equals("whitelist") && !what.equals("except-idle-whitelist")) {
+      throw new UnsupportedException("deviceidle " + what + " is not supported");
+    }
+    Map<String, Object> command = cmd("appSettings");
+    if (!a.hasNext()) return command;
+    String change = a.next();
+    if (!change.startsWith("+") && !change.startsWith("-")) {
+      throw new UnsupportedException("deviceidle whitelist takes +<package> or -<package>");
+    }
+    command.put("package", change.substring(1));
+    Map<String, Object> set = new LinkedHashMap<>();
+    set.put("unrestrictedBattery", change.startsWith("+"));
+    command.put("set", set);
+    return command;
   }
 
   private static Map<String, Object> appops(Args a) {

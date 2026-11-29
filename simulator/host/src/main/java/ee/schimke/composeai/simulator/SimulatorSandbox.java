@@ -26,6 +26,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowPackageManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowRemoteViewsAdapter;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowResources;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowResultReceiver;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowNotificationManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowSettings;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowEGL14;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowSurface;
@@ -161,6 +162,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowTextToSpeech.class,
                 SimulatorShadowAlarmManager.class,
                 SimulatorShadowJobScheduler.class,
+                // canUseFullScreenIntent from the app's settings (AppSettings).
+                SimulatorShadowNotificationManager.class,
                 // The volume list from the device's storage service (DeviceStorage).
                 SimulatorShadowStorageManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).

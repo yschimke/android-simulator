@@ -139,7 +139,29 @@ final class NotificationStream {
         manager().cancel(item.tag, item.id);
       }
     }
+    // Blocking the app's notifications or a channel (AppSettings) hides cards already shown: the
+    // system UI redraws for that too, though no notification changed.
+    String shown = visibility();
+    if (!shown.equals(lastVisibility)) {
+      changed |= lastVisibility != null;
+      lastVisibility = shown;
+    }
     if (changed) for (Runnable listener : listeners) listener.run();
+  }
+
+  /** What decides which notifications are shown, as of the last cycle ({@link #visibility}). */
+  private String lastVisibility;
+
+  /** Whether the app's notifications are on, and each channel's importance, as one string. */
+  private String visibility() {
+    NotificationManager manager = manager();
+    StringBuilder out = new StringBuilder().append(manager.areNotificationsEnabled());
+    if (Build.VERSION.SDK_INT >= 26) {
+      for (NotificationChannel channel : manager.getNotificationChannels()) {
+        out.append('|').append(channel.getId()).append('=').append(channel.getImportance());
+      }
+    }
+    return out.toString();
   }
 
   private StatusBarNotification[] activeNotifications() {
