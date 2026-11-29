@@ -42,6 +42,8 @@ public final class LaunchMain {
     // proxy. Set before NetworkGate and any client reads the proxy settings.
     ProxyRelay.install();
     ee.schimke.composeai.simulator.net.NetworkGate.install();
+    // --pcap: the app's connections from its first, before any app code runs.
+    ee.schimke.composeai.simulator.net.PcapCapture.startFromProperty();
     // The app's crash reporter (Crashlytics, for one) installs its own handler and chains to the
     // one it found, so set ours first: an app crash is printed instead of ending the process
     // silently. One on this thread (the sandbox failing to start, say) ends the simulator, which

@@ -71,6 +71,8 @@ for line in sys.stdin:
         if "har" in c:
             result["har"] = c["har"]
         out({"id": ident, "ok": True, "result": result})
+    elif name == "pcap":
+        out({"id": ident, "ok": True, "result": {"capturing": "path" in c, **c}})
     elif name == "fakeEmit":
         for event in c["events"]:
             out(event)
