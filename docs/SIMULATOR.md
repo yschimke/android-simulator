@@ -1540,7 +1540,9 @@ Two more keys are the launcher's, like `include` and `devices`:
   `form-factor`), a string or number its value, a list repeats it, `true` a switch, and `false`
   takes an earlier file's switch back off. The command line wins (`--browser device` beats a file's
   `browser: host`), and a later file beats an earlier one. A key that isn't a documented flag fails
-  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`.
+  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`. For one,
+  `browser: none` keeps a client test (a driven launch, so `device` by default) from starting a
+  Chromium.
 - **`services`** are started in order before the simulator, each up (and set up) before the next,
   and stopped in reverse when it exits: `stop` runs first if given, then the process is
   terminated. `ready` is a `url` (any HTTP status below 500) or a `port` (a TCP connection), with
