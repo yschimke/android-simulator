@@ -47,6 +47,7 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(200, self.sim.exchanges()[0]["code"])
         self.assertEqual({"id": 1, "redacted": True}, self.sim.exchange(1))
         self.assertEqual(os.path.abspath("out/n.har"), self.sim.save_har("out/n.har"))
+        self.assertEqual(os.path.abspath("out/n.json"), self.sim.save_netlog("out/n.json"))
         self.assertTrue(self.sim.start_pcap("out/n.pcapng")["capturing"])
         self.assertEqual({"capturing": False, "stop": True, "summary": True}, self.sim.stop_pcap(True))
 
