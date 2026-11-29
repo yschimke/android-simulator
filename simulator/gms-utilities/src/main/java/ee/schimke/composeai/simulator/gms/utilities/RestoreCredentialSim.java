@@ -134,11 +134,23 @@ public final class RestoreCredentialSim {
     Handler handler = new Handler(Looper.getMainLooper());
     RestoreCredentialSim engine = new RestoreCredentialSim(app, handler::post);
     if (events != null) engine.events = events;
-    engine.configureFromLaunch();
+    engine.restoreThenConfigure();
     active = engine;
-    PlayServicesData.register("restoreCredentials", engine.store());
     return engine;
   }
+
+  /**
+   * Registers the engine's store, which loads the keys a snapshot or backup restored, and only then
+   * applies the launch's configuration: a fixture's {@code restoreCredential} {@code clear} runs
+   * against the restored keys, so an explicit clear wins.
+   */
+  void restoreThenConfigure() {
+    PlayServicesData.register(STORE_NAME, store());
+    configureFromLaunch();
+  }
+
+  /** The engine's part of {@link PlayServicesData}. */
+  static final String STORE_NAME = "restoreCredentials";
 
   /**
    * {@code --asset-links}, {@code --asset-links-file} and a fixture's {@code restoreCredential}.

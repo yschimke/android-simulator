@@ -394,6 +394,46 @@ public class AssetLinksTest {
   }
 
   @Test
+  public void aFixturesClearRunsAfterTheSnapshotsKeysAreRestored() throws Exception {
+    // A snapshot holding the app's restore key, as a restart's or a restore's play-services.json.
+    serve(statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS));
+    assertEquals(0, sim.create(PKG, createJson(), true, ORIGIN, DEBUG).status);
+    JSONObject saved =
+        new JSONObject()
+            .put(
+                RestoreCredentialSim.STORE_NAME,
+                sim.save(ee.schimke.composeai.simulator.PlayServicesData.Move.DEVICE));
+    java.io.File dir = java.nio.file.Files.createTempDirectory("snapshot").toFile();
+    java.nio.file.Files.write(
+        new java.io.File(dir, ee.schimke.composeai.simulator.PlayServicesData.FILE_NAME).toPath(),
+        saved.toString().getBytes(StandardCharsets.UTF_8));
+    try {
+      // Without a fixture, the new simulator has the key back.
+      ee.schimke.composeai.simulator.PlayServicesDataAccess.reset();
+      ee.schimke.composeai.simulator.PlayServicesDataAccess.restoreFrom(dir);
+      RestoreCredentialSim kept = RestoreCredentialSim.installForTest(Runnable::run);
+      kept.restoreThenConfigure();
+      assertTrue(kept.command(new JSONObject()).getJSONObject("packages").has(PKG));
+
+      // A fixture's clear wins over the restored key.
+      ee.schimke.composeai.simulator.PlayServicesDataAccess.reset();
+      ee.schimke.composeai.simulator.PlayServicesDataAccess.restoreFrom(dir);
+      ee.schimke.composeai.simulator.LaunchState.load(
+          new JSONObject()
+              .put("schema", "android-simulator-state/v1")
+              .put(
+                  "restoreCredential",
+                  new JSONObject().put("action", "clear").put("package", PKG)));
+      RestoreCredentialSim cleared = RestoreCredentialSim.installForTest(Runnable::run);
+      cleared.restoreThenConfigure();
+      assertFalse(cleared.command(new JSONObject()).getJSONObject("packages").has(PKG));
+    } finally {
+      ee.schimke.composeai.simulator.LaunchState.reset();
+      ee.schimke.composeai.simulator.PlayServicesDataAccess.reset();
+    }
+  }
+
+  @Test
   public void theHttpFetcherReadsTheFileAndDoesNotFollowARedirect() throws Exception {
     com.sun.net.httpserver.HttpServer server =
         com.sun.net.httpserver.HttpServer.create(
