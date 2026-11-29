@@ -48,6 +48,7 @@ public final class ee/schimke/composeai/simulator/launch/ApkConversionCache$Entr
 
 public final class ee/schimke/composeai/simulator/launch/ApkConverter {
 	public static final field CONTEXT_PROPERTY Ljava/lang/String;
+	public static final field DEFAULT_TIMEOUT_MILLIS J
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/ApkConverter;
 	public static final field MAIN Ljava/lang/String;
 	public static final field OUT_OF_MEMORY_EXIT I
@@ -55,8 +56,8 @@ public final class ee/schimke/composeai/simulator/launch/ApkConverter {
 	public final fun carriesAndroidxTest (Ljava/io/File;)Z
 	public final fun command (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/List;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/List;
-	public final fun convert (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;)Ljava/lang/String;
-	public static synthetic fun convert$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun convert (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;J)Ljava/lang/String;
+	public static synthetic fun convert$default (Lee/schimke/composeai/simulator/launch/ApkConverter;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/ProcessBuilder$Redirect;Lkotlin/jvm/functions/Function2;JILjava/lang/Object;)Ljava/lang/String;
 	public final fun converterJars (Ljava/util/List;Ljava/util/List;)Ljava/util/List;
 	public final fun getHEAPS ()Ljava/util/List;
 	public final fun providedJars (Ljava/util/List;)Ljava/util/List;
@@ -105,12 +106,15 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch$Companion;
+	public static final field DEFAULT_MAX_PROCESSES I
 	public static final field DEFAULT_SDK I
+	public static final field MAX_STARTS I
 	public static final field MIN_SDK I
-	public fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;)V
-	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;I)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Map;
 	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()I
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Z
 	public final fun component4 ()Ljava/lang/String;
@@ -119,8 +123,8 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public final fun component7 ()Ljava/util/Map;
 	public final fun component8 ()Z
 	public final fun component9 ()Z
-	public final fun copy (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
+	public final fun copy (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;I)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;IILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApks ()Ljava/util/Map;
 	public final fun getBundle ()Ljava/util/List;
@@ -128,6 +132,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public final fun getLauncher ()Z
 	public final fun getLazyInstalls ()Z
 	public final fun getMaxHeap ()Ljava/lang/String;
+	public final fun getMaxProcesses ()I
 	public final fun getNetwork ()Ljava/lang/String;
 	public final fun getOneProcess ()Z
 	public final fun getProperties ()Ljava/util/Map;
@@ -163,20 +168,29 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Non
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy : ee/schimke/composeai/simulator/launch/AppSimulatorNetwork {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy$Companion;
 	public fun <init> ()V
-	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;Z)V
+	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Z
 	public final fun component3 ()Lkotlin/jvm/functions/Function1;
-	public final fun copy (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public final fun component4 ()Ljava/util/Set;
+	public final fun component5 ()Z
+	public final fun copy (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;Z)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAllowHosts ()Ljava/util/Set;
+	public final fun getAnyHost ()Z
 	public final fun getBlockPrivateNetworks ()Z
 	public final fun getOnRefused ()Lkotlin/jvm/functions/Function1;
+	public final fun getPorts ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy$Companion {
+	public final fun getWEB_PORTS ()Ljava/util/Set;
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorSandbox {
@@ -222,11 +236,15 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorSession$Def
 
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lang/AutoCloseable {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/DataLayerHub$Companion;
+	public static final field DEFAULT_MAX_CONNECTIONS I
+	public static final field HELLO_DEADLINE_MILLIS J
 	public static final field MAX_FRAME I
+	public static final field MAX_HELD_BYTES J
 	public fun <init> ()V
 	public fun <init> (Lkotlin/jvm/functions/Function1;)V
 	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;I)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun abandon (Ljava/lang/String;)V
 	public fun close ()V
 	public final fun getAddress ()Ljava/lang/String;
@@ -235,6 +253,7 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 	public final fun getSocket ()Ljava/io/File;
 	public final fun listenOn (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/DataLayerHub;
 	public final fun start ()Lee/schimke/composeai/simulator/launch/DataLayerHub;
+	public final fun startOn (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/DataLayerHub;
 }
 
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub$Companion {
@@ -289,6 +308,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 
 public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap : ee/schimke/composeai/simulator/launch/sandbox/Sandbox {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/Bubblewrap$Companion;
+	public static final field TMP_BYTES J
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -298,6 +318,7 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap : ee
 }
 
 public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap$Companion {
+	public final fun getHARDENING ()Ljava/util/List;
 	public final fun getSYSTEM_DIRS ()Ljava/util/List;
 	public final fun getSYSTEM_ETC ()Ljava/util/List;
 	public final fun probe (Ljava/lang/String;)Ljava/lang/String;
@@ -407,8 +428,12 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$N
 public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy : java/lang/AutoCloseable {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/SandboxProxy$Companion;
 	public static final field HOST_ALIAS Ljava/lang/String;
+	public static final field MAX_CONNECTIONS I
+	public static final field MAX_HOSTS I
+	public static final field OTHER_HOSTS Ljava/lang/String;
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;Z)V
-	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun getHosts ()Ljava/util/Map;
 	public final fun getSocket ()Ljava/io/File;

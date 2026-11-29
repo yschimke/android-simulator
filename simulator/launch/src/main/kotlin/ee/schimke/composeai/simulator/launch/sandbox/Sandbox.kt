@@ -194,8 +194,11 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
   override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = buildList {
     add(binary)
     addAll(listOf("--die-with-parent", "--new-session", "--unshare-all"))
+    addAll(HARDENING)
     if (policy.network == SandboxPolicy.Network.HOST) add("--share-net")
-    addAll(listOf("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"))
+    addAll(listOf("--proc", "/proc", "--dev", "/dev"))
+    // A RAM-backed /tmp, sized: unsized, it is as large as the host's memory.
+    addAll(listOf("--size", TMP_BYTES.toString(), "--tmpfs", "/tmp"))
     for (dir in SYSTEM_DIRS) addAll(listOf("--ro-bind-try", dir, dir))
     for (file in SYSTEM_ETC) addAll(listOf("--ro-bind-try", file, file))
     // Parents before children, and a write inside a read-only parent after it, so it stays
@@ -234,6 +237,19 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
   }
 
   public companion object {
+    /**
+     * Always a user namespace of its own (`--unshare-all` alone only tries, and goes on without one
+     * where it cannot make it, leaving a root launcher's app as root), with every capability
+     * dropped and no nested user namespace: one the app made would give it capabilities again
+     * there, the usual way to the kernel's less-trodden code. Needs bubblewrap 0.8 or later, which
+     * [probe] checks by using the same options.
+     */
+    public val HARDENING: List<String> =
+      listOf("--unshare-user", "--disable-userns", "--assert-userns-disabled", "--cap-drop", "ALL")
+
+    /** The size of the jail's `/tmp`, in bytes. */
+    public const val TMP_BYTES: Long = 256L * 1024 * 1024
+
     /** The system's software, read-only: the JDK and the libraries the simulator loads. */
     public val SYSTEM_DIRS: List<String> =
       listOf("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/nix")
@@ -269,13 +285,9 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
       val process =
         try {
           ProcessBuilder(
-              binary,
-              "--ro-bind",
-              "/",
-              "/",
-              "--unshare-all",
-              "--die-with-parent",
-              "true",
+              listOf(binary, "--ro-bind", "/", "/", "--unshare-all") +
+                HARDENING +
+                listOf("--die-with-parent", "true"),
             )
             .redirectErrorStream(true)
             .start()

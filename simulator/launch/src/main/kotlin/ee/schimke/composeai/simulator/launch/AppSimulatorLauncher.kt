@@ -85,9 +85,17 @@ public data class AppSimulatorLaunch(
    * so the constructor's earlier parameters keep their positions.
    */
   public val webview: String? = null,
+  /**
+   * The most JVMs one app may run, its default process included: each other `android:process` it
+   * declares is a JVM of up to [maxHeap], and the APK, not the host, decides how many it declares.
+   * An app declaring more is refused, unless [oneProcess] runs them all in one. Each of an app's
+   * processes is also started at most [MAX_STARTS] times a session.
+   */
+  public val maxProcesses: Int = DEFAULT_MAX_PROCESSES,
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
+    require(maxProcesses >= 1) { "maxProcesses is at least 1, not $maxProcesses" }
     require(webview == null || webview in WEBVIEW_MODES) {
       "webview is ${WEBVIEW_MODES.joinToString(", ")}, not $webview"
     }
@@ -114,6 +122,12 @@ public data class AppSimulatorLaunch(
 
     /** The modes [webview] takes, as `--webview`. */
     public val WEBVIEW_MODES: List<String> = listOf("chromium", "none")
+
+    /** [maxProcesses] when not told otherwise. */
+    public const val DEFAULT_MAX_PROCESSES: Int = 4
+
+    /** How many times one of an app's JVMs is started in a session: the first, and restarts. */
+    public const val MAX_STARTS: Int = 5
   }
 }
 
@@ -301,6 +315,11 @@ public object AppSimulatorLauncher {
 
   private val JSON = Json { ignoreUnknownKeys = true }
   private const val STDERR_LINES = 60
+  private const val STDERR_LINE_BYTES = 2_000
+
+  /** The longest control line: a reply carrying a screenshot as base64. */
+  internal const val MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024
+  private const val MAX_QUEUED_EVENTS = 1024
   private const val CLOSE_GRACE_SECONDS = 5L
 
   internal data class Environment(
@@ -564,7 +583,7 @@ public object AppSimulatorLauncher {
       // something calls into them.
       val processes =
         if (launch.oneProcess) emptyMap()
-        else apps0.associateWith { (_, apk) -> ApkPackage.processes(apk).drop(1) }
+        else apps0.associateWith { (_, apk) -> otherProcesses(apk, launch.maxProcesses) }
       val bundle = apps0 + apps0.flatMap { entry -> processes[entry].orEmpty().map { entry } }
       val apps =
         apps0.map { (device, apk) -> AppSimulatorApp(device, packageOf(apk)) } +
@@ -612,12 +631,13 @@ public object AppSimulatorLauncher {
         } else java.nio.file.Files.createTempDirectory(shared.toPath(), name).toFile()
       // Held for cleanup before its socket is bound: a bind that fails (a socket path over the
       // platform's limit, say) still closes the hub's loopback server with the rest.
+      // Sandboxed, on its socket alone: a loopback port would be open to the rest of the host.
       fun DataLayerHub.reachable(name: String): DataLayerHub = apply {
         hubs += this
-        shared?.let { listenOn(File(it, "$name.sock")) }
+        if (shared == null) start() else startOn(File(shared, "$name.sock"))
       }
       // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
-      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().reachable("dl") else null
+      val dataLayer = if (launch.apks.size > 1) DataLayerHub().reachable("dl") else null
       val onDemand = launch.lazyInstalls || apps.any { it.process != null }
       val buses =
         (launch.installs.filterValues { it.isNotEmpty() }.keys +
@@ -627,8 +647,9 @@ public object AppSimulatorLauncher {
                 startOnDemand =
                   if (!onDemand) null
                   else { pkg -> session.get()?.startOnDemand(device, pkg) ?: false },
+                // Each of the device's JVMs, and room for one restarting.
+                maxConnections = apps.count { it.device == device } * 2 + 2,
               )
-              .start()
               .reachable("bus-${device.id}")
           }
       val sdcardOf = buses.keys.associateWith { sharedDir("app-simulator-${it.id}-sdcard") }
@@ -681,7 +702,9 @@ public object AppSimulatorLauncher {
               )
             } ?: emptyMap())
         val classes = conversion(i).classesJar
-        val jail = host.sandbox?.simulator()?.also { held += it }
+        // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
+        // goes.
+        val jail = host.sandbox?.simulator()
         // With no provisioned directory, Robolectric resolves android-all from the host's Maven
         // repository, bound in read-only; named, since the jail's user.home has none.
         val mavenDir = if (jail != null && robolectric.isEmpty()) robolectricMavenDir() else null
@@ -723,8 +746,13 @@ public object AppSimulatorLauncher {
             extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
           ) ?: command
         val process =
-          host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
-        return DeviceProcess(apps[i], process)
+          try {
+            host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
+          } catch (e: Throwable) {
+            jail?.let { runCatching { it.close() } }
+            throw e
+          }
+        return DeviceProcess(apps[i], process, jail)
       }
       // Converted before any JVM starts, so a slow conversion holds up no running simulator.
       eager.forEach(::conversion)
@@ -741,6 +769,7 @@ public object AppSimulatorLauncher {
           held = held,
           onEvent = onEvent,
           closedFlag = closed,
+          maxStarts = AppSimulatorLaunch.MAX_STARTS,
         )
       session.set(created)
       try {
@@ -875,6 +904,19 @@ public object AppSimulatorLauncher {
     }
   }
 
+  /**
+   * [apk]'s processes beyond its default one, each a JVM of its own; refused when it declares more
+   * than [maxProcesses] in all. Pure, for tests.
+   */
+  internal fun otherProcesses(apk: File, maxProcesses: Int): List<String> {
+    val all = ApkPackage.processes(apk)
+    require(all.size <= maxProcesses) {
+      "${apk.name} declares ${all.size} processes, more than the $maxProcesses a launch allows: " +
+        "run it with oneProcess"
+    }
+    return all.drop(1)
+  }
+
   /** [apk]'s package, from its binary manifest; the file's name when it has none to read. */
   private fun packageOf(apk: File): String = ApkPackage.name(apk) ?: apk.nameWithoutExtension
 
@@ -904,7 +946,12 @@ public object AppSimulatorLauncher {
    * [onEvent] on a thread of their own, in order, never on the reader that completes replies: a
    * host may answer an event with a [command] to the same app.
    */
-  internal class DeviceProcess(val app: AppSimulatorApp, val process: Process) {
+  internal class DeviceProcess(
+    val app: AppSimulatorApp,
+    val process: Process,
+    /** The jail [process] runs in, closed once it has exited. */
+    private val jail: Closeable? = null,
+  ) {
     private val writer =
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
@@ -918,27 +965,45 @@ public object AppSimulatorLauncher {
     /** Told each event after [track], on [events]. */
     @Volatile var onEvent: (JsonObject) -> Unit = {}
 
+    // Bounded: an app that sends events faster than the host handles them loses the newest.
     private val events =
-      java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "app-simulator-$name-events").apply { isDaemon = true }
-      }
+      java.util.concurrent.ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        java.util.concurrent.LinkedBlockingQueue(MAX_QUEUED_EVENTS),
+        { runnable -> Thread(runnable, "app-simulator-$name-events").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+      )
 
     fun start() {
       daemon("app-simulator-$name-out") {
-        process.inputStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
-          lines.forEach(::onLine)
+        val fits =
+          process.inputStream.use {
+            BoundedLines.read(it, MAX_CONTROL_LINE_BYTES, truncate = false, onLine = ::onLine)
+          }
+        // A control line longer than any reply: not the simulator's, so not a simulator to keep.
+        if (!fits) {
+          process.descendants().forEach { it.destroyForcibly() }
+          process.destroyForcibly()
         }
-        val ended = IllegalStateException("the $name simulator exited (${exit()})")
+        val ended =
+          IllegalStateException(
+            if (fits) "the $name simulator exited (${exit()})"
+            else
+              "the $name simulator sent a line over $MAX_CONTROL_LINE_BYTES bytes, and was ended",
+          )
         pending.values.forEach { it.completeExceptionally(ended) }
         pending.clear()
         ready.completeExceptionally(ended)
       }
       daemon("app-simulator-$name-err") {
-        process.errorStream.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
-          lines.forEach { line ->
+        process.errorStream.use {
+          BoundedLines.read(it, STDERR_LINE_BYTES, truncate = true) { line ->
             synchronized(stderr) {
               if (stderr.size == STDERR_LINES) stderr.removeFirst()
-              stderr.addLast(line.take(2_000))
+              stderr.addLast(line)
             }
           }
         }
@@ -1019,7 +1084,10 @@ public object AppSimulatorLauncher {
       ) {
         process.descendants().forEach { it.destroyForcibly() }
         process.destroyForcibly()
+        // Gone before its jail is deleted, so nothing is still writing there as that happens.
+        runCatching { process.waitFor(CLOSE_GRACE_SECONDS, TimeUnit.SECONDS) }
       }
+      jail?.let { runCatching { it.close() } }
     }
   }
 
@@ -1036,7 +1104,13 @@ public object AppSimulatorLauncher {
     private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
     /** Shared with the launch's starts, which check it before taking a hold or starting a JVM. */
     private val closedFlag: java.util.concurrent.atomic.AtomicBoolean,
+    /**
+     * How many times each app's JVM may be started: a crashing process is not restarted forever.
+     */
+    private val maxStarts: Int = Int.MAX_VALUE,
   ) : AppSimulatorSession {
+    private val starts = ConcurrentHashMap<AppSimulatorApp, Int>()
+    private val pendingStarts = ConcurrentHashMap.newKeySet<AppSimulatorApp>()
     private val ids = AtomicLong(1)
     @Volatile private var paused = false
 
@@ -1104,6 +1178,8 @@ public object AppSimulatorLauncher {
             return it
           }
         check(!closed) { "the session is closed" }
+        val count = starts.merge(app, 1, Int::plus)!!
+        check(count <= maxStarts) { "${app.address} was started $maxStarts times; not again" }
         processes.remove(app)?.close()
         val process =
           try {
@@ -1133,7 +1209,15 @@ public object AppSimulatorLauncher {
     fun startOnDemand(device: AppSimulatorDevice, pkg: String): Boolean {
       val app = apps.firstOrNull { it.device == device && it.address == pkg } ?: return false
       if (closed) return false
-      daemon("app-simulator-start-$pkg") { ensure(app) }
+      // One start in flight per app, however many calls ask for it meanwhile.
+      if (!pendingStarts.add(app)) return true
+      daemon("app-simulator-start-$pkg") {
+        try {
+          ensure(app)
+        } finally {
+          pendingStarts.remove(app)
+        }
+      }
       return true
     }
 

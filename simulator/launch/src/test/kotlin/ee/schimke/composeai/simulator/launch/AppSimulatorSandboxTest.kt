@@ -220,7 +220,11 @@ class AppSimulatorSandboxTest {
   @Test
   fun `a proxy network gives the simulator the proxy's socket`() {
     val host =
-      AppSimulatorSandbox(Recording(), File(root, "work"), network = AppSimulatorNetwork.Proxy())
+      AppSimulatorSandbox(
+        Recording(),
+        File(root, "work"),
+        network = AppSimulatorNetwork.Proxy(anyHost = true),
+      )
     host.simulator().use { jail ->
       val socket = jail.properties.getValue(SimulatorJvm.PROPERTY_PROXY_SOCKET)
       assertTrue(File(socket).exists(), "the proxy listens before the simulator starts")
@@ -254,7 +258,10 @@ class AppSimulatorSandboxTest {
         Bubblewrap(),
         File(root, "work"),
         network =
-          AppSimulatorNetwork.Proxy(onRefused = { synchronized(refused) { refused += it } }),
+          AppSimulatorNetwork.Proxy(
+            anyHost = true,
+            onRefused = { synchronized(refused) { refused += it } },
+          ),
       )
     val jail = sandbox.simulator()
     val output = jail.use {
@@ -289,6 +296,11 @@ class AppSimulatorSandboxTest {
     assertEquals("blocked", results["host-loopback"], output)
     assertEquals("403", results["metadata-via-proxy"], output)
     assertEquals("403", results["private-via-proxy"], output)
+    // Any host, but only at the web's ports: no mail, no database, no ssh.
+    assertEquals("403", results["smtp-via-proxy"], output)
+    // No user namespace of its own to regain capabilities in (audit J4).
+    assertEquals("blocked", results["nested-userns"], output)
+    assertEquals("sized", results["tmp"], output)
     assertEquals("secret", canary.readText())
     assertFalse(File(outside, "planted.txt").exists())
     assertTrue("169.254.169.254" in refused, "$refused")
@@ -379,6 +391,13 @@ class AppSimulatorSandboxTest {
           });
           report("metadata-via-proxy", () -> viaProxy("169.254.169.254:80"));
           report("private-via-proxy", () -> viaProxy("10.0.0.1:443"));
+          report("smtp-via-proxy", () -> viaProxy("example.com:25"));
+          report("nested-userns", () -> {
+            Process p = new ProcessBuilder("unshare", "--user", "true").redirectErrorStream(true).start();
+            return p.waitFor() == 0 ? "made" : "blocked";
+          });
+          report("tmp", () ->
+            Files.getFileStore(Path.of("/tmp")).getTotalSpace() <= 256L * 1024 * 1024 ? "sized" : "unsized");
         }
       }
       """

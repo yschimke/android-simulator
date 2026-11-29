@@ -16,14 +16,30 @@ internal object ApkPackage {
   private const val TYPE_STRING = 0x03
   private const val UTF8_FLAG = 1 shl 8
 
-  /** [apk]'s package, or null when it has no manifest to read. */
-  fun name(apk: File): String? = runCatching {
+  /**
+   * The longest binary manifest read, compressed or not: a few kilobytes of deflate can otherwise
+   * expand to gigabytes in the host's heap. Real ones are tens of kilobytes.
+   */
+  const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
+
+  /** A manifest over [MAX_MANIFEST_BYTES]: the APK is refused, not read as having none. */
+  class ManifestTooLarge(apk: File) :
+    IllegalArgumentException("${apk.name}'s manifest is over $MAX_MANIFEST_BYTES bytes")
+
+  /** [apk]'s binary manifest, at most [MAX_MANIFEST_BYTES]; null when it has none to read. */
+  private fun <T> withManifest(apk: File, read: (ByteArray) -> T): T? = runCatching {
     ZipFile(apk).use { zip ->
-      zip.getEntry("AndroidManifest.xml")?.let { name(zip.getInputStream(it).readBytes()) }
+      val entry = zip.getEntry("AndroidManifest.xml") ?: return@use null
+      if (entry.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
+      val bytes = zip.getInputStream(entry).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
+      if (bytes.size > MAX_MANIFEST_BYTES) throw ManifestTooLarge(apk)
+      read(bytes)
     }
   }
-    .getOrNull()
-    ?.ifEmpty { null }
+    .getOrElse { if (it is ManifestTooLarge) throw it else null }
+
+  /** [apk]'s package, or null when it has no manifest to read. */
+  fun name(apk: File): String? = withManifest(apk, ::name)?.ifEmpty { null }
 
   /**
    * [apk]'s processes, each fully named as `Application.getProcessName()` gives it: the app's
@@ -31,13 +47,7 @@ internal object ApkPackage {
    * each other `android:process` its components declare (`:remote` is `<package>:remote`). Empty
    * when it has no manifest to read.
    */
-  fun processes(apk: File): List<String> = runCatching {
-    ZipFile(apk).use { zip ->
-      zip.getEntry("AndroidManifest.xml")?.let { processes(zip.getInputStream(it).readBytes()) }
-    }
-  }
-    .getOrNull()
-    .orEmpty()
+  fun processes(apk: File): List<String> = withManifest(apk, ::processes).orEmpty()
 
   private const val ATTR_PROCESS = 0x01010011
   private const val RES_XML_RESOURCE_MAP_TYPE = 0x0180
@@ -142,15 +152,32 @@ internal object ApkPackage {
     return null
   }
 
+  /**
+   * A chunk's strings, each decoded when first asked for, and only from inside the manifest: a
+   * pool's count and lengths are the APK's to choose, and every index may name the same long
+   * string, so decoding them all at once could cost far more than the manifest's own size.
+   */
   private fun stringPool(buffer: ByteBuffer, chunk: Int): List<String> {
+    val limit = buffer.limit()
+    val chunkSize = buffer.getInt(chunk + 4)
     val count = buffer.getInt(chunk + 8)
     val flags = buffer.getInt(chunk + 16)
     val stringsStart = buffer.getInt(chunk + 20)
     val headerSize = buffer.getShort(chunk + 2).toInt() and 0xffff
     val utf8 = flags and UTF8_FLAG != 0
-    return List(count) { i ->
-      val at = chunk + stringsStart + buffer.getInt(chunk + headerSize + i * 4)
-      if (utf8) utf8String(buffer, at) else utf16String(buffer, at)
+    if (count < 0 || headerSize < 28 || count > (chunkSize - headerSize) / 4) return emptyList()
+    val decoded = HashMap<Int, String>()
+    return object : AbstractList<String>() {
+      override val size: Int = count
+
+      override fun get(index: Int): String {
+        if (index !in 0 until count) throw IndexOutOfBoundsException("$index")
+        return decoded.getOrPut(index) {
+          val at = chunk.toLong() + stringsStart + buffer.getInt(chunk + headerSize + index * 4)
+          if (at < 0 || at >= limit) ""
+          else if (utf8) utf8String(buffer, at.toInt()) else utf16String(buffer, at.toInt())
+        }
+      }
     }
   }
 
@@ -165,6 +192,7 @@ internal object ApkPackage {
     } else {
       at += 1
     }
+    if (at.toLong() + length > buffer.limit()) return ""
     return String(ByteArray(length) { buffer.get(at + it) }, Charsets.UTF_8)
   }
 
@@ -177,6 +205,7 @@ internal object ApkPackage {
     } else {
       at += 2
     }
+    if (at.toLong() + length.toLong() * 2 > buffer.limit()) return ""
     return String(CharArray(length) { buffer.getShort(at + it * 2).toInt().toChar() })
   }
 }
