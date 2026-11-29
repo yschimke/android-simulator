@@ -28,7 +28,7 @@ internal object BrowserLaunch {
       emit = emit,
       browser = { listener ->
         val binary =
-          ChromiumFinder.find()
+          ChromiumFinder.find(headless)
             ?: throw IllegalStateException(
               "no Chromium, Chrome or Edge found: install one, or set ${ChromiumFinder.BINARY_ENV}",
             )

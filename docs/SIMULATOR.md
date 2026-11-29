@@ -1183,6 +1183,10 @@ browser is the first of:
 6. `chrome-headless-shell`, on `PATH` or in those caches, only when there is nothing else (it has
    no window, so it always runs headless).
 
+A headless launch (`device`, and `host` without a window) takes `chrome-headless-shell` straight
+after the first, ahead of `$CHROME_PATH` (which other tools share), when one is installed (`npx playwright install chromium-headless-shell`): it
+needs about 40% less memory than a full Chromium (232 MB against 373 MB for the same sign-in).
+
 The first three are taken as given: a path that is wrong fails to start rather than running another
 browser. Each launch has a profile of its own in a temporary directory, deleted when the browser
 ends or fails to start; DevTools on a port the OS picks (`--remote-debugging-port=0`, read back from
