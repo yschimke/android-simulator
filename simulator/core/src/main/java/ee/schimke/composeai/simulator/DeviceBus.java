@@ -74,7 +74,18 @@ public final class DeviceBus {
 
   /** As {@link #start(String)}, at [address], one of [pkg]'s processes. */
   static synchronized void start(String address, String pkg) {
-    if (!enabled() || link != null) return;
+    if (!enabled()) return;
+    if (link != null) {
+      // Joined early (#joinEarly): this app serves now, so what came for it meanwhile is answered.
+      // Under the lock, so the reader thread's next frame waits for these, in order.
+      synchronized (early) {
+        earlyJoin = false;
+        java.util.List<String> heard = new java.util.ArrayList<>(early);
+        early.clear();
+        for (String text : heard) receive(text);
+      }
+      return;
+    }
     ownPackage = pkg;
     String packageName = address;
     self = packageName;
@@ -121,6 +132,34 @@ public final class DeviceBus {
       held.clear();
       link = connected;
       joining = false;
+    }
+  }
+
+  /** Set while this app is on the bus before it serves ({@link #joinEarly}). */
+  private static boolean earlyJoin;
+
+  /** The requests and broadcasts that came for this app while it was joined early. */
+  private static final java.util.List<String> early = new java.util.ArrayList<>();
+
+  /**
+   * Joins the bus now, before this app serves (its {@code Application.onCreate}, a provider's
+   * {@code onCreate}), for a call that must be answered at once: a query of a provider another of
+   * its processes runs. What comes for this app meanwhile, a ping among it, is held until {@link
+   * #start} as {@code Session} calls it, so no other app takes it for running before it serves.
+   */
+  static void joinEarly(String address, String pkg) {
+    if (!enabled() || link != null) return;
+    synchronized (DeviceBus.class) {
+      if (link != null) return;
+      synchronized (early) {
+        earlyJoin = true;
+      }
+      start(address, pkg);
+      if (link == null) {
+        synchronized (early) {
+          earlyJoin = false;
+        }
+      }
     }
   }
 
@@ -393,6 +432,15 @@ public final class DeviceBus {
       String pkg = frame.optString("pkg", null);
       if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
       if (running.add(sender)) AppProcesses.refresh();
+    }
+    if (type.equals("broadcast") || type.equals("request")) {
+      synchronized (early) {
+        // Joined early, before this app serves: held until it does (#start).
+        if (earlyJoin) {
+          early.add(text);
+          return;
+        }
+      }
     }
     if (type.equals("broadcast")) {
       Listener listener = listeners.get(frame.optString("event"));

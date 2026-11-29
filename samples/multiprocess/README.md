@@ -14,6 +14,7 @@ checks, from the default process, what a device guarantees across them, each log
 | statics are per process | a static set in the default process is unset in `:remote` |
 | an in argument is copied | an AIDL `in` argument the service changes is not the caller's |
 | Application.onCreate in each process | both processes ran it |
+| a provider in :remote answers Application.onCreate | the default process's `Application.onCreate()` calls `:remote`'s provider and gets its answer |
 | a service started from Application.onCreate runs in its process | the default process's `Application.onCreate()` starts a `:remote` service, which starts `:remote` and runs there |
 | files directory shared | both processes open the app's one data directory |
 | running processes | `getRunningAppProcesses()` lists both |

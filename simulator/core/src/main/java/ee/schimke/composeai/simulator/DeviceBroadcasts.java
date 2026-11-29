@@ -411,6 +411,13 @@ public final class DeviceBroadcasts {
       String process = AppProcesses.elsewhere(info.activityInfo);
       if (process != null) processes.add(process);
     }
+    // One naming the package but no receiver also reaches the runtime receivers the app's other
+    // running processes registered; a process not running has none.
+    if (component == null) {
+      for (String sibling : AppProcesses.others()) {
+        if (DeviceBus.isRunning(sibling)) processes.add(sibling);
+      }
+    }
     for (String process : processes) {
       JSONObject forwarded;
       try {

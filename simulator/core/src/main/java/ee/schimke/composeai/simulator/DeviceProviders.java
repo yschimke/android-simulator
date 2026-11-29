@@ -693,6 +693,11 @@ public final class DeviceProviders {
               .put("holdsWrite", allowed(info, uri, true, this::holds))
               .object();
       JSONObject answer;
+      // From the app's startup (Application.onCreate, a provider's onCreate), before it joined the
+      // bus: it joins now for this, and serves once it is ready.
+      DeviceBus.joinEarly(
+          AppProcesses.busAddress(),
+          org.robolectric.RuntimeEnvironment.getApplication().getPackageName());
       DeviceBus.awaitRunning(owner);
       try {
         answer = DeviceBus.request(owner, OP, body).get(TIMEOUT_S, TimeUnit.SECONDS);

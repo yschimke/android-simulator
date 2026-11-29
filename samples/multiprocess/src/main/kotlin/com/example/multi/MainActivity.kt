@@ -121,6 +121,10 @@ class MainActivity : Activity() {
             val lines = File(filesDir, "processes.log").readLines()
             require("StartupService $remoteName" in lines) { "$lines" }
           }
+          check("a provider in :remote answers Application.onCreate") {
+            val lines = File(filesDir, "processes.log").readLines()
+            require("startup provider $remoteName" in lines) { "$lines" }
+          }
           check("files directory shared") {
             File(filesDir, "from-main.txt").writeText("main wrote this")
             val there = remote.readLog()

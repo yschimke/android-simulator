@@ -35,7 +35,17 @@ class MultiApp : Application() {
     Log.i("Multi", "Application.onCreate in ${getProcessName()} pid ${Process.myPid()}")
     log(this, "onCreate ${getProcessName()}")
     // From the main process's own startup: the service runs in :remote all the same.
-    if (getProcessName() == packageName) startService(Intent(this, StartupService::class.java))
+    if (getProcessName() == packageName) {
+      startService(Intent(this, StartupService::class.java))
+      // ...and asks :remote's provider, which answers at once, before this process has started.
+      val where = runCatching {
+        contentResolver
+          .call(android.net.Uri.parse("content://com.example.multi.remote"), "where", null, null)
+          ?.getString("process")
+      }
+        .getOrElse { "failed: $it" }
+      log(this, "startup provider $where")
+    }
   }
 }
 
