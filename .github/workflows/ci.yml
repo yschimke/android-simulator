@@ -49,3 +49,6 @@ jobs:
 
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'
+
+      - name: Test the Python client
+        run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
