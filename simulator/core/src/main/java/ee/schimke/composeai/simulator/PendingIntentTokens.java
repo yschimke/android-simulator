@@ -52,6 +52,13 @@ public final class PendingIntentTokens {
   private static final Map<PendingIntent, Long> ids = new IdentityHashMap<>();
   private static final AtomicLong nextId = new AtomicLong(1);
 
+  /**
+   * This JVM's life, in every token it makes: a process that died and started again at the same
+   * address counts its ids from 1 again, and a token from its earlier life must not name one of the
+   * new life's PendingIntents. Such a token is refused as cancelled, as a dead process's is.
+   */
+  private static final String LIFE = Long.toHexString(new java.security.SecureRandom().nextLong());
+
   /** The stand-ins for the other apps' PendingIntents, by token, and their tokens. */
   private static final Map<String, PendingIntent> standIns = new ConcurrentHashMap<>();
 
@@ -80,6 +87,28 @@ public final class PendingIntentTokens {
     }
   }
 
+  /** A token's parts: the app or process that made it, that JVM's life, and the id there. */
+  private static final class Token {
+    final String owner;
+    final String life;
+    final long id;
+
+    private Token(String owner, String life, long id) {
+      this.owner = owner;
+      this.life = life;
+      this.id = id;
+    }
+
+    static Token parse(String token) {
+      int last = token.lastIndexOf('\u0001');
+      int middle = token.lastIndexOf('\u0001', last - 1);
+      return new Token(
+          token.substring(0, middle),
+          token.substring(middle + 1, last),
+          Long.parseLong(token.substring(last + 1)));
+    }
+  }
+
   /** Answers the other apps' sends of this app's PendingIntents. */
   static void serve(Application application) {
     app = application;
@@ -88,7 +117,8 @@ public final class PendingIntentTokens {
     DeviceBus.onBinderThread(
         SEND,
         (from, body, reply) -> {
-          PendingIntent pending = exported.get(body.getLong("id"));
+          PendingIntent pending =
+              LIFE.equals(body.optString("life")) ? exported.get(body.getLong("id")) : null;
           // Cancelled by this app since it was handed over, or a one-shot one already sent: the
           // sender's send() throws. Checked and consumed at once, so two sends of a one-shot
           // PendingIntent racing each other run it once.
@@ -138,15 +168,15 @@ public final class PendingIntentTokens {
       }
       id = known;
     }
-    return DeviceBus.self() + "\u0001" + id;
+    return DeviceBus.self() + "\u0001" + LIFE + "\u0001" + id;
   }
 
   /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
   public static PendingIntent read(String token) {
-    int split = token.lastIndexOf('\u0001');
-    String owner = token.substring(0, split);
-    long id = Long.parseLong(token.substring(split + 1));
-    if (owner.equals(DeviceBus.self())) {
+    Token parsed = Token.parse(token);
+    String owner = parsed.owner;
+    long id = parsed.id;
+    if (owner.equals(DeviceBus.self()) && LIFE.equals(parsed.life)) {
       PendingIntent own = exported.get(id);
       if (own != null) return own;
     }
@@ -246,8 +276,8 @@ public final class PendingIntentTokens {
       throws PendingIntent.CanceledException {
     String token = tokens.get(pending);
     if (token != null) {
-      int split = token.lastIndexOf('\u0001');
-      String owner = token.substring(0, split);
+      Token parsed = Token.parse(token);
+      String owner = parsed.owner;
       JSONObject answer;
       try {
         // The creating app answers at once, before it sends: whether it still holds the intent.
@@ -256,7 +286,8 @@ public final class PendingIntentTokens {
                     owner,
                     SEND,
                     new Protocol.Json()
-                        .put("id", Long.parseLong(token.substring(split + 1)))
+                        .put("id", parsed.id)
+                        .put("life", parsed.life)
                         .put("code", code)
                         .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
                         .put("permission", requiredPermission)

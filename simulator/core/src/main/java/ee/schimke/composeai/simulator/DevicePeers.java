@@ -56,7 +56,8 @@ public final class DevicePeers {
     if ((peers == null || peers.isEmpty()) && !AppProcesses.multi()) return;
     if (peers == null) peers = "";
     ShadowPackageManager manager = Shadow.extract(app.getPackageManager());
-    for (String path : peers.split(File.pathSeparator)) {
+    // Each APK once, whoever passed it twice.
+    for (String path : new java.util.LinkedHashSet<>(java.util.List.of(peers.split(File.pathSeparator)))) {
       if (path.isEmpty()) continue;
       try {
         // PackageParser.Package is hidden: reached by reflection, as ApkAppLoader parses the app.
@@ -71,7 +72,7 @@ public final class DevicePeers {
             ClassParameter.from(parsed.getClass(), parsed));
         String packageName = ReflectionHelpers.getField(parsed, "packageName");
         PackageSignatures.install(app, packageName, path);
-        packages.add(packageName);
+        if (!packages.contains(packageName)) packages.add(packageName);
       } catch (RuntimeException e) {
         System.err.println("device: cannot install " + path + ": " + e);
       }

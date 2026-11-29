@@ -590,11 +590,13 @@ public object AppSimulatorLauncher {
           (buses[device]?.let { bus ->
             deviceBusProperties(
               busPort = bus.port,
-              // The device's other apps: neither this one nor its own processes.
+              // The device's other apps: neither this one nor its own processes, and each once,
+              // though an app of several processes has an entry per process.
               peers =
                 bundle
                   .filter { other -> other.first == device && other.second != apk }
-                  .map { it.second },
+                  .map { it.second }
+                  .distinct(),
               sdcard = sdcardOf.getValue(device),
               background = i !in firsts,
             )
