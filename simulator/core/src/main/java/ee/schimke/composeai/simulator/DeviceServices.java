@@ -287,6 +287,8 @@ public final class DeviceServices {
           () -> {
             if (outgoing.get(connection) != binding) return;
             if (component != null) connection.onServiceDisconnected(component);
+            // Unbound (or bound anew) from onServiceDisconnected: the client let it go.
+            if (outgoing.get(connection) != binding) return;
             if ((binding.flags & android.content.Context.BIND_AUTO_CREATE) != 0) {
               connect(connection, binding.owner, binding.intent, binding.flags, binding.deliver);
             } else {

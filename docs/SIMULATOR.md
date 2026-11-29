@@ -2610,8 +2610,10 @@ What the apps share:
   binder whose every `transact` the service's own binder runs in its app, the `Parcel`s marshalled
   each way, so AIDL interfaces and `Messenger`s work; a `FLAG_ONEWAY` call does not wait. A
   `ParcelFileDescriptor` inside a call (an argument, a return value, a pipe's end) is the same
-  file in the other app, which reads what this one wrote and writes what it reads, as a descriptor
-  passed over the binder is one open file. `onBind` sees the
+  file in the other app, which reads what this one wrote and writes what it reads, opened there at
+  the position it had. Unlike a descriptor passed over the binder, it is not one open file: each
+  side moves its own offset from then on, so two sides writing through one descriptor in turn
+  overwrite rather than append (a JVM cannot pass an open descriptor to another). `onBind` sees the
   bind's intent, its action included, once per distinct intent, and the last unbind calls
   `onUnbind` and destroys a service that was not started.
 - **Binders inside a call.** A binder object an app passes to another, in a service call, its
