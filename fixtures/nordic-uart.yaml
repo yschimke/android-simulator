@@ -1,0 +1,9 @@
+# A Nordic UART Service (NUS) serial device in range: a BLE peripheral (UART-SIM) advertising the
+# NUS service, played by peers/nus_serial.py as a loopback (each RX write comes back on TX).
+#   android-simulator app.apk --state fixtures/nordic-uart.yaml
+schema: android-simulator-state/v1
+name: Nordic UART serial device
+peer:
+  - name: uart
+    command: [python3, peers/nus_serial.py, "C0:FF:EE:00:4E:01", UART-SIM]
+    addresses: ["C0:FF:EE:00:4E:01"]

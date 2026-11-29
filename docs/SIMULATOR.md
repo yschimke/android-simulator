@@ -26,6 +26,7 @@ compose-preview android-simulator app-debug.apk --screen-lock --control stdio # 
 compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
 compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
 compose-preview android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
+compose-preview android-simulator app-debug.apk --asset-links enforce --control stdio # a restore key needs its rp.id's asset links
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -513,7 +514,9 @@ A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
 number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
 ([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
-is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+is what `hierarchy` and `find` read. As a car's host does, it shows the first 6 rows and places,
+the place list's content limit an app reads from `ConstraintManager` (the car library's default:
+the simulator's host does not answer it), and says on stderr how many it left out. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
 phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
@@ -586,7 +589,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `touchpad` | `gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`? | a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors)) |
 | `key` | `key` (`"BACK"`, `"ENTER"`, a code, or an array of them), `longPress`? | key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode) |
 | `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.onBackPressed` or `system` |
-| `text` | `text` | types into the focused field |
+| `text` | `text`, `replace`? | types into the focused field; with `replace: true` what the field held goes first: a `TextView` is emptied, any other field (a Compose text field, the device browser's page) is sent select-all and delete as a hardware keyboard's Ctrl+A and Delete, a frame apart so a field whose state the app holds takes the selection first (`cleared`: `editable` or `keys`) |
 | `split` | `package`, or `action: "off"` | of [several apps on a device](#split-screen): this app and the one `package` names share the screen, this one first; `off` gives this one the whole screen again. Returns this app's `split` and `display` |
 | `foreground` | `package`? | of [several apps on a device](#switching-between-them): this app, or the one `package` names, comes on the device's screen and the one there goes to the background; returns the `package` and `onScreen` |
 | `launch` | `display`?, `savedState`? | starts the launcher activity; with `--launcher`, as tapping its icon: a running app's task comes forward; after a `kill`, the task is re-created from its saved state |
@@ -620,7 +623,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
-| `restoreCredential` | `action`? (`state` / `clear`), `package`? | Restore Credentials' restore keys, one per app, and the recent calls ([below](#backup-restore-and-restore-credentials)); `clear` deletes the app's key, as an uninstall does |
+| `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
 | `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
@@ -629,7 +632,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
-| `browser` (`--browser device`) | `url`? | the device browser's open pages (`url`, `title`, `customTab`); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
+| `browser` (`--browser device`) | `url`?, `start`? | the device browser's open pages (`url`, `title`, `customTab`), and `available: false` with the `error` once its Chromium could not start; `start` starts it now rather than on the first link (`available` either way); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
 | `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
@@ -649,7 +652,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
-| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers |
+| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
@@ -766,7 +769,8 @@ while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` s
 way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
 sets one while the app runs. A request
 without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
-(`clearData`) deletes the app's key, as on a device.
+(`clearData`) deletes the app's key, as on a device. Each create checks the `rp.id`'s Digital Asset
+Links, reported by default ([below](#digital-asset-links---asset-links)).
 
 **Backup.** `{"cmd":"backup","to":"/tmp/set","transport":"cloud"}` writes what auto backup would take,
 read from the manifest:
@@ -810,6 +814,79 @@ restores from it. A `restart` keeps Play services' data too, as the same device 
 ← {"id":2,"ok":true,"result":{"rules":"dataExtractionRules <cloud-backup>","files":4,"included":["file:credential_vault.json",…],"excluded":[{"file":"root:no_backup/credential_vault_dek.json","why":"no_backup/ is never backed up"},…],"playServices":{"restoreCredentials":{…}}}}
 → {"id":3,"cmd":"restore","from":"/tmp/set"}
 ← {"id":3,"ok":true,"result":{"reason":"restore","startup":{"restoredFiles":4,…},…}}
+```
+
+#### Digital Asset Links (`--asset-links`)
+
+Credential Manager ties a WebAuthn credential to a domain, its `rp.id`, through that domain's
+`https://<rp.id>/.well-known/assetlinks.json`: the file must name the app's package and its signing
+certificate's SHA-256. It is required for passkeys. Whether Play services also checks it for a
+Restore Credential is not confirmed, so the simulator checks it on every `create` and, by default,
+only reports the result. `--asset-links <mode>` picks what a failed check does:
+
+| Mode | On `create` |
+| --- | --- |
+| `report` (default) | checks, records the result, creates the key whatever it is |
+| `enforce` | checks; a failed check fails the create as Play services fails a request it cannot validate: status `RESTORE_CREDENTIAL_FIDO_FAILURE` (40202), "The incoming request cannot be validated", which androidx.credentials turns into `CreateRestoreCredentialDomException` (`DataError`) |
+| `off` | no fetch and no check, as before the check existed |
+
+A statement passes when its `target` is `namespace: android_app`, its `package_name` is the app's
+package, its `sha256_cert_fingerprints` holds the APK's signing-certificate fingerprint (the
+certificate the origin `android:apk-key-hash:` is made from; compared ignoring case), and its
+`relation` holds `delegate_permission/common.get_login_creds`, the relation the Credential Manager
+guide names for sharing sign-in credentials. `delegate_permission/common.handle_all_urls` alone
+passes too: the same guide lists it beside `get_login_creds`, and the FIDO2 API's guide used it on
+its own. The result says which `relation` matched. `include` statements are not followed.
+
+**Where the file comes from.** The simulator JVM fetches it, over the app's own network, when the
+app calls `create` (on a thread of its own; the task completes when the check does). It does so
+because a phone's Play services fetches it over the phone's network: `--network offline`, the
+`network` command's `offline`, `captive` and `block` apply to it as to the app, and only the
+simulator knows the `rp.id`, when the app asks. A redirect is not followed (the guide: a 301 or 302
+fails verification), and the answer must be HTTP 200 with `Content-Type: application/json` and a
+JSON array. For offline CI, or a file not published yet, give a copy, read instead of the network
+(`source: fixture`):
+
+- `--asset-links-file yschimke.github.io=assetlinks.json` (repeatable; the CLI reads the file, so a
+  sandboxed simulator needs no access to it; a relative path is the working directory's);
+- `{"cmd":"restoreCredential","assetLinks":{"yschimke.github.io":[…statements…]}}`, at run time or as
+  a `--state` fixture's `restoreCredential` section, applied before the app starts; a `null` value
+  removes a copy;
+- in a fixture's `launch`: `assetLinks: enforce`, `assetLinksFile: yschimke.github.io=…`. The Kotlin
+  client's `Simulator.start(…, assetLinks = "enforce")` or `AppSimulatorLaunch.properties` with
+  `SimulatorJvm.PROPERTY_ASSET_LINKS` (`composeai.simulator.assetLinks`) set the mode;
+  `{"cmd":"restoreCredential","assetLinksMode":"enforce"}` changes it at run time.
+
+An invalid mode or copy from any of these (a fixture's `assetLinksMode: enfore`) fails the launch,
+naming the section, so a run asking for `enforce` never runs without it. A clear of the app's key
+while a create is still checking (`pm clear`, the app's own clear, the command's `clear`) cancels
+that create: it fails (`cancelled: the app's key was cleared during the create` in the history)
+and no key comes back, as on a phone, where `pm clear` kills the app and deletes its key.
+
+**The result** is the package's `assetLinks` in `restoreCredential`'s state (with the key, and under
+`assetLinks.last` whether or not a key was made), a history entry `op: assetLinks` just before the
+`create` entry (which keeps its shape), a `restoreCredential` event with `op: assetLinks`, and a
+`restoreCredential: asset links of …` line in the log. Under `enforce`, an app sees
+`CreateRestoreCredentialDomException: The request did not match the fido spec, failure: 40202: The
+incoming request cannot be validated`, and gets no key. The fields:
+
+| Field | |
+| --- | --- |
+| `mode` | `report`, `enforce` or `off` |
+| `checked` | a statement list was read and matched; `false` for a fetch error and `off` |
+| `ok` | passed; absent for `off` |
+| `reason` | `ok`; `package-not-listed`, `fingerprint-not-listed`, `relation-missing`; a fetch error: `dns`, `connect` (refused, or a proxy refusing the tunnel), `timeout`, `tls`, `redirect`, `http-<status>`, `content-type`, `bad-json`, `io`; `off` |
+| `detail` | the failure in words |
+| `rpId`, `package`, `url` | what was checked, and where |
+| `fingerprint` | this build's signing-certificate SHA-256, as `assetlinks.json` must list it (`AB:CD:…`, uppercase): the debug key's for a debug build, the release key's for a release one |
+| `listedFingerprints` | the package's fingerprints the file lists |
+| `relation` | the relation that passed |
+| `source` | `network` or `fixture` |
+| `httpStatus` | the network's answer, when there was one |
+
+```
+→ {"id":1,"cmd":"restoreCredential"}
+← {"id":1,"ok":true,"result":{"assetLinks":{"mode":"report","fixtures":[],"last":{…}},"packages":{"ee.schimke.harc":{"rpId":"yschimke.github.io",…,"assetLinks":{"mode":"report","checked":true,"ok":false,"reason":"fingerprint-not-listed","fingerprint":"B1:BF:FE:E0:…:A2:34:7C","listedFingerprints":["9F:…"],"source":"network",…}}},"history":[{"op":"assetLinks",…},{"op":"create","package":"ee.schimke.harc","outcome":"created (cloud)"}]}}
 ```
 
 ### Signing certificates
@@ -875,11 +952,45 @@ a device stops the app there (`ForegroundServiceDidNotStartInTimeException`). Th
 ### Pickers, sharing and other apps
 
 A device answers some intents with a system app: the documents picker, the photo picker, the
-camera, the share sheet, a browser, a dialer. Those are installed here as packages with intent
-filters and no code (`com.android.documentsui`, `com.android.providers.media.module`,
-`com.android.camera2`, `com.android.intentresolver`, `com.android.browser`, `com.android.dialer`,
-`com.android.email`), so `resolveActivity` and `queryIntentActivities` find them as on a device,
-and the simulator answers in their place.
+camera, the share sheet, a browser, a dialer, Settings. Those are installed here as stand-ins:
+packages with an activity and intent filters but no code, so `resolveActivity` and
+`queryIntentActivities` find them as on a device, and the simulator answers in their place.
+
+| Package | Intents it takes | Answered by |
+| --- | --- | --- |
+| `com.android.documentsui` | `OPEN_DOCUMENT`, `CREATE_DOCUMENT`, `GET_CONTENT`, `OPEN_DOCUMENT_TREE` | a `pick` |
+| `com.android.providers.media.module` | `PICK_IMAGES` | a `pick` |
+| `com.android.camera2` | `IMAGE_CAPTURE` (a `pick`); `VIDEO_CAPTURE`, `STILL_IMAGE_CAMERA`, `VIDEO_CAMERA` | a `pick`, else a handoff |
+| `com.android.intentresolver` | `CHOOSER`, `SEND`, `SEND_MULTIPLE` | a handoff |
+| `com.android.browser` | `VIEW` of `http(s)` | [the browser](#the-browser---browser) |
+| `com.android.dialer` | `DIAL`, `VIEW`, `CALL` of `tel:` | a handoff |
+| `com.android.email` | `SENDTO`, `VIEW` of `mailto:` | a handoff |
+| `com.android.settings` | the `Settings.ACTION_*` screens, with or without a `package:` URI (app details, notification and channel settings, battery optimisation, overlay, exact alarms, all-files access, the app's locale, location, accessibility, …) | a `systemUi` event for the radios' screens and panels and the home and default-apps screens, a handoff for the rest |
+| `com.android.deskclock` | `AlarmClock`'s `SET_ALARM`, `SHOW_ALARMS`, `DISMISS_ALARM`, `SNOOZE_ALARM`, `SET_TIMER`, `SHOW_TIMERS`, `DISMISS_TIMER` | a handoff |
+| `com.android.contacts` | `PICK` of a contact, phone, email or address list; `INSERT` / `INSERT_OR_EDIT` a contact; `VIEW` / `EDIT` / `QUICK_CONTACT` of one; `SHOW_OR_CREATE_CONTACT` of `mailto:` / `tel:` | a handoff |
+| `com.android.messaging` | `SENDTO`, `VIEW` of `sms:`, `smsto:`, `mms:`, `mmsto:` | a handoff |
+| `com.android.calendar` | `INSERT`, `EDIT`, `VIEW` of an event; `VIEW` of `content://com.android.calendar/…` | a handoff |
+| `com.android.gallery3d` | `VIEW` of `image/*`, `video/*`; `PICK` of an image or video | a handoff |
+| `com.google.android.apps.maps` | `VIEW` of `geo:`, `google.navigation:`, `google.streetview:` | a handoff |
+| `com.android.vending` | `VIEW` of `market:` | a handoff |
+
+Which are there follows the device. A watch has Settings, the clock and the first seven; a car
+Settings and the first seven; Contacts, Messages, Calendar, the gallery and Maps are a handheld's
+(phone, glasses' host, XR). Maps needs a Google image (`--image google_apis` or the default
+`google_apis_playstore`), and the Play Store `google_apis_playstore` with Play services installed,
+so an AOSP image's `geo:` and `market:` links resolve to nothing, as on an AOSP emulator, and an
+app has to cope with `ActivityNotFoundException`.
+
+A stand-in is never loaded into the app: nothing of its runs, no class of its is on the app's class
+path, and its component names name no class. A real app wins over one. An APK of the same package
+on the device (`--install`, `--apps`, or the app itself) is installed instead of the stand-in, and
+an intent that another app of the device handles goes to that app (`--install`'s shared
+manifests), so a real clock or contacts app takes its intents once it is installed.
+
+The `startActivity` command (`am start`) starts a stand-in's intent the same way, as if the app on
+screen had started it, and replies with the stand-in that took it
+(`{"systemApp":"com.android.deskclock","intent":{…}}`), rather than failing on the class it does
+not have.
 
 **Pickers.** `OPEN_DOCUMENT` and `GET_CONTENT` (androidx's `OpenDocument`, `OpenMultipleDocuments`,
 `GetContent`), `CREATE_DOCUMENT` (`CreateDocument`), `OPEN_DOCUMENT_TREE` (`OpenDocumentTree`),
@@ -911,9 +1022,10 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ← {"id":2,"ok":true,"result":{"id":1,"kind":"open","answer":"RESULT_OK","uris":["content://com.android.externalstorage.documents/document/primary%3ADownload%2Finvoice.pdf"],…}}
 ```
 
-**Handoffs.** An intent that only one of those system apps handles (`ACTION_CHOOSER`, `SEND`, a
-`VIEW` of an `http(s)` link where the device has no [browser](#the-browser---browser), `DIAL` /
-`VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
+**Handoffs.** An intent that only one of those system apps handles and nothing else answers
+(`ACTION_CHOOSER`, `SEND`, a `VIEW` of an `http(s)` link where the device has no
+[browser](#the-browser---browser), `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`, a settings
+screen, an alarm, a contact, a map, …) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
 (a chooser's inner one), its `text`, and each content URI it hands over (`data`, `EXTRA_STREAM`,
 its clip) read through the app's own grant and copied to `/data/local/tmp/handoff/<n>/`, with
@@ -969,8 +1081,9 @@ device`, below. `--browser <mode>` picks another:
   quitting) cancels it: the app comes back as the screen and keyguard allow, and AppAuth reports the
   user cancelled. Popups
   (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
-  with `--desktop` (where it takes the links the host's default browser would get), and with neither
-  (the events then go to stderr). The browser is found and started as below ([Chromium](#chromium)).
+  with `--desktop` (where it takes the links the host's default browser would get), with a one-app
+  `--scenario` (its events go to the scenario's), and with none of them (the events then go to
+  stderr). The browser is found and started as below ([Chromium](#chromium)).
 
   `browser` events report each tab by its number, `tab`, from 1: `op: open` (`url`, `opener`?,
   `headless`), `navigate` (the top frame's `url`), `return` (`to`, the `intent` started, `ok`, and
@@ -1714,6 +1827,10 @@ resolved sections only, and rejects either key.
 
 A state file is also a **device fixture**: what is in range or plugged in at launch is a section
 like any other, so a manual run, a [client](TESTING.md) test and a scenario start from one file.
+The repository's [`fixtures/`](../fixtures/README.md) has the ones several apps need, each usable
+unchanged on its own or through `include`: headphones (Bluetooth audio, an RFCOMM control channel
+and USB storage), a Nordic UART serial device, a paired watch, Google sign-in with the Firebase
+Auth emulator, OAuth through a Custom Tab in each browser mode, and a Home Assistant instance.
 
 ```yaml
 # fixtures/pool.yaml
@@ -1828,6 +1945,84 @@ if __name__ == "__main__":
     radio.attach(sim)
     sim.serve()                 # until the simulator ends it
 ```
+
+### Scenarios
+
+`--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and
+any snapshots) to `--report-dir` (default `build/compose-previews/scenario/<name>`), and exits 2
+when a step fails. The watch face steps are [below](#wear-system-ui);
+a phone app's flow reads like the Python client's, and a fixture's peer plays the device:
+
+```yaml
+# beside MeshCore's fixture (samples/scenarios/meshcore/pair_companion.yaml takes it from --state)
+name: meshcore-pair-companion
+state: ../fixtures/companion.yaml          # fixtures, relative to this file
+groups:
+  open-ble-scanner:
+    - tap: BLE
+    - tap: { label: Grant permission, optional: true }
+steps:
+  - permissions: { policy: grant }
+  - include: open-ble-scanner
+  - waitFor: { label: MeshCore-SIM1, timeoutMs: 30000 }
+  - tap: Connect
+  - waitFor: { label: SimNode, timeoutMs: 40000 }
+  - waitFor: Alice
+    snapshot: connected
+    expect:
+      shown: [SimNode, Alice]
+      events.contains: { event: gatt, op: write }
+```
+
+- **A step** is a control command (`{cmd: wait, until: still}`), a shorthand naming one
+  (`permissions`, `bluetooth`, `usb`, `peer`, `location`, `network`, `battery`, `notification`,
+  …), or one of the steps below, with `device` (and `display`) to aim it, then `snapshot` and
+  `expect`.
+- **Labels** follow the clients' rules: a node's text, else its content description, else a text
+  or description containing it. `tap: Connect` taps the first match and waits for the screen to
+  settle; `tap: { label: Connect, index: -1 }` taps the last (a card's button after its title of
+  the same text), `optional: true` does nothing when the label isn't shown, and `settle: false`
+  doesn't wait. A selector (`{ resourceId: username }`, `text`, `desc`, `textContains`,
+  `descContains`, `cls`, `clickable`) stands in for a label anywhere. A `tap` with a point or a
+  selector and none of those keys is the `tap` command, as before.
+- **`waitFor`** polls, letting the app run half a second between looks, until a label is shown
+  (`waitFor: SimNode`), or gone (`{ label: Connecting, gone: true }`), or an event has come
+  (`{ event: gatt, op: write }`: its other keys must match; `new: true` counts only events after
+  the step started). `timeoutMs` defaults to 20 s; a failure says what the screen shows. The step's
+  result (the nodes, or the event) is `last` for `expect`.
+- **`expect`** without a `status.` key never asks for `watchface status`: `shown` / `notShown`
+  (a label, a selector or a list), `appErrors` (the app's `error` events, Google Play services'
+  startup service intents left out, matched like any value: `0`, `"< 2"`), `info.<path>` (the
+  `info` command: `info.activity`), `last.<path>` and `events.contains`.
+- **`browser`** works the page in the launch's [browser mode](#the-browser---browser): `url`,
+  `cancel` and `answer` go to the `browser` command (in `script`, `url` answers the page with the
+  redirect, `rcha://auth-callback?code=…`); `fill: <element>, value: …` and `click: <element>`
+  fill and click, in `host` through the CLI's browser command (a CSS selector, or `text=Log in`)
+  and in `device` as taps and text on the device's browser screen (a label or selector); `op`
+  passes any `host` operation through; `waitFor: open` (or `{ op: return }`) waits for that
+  `browser` event. A scenario runs with `--browser none` unless it (`browser: device`), a fixture's
+  `launch` or the command line asks for a mode.
+- **`include`** inlines steps: a group of the file's `groups`, another scenario file's `steps`
+  (relative to this one), `{ file: common.yaml, group: sign-in }`, or a list. A `device` beside it
+  aims each included step that names none. A cycle is an error.
+- **Setup keys**: `state` adds `--state` fixtures (before the command line's), and `launch` sets
+  flags as a fixture's `launch` does (`browser` is short for `launch: { browser: … }`). The command
+  line wins over the scenario, and the scenario over its fixtures.
+- **`matrix`** runs the scenario once per combination, each in a launch of its own with its report
+  in `<report-dir>/<cell>` (`phone-de-DE-1.3-dark`), and writes `<report-dir>/report.json` listing
+  the cells; it exits 2 if any failed.
+
+  ```yaml
+  matrix:
+    device: [phone, tablet]       # --device
+    locale: [en-US, de-DE]        # the qualifiers command, once the app is up: +de-rDE
+    fontScale: [1.0, 1.3]         # --font-scale
+    theme: [light, dark]          # the qualifiers command: +notnight / +night
+  ```
+
+  `device` and `fontScale` are launch flags, so the app starts with them; `locale` and `theme` are
+  configuration changes made once the app is ready, as a person changing them in Settings, since
+  `--qualifiers` are the display's. A matrix axis can't also be given on the command line.
 
 ### Home screen and widgets
 
@@ -2401,7 +2596,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor`).
-  It writes `report.json` and exits 2 on any failed step. Full architecture and protocol details
+  It writes `report.json` and exits 2 on any failed step; a phone app's steps (labels, `waitFor`,
+  `browser`, `include`, `matrix`) are in [Scenarios](#scenarios). Full architecture and protocol details
   live in
   [`design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md`](design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md).
 
@@ -3865,6 +4061,56 @@ With the warm compiler, the same suite's `MainActivityLaunchTest` after its base
 | A new function in `shared` and a test calling it (two compilations, in order) | 4.8 s (warm) | 14.3 s |
 | That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
 | Its return type made nullable | Gradle, 22 s | — |
+
+### Devices from inside the test
+
+A test plays the devices around the app with `:simulator-device`'s `SimulatorDevice` rule
+(`ee.schimke.composeai:simulator-device`, package `ee.schimke.simulator.device`), on the test APK's
+class path: `androidTestImplementation("ee.schimke.composeai:simulator-device:<version>")`.
+
+```kotlin
+@get:Rule(order = 0) val device = SimulatorDevice()
+@get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+@Test
+fun showsTheDrive() {
+  val name = device.usb.attach(vendorId = 0x0781, productId = 0x5581, product = "Ultra Fit")
+  compose.waitUntil { compose.onAllNodesWithText("Ultra Fit").fetchSemanticsNodes().isNotEmpty() }
+  device.usb.detach(name)
+}
+```
+
+- **`usb`**: `attach` (`vendorId`, `productId`, `product`, `manufacturer`, `serial`,
+  `deviceClass`, `storage` a volume label, `storageDir`, `permission`; returns the device name),
+  `detach`, `policy`, `answer`, `status`: the [`usb` command](#usb-devices-and-removable-storage).
+- **`bluetooth`**: `enable`, `disable`, `connect` (headphones, or `profiles = listOf()` for a
+  serial-port device), `advertise` (a BLE peripheral, with a `gatt` spec), `disconnect`,
+  `remove`, `battery`, `rfcomm`, `status`: the [`bluetooth` command](#network-wi-fi-and-bluetooth).
+- **`command(cmd, args)`** runs any control-channel command (`network`, `notifications`,
+  `clipboard`, …) and returns its result; **`shell(line)`** runs an adb shell line through the
+  [translation](#adb-equivalents). A command that fails throws `SimulatorCommandException` with the
+  simulator's error.
+
+The instrumentation runs in the simulator's JVM, so a command is a call into it, not a socket: the
+rule finds `SimulatorHooks.command` by reflection, which runs the command on the main thread as a
+line of `--control` runs, and answers with its result as JSON text. Nothing waits for the UI to
+settle after it (a `wait` is refused): the test waits for what it expects, with Compose's
+`waitUntil` or Espresso, on its own thread while the main thread keeps looping. Events (`usb`,
+`gatt`, `rfcomm`) are not delivered to the test; it reads state with `status()`. Every test of a
+run shares one simulator, so after each test the rule unplugs what it plugged in through `usb` and
+removes what it connected or advertised through `bluetooth` (unbonding what `connect` bonded, which
+`remove` alone leaves in `getBondedDevices()`); `afterTest { … }` adds a cleanup of the test's
+own. On a device or an emulator the rule skips the test (an assumption failure).
+
+**The browser.** An `--instrument` or `--android-test` run starts with `--browser none`, where a
+link or a Custom Tab is a `handoff` and nothing opens. The mode is chosen when the simulator
+starts and does not change during a run, so a test that signs in through a Custom Tab declares
+the mode it needs, `SimulatorDevice(browser = "device")`, and the run passes it:
+`--instrument test.apk --browser device` (or `script`, `host`). In a run with another mode the
+rule fails the test, naming the flag, rather than letting the sign-in hang. `browserMode` reads
+the run's mode.
+
+[`samples/usb`](../samples/usb) attaches USB devices mid-test and asserts on the Compose UI.
 
 ### Sharding
 

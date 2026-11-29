@@ -35,6 +35,14 @@ import org.robolectric.shadows.ShadowPackageManager;
  */
 public final class CarHostActivity extends Activity {
 
+  /**
+   * The place list's content limit the host reports, the car library's default (its
+   * {@code content_limit_place_list}): the simulator's host does not answer {@code
+   * ConstraintManager}, so an app reads this, and a host shows no more rows or places than that.
+   */
+  static final int PLACE_LIST_LIMIT = 6;
+
+
   private static final int BACKGROUND = 0xFF0E1114;
   private static final int SURFACE = 0xFF1F242A;
   private static final int ON_SURFACE = 0xFFE8EAED;
@@ -200,9 +208,20 @@ public final class CarHostActivity extends Activity {
         actions(list(get(template, "getActionList")));
         break;
       case "PlaceListMapTemplate":
-        // The map a host draws beside the list: the anchor and the rows' places.
-        map(get(template, "getAnchor"), get(template, "getItemList"));
-        items(get(template, "getItemList"));
+        // The map a host draws beside the list: the anchor and the rows' places, as many as the
+        // place list's content limit (what ConstraintManager tells the app), as a host truncates.
+        Object places = get(template, "getItemList");
+        int shown = Math.min(list(get(places, "getItems")).size(), PLACE_LIST_LIMIT);
+        if (shown < list(get(places, "getItems")).size()) {
+          System.err.println(
+              "car: PlaceListMapTemplate has "
+                  + list(get(places, "getItems")).size()
+                  + " rows; the host shows the first "
+                  + PLACE_LIST_LIMIT
+                  + " (ConstraintManager.CONTENT_LIMIT_TYPE_PLACE_LIST)");
+        }
+        map(get(template, "getAnchor"), places, shown);
+        items(places, shown);
         actions(list(get(template, "getActions")));
         break;
       default:
@@ -219,10 +238,10 @@ public final class CarHostActivity extends Activity {
    * [itemList]'s rows' metadata, labelled with the place's marker label, else the row's number;
    * nothing when there is no place at all.
    */
-  private void map(Object anchor, Object itemList) {
+  private void map(Object anchor, Object itemList, int limit) {
     List<CarMapView.Marker> markers = new ArrayList<>();
     List<Object> rows = list(get(itemList, "getItems"));
-    for (int i = 0; i < rows.size(); i++) {
+    for (int i = 0; i < Math.min(rows.size(), limit); i++) {
       Object row = rows.get(i);
       Object place = get(get(row, "getMetadata"), "getPlace");
       CarMapView.Marker marker =
@@ -250,8 +269,14 @@ public final class CarHostActivity extends Activity {
   }
 
   private void items(Object itemList) {
+    items(itemList, Integer.MAX_VALUE);
+  }
+
+  /** [itemList]'s rows, the first [limit] of them. */
+  private void items(Object itemList, int limit) {
     if (itemList == null) return;
-    List<Object> items = list(get(itemList, "getItems"));
+    List<Object> all = list(get(itemList, "getItems"));
+    List<Object> items = all.size() > limit ? all.subList(0, limit) : all;
     if (items.isEmpty()) {
       String empty = carText(get(itemList, "getNoItemsMessage"));
       if (empty != null) body.addView(text(empty, 16, SECONDARY, false));

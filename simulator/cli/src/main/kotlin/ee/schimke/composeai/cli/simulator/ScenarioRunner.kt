@@ -61,7 +61,14 @@ internal object ScenarioRunner {
 
   internal data class ScenarioSpec(
     val name: String,
+    /** The steps, each `include` expanded. */
     val steps: List<JsonObject>,
+    /** `state`: the `--state` fixtures the scenario starts from, resolved against its file. */
+    val state: List<File> = emptyList(),
+    /** `launch`: flags as a fixture's `launch` sets them; `browser: <mode>` is short for one. */
+    val launch: JsonObject? = null,
+    /** `matrix`: each axis (`device`, `locale`, `fontScale`, `theme`) and its values. */
+    val matrix: JsonObject? = null,
   )
 
   internal data class SnapshotRecord(
@@ -72,7 +79,6 @@ internal object ScenarioRunner {
     val height: Int,
     val litPixelRatio: Double,
     val image: BufferedImage,
-    val status: JsonObject?,
   )
 
   internal data class AssertionOutcome(
@@ -170,9 +176,15 @@ internal object ScenarioRunner {
     reportDir: File,
     expectedDevices: Int = 1,
     verbose: Boolean = false,
+    browserMode: String = BROWSER_NONE,
+    /** Steps run before the scenario's own: a matrix cell's locale and theme ([ScenarioMatrix]). */
+    prologue: List<JsonObject> = emptyList(),
+    /** The topology's device aliases (a package for its app), once the launch has made them. */
+    deviceAliases: () -> Map<String, String> = { emptyMap() },
     launchRunner: (input: java.io.Reader, output: (String) -> Unit) -> Int,
   ): Int {
-    val spec = parseScenarioFile(scenarioFile)
+    val parsed = parseScenarioFile(scenarioFile)
+    val spec = parsed.copy(steps = prologue + parsed.steps)
     reportDir.mkdirs()
     val writer = PipedWriter()
     val reader = PipedReader(writer, 65_536)
@@ -192,6 +204,8 @@ internal object ScenarioRunner {
           reportDir = reportDir,
           transport = transport,
           expectedDevices = expectedDevices,
+          browserMode = browserMode,
+          deviceAliases = deviceAliases,
         )
       } finally {
         runCatching { transport.close() }
@@ -207,8 +221,11 @@ internal object ScenarioRunner {
     reportDir: File,
     transport: Transport,
     expectedDevices: Int = 1,
+    browserMode: String = BROWSER_NONE,
+    deviceAliases: () -> Map<String, String> = { emptyMap() },
   ): ScenarioReport {
     reportDir.mkdirs()
+    val phone = ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases)
     val startNs = System.nanoTime()
     val snapshots = LinkedHashMap<String, SnapshotRecord>()
     val stepOutcomes = mutableListOf<StepOutcome>()
@@ -243,6 +260,8 @@ internal object ScenarioRunner {
     for ((idx, step) in spec.steps.withIndex()) {
       val stepStart = System.nanoTime()
       val device = (step["device"] as? JsonPrimitive)?.contentOrNull
+      val target = ScenarioPhoneSteps.Target(device, (step["display"] as? JsonPrimitive)?.intOrNull)
+      val eventsBefore = transport.events().size
       val actionLabel = describeStepAction(step)
       var stepError: String? = null
       var snapshotNameRecorded: String? = null
@@ -261,6 +280,16 @@ internal object ScenarioRunner {
           }
           lastCommandResult = (reply["result"] as? JsonObject) ?: reply
         }
+
+        // 1b. A phone app's actions: a tap on a label, the browser, then waiting for a label or
+        // an event.
+        step["tap"]?.takeIf(::isLabelTap)?.let { tap ->
+          phone.tap(tap, target)?.let { lastCommandResult = it }
+        }
+        (step["browser"] as? JsonObject)?.let { browser ->
+          phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
+        }
+        step["waitFor"]?.let { lastCommandResult = phone.waitFor(it, target, eventsBefore) }
 
         // Optional wall-clock sleep (`sleep: 1500` or `wait: { ms: 250, wallMs: 1500 }`) so real
         // background threads such as Dispatchers.IO complete before pumping the main looper.
@@ -311,7 +340,20 @@ internal object ScenarioRunner {
         }
 
         // 3. Evaluate `expect` block if present.
-        val expectObj = step["expect"] as? JsonObject
+        val expectAll = step["expect"] as? JsonObject
+        // A phone app's expectations ask the screen, `info` and the events, never `watchface`.
+        val phoneKeys = expectAll?.keys?.filter(::isPhoneExpectation).orEmpty()
+        if (expectAll != null && phoneKeys.isNotEmpty()) {
+          assertions +=
+            phoneExpectations(
+              JsonObject(expectAll.filterKeys { it in phoneKeys }),
+              phone,
+              target,
+              transport.events(),
+            )
+        }
+        val expectObj =
+          expectAll?.filterKeys { it !in phoneKeys }?.takeIf { it.isNotEmpty() }?.let(::JsonObject)
         if (expectObj != null) {
           val needsFrame = expectObj.keys.any { it == "frame" || it.startsWith("frame.") }
           val frameForExpect =
@@ -331,7 +373,8 @@ internal object ScenarioRunner {
                 it != "last" &&
                 !it.startsWith("last.") &&
                 it != "event" &&
-                it != "events"
+                it != "events" &&
+                !it.startsWith("events.")
             }
           val statusObj =
             if (needsStatus) {
@@ -423,17 +466,6 @@ internal object ScenarioRunner {
     val img =
       ImageIO.read(outFile)
         ?: throw IllegalStateException("screenshot '$name' at $outFile is not a readable PNG")
-    val statusReply = runCatching {
-      transport.send(
-        buildJsonObject {
-          put("cmd", "watchface")
-          put("op", "status")
-          device?.let { put("device", it) }
-        },
-      )
-    }
-      .getOrNull()
-    val statusObj = (statusReply?.get("result") as? JsonObject) ?: statusReply
     return SnapshotRecord(
       name = name,
       file = outFile,
@@ -442,7 +474,6 @@ internal object ScenarioRunner {
       height = img.height,
       litPixelRatio = computeLitPixelRatio(img),
       image = img,
-      status = statusObj,
     )
   }
 
@@ -465,9 +496,7 @@ internal object ScenarioRunner {
     }
 
     if ("cmd" in step) {
-      val filtered = step.filterKeys {
-        it != "snapshot" && it != "expect" && it != "wait" && it != "sleep"
-      }
+      val filtered = step.filterKeys { it !in STEP_KEYS }
       commands += withDevice(filtered)
       return commands
     }
@@ -486,6 +515,12 @@ internal object ScenarioRunner {
         "notification" to "notification",
         "notifications" to "notification",
         "broadcast" to "broadcast",
+        "permissions" to "permissions",
+        "bluetooth" to "bluetooth",
+        "usb" to "usb",
+        "peer" to "peer",
+        "location" to "location",
+        "network" to "network",
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue
@@ -524,7 +559,7 @@ internal object ScenarioRunner {
     }
 
     val tapEl = step["tap"]
-    if (tapEl is JsonObject) {
+    if (tapEl is JsonObject && !isLabelTap(tapEl)) {
       if ("slot" in tapEl) {
         val wfTap = LinkedHashMap<String, JsonElement>()
         wfTap["cmd"] = JsonPrimitive("watchface")
@@ -813,6 +848,94 @@ internal object ScenarioRunner {
     return actual == expected
   }
 
+  /** [actual] has each of [subset]'s fields, matched as an `expect` value is. */
+  internal fun subsetMatches(actual: JsonObject, subset: JsonObject): Boolean =
+    jsonSubsetMatches(actual, subset)
+
+  /** A step's keys that are not its command's arguments. */
+  private val STEP_KEYS = setOf("snapshot", "expect", "wait", "sleep", "waitFor")
+
+  /**
+   * A `tap` the label rules answer ([ScenarioPhoneSteps.tap]): a string, or an object with `label`,
+   * `optional` or a negative `index`. Any other object is the `tap` command's own (a point, a
+   * selector, a watch face slot), sent as it is.
+   */
+  private fun isLabelTap(tap: JsonElement): Boolean =
+    when (tap) {
+      is JsonPrimitive -> tap.isString
+      is JsonObject ->
+        "slot" !in tap &&
+          ("label" in tap ||
+            "optional" in tap ||
+            ((tap["index"] as? JsonPrimitive)?.intOrNull ?: 0) < 0)
+      else -> false
+    }
+
+  private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors")
+
+  private fun isPhoneExpectation(key: String): Boolean =
+    key in PHONE_EXPECTATIONS || key == "info" || key.startsWith("info.")
+
+  /**
+   * `shown` / `notShown` (a label, a selector or a list of them, by the label rules), `appErrors`
+   * (how many of the events are the app's errors, Play services' startup noise left out) and
+   * `info.<path>` (the `info` command's reply: `info.activity`).
+   */
+  private fun phoneExpectations(
+    expect: JsonObject,
+    phone: ScenarioPhoneSteps,
+    target: ScenarioPhoneSteps.Target,
+    events: List<JsonObject>,
+  ): List<AssertionOutcome> {
+    val out = mutableListOf<AssertionOutcome>()
+    val info by lazy { phone.send("info", emptyMap(), target) }
+    for ((key, expected) in expect) {
+      when (key) {
+        "shown",
+        "notShown" -> {
+          val want = key == "shown"
+          val labels = expected as? JsonArray ?: JsonArray(listOf(expected))
+          for (label in labels) {
+            val found = phone.find(label, target)
+            val ok = (found != null) == want
+            out +=
+              AssertionOutcome(
+                key = "$key ${ScenarioPhoneSteps.describe(label)}",
+                passed = ok,
+                expected = label,
+                actual =
+                  found?.let { "${it.second.size} node(s) by ${JsonObject(it.first)}" }
+                    ?: "not shown",
+                detail = if (ok) null else phone.screen(target),
+              )
+          }
+        }
+        "appErrors" -> {
+          val errors = ScenarioPhoneSteps.appErrors(events)
+          out +=
+            AssertionOutcome(
+              key = key,
+              passed = matchesValue(JsonPrimitive(errors.size), expected),
+              expected = expected,
+              actual = "${errors.size}",
+              detail = errors.firstOrNull()?.toString()?.take(400),
+            )
+        }
+        else -> {
+          val resolved = if (key == "info") info else resolvePath(info, key.removePrefix("info."))
+          out +=
+            AssertionOutcome(
+              key = key,
+              passed = matchesValue(resolved, expected),
+              expected = expected,
+              actual = resolved?.toString() ?: "null",
+            )
+        }
+      }
+    }
+    return out
+  }
+
   private fun jsonSubsetMatches(actual: JsonObject, subset: JsonObject): Boolean {
     for ((k, v) in subset) {
       if (!matchesValue(actual[k], v)) return false
@@ -899,7 +1022,18 @@ internal object ScenarioRunner {
 
   private fun describeStepAction(step: JsonObject): String {
     val keys = step.keys.filter { it != "device" }
-    return keys.joinToString("+").ifEmpty { "noop" }
+    return keys
+      .joinToString("+") { key ->
+        val value = step[key]
+        when {
+          key in LABEL_STEPS && (value as? JsonPrimitive)?.isString == true ->
+            "$key \"${value.content}\""
+          key in LABEL_STEPS && value is JsonObject && "label" in value ->
+            "$key ${ScenarioPhoneSteps.describe(value)}"
+          else -> key
+        }
+      }
+      .ifEmpty { "noop" }
   }
 
   private fun printSummary(report: ScenarioReport) {
@@ -924,25 +1058,43 @@ internal object ScenarioRunner {
 
   /**
    * Parses a `.jsonl` (one step object per line), `.json` or `.yaml`/`.yml` scenario file into
-   * [ScenarioSpec].
+   * [ScenarioSpec], its `include`s resolved against the file's directory.
    */
   internal fun parseScenarioFile(file: File): ScenarioSpec {
     require(file.isFile) { "no such scenario file: $file" }
     val text = file.readText()
+    val dir = file.absoluteFile.parentFile
     if (file.extension.equals("jsonl", ignoreCase = true)) {
-      return parseJsonLines(text, defaultName = file.nameWithoutExtension)
+      return parseJsonLines(text, defaultName = file.nameWithoutExtension, baseDir = dir)
     }
     val isJson =
       file.extension.equals("json", ignoreCase = true) || text.trimStart().startsWith("{")
-    return parseScenario(text, jsonFormat = isJson, defaultName = file.nameWithoutExtension)
+    return parseScenario(
+      text,
+      jsonFormat = isJson,
+      defaultName = file.nameWithoutExtension,
+      baseDir = dir,
+    )
   }
 
   /**
    * JSON Lines: each non-blank line that is not a `#` or `//` comment is one step object, in the
    * same shape as an entry of a JSON or YAML scenario's `steps` list.
    */
-  internal fun parseJsonLines(text: String, defaultName: String = "scenario"): ScenarioSpec {
-    val steps = mutableListOf<JsonObject>()
+  internal fun parseJsonLines(
+    text: String,
+    defaultName: String = "scenario",
+    baseDir: File? = null,
+  ): ScenarioSpec {
+    val steps = parseJsonLinesSteps(text, "scenario '$defaultName'")
+    return ScenarioSpec(
+      name = defaultName,
+      steps = Includes().expand(steps, emptyMap(), baseDir, "scenario '$defaultName'", "<root>"),
+    )
+  }
+
+  private fun parseJsonLinesSteps(text: String, where: String): JsonArray {
+    val steps = mutableListOf<JsonElement>()
     for ((lineNo, raw) in text.lines().withIndex()) {
       val line = raw.trim()
       if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
@@ -951,23 +1103,27 @@ internal object ScenarioRunner {
           Json.parseToJsonElement(line)
         } catch (e: IllegalArgumentException) {
           throw IllegalArgumentException(
-            "scenario '$defaultName' line ${lineNo + 1} is not valid JSON: ${e.message}",
+            "$where line ${lineNo + 1} is not valid JSON: ${e.message}",
             e,
           )
         }
       steps +=
         el as? JsonObject
-          ?: throw IllegalArgumentException(
-            "scenario '$defaultName' line ${lineNo + 1} must be a JSON object",
-          )
+          ?: throw IllegalArgumentException("$where line ${lineNo + 1} must be a JSON object")
     }
-    return ScenarioSpec(name = defaultName, steps = steps)
+    return JsonArray(steps)
   }
 
+  /**
+   * A JSON or YAML scenario: `name` and `steps`, and optionally `groups` (named step lists that an
+   * `include` step names), `state` (`--state` fixtures, relative to [baseDir]), `launch` and
+   * `browser` (launch flags, as a fixture's `launch`) and `matrix`.
+   */
   internal fun parseScenario(
     text: String,
     jsonFormat: Boolean = text.trimStart().startsWith("{"),
     defaultName: String = "scenario",
+    baseDir: File? = null,
   ): ScenarioSpec {
     val root =
       if (jsonFormat) {
@@ -976,15 +1132,170 @@ internal object ScenarioRunner {
         MiniYamlParser.parseObject(text)
       }
     val name = (root["name"] as? JsonPrimitive)?.contentOrNull ?: defaultName
+    val where = "scenario '$name'"
     val stepsEl =
       root["steps"] as? JsonArray
-        ?: throw IllegalArgumentException("scenario '$name' must contain a 'steps' list")
-    val steps = stepsEl.mapIndexed { idx, el ->
-      el as? JsonObject
-        ?: throw IllegalArgumentException("scenario '$name' step ${idx + 1} must be an object")
+        ?: throw IllegalArgumentException("$where must contain a 'steps' list")
+    val steps = Includes().expand(stepsEl, groupsOf(root, where), baseDir, where, "<root>")
+    val state =
+      when (val el = root["state"]) {
+        null,
+        is JsonNull -> emptyList()
+        is JsonPrimitive -> listOf(el.content)
+        is JsonArray ->
+          el.map {
+            (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+              ?: throw IllegalArgumentException("$where: state takes paths")
+          }
+        else -> throw IllegalArgumentException("$where: state takes a path or a list")
+      }.map { resolveAgainst(baseDir, it) }
+    val launchEl = root["launch"]
+    require(launchEl == null || launchEl is JsonObject) {
+      "$where: launch must map flags to values"
     }
-    return ScenarioSpec(name = name, steps = steps)
+    val browser = (root["browser"] as? JsonPrimitive)?.contentOrNull
+    val launch =
+      if (browser == null) launchEl as JsonObject?
+      else
+        JsonObject(
+          mapOf("browser" to JsonPrimitive(browser)) + (launchEl as JsonObject? ?: emptyMap()),
+        )
+    val matrix = root["matrix"]
+    require(matrix == null || matrix is JsonObject) { "$where: matrix must map axes to values" }
+    return ScenarioSpec(
+      name = name,
+      steps = steps,
+      state = state,
+      launch = launch,
+      matrix = matrix as JsonObject?,
+    )
   }
+
+  private fun resolveAgainst(dir: File?, path: String): File {
+    val f = File(path)
+    return (if (f.isAbsolute || dir == null) f else File(dir, path)).absoluteFile.normalize()
+  }
+
+  private fun groupsOf(root: JsonObject, where: String): Map<String, JsonArray> {
+    val groups = root["groups"] ?: return emptyMap()
+    val obj =
+      groups as? JsonObject
+        ?: throw IllegalArgumentException("$where: groups must map names to step lists")
+    return obj.mapValues { (name, steps) ->
+      steps as? JsonArray
+        ?: throw IllegalArgumentException("$where: group '$name' must be a list of steps")
+    }
+  }
+
+  /**
+   * Expands `include` steps: `include: <group>` (one of the file's `groups`), `include: <file>`
+   * (another scenario file's `steps`, relative to the including file), `include: { file, group }`
+   * (a group of another file), or a list of them. A `device` beside it applies to each included
+   * step that names none. A cycle is an error.
+   */
+  private class Includes {
+    private val stack = ArrayDeque<String>()
+
+    fun expand(
+      steps: JsonArray,
+      groups: Map<String, JsonArray>,
+      dir: File?,
+      where: String,
+      scope: String,
+    ): List<JsonObject> {
+      val out = mutableListOf<JsonObject>()
+      steps.forEachIndexed { idx, el ->
+        val obj =
+          el as? JsonObject
+            ?: throw IllegalArgumentException("$where step ${idx + 1} must be an object")
+        val include = obj["include"]
+        if (include == null) {
+          out += obj
+          return@forEachIndexed
+        }
+        val extra = obj.keys - setOf("include", "device")
+        require(extra.isEmpty()) {
+          "$where step ${idx + 1}: include takes only a device beside it, not " +
+            extra.joinToString()
+        }
+        val device = obj["device"]
+        val refs = include as? JsonArray ?: JsonArray(listOf(include))
+        for (ref in refs) {
+          val included = resolve(ref, groups, dir, where, scope)
+          out +=
+            if (device == null) included
+            else included.map { if ("device" in it) it else JsonObject(it + ("device" to device)) }
+        }
+      }
+      return out
+    }
+
+    private fun resolve(
+      ref: JsonElement,
+      groups: Map<String, JsonArray>,
+      dir: File?,
+      where: String,
+      scope: String,
+    ): List<JsonObject> {
+      val (fileName, groupName) =
+        when (ref) {
+          is JsonPrimitive -> ref.content.let { if (it in groups) null to it else it to null }
+          is JsonObject ->
+            (ref["file"] as? JsonPrimitive)?.contentOrNull to
+              (ref["group"] as? JsonPrimitive)?.contentOrNull
+          else -> throw IllegalArgumentException("$where: include takes a group, a file or a list")
+        }
+      if (fileName == null) {
+        val name =
+          groupName ?: throw IllegalArgumentException("$where: include names no group or file")
+        val body = groups[name] ?: throw IllegalArgumentException("$where: no group '$name'")
+        return within("$scope#$name") { expand(body, groups, dir, "$where group '$name'", scope) }
+      }
+      val file = resolveAgainst(dir, fileName)
+      require(file.isFile) { "$where: no such include file: $file" }
+      val text = file.readText()
+      val fileWhere = "include ${file.name}"
+      return within("${file.path}#${groupName.orEmpty()}") {
+        if (file.extension.equals("jsonl", ignoreCase = true)) {
+          require(groupName == null) { "$fileWhere: a JSON Lines file has no groups" }
+          expand(
+            parseJsonLinesSteps(text, fileWhere),
+            emptyMap(),
+            file.parentFile,
+            fileWhere,
+            file.path,
+          )
+        } else {
+          val root = StateFiles.parse(text, json = file.extension.equals("json", ignoreCase = true))
+          val fileGroups = groupsOf(root, fileWhere)
+          val body =
+            if (groupName != null) {
+              fileGroups[groupName]
+                ?: throw IllegalArgumentException("$fileWhere: no group '$groupName'")
+            } else {
+              root["steps"] as? JsonArray
+                ?: throw IllegalArgumentException("$fileWhere has no 'steps' list")
+            }
+          expand(body, fileGroups, file.parentFile, fileWhere, file.path)
+        }
+      }
+    }
+
+    private fun <T> within(key: String, body: () -> T): T {
+      if (key in stack) {
+        throw IllegalArgumentException("include cycle: ${(stack + key).joinToString(" -> ")}")
+      }
+      stack.addLast(key)
+      try {
+        return body()
+      } finally {
+        stack.removeLast()
+      }
+    }
+  }
+
+  /** The `tap` / `waitFor` steps whose label [describeStepAction] shows. */
+  private val LABEL_STEPS = setOf("tap", "waitFor")
 
   private val NUMERIC_COMPARISON_REGEX = Regex("""^(<=|>=|<|>|==|!=)\s*(-?\d+(?:\.\d+)?)$""")
 

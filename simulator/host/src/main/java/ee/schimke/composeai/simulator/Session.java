@@ -234,6 +234,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setCommandHandler(Session::inProcess);
     SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
@@ -280,7 +281,7 @@ public final class Session {
                     throw new IllegalStateException(e);
                   }
                 },
-                text -> text(text, android.view.Display.DEFAULT_DISPLAY))
+                text -> text(text, android.view.Display.DEFAULT_DISPLAY, false))
             : null;
     if (phoneUi != null) screen.lockScreen(phoneUi.lockScreen);
     // Only when paired: DataLayer needs the app's Play services classes to load at all.
@@ -298,7 +299,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app, protocol::event);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
@@ -1026,7 +1027,7 @@ public final class Session {
       case "back":
         return key(KeyEvent.KEYCODE_BACK, false, displays.target(c));
       case "text":
-        return text(c.getString("text"), displays.target(c));
+        return text(c.getString("text"), displays.target(c), c.optBoolean("replace", false));
       case "finish":
         return navigator.finishTop(displays.target(c));
       case "screenshot":
@@ -1047,6 +1048,8 @@ public final class Session {
           if (homeApp && isHomeIntent(intent)) return deviceApps.goHome();
           JSONObject inOtherApp = deviceApps.startInOtherApp(intent);
           if (inOtherApp != null) return inOtherApp;
+          JSONObject inSystemApp = navigator.startInSystemApp(intent);
+          if (inSystemApp != null) return inSystemApp;
           android.os.Bundle savedState = savedState(c);
           if (c.optBoolean("forceStop", false)) navigator.forceStop();
           return navigator.startActivity(intent, -1, launchOptions(c), savedState);
@@ -1935,12 +1938,60 @@ public final class Session {
     return volume;
   }
 
-  private JSONObject text(String text, int displayId) {
+  /**
+   * The time a field gets between the keys of {@code text}'s {@code replace}: a Compose text field
+   * whose state the app holds takes a select-all only once it has recomposed with it, so a Delete
+   * sent in the same frame deletes one character at the cursor.
+   */
+  private static final long REPLACE_STEP_MS = 50;
+
+  /**
+   * Types [text] into the focused field of [displayId]'s focused window, as a keyboard does. With
+   * [replace], what the field held goes first: a {@code TextView}'s text is emptied (its watchers
+   * see the edit); any other field (a Compose text field, the device browser's page) is sent
+   * select-all and Delete, as a hardware keyboard's Ctrl+A and Delete, a frame apart, and the text
+   * after them (the next command waits for it).
+   */
+  private JSONObject text(String text, int displayId, boolean replace) {
     KeyEvent[] events =
         KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
     if (events == null) throw new IllegalArgumentException("cannot type " + text);
-    for (KeyEvent event : events) inject(event, displayId);
-    return new Protocol.Json().put("typed", text.length()).object();
+    Protocol.Json reply = new Protocol.Json().put("typed", text.length());
+    Runnable type =
+        () -> {
+          for (KeyEvent event : events) inject(event, displayId);
+        };
+    if (!replace) {
+      type.run();
+    } else if (clearEditable(displayId)) {
+      reply.put("cleared", "editable");
+      type.run();
+    } else {
+      reply.put("cleared", "keys");
+      press(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON, displayId);
+      later(REPLACE_STEP_MS, () -> press(KeyEvent.KEYCODE_DEL, 0, displayId));
+      later(2 * REPLACE_STEP_MS, type);
+    }
+    return reply.object();
+  }
+
+  /** Empties the focused field on [displayId] when it is an editable {@code TextView}. */
+  private boolean clearEditable(int displayId) {
+    android.view.View window = Displays.focusedWindow(displayId);
+    android.view.View focus = window == null ? null : window.findFocus();
+    if (!(focus instanceof android.widget.TextView)) return false;
+    android.widget.TextView field = (android.widget.TextView) focus;
+    CharSequence held = field.getText();
+    if (!field.onCheckIsTextEditor() || !(held instanceof android.text.Editable)) return false;
+    ((android.text.Editable) held).clear();
+    return true;
+  }
+
+  /** A key's down and up on [displayId]'s focused window. */
+  private void press(int code, int meta, int displayId) {
+    long now = SystemClock.uptimeMillis();
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta), displayId);
+    inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta), displayId);
   }
 
   private JSONObject qualifiers(String value) {
@@ -2017,6 +2068,45 @@ public final class Session {
       return session.run(command.getString("cmd"), command).toString() + "\n";
     } catch (Throwable t) {
       return "/system/bin/sh: " + line + ": " + t.getMessage() + "\n";
+    }
+  }
+
+  /**
+   * A control-channel command from code in this process ({@link SimulatorHooks#command}): an
+   * instrumentation test's {@code SimulatorDevice} rule. It runs as a line of {@code --control}
+   * runs, a {@code shell} line translated first, but its answer is not held for a settle: the test
+   * waits for what it expects itself (Compose's {@code waitUntil}, Espresso's idling), on its own
+   * thread, while the main thread keeps looping. On the main thread.
+   */
+  static String inProcess(String json) {
+    Session session = current;
+    try {
+      if (session == null) throw new IllegalStateException("no simulator session");
+      JSONObject command = new JSONObject(json);
+      String name = command.getString("cmd");
+      if (name.equals("shell")) {
+        command = shellCommand(command);
+        name = command.getString("cmd");
+        if (name.equals("shell")) throw new IllegalArgumentException("shell inside shell");
+      }
+      switch (name) {
+        case "quit":
+        case "wait":
+          throw new IllegalArgumentException(
+              name + " is not run from a test: the test's own thread waits, and the run ends"
+                  + " with its last test");
+        default:
+          break;
+      }
+      session.overlay.status(summary(name, command));
+      JSONObject result = session.run(name, command);
+      return new JSONObject().put("ok", true).put("result", result).toString();
+    } catch (Throwable t) {
+      try {
+        return new JSONObject().put("ok", false).put("error", describe(t)).toString();
+      } catch (JSONException e) {
+        return "{\"ok\":false,\"error\":\"" + t.getClass().getName() + "\"}";
+      }
     }
   }
 

@@ -130,18 +130,47 @@ internal object StateFiles {
       }
 
   private fun addLaunch(value: JsonElement, into: Merged, file: File) {
+    for ((flag, values) in parseLaunch(value, "--state $file", "a state file")) {
+      // A later file's value replaces an earlier one's; `false` takes a switch back off.
+      if (values == null) into.launch.remove(flag) else into.launch[flag] = values
+    }
+  }
+
+  /**
+   * A scenario's `launch` ([ScenarioRunner.ScenarioSpec.launch]) as flags, checked as a state
+   * file's are. A flag set `false` maps to null: [layerLaunch] keeps it, so it takes a later
+   * layer's (a fixture's) switch off without adding one.
+   */
+  fun launchFlags(value: JsonObject, origin: String): Map<String, List<String>?> =
+    parseLaunch(value, origin, "a scenario").toMap(LinkedHashMap())
+
+  /**
+   * [layers] of launch flags, the first with a flag winning: a null value takes the flag off for
+   * the layers after it and is left out of the result.
+   */
+  fun layerLaunch(vararg layers: Map<String, List<String>?>): Map<String, List<String>> {
+    val out = LinkedHashMap<String, List<String>?>()
+    // Not putIfAbsent: it treats a null (taken-off) entry as absent.
+    for (layer in layers) for ((flag, values) in layer) if (flag !in out) out[flag] = values
+    return out.mapNotNull { (flag, values) -> values?.let { flag to it } }.toMap(LinkedHashMap())
+  }
+
+  /** [value]'s flags in order, each with its values: none for a switch, null to take one off. */
+  private fun parseLaunch(
+    value: JsonElement,
+    origin: String,
+    what: String,
+  ): List<Pair<String, List<String>?>> {
     val map =
       value as? JsonObject
-        ?: throw IllegalArgumentException("--state $file: launch must map flags to values")
-    for ((key, v) in map) {
+        ?: throw IllegalArgumentException("$origin: launch must map flags to values")
+    return map.map { (key, v) ->
       val flag = flagOf(key)
       require(flag !in NOT_LAUNCH_FLAGS) {
-        "--state $file: launch.$key: $flag cannot come from a state file" +
+        "$origin: launch.$key: $flag cannot come from $what" +
           if (flag == "--state") " (use include)" else ""
       }
-      require(flag in usageFlags) {
-        "--state $file: launch.$key: $flag is not an android-simulator flag"
-      }
+      require(flag in usageFlags) { "$origin: launch.$key: $flag is not an android-simulator flag" }
       val values: List<String>? =
         when (v) {
           is JsonNull -> null
@@ -155,12 +184,11 @@ internal object StateFiles {
           is JsonArray ->
             v.map {
               (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content
-                ?: throw IllegalArgumentException("--state $file: launch.$key takes values")
+                ?: throw IllegalArgumentException("$origin: launch.$key takes values")
             }
-          else -> throw IllegalArgumentException("--state $file: launch.$key takes a value")
+          else -> throw IllegalArgumentException("$origin: launch.$key takes a value")
         }
-      // A later file's value replaces an earlier one's; `false` takes a switch back off.
-      if (values == null) into.launch.remove(flag) else into.launch[flag] = values
+      flag to values
     }
   }
 
@@ -217,7 +245,8 @@ internal object StateFiles {
         is JsonPrimitive -> listOf(value.content)
         is JsonArray ->
           value.map {
-            (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+            // A YAML flow list's plain scalars (`[a.yaml, ../b.yaml]`) parse as unquoted literals.
+            (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content
               ?: throw IllegalArgumentException("--state $file: include takes paths")
           }
         else -> throw IllegalArgumentException("--state $file: include takes a path or a list")
