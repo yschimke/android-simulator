@@ -196,19 +196,36 @@ public final class CarHostActivity extends Activity {
       if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
     }
     // A selectable list (ItemList.Builder.setOnSelectedListener): its rows have no click of their
-    // own, and a tap selects the row's index through the list's delegate.
+    // own, and a tap selects the row's index through the list's delegate. The host marks the new
+    // selection itself, as the ItemList contract has it, whether or not the app invalidates.
     Object onSelected = get(itemList, "getOnSelectedDelegate");
     Object selectedIndex = get(itemList, "getSelectedIndex");
+    List<TextView> titles = new ArrayList<>();
+    List<String> labels = new ArrayList<>();
     for (int i = 0; i < items.size(); i++) {
       View row = item(items.get(i));
       if (onSelected != null) {
         int index = i;
-        boolean selected = Integer.valueOf(i).equals(selectedIndex);
         TextView title = (TextView) ((LinearLayout) row).getChildAt(0);
-        title.setText((selected ? "(•) " : "( ) ") + title.getText());
-        row.setOnClickListener(v -> host.select(onSelected, index));
+        titles.add(title);
+        labels.add(title.getText().toString());
+        row.setOnClickListener(
+            v -> {
+              markSelected(titles, labels, index);
+              host.select(onSelected, index);
+            });
       }
       body.addView(row);
+    }
+    if (onSelected != null) {
+      markSelected(titles, labels, selectedIndex instanceof Integer ? (Integer) selectedIndex : 0);
+    }
+  }
+
+  /** A selectable list's rows, `(•)` on [selected] and `( )` on the others. */
+  private static void markSelected(List<TextView> titles, List<String> labels, int selected) {
+    for (int i = 0; i < titles.size(); i++) {
+      titles.get(i).setText((i == selected ? "(•) " : "( ) ") + labels.get(i));
     }
   }
 
