@@ -829,13 +829,22 @@ class AppSimulatorLauncherTest {
             (it.jsonObject["message"] as JsonPrimitive).content
           }
         }
-        session.command(
-          main,
-          buildJsonObject {
-            put("cmd", "tap")
-            put("text", "Run")
-          },
-        )
+        // Tapped again while nothing is logged: :remote starting beside it can leave the screen
+        // not yet laid out for the first tap.
+        for (attempt in 1..3) {
+          session.command(
+            main,
+            buildJsonObject {
+              put("cmd", "tap")
+              put("text", "Run")
+            },
+          )
+          val started = runCatching {
+            awaitTrue("Run never started", 10_000) { lines().isNotEmpty() }
+          }
+            .isSuccess
+          if (started) break
+        }
         awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
           lines().any { it.startsWith("DONE remote ") }
         }

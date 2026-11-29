@@ -2197,6 +2197,14 @@ public final class Navigator {
   private static final ThreadLocal<Boolean> delivering = new ThreadLocal<>();
 
   /**
+   * Whether this thread's {@code sendBroadcast} is {@link #broadcast}'s own, its local delivery of
+   * one the app already sent: not to be sent on again.
+   */
+  static boolean delivering() {
+    return Boolean.TRUE.equals(delivering.get());
+  }
+
+  /**
    * The app's own {@code sendBroadcast}, from {@link SimulatorShadowContextImpl}: an explicit one
    * (a component or a package named) that a manifest receiver handles is delivered as {@link
    * #broadcast} delivers it, on the main thread as the system would, and true is returned. Others

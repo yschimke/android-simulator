@@ -178,7 +178,8 @@ public final class PendingIntentTokens {
             activity.getApplicationContext(),
             requestCodes.getAndIncrement(),
             new Intent(ACTION).setPackage(activity.getPackageName()),
-            PendingIntent.FLAG_IMMUTABLE);
+            // A one-shot result is sent once; the data it delivers is the activity's own.
+            (flags & PendingIntent.FLAG_ONE_SHOT) | PendingIntent.FLAG_IMMUTABLE);
     Navigator navigator = Navigator.current();
     results.put(
         pending,
@@ -275,6 +276,14 @@ public final class PendingIntentTokens {
       return true;
     }
     if (results.containsKey(pending)) {
+      // Cancelled, or a one-shot one already sent: as any PendingIntent, it is not sent.
+      ShadowPendingIntent shadow = Shadow.extract(pending);
+      synchronized (shadow) {
+        if (shadow.isCanceled()) {
+          throw new PendingIntent.CanceledException("cancelled: " + pending);
+        }
+        if ((shadow.getFlags() & PendingIntent.FLAG_ONE_SHOT) != 0) pending.cancel();
+      }
       sendHere(pending, code, fillIn, null);
       return true;
     }

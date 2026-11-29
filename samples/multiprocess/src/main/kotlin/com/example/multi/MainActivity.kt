@@ -142,11 +142,14 @@ class MainActivity : Activity() {
             {
               check("a broadcast to the app's own package reaches :remote's runtime receiver") {
                 val lines = File(filesDir, "processes.log").readLines()
-                require("sibling $remoteName to siblings" in lines) { "$lines" }
+                // Once: the default process's local delivery does not send it on again.
+                require(lines.count { it == "sibling $remoteName to siblings" } == 1) { "$lines" }
               }
               check("...and its manifest receiver, in :remote only") {
                 val lines = File(filesDir, "processes.log").readLines()
-                require("RemoteReceiver $remoteName to siblings" in lines) { "$lines" }
+                require(lines.count { it == "RemoteReceiver $remoteName to siblings" } == 1) {
+                  "$lines"
+                }
                 require("RemoteReceiver $packageName to siblings" !in lines) { "ran here: $lines" }
               }
               check("receiver in :remote") {
@@ -198,12 +201,13 @@ class MainActivity : Activity() {
         }
       }
     bindService(Intent(this, RemoteService::class.java), connection, BIND_AUTO_CREATE)
-    // A new process takes a few seconds to start: checked once it is connected, or after a minute.
-    val deadline = android.os.SystemClock.uptimeMillis() + 60_000
+    // A new process takes a few seconds to start: checked once it is connected, or after a minute
+    // of real time (the main thread's clock can run ahead of it).
+    val deadline = System.currentTimeMillis() + 60_000
     val finish =
       object : Runnable {
         override fun run() {
-          if (secondPid == 0 && android.os.SystemClock.uptimeMillis() < deadline) {
+          if (secondPid == 0 && System.currentTimeMillis() < deadline) {
             main.postDelayed(this, 500)
             return
           }

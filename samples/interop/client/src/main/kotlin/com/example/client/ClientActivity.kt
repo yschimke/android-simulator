@@ -788,6 +788,23 @@ class ClientActivity : ComponentActivity() {
       fire(guarded(5, "held"), permission = "com.example.vault.permission.WRITE_NOTES")
       fire(guarded(6, "not held"), permission = "com.example.vault.permission.LOCKED")
     }
+    expectThrows<android.app.PendingIntent.CanceledException>(
+      "createPendingResult cancelled, then sent",
+    ) {
+      createPendingResult(PENDING_RESULT + 1, Intent(), flags).apply { cancel() }.send()
+    }
+    expectThrows<android.app.PendingIntent.CanceledException>(
+      "createPendingResult one-shot, sent twice",
+    ) {
+      val once =
+        createPendingResult(
+          PENDING_RESULT + 2,
+          Intent(),
+          android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+      once.send()
+      once.send()
+    }
     check("createPendingResult handed over") {
       fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
     }

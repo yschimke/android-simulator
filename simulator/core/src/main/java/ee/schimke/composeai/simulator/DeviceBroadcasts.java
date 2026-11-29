@@ -137,6 +137,8 @@ public final class DeviceBroadcasts {
    * here.
    */
   public static boolean send(Intent intent, String receiverPermission) {
+    // Navigator's local delivery of a broadcast this already sent on: once is enough.
+    if (Navigator.delivering()) return false;
     toSiblings(intent, receiverPermission);
     String process = otherProcess(intent);
     if (process == null && !crosses(intent)) return false;
