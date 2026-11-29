@@ -64,6 +64,9 @@ public final class LayoutInspectorWindow {
   /** The last snapshot shown, which picking searches; top-most window last. */
   private List<Hierarchy.Node> windows = List.of();
 
+  /** Picking waits for this to be shown: the snapshot taken when Pick was turned on. */
+  private boolean pickAfterSnapshot;
+
   private final Timer liveTimer = new Timer(LIVE_MS, e -> refresh());
   private boolean pending;
 
@@ -153,6 +156,10 @@ public final class LayoutInspectorWindow {
   private void show(List<Hierarchy.Node> windows, String failure) {
     pending = false;
     this.windows = windows;
+    if (pickAfterSnapshot) {
+      pickAfterSnapshot = false;
+      if (pick.isSelected()) SwingUtilities.invokeLater(this::beginPick);
+    }
     List<String> path = selectedPath();
     DefaultMutableTreeNode root = new DefaultMutableTreeNode("windows");
     int[] count = {0};
@@ -230,17 +237,32 @@ public final class LayoutInspectorWindow {
 
   /**
    * Starts or ends pick mode: the device window's pointer outlines the node under it, and a click
-   * selects that node here. A fresh snapshot is taken first, so the pick matches the screen.
+   * selects that node here. Picking begins once a fresh snapshot is shown, so it matches the
+   * screen.
    */
   private void pick(boolean on) {
     AgentOverlay to = overlay;
     if (!on) {
+      pickAfterSnapshot = false;
       if (to != null) to.pick(null);
       pick.setSelected(false);
       selected(); // the selection's outline again, in place of the hovered one
       return;
     }
+    if (source == null) {
+      pick.setSelected(false);
+      status.setText("no app session yet");
+      return;
+    }
+    // Picking starts once this snapshot is shown, so a pick never searches an older screen.
+    pickAfterSnapshot = true;
+    status.setText("taking a snapshot to pick in…");
     refresh();
+  }
+
+  /** Hands the device window's pointer to the pick, the fresh snapshot now in [windows]. */
+  private void beginPick() {
+    AgentOverlay to = overlay;
     boolean started =
         to != null
             && to.pick(
