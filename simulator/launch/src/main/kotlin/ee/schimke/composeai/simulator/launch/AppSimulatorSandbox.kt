@@ -129,6 +129,7 @@ public class AppSimulatorSandbox(
       command: List<String>,
       extraRead: Set<File>,
       extraWrite: Set<File> = emptySet(),
+      sockets: Set<File> = emptySet(),
     ): List<String> =
       owner.sandbox.wrap(
         command,
@@ -138,6 +139,7 @@ public class AppSimulatorSandbox(
             network = SandboxPolicy.Network.NONE,
             home = home,
             loopbackPorts = setOfNotNull(relayPort),
+            sockets = sockets,
           )
           .withPathsOf(command, System.getenv()),
       )

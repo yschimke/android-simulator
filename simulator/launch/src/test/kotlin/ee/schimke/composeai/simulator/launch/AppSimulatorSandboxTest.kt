@@ -67,7 +67,7 @@ class AppSimulatorSandboxTest {
       sandbox.simulator().use { jail ->
         val command = listOf(java, source.absolutePath, "@${hub.socket}", "${hub.port}")
         val process =
-          ProcessBuilder(jail.wrap(command, extraRead = setOf(hub.socket!!)))
+          ProcessBuilder(jail.wrap(command, extraRead = emptySet(), sockets = setOf(hub.socket!!)))
             .redirectErrorStream(true)
             .start()
         val input = DataInputStream(phone.getInputStream())

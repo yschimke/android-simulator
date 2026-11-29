@@ -38,6 +38,20 @@ class SeatbeltTest {
     )
 
   @Test
+  fun `a hub's socket may be connected to, and its directory stays unwritable`() {
+    val hubs = File(dir, "s-1").also(File::mkdirs)
+    val socket = File(hubs, "dl.sock").apply { writeText("") }
+    val profile = Seatbelt.profile(policy.copy(sockets = setOf(socket)))
+    assertTrue("(remote unix-socket (literal ${Seatbelt.string(socket.canonicalPath)}))" in profile)
+    val writes = profile.substringAfter("(allow file-read* file-write*").substringBefore(")\n(")
+    assertTrue(hubs.name !in writes, writes)
+    // bubblewrap binds it in read-only, where connecting needs no more.
+    val argv = Bubblewrap().wrap(listOf("true"), policy.copy(sockets = setOf(socket)))
+    val at = argv.indexOf(socket.absolutePath)
+    assertEquals("--ro-bind-try", argv[at - 1], argv.toString())
+  }
+
+  @Test
   fun `the profile denies by default and allows only the policy's paths and ports`() {
     val profile = Seatbelt.profile(policy)
     assertTrue(profile.startsWith("(version 1)\n(deny default)\n"), profile)

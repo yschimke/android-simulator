@@ -595,13 +595,14 @@ public object AppSimulatorLauncher {
         if (shared == null) {
           java.nio.file.Files.createTempDirectory(name).toFile().also { sdcards += it }
         } else java.nio.file.Files.createTempDirectory(shared.toPath(), name).toFile()
+      // Held for cleanup before its socket is bound: a bind that fails (a socket path over the
+      // platform's limit, say) still closes the hub's loopback server with the rest.
       fun DataLayerHub.reachable(name: String): DataLayerHub = apply {
+        hubs += this
         shared?.let { listenOn(File(it, "$name.sock")) }
       }
       // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
-      val dataLayer =
-        if (launch.apks.size > 1) DataLayerHub().start().reachable("dl").also { hubs += it }
-        else null
+      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().reachable("dl") else null
       val onDemand = launch.lazyInstalls || apps.any { it.process != null }
       val buses =
         (launch.installs.filterValues { it.isNotEmpty() }.keys +
@@ -614,7 +615,6 @@ public object AppSimulatorLauncher {
               )
               .start()
               .reachable("bus-${device.id}")
-              .also { hubs += it }
           }
       val sdcardOf = buses.keys.associateWith { sharedDir("app-simulator-${it.id}-sdcard") }
       // An app of several processes keeps one data directory, which each of its processes opens.
@@ -691,9 +691,10 @@ public object AppSimulatorLauncher {
           jail?.wrap(
             command,
             extraRead =
-              setOfNotNull(mavenDir, dataLayer?.socket, buses[device]?.socket) +
+              setOfNotNull(mavenDir) +
                 // The device's other apps' APKs, whose manifests this one reads.
                 bundle.filter { it.first == device }.map { it.second },
+            sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
             extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
           ) ?: command
         val process =
