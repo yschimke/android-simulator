@@ -214,7 +214,7 @@ It checks the caller out, sets up the build's JDK (`java-version`, default 21) a
 simulator, the Android SDK (`sdk-packages`, default `platform-tools platforms;android-36`), Gradle
 (`gradle`, its cache read-only off the default branch), and Python with the client (`python`).
 It runs `build` (or downloads `apk-artifact` into `apk-path`), installs the release with
-`SIM_CLI`, `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS` set, and runs `test`. Then, pass
+`SIM_CLI`, `ANDROID_SIMULATOR_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS` set, and runs `test`. Then, pass
 or fail, it uploads `SIM_ARTIFACTS` and `artifacts-path` (default `build/simulator`) as
 `artifact-name` (default `simulator-report`) and writes the job summary: a table of each test from
 the JUnit XML with its result, duration and, for a failure, its screenshot's file name; the
@@ -277,7 +277,7 @@ workflow checks yschimke/android-simulator out at `v<version>` (`simulator-ref`)
 
 Without the reusable workflow, the install action alone does the setup in a job of your own; it
 needs `ANDROID_HOME` and a JDK 21, installs the client into the current Python, and sets
-`SIM_CLI`, `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS`:
+`SIM_CLI`, `ANDROID_SIMULATOR_HOME` (for Kotlin `SimulatorRule` tests), `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS`:
 
 ```yaml
       - uses: yschimke/android-simulator/.github/actions/install@v0.7.0

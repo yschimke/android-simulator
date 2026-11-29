@@ -2,7 +2,7 @@ name: 'Install android-simulator'
 description: >
   The android-simulator CLI from a GitHub release of yschimke/android-simulator (its .tar.gz, cached
   by version) and its Python client from the same tag, for an app's simulator tests. Sets SIM_CLI,
-  COMPOSE_PREVIEW_SIMULATOR_JAVA (a JDK 21) and SIM_ARTIFACTS (where a failing test's screenshot,
+  ANDROID_SIMULATOR_HOME (for Kotlin SimulatorRule tests), COMPOSE_PREVIEW_SIMULATOR_JAVA (a JDK 21) and SIM_ARTIFACTS (where a failing test's screenshot,
   UI tree and logs go). Needs ANDROID_HOME. Use it as
   yschimke/android-simulator/.github/actions/install@v<version>, with the same version.
 inputs:
@@ -122,6 +122,8 @@ runs:
         mkdir -p "$artifacts"
         {
           echo "SIM_CLI=$cli"
+          # The distribution over bin/: Kotlin's in-process launcher (SimulatorRule) finds its jars here.
+          echo "ANDROID_SIMULATOR_HOME=$(dirname "$(dirname "$cli")")"
           echo "COMPOSE_PREVIEW_SIMULATOR_JAVA=$java"
           echo "SIM_ARTIFACTS=$artifacts"
         } >> "$GITHUB_ENV"
