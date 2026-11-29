@@ -78,8 +78,11 @@ internal class PairedLaunch(
         // the next time it is needed.
         java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
           .thenAccept { code ->
-            supervisors.remove(name, supervisor)
-            if (control) output(exitedEvent(name, code))
+            // Under [ensure]'s lock: a replacement's `started` cannot come before this `exited`.
+            synchronized(this@PairedLaunch) {
+              supervisors.remove(name, supervisor)
+              if (control) output(exitedEvent(name, code))
+            }
             onDemandEnded(name)
           }
       }
