@@ -863,7 +863,7 @@ final class WebViewTab implements AutoCloseable {
           // Back or forward to a page Chromium kept whole: no load event comes, but it is loaded.
           if ("BackForwardCacheRestore".equals(params.optString("type"))) {
             client.progress(100);
-            client.pageFinished(committed);
+            finished(committed);
           }
         }
       }
@@ -876,8 +876,7 @@ final class WebViewTab implements AutoCloseable {
       case "Page.domContentEventFired" -> client.progress(70);
       case "Page.loadEventFired" -> {
         client.progress(100);
-        client.pageFinished(url);
-        refreshTitle();
+        finished(url);
       }
       case "Page.javascriptDialogOpening" ->
           client.dialog(
@@ -1056,16 +1055,23 @@ final class WebViewTab implements AutoCloseable {
     client.request(new Request(requestId, kind, resource, redirect, type, postData, load));
   }
 
-  private void refreshTitle() {
+  /**
+   * The main frame's document at [finishedUrl] has loaded: its title is read first, so the page's
+   * title is the new document's by the time {@link Client#pageFinished} is heard, as a device's
+   * WebView has it by {@code onPageFinished} ({@code Target.targetInfoChanged} can come later).
+   * Sent without waiting, as on the events thread.
+   */
+  private void finished(String finishedUrl) {
     cdp.send(session, "Runtime.evaluate", json("expression", "document.title"))
-        .thenAccept(
-            result -> {
-              JSONObject value = result.optJSONObject("result");
+        .whenComplete(
+            (result, error) -> {
+              JSONObject value = result == null ? null : result.optJSONObject("result");
               String now = value == null ? "" : value.optString("value", "");
               if (!now.isEmpty() && !now.equals(title)) {
                 title = now;
                 client.title(now);
               }
+              client.pageFinished(finishedUrl);
             });
   }
 

@@ -234,8 +234,9 @@ public class WebViewTabTest {
     tab.navigate(base + "/", null);
     assertEquals("started " + base + "/", recorder.await("started"));
     assertEquals("console log hello 42", recorder.await("console"));
-    recorder.await("finished");
+    // The title is read before the load is reported finished, as a device's WebView has it.
     assertEquals("title Home", recorder.await("title"));
+    recorder.await("finished");
     assertEquals("\"Home\"", tab.evaluate("document.title").get(5, TimeUnit.SECONDS));
     assertEquals("TestAgent/1.0 wv", tab.evaluateNow("navigator.userAgent"));
   }

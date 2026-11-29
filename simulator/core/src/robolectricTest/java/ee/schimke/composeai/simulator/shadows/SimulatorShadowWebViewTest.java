@@ -143,6 +143,7 @@ public class SimulatorShadowWebViewTest {
 
           @Override
           public void onPageFinished(WebView view, String url) {
+            events.add("title at finish " + view.getTitle());
             events.add("finished " + url);
           }
 
@@ -230,6 +231,8 @@ public class SimulatorShadowWebViewTest {
     assertEquals(base + "/", webView.getUrl());
     awaitEvent("started " + base + "/");
     awaitEvent("finished " + base + "/");
+    // As on a device, the new document's title is current by onPageFinished.
+    assertTrue(String.valueOf(events), events.contains("title at finish Test page"));
     awaitEvent("title Test page");
     assertEquals("Test page", webView.getTitle());
     assertEquals(100, webView.getProgress());
@@ -343,7 +346,11 @@ public class SimulatorShadowWebViewTest {
         "the page's cookie",
         () -> String.valueOf(cookies.getCookie(base + "/")).contains("fromPage=1"));
     load(base + "/cookie");
-    assertTrue(webView.getTitle(), webView.getTitle().contains("fromApp=2"));
+    // The page's title is the Cookie header the server got, current by onPageFinished.
+    assertTrue(
+        "the server got the app's cookie: title " + webView.getTitle() + ", cookies "
+            + cookies.getCookie(base + "/"),
+        String.valueOf(webView.getTitle()).contains("fromApp=2"));
     cookies.removeAllCookies(null);
     assertNull(cookies.getCookie(base + "/"));
   }
