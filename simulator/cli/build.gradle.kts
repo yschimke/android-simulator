@@ -50,6 +50,11 @@ dependencies {
   // `android-simulator check`: CommonChecks on the Kotlin client, over this CLI.
   implementation(project(":simulator-testing"))
   implementation(libs.composeai.common.io)
+  // `--browser host`: the host Chromium's discovery, launch and DevTools client, shared with the
+  // simulator's own `--browser device`. Its `org.json` is compile-only (android-all's, in the
+  // simulator), so the CLI brings one.
+  implementation(project(":simulator-chromium"))
+  implementation(libs.json.org)
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)

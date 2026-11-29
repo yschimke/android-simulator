@@ -64,6 +64,13 @@ for line in sys.stdin:
     elif name == "bluetooth":
         bluetooth.append(c)
         out({"id": ident, "ok": True, "result": {"delivered": 1, "calls": bluetooth}})
+    elif name == "http":
+        result = {"recording": c.get("record", False), "exchanges": [{"id": 1, "code": 200}]}
+        if "exchange" in c:
+            result = {"id": c["exchange"], "redacted": c.get("redact")}
+        if "har" in c:
+            result["har"] = c["har"]
+        out({"id": ident, "ok": True, "result": result})
     elif name == "fakeEmit":
         for event in c["events"]:
             out(event)

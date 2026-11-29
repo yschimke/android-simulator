@@ -62,6 +62,48 @@ class Validate(unittest.TestCase):
         self.assertEqual(len(errors), 4, errors)
 
 
+class Retries(unittest.TestCase):
+    """A rate-limited public host is retried, not taken for a missing archive."""
+
+    def _urlopen(self, statuses):
+        calls = []
+
+        def urlopen(request, timeout):
+            status = statuses[len(calls)]
+            calls.append(request.full_url)
+            if status == 200:
+                return "body"
+            headers = {"Retry-After": "3"} if status == 429 else {}
+            raise index.urllib.error.HTTPError(request.full_url, status, "x", headers, None)
+
+        return urlopen, calls
+
+    def test_retries_429_and_5xx_with_backoff_then_succeeds(self):
+        urlopen, calls = self._urlopen([429, 503, 200])
+        slept = []
+        original = index.urllib.request.urlopen
+        index.urllib.request.urlopen = urlopen
+        try:
+            self.assertEqual("body", index._open_public("https://h/a.jar", {}, 5, sleep=slept.append))
+        finally:
+            index.urllib.request.urlopen = original
+        self.assertEqual(3, len(calls))
+        self.assertEqual([3, 4], slept)  # Retry-After, then 2 ** 2
+
+    def test_a_404_or_running_out_of_retries_fails(self):
+        for statuses, expected in (([404], 404), ([429] * 5, 429)):
+            urlopen, calls = self._urlopen(statuses)
+            original = index.urllib.request.urlopen
+            index.urllib.request.urlopen = urlopen
+            try:
+                with self.assertRaises(index.urllib.error.HTTPError) as raised:
+                    index._open_public("https://h/a.jar", {}, 5, sleep=lambda _: None)
+            finally:
+                index.urllib.request.urlopen = original
+            self.assertEqual(expected, raised.exception.code)
+            self.assertEqual(len(statuses), len(calls))
+
+
 class Versions(unittest.TestCase):
     def test_orders_prereleases_before_their_release(self):
         ordered = sorted(["2.7.1", "2.8.0-alpha03", "2.10.0", "2.8.0"], key=index.version_key)

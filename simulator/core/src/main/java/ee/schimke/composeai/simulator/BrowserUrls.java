@@ -1,6 +1,6 @@
 package ee.schimke.composeai.simulator;
 
-import java.util.Locale;
+import ee.schimke.composeai.chromium.WebSchemes;
 
 /**
  * Which URLs the device's browser ({@link DeviceBrowser}) loads itself and which it hands to the
@@ -22,37 +22,13 @@ final class BrowserUrls {
 
   /** [url]'s scheme, lower case, or "" when it has none. */
   static String scheme(String url) {
-    if (url == null) return "";
-    int colon = url.indexOf(':');
-    if (colon <= 0) return "";
-    String scheme = url.substring(0, colon);
-    for (int i = 0; i < scheme.length(); i++) {
-      char c = scheme.charAt(i);
-      boolean ok =
-          Character.isLetter(c)
-              || (i > 0 && (Character.isDigit(c) || c == '+' || c == '-' || c == '.'));
-      if (!ok) return "";
-    }
-    return scheme.toLowerCase(Locale.ROOT);
+    return WebSchemes.scheme(url);
   }
 
+  /** {@link WebSchemes#isWeb}'s schemes are the web's; {@code intent:} and the rest are not. */
   static Kind kind(String url) {
-    switch (scheme(url)) {
-      case "http":
-      case "https":
-      case "about":
-      case "data":
-      case "blob":
-      case "javascript":
-      case "chrome-error":
-      case "devtools":
-      case "":
-        return Kind.WEB;
-      case "intent":
-        return Kind.INTENT;
-      default:
-        return Kind.VIEW;
-    }
+    if (WebSchemes.isWeb(url)) return Kind.WEB;
+    return scheme(url).equals("intent") ? Kind.INTENT : Kind.VIEW;
   }
 
   static boolean isWeb(String url) {

@@ -16,6 +16,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import ee.schimke.composeai.chromium.Cdp;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -73,6 +74,9 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
   private String lastUrl;
   private boolean returned;
 
+  /** This page's number among the browser's, from 1: its {@code tab} in events and state. */
+  private int number;
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     setTheme(android.R.style.Theme_Material_Light_NoActionBar);
@@ -84,7 +88,10 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
     lastUrl = startUrl;
     setContentView(layout(intent.getIntExtra(EXTRA_TOOLBAR_COLOR, DEFAULT_TOOLBAR)));
     showLocation(startUrl, "");
-    if (browser != null) browser.open.add(this);
+    if (browser != null) {
+      number = browser.nextTab++;
+      browser.open.add(this);
+    }
     JSONObject open = describe();
     DeviceBrowser.put(open, "intent", Intents.toJson(intent));
     event("open", open);
@@ -210,7 +217,7 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
   }
 
   // ---------------------------------------------------------------------------------------------
-  // The page's events, on Chromium's socket thread
+  // The page's events, on its DevTools connection's events thread
 
   @Override
   public void frame(byte[] jpeg) {
@@ -272,6 +279,7 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
       String fallback =
           BrowserUrls.kind(url) == BrowserUrls.Kind.INTENT ? BrowserUrls.fallbackUrl(url) : null;
       DeviceBrowser.put(body, "handled", false);
+      DeviceBrowser.put(body, "ok", false);
       if (fallback != null) {
         DeviceBrowser.put(body, "fallback", fallback);
         engine.execute(() -> tab().navigate(fallback));
@@ -280,6 +288,7 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
       return;
     }
     DeviceBrowser.put(body, "intent", Intents.toJson(link));
+    DeviceBrowser.put(body, "ok", true);
     event("return", body);
     returned = true;
     // A Custom Tab is the app's: it closes, and the link's activity comes up over the app.
@@ -336,6 +345,7 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
 
   JSONObject describe() {
     JSONObject json = new JSONObject();
+    DeviceBrowser.put(json, "tab", number);
     DeviceBrowser.put(json, "url", lastUrl);
     DeviceBrowser.put(json, "customTab", customTab);
     ChromiumTab now = tab;

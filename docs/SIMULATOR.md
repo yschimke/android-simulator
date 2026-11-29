@@ -43,7 +43,8 @@ window's View menu, zoom in, out and back to one device pixel per point; View �
 fits it to the screen. A display bigger than the screen starts fitted to 85% of it, and every
 window is kept on its screen, its title bar and View menu first, so it can always be moved,
 closed and zoomed out; a secondary display opens fitted into the room beside the phone. The
-window goes behind others like any window; View → Keep on Top floats it above them. Only the
+window goes behind others like any window; View → Keep on Top floats it above them. Tools opens
+the [network](#inspecting-traffic) and [layout](#inspecting-layout) inspectors. Only the
 picture scales: clicks are mapped back to device pixels, and `screenshot`, `hierarchy` bounds and
 the control channel's coordinates stay in device pixels. The `zoom` command does the same from the
 control channel.
@@ -120,6 +121,11 @@ surfaces can evolve independently while `:simulator-host` stages them together i
   modules into the `firebase` control-channel command.
 - `:simulator-host` — thin composition root (`Session`, `SimulatorControl`, `SimulatorSandbox`,
   `LaunchMain`, `-javaagent` hot swap, and `META-INF/services`) that exports all modules.
+- `:simulator-chromium` — the host Chromium of the browser modes: finding one (`ChromiumFinder`),
+  launching it (`Chromium`), its DevTools client (`Cdp`), and the guard that keeps a page's
+  navigation to an app's scheme from Chromium (`ExternalNavigations`). Plain Java on the JDK and
+  `org.json`, so it runs both in the simulator JVM (`--browser device`, through `:simulator-core`)
+  and in the CLI (`--browser host`).
 
 Two more run on the host, not in the simulator JVM:
 
@@ -507,7 +513,9 @@ A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
 number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
 ([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
-is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+is what `hierarchy` and `find` read. As a car's host does, it shows the first 6 rows and places,
+the place list's content limit an app reads from `ConstraintManager` (the car library's default:
+the simulator's host does not answer it), and says on stderr how many it left out. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
 phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
@@ -552,7 +560,7 @@ Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `new
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
-`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
+`http` (an exchange the [network inspector](#inspecting-traffic) saw end), `prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
 and `download` ([below](#alarms-jobs-and-downloads)), `error` for an intent the app sent that
 nothing handles (and for a foreground service that misses its deadline), and with `--launcher` `home`, `widget` and `shortcut` on a phone (see [Home screen and
 widgets](#home-screen-and-widgets)) or `surface`, `tile` and `widget` on a watch (see [Wear system
@@ -570,6 +578,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
+| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept |
+| `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |
 | `longPress` | as `tap`, `durationMs`? | |
 | `swipe` | `x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`? | `holdMs` holds still first, as a drag starts |
@@ -640,7 +650,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
-| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers |
+| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
@@ -866,11 +876,45 @@ a device stops the app there (`ForegroundServiceDidNotStartInTimeException`). Th
 ### Pickers, sharing and other apps
 
 A device answers some intents with a system app: the documents picker, the photo picker, the
-camera, the share sheet, a browser, a dialer. Those are installed here as packages with intent
-filters and no code (`com.android.documentsui`, `com.android.providers.media.module`,
-`com.android.camera2`, `com.android.intentresolver`, `com.android.browser`, `com.android.dialer`,
-`com.android.email`), so `resolveActivity` and `queryIntentActivities` find them as on a device,
-and the simulator answers in their place.
+camera, the share sheet, a browser, a dialer, Settings. Those are installed here as stand-ins:
+packages with an activity and intent filters but no code, so `resolveActivity` and
+`queryIntentActivities` find them as on a device, and the simulator answers in their place.
+
+| Package | Intents it takes | Answered by |
+| --- | --- | --- |
+| `com.android.documentsui` | `OPEN_DOCUMENT`, `CREATE_DOCUMENT`, `GET_CONTENT`, `OPEN_DOCUMENT_TREE` | a `pick` |
+| `com.android.providers.media.module` | `PICK_IMAGES` | a `pick` |
+| `com.android.camera2` | `IMAGE_CAPTURE` (a `pick`); `VIDEO_CAPTURE`, `STILL_IMAGE_CAMERA`, `VIDEO_CAMERA` | a `pick`, else a handoff |
+| `com.android.intentresolver` | `CHOOSER`, `SEND`, `SEND_MULTIPLE` | a handoff |
+| `com.android.browser` | `VIEW` of `http(s)` | [the browser](#the-browser---browser) |
+| `com.android.dialer` | `DIAL`, `VIEW`, `CALL` of `tel:` | a handoff |
+| `com.android.email` | `SENDTO`, `VIEW` of `mailto:` | a handoff |
+| `com.android.settings` | the `Settings.ACTION_*` screens, with or without a `package:` URI (app details, notification and channel settings, battery optimisation, overlay, exact alarms, all-files access, the app's locale, location, accessibility, …) | a `systemUi` event for the radios' screens and panels and the home and default-apps screens, a handoff for the rest |
+| `com.android.deskclock` | `AlarmClock`'s `SET_ALARM`, `SHOW_ALARMS`, `DISMISS_ALARM`, `SNOOZE_ALARM`, `SET_TIMER`, `SHOW_TIMERS`, `DISMISS_TIMER` | a handoff |
+| `com.android.contacts` | `PICK` of a contact, phone, email or address list; `INSERT` / `INSERT_OR_EDIT` a contact; `VIEW` / `EDIT` / `QUICK_CONTACT` of one; `SHOW_OR_CREATE_CONTACT` of `mailto:` / `tel:` | a handoff |
+| `com.android.messaging` | `SENDTO`, `VIEW` of `sms:`, `smsto:`, `mms:`, `mmsto:` | a handoff |
+| `com.android.calendar` | `INSERT`, `EDIT`, `VIEW` of an event; `VIEW` of `content://com.android.calendar/…` | a handoff |
+| `com.android.gallery3d` | `VIEW` of `image/*`, `video/*`; `PICK` of an image or video | a handoff |
+| `com.google.android.apps.maps` | `VIEW` of `geo:`, `google.navigation:`, `google.streetview:` | a handoff |
+| `com.android.vending` | `VIEW` of `market:` | a handoff |
+
+Which are there follows the device. A watch has Settings, the clock and the first seven; a car
+Settings and the first seven; Contacts, Messages, Calendar, the gallery and Maps are a handheld's
+(phone, glasses' host, XR). Maps needs a Google image (`--image google_apis` or the default
+`google_apis_playstore`), and the Play Store `google_apis_playstore` with Play services installed,
+so an AOSP image's `geo:` and `market:` links resolve to nothing, as on an AOSP emulator, and an
+app has to cope with `ActivityNotFoundException`.
+
+A stand-in is never loaded into the app: nothing of its runs, no class of its is on the app's class
+path, and its component names name no class. A real app wins over one. An APK of the same package
+on the device (`--install`, `--apps`, or the app itself) is installed instead of the stand-in, and
+an intent that another app of the device handles goes to that app (`--install`'s shared
+manifests), so a real clock or contacts app takes its intents once it is installed.
+
+The `startActivity` command (`am start`) starts a stand-in's intent the same way, as if the app on
+screen had started it, and replies with the stand-in that took it
+(`{"systemApp":"com.android.deskclock","intent":{…}}`), rather than failing on the class it does
+not have.
 
 **Pickers.** `OPEN_DOCUMENT` and `GET_CONTENT` (androidx's `OpenDocument`, `OpenMultipleDocuments`,
 `GetContent`), `CREATE_DOCUMENT` (`CreateDocument`), `OPEN_DOCUMENT_TREE` (`OpenDocumentTree`),
@@ -902,9 +946,10 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ← {"id":2,"ok":true,"result":{"id":1,"kind":"open","answer":"RESULT_OK","uris":["content://com.android.externalstorage.documents/document/primary%3ADownload%2Finvoice.pdf"],…}}
 ```
 
-**Handoffs.** An intent that only one of those system apps handles (`ACTION_CHOOSER`, `SEND`, a
-`VIEW` of an `http(s)` link where the device has no [browser](#the-browser---browser), `DIAL` /
-`VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
+**Handoffs.** An intent that only one of those system apps handles and nothing else answers
+(`ACTION_CHOOSER`, `SEND`, a `VIEW` of an `http(s)` link where the device has no
+[browser](#the-browser---browser), `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`, a settings
+screen, an alarm, a contact, a map, …) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
 (a chooser's inner one), its `text`, and each content URI it hands over (`data`, `EXTRA_STREAM`,
 its clip) read through the app's own grant and copied to `/data/local/tmp/handoff/<n>/`, with
@@ -931,7 +976,7 @@ device`, below. `--browser <mode>` picks another:
   managed device) sets no mode, and gets this too.
 
 - **`script`**: the page is a request an agent answers with its outcome, without loading it. A
-  `browser` event (`op: open`, `waiting: true`) reports it: its `id`, `url`, `customTab` (whether the
+  `browser` event (`op: open`, `waiting: true`) reports it: its `id` (also as `tab`, the name `host` and `device` give a page), `url`, `customTab` (whether the
   intent carries Custom Tabs' session extra) and `intent`. `{"cmd":"browser","url":…}` answers it
   with where the browser went last; the browser closes and starts that URL as a browser starts a link
   it does not open itself: `VIEW`, category `BROWSABLE`, a new task, resolved through the intent
@@ -960,28 +1005,26 @@ device`, below. `--browser <mode>` picks another:
   quitting) cancels it: the app comes back as the screen and keyguard allow, and AppAuth reports the
   user cancelled. Popups
   (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
-  with `--desktop` (where it takes the links the host's default browser would get), and with neither
-  (the events then go to stderr). The browser is `$COMPOSE_PREVIEW_CHROMIUM`, else the first of
-  `chromium`, `chromium-browser`, `google-chrome`, `google-chrome-stable`, `chrome` and
-  `microsoft-edge` on `PATH`, the macOS `/Applications` builds, or Playwright's cache
-  (`$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`); as root it runs with `--no-sandbox`.
+  with `--desktop` (where it takes the links the host's default browser would get), with a one-app
+  `--scenario` (its events go to the scenario's), and with none of them (the events then go to
+  stderr). The browser is found and started as below ([Chromium](#chromium)).
 
-  `browser` events report each tab by its number, from 1: `op: open` (`url`, `opener`?,
+  `browser` events report each tab by its number, `tab`, from 1: `op: open` (`url`, `opener`?,
   `headless`), `navigate` (the top frame's `url`), `return` (`to`, the `intent` started, `ok`, and
-  `error` if the device refused it), `closed` (`reason`: `returned`, `command`, `page` or `browser`),
-  and `error` when the browser cannot start. The `browser` command is the CLI's in this mode, never
-  the simulator's, so an agent can complete a page no one sees. Its selectors search open shadow
-  roots at every step (a web component's inner `input` matches `input[name=username]`); `text=Log in`
-  is the innermost element containing that text, and `a >>> b` searches `b` inside each `a`. `fill`
+  `error` if the device refused it), `closed` (`reason`: `returned`, `command`, `page` or `browser`;
+  `returned`, whether it handed back), and `error` when the browser cannot start. The `browser`
+  command is the CLI's in this mode, never the simulator's, so an agent can complete a page no one
+  sees. Its selectors search open shadow roots at every step (a web component's inner `input`
+  matches `input[name=username]`); `text=Log in` is the innermost element containing that text,
+  and `a >>> b` searches `b` inside each `a`. `fill`
   focuses the element, clears it and types as a keyboard does (`Input.insertText`), so the page's
   own listeners see the input; `click` scrolls it into view and clicks its centre with the mouse.
   Both wait up to `timeoutMs` for the element to appear.
 
-  How a navigation is caught: Chromium hands a non-web scheme to its external-protocol handler, not
-  its network stack, so `Fetch.requestPaused` never sees it; `Network.requestWillBeSent` for the
-  document does (with its `urlFragment`, which an `intent:` URL needs), for a script's `location`,
-  a link and a `302 Location: myapp://…` alike, and `Page.frameRequestedNavigation` reports a
-  renderer-initiated one first. Each URL is handed back once.
+  A navigation to a URL that is not the web's is caught as in `device` mode, below, before Chromium
+  follows it: a full Chromium that follows one shows its external-protocol dialog, which no one
+  sees, and its tab takes no pointer input after, so a tab the device refused would be stuck. Each
+  navigation is handed back once; following the same link again hands it back again.
 - **`device`** (the default): the device has a working default browser, as a phone does. `com.android.browser` is
   a browser activity of the simulator's, on the device's own screen: started for the link, over the
   app's task as a Custom Tab is (the app's top activity paused and stopped under it), not a
@@ -1012,9 +1055,10 @@ device`, below. `--browser <mode>` picks another:
   `intent:` URL, `tel:`), by script, a link, a form or a server's redirect, Chromium never follows
   it: a script run before each document's own cancels it in the Navigation API's `navigate` event
   and reports it (`Runtime.addBinding`), and a document's `3xx` to one is failed at
-  `Fetch.requestPaused`; `Page.frameRequestedNavigation` and a `Network.requestWillBeSent` with a
-  `redirectResponse` catch what those miss. (A full Chromium that follows one asks, in a dialog no
-  one sees, whether to open an external application, and its tab takes no pointer input after.) The
+  `Fetch.requestPaused`; `Page.frameRequestedNavigation` and a document's `Network.requestWillBeSent`
+  catch what those miss, and stop the page's loading. (A full Chromium that follows one asks, in a
+  dialog no one sees, whether to open an external application, and its tab takes no pointer input
+  after.) Each navigation is reported once, however many of those see it. The
   browser starts the URL as Chrome on a phone does: `VIEW`, `BROWSABLE`, a new task (an `intent:`
   URL as Chrome parses it, its component dropped), through `startActivity`, so it resolves through
   the package manager like any intent and the app's `RedirectUriReceiverActivity` receives it. A
@@ -1027,29 +1071,54 @@ device`, below. `--browser <mode>` picks another:
   every call (`warmup`, `newSession`, `mayLaunchUrl`, …) with `false` or nothing: no warm-up and
   no sessions, so a `CustomTabsSession`'s callbacks never come.
 
-  `browser` events carry `mode: device` and the page's `url` and `customTab`: `op: open` (with the
-  `intent`), `navigate` (each document the top frame commits, and its `title` once it has one),
-  `return` (`to`, the URL handed to the device, and the `intent` started, or `handled: false` and
-  any `fallback`), `closed` (`returned`: whether it handed a URL back) and `error` when Chromium
-  cannot start (the screen then says so). The `browser` command lists the open pages, and with
-  `url` opens one. Chromium is `-Dcomposeai.simulator.chromium` or `$COMPOSE_PREVIEW_CHROMIUM` or
-  `$CHROME_PATH`, else the first of `chromium`, `chromium-browser`, `google-chrome`,
-  `google-chrome-stable`, `chrome` and `chrome-headless-shell` on `PATH`,
-  `/opt/pw-browsers/chromium`, or the macOS `/Applications` builds. It runs
-  without the simulator JVM's `LD_LIBRARY_PATH`.
+  `browser` events carry `mode: device`, the page's number `tab` (from 1, as in `host` mode), its
+  `url` and `customTab`: `op: open` (with the `intent`), `navigate` (each document the top frame
+  commits, and its `title` once it has one), `return` (`to`, the URL handed to the device, `ok`, and
+  the `intent` started, or `handled: false` and any `fallback`), `closed` (`returned`: whether it
+  handed a URL back) and `error` when Chromium cannot start (the screen then says so). The `browser`
+  command lists the open pages as `tabs` (`pages` is the older name of the same list) with the
+  newest one's `tab`, and with `url` opens one. The engine is one headless Chromium for the
+  simulator JVM, found and started as below, on the first link.
   `-Dcomposeai.simulator.browser.trace=true` (in `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS`) prints
   every page event but frames to stderr.
 
   Without a Chromium, or one that will not start, the first link says so once (a `browser` event
   `op: error` and a line on stderr, naming how to install one or point `COMPOSE_PREVIEW_CHROMIUM` at
   one) and is handed off, as with `none`, as is every link after; the `browser` command answers
-  `available: false` with the reason. Chromium runs without its sandbox as root or where AppArmor
-  keeps unprivileged processes from making user namespaces
-  (`kernel.apparmor_restrict_unprivileged_userns`, GitHub's Ubuntu runners), and is started once
-  more without it if it exits blaming the sandbox.
+  `available: false` with the reason.
 
 The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
 system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
+
+#### Chromium
+
+`host` and `device` find, start and drive their Chromium the same way (`:simulator-chromium`). The
+browser is the first of:
+
+1. `-Dcomposeai.simulator.chromium` (the simulator JVM's, through
+   `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS`), then `$COMPOSE_PREVIEW_CHROMIUM`;
+2. `$CHROME_PATH`;
+3. the Chromium family on `PATH`: `chromium`, `chromium-browser`, `google-chrome`,
+   `google-chrome-stable`, `chrome`, `microsoft-edge`, `microsoft-edge-stable` (each name in every
+   directory before the next name);
+4. macOS's `/Applications` (and `~/Applications`): Chromium, Google Chrome, Microsoft Edge;
+5. Playwright's caches, `$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`,
+   `~/Library/Caches/ms-playwright` and `/opt/pw-browsers`: each one's newest `chromium-<n>` build;
+6. `chrome-headless-shell`, on `PATH` or in those caches, only when there is nothing else (it has
+   no window, so it always runs headless).
+
+The first three are taken as given: a path that is wrong fails to start rather than running another
+browser. Each launch has a profile of its own in a temporary directory, deleted when the browser
+ends or fails to start; DevTools on a port the OS picks (`--remote-debugging-port=0`, read back from
+the profile's `DevToolsActivePort`); `--host-resolver-rules="MAP 10.0.2.2 127.0.0.1"`; `--headless=new`
+when there is no window; and an environment without `LD_LIBRARY_PATH` / `LD_PRELOAD` (the
+simulator's host natives are not Chromium's). Chromium runs without its sandbox as root or where
+AppArmor keeps unprivileged processes from making user namespaces
+(`kernel.apparmor_restrict_unprivileged_userns`, GitHub's Ubuntu runners), and is started once more
+without it if it exits blaming the sandbox. A Chromium that will not start fails with the end of
+its own log. The DevTools client is the JDK's WebSocket and nothing more: its socket thread only
+completes answers and queues events, which go to their listeners on a thread of their own, so a
+caller waiting for an answer never holds up its arrival, whatever it holds.
 
 ```
 → {"id":1,"cmd":"tap","text":"Connect"}
@@ -1064,17 +1133,17 @@ its browser:
 
 ```
 → {"id":1,"cmd":"tap","text":"Connect"}
-← {"event":"browser","mode":"device","op":"open","url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"intent":{…}}
+← {"event":"browser","mode":"device","op":"open","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"intent":{…}}
 ← {"event":"activity","state":"resumed","activity":"ee.schimke.composeai.simulator.BrowserActivity",…}
-← {"event":"browser","mode":"device","op":"navigate","url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"title":"Home Assistant"}
+← {"event":"browser","mode":"device","op":"navigate","tab":1,"url":"http://10.0.2.2:8123/auth/authorize?…","customTab":true,"title":"Home Assistant"}
 → {"id":2,"cmd":"tap","resourceId":"username"}
 → {"id":3,"cmd":"text","text":"restore"}
 → {"id":4,"cmd":"tap","resourceId":"password"}
 → {"id":5,"cmd":"text","text":"…"}
 → {"id":6,"cmd":"tap","text":"Log in"}
-← {"event":"browser","mode":"device","op":"return","to":"rcha://auth-callback?code=…&state=…","intent":{…},…}
+← {"event":"browser","mode":"device","op":"return","tab":1,"to":"rcha://auth-callback?code=…&state=…","ok":true,"intent":{…},…}
 ← {"event":"activity","state":"resumed","activity":"net.openid.appauth.RedirectUriReceiverActivity",…}
-← {"event":"browser","mode":"device","op":"closed","returned":true,…}
+← {"event":"browser","mode":"device","op":"closed","tab":1,"returned":true,…}
 ← {"event":"activity","state":"newIntent","activity":"net.openid.appauth.AuthorizationManagementActivity",…}
 ```
 
@@ -1092,7 +1161,7 @@ With `--browser host`, the same sign-in, completed in the page:
 → {"id":4,"cmd":"browser","op":"click","selector":"text=Log in"}
 ← {"event":"browser","mode":"host","op":"return","tab":1,"to":"rcha://auth-callback?code=…&state=…","intent":{…},"ok":true}
 ← {"event":"activity","state":"resumed","activity":"net.openid.appauth.RedirectUriReceiverActivity",…}
-← {"event":"browser","mode":"host","op":"closed","tab":1,"reason":"returned"}
+← {"event":"browser","mode":"host","op":"closed","tab":1,"reason":"returned","returned":true}
 ```
 
 ### App Actions, AppSearch and App Functions
@@ -1271,6 +1340,58 @@ still fails on the name; the JVM's `InetAddress` resolver, wrapped; and a `Socke
 the platform's sockets. Clients on `java.net.Socket` — OkHttp, `HttpURLConnection`, Ktor's OkHttp
 and Android engines — are covered; NIO channels (Ktor CIO, `java.net.http.HttpClient`) and SOCKS
 proxies see only the resolver. The reply's `traffic` counts what was `refused` and `cut`.
+
+#### Inspecting traffic
+
+The network inspector shows what the app's OkHttp 5 sent and received, as Android Studio's does:
+every request after the app's own interceptors and OkHttp's bridge (with the `Host`,
+`Accept-Encoding` and `User-Agent` headers sent), its response, and both bodies, gzip decoded. A
+redirect, retry or reused-connection failure is an exchange of its own, as it was on the wire.
+It records once asked: `--inspect-network` from launch, `http` with `"record":true`, or the
+window's Tools → Network Inspector. Agents get each exchange as an `http` event when it ends
+(`id`, `state`, `method`, `url`, `code`, `protocol`, `bytes`, `ms`, `error`), list them with `http`,
+read one in full with `"exchange":<id>`, and write a HAR 1.2 file with `"har":"<path>"`, which
+Chrome DevTools (Network → Import HAR) and HAR viewers open. The last 1000 exchanges are kept, and
+the first MiB of each body.
+
+```
+→ {"id":7,"cmd":"http","record":true}
+← {"event":"http","id":1,"state":"complete","method":"GET","url":"https://api.example.com/items","code":200,"protocol":"h2","bytes":5120,"ms":84,"error":null}
+→ {"id":8,"cmd":"http","exchange":1}
+→ {"id":9,"cmd":"http","har":"build/network.har"}
+```
+
+`Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values leave the simulator as
+`<redacted>` (in events, replies and HAR files) unless the command says `"redact":false`; the
+window, on this machine, shows them.
+
+How it hooks in. OkHttp 5's `RealCall.getResponseWithInterceptorChain` reads the client's network
+interceptors once per call; the sandbox's class loader rewrites that one read (the APK is not
+converted again) to ask the inspector, which hands back the app's own list while not recording
+and, while recording, that list with its interceptor last. The client the app sees is never
+changed: its `networkInterceptors()` and `newBuilder()` keep the app's list. The interceptor keeps
+to a network interceptor's contract (one `proceed`, the request untouched) and copies a response
+body as the app reads it, never ahead, so a stream (server-sent events, a long poll) flows as it
+did. A request body is copied only when it can be written twice (not `isOneShot()` or
+`isDuplex()`) and its length is known. An inspector failure is recorded (`inspectorError`) and
+the call goes on uninspected. WebSockets are not inspected: OkHttp skips network interceptors for
+them.
+
+Only OkHttp 5 is hooked. The version comes from the APK's `okhttp3.OkHttp.VERSION`; OkHttp 4 and
+below, a release build whose R8 renamed or inlined OkHttp, and a `RealCall` that is not the shape
+OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`, or `skipped:
+OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
+that is not OkHttp's (`HttpURLConnection`, Ktor CIO, a WebView) is not seen. `samples/network`
+is an app to try it on.
+
+#### Inspecting layout
+
+The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and Compose semantics
+through their accessibility nodes) as a tree, the selected node's class, id, text, description,
+state, bounds and flags beside it, and its bounds outlined on the device window. The outline is on
+the window's glass pane, like the agent's marks, so screenshots never contain it. Refresh takes a
+new snapshot on the app's main thread, and Live takes one a second. Studio's own Layout Inspector
+needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point
 (SSID `AndroidWifi` unless `wifi connect` names another; `NETWORK_STATE_CHANGED` on each
@@ -1649,6 +1770,84 @@ through this same CLI. A check that fails records why and its screenshots, and t
 that leaves the app gets it restarted first. In a JVM test, the same suite is
 `CommonChecks(sim, outDir).run()` in `:simulator-testing` (`Simulator.startCli` launches through the
 CLI, fixtures included).
+
+### Scenarios
+
+`--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and
+any snapshots) to `--report-dir` (default `build/compose-previews/scenario/<name>`), and exits 2
+when a step fails. The watch face steps are [below](#wear-system-ui);
+a phone app's flow reads like the Python client's, and a fixture's peer plays the device:
+
+```yaml
+# beside MeshCore's fixture (samples/scenarios/meshcore/pair_companion.yaml takes it from --state)
+name: meshcore-pair-companion
+state: ../fixtures/companion.yaml          # fixtures, relative to this file
+groups:
+  open-ble-scanner:
+    - tap: BLE
+    - tap: { label: Grant permission, optional: true }
+steps:
+  - permissions: { policy: grant }
+  - include: open-ble-scanner
+  - waitFor: { label: MeshCore-SIM1, timeoutMs: 30000 }
+  - tap: Connect
+  - waitFor: { label: SimNode, timeoutMs: 40000 }
+  - waitFor: Alice
+    snapshot: connected
+    expect:
+      shown: [SimNode, Alice]
+      events.contains: { event: gatt, op: write }
+```
+
+- **A step** is a control command (`{cmd: wait, until: still}`), a shorthand naming one
+  (`permissions`, `bluetooth`, `usb`, `peer`, `location`, `network`, `battery`, `notification`,
+  …), or one of the steps below, with `device` (and `display`) to aim it, then `snapshot` and
+  `expect`.
+- **Labels** follow the clients' rules: a node's text, else its content description, else a text
+  or description containing it. `tap: Connect` taps the first match and waits for the screen to
+  settle; `tap: { label: Connect, index: -1 }` taps the last (a card's button after its title of
+  the same text), `optional: true` does nothing when the label isn't shown, and `settle: false`
+  doesn't wait. A selector (`{ resourceId: username }`, `text`, `desc`, `textContains`,
+  `descContains`, `cls`, `clickable`) stands in for a label anywhere. A `tap` with a point or a
+  selector and none of those keys is the `tap` command, as before.
+- **`waitFor`** polls, letting the app run half a second between looks, until a label is shown
+  (`waitFor: SimNode`), or gone (`{ label: Connecting, gone: true }`), or an event has come
+  (`{ event: gatt, op: write }`: its other keys must match; `new: true` counts only events after
+  the step started). `timeoutMs` defaults to 20 s; a failure says what the screen shows. The step's
+  result (the nodes, or the event) is `last` for `expect`.
+- **`expect`** without a `status.` key never asks for `watchface status`: `shown` / `notShown`
+  (a label, a selector or a list), `appErrors` (the app's `error` events, Google Play services'
+  startup service intents left out, matched like any value: `0`, `"< 2"`), `info.<path>` (the
+  `info` command: `info.activity`), `last.<path>` and `events.contains`.
+- **`browser`** works the page in the launch's [browser mode](#the-browser---browser): `url`,
+  `cancel` and `answer` go to the `browser` command (in `script`, `url` answers the page with the
+  redirect, `rcha://auth-callback?code=…`); `fill: <element>, value: …` and `click: <element>`
+  fill and click, in `host` through the CLI's browser command (a CSS selector, or `text=Log in`)
+  and in `device` as taps and text on the device's browser screen (a label or selector); `op`
+  passes any `host` operation through; `waitFor: open` (or `{ op: return }`) waits for that
+  `browser` event. A scenario runs with `--browser none` unless it (`browser: device`), a fixture's
+  `launch` or the command line asks for a mode.
+- **`include`** inlines steps: a group of the file's `groups`, another scenario file's `steps`
+  (relative to this one), `{ file: common.yaml, group: sign-in }`, or a list. A `device` beside it
+  aims each included step that names none. A cycle is an error.
+- **Setup keys**: `state` adds `--state` fixtures (before the command line's), and `launch` sets
+  flags as a fixture's `launch` does (`browser` is short for `launch: { browser: … }`). The command
+  line wins over the scenario, and the scenario over its fixtures.
+- **`matrix`** runs the scenario once per combination, each in a launch of its own with its report
+  in `<report-dir>/<cell>` (`phone-de-DE-1.3-dark`), and writes `<report-dir>/report.json` listing
+  the cells; it exits 2 if any failed.
+
+  ```yaml
+  matrix:
+    device: [phone, tablet]       # --device
+    locale: [en-US, de-DE]        # the qualifiers command, once the app is up: +de-rDE
+    fontScale: [1.0, 1.3]         # --font-scale
+    theme: [light, dark]          # the qualifiers command: +notnight / +night
+  ```
+
+  `device` and `fontScale` are launch flags, so the app starts with them; `locale` and `theme` are
+  configuration changes made once the app is ready, as a person changing them in Settings, since
+  `--qualifiers` are the display's. A matrix axis can't also be given on the command line.
 
 ### Home screen and widgets
 
@@ -2222,7 +2421,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor`).
-  It writes `report.json` and exits 2 on any failed step. Full architecture and protocol details
+  It writes `report.json` and exits 2 on any failed step; a phone app's steps (labels, `waitFor`,
+  `browser`, `include`, `matrix`) are in [Scenarios](#scenarios). Full architecture and protocol details
   live in
   [`design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md`](design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md).
 

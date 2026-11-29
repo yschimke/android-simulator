@@ -16,6 +16,8 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
+import ee.schimke.composeai.simulator.inspect.HttpExchange;
+import ee.schimke.composeai.simulator.inspect.HttpInspector;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -312,6 +314,18 @@ public final class Session {
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
     Credentials.protocol = protocol;
+    // The window's layout inspector reads what `hierarchy` reads, and outlines on the overlay.
+    LayoutInspectorWindow.source = () -> snapshot(android.view.Display.DEFAULT_DISPLAY);
+    LayoutInspectorWindow.overlay = overlay;
+    // The network inspector's exchanges, each as it ends.
+    HttpInspector.addListener(
+        exchange -> {
+          if (exchange == null) return;
+          HttpExchange.State state = exchange.state();
+          if (state == HttpExchange.State.COMPLETE || state == HttpExchange.State.FAILED) {
+            protocol.event("http", HttpInspector.summary(exchange));
+          }
+        });
     this.background = new BackgroundWork(app, protocol, navigator);
     this.firebase = ee.schimke.composeai.simulator.firebase.FirebaseServices.forApp(app);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
@@ -944,6 +958,10 @@ public final class Session {
         } catch (IOException e) {
           throw new IllegalStateException(e.getMessage(), e);
         }
+      case "http":
+        return HttpInspector.command(c);
+      case "inspector":
+        return WindowZoom.openTool(c.getString("open"));
       case "hierarchy":
         {
           List<Hierarchy.Node> windows = snapshot(displays.target(c));
@@ -1026,6 +1044,8 @@ public final class Session {
           if (homeApp && isHomeIntent(intent)) return deviceApps.goHome();
           JSONObject inOtherApp = deviceApps.startInOtherApp(intent);
           if (inOtherApp != null) return inOtherApp;
+          JSONObject inSystemApp = navigator.startInSystemApp(intent);
+          if (inSystemApp != null) return inSystemApp;
           android.os.Bundle savedState = savedState(c);
           if (c.optBoolean("forceStop", false)) navigator.forceStop();
           return navigator.startActivity(intent, -1, launchOptions(c), savedState);

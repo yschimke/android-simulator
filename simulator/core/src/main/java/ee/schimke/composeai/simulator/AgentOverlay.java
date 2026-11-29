@@ -79,6 +79,25 @@ final class AgentOverlay {
     mark(new Mark(new float[] {x1, y1, x2, y2}, false));
   }
 
+  /**
+   * Outlines [bounds] (device pixels) for the layout inspector, or clears it with null. Shown with
+   * the agent overlay off too: the person asked for it.
+   */
+  void highlight(android.graphics.Rect bounds) {
+    if (HEADLESS) return;
+    Rectangle copy =
+        bounds == null
+            ? null
+            : new Rectangle(bounds.left, bounds.top, bounds.width(), bounds.height());
+    SwingUtilities.invokeLater(
+        () -> {
+          Glass pane = glass();
+          if (pane == null) return;
+          pane.highlight = copy;
+          pane.repaint();
+        });
+  }
+
   /** The command the agent just sent, in a strip at the bottom and in the title. */
   void status(String text) {
     if (!enabled) return;
@@ -136,6 +155,8 @@ final class AgentOverlay {
     String status;
     long statusAt;
     boolean round;
+    /** The layout inspector's selection, in device pixels; or null. */
+    Rectangle highlight;
     private final Timer timer = new Timer(30, e -> tick());
 
     Glass(JPanel panel) {
@@ -173,6 +194,15 @@ final class AgentOverlay {
           bezel.subtract(new Area(new Ellipse2D.Float(left, top, d, d)));
           g.setColor(Color.BLACK);
           g.fill(bezel);
+        }
+        if (highlight != null) {
+          Point from = toGlass(highlight.x, highlight.y);
+          Point to = toGlass(highlight.x + highlight.width, highlight.y + highlight.height);
+          g.setColor(new Color(0x21, 0x96, 0xF3, 0x40));
+          g.fillRect(from.x, from.y, to.x - from.x, to.y - from.y);
+          g.setColor(new Color(0x21, 0x96, 0xF3));
+          g.setStroke(new BasicStroke(2f));
+          g.drawRect(from.x, from.y, to.x - from.x, to.y - from.y);
         }
         long now = System.currentTimeMillis();
         for (Mark mark : marks) {

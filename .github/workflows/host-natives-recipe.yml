@@ -1,63 +1,41 @@
-name: Host Natives
+name: Host Natives recipe
 
-# Builds the host (desktop) native libraries the simulator loads in place of an APK's Android-only
-# ones, on real Linux and macOS runners, and verifies them against Robolectric's native runtime on
-# the architecture each targets. Each library is a recipe, `host-natives/<recipe>/`: today
-# androidx.graphics:graphics-path's, Filament's filament-jni, and rive-android's librive-android; on
-# macOS the last two run over ANGLE, which angle.yml builds and publishes on its own.
+# One host-natives recipe (`host-natives/<recipe>/`): build it on real Linux and macOS runners,
+# verify it on the architectures it targets, and on main publish it if its release tag is not out
+# yet. Called by each recipe's own workflow (host-natives-graphics-path.yml,
+# host-natives-filament.yml, host-natives-rive.yml), whose path filters start it only when that
+# recipe, or what builds or verifies it, changes; the index of published builds is checked apart,
+# by host-natives-index.yml.
 #
 # Each recipe releases on its own line, keyed by the LIBRARY's version, not this repository's:
 # `host-natives-<recipe>-<version>` (`host-natives/build.sh release-tag <recipe>`), a prerelease never
 # marked latest, so the CLI installers, the install action and `/releases/latest` never see it. A
-# push to main publishes every recipe whose tag is not out yet and skips the rest, so an unchanged
-# recipe is never republished, and a compose-ai-tools release builds none of this. Publishing then
-# opens a PR adding the builds to `host-natives/index.json`, which is what `compose-preview launch`
-# reads. See docs/RELEASING.md, "The host-natives binaries".
+# push to main publishes the recipe if its tag is not out yet, so an unchanged recipe is never
+# republished. Publishing then opens a PR adding the builds to `host-natives/index.json`, which is
+# what `compose-preview launch` reads. See docs/RELEASING.md, "The host-natives binaries".
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'host-natives/**'
-      - 'samples/rive/**'
-      - '.github/scripts/simulator_smoke.py'
-      - 'gradle/libs.versions.toml'
-      - '.github/workflows/host-natives.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'host-natives/**'
-      - 'samples/rive/**'
-      - '.github/scripts/simulator_smoke.py'
-      - 'gradle/libs.versions.toml'
-      - '.github/workflows/host-natives.yml'
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      recipe:
+        description: graphics-path, filament or rive
+        type: string
+        required: true
+      linux-timeout:
+        type: number
+        default: 15
+      macos-timeout:
+        type: number
+        default: 15
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  # `index.json` is what `compose-preview launch` reads at run time, from main: every archive it
-  # names must download, match its sha256 and carry the library it says it does.
-  index:
-    name: Index
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Test the index tooling
-        run: python3 host-natives/test_index.py -v
-      - name: Check every build in the index
-        run: python3 host-natives/index.py check --online
-
   build:
-    name: Build ${{ matrix.recipe }} ${{ matrix.platform }}
+    name: Build ${{ inputs.recipe }} ${{ matrix.platform }}
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     # Linux builds against an old glibc, so the library loads on any host from that one on:
     # ubuntu-latest's own glibc versions symbols as new as itself (sqrtf@GLIBC_2.43 from Ubuntu
@@ -70,43 +48,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - recipe: graphics-path
-            runner: ubuntu-latest
+          - runner: ubuntu-latest
             platform: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
-            timeout: 15
+            timeout: ${{ inputs.linux-timeout }}
           # One universal (arm64 + x86_64) dylib, built with Apple's toolchain.
-          - recipe: graphics-path
-            runner: macos-latest
+          - runner: macos-latest
             platform: macos-universal
             container: ''
-            timeout: 15
-          # All of Filament, from source: most of the time is its material compiler's SPIR-V tools.
-          - recipe: filament
-            runner: ubuntu-latest
-            platform: linux-x86_64
-            container: quay.io/pypa/manylinux_2_28_x86_64
-            timeout: 120
-          # Plus ANGLE (OpenGL ES over Metal), from its release (angle.yml); only before that is out,
-          # from source, which takes about an hour more.
-          - recipe: filament
-            runner: macos-latest
-            platform: macos-universal
-            container: ''
-            timeout: 240
-          # The Rive C++ runtime (HarfBuzz, Luau, miniaudio and the rest) and rive-android's JNI layer.
-          - recipe: rive
-            runner: ubuntu-latest
-            platform: linux-x86_64
-            container: quay.io/pypa/manylinux_2_28_x86_64
-            timeout: 60
-          # The runtime and the JNI layer twice (arm64, x86_64), joined with lipo, plus ANGLE for the
-          # GPU render context, as for filament.
-          - recipe: rive
-            runner: macos-latest
-            platform: macos-universal
-            container: ''
-            timeout: 240
+            timeout: ${{ inputs.macos-timeout }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,7 +72,7 @@ jobs:
       # manylinux_2_28 puts on PATH, which clang does not find by itself; CMake and Ninja come from
       # PyPI, as manylinux's own tools do. The EGL headers are glvnd's.
       - name: Install the Filament toolchain
-        if: matrix.recipe == 'filament' && runner.os == 'Linux'
+        if: inputs.recipe == 'filament' && runner.os == 'Linux'
         run: |
           dnf install -y -q clang libglvnd-devel
           pipx install cmake
@@ -140,7 +90,7 @@ jobs:
       # Ninja for Filament and ANGLE, and llvm-objcopy (LLVM) to rename the JNI entry points the
       # host layer wraps; Xcode has no objcopy.
       - name: Install the Filament toolchain (macOS)
-        if: matrix.recipe == 'filament' && runner.os == 'macOS'
+        if: inputs.recipe == 'filament' && runner.os == 'macOS'
         run: |
           brew install ninja llvm
           echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
@@ -149,10 +99,10 @@ jobs:
       # the build angle.yml published for the pinned commit. Only where that is not out yet (the PR
       # that changes it) does it build from source, about an hour, which this cache keeps.
       - name: Cache ANGLE
-        if: (matrix.recipe == 'filament' || matrix.recipe == 'rive') && runner.os == 'macOS'
+        if: (inputs.recipe == 'filament' || inputs.recipe == 'rive') && runner.os == 'macOS'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: host-natives/build/${{ matrix.recipe }}/angle
+          path: host-natives/build/${{ inputs.recipe }}/angle
           key: angle-macos-${{ hashFiles('host-natives/angle/**') }}
 
       # Rive builds with clang through its own premake (bootstrapped from source by build.sh), with
@@ -162,7 +112,7 @@ jobs:
       # spirv-opt too). As for Filament, clang needs pointing at gcc-toolset's libstdc++ (build.sh
       # hands CFLAGS and CXXFLAGS to premake's compilers).
       - name: Install the Rive toolchain
-        if: matrix.recipe == 'rive' && runner.os == 'Linux'
+        if: inputs.recipe == 'rive' && runner.os == 'Linux'
         env:
           GLSLANG_TAG: 16.6.0
           GLSLANG_COMMIT: e1b562a8bed273a02f30b59b66a5d499793cede5
@@ -192,7 +142,7 @@ jobs:
       # all of Homebrew's LLVM would make its newer clang the compiler, which deprecates builtins
       # rive-runtime builds with -Werror; the build uses Apple's clang.
       - name: Install the Rive toolchain (macOS)
-        if: matrix.recipe == 'rive' && runner.os == 'macOS'
+        if: inputs.recipe == 'rive' && runner.os == 'macOS'
         run: |
           brew install glslang spirv-tools ninja llvm
           tools="$RUNNER_TEMP/llvm-tools"
@@ -202,17 +152,20 @@ jobs:
 
       - name: Build
         env:
-          RECIPE: ${{ matrix.recipe }}
+          RECIPE: ${{ inputs.recipe }}
         run: host-natives/build.sh "$RECIPE"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: host-natives-${{ matrix.platform }}-${{ matrix.recipe }}
+          name: host-natives-${{ matrix.platform }}-${{ inputs.recipe }}
           path: host-natives/build/dist/*.tar.gz
           if-no-files-found: error
 
   verify:
-    name: Verify ${{ matrix.platform }} on ${{ matrix.runner }}
+    name: Verify graphics-path ${{ matrix.platform }} on ${{ matrix.runner }}
+    if: inputs.recipe == 'graphics-path'
+    permissions:
+      contents: read
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -264,6 +217,9 @@ jobs:
   # the runner has no GPU, and that is the setup most hosts running the simulator headless have.
   verify-filament:
     name: Verify filament ${{ matrix.platform }} on ${{ matrix.runner }}
+    if: inputs.recipe == 'filament'
+    permissions:
+      contents: read
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -324,6 +280,9 @@ jobs:
   # does not exist yet.
   verify-rive:
     name: Verify rive ${{ matrix.platform }} in the simulator on ${{ matrix.runner }}
+    if: inputs.recipe == 'rive'
+    permissions:
+      contents: read
     needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -410,7 +369,11 @@ jobs:
   publish:
     name: Publish
     needs: [verify, verify-filament, verify-rive]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # Two of the three verify jobs are skipped (they belong to the other recipes): publish once the
+    # one that ran has passed.
+    if: >-
+      always() && !cancelled() && !contains(needs.*.result, 'failure') &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -430,14 +393,15 @@ jobs:
 
       # One release per recipe and library version. A tag that exists is skipped, never replaced:
       # consumers cache builds by sha256, and an unchanged recipe has nothing new to say.
-      - name: Publish new recipe versions
+      - name: Publish the recipe's new version
         env:
+          RECIPE: ${{ inputs.recipe }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p published
-          for recipe in $(host-natives/build.sh recipes); do
+          for recipe in "$RECIPE"; do
             tag="$(host-natives/build.sh release-tag "$recipe")"
             if gh release view "$tag" >/dev/null 2>&1; then
               echo "$tag is already published; skipping $recipe"
@@ -451,7 +415,7 @@ jobs:
             rm -rf sums && mkdir sums
             (cd dist && sha256sum "${files[@]#dist/}" > ../sums/SHA256SUMS && cat ../sums/SHA256SUMS)
             {
-              echo "Host build of \`lib$library\` from $repository@$commit, built and verified by \`host-natives.yml\` at $GITHUB_SHA, for $recipe $version."
+              echo "Host build of \`lib$library\` from $repository@$commit, built and verified by \`host-natives-$recipe.yml\` at $GITHUB_SHA, for $recipe $version."
               echo
               echo "Not a compose-ai-tools release. \`compose-preview launch\` finds it through \`host-natives/index.json\` once its index PR merges; see docs/RELEASING.md."
             } > notes.md
@@ -468,6 +432,7 @@ jobs:
       # the new releases to it, as a PR to review like any other index change.
       - name: Open the index pull request
         env:
+          RECIPE: ${{ inputs.recipe }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -477,7 +442,7 @@ jobs:
             exit 0
           fi
           # agent/ is the house branch prefix, and it is CI-enforced: see AGENTS.md.
-          branch="agent/host-natives-index-${GITHUB_SHA::8}"
+          branch="agent/host-natives-index-${RECIPE}-${GITHUB_SHA::8}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
@@ -489,7 +454,7 @@ jobs:
             echo
             sed 's/^/- /' added.txt
             echo
-            echo "Opened by the publish job of \`host-natives.yml\`."
+            echo "Opened by the publish job of \`host-natives-$RECIPE.yml\`."
           } > body.md
           url="$(gh pr create --title "chore: add new host-natives releases to the index" \
             --body-file body.md --base main --head "$branch")"
@@ -501,7 +466,7 @@ jobs:
           gh workflow run ci.yml --ref "$branch" -f release_pr_checks=true
           gh workflow run pr-title.yml --ref "$branch" -f pr="$number"
           gh workflow run no-agent-attribution.yml --ref "$branch" -f pr="$number"
-          gh workflow run host-natives.yml --ref "$branch"
+          gh workflow run host-natives-index.yml --ref "$branch"
           # Lands once those checks pass: every archive it adds was checked online (its sha256 and the
           # library inside it), and nothing ships until it merges.
           gh pr merge "$number" --auto --squash

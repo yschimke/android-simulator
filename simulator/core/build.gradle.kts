@@ -47,6 +47,8 @@ val androidxStubs: SourceSet = sourceSets.create("androidxStubs")
 
 dependencies {
   compileOnly(androidxStubs.output)
+  // Finding, launching and driving the host Chromium of `--browser device` (and `--browser host`).
+  api(project(":simulator-chromium"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
     listOf(
@@ -72,6 +74,8 @@ dependencies {
   compileOnly(libs.asm)
   // LibraryRelocation's ClassRemapper; on the converter's class path through lib-dex2jar/.
   compileOnly(libs.asm.commons)
+  // The network inspector's interceptor links against the app's own OkHttp 5 at run time.
+  compileOnly(libs.okhttp)
 
   testCompileOnly(files(androidJar))
   testImplementation(libs.junit)
@@ -85,6 +89,7 @@ dependencies {
   testImplementation(libs.asm)
   testImplementation(libs.asm.commons)
   testImplementation(libs.apksig)
+  testImplementation(libs.okhttp)
 }
 
 tasks.withType<Test>().configureEach {

@@ -467,6 +467,26 @@ class Simulator:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         return self.cmd("screenshot", path=path, **args, **_target(device, display))
 
+    # -- network inspector -------------------------------------------------------------------------
+
+    def record_network(self, on: bool = True, device: str | None = None) -> Any:
+        """Starts (or stops) the network inspector recording the app's OkHttp 5 traffic."""
+        return self.cmd("http", record=on, **_device(device))
+
+    def exchanges(self, limit: int = 50, device: str | None = None) -> list[dict]:
+        """The newest HTTP exchanges the inspector kept, oldest first."""
+        return self.cmd("http", limit=limit, **_device(device))["exchanges"]
+
+    def exchange(self, exchange_id: int, redact: bool = True, device: str | None = None) -> dict:
+        """One exchange in full: headers and bodies (credential headers redacted unless asked)."""
+        return self.cmd("http", exchange=exchange_id, redact=redact, **_device(device))
+
+    def save_har(self, path: str, redact: bool = True, device: str | None = None) -> str:
+        """Writes the kept exchanges as a HAR 1.2 file at [path] (directories made)."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("http", har=path, redact=redact, **_device(device))["har"]
+
     def activity(self, device: str | None = None, display: int | None = None) -> str | None:
         """The activity on top of [display]."""
         return self.info(device, display).get("activity")

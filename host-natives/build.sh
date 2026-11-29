@@ -15,7 +15,7 @@
 # what pins its contents. `platforms=` limits a recipe to some platforms (default: all); on the
 # others it is skipped.
 # Each recipe releases on its own, as `host-natives-<recipe>-<version>` (`-r<revision>` past 1):
-# `release-tag` prints that tag, and host-natives.yml publishes only the recipes whose tag is not
+# `release-tag` prints that tag, and host-natives-<recipe>.yml publishes only the recipes whose tag is not
 # out yet, so nothing is republished while a recipe is unchanged.
 #
 # Platforms: `linux-x86_64`, and `macos-universal` (arm64 + x86_64 in one library). Linux arm64 is
@@ -120,7 +120,7 @@ for recipe in "${selected[@]}"; do
 
   # A Linux library loads only on a glibc at least as new as every symbol version it needs, and a
   # compiler versions symbols as new as the glibc it builds against: built on Ubuntu 26.04 it
-  # needed sqrtf@GLIBC_2.43 and loaded nowhere older. host-natives.yml builds Linux in PyPA's
+  # needed sqrtf@GLIBC_2.43 and loaded nowhere older. host-natives-recipe.yml builds Linux in PyPA's
   # manylinux_2_28 image.
   if [[ "$platform" == linux-* ]]; then
     floor="${HOST_NATIVES_GLIBC_FLOOR:-2.28}"

@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.6.0](https://github.com/yschimke/android-simulator/compare/v0.5.0...v0.6.0) (2026-11-29)
+
+
+### Features
+
+* **clients:** display= on every UI helper, and info and wait-still take a display ([#122](https://github.com/yschimke/android-simulator/issues/122)) ([a260630](https://github.com/yschimke/android-simulator/commit/a260630b1291c7ba087a9ecb74f369d64c9164c5))
+* Python and Kotlin client libraries for testing apps in the simulator (plan T1) ([#107](https://github.com/yschimke/android-simulator/issues/107)) ([e4acdce](https://github.com/yschimke/android-simulator/commit/e4acdceeebb2e2e0cdddbef7c5abdbb26a96bc71))
+* **samples:** a Google Maps sample app, and a real MapView no longer crashes the simulator ([#127](https://github.com/yschimke/android-simulator/issues/127)) ([5e56145](https://github.com/yschimke/android-simulator/commit/5e56145ba80ac95021882254164e1565fdd4b410))
+* **simulator:** --browser script and host, and AppAuth sign-in reaches the app ([#105](https://github.com/yschimke/android-simulator/issues/105)) ([72ee9e1](https://github.com/yschimke/android-simulator/commit/72ee9e11be15380417e70f79f9d400e642767436))
+* **simulator:** --control stdio has no window unless --window; car host reads the top template through public API ([#102](https://github.com/yschimke/android-simulator/issues/102)) ([b4bfb18](https://github.com/yschimke/android-simulator/commit/b4bfb18007c23fbdd36afba467b5bac023451daf))
+* **simulator:** --map-tiles draws OpenStreetMap tiles under Google Maps and the car map ([#123](https://github.com/yschimke/android-simulator/issues/123)) ([b4914d7](https://github.com/yschimke/android-simulator/commit/b4914d7c26816e3d139fea5e500b30ecf1a09174))
+* **simulator:** --state fixtures set launch flags and start services (plan T2) ([#117](https://github.com/yschimke/android-simulator/issues/117)) ([56f9977](https://github.com/yschimke/android-simulator/commit/56f997755483b80b39e9b57b54fe8f6c1093a1e2))
+* **simulator:** a browser on the device, backed by host Chromium, by default (--browser device) ([#113](https://github.com/yschimke/android-simulator/issues/113)) ([34fcf9e](https://github.com/yschimke/android-simulator/commit/34fcf9eb5bee3983fbed511d403d62e42a123990))
+* **simulator:** AI glasses D-pad device, and a glasses window's arrow keys play touchpad strokes ([#116](https://github.com/yschimke/android-simulator/issues/116)) ([bbb127e](https://github.com/yschimke/android-simulator/commit/bbb127e34fbd6045cfe3257bcd0ec5ae0fea74ba))
+* **simulator:** AI glasses touchpad: touchpad strokes move a Glimmer app's focus and click ([#110](https://github.com/yschimke/android-simulator/issues/110)) ([5931bee](https://github.com/yschimke/android-simulator/commit/5931beeda9c6a95665e3df773ad827066a15d020))
+* **simulator:** car host answers startCarApp, draws a PlaceListMapTemplate's places, and a restart keeps runtime permissions ([#108](https://github.com/yschimke/android-simulator/issues/108)) ([84926b7](https://github.com/yschimke/android-simulator/commit/84926b777b7f414a6dac0c7de0337dda93b672d7))
+* **simulator:** network inspector for OkHttp 5, HAR export, and Tools → Network / Layout Inspector windows ([#133](https://github.com/yschimke/android-simulator/issues/133)) ([3fb3e40](https://github.com/yschimke/android-simulator/commit/3fb3e40abb8dd2c3e759da751e7446858392304b))
+* **simulator:** peers, device behaviour as processes from a fixture (plan T3) ([#126](https://github.com/yschimke/android-simulator/issues/126)) ([312f544](https://github.com/yschimke/android-simulator/commit/312f544b1ee92e8ff385781629ca0b2de1188b81))
+* **simulator:** RFCOMM sockets to Bluetooth devices the test plays (plan T4) ([#109](https://github.com/yschimke/android-simulator/issues/109)) ([a9e83cc](https://github.com/yschimke/android-simulator/commit/a9e83cc67dfe06a858b844148f9167f6ab1b1651))
+* **simulator:** stand-ins for the apps a device comes with ([#132](https://github.com/yschimke/android-simulator/issues/132)) ([54833c1](https://github.com/yschimke/android-simulator/commit/54833c1723d39314f9c6ac68a795deb00a130755))
+* **simulator:** USB devices with removable storage, and Bluetooth audio devices connecting ([#103](https://github.com/yschimke/android-simulator/issues/103)) ([6b75902](https://github.com/yschimke/android-simulator/commit/6b75902147732264ff0cf7cbe9eb6332281eddbd))
+
+
+### Bug Fixes
+
+* **bluetooth:** queue RFCOMM writes off the simulator's main thread ([#114](https://github.com/yschimke/android-simulator/issues/114)) ([6629c7b](https://github.com/yschimke/android-simulator/commit/6629c7b35ab2a4ce95c02e60f9ef2d6b220c83c0))
+* **clients:** keep the touchpad gesture when only durationMs is given ([#111](https://github.com/yschimke/android-simulator/issues/111)) ([4f79302](https://github.com/yschimke/android-simulator/commit/4f79302eb68b97b86c518cca6b2540202e245615))
+* **simulator:** --browser host starts on GitHub's runners, and catches a popup's first navigation ([#112](https://github.com/yschimke/android-simulator/issues/112)) ([01e428b](https://github.com/yschimke/android-simulator/commit/01e428ba43c9655a72ed53d941935fabc9c52b6f))
+* **simulator:** a peer's own wait still delays its reply ([#128](https://github.com/yschimke/android-simulator/issues/128)) ([f1b452b](https://github.com/yschimke/android-simulator/commit/f1b452b52a436ab5ce9138b097ce330742c8e2f0))
+* **simulator:** a stopped launch ends fixture setup steps and a service's whole tree ([#121](https://github.com/yschimke/android-simulator/issues/121)) ([76791d9](https://github.com/yschimke/android-simulator/commit/76791d9fda3e242170d6b66410e89bd72c82c521))
+* **simulator:** car host accepts any app's host validator and draws templates with distance spans ([#99](https://github.com/yschimke/android-simulator/issues/99)) ([e13de17](https://github.com/yschimke/android-simulator/commit/e13de171a28186baf1093c01d5dafdb26ebfbbab))
+* **simulator:** device browser — no tab lock across DevTools calls; a browser's result reaches its caller ([#118](https://github.com/yschimke/android-simulator/issues/118)) ([0f2429d](https://github.com/yschimke/android-simulator/commit/0f2429d72e2a9d44738034f2063dc843b9c1f6c6))
+* **simulator:** glimmer and xr displays, glasses and headset features as Google's emulators have them ([#104](https://github.com/yschimke/android-simulator/issues/104)) ([80a2f34](https://github.com/yschimke/android-simulator/commit/80a2f3434ffee5954261995da880a1e730b5446f))
+* **simulator:** launcher lifecycle stays out of the app, and Firebase admin actions use the emulator's project ([#98](https://github.com/yschimke/android-simulator/issues/98)) ([c40e7fe](https://github.com/yschimke/android-simulator/commit/c40e7fe48a1f4d9d9dcdb4aed0840731df01f7a9))
+* **simulator:** map tiles cached per URL template, back-off covers queued fetches, a still map retries ([#124](https://github.com/yschimke/android-simulator/issues/124)) ([246bb53](https://github.com/yschimke/android-simulator/commit/246bb5345abe5184386c05a6f4be6d3603ae2938))
+* **simulator:** real pipes across apps, and cover what another app reaches in an app's :remote process ([#97](https://github.com/yschimke/android-simulator/issues/97)) ([38b3e15](https://github.com/yschimke/android-simulator/commit/38b3e155c53c0b9ea7be00e05a4518fd510486b0))
+
 ## [0.5.0](https://github.com/yschimke/android-simulator/compare/v0.4.0...v0.5.0) (2026-11-29)
 
 
