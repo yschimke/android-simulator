@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/yschimke/android-simulator/compare/v0.7.0...v0.8.0) (2026-11-29)
+
+
+### Features
+
+* **simulator-launch:** run a host's simulators in the desktop sandbox ([#168](https://github.com/yschimke/android-simulator/issues/168)) ([127f399](https://github.com/yschimke/android-simulator/commit/127f399ad09f47d48a199a54edecb78a64f3744a))
+* **simulator-launch:** sandboxed pairs, installs and processes, over Unix-socket hubs ([#173](https://github.com/yschimke/android-simulator/issues/173)) ([31f5a5d](https://github.com/yschimke/android-simulator/commit/31f5a5d0475ec7a16a38cb7b0f3f3bb7def15e7a))
+* **simulator:** app settings a device's Settings changes, held where the app reads them ([#163](https://github.com/yschimke/android-simulator/issues/163)) ([f44cebe](https://github.com/yschimke/android-simulator/commit/f44cebe7b6fe167a40ec9961dc7ba634126c92f6))
+* **simulator:** per-app started/exited events, followed by CliSession's pids and isRunning ([#165](https://github.com/yschimke/android-simulator/issues/165)) ([36f14c7](https://github.com/yschimke/android-simulator/commit/36f14c769936b0450f05c9a7ea56d08cd64c7d30))
+
+
+### Bug Fixes
+
+* **host-natives:** an index PR that changes an entry's library path or files is not superseded ([#169](https://github.com/yschimke/android-simulator/issues/169)) ([9f79f9d](https://github.com/yschimke/android-simulator/commit/9f79f9dc77c75100d7f3d5ce5f61a026bdea23d1))
+* **simulator-launch:** close the jail's mount, environment and converter-output escapes ([#175](https://github.com/yschimke/android-simulator/issues/175)) ([f1a026f](https://github.com/yschimke/android-simulator/commit/f1a026f752892cfe62b78fe5b18ce8dc44241705))
+* **simulator:** R8-shrunk apps convert, as a constructor R8 inlined is followed through loops and branches ([#174](https://github.com/yschimke/android-simulator/issues/174)) ([e6fb9b3](https://github.com/yschimke/android-simulator/commit/e6fb9b33666233234013ee786088c5c89463f126))
+* **simulator:** WebView cookie acceptance, original URLs and blockNetworkLoads reach the page ([#172](https://github.com/yschimke/android-simulator/issues/172)) ([c0bff23](https://github.com/yschimke/android-simulator/commit/c0bff234e757cabd751fd1ee2ba3ec279c005e65))
+
 ## [0.7.0](https://github.com/yschimke/android-simulator/compare/v0.6.0...v0.7.0) (2026-11-29)
 
 
