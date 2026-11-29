@@ -504,8 +504,9 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `samples/car` is a small app to try it on.
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
-where their coordinates fall relative to each other and labelled with the place's marker label (else
-the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
+number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
+([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
 is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
@@ -1443,6 +1444,24 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+#### Map tiles
+
+Google Maps' `MapView` / `GoogleMap` (the `maps` client) and the car host's `PlaceListMapTemplate`
+are drawn by the simulator: markers, circles and polylines over a plain grid, so screenshots are the
+same on every machine, offline and in CI. `--map-tiles osm` draws OpenStreetMap's raster tiles under
+them instead (`--map-tiles https://tiles.example.com/{z}/{x}/{y}.png` another Web-Mercator tile
+server's, `--map-tiles none` the grid). The camera is the map's own: a `GoogleMap`'s target, zoom and
+bearing (its world 256·2^zoom px wide, as Google Maps' is), and for the car map a view fitted to the
+places. `MAP_TYPE_NONE` stays blank.
+
+Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
+each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
+under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<server>/z/x/y.png`, shared by
+every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
+alone for ten minutes. The map credits the server in its corner. Fetches go through the device's
+network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
+its square blank until it arrives and the map redraws.
 
 ### Device state
 

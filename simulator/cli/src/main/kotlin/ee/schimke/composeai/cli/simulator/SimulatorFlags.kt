@@ -102,6 +102,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--java",
     "--jvm-opt",
     "--links",
+    "--map-tiles",
     "--max-heap",
     "--module",
     "--network",
