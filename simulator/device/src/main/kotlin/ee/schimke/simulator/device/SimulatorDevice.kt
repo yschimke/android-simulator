@@ -210,8 +210,8 @@ constructor(
     /**
      * Connects a classic device (headphones by default): bonded, then its [profiles] (`a2dp` and
      * `hfp` unless given; empty for a serial-port device) connect, with the system's broadcasts and
-     * an audio output device. [uuids] are services it offers over RFCOMM. It is removed after the
-     * test.
+     * an audio output device. [uuids] are services it offers over RFCOMM. It is unbonded and
+     * removed after the test.
      */
     @JvmOverloads
     public fun connect(
@@ -226,7 +226,7 @@ constructor(
       battery?.let { args.put("battery", it) }
       uuids?.let { args.put("uuids", array(it)) }
       val result = device.command("bluetooth", args)
-      removeAfterTest(address)
+      removeAfterTest(address, unbond = true)
       return result
     }
 
@@ -272,8 +272,18 @@ constructor(
       return device.command("bluetooth", args)
     }
 
-    private fun removeAfterTest(address: String) {
-      device.afterTest { op("remove", address) }
+    /**
+     * Takes [address] out of range after the test; with [unbond], unpairs it first, since `remove`
+     * leaves a bonded device in `getBondedDevices()` and the next test would see it paired.
+     */
+    private fun removeAfterTest(address: String, unbond: Boolean = false) {
+      device.afterTest {
+        try {
+          if (unbond) op("unbond", address)
+        } finally {
+          op("remove", address)
+        }
+      }
     }
 
     private fun array(values: List<String>): Any {

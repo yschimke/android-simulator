@@ -276,7 +276,8 @@ package `ee.schimke.simulator.device`) is a plain JVM library the test APK bundl
   taken: `UiAutomation.executeShellCommand` with a JSON line (needs android.jar to compile against
   and overloads the adb shell translation), or a socket (a second protocol for one process).
 - **Isolation**: the rule detaches USB devices and removes Bluetooth devices it added after each
-  test (every test shares one simulator), and skips off the simulator.
+  test (every test shares one simulator), unbonding what `connect` bonded first (`remove` leaves
+  a bonded device in `getBondedDevices()`), and skips off the simulator.
 - **The browser**: the mode is fixed when the simulator starts (`ScriptBrowser` / `DeviceBrowser`
   are installed in `Session`'s constructor), so it can't change mid-run. `SimulatorDevice(browser =
   "device")` declares what a test needs and fails it, naming `--browser device`, in a run with

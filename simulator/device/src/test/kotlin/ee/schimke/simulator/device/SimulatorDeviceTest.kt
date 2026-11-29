@@ -87,9 +87,17 @@ class SimulatorDeviceTest {
     val connect = SimulatorHooks.commands.first()
     assertEquals("connect", connect.getString("op"))
     assertEquals(0, connect.getJSONArray("profiles").length())
-    val last = SimulatorHooks.commands.last()
-    assertEquals("remove", last.getString("op"))
-    assertEquals("A4:C1:38:00:5A:02", last.getString("address"))
+    // Unbonded first: `remove` alone leaves the device in getBondedDevices() for the next test.
+    val cleanup = SimulatorHooks.commands.drop(1)
+    assertEquals(listOf("unbond", "remove"), cleanup.map { it.getString("op") })
+    cleanup.forEach { assertEquals("A4:C1:38:00:5A:02", it.getString("address")) }
+  }
+
+  @Test
+  fun `an advertised peripheral is removed, not unbonded`() {
+    val device = SimulatorDevice()
+    device.run { device.bluetooth.advertise("C0:FF:EE:00:00:01") }
+    assertEquals(listOf("advertise", "remove"), SimulatorHooks.commands.map { it.getString("op") })
   }
 
   @Test

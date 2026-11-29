@@ -3816,8 +3816,9 @@ settle after it (a `wait` is refused): the test waits for what it expects, with 
 `waitUntil` or Espresso, on its own thread while the main thread keeps looping. Events (`usb`,
 `gatt`, `rfcomm`) are not delivered to the test; it reads state with `status()`. Every test of a
 run shares one simulator, so after each test the rule unplugs what it plugged in through `usb` and
-removes what it connected or advertised through `bluetooth`; `afterTest { … }` adds a cleanup of
-the test's own. On a device or an emulator the rule skips the test (an assumption failure).
+removes what it connected or advertised through `bluetooth` (unbonding what `connect` bonded, which
+`remove` alone leaves in `getBondedDevices()`); `afterTest { … }` adds a cleanup of the test's
+own. On a device or an emulator the rule skips the test (an assumption failure).
 
 **The browser.** An `--instrument` or `--android-test` run starts with `--browser none`, where a
 link or a Custom Tab is a `handoff` and nothing opens. The mode is chosen when the simulator
