@@ -6,6 +6,10 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.PermissionInfo;
 import android.os.Build;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -121,7 +125,113 @@ final class Permissions {
       known.add(name);
       model.set(name, app.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED);
     }
+    restoreState();
     return model;
+  }
+
+  /** The file in a restart's data snapshot ({@link AppFiles#snapshot}) that keeps the grants. */
+  static final String SNAPSHOT_FILE = "permissions.json";
+
+  /**
+   * Writes the runtime grants, the policy, the per-permission answers and the dialog denials into
+   * the snapshot [dir]: a restarted or updated app keeps its permissions, as {@code adb install -r}
+   * does on a device.
+   */
+  void saveTo(File dir) throws IOException {
+    PermissionModel model = model();
+    JSONArray granted = new JSONArray();
+    for (String name : known) {
+      if (model.isRuntime(name) && model.isGranted(name)) granted.put(name);
+    }
+    JSONObject saved =
+        new Protocol.Json()
+            .put("policy", policy)
+            .put("answers", new JSONObject(answers))
+            .put("granted", granted)
+            .put("denials", new JSONObject(model.denials()))
+            .object();
+    Files.write(new File(dir, SNAPSHOT_FILE).toPath(), saved.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * What the snapshot this launch restores from saved, read once at startup ({@link
+   * #restoreGrants}): the CLI deletes the snapshot as soon as the restarted app is ready, before
+   * the permission model is first built.
+   */
+  private static volatile JSONObject restored;
+
+  /** Reads the snapshot's permissions file; null when there is none. */
+  private static JSONObject readSaved() {
+    String from = System.getProperty(AppFiles.RESTORE_PROPERTY);
+    if (from == null || from.isEmpty()) return null;
+    File file = new File(from, SNAPSHOT_FILE);
+    if (!file.isFile()) return null;
+    try {
+      return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+    } catch (IOException | JSONException e) {
+      System.err.println("compose-preview: could not read the saved permissions: " + e);
+      return null;
+    }
+  }
+
+  /**
+   * At startup, with the install-time grants and before the app's first {@code
+   * checkSelfPermission}: grants again the runtime permissions a restart's snapshot saved, sets
+   * {@code shouldShowRequestPermissionRationale} for those denied once in the dialog, and keeps the
+   * rest (policy, answers, denials) for the permission model.
+   */
+  static void restoreGrants(Application app) {
+    JSONObject saved = readSaved();
+    restored = saved;
+    if (saved == null) return;
+    ShadowApplication shadow = Shadow.extract(app);
+    JSONArray granted = saved.optJSONArray("granted");
+    Set<String> grantedNames = new HashSet<>();
+    if (granted != null) {
+      for (int i = 0; i < granted.length(); i++) {
+        String name = granted.optString(i);
+        grantedNames.add(name);
+        shadow.grantPermissions(name);
+      }
+    }
+    JSONObject denials = saved.optJSONObject("denials");
+    if (denials != null) {
+      ShadowPackageManager pm = Shadow.extract(app.getPackageManager());
+      for (Iterator<String> it = denials.keys(); it.hasNext(); ) {
+        String name = it.next();
+        // PermissionModel.rationale: denied exactly once since last granted.
+        if (!grantedNames.contains(name) && denials.optInt(name) == 1) {
+          pm.setShouldShowRequestPermissionRationale(name, true);
+        }
+      }
+    }
+  }
+
+  /** The policy, answers and denials a restart's snapshot saved, into the new model. */
+  private void restoreState() {
+    JSONObject saved = restored;
+    if (saved == null) return;
+    String savedPolicy = saved.optString("policy", policy);
+    if (savedPolicy.equals("grant") || savedPolicy.equals("deny") || savedPolicy.equals("ask")) {
+      policy = savedPolicy;
+    }
+    JSONObject savedAnswers = saved.optJSONObject("answers");
+    if (savedAnswers != null) {
+      for (Iterator<String> it = savedAnswers.keys(); it.hasNext(); ) {
+        String name = it.next();
+        answers.put(name, savedAnswers.optBoolean(name));
+        known.add(name);
+      }
+    }
+    JSONObject denials = saved.optJSONObject("denials");
+    if (denials != null) {
+      Map<String, Integer> counts = new LinkedHashMap<>();
+      for (Iterator<String> it = denials.keys(); it.hasNext(); ) {
+        String name = it.next();
+        counts.put(name, denials.optInt(name));
+      }
+      model.restoreDenials(counts);
+    }
   }
 
   private static List<String> requestedPermissions(Application app) {

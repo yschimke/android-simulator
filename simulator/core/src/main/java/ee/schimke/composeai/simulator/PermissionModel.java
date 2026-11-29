@@ -271,6 +271,18 @@ final class PermissionModel {
     }
   }
 
+  /** Times each permission was denied in the dialog since it was last granted. */
+  Map<String, Integer> denials() {
+    return new HashMap<>(denials);
+  }
+
+  /** Puts back what {@link #denials()} returned, as a restarted app's still are. */
+  void restoreDenials(Map<String, Integer> saved) {
+    for (Map.Entry<String, Integer> e : saved.entrySet()) {
+      if (!granted.contains(e.getKey())) denials.put(e.getKey(), e.getValue());
+    }
+  }
+
   /** As after a fresh install: every runtime permission revoked and never asked about. */
   void reset() {
     granted.removeIf(runtime);

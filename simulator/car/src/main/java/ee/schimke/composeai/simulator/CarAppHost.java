@@ -37,7 +37,25 @@ final class CarAppHost {
     void template(Object template, String error);
   }
 
+  /**
+   * A screen the host shows in place of the app's: the navigation or phone app another car app's
+   * {@code startCarApp} opens, which a car's host owns. Back or its end action returns to the app.
+   */
+  static final class HostScreen {
+    final String title;
+    final String detail;
+    final String end;
+
+    HostScreen(String title, String detail, String end) {
+      this.title = title;
+      this.detail = detail;
+      this.end = end;
+    }
+  }
+
   static final String SERVICE_ACTION = "androidx.car.app.CarAppService";
+  /** {@code CarContext.ACTION_NAVIGATE}: a navigation app's {@code geo:} intent. */
+  static final String ACTION_NAVIGATE = "androidx.car.app.action.NAVIGATE";
   /** The package the handshake names as the host. */
   static final String HOST_PACKAGE = "ee.schimke.composeai.simulator.carhost";
 
@@ -49,6 +67,7 @@ final class CarAppHost {
   private final Listener listener;
   private Object carApp;
   private Object appManager;
+  private HostScreen hostScreen;
   private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
   private final IBinder appHostBinder = new Binder();
   private final IBinder carHostBinder = new Binder();
@@ -133,6 +152,10 @@ final class CarAppHost {
 
   /** Asks the app for its current template. */
   void refresh() {
+    if (hostScreen != null) {
+      listener.template(hostScreen, null);
+      return;
+    }
     if (appManager == null) return;
     try {
       Object direct = topTemplate();
@@ -157,8 +180,84 @@ final class CarAppHost {
     }
   }
 
+  /** Leaves the host's own screen ({@link HostScreen}) for the app's template. */
+  void endHostScreen() {
+    hostScreen = null;
+    refresh();
+  }
+
+  /**
+   * {@code CarContext.startCarApp}, as a car's host answers it: an intent for the app's own car app
+   * goes to its session's {@code onNewIntent}; {@code ACTION_NAVIGATE} (a {@code geo:} URI) opens
+   * the car's navigation app, and {@code ACTION_DIAL} / {@code ACTION_CALL} (a {@code tel:} URI)
+   * its phone app, which the simulator shows as a screen of its own naming the destination or
+   * number; anything else starts as an activity, and throws, as a host's refusal does, when nothing
+   * handles it. Each is a {@code car} event, {@code op: "startCarApp"}.
+   */
+  private void startCarApp(Intent intent) throws ReflectiveOperationException {
+    String action = intent.getAction();
+    android.net.Uri data = intent.getData();
+    String scheme = data == null ? null : data.getScheme();
+    ComponentName target = intent.getComponent();
+    String handled;
+    if (component.equals(target)
+        || (SERVICE_ACTION.equals(action) && app.getPackageName().equals(intent.getPackage()))) {
+      handled = "newIntent";
+      call(carApp, "onNewIntent", intent, callback("onNewIntent", null));
+    } else if (ACTION_NAVIGATE.equals(action)
+        || (Intent.ACTION_VIEW.equals(action) && "geo".equals(scheme))) {
+      handled = "navigation";
+      show(new HostScreen("Navigation", "Navigating to " + destination(data), "End navigation"));
+    } else if ((Intent.ACTION_DIAL.equals(action) || Intent.ACTION_CALL.equals(action))
+        && "tel".equals(scheme)) {
+      handled = "phone";
+      show(new HostScreen("Phone", "Calling " + data.getSchemeSpecificPart(), "End call"));
+    } else {
+      handled = "activity";
+      navigator.startActivity(intent, -1);
+    }
+    System.err.println("car: startCarApp " + handled + ": " + intent.toUri(0));
+    navigator
+        .protocol()
+        .event(
+            "car",
+            new Protocol.Json()
+                .put("op", "startCarApp")
+                .put("handled", handled)
+                .put("action", action)
+                .put("data", data == null ? null : data.toString())
+                .object());
+  }
+
+  private void show(HostScreen screen) {
+    hostScreen = screen;
+    main.post(this::refresh);
+  }
+
+  /**
+   * A {@code geo:} URI's destination, as a navigation app reads it: the {@code q} query (a place or
+   * {@code lat,lng}) when there is one, else the coordinates.
+   */
+  static String destination(android.net.Uri geo) {
+    if (geo == null) return "(no destination)";
+    String part = geo.getSchemeSpecificPart();
+    if (part == null) return geo.toString();
+    int query = part.indexOf('?');
+    if (query >= 0) {
+      for (String pair : part.substring(query + 1).split("&")) {
+        if (pair.startsWith("q=")) return android.net.Uri.decode(pair.substring(2));
+      }
+      part = part.substring(0, query);
+    }
+    return part;
+  }
+
   /** The car's back button: the app's screen stack pops, or its own back callback runs. */
   void back() {
+    if (hostScreen != null) {
+      endHostScreen();
+      return;
+    }
     if (appManager == null) return;
     try {
       call(appManager, "onBackPressed", callback("onBackPressed", null));
@@ -257,7 +356,7 @@ final class CarAppHost {
                 case "getHost":
                   return "app".equals(args[0]) ? appHostBinder : null;
                 case "startCarApp":
-                  navigator.startActivity((Intent) args[0], -1);
+                  startCarApp((Intent) args[0]);
                   return null;
                 case "finish":
                   System.err.println("car: the app finished its session");

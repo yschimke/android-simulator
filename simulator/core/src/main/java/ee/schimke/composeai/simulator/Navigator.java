@@ -1957,6 +1957,11 @@ public final class Navigator {
     return binder;
   }
 
+  /** The control channel, for the events a system UI of the simulator's reports. */
+  Protocol protocol() {
+    return protocol;
+  }
+
   /** The running instance of the service [component] names, or null when it is not running. */
   public Service runningService(ComponentName component) {
     Running running = services.get(component);

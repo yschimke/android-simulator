@@ -132,6 +132,26 @@ public final class CarHostActivity extends Activity {
   private void render(Object template) {
     header.removeAllViews();
     body.removeAllViews();
+    if (template instanceof CarAppHost.HostScreen) {
+      CarAppHost.HostScreen screen = (CarAppHost.HostScreen) template;
+      System.err.println("car: showing the host's " + screen.title);
+      TextView back = text("←", 16, ON_SURFACE, true);
+      back.setPadding(dp(12), dp(8), dp(12), dp(8));
+      back.setOnClickListener(v -> host.back());
+      header.addView(back);
+      header.addView(
+          text(screen.title, 22, ON_SURFACE, true), new LinearLayout.LayoutParams(0, -2, 1f));
+      body.addView(text(screen.detail, 18, ON_SURFACE, false));
+      TextView end = text(screen.end, 16, ACCENT, true);
+      end.setPadding(dp(12), dp(8), dp(12), dp(8));
+      end.setBackground(rounded(SURFACE));
+      end.setOnClickListener(v -> host.endHostScreen());
+      LinearLayout row = new LinearLayout(this);
+      row.setPadding(0, dp(8), 0, 0);
+      row.addView(end);
+      body.addView(row);
+      return;
+    }
     String kind = template.getClass().getSimpleName();
     System.err.println("car: showing " + kind);
 
@@ -179,6 +199,12 @@ public final class CarHostActivity extends Activity {
         actions(list(get(template, "getActions")));
         actions(list(get(template, "getActionList")));
         break;
+      case "PlaceListMapTemplate":
+        // The map a host draws beside the list: the anchor and the rows' places.
+        map(get(template, "getAnchor"), get(template, "getItemList"));
+        items(get(template, "getItemList"));
+        actions(list(get(template, "getActions")));
+        break;
       default:
         // A template this host does not draw: its name, and any list or actions it has.
         body.addView(text(kind + " (not drawn by the simulator's car host)", 16, SECONDARY, false));
@@ -186,6 +212,41 @@ public final class CarHostActivity extends Activity {
         items(get(template, "getSingleList"));
         actions(list(get(template, "getActions")));
     }
+  }
+
+  /**
+   * A {@link CarMapView} of [anchor] (a {@code Place}) and the {@code Place} in each of
+   * [itemList]'s rows' metadata, labelled with the place's marker label, else the row's number;
+   * nothing when there is no place at all.
+   */
+  private void map(Object anchor, Object itemList) {
+    List<CarMapView.Marker> markers = new ArrayList<>();
+    List<Object> rows = list(get(itemList, "getItems"));
+    for (int i = 0; i < rows.size(); i++) {
+      Object row = rows.get(i);
+      Object place = get(get(row, "getMetadata"), "getPlace");
+      CarMapView.Marker marker =
+          marker(place, Integer.toString(i + 1), carText(get(row, "getTitle")), false);
+      if (marker != null) markers.add(marker);
+    }
+    CarMapView.Marker anchorMarker = marker(anchor, null, null, true);
+    if (anchorMarker != null) markers.add(0, anchorMarker);
+    if (markers.isEmpty()) return;
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(220));
+    params.setMargins(0, dp(4), 0, dp(8));
+    body.addView(new CarMapView(this, markers), params);
+  }
+
+  private static CarMapView.Marker marker(
+      Object place, String fallbackLabel, String name, boolean anchor) {
+    Object location = get(place, "getLocation");
+    if (location == null) return null;
+    Object lat = get(location, "getLatitude");
+    Object lng = get(location, "getLongitude");
+    if (!(lat instanceof Double) || !(lng instanceof Double)) return null;
+    String label = carText(get(get(place, "getMarker"), "getLabel"));
+    return new CarMapView.Marker(
+        (Double) lat, (Double) lng, label != null ? label : fallbackLabel, name, anchor);
   }
 
   private void items(Object itemList) {

@@ -552,6 +552,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
       NetworkSim.connect(app);
       Permissions.grantInstallTime(app);
+      // A restart's snapshot: the runtime grants the app had, as a reinstall keeps them.
+      if (AppProcesses.isMain()) Permissions.restoreGrants(app);
       // Another of the app's processes: the runtime grants its default process made, one uid's.
       AppProcesses.applySharedPermissions(app);
       bluetoothOn(app);
