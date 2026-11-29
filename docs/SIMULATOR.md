@@ -656,6 +656,19 @@ object; everything else the app and Robolectric print goes to stderr, and so doe
 library writes to the simulator's stdout (Filament's logger, say). Closing stdin ends the
 simulator.
 
+For one-shot shell commands without MCP or a custom stdio harness, the built-in session daemon
+(`start`, `cmd`, `events`, `logs`, `stop`, `sessions`) holds `--control stdio` open over a Unix
+domain socket, demultiplexes unsolicited async events, and prints `id`-matched replies:
+
+```sh
+android-simulator start app-debug.apk               # defaults to --headless; pass --window to show it
+android-simulator cmd tap --text "Open Now Playing"
+android-simulator cmd --device watch '{"cmd":"hierarchy","flat":true}'
+android-simulator events --event datalayer
+android-simulator logs --tail 100
+android-simulator stop
+```
+
 ```
 → {"id":1,"cmd":"tap","text":"Open Now Playing"}
 ← {"event":"activity","state":"resumed","activity":"com.example.NowPlayingActivity",...}
@@ -4099,6 +4112,8 @@ itself.
 
 `--pair <wear.apk>` runs a Wear OS APK in a second simulator (a round watch display,
 `--pair-qualifiers` to change it) and joins the two with a simulated Wearable Data Layer:
+with `--project <dir> --module :androidApp --pair-module :wearApp` (MCP: `pairModule`), one
+Gradle invocation builds both APKs, pairs them, and lets `reload` target `"device":"watch"` too.
 `Wearable.getDataClient` / `MessageClient` / `NodeClient` / `CapabilityClient` answer from the
 simulator instead of Play services, so messages, requests, data items and capabilities cross
 between the apps and reach their listeners and manifest `WearableListenerService`s, and
@@ -4634,6 +4649,10 @@ emulation** for Firebase services that have no official emulator:
   Emulator host alias) to `127.0.0.1` automatically, so APKs that already call
   `useEmulator("10.0.2.2", ...)` reach a running local emulator suite directly.
 - **Firebase Local Emulator Suite (`--firebase-emulator`).** Pass:
+  - `--firebase-emulator auth` or `--firebase-emulator auth,firestore` (bare service names: reuses
+    an already-running Emulator Hub if it serves those services; otherwise writes a temporary
+    `firebase.json` cleaned up on exit and starts `firebase emulators:start --only ...`, falling
+    back to `npx --yes firebase-tools` when `firebase` is not on `PATH`),
   - `--firebase-emulator auto` (discover running emulators via Emulator Hub `127.0.0.1:4400/emulators`),
   - `--firebase-emulator hub=host:port` or `--firebase-emulator auth=9099,firestore=8080,database=9000,storage=9199,functions=5001`, or
   - `--firebase-emulator path/to/firebase.json` (reuses a running Hub on its configured port, or
@@ -4642,8 +4661,9 @@ emulation** for Firebase services that have no official emulator:
   it is the project that Hub was started for, read from the locator file `firebase emulators:start`
   writes (`<tmpdir>/hub-<project>.json`). A suite started for a `demo-*` project keeps every
   account and document under that project whatever project the app's requests name, so the admin
-  actions below must use it. Failing that, it is `.firebaserc`, the app's `FirebaseOptions`, or
-  `demo-simulator`. On launch, `:simulator-firebase-emulator` reflectively
+  actions below must use it. Failing that, it is `.firebaserc`, the APK's `string/project_id`
+  resource from `google-services.json` (inferred from `resources.arsc`), the app's `FirebaseOptions`,
+  or `demo-simulator`. On launch, `:simulator-firebase-emulator` reflectively
   wires bundled `FirebaseAuth`, `FirebaseFirestore`, `FirebaseDatabase`, `FirebaseStorage`, and
   `FirebaseFunctions` instances via `useEmulator(host, port)`.
 - **Control channel (`firebase`).**
@@ -4662,11 +4682,18 @@ emulation** for Firebase services that have no official emulator:
   in end to end against the Auth emulator: the simulator answers [Sign in with
   Google](#prompts-sign-in-and-the-keystore) with the `auth` command's account, and the emulator
   accepts its token, which nobody signs. Real Firebase does not: there the sign-in fails, and the app
-  stays signed out. With the Firebase CLI installed:
+  stays signed out. With a single flag (auto-starting the Auth emulator and inferring the project ID
+  from the APK's `google-services` resources):
+
+  ```
+  android-simulator app-debug.apk --firebase-emulator auth --control stdio
+  ```
+
+  Or against an Auth emulator you started separately:
 
   ```
   firebase emulators:start --only auth --project <the app's project id>
-  compose-preview android-simulator app-debug.apk --firebase-emulator auth=9099 --firebase-project <id> --control stdio
+  android-simulator app-debug.apk --firebase-emulator auth=9099 --firebase-project <id> --control stdio
   ```
 
   After the app's sign-in, `{"cmd":"firebase","action":"authListUsers"}` lists the user, with a

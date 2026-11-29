@@ -32,6 +32,17 @@ class SimulatorSessionTest {
     assertTrue(numericText.command["text"]?.jsonPrimitive?.isString == true)
     assertEquals("12345", numericText.command["text"]?.jsonPrimitive?.content)
 
+    val numericFind =
+      SimulatorSession.parseCmdCliArgs(
+        listOf("find", "--textContains", "42", "--desc", "99", "--resourceId", "100"),
+      )
+    assertTrue(numericFind.command["textContains"]?.jsonPrimitive?.isString == true)
+    assertEquals("42", numericFind.command["textContains"]?.jsonPrimitive?.content)
+    assertTrue(numericFind.command["desc"]?.jsonPrimitive?.isString == true)
+    assertEquals("99", numericFind.command["desc"]?.jsonPrimitive?.content)
+    assertTrue(numericFind.command["resourceId"]?.jsonPrimitive?.isString == true)
+    assertEquals("100", numericFind.command["resourceId"]?.jsonPrimitive?.content)
+
     val watchCmd =
       SimulatorSession.parseCmdCliArgs(
         listOf(
@@ -73,6 +84,50 @@ class SimulatorSessionTest {
     assertEquals(
       "android.intent.action.VIEW",
       nested.command["intent"]?.jsonObject?.get("action")?.jsonPrimitive?.content,
+    )
+  }
+
+  @Test
+  fun forwardsCliDistributionSystemPropertiesAndLinuxX11Opens() {
+    val props =
+      mapOf(
+        "composeai.cli.appHome" to "/opt/android-simulator",
+        "composeai.cli.launcher" to "/usr/bin/android-simulator",
+        "composeai.cli.skikoDir" to "",
+      )
+    assertEquals(
+      listOf(
+        "-Dcomposeai.cli.appHome=/opt/android-simulator",
+        "-Dcomposeai.cli.launcher=/usr/bin/android-simulator",
+      ),
+      SimulatorSession.forwardedJvmArgs(
+        includeX11Opens = false,
+        properties = props::get,
+        osName = "Linux",
+      ),
+    )
+    assertEquals(
+      listOf(
+        "-Dcomposeai.cli.appHome=/opt/android-simulator",
+        "-Dcomposeai.cli.launcher=/usr/bin/android-simulator",
+        "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED",
+      ),
+      SimulatorSession.forwardedJvmArgs(
+        includeX11Opens = true,
+        properties = props::get,
+        osName = "Linux",
+      ),
+    )
+    assertEquals(
+      listOf(
+        "-Dcomposeai.cli.appHome=/opt/android-simulator",
+        "-Dcomposeai.cli.launcher=/usr/bin/android-simulator",
+      ),
+      SimulatorSession.forwardedJvmArgs(
+        includeX11Opens = true,
+        properties = props::get,
+        osName = "Mac OS X",
+      ),
     )
   }
 

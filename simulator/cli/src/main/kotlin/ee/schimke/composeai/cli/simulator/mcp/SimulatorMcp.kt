@@ -1726,6 +1726,7 @@ class SimulatorMcp(
           """
           {"type":"object","properties":{
             "simulator":{"type":"string","description":"Simulator id; optional when only one runs."},
+            "device":{"type":"string","description":"With a paired project launch (pairModule): which device reloads (default phone/primary, or watch)."},
             "full":{"type":"boolean","description":"Rebuild and reinstall the APK instead of overlaying classes."},
             "files":{"type":"array","items":{"type":"string"},"description":"The source files edited since the last reload (absolute paths). The preview build compiles them first, so the reload runs no Gradle."},
             "hotswap":{"type":"boolean","description":"false restarts the app even when the edit could be hot-swapped (default true)."},
