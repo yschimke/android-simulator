@@ -47,6 +47,8 @@ dependencies {
   // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
   // `AppSimulatorLauncher` for hosts that launch simulators themselves.
   implementation(project(":simulator-launch"))
+  // `android-simulator check`: CommonChecks on the Kotlin client, over this CLI.
+  implementation(project(":simulator-testing"))
   implementation(libs.composeai.common.io)
 
   implementation(libs.kotlinx.serialization.json)

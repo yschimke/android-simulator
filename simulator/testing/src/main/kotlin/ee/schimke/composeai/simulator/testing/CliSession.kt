@@ -1,0 +1,222 @@
+package ee.schimke.composeai.simulator.testing
+
+import ee.schimke.composeai.simulator.launch.AppSimulatorApp
+import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
+import ee.schimke.composeai.simulator.launch.AppSimulatorSession
+import java.io.BufferedReader
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * A session through the `android-simulator` CLI itself (`<cli> <apks> --control stdio <args>`), as
+ * the Python client runs it: everything the CLI takes works, `--state` fixtures with their services
+ * and peers, `--form-factor`, `--browser` and the rest, where [Simulator.start] launches the
+ * simulator JVM directly and takes only what [AppSimulatorLaunch] has.
+ *
+ * Its [devices] are [AppSimulatorDevice.PHONE], with [AppSimulatorDevice.WATCH] when [args] pair a
+ * watch (`--pair`); a command names its device when there are two.
+ */
+public class CliSession(
+  /** The command line: the CLI and its arguments; `--control stdio` is added. */
+  command: List<String>,
+  /** Where the CLI's stderr goes (the app's logcat, Robolectric's output); null keeps a tail. */
+  stderr: File? = null,
+  environment: Map<String, String> = emptyMap(),
+  private val onEvent: (AppSimulatorDevice, JsonObject) -> Unit,
+) : AppSimulatorSession {
+
+  override val devices: List<AppSimulatorDevice> =
+    if ("--pair" in command) listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH)
+    else listOf(AppSimulatorDevice.PHONE)
+
+  private val process: Process =
+    ProcessBuilder(command + listOf("--control", "stdio"))
+      .apply {
+        environment().putAll(environment)
+        if (stderr != null) {
+          stderr.absoluteFile.parentFile?.mkdirs()
+          redirectError(stderr)
+        }
+      }
+      .start()
+
+  private val writer = OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8)
+  private val nextId = AtomicLong()
+  private val pending = ConcurrentHashMap<Long, LinkedBlockingQueue<JsonObject>>()
+  private val ready = ConcurrentHashMap<AppSimulatorDevice, String>()
+  private val readyLock = Object()
+  private val tail = ArrayDeque<String>()
+
+  init {
+    daemon("cli-session-out") { read() }
+    if (stderr == null) daemon("cli-session-err") { keepTail() }
+  }
+
+  override val apps: List<AppSimulatorApp>
+    get() = devices.map { AppSimulatorApp(it, ready[it] ?: "") }
+
+  override val alive: Boolean
+    get() = process.isAlive
+
+  override fun isRunning(app: AppSimulatorApp): Boolean = app.device in devices && alive
+
+  override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
+    AppSimulatorApp(device, ready[device] ?: "")
+
+  override fun awaitReady(timeoutMillis: Long): Boolean {
+    val deadline = System.currentTimeMillis() + timeoutMillis
+    synchronized(readyLock) {
+      while (ready.size < devices.size) {
+        val left = deadline - System.currentTimeMillis()
+        if (left <= 0 || !process.isAlive) return false
+        (readyLock as Object).wait(minOf(left, 500))
+      }
+    }
+    return true
+  }
+
+  override fun command(
+    device: AppSimulatorDevice,
+    command: JsonObject,
+    timeoutMillis: Long,
+  ): JsonElement? {
+    check(process.isAlive) { "the simulator exited (${process.exitValue()})" }
+    val id = nextId.incrementAndGet()
+    val replies = LinkedBlockingQueue<JsonObject>()
+    pending[id] = replies
+    try {
+      val sent =
+        JsonObject(
+          command +
+            ("id" to JsonPrimitive(id)) +
+            (if (devices.size > 1) mapOf("device" to JsonPrimitive(device.id)) else emptyMap()),
+        )
+      synchronized(writer) {
+        writer.write(sent.toString())
+        writer.write("\n")
+        writer.flush()
+      }
+      val reply =
+        replies.poll(timeoutMillis, TimeUnit.MILLISECONDS)
+          ?: error("${command["cmd"]}: no answer in ${timeoutMillis}ms")
+      if (reply["ok"]?.jsonPrimitive?.contentOrNull != "true") {
+        error("${command["cmd"]}: ${reply["error"]?.jsonPrimitive?.contentOrNull ?: reply}")
+      }
+      return reply["result"]
+    } finally {
+      pending.remove(id)
+    }
+  }
+
+  override fun command(
+    app: AppSimulatorApp,
+    command: JsonObject,
+    timeoutMillis: Long,
+  ): JsonElement? {
+    require(app.device in devices) { "no app $app in this session" }
+    return command(app.device, command, timeoutMillis)
+  }
+
+  override fun pids(): List<Long> =
+    listOf(process.pid()) + process.descendants().map { it.pid() }.toList()
+
+  override fun pids(app: AppSimulatorApp): List<Long> = pids()
+
+  override fun pause() {
+    throw UnsupportedOperationException("a CLI session is not paused")
+  }
+
+  override fun resume(): Unit = Unit
+
+  override fun stderrTail(device: AppSimulatorDevice): List<String> =
+    synchronized(tail) { tail.toList() }
+
+  override fun stderrTail(app: AppSimulatorApp): List<String> = stderrTail(app.device)
+
+  override fun close() {
+    if (process.isAlive) {
+      runCatching {
+        command(devices.first(), JsonObject(mapOf("cmd" to JsonPrimitive("quit"))), 10_000)
+      }
+      if (!process.waitFor(20, TimeUnit.SECONDS)) {
+        process.descendants().forEach { it.destroy() }
+        process.destroy()
+        if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
+      }
+    }
+  }
+
+  private fun deviceOf(event: JsonObject): AppSimulatorDevice {
+    // "phone/ee.schimke.cadence", or "watch", or nothing (one device).
+    val name = event.string("device")?.substringBefore('/') ?: return devices.first()
+    return devices.firstOrNull { it.id == name } ?: devices.first()
+  }
+
+  private fun read() {
+    BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).useLines { lines
+      ->
+      for (raw in lines) {
+        val line = raw.trim()
+        if (!line.startsWith("{")) continue
+        val message =
+          runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
+        if ("event" in message) {
+          val device = deviceOf(message)
+          if (message.string("event") == "ready") {
+            val pkg = (message["info"] as? JsonObject)?.string("package").orEmpty()
+            synchronized(readyLock) {
+              ready[device] = pkg
+              (readyLock as Object).notifyAll()
+            }
+          }
+          onEvent(device, message)
+        } else {
+          val id = (message["id"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: continue
+          pending[id]?.add(message)
+        }
+      }
+    }
+    // The CLI exited: every waiting command hears so.
+    val gone =
+      JsonObject(
+        mapOf(
+          "ok" to JsonPrimitive(false),
+          "error" to
+            JsonPrimitive(
+              "the simulator exited (${runCatching { process.waitFor() }.getOrNull()})",
+            ),
+        ),
+      )
+    pending.values.forEach { it.add(gone) }
+    synchronized(readyLock) { (readyLock as Object).notifyAll() }
+  }
+
+  private fun keepTail() {
+    BufferedReader(InputStreamReader(process.errorStream, StandardCharsets.UTF_8)).useLines { lines
+      ->
+      for (line in lines) {
+        synchronized(tail) {
+          tail.addLast(line)
+          if (tail.size > 200) tail.removeFirst()
+        }
+      }
+    }
+  }
+
+  private fun daemon(name: String, body: () -> Unit) {
+    Thread(body, name).apply { isDaemon = true }.start()
+  }
+}

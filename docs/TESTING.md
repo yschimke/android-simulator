@@ -99,6 +99,14 @@ A failing test leaves a screenshot and the simulator's stderr tail under `build/
 `SimulatorIntegrationTest` in `:simulator-testing` runs this against a real APK:
 `./gradlew :simulator-testing:test -PsimulatorTestApk=<cadence.apk>`.
 
+## Common checks
+
+`android-simulator check app.apk --out build/simulator-check` runs the checks every app should
+pass, with no configuration: the first frame, a navigation sweep with Back, re-creation, dark
+theme, 2× font, right to left, offline, notifications, unhandled intents and denied permissions
+([SIMULATOR.md](SIMULATOR.md#common-checks-check)). It writes JUnit XML for CI. From Kotlin,
+`CommonChecks(Simulator.startCli(listOf(apk)), outDir).run()`.
+
 ## Laying out an app's simulator tests
 
 ```

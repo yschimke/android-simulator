@@ -105,6 +105,11 @@ class AndroidSimulatorCommand(
       DwfRuntimeCommand(args.drop(1), positionalsOf = environment.positionals).run()
       return
     }
+    // `android-simulator check <apk>`: the common checks, on any APK with no configuration.
+    if (commandLine.firstOrNull() == "check") {
+      CheckCommand(commandLine.drop(1)).run()
+      return
+    }
     // `android-simulator open <apk>`: what a file manager's "Open with" runs. A watch face opens
     // as a desk clock, anything else as a desktop app.
     if (args.firstOrNull() == "open") {

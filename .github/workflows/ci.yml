@@ -52,3 +52,53 @@ jobs:
 
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
+
+  # `android-simulator check` (plan T5): the common checks on a sample app, with no configuration.
+  # Apart from Build & Test, so a check that finds something doesn't block the build's own result.
+  common-checks:
+    name: Common checks (samples/adaptive)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platforms 36 and 37 are installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          for platform in android-36 android-37.1; do
+            if [ ! -f "$SDK/platforms/$platform/android.jar" ]; then
+              yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;$platform" >/dev/null
+            fi
+          done
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Build the simulator and the sample
+        run: ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
+
+      # The simulator runs on Java 21; the runner image has one beside the build's 17.
+      - name: android-simulator check
+        run: |
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator check \
+            samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \
+            --out build/simulator-check
+
+      - name: Upload the check report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-check-adaptive
+          path: build/simulator-check
+          if-no-files-found: ignore
