@@ -768,7 +768,11 @@ class LaunchCommandTest {
     val state =
       """{"schema":"android-simulator-state/v1","battery":[{"level":50}],""" +
         """"devices":{"watch":{"battery":[{"level":20}]}}}"""
-    fun property(formFactor: String, dataLayer: AndroidSimulatorCommand.DataLayerNode?) =
+    fun property(
+      formFactor: String,
+      dataLayer: AndroidSimulatorCommand.DataLayerNode?,
+      stateDevice: String? = null,
+    ) =
       AndroidSimulatorCommand.simulatorCommand(
           java = File("java"),
           classpath = emptyList(),
@@ -785,6 +789,7 @@ class LaunchCommandTest {
               formFactor = formFactor,
               state = state,
               dataLayer = dataLayer,
+              stateDevice = stateDevice,
             ),
           robolectricProperties = emptyMap(),
           robolectricJvmArgs = emptyList(),
@@ -799,6 +804,9 @@ class LaunchCommandTest {
     // An --app device's name wins over the form factor.
     val named = property(ApkFormFactor.PHONE.id, AndroidSimulatorCommand.DataLayerNode(0, "watch"))
     assertTrue(""""level":20""" in named, named)
+    // A lone --app device has no Data Layer node; its name still picks its section.
+    val lone = property(ApkFormFactor.PHONE.id, null, stateDevice = "watch")
+    assertTrue(""""level":20""" in lone, lone)
   }
 
   @Test

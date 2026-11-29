@@ -1967,7 +1967,9 @@ class AndroidSimulatorCommand(
       }
     val hasWatch = devices.any(LaunchTopology::isWatch)
     fun optionsOf(app: LaunchTopology.App): Options {
-      var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+      var own =
+        deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+          .copy(stateDevice = app.device)
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
         own =
@@ -2213,6 +2215,11 @@ class AndroidSimulatorCommand(
     val playServices: String? = null,
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
     val state: String? = null,
+    /**
+     * The `--app` device this JVM is (its `devices:` state section); else from [dataLayer] or the
+     * form factor.
+     */
+    val stateDevice: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
@@ -2917,7 +2924,8 @@ class AndroidSimulatorCommand(
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
       // The shared sections and this JVM's device's: an --app device, else the form factor's.
       val stateDevice =
-        options.dataLayer?.device
+        options.stateDevice
+          ?: options.dataLayer?.device
           ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
       StateFiles.forDevice(options.state, stateDevice)?.let {
         properties["composeai.simulator.state"] = it
