@@ -1,0 +1,17 @@
+# A real Home Assistant for the app to talk to: the pinned image with this directory's
+# configuration.yaml, onboarded through HA's own REST API (owner test / test). The device reaches
+# it at http://10.0.2.2:8123, the host at http://127.0.0.1:8123. Needs Docker.
+#   android-simulator app.apk --state fixtures/home-assistant/instance.yaml
+# An instance already answering on 8123 is reused as it is (not restarted, not onboarded again).
+schema: android-simulator-state/v1
+name: Home Assistant test instance
+services:
+  - name: homeassistant
+    command:
+      - sh
+      - -c
+      - 'docker rm -f android-simulator-ha >/dev/null 2>&1; exec docker run --rm --name android-simulator-ha -p 127.0.0.1:8123:8123 -v "$(pwd)/configuration.yaml:/config/configuration.yaml:ro" ghcr.io/home-assistant/home-assistant:2026.11.1'
+    ready: { url: "http://127.0.0.1:8123/api/onboarding", timeoutSeconds: 300 }
+    setup:
+      - [python3, onboard.py, --url, "http://127.0.0.1:8123"]
+    stop: [docker, stop, -t, "5", android-simulator-ha]

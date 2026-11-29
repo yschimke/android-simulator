@@ -1,7 +1,7 @@
 """Names the CLI's jpackage installer for a release: android-simulator-<version>-<platform>.<ext>.
 
 Run from the repository root after `./gradlew :simulator-cli:packageInstaller`, with PLATFORM
-(linux-x64, windows-x64, macos-x64, macos-arm64), FORMAT (deb, msi, dmg) and, for a release,
+(linux-x64, windows-x64, macos-arm64), FORMAT (deb, msi, dmg) and, for a release,
 RELEASE_TAG (v1.2.3) set. Copies the one installer jpackage wrote into _desktop-release/ beside a
 SHA256SUMS-<platform> file in `sha256sum` format, which `sha256sum -c` checks.
 """

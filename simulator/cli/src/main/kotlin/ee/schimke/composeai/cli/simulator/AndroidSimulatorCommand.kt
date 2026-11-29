@@ -42,6 +42,7 @@ import java.util.Collections
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -116,11 +117,8 @@ class AndroidSimulatorCommand(
       } ?: emptyMap()
     val cellFlags = matrixCell?.let(ScenarioMatrix::flags) ?: emptyMap()
     StateFiles.withLaunchFlags(
-      StateFiles.withLaunchFlags(
-        commandLine,
-        cellFlags + scenarioFlags.filterKeys { it !in cellFlags },
-      ),
-      fixtures.launch,
+      commandLine,
+      StateFiles.layerLaunch(cellFlags, scenarioFlags, fixtures.launch),
     )
   }
 
@@ -136,6 +134,11 @@ class AndroidSimulatorCommand(
     // `dwf-runtime`.
     if (args.firstOrNull() == "dwf-runtime") {
       DwfRuntimeCommand(args.drop(1), positionalsOf = environment.positionals).run()
+      return
+    }
+    // `android-simulator check <apk>`: the common checks, on any APK with no configuration.
+    if (commandLine.firstOrNull() == "check") {
+      CheckCommand(commandLine.drop(1)).run()
       return
     }
     // `android-simulator open <apk>`: what a file manager's "Open with" runs. A watch face opens
@@ -341,6 +344,11 @@ class AndroidSimulatorCommand(
     }
     args.flagValue("--browser")?.let {
       if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
+    }
+    args.flagValue("--asset-links")?.let {
+      if (it !in ASSET_LINKS_MODES) {
+        fail("--asset-links is ${ASSET_LINKS_MODES.joinToString(", ")}, not $it")
+      }
     }
     args.flagValue("--map-tiles")?.let {
       if (!validMapTiles(it)) fail("--map-tiles is osm, none or a URL with {z}/{x}/{y}, not $it")
@@ -1020,6 +1028,15 @@ class AndroidSimulatorCommand(
             else composeAiCacheDir("simulator").resolve("map-tiles")
           mapOf(MAP_TILES_PROPERTY to spec, MAP_TILES_CACHE_PROPERTY to cache.absolutePath)
         } ?: emptyMap()
+    // Digital Asset Links for Restore Credentials: the mode, and copies read instead of the
+    // network.
+    val assetLinksProperties = runCatching {
+      assetLinksProperties(
+        args.flagValue("--asset-links"),
+        args.flagValuesAll("--asset-links-file"),
+      )
+    }
+      .getOrElse { fail(it.message ?: "invalid --asset-links") }
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
       when {
@@ -1163,6 +1180,7 @@ class AndroidSimulatorCommand(
             "--inspect-network" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
+        pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
         displays = args.flagValuesAll("--display"),
         // A device with nothing started on it, or one showing or pushing a watch face, shows its
         // system UI underneath any launched activity.
@@ -1219,6 +1237,7 @@ class AndroidSimulatorCommand(
               ?.let { mapOf(BROWSER_PROPERTY to it) }
               .orEmpty() +
             mapTilesProperties +
+            assetLinksProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -1859,6 +1878,8 @@ class AndroidSimulatorCommand(
     if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
       val exit =
         if (scenarioFile != null) {
+          // The topology's aliases, so a step's `device: <package>` matches its app's events.
+          val topologyAliases = AtomicReference<Map<String, String>>(emptyMap())
           ScenarioRunner.runWithPairedSession(
             scenarioFile = scenarioFile,
             reportDir = reportDir!!,
@@ -1867,6 +1888,7 @@ class AndroidSimulatorCommand(
             verbose = verbose,
             browserMode = scenarioBrowser,
             prologue = scenarioPrologue,
+            deviceAliases = { topologyAliases.get() },
           ) { input, output ->
             launchTopology(
               topology,
@@ -1876,6 +1898,7 @@ class AndroidSimulatorCommand(
               conversionOf = ::conversionOf,
               supervise = { name, conv, own, emit -> supervise(name, conv, own, emit) },
               onNames = { first -> reloadable = first },
+              onAliases = { topologyAliases.set(it) },
               onPrimary = { if (live != null && liveWatch) watch(live, it) },
               input = input,
               output = output,
@@ -2222,6 +2245,8 @@ class AndroidSimulatorCommand(
     supervise: (String, Conversion, Options, (String) -> Unit) -> SimulatorSupervisor,
     onNames: (String) -> Unit,
     onPrimary: (SimulatorSupervisor) -> Unit,
+    /** The routes' aliases (a package or device to an app's name), live as screens change. */
+    onAliases: (Map<String, String>) -> Unit = {},
     input: java.io.Reader = System.`in`.reader(Charsets.UTF_8),
     output: (String) -> Unit = PairedLaunch::emit,
     /** `--apps`: the directory whose apps are [topology]'s lazy ones, and their index. */
@@ -2234,6 +2259,7 @@ class AndroidSimulatorCommand(
         .getOrElse { fail(it.message ?: "$it") }
     onNames(names.first())
     val screens = LaunchTopology.Screens(topology, names, aliases)
+    onAliases(screens.aliases)
     val devices = LaunchTopology.devices(topology)
     val primaryDevice = topology.first().device
     val dataLayer = if (devices.size > 1) DataLayerHub().start() else null
@@ -2613,6 +2639,8 @@ class AndroidSimulatorCommand(
     val showAgent: Boolean = true,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
+    /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
+    val pcap: String? = null,
     /** Set for each simulator of `--pair`: the hub both connect to. */
     val dataLayer: DataLayerNode? = null,
     /** A device preset ([DEVICES]) sizing the display in place of [qualifiers]. */
@@ -3378,6 +3406,7 @@ class AndroidSimulatorCommand(
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
         NetworkInspection.READY -> {}
       }
+      options.pcap?.let { properties["composeai.simulator.pcap"] = it }
       if (options.launcher) properties["composeai.simulator.launcher"] = "true"
       if (options.globalStatusBar) properties["composeai.simulator.globalStatusBar"] = "true"
       if (options.noLaunch) properties["composeai.simulator.noLaunch"] = "true"
@@ -3584,6 +3613,8 @@ class AndroidSimulatorCommand(
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
+                              from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
         --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.
@@ -3624,6 +3655,17 @@ class AndroidSimulatorCommand(
                               Unattended runs (--instrument, --android-test, --scenario)
                               and --desktop default to none.
                               none: no browser; a link is a handoff event.
+        --asset-links <mode>  Digital Asset Links on a Restore Credential's create: the
+                              rp.id's https://<rp.id>/.well-known/assetlinks.json must
+                              name the app's package and its signing certificate's
+                              SHA-256 with delegate_permission/common.get_login_creds
+                              (or .handle_all_urls). report (default): the result is in
+                              restoreCredential's state and an event, the create goes
+                              ahead. enforce: a failed check fails the create, as Play
+                              services fails a request it cannot validate. off: no check.
+        --asset-links-file <host=path>
+                              A copy of host's assetlinks.json, read instead of fetching
+                              it (offline CI). Repeatable.
         --map-tiles <src>     Raster map tiles under Google Maps' MapView / GoogleMap and
                               the car host's map templates: osm (OpenStreetMap's tile
                               server), none (default: a plain grid, the same offline and

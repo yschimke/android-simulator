@@ -6,6 +6,11 @@ package ee.schimke.composeai.simulator.net;
  * never stands in for it.
  */
 public final class HostClock {
+  /** The tick every exported timestamp counts from, and the wall-clock time it was. */
+  public static final long BASE_NANOS = System.nanoTime();
+
+  public static final long BASE_MILLIS = System.currentTimeMillis();
+
   private HostClock() {}
 
   /** Monotonic nanoseconds, for durations. */

@@ -45,6 +45,16 @@ jobs:
           fi
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
@@ -57,8 +67,84 @@ jobs:
           COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
         run: ./gradlew check :simulator-cli:distTar -Pandroid-simulator.systemApps=true
 
+      - name: Run the USB sample's androidTest suite in the simulator
+        run: |
+          set -euo pipefail
+          ./gradlew :simulator-cli:installDist :samples:usb:assembleDebug :samples:usb:assembleDebugAndroidTest
+          # The simulator runs on Java 21; the runner image has one beside the build's 17.
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator \
+            samples/usb/build/outputs/apk/debug/usb-debug.apk \
+            --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
+            --sdk 36 --test-json build/usb-tests.json
+
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'
 
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
+
+      - name: Check the shared fixtures against the state schema
+        run: |
+          python3 -m pip install --user --break-system-packages jsonschema pyyaml
+          python3 -m unittest discover -s fixtures -p 'test_*.py'
+
+  # `android-simulator check` (plan T5): the common checks on a sample app, with no configuration.
+  # Apart from Build & Test, so a check that finds something doesn't block the build's own result.
+  common-checks:
+    name: Common checks (samples/adaptive)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platforms 36 and 37 are installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          for platform in android-36 android-37.1; do
+            if [ ! -f "$SDK/platforms/$platform/android.jar" ]; then
+              yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;$platform" >/dev/null
+            fi
+          done
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Build the simulator and the sample
+        run: ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
+
+      # The simulator runs on Java 21; the runner image has one beside the build's 17.
+      - name: android-simulator check
+        run: |
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator check \
+            samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk \
+            --out build/simulator-check
+
+      - name: Upload the check report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-check-adaptive
+          path: build/simulator-check
+          if-no-files-found: ignore

@@ -37,12 +37,17 @@ kotlin {
 
 tasks.named("check") { dependsOn("checkKotlinAbi") }
 
-// `-PsimulatorTestApk=<apk>` runs SimulatorIntegrationTest against a real app (Cadence's flow);
-// without it the test is skipped. It needs a simulator here: ANDROID_SIMULATOR_HOME (an
-// android-simulator distribution), Java 21 and an android.jar.
+// `-PsimulatorTestApk=<apk>` runs SimulatorIntegrationTest against a real app (Cadence's flow), and
+// `-PsimulatorTestBrowserApk=<apk>` BrowserIntegrationTest (Terrazzo's sign-in); without them the
+// tests are skipped. They need a simulator here: ANDROID_SIMULATOR_HOME (an android-simulator
+// distribution), Java 21 and an android.jar.
 tasks.test {
   providers.gradleProperty("simulatorTestApk").orNull?.let {
     systemProperty("simulator.test.apk", it)
+    outputs.upToDateWhen { false }
+  }
+  providers.gradleProperty("simulatorTestBrowserApk").orNull?.let {
+    systemProperty("simulator.test.browserApk", it)
     outputs.upToDateWhen { false }
   }
 }

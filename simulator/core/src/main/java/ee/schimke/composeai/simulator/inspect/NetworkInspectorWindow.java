@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.inspect;
 
+import ee.schimke.composeai.simulator.net.PcapCapture;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -43,6 +44,7 @@ public final class NetworkInspectorWindow {
   private final JTextArea request = text();
   private final JTextArea response = text();
   private final JToggleButton record = new JToggleButton("Record");
+  private final JToggleButton pcap = new JToggleButton("Wireshark capture…");
   private final JLabel status = new JLabel();
   private final java.util.function.Consumer<HttpExchange> listener = e -> refreshSoon();
   private final Timer refresh = new Timer(200, e -> refreshNow());
@@ -78,6 +80,11 @@ public final class NetworkInspectorWindow {
     bar.add(record);
     bar.add(clear);
     bar.add(har);
+    JButton netlog = new JButton("Save NetLog…");
+    netlog.addActionListener(e -> saveNetLog());
+    bar.add(netlog);
+    pcap.addActionListener(e -> togglePcap());
+    bar.add(pcap);
     bar.addSeparator();
     bar.add(status);
 
@@ -203,6 +210,44 @@ public final class NetworkInspectorWindow {
           : new org.json.JSONArray(json).toString(2);
     } catch (org.json.JSONException e) {
       return json;
+    }
+  }
+
+  /** Starts a Wireshark capture to a file the person picks, or ends the one running. */
+  private void togglePcap() {
+    if (Boolean.TRUE.equals(PcapCapture.state().get("capturing"))) {
+      java.util.Map<String, Object> done = PcapCapture.stop();
+      pcap.setSelected(false);
+      JOptionPane.showMessageDialog(
+          frame,
+          done.get("packets")
+              + " packets over "
+              + done.get("connections")
+              + " connections in\n"
+              + done.get("path"),
+          "Wireshark capture",
+          JOptionPane.INFORMATION_MESSAGE);
+      return;
+    }
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new File("simulator.pcapng"));
+    if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) {
+      pcap.setSelected(false);
+      return;
+    }
+    PcapCapture.start(chooser.getSelectedFile());
+    pcap.setSelected(true);
+  }
+
+  private void saveNetLog() {
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new File("netlog.json"));
+    if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+    try {
+      HttpInspector.writeNetLog(chooser.getSelectedFile(), HttpInspector.exchanges(), true);
+    } catch (IOException | RuntimeException ex) {
+      JOptionPane.showMessageDialog(
+          frame, String.valueOf(ex), "Save NetLog", JOptionPane.ERROR_MESSAGE);
     }
   }
 

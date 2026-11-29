@@ -190,6 +190,16 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
@@ -249,6 +259,16 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
 
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
@@ -320,6 +340,16 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        # A checkout of an older tag (release recovery) has no script: build as that tag did.
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-provider: basic
@@ -368,11 +398,16 @@ jobs:
 
   publish:
     name: Publish
-    needs: [verify, verify-filament, verify-rive]
-    # Two of the three verify jobs are skipped (they belong to the other recipes): publish once the
-    # one that ran has passed.
+    needs: [build, verify, verify-filament, verify-rive]
+    # Two of the three verify jobs are skipped: they belong to the other recipes. Publish only when
+    # every build leg succeeded and this recipe's own verify job ran and succeeded: a failed build
+    # leg skips every verify job, and an archive nothing verified must not be released.
     if: >-
-      always() && !cancelled() && !contains(needs.*.result, 'failure') &&
+      always() && !cancelled() &&
+      needs.build.result == 'success' &&
+      ((inputs.recipe == 'graphics-path' && needs.verify.result == 'success') ||
+       (inputs.recipe == 'filament' && needs.verify-filament.result == 'success') ||
+       (inputs.recipe == 'rive' && needs.verify-rive.result == 'success')) &&
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
