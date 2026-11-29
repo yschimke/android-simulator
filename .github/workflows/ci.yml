@@ -62,6 +62,20 @@ jobs:
       - name: Check Kotlin formatting
         run: ./gradlew ktfmtCheckAll
 
+      # The sandbox's tests run a hostile JVM under bubblewrap, and skip without it. Ubuntu's AppArmor
+      # restricts unprivileged user namespaces; a profile lets bwrap alone make them. Not the
+      # system-wide sysctl: Chromium's tests read it to decide whether its own sandbox can start.
+      - name: Install bubblewrap for the sandbox's tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          if [ -d /etc/apparmor.d ] && command -v apparmor_parser >/dev/null; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' \
+              | sudo tee /etc/apparmor.d/bwrap >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+          bwrap --ro-bind / / --unshare-all --die-with-parent true && echo "bubblewrap runs"
+
       - name: Run unit tests and package distribution
         env:
           COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}

@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.nio.file.Files

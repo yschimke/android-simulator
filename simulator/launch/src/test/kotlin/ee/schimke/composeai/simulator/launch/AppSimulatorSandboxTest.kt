@@ -1,0 +1,237 @@
+package ee.schimke.composeai.simulator.launch
+
+import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
+
+/**
+ * A host's jail for its simulators ([AppSimulatorSandbox]): what each JVM is given, what launches
+ * it refuses yet, and, where bubblewrap runs, that a hostile JVM in it reaches nothing it should
+ * not.
+ */
+class AppSimulatorSandboxTest {
+
+  private val root = Files.createTempDirectory("app-sandbox").toFile()
+  private val servers = mutableListOf<ServerSocket>()
+
+  @AfterTest
+  fun cleanUp() {
+    servers.forEach { it.close() }
+    root.deleteRecursively()
+  }
+
+  /** A sandbox that records the policy it was asked for and runs the command as it is. */
+  private class Recording : Sandbox {
+    override val name: String = "recording"
+    val policies = mutableListOf<SandboxPolicy>()
+
+    override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> {
+      policies += policy
+      return listOf("jail") + command
+    }
+  }
+
+  private val apk = AppSimulatorDevice.PHONE to File("app.apk")
+
+  @Test
+  fun `no sandbox is not a sandbox`() {
+    assertFailsWith<IllegalArgumentException> { AppSimulatorSandbox(Sandbox.None, root) }
+  }
+
+  @Test
+  fun `a launch of one JVM runs sandboxed, and the others are refused yet`() {
+    val one = AppSimulatorLaunch(apks = mapOf(apk))
+    assertNull(AppSimulatorLauncher.sandboxedLaunchProblem(one, jvms = 1))
+    val pair = AppSimulatorLaunch(apks = mapOf(apk, AppSimulatorDevice.WATCH to File("watch.apk")))
+    assertNotNull(AppSimulatorLauncher.sandboxedLaunchProblem(pair, jvms = 2))
+    val installs =
+      AppSimulatorLaunch(
+        apks = mapOf(apk),
+        installs = mapOf(AppSimulatorDevice.PHONE to listOf(File("other.apk"))),
+      )
+    assertNotNull(AppSimulatorLauncher.sandboxedLaunchProblem(installs, jvms = 2))
+    val processes = AppSimulatorLauncher.sandboxedLaunchProblem(one, jvms = 2)
+    assertTrue(processes!!.contains("oneProcess"), processes)
+  }
+
+  @Test
+  fun `a jailed simulator is told the host's Maven repository, which its new home lacks`() {
+    val repo = File(root, "m2/repository")
+    assertEquals(repo, AppSimulatorLauncher.mavenRepository(File(repo, "org/robolectric")))
+    assertEquals("maven.repo.local", AppSimulatorLauncher.MAVEN_REPO_PROPERTY)
+  }
+
+  @Test
+  fun `the converter writes only its cache entry's directory, with no network`() {
+    val sandbox = Recording()
+    val out = File(root, "cache/entry/classes.jar")
+    val command =
+      AppSimulatorSandbox(sandbox, File(root, "work"))
+        .converter(listOf("java", "-cp", "conv.jar", "Main"), out)
+    assertEquals("jail", command.first())
+    val policy = sandbox.policies.single()
+    assertEquals(setOf(out.absoluteFile.parentFile), policy.write)
+    assertEquals(SandboxPolicy.Network.NONE, policy.network)
+  }
+
+  @Test
+  fun `each simulator gets a work directory of its own, and it goes with the jail`() {
+    val sandbox = Recording()
+    val host = AppSimulatorSandbox(sandbox, File(root, "work"), read = setOf(File(root, "deps")))
+    val first = host.simulator()
+    val second = host.simulator()
+    try {
+      assertTrue(first.dir != second.dir)
+      assertEquals(File(first.dir, "tmp").path, first.properties["java.io.tmpdir"])
+      assertEquals(File(first.dir, "home").path, first.properties["user.home"])
+      assertNull(first.properties[SimulatorJvm.PROPERTY_PROXY_SOCKET], "no network, no proxy")
+      first.wrap(listOf("java"), extraRead = emptySet())
+      val policy = sandbox.policies.single()
+      assertEquals(setOf(first.dir), policy.write)
+      assertEquals(File(first.dir, "home"), policy.home)
+      assertTrue(File(root, "deps") in policy.read)
+      assertEquals(SandboxPolicy.Network.NONE, policy.network)
+      // A link the app left in its directory is deleted with it, not followed.
+      val outside = File(root, "outside").apply { mkdirs() }
+      val canary = File(outside, "keep.txt").apply { writeText("keep") }
+      Files.createSymbolicLink(File(first.dir, "home/escape").toPath(), outside.toPath())
+    } finally {
+      first.close()
+      second.close()
+    }
+    assertFalse(first.dir.exists())
+    assertEquals("keep", File(root, "outside/keep.txt").readText())
+  }
+
+  @Test
+  fun `a proxy network gives the simulator the proxy's socket`() {
+    val host =
+      AppSimulatorSandbox(Recording(), File(root, "work"), network = AppSimulatorNetwork.Proxy())
+    host.simulator().use { jail ->
+      val socket = jail.properties.getValue(SimulatorJvm.PROPERTY_PROXY_SOCKET)
+      assertTrue(File(socket).exists(), "the proxy listens before the simulator starts")
+      assertEquals(jail.dir, File(socket).parentFile)
+    }
+  }
+
+  @Test
+  fun `a hostile JVM in the jail reaches nothing of the host`() {
+    assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
+    val outside = File(root, "outside").apply { mkdirs() }
+    val canary = File(outside, "secret.txt").apply { writeText("secret") }
+    val hostPort =
+      ServerSocket(0, 10, InetAddress.getLoopbackAddress()).let { server ->
+        servers += server
+        thread(isDaemon = true) {
+          while (!server.isClosed) {
+            runCatching {
+              server.accept().use { it.getOutputStream().write("secret".toByteArray()) }
+            }
+          }
+        }
+        server.localPort
+      }
+    val source = File(root, "app/Hostile.java").apply { parentFile.mkdirs() }
+    source.writeText(HOSTILE)
+    val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+    val refused = mutableListOf<String>()
+    val sandbox =
+      AppSimulatorSandbox(
+        Bubblewrap(),
+        File(root, "work"),
+        network =
+          AppSimulatorNetwork.Proxy(onRefused = { synchronized(refused) { refused += it } }),
+      )
+    val jail = sandbox.simulator()
+    val output = jail.use {
+      val command =
+        listOf(java) +
+          jail.properties.map { (k, v) -> "-D$k=$v" } +
+          // Not paths: what a command line names (split on ":", as a classpath) is bound in.
+          listOf(source.absolutePath, "@$canary", "$hostPort", "@$outside")
+      val process =
+        ProcessBuilder(jail.wrap(command, extraRead = emptySet())).redirectErrorStream(true).start()
+      val text = process.inputStream.bufferedReader().readText()
+      assertTrue(process.waitFor(2, TimeUnit.MINUTES))
+      text
+    }
+    val results =
+      output
+        .lineSequence()
+        .filter { "=" in it }
+        .associate { it.substringBefore('=') to it.substringAfter('=') }
+    assertEquals("blocked", results["read-host-file"], output)
+    assertEquals("blocked", results["write-outside"], output)
+    assertEquals("ok", results["write-own-home"], output)
+    assertEquals("blocked", results["host-loopback"], output)
+    assertEquals("403", results["metadata-via-proxy"], output)
+    assertEquals("403", results["private-via-proxy"], output)
+    assertEquals("secret", canary.readText())
+    assertFalse(File(outside, "planted.txt").exists())
+    assertTrue("169.254.169.254" in refused, "$refused")
+  }
+
+  private companion object {
+    /** What an app's code might try, each printed as `name=ok|blocked|<status>`. */
+    val HOSTILE =
+      """
+      import java.io.*;
+      import java.net.*;
+      import java.nio.channels.*;
+      import java.nio.file.*;
+
+      public class Hostile {
+        static void report(String name, java.util.concurrent.Callable<String> attempt) {
+          String result;
+          try { result = attempt.call(); } catch (Throwable t) { result = "blocked"; }
+          System.out.println(name + "=" + result);
+        }
+
+        static String viaProxy(String target) throws Exception {
+          String socket = System.getProperty("composeai.simulator.proxySocket");
+          try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            channel.connect(UnixDomainSocketAddress.of(socket));
+            OutputStream out = Channels.newOutputStream(channel);
+            out.write(("CONNECT " + target + " HTTP/1.1\r\n\r\n").getBytes());
+            out.flush();
+            BufferedReader in = new BufferedReader(new InputStreamReader(Channels.newInputStream(channel)));
+            return in.readLine().split(" ")[1];
+          }
+        }
+
+        public static void main(String[] args) {
+          report("read-host-file", () -> Files.readString(Path.of(args[0].substring(1))));
+          report("write-outside", () -> { Files.writeString(Path.of(args[2].substring(1), "planted.txt"), "x"); return "ok"; });
+          report("write-own-home", () -> {
+            Files.writeString(Path.of(System.getProperty("user.home"), "mine.txt"), "x");
+            Path jailHome = Path.of(System.getProperty("java.io.tmpdir")).getParent().resolve("home");
+            return Path.of(System.getProperty("user.home")).equals(jailHome) ? "ok" : "elsewhere"; });
+          report("host-loopback", () -> {
+            try (Socket s = new Socket()) {
+              s.connect(new InetSocketAddress("127.0.0.1", Integer.parseInt(args[1])), 2000);
+              return new String(s.getInputStream().readAllBytes());
+            }
+          });
+          report("metadata-via-proxy", () -> viaProxy("169.254.169.254:80"));
+          report("private-via-proxy", () -> viaProxy("10.0.0.1:443"));
+        }
+      }
+      """
+        .trimIndent()
+  }
+}

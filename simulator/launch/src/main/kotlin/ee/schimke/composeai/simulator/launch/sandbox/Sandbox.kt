@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit
  * network. The rest of the host's file system is not there at all, and the user's home directory
  * least of all: an APK's code runs as ordinary JVM bytecode and could otherwise read `~/.ssh`.
  */
-internal data class SandboxPolicy(
+public data class SandboxPolicy(
   /** Read-only, at the same paths inside: the JDK, the jars, the APK, caches. */
   val read: Set<File> = emptySet(),
   /** Read-write, at the same paths inside: the profile, the shell's shared directory. */
@@ -33,7 +33,7 @@ internal data class SandboxPolicy(
    */
   val loopbackPorts: Set<Int> = emptySet(),
 ) {
-  enum class Network {
+  public enum class Network {
     /** The host's network, as unsandboxed. */
     HOST,
     /** None: a loopback interface of its own, and whatever reaches the shell's proxy socket. */
@@ -41,7 +41,10 @@ internal data class SandboxPolicy(
   }
 
   /** [read] and [write] plus every absolute path [command] names: its jars, its `-D` paths. */
-  fun withPathsOf(command: List<String>, env: Map<String, String> = emptyMap()): SandboxPolicy =
+  public fun withPathsOf(
+    command: List<String>,
+    env: Map<String, String> = emptyMap(),
+  ): SandboxPolicy =
     copy(
       read =
         read +
@@ -50,14 +53,14 @@ internal data class SandboxPolicy(
           pathsIn(JVM_OPTION_VARIABLES.mapNotNull { env[it] }.flatMap { it.split(Regex("\\s+")) }),
     )
 
-  companion object {
+  public companion object {
     /**
      * Whether the sandbox passes the variable [name] in: what the JVM and the simulator read (the
      * path, the locale and time zone, the user's name, the JVM's option variables, which carry a
      * trust store or proxy settings it needs, and the simulator's own `COMPOSE_PREVIEW_` settings),
      * and nothing else the launching shell had.
      */
-    fun keepsVariable(name: String): Boolean =
+    public fun keepsVariable(name: String): Boolean =
       name in KEPT_VARIABLES ||
         name in JVM_OPTION_VARIABLES ||
         name.startsWith("LC_") ||
@@ -66,14 +69,15 @@ internal data class SandboxPolicy(
     private val KEPT_VARIABLES = setOf("PATH", "LANG", "LANGUAGE", "TZ", "USER", "LOGNAME")
 
     /** The variables the JVM reads options from, whose paths (a trust store) it opens. */
-    val JVM_OPTION_VARIABLES = listOf("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
+    public val JVM_OPTION_VARIABLES: List<String> =
+      listOf("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS")
 
     /**
      * The existing absolute paths a command line names: whole arguments, `-cp` lists, the values of
      * `-Dkey=value` and `-javaagent:`, split on the path separator. The java binary is followed to
      * its JDK, through symlinks.
      */
-    fun pathsIn(arguments: List<String>): Set<File> {
+    public fun pathsIn(arguments: List<String>): Set<File> {
       val found = linkedSetOf<File>()
       // Each argument whole: `/home/me/My Apps/app.apk` is one path, as ProcessBuilder passes it.
       for (argument in arguments) {
@@ -105,32 +109,32 @@ internal data class SandboxPolicy(
 }
 
 /** Runs a command inside a sandbox: rewrites its command line. */
-internal interface Sandbox {
-  val name: String
+public interface Sandbox {
+  public val name: String
 
   /** [command], run under [policy]. */
-  fun wrap(command: List<String>, policy: SandboxPolicy): List<String>
+  public fun wrap(command: List<String>, policy: SandboxPolicy): List<String>
 
   /**
    * Whether the sandboxed program's loopback is the host's (Seatbelt), not one of its own
    * (bubblewrap's network namespace): its own listening ports must then be fixed in advance and
    * named in [SandboxPolicy.loopbackPorts], so the profile can allow them and nothing else there.
    */
-  val sharesHostLoopback: Boolean
+  public val sharesHostLoopback: Boolean
     get() = false
 
   /** No sandbox: the command as it is (`--sandbox none`). */
-  object None : Sandbox {
-    override val name = "none"
+  public object None : Sandbox {
+    override val name: String = "none"
 
-    override fun wrap(command: List<String>, policy: SandboxPolicy) = command
+    override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = command
   }
 
-  companion object {
-    val MODES = listOf("auto", "bwrap", "seatbelt", "none")
+  public companion object {
+    public val MODES: List<String> = listOf("auto", "bwrap", "seatbelt", "none")
 
     /** What a launch asked for, and what it got, with why when that is less. */
-    data class Choice(val sandbox: Sandbox, val warning: String? = null)
+    public data class Choice(val sandbox: Sandbox, val warning: String? = null)
 
     /**
      * The sandbox for [mode]: `none`; `bwrap` or `seatbelt`, which must work here or the launch
@@ -139,7 +143,7 @@ internal interface Sandbox {
      * Linux). `auto` does not pick Seatbelt on macOS until it has been tried there: `--sandbox
      * seatbelt` opts in.
      */
-    fun choose(
+    public fun choose(
       mode: String,
       osName: String = System.getProperty("os.name") ?: "",
       probe: () -> String? = Bubblewrap::probe,
@@ -178,8 +182,8 @@ internal interface Sandbox {
  * their own places, a private `/tmp`, and nothing of the user's home but what the policy names. It
  * dies with its parent, in a session of its own (so it cannot type into the terminal).
  */
-internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
-  override val name = "bwrap"
+public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
+  override val name: String = "bwrap"
 
   override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = buildList {
     add(binary)
@@ -223,16 +227,17 @@ internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
     path == it || path.startsWith("$it/")
   }
 
-  companion object {
+  public companion object {
     /** The system's software, read-only: the JDK and the libraries the simulator loads. */
-    val SYSTEM_DIRS = listOf("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/nix")
+    public val SYSTEM_DIRS: List<String> =
+      listOf("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/nix")
 
     /**
      * What a JVM reads from `/etc`: the time zone, name resolution, fonts, certificates, and a
      * distribution JDK's own configuration (`/usr/lib/jvm/…/conf` links into `/etc/java-*`). Not
      * the rest of it.
      */
-    val SYSTEM_ETC =
+    public val SYSTEM_ETC: List<String> =
       listOf(
         "/etc/localtime",
         "/etc/timezone",
@@ -254,7 +259,7 @@ internal class Bubblewrap(private val binary: String = "bwrap") : Sandbox {
      * namespaces a launch uses, which is what fails where user namespaces are off or a container
      * forbids them.
      */
-    fun probe(binary: String = "bwrap"): String? {
+    public fun probe(binary: String = "bwrap"): String? {
       val process =
         try {
           ProcessBuilder(

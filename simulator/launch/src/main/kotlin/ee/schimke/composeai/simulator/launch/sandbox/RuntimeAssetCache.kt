@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.io.RandomAccessFile
@@ -20,10 +20,10 @@ import java.security.MessageDigest
  * Robolectric fails to create there and, as it does for any shared directory it cannot use, copies
  * for that launch alone.
  */
-internal class RuntimeAssetCache(private val root: File) {
+public class RuntimeAssetCache(private val root: File) {
 
   /** The directory Robolectric's copies are in, once the cache is warm. */
-  val assets: File
+  public val assets: File
     get() = File(root, "tmp/$ASSETS_DIR")
 
   /**
@@ -31,7 +31,7 @@ internal class RuntimeAssetCache(private val root: File) {
    * for it, [warmUp] runs first with `java.io.tmpdir` set to the cache's temporary directory, and
    * returns whether the runtime came up. Null when it did not: the launch copies as before.
    */
-  fun warm(stamp: String, warmUp: (tmpDir: File) -> Boolean): File? {
+  public fun warm(stamp: String, warmUp: (tmpDir: File) -> Boolean): File? {
     root.mkdirs()
     val marker = File(root, "warm-${digest(stamp)}")
     if (marker.isFile) return assets
@@ -50,8 +50,8 @@ internal class RuntimeAssetCache(private val root: File) {
     }
   }
 
-  companion object {
-    const val ASSETS_DIR = "robolectric-nativeruntime-assets"
+  public companion object {
+    public const val ASSETS_DIR: String = "robolectric-nativeruntime-assets"
 
     private fun digest(stamp: String): String =
       MessageDigest.getInstance("SHA-256")
