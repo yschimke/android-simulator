@@ -113,6 +113,77 @@ public class PcapCaptureTest {
     assertEquals("hello pcap", get("http://127.0.0.1:" + port + "/hello"));
   }
 
+  /**
+   * The simulator ends with System.exit: a capture still running is written out first. A named pipe
+   * read slowly keeps the writer's queue full when the exit comes, as a live Wireshark can.
+   */
+  @Test
+  public void exitFinishesACaptureStillRunning() throws Exception {
+    File fifo = new File(temp.getRoot(), "exit.pcapng");
+    Process mkfifo;
+    try {
+      mkfifo = new ProcessBuilder("mkfifo", fifo.getPath()).start();
+    } catch (IOException e) {
+      mkfifo = null;
+    }
+    assumeTrue("no mkfifo", mkfifo != null && mkfifo.waitFor() == 0);
+    int bursts = 512; // 2 MiB
+    Process jvm =
+        new ProcessBuilder(
+                new File(System.getProperty("java.home"), "bin/java").getPath(),
+                "-cp",
+                System.getProperty("java.class.path"),
+                PcapExitMain.class.getName(),
+                fifo.getPath(),
+                String.valueOf(bursts))
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start();
+    ByteArrayOutputStream file = new ByteArrayOutputStream();
+    try (InputStream in = new java.io.FileInputStream(fifo)) {
+      byte[] chunk = new byte[16 * 1024];
+      int n;
+      while ((n = in.read(chunk)) > 0) {
+        file.write(chunk, 0, n);
+        Thread.sleep(2); // a slow reader
+      }
+    }
+    assertTrue(jvm.waitFor(60, TimeUnit.SECONDS));
+    assertEquals(0, jvm.exitValue());
+    File copy = temp.newFile("exit-copy.pcapng");
+    Files.write(copy.toPath(), file.toByteArray());
+    long data = 0;
+    for (Block b : read(copy)) {
+      if (b.type != Pcapng.ENHANCED_PACKET) continue;
+      int captured = ByteBuffer.wrap(b.body).order(ByteOrder.LITTLE_ENDIAN).getInt(12);
+      data += captured - 40; // less the IPv4 and TCP headers
+    }
+    assertEquals(4096L * bursts, data);
+  }
+
+  /** A tshark that never answers is stopped at the timeout, not waited on forever. */
+  @Test
+  public void aStalledTsharkTimesOut() throws Exception {
+    File script = temp.newFile("tshark");
+    Files.writeString(script.toPath(), "#!/bin/sh\nsleep 60\n");
+    assertTrue(script.setExecutable(true));
+    File capture = temp.newFile("any.pcapng");
+    String before = System.getProperty(Tshark.PROPERTY);
+    long timeout = Tshark.timeoutSeconds;
+    System.setProperty(Tshark.PROPERTY, script.getPath());
+    Tshark.timeoutSeconds = 1;
+    try {
+      long started = System.nanoTime();
+      assertEquals("tshark did not finish in 1 s", Tshark.summary(capture));
+      assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(10));
+      assertTrue(Tshark.summary(temp.getRoot()).contains("is not a file"));
+    } finally {
+      Tshark.timeoutSeconds = timeout;
+      if (before == null) System.clearProperty(Tshark.PROPERTY);
+      else System.setProperty(Tshark.PROPERTY, before);
+    }
+  }
+
   /** Wireshark's own reading of the file, when tshark is installed; skipped when it is not. */
   @Test
   public void tsharkDissectsTheCaptureWithValidChecksums() throws Exception {

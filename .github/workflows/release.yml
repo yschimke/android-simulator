@@ -148,6 +148,7 @@ jobs:
         run: >-
           gh release upload "${TAG}" --clobber
           "simulator/cli/build/distributions/android-simulator-${SIMULATOR_VERSION}.tar.gz"
+          scripts/install.sh
 
   publish-maven:
     # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)

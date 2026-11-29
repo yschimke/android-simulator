@@ -18,7 +18,7 @@
 # `release-tag` prints that tag, and host-natives-<recipe>.yml publishes only the recipes whose tag is not
 # out yet, so nothing is republished while a recipe is unchanged.
 #
-# Platforms: `linux-x86_64`, and `macos-universal` (arm64 + x86_64 in one library). Linux arm64 is
+# Platforms: `linux-x86_64`, and `macos-arm64` (Apple silicon; Intel Macs are not supported). Linux arm64 is
 # not built: Robolectric publishes no Linux arm64 native runtime, so the simulator cannot run there.
 #
 # Needs a C++17 compiler (`CXX`, default g++ on Linux and clang++ on macOS), curl, and a JDK at
@@ -60,7 +60,7 @@ esac
 
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) platform=linux-x86_64 ;;
-  Darwin-*) platform=macos-universal ;;
+  Darwin-arm64) platform=macos-arm64 ;;
   *)
     echo "host-natives: no build for $(uname -s) $(uname -m)" >&2
     exit 1

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Builds ANGLE (OpenGL ES over Metal) for macOS, arm64 + x86_64, into $1: universal libEGL.dylib and
-# libGLESv2.dylib, their headers (include/) and LICENSE. filament-jni and librive-android ship them
-# beside themselves on macOS, which has no OpenGL ES of its own. .github/workflows/angle.yml runs it
-# and publishes the result; the recipes get it through fetch.sh.
+# Builds ANGLE (OpenGL ES over Metal) for macOS on Apple silicon (arm64; Intel Macs are not
+# supported) into $1: libEGL.dylib and libGLESv2.dylib, their headers (include/) and LICENSE.
+# filament-jni and librive-android ship them beside themselves on macOS, which has no OpenGL ES of
+# its own. .github/workflows/angle.yml runs it and publishes the result; the recipes get it through
+# fetch.sh.
 #
 #   build-angle.sh <out> <angle commit>
 #
 # From Google's ANGLE sources at <angle commit> (angle.properties), the way kivy/angle-builder
-# builds them: depot_tools, `gclient sync`, then `gn` + `autoninja` per architecture, `lipo` to
-# combine. Nothing prebuilt. Skips the build when <out> already holds this commit's libraries.
+# builds them: depot_tools, `gclient sync`, then `gn` + `autoninja` for arm64. Nothing prebuilt.
+# Skips the build when <out> already holds this commit's libraries.
 set -euo pipefail
 
 out="$1"
@@ -51,20 +52,18 @@ s = s.replace("mac_bin_path + \"metallib\"", "\"xcrun\", \"metallib\"")
 open(p, "w").write(s)
 '
 
-for cpu in arm64 x64; do
-  (
-    cd angle
-    gn gen "out/$cpu" --args="is_component_build=false is_debug=false use_siso=false angle_enable_wgpu=false \
-angle_enable_vulkan=false angle_enable_gl=false target_os=\"mac\" target_cpu=\"$cpu\" \
+(
+  cd angle
+  gn gen out/arm64 --args="is_component_build=false is_debug=false use_siso=false angle_enable_wgpu=false \
+angle_enable_vulkan=false angle_enable_gl=false target_os=\"mac\" target_cpu=\"arm64\" \
 mac_deployment_target=\"11.0\"" >&2
-    autoninja -C "out/$cpu" libEGL libGLESv2 >&2
-  )
-done
+  autoninja -C out/arm64 libEGL libGLESv2 >&2
+)
 
 rm -rf "$out"
 mkdir -p "$out"
 for lib in libEGL libGLESv2; do
-  lipo -create "angle/out/arm64/$lib.dylib" "angle/out/x64/$lib.dylib" -output "$out/$lib.dylib"
+  cp "angle/out/arm64/$lib.dylib" "$out/$lib.dylib"
   # Found beside filament-jni (its @rpath is @loader_path), and libEGL finds libGLESv2 the same way.
   install_name_tool -id "@rpath/$lib.dylib" "$out/$lib.dylib"
 done

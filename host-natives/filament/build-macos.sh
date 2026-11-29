@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# filament-jni for macOS, arm64 + x86_64 in one library; build.sh runs it for macos-universal.
+# filament-jni for macOS on Apple silicon (arm64; Intel Macs are not supported); build.sh runs it
+# for macos-arm64.
 #
 #   build-macos.sh <src> <out>      # prints the library's path
 #
@@ -12,7 +13,7 @@
 # Filament's headless EGL platform, otherwise Linux-only, on macOS, OpenGL rather than Metal as
 # the default backend, and no EGL fences (ANGLE's Metal backend needs a current context to wait on
 # one, and Filament waits from threads without one). The rest is macOS's tools for the same steps: llvm-objcopy for the renamed
-# entry points, an exported-symbols list for the version script, lipo for the two architectures.
+# entry points, an exported-symbols list for the version script.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +37,7 @@ if [[ -z "$objcopy" ]]; then
 fi
 [[ -n "$objcopy" ]] || { echo "host-natives: llvm-objcopy not found (brew install llvm)" >&2; exit 1; }
 
-# 1. Filament, universal, against ANGLE's EGL and GLES headers.
+# 1. Filament, arm64, against ANGLE's EGL and GLES headers.
 perl -pi -e 's/set\(MATC_TARGET desktop\)/set(MATC_TARGET all)/' "$src/CMakeLists.txt"
 grep -q 'set(MATC_TARGET all)' "$src/CMakeLists.txt" || {
   echo "host-natives: Filament's CMakeLists.txt no longer sets MATC_TARGET desktop" >&2
@@ -48,7 +49,7 @@ git -C "$src" apply "$here/host/macos-egl.patch"
 build="$work/filament-cmake"
 cmake -G Ninja -S "$src" -B "$build" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$min_macos" \
   -DCMAKE_C_FLAGS="-I$angle/include" -DCMAKE_CXX_FLAGS="-I$angle/include" \
   -DFILAMENT_SUPPORTS_EGL_ON_LINUX=ON \
@@ -106,52 +107,47 @@ renames() {
 exports="$work/filament-jni.exports"
 printf '%s\n' _JNI_OnLoad '_Java_com_google_android_filament_*' >"$exports"
 
-slices=()
-for arch in arm64 x86_64; do
-  objects="$work/filament-jni-objects-$arch"
-  rm -rf "$objects"
-  mkdir -p "$objects"
-  objs=()
-  pids=()
-  for file in "${sources[@]}"; do
-    obj="$objects/$(basename "$(dirname "$file")")-$(basename "$file" .cpp).o"
-    objs+=("$obj")
-    clang++ -arch "$arch" -mmacosx-version-min="$min_macos" \
-      -std=c++20 -O2 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
-      -DFILAMENT_HOST_JNI=1 -DFILAMENT_SUPPORTS_VULKAN=0 -DNDEBUG \
-      "${includes[@]}" -c "$file" -o "$obj" >&2 &
-    pids+=($!)
-    if ((${#pids[@]} >= jobs)); then
-      wait "${pids[0]}"
-      pids=("${pids[@]:1}") # never empty: jobs >= 2
-    fi
-  done
-  for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
-  for file in "${sources[@]}"; do
-    obj="$objects/$(basename "$(dirname "$file")")-$(basename "$file" .cpp).o"
-    while read -r name; do
-      [[ -n "$name" ]] || continue
-      short="${name#Java_com_google_android_filament_*_}"
-      [[ "$name" == JNI_OnLoad ]] && short=JNI_OnLoad
-      # Mach-O symbols carry a leading underscore.
-      "$objcopy" --redefine-sym "_$name=_filament_upstream_$short" "$obj"
-    done < <(renames "$(basename "$file")")
-  done
-  slice="$objects/libfilament-jni.dylib"
-  clang++ -arch "$arch" -mmacosx-version-min="$min_macos" -dynamiclib -o "$slice" "${objs[@]}" \
-    "${archives[@]}" \
-    -L"$angle" -lEGL -lGLESv2 \
-    -install_name @rpath/libfilament-jni.dylib -Wl,-rpath,@loader_path \
-    -Wl,-exported_symbols_list,"$exports" -Wl,-dead_strip \
-    -framework Foundation -framework CoreFoundation >&2
-  slices+=("$slice")
-done
-
 lib="$out/libfilament-jni.dylib"
-lipo -create "${slices[@]}" -output "$lib"
-for arch in arm64 x86_64; do
-  lipo "$lib" -verify_arch "$arch" || { echo "host-natives: $lib has no $arch" >&2; exit 1; }
+arch=arm64
+objects="$work/filament-jni-objects-$arch"
+rm -rf "$objects"
+mkdir -p "$objects"
+objs=()
+pids=()
+for file in "${sources[@]}"; do
+  obj="$objects/$(basename "$(dirname "$file")")-$(basename "$file" .cpp).o"
+  objs+=("$obj")
+  clang++ -arch "$arch" -mmacosx-version-min="$min_macos" \
+    -std=c++20 -O2 -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
+    -DFILAMENT_HOST_JNI=1 -DFILAMENT_SUPPORTS_VULKAN=0 -DNDEBUG \
+    "${includes[@]}" -c "$file" -o "$obj" >&2 &
+  pids+=($!)
+  if ((${#pids[@]} >= jobs)); then
+    wait "${pids[0]}"
+    pids=("${pids[@]:1}") # never empty: jobs >= 2
+  fi
 done
+for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
+for file in "${sources[@]}"; do
+  obj="$objects/$(basename "$(dirname "$file")")-$(basename "$file" .cpp).o"
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    short="${name#Java_com_google_android_filament_*_}"
+    [[ "$name" == JNI_OnLoad ]] && short=JNI_OnLoad
+    # Mach-O symbols carry a leading underscore.
+    "$objcopy" --redefine-sym "_$name=_filament_upstream_$short" "$obj"
+  done < <(renames "$(basename "$file")")
+done
+clang++ -arch "$arch" -mmacosx-version-min="$min_macos" -dynamiclib -o "$lib" "${objs[@]}" \
+  "${archives[@]}" \
+  -L"$angle" -lEGL -lGLESv2 \
+  -install_name @rpath/libfilament-jni.dylib -Wl,-rpath,@loader_path \
+  -Wl,-exported_symbols_list,"$exports" -Wl,-dead_strip \
+  -framework Foundation -framework CoreFoundation >&2
+[[ "$(lipo -archs "$lib")" == arm64 ]] || {
+  echo "host-natives: $lib is $(lipo -archs "$lib"), not arm64 alone" >&2
+  exit 1
+}
 cp "$angle/libEGL.dylib" "$angle/libGLESv2.dylib" "$out/"
 # Tells host-natives/build.sh to record them as the archive's `extra` files.
 echo "libEGL.dylib libGLESv2.dylib" >"$out/.host-natives-extra"

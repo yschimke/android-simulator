@@ -52,12 +52,19 @@ public final class PcapCapture {
   static final InetAddress DEVICE_V6 = address("fec0::15");
 
   private static volatile Capture current;
+  private static boolean shutdownHook;
 
   private PcapCapture() {}
 
   /** Starts capturing to [file], ending a capture already running. Returns the state. */
   public static synchronized Map<String, Object> start(File file) {
     if (current != null) current.stop();
+    if (!shutdownHook) {
+      // The simulator ends with System.exit (quit, the control channel's end): a capture still
+      // running is finished first, its queue written out, within the writer's own bounds.
+      Runtime.getRuntime().addShutdownHook(new Thread(PcapCapture::stop, "pcap-finish"));
+      shutdownHook = true;
+    }
     File parent = file.getAbsoluteFile().getParentFile();
     if (parent != null) parent.mkdirs();
     current = new Capture(file);

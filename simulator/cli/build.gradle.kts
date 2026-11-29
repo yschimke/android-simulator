@@ -60,6 +60,8 @@ dependencies {
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)
+  // `android-simulator mcp serve`: the `simulator_*` MCP tools, over stdio.
+  implementation(libs.mcp.kotlin.sdk.server)
   implementation(libs.ktor.client.core)
   implementation(libs.ktor.client.okhttp)
   implementation(libs.okhttp)
@@ -106,6 +108,7 @@ dependencies {
 
   testImplementation(kotlin("test"))
   testImplementation(libs.junit)
+  testImplementation(libs.truth)
 }
 
 @CacheableTask

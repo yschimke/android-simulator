@@ -29,7 +29,14 @@ class HostNativesProvisionTest {
     assertEquals("linux-x86_64", HostNativesProvision.platformToken("Linux", "amd64"))
     assertEquals("linux-arm64", HostNativesProvision.platformToken("Linux", "aarch64"))
     assertEquals("macos-arm64", HostNativesProvision.platformToken("Mac OS X", "aarch64"))
-    assertEquals("macos-x86_64", HostNativesProvision.platformToken("Mac OS X", "x86_64"))
+    // Intel Macs are not supported: no token, and a reason to say so.
+    assertNull(HostNativesProvision.platformToken("Mac OS X", "x86_64"))
+    assertEquals(
+      HostNativesProvision.INTEL_MAC_UNSUPPORTED,
+      HostNativesProvision.unsupportedHost("Mac OS X", "x86_64"),
+    )
+    assertNull(HostNativesProvision.unsupportedHost("Mac OS X", "aarch64"))
+    assertNull(HostNativesProvision.unsupportedHost("Linux", "amd64"))
     assertEquals("windows-x86_64", HostNativesProvision.platformToken("Windows 11", "amd64"))
     assertNull(HostNativesProvision.platformToken("Linux", "riscv64"))
     assertEquals("libsqliteJni.dylib", HostNativesProvision.fileName("sqliteJni", "macos-arm64"))

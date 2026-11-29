@@ -132,7 +132,7 @@ object HostNativesProvision {
 
   /**
    * Platform token from `os.name` / `os.arch`, as the index keys builds. Null for a host no build
-   * can target. Pure for testing.
+   * can target, an Intel Mac included ([unsupportedHost]). Pure for testing.
    */
   internal fun platformToken(osName: String, osArch: String): String? {
     val os = osName.lowercase()
@@ -146,14 +146,34 @@ object HostNativesProvision {
       }
     return when {
       os.contains("linux") -> "linux-$arch"
-      os.contains("mac") || os.contains("darwin") -> "macos-$arch"
+      isMac(os) && arch == "arm64" -> "macos-arm64"
       os.contains("windows") && arch == "x86_64" -> "windows-x86_64"
       else -> null
     }
   }
 
+  /**
+   * Why no host build will ever target this host, for a host android-simulator does not support: an
+   * Intel Mac. Null for any other host, whether or not the index has builds for it. Pure for
+   * testing.
+   */
+  internal fun unsupportedHost(osName: String, osArch: String): String? =
+    if (isMac(osName.lowercase()) && osArch.lowercase() in setOf("x86_64", "amd64")) {
+      INTEL_MAC_UNSUPPORTED
+    } else {
+      null
+    }
+
+  internal const val INTEL_MAC_UNSUPPORTED =
+    "Intel Macs are not supported; android-simulator runs on Apple silicon Macs, Linux and Windows"
+
+  private fun isMac(os: String) = os.contains("mac") || os.contains("darwin")
+
   internal fun currentPlatformToken(): String? =
     platformToken(System.getProperty("os.name") ?: "", System.getProperty("os.arch") ?: "")
+
+  private fun currentUnsupportedHost(): String? =
+    unsupportedHost(System.getProperty("os.name") ?: "", System.getProperty("os.arch") ?: "")
 
   /** `System.mapLibraryName` for [platform]: what the app's `loadLibrary(name)` looks for. */
   internal fun fileName(library: String, platform: String): String =
@@ -575,7 +595,13 @@ object HostNativesProvision {
   ): Resolution {
     val natives = readApk(apk) ?: return Resolution.NONE
     // An APK with no native code needs no index, so no network.
-    if (natives.libraries.isEmpty() || platform == null) return Resolution.NONE
+    if (natives.libraries.isEmpty()) return Resolution.NONE
+    if (platform == null) {
+      currentUnsupportedHost()?.let {
+        log("host-natives: $it; no host builds of the APK's native libraries")
+      }
+      return Resolution.NONE
+    }
     val root = cacheRoot(env, userHome)
     val index = loadIndex(root, fetcher, env, noNetwork, log) ?: return Resolution.NONE
     val dirs = mutableListOf<File>()
@@ -612,7 +638,10 @@ object HostNativesProvision {
     platform: String? = currentPlatformToken(),
   ): File? {
     if (platform == null) {
-      log("host-natives: no host builds target this platform; nothing to provision")
+      log(
+        "host-natives: ${currentUnsupportedHost() ?: "no host builds target this platform"}; " +
+          "nothing to provision",
+      )
       return null
     }
     val root = cacheRoot(env, userHome)

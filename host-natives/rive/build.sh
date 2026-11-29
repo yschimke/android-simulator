@@ -23,10 +23,10 @@
 #         simulator's control channel: with --wrap on Linux, and on macOS (whose linker has no
 #         --wrap) by renaming the references in every object with llvm-objcopy.
 #
-# Linux (linux-x86_64) builds once, for the host. macOS (macos-universal) builds the runtime and the
-# JNI layer once per architecture (arm64, x86_64), without Rive's Metal and Objective-C sources
-# (--nop-obj-c; Metal is a GPU backend the host build never starts), and joins the two libraries
-# with lipo, and ships ANGLE (OpenGL ES over Metal, host-natives/angle) beside
+# Linux (linux-x86_64) builds once, for the host. macOS (macos-arm64: Apple silicon; Intel Macs are
+# not supported) builds the runtime and the JNI layer for arm64, without Rive's Metal and
+# Objective-C sources (--nop-obj-c; Metal is a GPU backend the host build never starts), and ships
+# ANGLE (OpenGL ES over Metal, host-natives/angle) beside
 # the library for the GPU render context. It needs llvm-objcopy (Homebrew's llvm) on PATH. This script runs on macOS's bash 3.2.
 set -euo pipefail
 
@@ -93,12 +93,8 @@ grep -q "RIVE_PREMAKE_TAG:-$premake_tag}" "$runtime/build/build_rive.sh" || {
   exit 1
 }
 if $macos; then
-  # As build_rive.sh bootstraps it on a Mac.
-  if [[ "$(uname -m)" == arm64 ]]; then
-    (cd "$deps/premake-core" && make -f Bootstrap.mak osx PLATFORM=ARM >&2)
-  else
-    (cd "$deps/premake-core" && make -f Bootstrap.mak osx >&2)
-  fi
+  # As build_rive.sh bootstraps it on an Apple silicon Mac.
+  (cd "$deps/premake-core" && make -f Bootstrap.mak osx PLATFORM=ARM >&2)
 else
   (cd "$deps/premake-core" && make -f Bootstrap.mak linux >&2)
 fi
@@ -144,7 +140,7 @@ printf '#!/bin/sh\nexec %s %s %s "$@"\n' "$(command -v "$cc")" "${CFLAGS:-}" "$s
 printf '#!/bin/sh\nexec %s %s %s "$@"\n' "$(command -v "$cxx")" "${CXXFLAGS:-}" "$shim_flags" >"$shims/clang++"
 chmod +x "$shims/clang" "$shims/clang++"
 
-# Builds the runtime for <arch> (build_rive.sh's name: arm64 or x64; empty for the host's) and sets
+# Builds the runtime for <arch> (build_rive.sh's name: arm64 on macOS; empty for the host's) and sets
 # `static` to the directory of its static libraries.
 build_runtime() {
   (
@@ -159,7 +155,7 @@ build_runtime() {
   if [[ -n "$1" ]]; then static="$jni/out/${1}_release"; else static="$jni/out/release"; fi
 }
 
-# 2. The JNI layer's sources, once for every architecture.
+# 2. The JNI layer's sources.
 git -C "$src" apply --directory=kotlin/src/main/cpp "$here/host/host.patch"
 grep -q 's_openGLDisabled = true;' "$jni/src/helpers/worker_ref.cpp" || {
   echo "host-natives: host/host.patch did not apply" >&2
@@ -290,48 +286,43 @@ else
   )
   exported="$out/../rive-android.exported"
   printf '%s\n' _JNI_OnLoad '_Java_app_rive_*' >"$exported"
-  slices=()
-  for arch in arm64 x64; do
-    case "$arch" in arm64) clang_arch=arm64 ;; x64) clang_arch=x86_64 ;; esac
-    build_runtime "$arch"
-    archives_in "$static"
-    renamed="$out/../rive-archives-$arch"
-    rm -rf "$renamed"
-    mkdir -p "$renamed"
-    copies=()
-    for file in "${archives[@]}"; do
-      cp "$file" "$renamed/"
-      llvm-objcopy "${redefines[@]}" "$renamed/$(basename "$file")"
-      copies+=("$renamed/$(basename "$file")")
-    done
-    archives=("${copies[@]}")
-    # Objective-C++: on Apple platforms Rive's headers import <Metal/Metal.h> (ORE_BACKEND_METAL),
-    # which only ObjC++ accepts; Rive compiles its own such sources the same way.
-    compile_jni "$static" "$out/../rive-android-objects-$arch" \
-      -arch "$clang_arch" -mmacosx-version-min=11.0 -x objective-c++
-    for obj in "${objs[@]}"; do
-      # HostAndroid.o defines the __wrap_ functions, which call stderr's.
-      [[ "$(basename "$obj")" == host-HostAndroid.o ]] && continue
-      llvm-objcopy "${redefines[@]}" "$obj"
-    done
-    slice="$out/../librive-android-$arch.dylib"
-    # shellcheck disable=SC2086 # LDFLAGS is a list of flags.
-    "$cxx" ${LDFLAGS:-} -dynamiclib -arch "$clang_arch" -mmacosx-version-min=11.0 \
-      -install_name @rpath/librive-android.dylib -o "$slice" "${objs[@]}" "${archives[@]}" \
-      -Wl,-exported_symbols_list,"$exported" -Wl,-dead_strip \
-      -framework CoreFoundation -framework Foundation -framework CoreAudio -framework AudioToolbox \
-      -framework CoreText -framework CoreGraphics -framework Metal -framework QuartzCore \
-      -framework Security -lobjc >&2
-    for symbol in _printf _vprintf _puts _putchar ___stdoutp; do
-      if nm -u "$slice" | grep -q -x "$symbol"; then
-        echo "host-natives: $slice ($arch) still uses $symbol" >&2
-        exit 1
-      fi
-    done
-    slices+=("$slice")
-  done
+  # Apple silicon only (Intel Macs are not supported): build_rive.sh's arm64.
+  arch=arm64
   lib="$out/librive-android.dylib"
-  lipo -create -output "$lib" "${slices[@]}"
+  build_runtime "$arch"
+  archives_in "$static"
+  renamed="$out/../rive-archives-$arch"
+  rm -rf "$renamed"
+  mkdir -p "$renamed"
+  copies=()
+  for file in "${archives[@]}"; do
+    cp "$file" "$renamed/"
+    llvm-objcopy "${redefines[@]}" "$renamed/$(basename "$file")"
+    copies+=("$renamed/$(basename "$file")")
+  done
+  archives=("${copies[@]}")
+  # Objective-C++: on Apple platforms Rive's headers import <Metal/Metal.h> (ORE_BACKEND_METAL),
+  # which only ObjC++ accepts; Rive compiles its own such sources the same way.
+  compile_jni "$static" "$out/../rive-android-objects-$arch" \
+    -arch "$arch" -mmacosx-version-min=11.0 -x objective-c++
+  for obj in "${objs[@]}"; do
+    # HostAndroid.o defines the __wrap_ functions, which call stderr's.
+    [[ "$(basename "$obj")" == host-HostAndroid.o ]] && continue
+    llvm-objcopy "${redefines[@]}" "$obj"
+  done
+  # shellcheck disable=SC2086 # LDFLAGS is a list of flags.
+  "$cxx" ${LDFLAGS:-} -dynamiclib -arch "$arch" -mmacosx-version-min=11.0 \
+    -install_name @rpath/librive-android.dylib -o "$lib" "${objs[@]}" "${archives[@]}" \
+    -Wl,-exported_symbols_list,"$exported" -Wl,-dead_strip \
+    -framework CoreFoundation -framework Foundation -framework CoreAudio -framework AudioToolbox \
+    -framework CoreText -framework CoreGraphics -framework Metal -framework QuartzCore \
+    -framework Security -lobjc >&2
+  for symbol in _printf _vprintf _puts _putchar ___stdoutp; do
+    if nm -u "$lib" | grep -q -x "$symbol"; then
+      echo "host-natives: $lib still uses $symbol" >&2
+      exit 1
+    fi
+  done
   strip -x "$lib"
   # The GPU render context's EGL and OpenGL ES: ANGLE (over Metal), which host/HostEgl.cpp loads
   # from beside the library at run time. The same ANGLE as filament-jni's (host-natives/angle).
@@ -339,7 +330,7 @@ else
   "$here/../angle/fetch.sh" "$angle"
   cp "$angle/libEGL.dylib" "$angle/libGLESv2.dylib" "$out/"
   echo "libEGL.dylib libGLESv2.dylib" >"$out/.host-natives-extra"
-  exports="$(nm -gU -arch arm64 "$lib" | awk '{ print $3 }' | grep -c -E '^_Java_app_rive_' || true)"
+  exports="$(nm -gU "$lib" | awk '{ print $3 }' | grep -c -E '^_Java_app_rive_' || true)"
 fi
 [[ "$exports" -gt 0 ]] || { echo "host-natives: $lib exports no Java_app_rive_ entry points" >&2; exit 1; }
 echo "host-natives: $lib exports $exports JNI entry points" >&2
