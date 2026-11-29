@@ -121,10 +121,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
 
   /**
    * The current history entry's original URL: an entry seen before (back or forward, from the
-   * back-forward cache or not, a reload) has the one its first visit had; a new entry keeps the
-   * one its commit gave. Main thread.
+   * back-forward cache, within the document or not, a reload) has the one its first visit had; a
+   * new entry has [newEntry] (a same-document navigation's own URL), else the one its commit gave.
+   * While a load the app started has not committed, its own original URL stands. Main thread.
    */
-  private void rememberOriginal(JSONObject read) {
+  private void rememberOriginal(JSONObject read, String newEntry) {
+    if (loadPending) return;
     JSONArray entries = read.optJSONArray("entries");
     JSONObject current = entries == null ? null : entries.optJSONObject(read.optInt("currentIndex"));
     if (current == null || !current.has("id")) return;
@@ -132,11 +134,17 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     String known = entryOriginals.get(entry);
     if (known != null) {
       originalUrl = known;
-    } else if (originalUrl != null) {
+      return;
+    }
+    if (newEntry != null) originalUrl = newEntry;
+    if (originalUrl != null) {
       if (entryOriginals.size() > 200) entryOriginals.clear();
       entryOriginals.put(entry, originalUrl);
     }
   }
+
+  /** A load the app started (loadUrl and the like) that has not committed or failed yet. */
+  private boolean loadPending;
 
   /** loadDataWithBaseURL's {base URL, history URL}, until that load commits. */
   private String[] historyUrl;
@@ -259,7 +267,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
           loadDataWithBaseUrl(
               (String) a[0], (String) a[1], (String) a[2], (String) a[3], (String) a[4]);
       case "evaluateJavaScript" -> evaluate((String) a[0], (ValueCallback<String>) a[1]);
-      case "stopLoading" -> run(WebViewTab::stop);
+      case "stopLoading" -> {
+        // A stopped load neither commits nor fails: the current entry's original stands again.
+        loadPending = false;
+        run(WebViewTab::stop);
+      }
       case "reload" -> {
         reloading = true;
         run(WebViewTab::reload);
@@ -565,6 +577,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     url = target;
     originalUrl = target;
     historyUrl = null;
+    loadPending = true;
     Map<String, String> sent = headers == null ? Map.of() : new HashMap<>(headers);
     run(t -> t.navigate(target, new WebViewTab.Load(sent, null, null)));
   }
@@ -573,6 +586,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     url = target;
     originalUrl = target;
     historyUrl = null;
+    loadPending = true;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null, body)));
   }
 
@@ -586,6 +600,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     url = target;
     originalUrl = target;
     historyUrl = null;
+    loadPending = true;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null)));
   }
 
@@ -612,6 +627,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
             : utf8(data == null ? "" : data);
     url = historyUrl != null && !historyUrl.isEmpty() ? historyUrl : baseUrl;
     originalUrl = url;
+    loadPending = true;
     // The page loads at the base URL; the app named its history entry: that is its original URL.
     this.historyUrl = historyUrl != null && !historyUrl.isEmpty() ? new String[] {baseUrl, url} : null;
     String contentType = mime.contains("charset") ? mime : mime + "; charset=utf-8";
@@ -1067,6 +1083,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         () -> {
           if (destroyed) return;
           url = started;
+          loadPending = false;
           String[] synthetic = historyUrl;
           if (synthetic != null && synthetic[0].equals(started)) {
             originalUrl = synthetic[1];
@@ -1084,12 +1101,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   @Override
   public void historyChanged(String now, boolean sameDocument) {
     boolean reload = reloading && !sameDocument;
+    // A new same-document entry's original URL is its own; back or forward to one, its stored one.
     afterHistory(
+        sameDocument ? now : null,
         () -> {
           if (!sameDocument) reloading = false;
           url = now;
-          // A same-document navigation is an entry of its own, its own original URL.
-          if (sameDocument) originalUrl = now;
           WebViewClient c = client;
           if (c != null) c.doUpdateVisitedHistory(view, now, reload);
           if (sameDocument) {
@@ -1106,6 +1123,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
    * answers come in the order asked.
    */
   private void afterHistory(Runnable then) {
+    afterHistory(null, then);
+  }
+
+  /** {@link #afterHistory(Runnable)}; a new history entry's original URL is [newEntry]. */
+  private void afterHistory(String newEntry, Runnable then) {
     WebViewTab now = tab;
     if (now == null) {
       main.post(then);
@@ -1121,7 +1143,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                         history = read;
                         canGoBack = canGo(-1);
                         canGoForward = canGo(1);
-                        rememberOriginal(read);
+                        rememberOriginal(read, newEntry);
                       }
                       then.run();
                     }));
@@ -1523,6 +1545,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     main.post(
         () -> {
           if (destroyed) return;
+          if (resource.mainFrame) loadPending = false;
           int code = errorCode(error, resource.url);
           WebViewClient c = client;
           if (c != null) {

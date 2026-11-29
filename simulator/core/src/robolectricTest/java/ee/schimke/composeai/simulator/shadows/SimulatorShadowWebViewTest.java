@@ -441,6 +441,27 @@ public class SimulatorShadowWebViewTest {
   }
 
   @Test
+  public void backAndForwardWithinADocumentKeepEachEntrysOriginalUrl() {
+    load(base + "/");
+    events.clear();
+    webView.evaluateJavascript("location.href = '/hop'", null);
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    // A new same-document entry: its own URL is its original.
+    webView.evaluateJavascript("location.hash = 'a'", null);
+    await("the fragment's entry", () -> (base + "/next#a").equals(webView.getUrl()));
+    assertEquals(base + "/next#a", webView.getOriginalUrl());
+    // Back within the document, to the redirected page's entry: its original again.
+    webView.goBack();
+    await("back to /next", () -> (base + "/next").equals(webView.getUrl()));
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    // Forward to the fragment's entry: its own original, not the page's.
+    webView.goForward();
+    await("forward to /next#a", () -> (base + "/next#a").equals(webView.getUrl()));
+    assertEquals(base + "/next#a", webView.getOriginalUrl());
+  }
+
+  @Test
   public void loadDataWithBaseUrlKeepsItsHistoryUrlAsTheOriginal() {
     events.clear();
     webView.loadDataWithBaseURL(
