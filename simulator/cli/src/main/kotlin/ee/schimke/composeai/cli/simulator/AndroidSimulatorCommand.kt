@@ -444,6 +444,10 @@ class AndroidSimulatorCommand(
     fun asApk(file: File): File {
       // A prebuilt bundle runs from its own dex-free APK; its classes are checked at conversion.
       if (SimulatorBundle.isBundle(file)) {
+        // The virtual device installs a copy of the APK under data/app/, which a bundle's is not
+        // without its classes beside it.
+        if (adb)
+          fail("--adb installs an APK; ${file.name} is a bundle, which has no dex: give its APK")
         return runCatching { SimulatorBundle.read(file).apk }
           .getOrElse { fail(it.message ?: "cannot read the bundle $file") }
       }

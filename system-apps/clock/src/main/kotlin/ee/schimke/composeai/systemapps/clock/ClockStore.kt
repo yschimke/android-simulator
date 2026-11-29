@@ -120,6 +120,9 @@ class ClockStore(private val context: Context) {
    */
   fun dismiss(matching: (Alarm) -> Boolean): Int {
     val hits = alarms().filter { it.enabled && matching(it) }
+    if (hits.any { it.id == preferences.getInt(RINGING, NONE) }) {
+      preferences.edit().remove(RINGING).commit()
+    }
     saveAlarms(
       alarms().map { alarm ->
         if (alarm !in hits) alarm
@@ -130,13 +133,26 @@ class ClockStore(private val context: Context) {
     return hits.size
   }
 
-  /** Snoozes the alarm that rings next for [minutes]; returns it, or null when none is on. */
+  /**
+   * Snoozes for [minutes] the alarm ringing now, as `ACTION_SNOOZE_ALARM` does on a device, else
+   * the one that rings next; returns it, or null when there is neither. A one-off alarm that rang
+   * is off by then, and a snooze turns it on again until it has rung once more.
+   */
   fun snooze(minutes: Int, now: ZonedDateTime = now()): Alarm? {
-    val next =
-      alarms().filter { it.enabled }.minByOrNull { it.nextAt(now)!!.toInstant() } ?: return null
+    val ringing =
+      preferences.getInt(RINGING, NONE).let { id -> alarms().firstOrNull { it.id == id } }
+    val target =
+      ringing
+        ?: alarms().filter { it.enabled }.minByOrNull { it.nextAt(now)!!.toInstant() }
+        ?: return null
     val until = now.plusMinutes(minutes.toLong()).toInstant().toEpochMilli()
-    saveAlarms(alarms().map { if (it.id == next.id) it.copy(snoozedUntil = until) else it })
-    return next
+    preferences.edit().remove(RINGING).commit()
+    saveAlarms(
+      alarms().map {
+        if (it.id == target.id) it.copy(enabled = true, snoozedUntil = until) else it
+      },
+    )
+    return target
   }
 
   /** Starts a timer of [seconds]; returns it. */
@@ -157,6 +173,8 @@ class ClockStore(private val context: Context) {
   /** The alarm or timer [id] has rung: a one-off alarm turns off, a snooze is spent. */
   fun rang(kind: String, id: Int) {
     if (kind == KIND_TIMER) return
+    // The alarm ringing now, for a snooze to find after it has turned off.
+    preferences.edit().putInt(RINGING, id).commit()
     saveAlarms(
       alarms().map {
         if (it.id != id) it
@@ -194,7 +212,10 @@ class ClockStore(private val context: Context) {
           .put("label", timer.label)
           .put("endsAt", timer.endsAt),
       )
-      ring(timer.endsAt, ringIntent(KIND_TIMER, timer.id, timer.label), clock = false)
+      // A timer that has rung stays listed until dismissed, and is not scheduled again.
+      if (timer.endsAt > System.currentTimeMillis()) {
+        ring(timer.endsAt, ringIntent(KIND_TIMER, timer.id, timer.label), clock = false)
+      }
     }
     preferences.edit().putString(TIMERS, json.toString()).commit()
   }
@@ -264,6 +285,8 @@ class ClockStore(private val context: Context) {
     private const val ALARMS = "alarms"
     private const val TIMERS = "timers"
     private const val NEXT_ID = "nextId"
+    private const val RINGING = "ringing"
+    private const val NONE = -1
     private const val TIMER_CODES = 1_000_000
 
     fun now(): ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())
