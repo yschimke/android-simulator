@@ -356,6 +356,23 @@ class IndexPrs(unittest.TestCase):
         # and a change already merged into main is not new either
         self.assertEqual(index.adds(main, base, main), [])
 
+    def test_a_pr_that_changes_an_entrys_files_at_an_indexed_url_adds_that(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        entry = next(iter(self._graphics_path(head)["builds"][0]["platforms"].values()))
+        entry["files"] = [*entry.get("files", []), "libextra.so"]
+        added = index.adds(base, base, head)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].startswith("platform"))
+
+    def test_a_pr_that_changes_an_entrys_library_path_adds_that(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        entry = next(iter(self._graphics_path(head)["builds"][0]["platforms"].values()))
+        entry["entry"] = "lib/" + entry["entry"]
+        entry["sha256"] = "0" * 64
+        self.assertEqual(len(index.adds(base, base, head)), 1)
+
     def test_a_release_is_found_in_any_repository(self):
         idx = index.load()
         url = next(iter(self._graphics_path(idx)["builds"][0]["platforms"].values()))["url"]
