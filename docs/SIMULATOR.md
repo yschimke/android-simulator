@@ -1838,10 +1838,10 @@ writes a screenshot per step and `check-results.xml` (JUnit) to `--out` (default
 | `recreate` | the top activity re-created from its saved state, as a configuration change does |
 | `darkTheme`, `fontScale`, `rightToLeft` | `+night`, a 2× font and `+ldrtl` as configuration changes, each with a screenshot |
 | `offline` | no network, and the screen re-created, without an error |
-| `notifications` | each posted notification has a channel, and tapping it opens the app |
+| `notifications` | each posted notification has a channel, and tapping one with a content intent opens the app |
 | `unhandledIntents` | intents the app started that nothing handles, over the run |
-| `ignoredPermissions` | permission requests the platform ignores (FINE without COARSE, say), over the run |
 | `deniedPermissions` | every runtime permission denied, then a fresh start (`restart`) |
+| `ignoredPermissions` | permission requests the platform ignores (FINE without COARSE, say), over the run |
 
 `--only firstFrame,navigation` runs some of them. Every other option is a launch option and applies
 to the app's launch (`--state` fixtures, `--form-factor`, `--browser`, …): `check` starts the app

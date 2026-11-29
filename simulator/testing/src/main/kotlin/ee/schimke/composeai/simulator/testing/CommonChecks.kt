@@ -2,8 +2,10 @@ package ee.schimke.composeai.simulator.testing
 
 import java.io.File
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** How one check came out. */
 public enum class CheckOutcome {
@@ -52,8 +54,9 @@ public class CommonChecks(
         "offline" to ::offline,
         "notifications" to ::notifications,
         "unhandledIntents" to ::unhandledIntents,
-        "ignoredPermissions" to ::ignoredPermissions,
+        // After deniedPermissions, so requests only its restart reaches are covered too.
         "deniedPermissions" to ::deniedPermissions,
+        "ignoredPermissions" to ::ignoredPermissions,
       )
     return checks
       .filter { only == null || it.first in only }
@@ -242,10 +245,14 @@ public class CommonChecks(
     val posted = sim.notifications()
     if (posted.isEmpty()) return "${SKIP}the app posted no notification"
     val problems = mutableListOf<String>()
+    var opened = 0
     for (n in posted) {
       val key = n.string("key") ?: continue
       val title = n.string("title") ?: key
       if (n.string("channel").isNullOrBlank()) problems += "\"$title\" has no channel"
+      // A notification with nothing to open (an informational one) is not tapped.
+      if (n["contentIntent"]?.jsonPrimitive?.booleanOrNull == false) continue
+      opened++
       val mark = sim.mark()
       runCatching { sim.command("notification", "key" to key, "op" to "tap") }
         .onFailure { problems += "tapping \"$title\": ${it.message}" }
@@ -254,7 +261,7 @@ public class CommonChecks(
     }
     shot("notifications")
     if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
-    return "${posted.size} notifications, each with a channel, each opening the app"
+    return "${posted.size} notifications, each with a channel; $opened tapped, each opening the app"
   }
 
   /** Intents the app started that nothing handles, over the whole run so far. */
