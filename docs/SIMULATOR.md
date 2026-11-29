@@ -22,6 +22,7 @@ compose-preview android-simulator --watchface wf.apk --install comp.apk       # 
 compose-preview android-simulator wf.apk --scenario scenario.jsonl            # scripted scenario run with screenshots + assertions
 compose-preview android-simulator --adb                                       # a device adb and Android Studio see
 compose-preview android-simulator agent.apk --install app.apk --control stdio # two apps on one device
+compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
 ```
 
 With `--control stdio` the window stays up, so a person can watch the agent work: every tap
@@ -550,7 +551,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
@@ -1086,7 +1087,10 @@ Robolectric's.
 
 The simulated device has Google Play services, as a phone or watch from a store does, so an app
 that gates code on `GoogleApiAvailability.isGooglePlayServicesAvailable(context) == SUCCESS` takes
-that path. Only availability is simulated, not Play services itself:
+that path. Play services itself does not run: its common clients are answered by simulated ones,
+each with its control command (`auth`, `blockstore`, `restoreCredential`, `gmsLocation`, `maps`,
+`billing`, `playCore`, `cast`, `nearby`, `pay`, `ads`, `scanner`, `referrer`, `healthConnect`), and
+availability is answered as follows:
 
 | Check | Answer (`installed`, the default) |
 | --- | --- |
@@ -3438,6 +3442,22 @@ emulation** for Firebase services that have no official emulator:
   - **Remote Config, Analytics, Crashlytics (local capture/override):** `remoteConfigSet`,
     `remoteConfigGet`, `remoteConfigClear`, `analyticsEvents`, `analyticsClear`, `crashlytics`,
     `crashlyticsClear`.
+- **Sign in with Google into Firebase Auth.** An app that signs in with Google through Credential
+  Manager and hands the ID token to `FirebaseAuth.signInWithCredential(GoogleAuthProvider…)` signs
+  in end to end against the Auth emulator: the simulator answers [Sign in with
+  Google](#prompts-sign-in-and-the-keystore) with the `auth` command's account, and the emulator
+  accepts its token, which nobody signs. Real Firebase does not: there the sign-in fails, and the app
+  stays signed out. With the Firebase CLI installed:
+
+  ```
+  firebase emulators:start --only auth --project <the app's project id>
+  compose-preview android-simulator app-debug.apk --firebase-emulator auth=9099 --firebase-project <id> --control stdio
+  ```
+
+  After the app's sign-in, `{"cmd":"firebase","action":"authListUsers"}` lists the user, with a
+  `google.com` provider whose `rawId` is the `auth` account's id. Confetti's sign-in (Credential
+  Manager's `GetSignInWithGoogleOption`, then Firebase Auth) runs this way: its Account screen shows
+  the signed-in user.
 
 ## Constraints
 
