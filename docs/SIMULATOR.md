@@ -1109,12 +1109,14 @@ again (`closeProfileProxy`, then `getProfileProxy`) gets them back, as on a devi
 serial-port device) accepts RFCOMM sockets to the services it offers: its `rfcomm` UUIDs, or its
 service `uuids`. `createRfcommSocketToServiceRecord` (and the insecure one) makes a new socket each
 time; `connect()` succeeds to an offered service and otherwise fails as a device's does (`read
-failed, socket might closed or timeout`). The test plays the device: what the app writes is an
+failed, socket might closed or timeout`), decided when the app connects, not when it creates the
+socket. Only a connected socket is the test's: one created and never connected receives nothing.
+The test plays the device: what the app writes is an
 `rfcomm` event (`op: write`, hex `value`, the `socket` id), as it arrives; `bluetooth rfcomm`
 (`address`, `value`, `socket`? — default the newest open one) writes what the app reads, and
 `bluetooth rfcommClose` ends that stream (the app's read returns -1). `open`, `refused` and `close`
-(the app closed its socket, or the device went: `disconnect`, `remove`, the radio off) are
-`rfcomm` events too.
+(the app closed its socket, or the device went: `disconnect`, `remove`, the radio off, which end
+both directions, the app's reads returning -1 and its writes failing) are `rfcomm` events too.
 
 ```
 → {"cmd":"bluetooth","op":"connect","address":"A4:C1:38:00:5A:02","name":"Pool Phones","uuids":["fef0"]}

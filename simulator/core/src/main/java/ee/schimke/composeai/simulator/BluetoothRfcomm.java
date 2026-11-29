@@ -15,10 +15,11 @@ import org.robolectric.shadows.ShadowBluetoothSocket;
 
 /**
  * RFCOMM sockets between the app and a classic Bluetooth device the test plays (a headset's vendor
- * control channel, a serial-port device): {@code createRfcommSocketToServiceRecord(uuid)} connects
- * when the device is connected and offers [uuid] (its {@code rfcomm} services, or its service
- * UUIDs), and fails otherwise as a device's does, with {@code IOException: read failed, socket
- * might closed or timeout}.
+ * control channel, a serial-port device): a socket's {@code connect()} succeeds when the device is
+ * connected then and offers the service (its {@code rfcomm} services, or its service UUIDs), and
+ * fails otherwise as a device's does, with {@code IOException: read failed, socket might closed or
+ * timeout}. Only a connected socket is the test's: a socket created and never connected receives
+ * nothing.
  *
  * <p>A connected socket's bytes are the test's: what the app writes is an {@code rfcomm} event
  * ({@code op: write}, hex {@code value}, the {@code socket} id), as it arrives; {@code bluetooth
@@ -52,16 +53,19 @@ final class BluetoothRfcomm {
     this.offers = offers;
   }
 
-  /** The app created [socket] to [uuid] on [device]: it may connect only to what is offered. */
-  void created(BluetoothDevice device, UUID uuid, BluetoothSocket socket, boolean secure) {
+  /**
+   * At the app's {@code connect()}: whether [device] takes a connection to [uuid] now. A refusal is
+   * an {@code rfcomm} event ({@code op: refused}); the socket's {@code connect()} then fails.
+   */
+  boolean accepts(BluetoothDevice device, UUID uuid) {
+    if (offers.test(device, uuid)) return true;
+    event("refused", device, uuid, -1, null);
+    return false;
+  }
+
+  /** The app's socket to [uuid] on [device] connected: from now on it is the test's to answer. */
+  void connected(BluetoothDevice device, UUID uuid, BluetoothSocket socket) {
     ShadowBluetoothSocket shadow = Shadow.extract(socket);
-    if (!offers.test(device, uuid)) {
-      // What BluetoothSocket.connect() throws when the remote end does not answer.
-      shadow.setConnectException(
-          new IOException("read failed, socket might closed or timeout, read ret: -1"));
-      event("refused", device, uuid, -1, null);
-      return;
-    }
     Link link;
     synchronized (links) {
       link = new Link(nextId++, device, uuid, shadow);
@@ -82,6 +86,9 @@ final class BluetoothRfcomm {
         int n = sink.read(buffer);
         if (n < 0) break;
         if (n == 0) continue;
+        synchronized (links) {
+          if (link.closed) break;
+        }
         byte[] value = java.util.Arrays.copyOf(buffer, n);
         event("write", link.device, link.uuid, link.id, AdvertisingData.hex(value));
       }
@@ -108,7 +115,33 @@ final class BluetoothRfcomm {
   int close(String address, Integer socketId) throws IOException {
     Link link = find(address, socketId);
     link.shadow.getInputStreamFeeder().close();
+    return finish(link);
+  }
+
+  /** The device went: both directions end, the app's reads return -1 and its writes fail. */
+  private int drop(Link link) {
+    Object shadow = link.shadow;
+    if (shadow instanceof ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothSocket) {
+      ((ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothSocket) shadow).endStreams();
+    } else {
+      try {
+        link.shadow.getInputStreamFeeder().close();
+      } catch (IOException e) {
+        // Already closed.
+      }
+    }
+    try {
+      link.shadow.getOutputStreamSink().close();
+    } catch (IOException e) {
+      // Already closed.
+    }
+    return finish(link);
+  }
+
+  private int finish(Link link) {
     synchronized (links) {
+      // Reported once, whichever side ends it first: here, or the reader seeing the app close.
+      if (link.closed) return link.id;
       link.closed = true;
     }
     event("close", link.device, link.uuid, link.id, null);
@@ -124,11 +157,7 @@ final class BluetoothRfcomm {
       }
     }
     for (Link l : ending) {
-      try {
-        close(device.getAddress(), l.id);
-      } catch (IOException | RuntimeException e) {
-        // Already gone.
-      }
+      drop(l);
     }
   }
 

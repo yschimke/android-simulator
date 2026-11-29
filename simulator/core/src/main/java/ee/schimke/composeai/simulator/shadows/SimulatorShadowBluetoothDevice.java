@@ -17,9 +17,10 @@ import org.robolectric.shadows.ShadowBluetoothDevice;
 
 /**
  * Robolectric's {@code BluetoothDevice} shadow, with RFCOMM sockets that reach a device the test
- * plays: each socket the app creates is handed to {@link BluetoothSim}, which lets it connect to a
- * connected device offering the service and reports the bytes the app writes as {@code rfcomm}
- * events, the test answering with {@code bluetooth rfcomm}. Added to the shadow map by {@code
+ * plays: each socket the app creates is a new one for its device and service, and its {@code
+ * connect()} ({@link SimulatorShadowBluetoothSocket}) asks {@link BluetoothSim} whether the device
+ * takes it, the bytes then reported as {@code rfcomm} events and answered with {@code bluetooth
+ * rfcomm}. Added to the shadow map by {@code
  * SimulatorSandbox}.
  */
 @Implements(BluetoothDevice.class)
@@ -35,17 +36,23 @@ public class SimulatorShadowBluetoothDevice extends ShadowBluetoothDevice {
   @Override
   protected BluetoothSocket createRfcommSocketToServiceRecord(UUID uuid) throws IOException {
     checkConnectPermission();
-    BluetoothSocket socket = Shadow.newInstanceOf(BluetoothSocket.class);
-    BluetoothSim.rfcommSocket(device, uuid, socket, true);
-    return socket;
+    return socketTo(uuid);
   }
 
   /** Robolectric has none: a socket as above, unauthenticated, as a device creates it. */
   @Implementation
   protected BluetoothSocket createInsecureRfcommSocketToServiceRecord(UUID uuid) {
     checkConnectPermission();
+    return socketTo(uuid);
+  }
+
+  /** A fresh socket for [uuid] on this device; whether it connects is decided at {@code connect()}. */
+  private BluetoothSocket socketTo(UUID uuid) {
     BluetoothSocket socket = Shadow.newInstanceOf(BluetoothSocket.class);
-    BluetoothSim.rfcommSocket(device, uuid, socket, false);
+    Object shadow = Shadow.extract(socket);
+    if (shadow instanceof SimulatorShadowBluetoothSocket) {
+      ((SimulatorShadowBluetoothSocket) shadow).target(device, uuid);
+    }
     return socket;
   }
 

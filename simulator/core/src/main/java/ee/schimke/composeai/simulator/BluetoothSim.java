@@ -137,11 +137,17 @@ public final class BluetoothSim {
     return audio != null && audio.provides(proxy);
   }
 
-  /** From {@code SimulatorShadowBluetoothDevice}: the app created an RFCOMM socket. */
-  public static void rfcommSocket(
-      BluetoothDevice device, java.util.UUID uuid, android.bluetooth.BluetoothSocket socket, boolean secure) {
+  /** From {@code SimulatorShadowBluetoothSocket.connect()}: whether [device] takes the connection. */
+  public static boolean rfcommAccepts(BluetoothDevice device, java.util.UUID uuid) {
     BluetoothSim sim = current;
-    if (sim != null) sim.rfcomm.created(device, uuid, socket, secure);
+    return sim != null && sim.rfcomm.accepts(device, uuid);
+  }
+
+  /** From {@code SimulatorShadowBluetoothSocket.connect()}: the socket connected. */
+  public static void rfcommConnected(
+      BluetoothDevice device, java.util.UUID uuid, android.bluetooth.BluetoothSocket socket) {
+    BluetoothSim sim = current;
+    if (sim != null) sim.rfcomm.connected(device, uuid, socket);
   }
 
   /**
