@@ -115,6 +115,31 @@ public class PeersTest {
   }
 
   @Test
+  public void aWorkerAPeerLeftRunningIsEndedWhenThePeerExits() throws Exception {
+    java.io.File pid = java.io.File.createTempFile("worker", ".pid");
+    pid.deleteOnExit();
+    // A wrapper that starts a worker in the background and exits: the worker is no longer its
+    // descendant once it has gone.
+    peers.command(
+        new JSONObject()
+            .put("name", "wrapper")
+            .put("command", "sleep 600 & echo $! > " + pid + "; sleep 1")
+            .put("events", new JSONArray().put("ready")));
+    JSONObject exit = event("peer", 10);
+    while (exit != null && !"exit".equals(exit.optString("op"))) exit = event("peer", 10);
+    assertNotNull(exit);
+    long worker = Long.parseLong(new String(java.nio.file.Files.readAllBytes(pid.toPath())).trim());
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (ProcessHandle.of(worker).map(ProcessHandle::isAlive).orElse(false)
+        && System.nanoTime() < deadline) {
+      Thread.sleep(50);
+    }
+    assertFalse(
+        "the worker outlived its peer",
+        ProcessHandle.of(worker).map(ProcessHandle::isAlive).orElse(false));
+  }
+
+  @Test
   public void aPeerThatExitsIsReportedAndForgotten() throws Exception {
     peers.command(
         new JSONObject()

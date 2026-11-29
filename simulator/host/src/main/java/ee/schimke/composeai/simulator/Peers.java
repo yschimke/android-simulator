@@ -67,6 +67,11 @@ final class Peers {
     final Set<String> addresses;
     final Set<String> events;
     final LinkedBlockingQueue<String> outbox = new LinkedBlockingQueue<>();
+    /**
+     * Every process it has started, seen while it runs: a worker it spawned is still its own
+     * after it exits (when the worker is no longer its descendant), and is ended with it.
+     */
+    final Set<ProcessHandle> owned = java.util.concurrent.ConcurrentHashMap.newKeySet();
     volatile boolean stopped;
 
     Peer(String name, Process process, Set<String> addresses, Set<String> events) {
@@ -154,8 +159,13 @@ final class Peers {
 
     private void awaitExit() {
       try {
-        int status = process.waitFor();
+        while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
+          process.descendants().forEach(owned::add);
+        }
+        int status = process.exitValue();
         stopped = true;
+        // What it started and left running goes with it.
+        terminate(new ArrayList<>(owned));
         synchronized (peers) {
           if (peers.get(name) == this) peers.remove(name);
         }
@@ -169,22 +179,11 @@ final class Peers {
 
     void stop() {
       stopped = true;
-      ProcessHandle root = process.toHandle();
       List<ProcessHandle> tree = new ArrayList<>();
-      tree.add(root);
-      root.descendants().forEach(tree::add);
-      tree.forEach(ProcessHandle::destroy);
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      for (ProcessHandle h : tree) {
-        long left = deadline - System.nanoTime();
-        if (left <= 0) break;
-        try {
-          h.onExit().get(left, TimeUnit.NANOSECONDS);
-        } catch (Exception e) {
-          // Killed below.
-        }
-      }
-      for (ProcessHandle h : tree) if (h.isAlive()) h.destroyForcibly();
+      tree.add(process.toHandle());
+      process.descendants().forEach(tree::add);
+      for (ProcessHandle h : owned) if (!tree.contains(h)) tree.add(h);
+      terminate(tree);
     }
 
     JSONObject describe() {
@@ -196,6 +195,22 @@ final class Peers {
           .put("events", new JSONArray(events))
           .object();
     }
+  }
+
+  /** Asks each of [tree] to stop, waits up to 5 seconds for all of them, then kills the rest. */
+  private static void terminate(List<ProcessHandle> tree) {
+    tree.forEach(ProcessHandle::destroy);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    for (ProcessHandle h : tree) {
+      long left = deadline - System.nanoTime();
+      if (left <= 0) break;
+      try {
+        h.onExit().get(left, TimeUnit.NANOSECONDS);
+      } catch (Exception e) {
+        // Killed below.
+      }
+    }
+    for (ProcessHandle h : tree) if (h.isAlive()) h.destroyForcibly();
   }
 
   private static void daemon(String name, Runnable body) {

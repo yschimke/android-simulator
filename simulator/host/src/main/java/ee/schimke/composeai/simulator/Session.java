@@ -498,10 +498,10 @@ public final class Session {
     }
     String line;
     while (deferred.isEmpty() && (line = inbox.poll()) != null) handle(line, channel());
+    // A peer plays a device: it answers the app whatever the control channel is waiting for (a
+    // `wait`, a settle), as a radio answers while a person waits on the screen.
     PeerLine fromPeer;
-    while (deferred.isEmpty() && (fromPeer = peerInbox.poll()) != null) {
-      handle(fromPeer.line(), fromPeer.replies());
-    }
+    while ((fromPeer = peerInbox.poll()) != null) handle(fromPeer.line(), fromPeer.replies());
   }
 
   /** Runs [action] on the main thread once [delayMs] of simulated time has passed. */
@@ -559,6 +559,12 @@ public final class Session {
         return;
       }
       JSONObject ran = run(name, command);
+      if (replies != channel()) {
+        // A peer's command is a device acting, not a step of a script: it is answered now, not
+        // after the control channel's settle and waits.
+        replies.ok(id, ran);
+        return;
+      }
       JSONObject result =
           shell == null
               ? ran
