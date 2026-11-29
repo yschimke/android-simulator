@@ -26,6 +26,10 @@ it talks to.
   its title of the same text). A label that is not there fails with what the screen shows.
 - **Settling**: `tap` waits for the screen to stop changing (`wait until:still`) unless told not
   to; `wait_still` / `waitStill` on its own.
+- **Displays**: every UI helper takes `display=` (default 0), next to `device`: a glasses app's
+  projected activity is on the phone's display 1 after "Show on glasses", so
+  `tap("Lamp", display=1)` / `tap("Lamp", display = 1)` finds, taps and settles there, and
+  `scroll_to` swipes that display. `key("DPAD_DOWN", display=1)` sends the glasses' D-pad.
 - **AI glasses**: `touchpad("swipe_forward")` (or `swipe_backward`, `swipe_up`, `swipe_down`,
   `tap`) strokes the glasses' touchpad. A Glimmer app moves its focus on a swipe and clicks the
   focused item on a tap, by default on the connected glasses' display.
@@ -36,7 +40,13 @@ it talks to.
   `bindService` intents every app using Google Play services sends to its internal services
   (`com.google.android.gms`), which the simulator provides at the API level instead.
 - **System**: `permissions(…)`, `notifications()`, `wait_notification` / `awaitNotification`,
-  `screenshot`, `back`, `activity`.
+  `screenshot`, `back`, `key`, `activity`, `info`.
+- **Device fixtures**: `Simulator(state=["fixtures/pool.yaml", {...}])` starts from
+  [`--state`](SIMULATOR.md#device-state) files (or dicts of the same document): the Bluetooth,
+  USB and other devices present at launch, battery, network and accounts, the `launch` flags the
+  setup needs and the `services` it talks to. The same file works with the CLI by hand. (The
+  Kotlin client doesn't take fixtures yet: their `include`, `launch` and `services` are resolved
+  by the CLI, and it launches without one.)
 - **Bluetooth LE peripherals**: `GattPeripheral` advertises a peripheral with a GATT server and
   answers the app's writes (`on_write(rx, handler, reply_on=tx)` / `onWrite(rx, replyOn = tx)`)
   with notifications, retried until the app has subscribed. The app's real Bluetooth code runs.
@@ -93,6 +103,7 @@ A failing test leaves a screenshot and the simulator's stderr tail under `build/
 
 ```
 simulator/              (or scripts/simulator/)
+  fixtures/*.yaml       --state files: the devices in range or plugged in, the services, the flags
   devices/*.json        the devices the app talks to, as data: a radio's contacts, a drive's label
   peers/                their behaviour: the protocol on top of GattPeripheral
   *_test.py / src/test  the scenarios

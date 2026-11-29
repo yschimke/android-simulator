@@ -54,6 +54,27 @@ class ClientTest(unittest.TestCase):
         taps = self.sim.cmd("taps")["taps"]
         self.assertEqual([20, 40], [t["bounds"][1] for t in taps])
 
+    def test_display_reaches_every_command_a_helper_sends(self):
+        self.sim.tap("Settings", scroll=True, display=1)
+        self.sim.wait_for("Sign in", display=1)
+        self.sim.key("DPAD_DOWN", display=1)
+        self.sim.back(display=1)
+        self.sim.activity(display=1)
+        sent = self.sim.cmd("sent")["sent"]
+        self.assertEqual(
+            {"find", "tap", "wait", "key", "back", "info"}, {c["cmd"] for c in sent}
+        )
+        self.assertEqual([], [c for c in sent if c["display"] != 1])
+
+    def test_scroll_to_swipes_on_its_display_and_leaves_others_alone(self):
+        with self.assertRaises(SimulatorError):
+            self.sim.scroll_to("Nowhere", max_swipes=1, display=1)
+        self.sim.tap("Settings", settle=False)
+        sent = self.sim.cmd("sent")["sent"]
+        self.assertIn({"cmd": "swipe", "display": 1}, sent)
+        self.assertIn({"cmd": "info", "display": 1}, sent)
+        self.assertEqual({"cmd": "tap", "display": None}, sent[-1])
+
     def test_touchpad_sends_a_gesture_or_a_stroke(self):
         self.assertEqual(
             {"gesture": "swipe_forward", "display": 1},
@@ -119,6 +140,23 @@ class ClientTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual("050102", notified[0]["value"])
         self.assertEqual([b"\x01\x02"], radio.writes(rx))
+
+
+class StateTest(unittest.TestCase):
+    def test_state_files_and_dicts_become_state_flags_and_a_dict_is_removed_on_close(self):
+        fixture = {"bluetooth": [{"op": "connect", "address": "A4:C1:38:00:5A:02"}], "launch": {"launcher": True}}
+        sim = Simulator(cli=FAKE, env={"FAKE_SCREEN": "[]"}, state=["base.yaml", fixture], args=["--launcher"])
+        try:
+            sim.wait_ready(devices=1, timeout=20)
+            reply = sim.cmd("argv")
+            argv = reply["argv"]
+            self.assertEqual("base.yaml", argv[argv.index("--state") + 1])
+            written = [a for i, a in enumerate(argv) if i and argv[i - 1] == "--state"][1]
+            self.assertEqual(fixture, json.loads(open(written).read()))
+            self.assertEqual("--launcher", argv[-1])
+        finally:
+            sim.close()
+        self.assertFalse(os.path.exists(written))
 
 
 class ExitTest(unittest.TestCase):

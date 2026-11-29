@@ -104,13 +104,13 @@ class SandboxTest {
     val auto = Sandbox.choose("auto", "Linux", broken)
     assertIs<Sandbox.None>(auto.sandbox)
     assertTrue(auto.warning!!.contains("not installed"))
-    assertIs<Bubblewrap>(Sandbox.choose("auto", "Linux") { null }.sandbox)
-    assertNull(Sandbox.choose("auto", "Linux") { null }.warning)
+    assertIs<Bubblewrap>(Sandbox.choose("auto", "Linux", probe = { null }).sandbox)
+    assertNull(Sandbox.choose("auto", "Linux", probe = { null }).warning)
     assertFailsWith<IllegalStateException> { Sandbox.choose("bwrap", "Linux", broken) }
-    val mac = Sandbox.choose("auto", "Mac OS X") { error("not probed off Linux") }
+    val mac = Sandbox.choose("auto", "Mac OS X", probe = { error("not probed off Linux") })
     assertIs<Sandbox.None>(mac.sandbox)
     assertTrue(mac.warning!!.contains("--sandbox seatbelt"))
-    assertIs<Sandbox.None>(Sandbox.choose("none", "Linux") { error("not probed") }.sandbox)
+    assertIs<Sandbox.None>(Sandbox.choose("none", "Linux", probe = { error("not probed") }).sandbox)
     assertFailsWith<IllegalArgumentException> { Sandbox.choose("podman") }
   }
 

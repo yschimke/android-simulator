@@ -1,6 +1,7 @@
 """A stand-in for `android-simulator --control stdio`: answers the commands the client sends from a
 scripted screen, so the client is tested without a JVM. The screen is FAKE_SCREEN (JSON: a list of
-nodes); `fakeEmit` commands make it print events, as the simulator does unasked."""
+nodes); `fakeEmit` commands make it print events, as the simulator does unasked, and `sent` lists
+the commands so far with the display each named."""
 
 import json
 import os
@@ -9,6 +10,7 @@ import sys
 screen = json.loads(os.environ.get("FAKE_SCREEN", "[]"))
 taps = []
 bluetooth = []
+sent = []
 
 
 def matches(node, sel):
@@ -35,6 +37,8 @@ for line in sys.stdin:
     c = json.loads(line)
     name, ident = c.pop("cmd"), c.pop("id")
     c.pop("device", None)
+    if name != "sent":
+        sent.append({"cmd": name, "display": c.get("display")})
     if name == "quit":
         out({"id": ident, "ok": True, "result": {}})
         break
@@ -53,6 +57,8 @@ for line in sys.stdin:
         out({"id": ident, "ok": True, "result": {"tapped": found[c.get("index", 0)]}})
     elif name == "touchpad":
         out({"id": ident, "ok": True, "result": c})
+    elif name == "sent":
+        out({"id": ident, "ok": True, "result": {"sent": sent}})
     elif name == "taps":
         out({"id": ident, "ok": True, "result": {"taps": taps}})
     elif name == "bluetooth":
@@ -62,6 +68,8 @@ for line in sys.stdin:
         for event in c["events"]:
             out(event)
         out({"id": ident, "ok": True, "result": {}})
+    elif name == "argv":
+        out({"id": ident, "ok": True, "result": {"argv": sys.argv[1:]}})
     elif name == "fail":
         out({"id": ident, "ok": False, "error": "it failed"})
     else:

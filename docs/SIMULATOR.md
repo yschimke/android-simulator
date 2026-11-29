@@ -447,13 +447,21 @@ touchnavigation tap|swipe` sends the same.
 → {"id":2,"cmd":"touchpad","gesture":"tap"}
 ```
 
+In the glasses display's window (display 1 on a phone launch, the window itself on a `glimmer`
+launch) the keyboard stands in for the touchpad: → and ← swipe forward and backward, ↑ and ↓ swipe
+up and down, and Enter or Space taps. A key held down repeats at the strokes' pace. With a
+modifier held, a key is the window's own (zoom) or goes to the app as before.
+
+**The glasses' D-pad.** Glasses Core also gives each glasses display a virtual D-pad,
+`projection-dpad-N` (`KEYBOARD | DPAD`). A D-pad key sent there by `key` (or `adb shell input -d
+<id> keyevent`) comes from that device, with its sources, and the window first leaves touch mode,
+so Compose moves focus with it as on the glasses. Other keys go as they would anywhere else.
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
   flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
   30 fps);
-- the glasses' virtual D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
-  strokes;
 - the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
   magnetometer, light, temperature and game rotation vector), camera and microphone, and the
   projected device's own permissions and system services (`createProjectedDeviceContext` returns
@@ -496,8 +504,9 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `samples/car` is a small app to try it on.
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
-where their coordinates fall relative to each other and labelled with the place's marker label (else
-the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
+number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
+([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
 is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
@@ -554,10 +563,10 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 
 | Command | Arguments | Does |
 | --- | --- | --- |
-| `info` | | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`) |
+| `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
-| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`? | lets the app run; with `"until":"still"`, until the screen has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
+| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
@@ -1436,6 +1445,24 @@ sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an a
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
 
+#### Map tiles
+
+Google Maps' `MapView` / `GoogleMap` (the `maps` client) and the car host's `PlaceListMapTemplate`
+are drawn by the simulator: markers, circles and polylines over a plain grid, so screenshots are the
+same on every machine, offline and in CI. `--map-tiles osm` draws OpenStreetMap's raster tiles under
+them instead (`--map-tiles https://tiles.example.com/{z}/{x}/{y}.png` another Web-Mercator tile
+server's, `--map-tiles none` the grid). The camera is the map's own: a `GoogleMap`'s target, zoom and
+bearing (its world 256·2^zoom px wide, as Google Maps' is), and for the car map a view fitted to the
+places. `MAP_TYPE_NONE` stays blank.
+
+Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
+each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
+under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<host>-<hash of the URL template>/z/x/y.png`,
+shared by every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
+alone for ten minutes, queued tiles included. The map credits the server in its corner. Fetches go through the device's
+network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
+its square blank until it arrives and the map redraws.
+
 ### Device state
 
 Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
@@ -1478,6 +1505,62 @@ devices:
 [`--app`](#devices-and-their-apps) device's name, else `watch` for a Wear app and the form factor
 (`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
 resolved sections only, and rejects either key.
+
+A state file is also a **device fixture**: what is in range or plugged in at launch is a section
+like any other, so a manual run, a [client](TESTING.md) test and a scenario start from one file.
+
+```yaml
+# fixtures/pool.yaml
+name: at the pool
+battery:   { level: 40, plugged: none }
+network:   { mode: offline }
+location:  { lat: 59.437, lng: 24.7536 }
+bluetooth:
+  - { op: advertise, address: "C0:FF:EE:00:00:01", name: MeshCore-SIM1,
+      serviceUuids: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e"], gatt: { services: [...] } }
+  - { op: connect, address: "A4:C1:38:00:5A:02", name: OpenSwim Pro, battery: 70,
+      uuids: ["0000fef0-0000-1000-8000-00805f9b34fb"] }
+usb:
+  - { op: attach, vendorId: "05E3", productId: "0761", product: SWIM PRO,
+      storage: { label: SWIM PRO, uuid: 1A2B-3C4D } }
+launch:                                # flags this setup needs
+  launcher: true
+  browser: host
+services:                              # servers the app talks to
+  - name: homeassistant
+    command: [docker, run, --rm, --name, ha-sim, -p, "8123:8123", ghcr.io/home-assistant/home-assistant:stable]
+    ready:   { url: "http://127.0.0.1:8123/manifest.json", timeoutSeconds: 300 }
+    setup:   [[python3, onboard.py, --url, "http://127.0.0.1:8123"]]
+    stop:    [docker, stop, ha-sim]
+```
+
+Two more keys are the launcher's, like `include` and `devices`:
+
+- **`launch`** sets command-line flags: each key is a flag without `--` (`formFactor` or
+  `form-factor`), a string or number its value, a list repeats it, `true` a switch, and `false`
+  takes an earlier file's switch back off. The command line wins (`--browser device` beats a file's
+  `browser: host`), and a later file beats an earlier one. A key that isn't a documented flag fails
+  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`. For one,
+  `browser: none` keeps a client test (a driven launch, so `device` by default) from starting a
+  Chromium.
+- **`services`** are started in order before the simulator, each up (and set up) before the next,
+  and stopped in reverse when it exits: `stop` runs first if given, then the process is
+  terminated. `ready` is a `url` (any HTTP status below 500) or a `port` (a TCP connection), with
+  `timeoutSeconds` (default 120). A service that already answers is **reused**, not started, and
+  its `setup` is not run, as a running server is taken as set up (`reuse: false` starts it
+  regardless). One with only `ready` is waited for, not started. `command`, `setup` steps and
+  `stop` take an argv list, or a string run through `sh -c`. `dir` (default: the file's
+  directory) and `env` apply to each. Output goes to `<name>.log` under `--report-dir`'s
+  `services/`, or the temp directory's `android-simulator-services/`; a service that exits early
+  or doesn't answer in time fails the launch with the log's tail. A later file's service of the
+  same `name` replaces an earlier one's.
+
+Neither key may sit under `devices`: they belong to the launch, not to one device.
+[`docs/schema/android-simulator-state.schema.json`](schema/android-simulator-state.schema.json) is
+the document's JSON Schema, for an editor's completion and checking. It describes the device
+sections' arguments (`bluetooth`, `usb`, `battery`, `network`, `location`) and accepts any other
+command's section. A command ignores arguments it doesn't know, so the schema is how a typo like
+`network: { type: offline }` gets caught.
 
 The control channel's `id` is the request's, on every command, so commands name their own ids
 apart: `auth`'s `userId`, `billing` `addProduct`'s `productId`, `maps` `tapMarker`'s `markerId`

@@ -106,7 +106,7 @@ final class DeviceBrowser {
 
   /** Starts the browser's engine, or says why it cannot; {@link Chromium#shared} by default. */
   interface Engine {
-    void start() throws Exception;
+    Chromium start() throws Exception;
   }
 
   /** The engine every browser shares; a test puts one that fails here. */
@@ -121,7 +121,7 @@ final class DeviceBrowser {
     // that can show nothing.
     if (!engineReady()) return false;
     Intent shown = new Intent(intent).setComponent(ACTIVITY);
-    navigator.startForeign(new BrowserActivity(), shown, requester, requestCode);
+    navigator.startForeign(new BrowserActivity(), intent, shown, requester, requestCode);
     return true;
   }
 
@@ -182,7 +182,7 @@ final class DeviceBrowser {
           new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
               .addCategory(Intent.CATEGORY_BROWSABLE)
               .setComponent(ACTIVITY);
-      Navigator.Entry entry = navigator.startForeign(new BrowserActivity(), view, null, -1);
+      Navigator.Entry entry = navigator.startForeign(new BrowserActivity(), view, view, null, -1);
       return ((BrowserActivity) entry.activity()).describe();
     }
     JSONArray pages = new JSONArray();

@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/android-simulator-state.schema.json",
+  "title": "android-simulator device fixture (--state)",
+  "description": "What a device starts with: every key but the metadata and the launcher's keys (include, devices, launch, services) is a control-channel command, its value that command's arguments (one object, or a list applied in order). See docs/SIMULATOR.md, 'Device state'. Commands not described here are still accepted, as any object or list of objects.",
+  "type": "object",
+  "properties": {
+    "schema": { "const": "android-simulator-state/v1" },
+    "name": { "type": "string" },
+    "description": { "type": "string" },
+    "include": {
+      "description": "Files merged before this one, relative to it (this file wins).",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "devices": {
+      "description": "Sections for one device of a multi-device launch (phone, watch, an --app device's name), applied after the shared ones.",
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/sections" }
+    },
+    "launch": {
+      "description": "Command-line flags the setup needs, each key a flag without '--' (camelCase or kebab-case): a string or number is its value, a list repeats it, true is a switch and false takes an earlier file's back off. The command line wins.",
+      "type": "object",
+      "properties": {
+        "browser": { "enum": ["device", "script", "host", "none"], "description": "Unset: the launch's default (device for a driven launch, client tests included; none for --scenario, --instrument, --android-test and the desktop app). none keeps a test from starting a Chromium." },
+        "launcher": { "type": "boolean" },
+        "formFactor": { "type": "string" },
+        "network": { "type": "string" },
+        "image": { "type": "string" },
+        "firebaseEmulator": { "type": "string" },
+        "firebaseProject": { "type": "string" },
+        "widget": { "type": ["string", "array"] }
+      },
+      "propertyNames": { "not": { "enum": ["state", "control", "scenario", "reportDir", "report-dir"] } },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": ["string", "number", "boolean", "null"] },
+          { "type": "array", "items": { "type": ["string", "number"] } }
+        ]
+      }
+    },
+    "services": {
+      "description": "Servers the app talks to, started in order before the simulator and stopped after it. One that already answers is reused and not set up again.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/service" }
+    },
+    "bluetooth": { "$ref": "#/$defs/bluetoothSection" },
+    "usb": { "$ref": "#/$defs/usbSection" },
+    "battery": { "$ref": "#/$defs/batterySection" },
+    "network": { "$ref": "#/$defs/networkSection" },
+    "location": { "$ref": "#/$defs/locationSection" },
+    "permissions": { "$ref": "#/$defs/section" },
+    "auth": { "$ref": "#/$defs/section" },
+    "wifi": { "$ref": "#/$defs/section" }
+  },
+  "additionalProperties": { "$ref": "#/$defs/section" },
+  "$defs": {
+    "section": {
+      "oneOf": [
+        { "type": "object" },
+        { "type": "array", "items": { "type": "object" } }
+      ]
+    },
+    "sections": {
+      "type": "object",
+      "properties": {
+        "include": false,
+        "devices": false,
+        "launch": false,
+        "services": false
+      },
+      "additionalProperties": { "$ref": "#/$defs/section" }
+    },
+    "command": {
+      "description": "A list is the argv; a string runs through sh -c.",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "items": { "type": ["string", "number"] }, "minItems": 1 }
+      ]
+    },
+    "service": {
+      "type": "object",
+      "required": ["name"],
+      "anyOf": [{ "required": ["command"] }, { "required": ["ready"] }],
+      "properties": {
+        "name": { "type": "string" },
+        "command": { "$ref": "#/$defs/command" },
+        "dir": { "type": "string", "description": "Working directory, relative to the file (default: the file's directory)." },
+        "env": { "type": "object", "additionalProperties": { "type": "string" } },
+        "ready": {
+          "type": "object",
+          "properties": {
+            "url": { "type": "string", "pattern": "^https?://", "description": "Ready when it answers with a status below 500." },
+            "port": { "type": "integer", "description": "Ready when it accepts a TCP connection." },
+            "host": { "type": "string", "default": "127.0.0.1" },
+            "timeoutSeconds": { "type": "integer", "default": 120 }
+          },
+          "oneOf": [{ "required": ["url"] }, { "required": ["port"] }],
+          "additionalProperties": false
+        },
+        "setup": {
+          "description": "Run in order once the service answers, only when this launch started it.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/command" }
+        },
+        "stop": { "$ref": "#/$defs/command", "description": "Run before the process is terminated (docker stop, for one)." },
+        "reuse": { "type": "boolean", "default": true }
+      },
+      "additionalProperties": false
+    },
+    "bluetoothEntry": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "enum": ["enable", "disable", "advertise", "found", "remove", "bond", "unbond", "connect", "battery", "disconnect", "notify", "rfcomm", "rfcommClose", "status", "request"]
+        },
+        "address": { "type": "string", "description": "AA:BB:CC:DD:EE:FF" },
+        "name": { "type": "string" },
+        "rssi": { "type": "integer" },
+        "serviceUuids": { "type": "array", "items": { "type": "string" } },
+        "serviceData": { "type": "object" },
+        "manufacturerData": { "type": "object" },
+        "connectable": { "type": "boolean" },
+        "gatt": {
+          "type": "object",
+          "description": "A BLE peripheral's GATT server: services and their characteristics (uuid, properties, value hex).",
+          "properties": { "services": { "type": "array", "items": { "type": "object" } } }
+        },
+        "profiles": { "type": "array", "items": { "enum": ["a2dp", "hfp"] }, "description": "connect: the classic audio profiles (default both)." },
+        "uuids": { "type": "array", "items": { "type": "string" }, "description": "connect: the device's SDP service UUIDs." },
+        "rfcomm": { "type": "array", "items": { "type": "string" }, "description": "connect: RFCOMM services it accepts sockets to." },
+        "battery": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "policy": { "enum": ["accept", "reject", "ask"] }
+      }
+    },
+    "bluetoothSection": {
+      "oneOf": [
+        { "$ref": "#/$defs/bluetoothEntry" },
+        { "type": "array", "items": { "$ref": "#/$defs/bluetoothEntry" } }
+      ]
+    },
+    "usbEntry": {
+      "type": "object",
+      "required": ["op"],
+      "properties": {
+        "op": { "enum": ["attach", "detach", "status", "request"] },
+        "vendorId": { "type": ["string", "integer"], "description": "hex string (\"05E3\") or number" },
+        "productId": { "type": ["string", "integer"] },
+        "manufacturer": { "type": "string" },
+        "product": { "type": "string" },
+        "serial": { "type": "string" },
+        "deviceClass": { "type": "integer" },
+        "permission": { "type": "boolean" },
+        "storage": {
+          "type": "object",
+          "required": ["label"],
+          "properties": {
+            "label": { "type": "string" },
+            "dir": { "type": "string", "description": "A host directory to serve as the volume (default: an empty one)." },
+            "uuid": { "type": "string", "description": "The volume's UUID, as in content:// tree URIs (XXXX-XXXX)." }
+          }
+        },
+        "policy": { "enum": ["accept", "reject", "ask"] }
+      }
+    },
+    "usbSection": {
+      "oneOf": [
+        { "$ref": "#/$defs/usbEntry" },
+        { "type": "array", "items": { "$ref": "#/$defs/usbEntry" } }
+      ]
+    },
+    "batteryEntry": {
+      "type": "object",
+      "properties": {
+        "level": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "plugged": { "enum": ["ac", "usb", "wireless", "none"] },
+        "charging": { "type": "boolean" },
+        "powerSave": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "batterySection": {
+      "oneOf": [
+        { "$ref": "#/$defs/batteryEntry" },
+        { "type": "array", "items": { "$ref": "#/$defs/batteryEntry" } }
+      ]
+    },
+    "networkEntry": {
+      "type": "object",
+      "properties": {
+        "mode": { "enum": ["wifi", "cellular", "ethernet", "vpn", "captive", "offline"] },
+        "wifi": { "type": "boolean" },
+        "data": { "type": "boolean" },
+        "airplane": { "type": "boolean" },
+        "metered": { "type": "boolean" },
+        "cellular": { "enum": ["5g", "lte", "3g", "2g"] },
+        "downKbps": { "type": "integer" },
+        "upKbps": { "type": "integer" },
+        "latencyMs": { "type": "integer" },
+        "kbps": { "type": "integer" },
+        "block": { "type": "array", "items": { "type": "string" } },
+        "dataSaver": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "networkSection": {
+      "oneOf": [
+        { "$ref": "#/$defs/networkEntry" },
+        { "type": "array", "items": { "$ref": "#/$defs/networkEntry" } }
+      ]
+    },
+    "locationEntry": {
+      "type": "object",
+      "required": ["lat", "lng"],
+      "properties": {
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracy": { "type": "number" },
+        "altitude": { "type": "number" },
+        "bearing": { "type": "number" },
+        "speed": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "locationSection": {
+      "oneOf": [
+        { "$ref": "#/$defs/locationEntry" },
+        { "type": "array", "items": { "$ref": "#/$defs/locationEntry" } }
+      ]
+    }
+  }
+}

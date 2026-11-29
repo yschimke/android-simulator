@@ -846,9 +846,11 @@ public final class Navigator {
    * top of the default display, in the app's task as a Custom Tab goes: the app's top activity is
    * paused and stopped under it. [requester], when it started it for [requestCode], gets the
    * result ({@code RESULT_CANCELED}, a browser's) when it finishes. It reports to the system UI's
-   * Application, not the app's, as another process's activity would.
+   * Application, not the app's, as another process's activity would. [request] is the intent as
+   * the caller started it; [intent], the one [activity] runs with.
    */
-  Entry startForeign(Activity activity, Intent intent, Activity requester, int requestCode) {
+  Entry startForeign(
+      Activity activity, Intent request, Intent intent, Activity requester, int requestCode) {
     Entry below = top(Display.DEFAULT_DISPLAY);
     boolean coverBelow = below != null && !below.stopped;
     if (coverBelow) below.controller.pause();
@@ -858,10 +860,12 @@ public final class Navigator {
     if (coverBelow) stopCovered(below);
     Entry caller = null;
     for (Entry entry : stack) if (entry.activity() == requester) caller = entry;
+    // The entry keeps the intent as the caller started it ([request]), not the explicit one the
+    // screen runs with: Robolectric finds a for-result caller's request code by that intent.
     Entry entry =
         new Entry(
             controller,
-            intent,
+            request,
             caller != null ? caller : below,
             caller != null ? requestCode : -1,
             Display.DEFAULT_DISPLAY);

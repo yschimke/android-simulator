@@ -71,11 +71,25 @@ import kotlinx.serialization.json.put
  * as-is.
  */
 class AndroidSimulatorCommand(
-  private val args: List<String>,
+  /** The command line as given; [args] adds what the `--state` files' `launch` sets. */
+  private val commandLine: List<String>,
   /** The verb that reached this command: `android-simulator`, or its `launch` trampoline. */
   private val invokedAs: String = NAME,
   private val environment: SimulatorHostEnvironment = SimulatorHostEnvironment.STANDALONE,
 ) {
+
+  /** The `--state` files, resolved once: their sections, `launch` flags and `services`. */
+  private val fixtures: StateFiles.Resolved by lazy {
+    runCatching {
+      StateFiles.resolve(commandLine.flagValuesAll("--state").map { File(it).absoluteFile })
+    }
+      .getOrElse { fail(it.message ?: "invalid --state") }
+  }
+
+  /** The command line, plus the flags a `--state` file's `launch` sets that it doesn't. */
+  private val args: List<String> by lazy {
+    StateFiles.withLaunchFlags(commandLine, fixtures.launch)
+  }
 
   fun run() {
     if ("--pool-stop" in args) {
@@ -259,6 +273,9 @@ class AndroidSimulatorCommand(
     }
     args.flagValue("--browser")?.let {
       if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
+    }
+    args.flagValue("--map-tiles")?.let {
+      if (!validMapTiles(it)) fail("--map-tiles is osm, none or a URL with {z}/{x}/{y}, not $it")
     }
     // The desktop app's sandbox (phase 2 of design/SIMULATOR_DESKTOP.md): the simulator JVM and the
     // APK's converter see the system's software, their own jars and caches, the shell's shared
@@ -788,10 +805,20 @@ class AndroidSimulatorCommand(
           fail("--play-services takes ${PLAY_SERVICES_STATES.joinToString(" | ")}")
         }
       }
-    val state = runCatching {
-      StateFiles.merge(args.flagValuesAll("--state").map { File(it).absoluteFile })
+    val state = fixtures.state
+    if (fixtures.services.isNotEmpty()) {
+      // Up (and set up) before the simulator starts; stopped when this process exits.
+      runCatching {
+        FixtureServices.start(
+          fixtures.services,
+          logDir =
+            reportDir?.resolve("services")
+              ?: File(System.getProperty("java.io.tmpdir"), "android-simulator-services"),
+          verbose = verbose,
+        )
+      }
+        .getOrElse { fail(it.message ?: "a --state service failed to start") }
     }
-      .getOrElse { fail(it.message ?: "invalid --state") }
     val firebaseProject = args.flagValue("--firebase-project")
     val firebaseEmulator =
       args.flagValue("--firebase-emulator")?.let { spec ->
@@ -878,6 +905,18 @@ class AndroidSimulatorCommand(
             relayPort?.let { put(PROXY_PORT_PROPERTY, "$it") }
           }
         }
+    // Raster tiles under the simulator's maps, kept between launches (inside a sandbox, in its
+    // own work directory, the one place it writes).
+    val mapTilesProperties =
+      args
+        .flagValue("--map-tiles")
+        ?.takeIf { it != "none" }
+        ?.let { spec ->
+          val cache =
+            if (sandboxed && desktopWork != null) File(desktopWork, "map-tiles")
+            else composeAiCacheDir("simulator").resolve("map-tiles")
+          mapOf(MAP_TILES_PROPERTY to spec, MAP_TILES_CACHE_PROPERTY to cache.absolutePath)
+        } ?: emptyMap()
     // The app's data between launches: --profile <dir>, the per-user default, or none.
     val desktopProfile =
       when {
@@ -1070,6 +1109,7 @@ class AndroidSimulatorCommand(
               .takeIf { it != BROWSER_NONE }
               ?.let { mapOf(BROWSER_PROPERTY to it) }
               .orEmpty() +
+            mapTilesProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -3301,6 +3341,12 @@ class AndroidSimulatorCommand(
                               Unattended runs (--instrument, --android-test, --scenario)
                               and --desktop default to none.
                               none: no browser; a link is a handoff event.
+        --map-tiles <src>     Raster map tiles under Google Maps' MapView / GoogleMap and
+                              the car host's map templates: osm (OpenStreetMap's tile
+                              server), none (default: a plain grid, the same offline and
+                              in CI) or a tile URL template with {z}, {x} and {y}. Tiles
+                              are fetched through the device's network, cached on disk
+                              under the simulator cache, and credited on the map.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
@@ -3480,3 +3526,15 @@ internal fun browserMode(flag: String?, desktop: Boolean, unattended: Boolean): 
 
 /** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
 internal const val BROWSER_PROPERTY = "composeai.simulator.browser"
+
+/** The simulator's system properties for `--map-tiles` (`MapTiles.PROPERTY`, `CACHE_PROPERTY`). */
+internal const val MAP_TILES_PROPERTY = "composeai.simulator.mapTiles"
+
+internal const val MAP_TILES_CACHE_PROPERTY = "composeai.simulator.mapTilesCache"
+
+/** `osm`, `none`, or an http(s) tile URL template with `{z}`, `{x}` and `{y}`. */
+internal fun validMapTiles(spec: String): Boolean =
+  spec == "osm" ||
+    spec == "none" ||
+    ((spec.startsWith("https://") || spec.startsWith("http://")) &&
+      listOf("{z}", "{x}", "{y}").all { it in spec })

@@ -150,6 +150,23 @@ public class ChromiumTabTest {
   }
 
   @Test
+  public void anAppLinkIsReportedWhileTheTabIsBusy() throws Exception {
+    // resize() holds the tab's monitor across its CDP calls; the socket's thread, reporting an
+    // app's link meanwhile, must not wait for that monitor, or the answer resize() waits for never
+    // comes.
+    Recorder recorder = new Recorder();
+    try (ChromiumTab tab = load(recorder)) {
+      JSONObject logIn = element(tab, "Log in");
+      synchronized (tab) {
+        tapOn(tab, logIn);
+        assertEquals("myapp://cb?x=1", recorder.external.poll(10, TimeUnit.SECONDS));
+        // And the socket still answers a call made while the monitor is held.
+        assertEquals("Sign in", tab.evaluate("document.title"));
+      }
+    }
+  }
+
+  @Test
   public void aLinkToAnAppSchemeIsHandedToTheDevice() throws Exception {
     Recorder recorder = new Recorder();
     try (ChromiumTab tab = load(recorder)) {

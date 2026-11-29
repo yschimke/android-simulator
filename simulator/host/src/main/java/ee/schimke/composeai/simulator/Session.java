@@ -152,6 +152,24 @@ public final class Session {
     return event.getAction() == android.view.KeyEvent.ACTION_UP;
   }
 
+  /**
+   * A touchpad gesture from a glasses display's window ({@link GlassesTouchpad#installWindowKeys}),
+   * on the main thread. A key held down repeats faster than a stroke plays, so one that comes while
+   * the last stroke, or anything else deferred, is still playing is dropped.
+   */
+  static void windowTouchpad(int displayId, String gesture) {
+    Session session = current;
+    if (session == null || session.busyUntil() > SystemClock.uptimeMillis()) return;
+    try {
+      JSONObject command =
+          new JSONObject().put("cmd", "touchpad").put("gesture", gesture).put("display", displayId);
+      session.overlay.status(summary("touchpad", command));
+      session.touchpad(command);
+    } catch (JSONException | RuntimeException e) {
+      System.err.println("glasses: touchpad " + gesture + ": " + e);
+    }
+  }
+
   Session(Application app, UiAutomation ui, Protocol protocol) {
     current = this;
     this.app = app;
@@ -161,6 +179,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
@@ -170,6 +189,10 @@ public final class Session {
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
     if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
+    // A glasses display's window plays its arrow keys as touchpad strokes.
+    if (ProjectedGlasses.enabled() || FormFactor.current() == FormFactor.GLIMMER) {
+      GlassesTouchpad.installWindowKeys();
+    }
     this.notifications = new NotificationStream(app, navigator, protocol);
     this.wear = WearSystemUi.create(app, navigator, protocol, notifications);
     this.wearStatusBar = WearStatusBar.create(app, wear);
@@ -463,12 +486,15 @@ public final class Session {
       if (name.equals("wait") && "still".equals(command.optString("until"))) {
         // Answers once the screen has come to rest (or at the timeout), not after a fixed delay.
         long now = SystemClock.uptimeMillis();
+        // With `display`, that display's picture: a projected activity's on the glasses' display.
+        Integer stillDisplay = command.has("display") ? displays.target(command) : null;
         untilStill(
             id,
             new Stillness(
                 now,
                 command.optLong("quietMs", Stillness.DEFAULT_QUIET_MS),
                 command.optLong("ms", Stillness.DEFAULT_TIMEOUT_MS)),
+            stillDisplay,
             null,
             System.nanoTime());
         return;
@@ -495,12 +521,13 @@ public final class Session {
   }
 
   /**
-   * Samples the default display once per {@link Stillness#pollMs()} until [still] says the wait is
+   * Samples [display] (the default one when null) once per {@link Stillness#pollMs()} until [still] says the wait is
    * over, then answers [id] with whether the screen came to rest ({@code still}), {@code waitedMs}
    * on the simulator's (virtual) clock and {@code wallMs} of real time since [startNanos]. Further
    * commands wait behind it, as behind any settle.
    */
-  private void untilStill(Object id, Stillness still, int[] previous, long startNanos) {
+  private void untilStill(
+      Object id, Stillness still, Integer display, int[] previous, long startNanos) {
     later(
         still.pollMs(),
         () -> {
@@ -508,8 +535,9 @@ public final class Session {
             long now = SystemClock.uptimeMillis();
             int[] pixels;
             try {
-              pixels = pixels(ui.takeScreenshot());
-            } catch (RuntimeException e) {
+              pixels =
+                  pixels(display == null ? ui.takeScreenshot() : Displays.capture(display));
+            } catch (Exception e) {
               pixels = null;
             }
             boolean changed = previous == null || !Arrays.equals(previous, pixels);
@@ -522,7 +550,7 @@ public final class Session {
                       .put("wallMs", (System.nanoTime() - startNanos) / 1_000_000)
                       .object());
             } else {
-              untilStill(id, still, pixels, startNanos);
+              untilStill(id, still, display, pixels, startNanos);
             }
           } catch (Throwable t) {
             protocol.error(id, describe(t));
@@ -773,7 +801,7 @@ public final class Session {
       case "hotswap":
         return HotReload.swap(c, navigator);
       case "info":
-        return info();
+        return c.has("display") ? info(displays.target(c)) : info();
       case "wait":
         // The settle delay is the whole command.
         return new Protocol.Json().put("waitedMs", c.optLong("settleMs", c.optLong("ms"))).object();
@@ -1194,6 +1222,23 @@ public final class Session {
 
   // ---------------------------------------------------------------------------------------------
   // Read
+
+  /**
+   * {@link #info()}, with {@code width}, {@code height}, {@code density} and {@code activity} those
+   * of display [displayId]: its size in pixels and its top activity.
+   */
+  JSONObject info(int displayId) throws JSONException {
+    JSONObject json = info();
+    if (displayId == android.view.Display.DEFAULT_DISPLAY) return json;
+    JSONObject d = displays.describe(displayId);
+    json.put("width", d.getInt("width"));
+    json.put("height", d.getInt("height"));
+    json.put("density", d.getInt("densityDpi") / 160f);
+    Navigator.Entry top = navigator.top(displayId);
+    json.put("activity", top == null ? null : top.activity().getClass().getName());
+    json.put("displayId", displayId);
+    return json;
+  }
 
   JSONObject info() {
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
