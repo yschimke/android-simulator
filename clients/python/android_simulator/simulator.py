@@ -93,6 +93,7 @@ class Simulator:
         self.verbose = verbose
         self.ready_timeout = ready_timeout
         self._log = open(log, "w") if log else subprocess.DEVNULL
+        self._peer = False
         self.process = subprocess.Popen(
             command,
             stdin=subprocess.PIPE,
@@ -102,6 +103,38 @@ class Simulator:
             bufsize=1,
             env={**os.environ, **(env or {})},
         )
+        self._start_threads()
+
+    @classmethod
+    def peer(cls, *, verbose: bool = False) -> "Simulator":
+        """The simulator that started this process as a [peer](docs/SIMULATOR.md#peers): commands go
+        out on stdout and replies and the peer's events come in on stdin, so `GattPeripheral` and
+        the rest work unchanged. `print` goes to stderr from here on (the simulator logs it with
+        the peer's name), as stdout is the channel. `serve()` keeps the process alive until the
+        simulator ends it.
+
+            radio = MeshCoreRadio.load(sys.argv[1])
+            sim = Simulator.peer()
+            radio.attach(sim)
+            sim.serve()
+        """
+        self = cls.__new__(cls)
+        self.verbose = verbose
+        self.ready_timeout = 0
+        self._log = subprocess.DEVNULL
+        self._state_files = []
+        self._peer = True
+        channel = os.fdopen(os.dup(sys.stdout.fileno()), "w", buffering=1)
+        sys.stdout = sys.stderr
+        self.process = _StdioChannel(sys.stdin, channel)
+        self._start_threads()
+        return self
+
+    def serve(self) -> None:
+        """A peer's main loop: returns when the simulator closes the peer's stdin."""
+        self.process.wait()
+
+    def _start_threads(self) -> None:
         self._lock = threading.Lock()
         self._next_id = 0
         self._pending: dict[int, queue.Queue] = {}
@@ -124,6 +157,9 @@ class Simulator:
     def wait_ready(self, devices: int | None = None, timeout: float | None = None) -> Event:
         """Waits for `ready` from [devices] simulators (default: as many as the args start: two with
         `--pair`); returns the last `ready` event."""
+        if self._peer:
+            # A peer starts once the simulator is up; there is nothing to wait for.
+            return {}
         if devices is None:
             devices = 2 if "--pair" in self.process.args else 1
         deadline = time.time() + (timeout or self.ready_timeout)
@@ -140,6 +176,10 @@ class Simulator:
                 self._cond.wait(min(left, 1))
 
     def close(self) -> None:
+        if self._peer:
+            # The simulator owns a peer's lifetime; closing only stops the handlers.
+            self._dispatch.put(None)
+            return
         if self.process.poll() is None:
             try:
                 self.cmd("quit", timeout=10, check=False)
@@ -480,6 +520,8 @@ class Simulator:
                 replies = self._pending.get(message["id"])
                 if replies is not None:
                     replies.put(message)
+        if isinstance(self.process, _StdioChannel):
+            self.process.ended()
         with self._cond:
             self._cond.notify_all()
         # Commands waiting on a reply hear that the simulator is gone.
@@ -497,6 +539,32 @@ class Simulator:
                         handler(event)
                 except Exception as e:  # a failing handler must not stop the others
                     print(f"android_simulator: event handler failed: {e!r}", file=sys.stderr)
+
+
+class _StdioChannel:
+    """A peer's channel in the shape of the `Popen` a launched simulator has: [stdin] is what the
+    peer writes commands to (its own stdout), [stdout] what it reads from (its own stdin)."""
+
+    def __init__(self, inbound, outbound) -> None:
+        self.stdin = outbound
+        self.stdout = inbound
+        self.args: list[str] = []
+        self.returncode: int | None = None
+        self._closed = threading.Event()
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._closed.wait(timeout)
+        return self.returncode or 0
+
+    def kill(self) -> None:
+        pass
+
+    def ended(self) -> None:
+        self.returncode = 0
+        self._closed.set()
 
 
 def _predicate(match: str | Predicate) -> Predicate:

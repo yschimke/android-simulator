@@ -37,6 +37,16 @@ internal object StateFiles {
   private const val DEVICES = "devices"
   private const val LAUNCH = "launch"
   private const val SERVICES = "services"
+  private const val PEER = "peer"
+
+  /** [entry] with `dir` absolute: [file]'s directory, or its `dir` resolved against that. */
+  private fun withDir(entry: JsonObject, file: File): JsonObject {
+    val given = (entry["dir"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val dir =
+      given?.let { File(it).let { d -> if (d.isAbsolute) d else File(file.parentFile, it) } }
+        ?: file.parentFile
+    return JsonObject(entry + ("dir" to JsonPrimitive(dir.absoluteFile.normalize().path)))
+  }
 
   /** Flags a file cannot set: they choose the files themselves, or belong to the caller. */
   private val NOT_LAUNCH_FLAGS = setOf("--state", "--control", "--scenario", "--report-dir")
@@ -243,14 +253,17 @@ internal object StateFiles {
         continue
       }
       val entries = into.sections.getOrPut(key) { mutableListOf() }
+      // A peer's command runs from its file's directory (or `dir`, relative to it), as a service's.
+      val place: (JsonObject) -> JsonObject =
+        if (key == PEER) { entry -> withDir(entry, file) } else { entry -> entry }
       when (value) {
-        is JsonObject -> entries += value
+        is JsonObject -> entries += place(value)
         is JsonArray ->
           value.forEach {
             require(it is JsonObject) {
               "--state $file: section '$key' must be an object or a list of objects"
             }
-            entries += it
+            entries += place(it)
           }
         else ->
           throw IllegalArgumentException(

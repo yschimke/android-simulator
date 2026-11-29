@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 
 import java.io.File;
@@ -26,13 +27,18 @@ public class MapTilesTest {
   }
 
   @Test
-  public void tilesAreCachedPerServer() {
+  public void tilesAreCachedPerSource() {
+    File osm = MapTiles.cacheDir(MapTiles.OSM, "/cache/map-tiles");
+    assertEquals(new File("/cache/map-tiles"), osm.getParentFile());
+    assertEquals("tile.openstreetmap.org-" + MapTiles.sourceHash(MapTiles.OSM), osm.getName());
+    assertEquals(12, MapTiles.sourceHash(MapTiles.OSM).length());
+    // Two styles on one server keep their tiles apart.
+    String streets = "https://tiles.example.com/streets/{z}/{x}/{y}.png";
+    String satellite = "https://tiles.example.com/satellite/{z}/{x}/{y}.png";
+    assertNotEquals(MapTiles.cacheDir(streets, "/c"), MapTiles.cacheDir(satellite, "/c"));
     assertEquals(
-        new File("/cache/map-tiles", "tile.openstreetmap.org"),
-        MapTiles.cacheDir(MapTiles.OSM, "/cache/map-tiles"));
-    assertEquals(
-        new File(new File(System.getProperty("java.io.tmpdir"), "composeai-map-tiles"), "a.example"),
-        MapTiles.cacheDir("https://a.example/{z}/{x}/{y}.png", null));
+        new File(System.getProperty("java.io.tmpdir"), "composeai-map-tiles"),
+        MapTiles.cacheDir(streets, null).getParentFile());
   }
 
   @Test

@@ -629,6 +629,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
 | `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `peer` | `op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`? | a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
@@ -1453,13 +1454,14 @@ same on every machine, offline and in CI. `--map-tiles osm` draws OpenStreetMap'
 them instead (`--map-tiles https://tiles.example.com/{z}/{x}/{y}.png` another Web-Mercator tile
 server's, `--map-tiles none` the grid). The camera is the map's own: a `GoogleMap`'s target, zoom and
 bearing (its world 256·2^zoom px wide, as Google Maps' is), and for the car map a view fitted to the
-places. `MAP_TYPE_NONE` stays blank.
+places. `MAP_TYPE_NONE` stays blank. [`samples/maps`](../samples/maps/README.md) is a `MapView` app
+to try it on, and `samples/car`'s "Places" screen the car map.
 
 Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
 each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
-under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<server>/z/x/y.png`, shared by
-every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
-alone for ten minutes. The map credits the server in its corner. Fetches go through the device's
+under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<host>-<hash of the URL template>/z/x/y.png`,
+shared by every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
+alone for ten minutes, queued tiles included. The map credits the server in its corner. Fetches go through the device's
 network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
 its square blank until it arrives and the map redraws.
 
@@ -1576,6 +1578,52 @@ the built-in defaults, so a section cannot itself contain a `clear` (nor, for `a
 Every other section is applied as a command when the session starts. In a Robolectric test, call
 `LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
 afterwards; `GmsAuth.current().configure(json)` sets the account directly.
+
+### Peers
+
+A device that answers the app (a radio's protocol, a headset's RFCOMM commands, a sensor) is a
+**peer**: a process the simulator starts that plays it. The peer gets its device's events on
+stdin and sends commands on stdout, as control-channel JSON lines, and reads each command's reply
+on stdin, as a client does. It needs no `--control`, so a manual run with a window has peers too.
+A fixture names it, and then a manual run, a scenario and either client all start from the same
+setup:
+
+```yaml
+# scripts/simulator/fixtures/companion.yaml
+peer:
+  - name: radio
+    dir: ..                                     # relative to this file (default: its directory)
+    command: [python3, meshcore_radio.py, devices/meshcore-companion.json]
+    addresses: ["C0:FF:EE:12:34:56"]
+```
+
+```bash
+android-simulator app-debug.apk --state scripts/simulator/fixtures/companion.yaml
+```
+
+- **What it gets:** the events whose `address` is one of its `addresses` (a `gatt` write, an
+  `rfcomm` socket's bytes, a `bluetooth` connection change), and the events named in `events`
+  whatever their address (`ready`, or `*` for all). It needs one or the other.
+- **What it sends:** any control command (`bluetooth advertise`, `notify`, `rfcomm`, `usb attach`,
+  …). These run on the main thread like the control channel's, and the replies go to it alone.
+  `quit` is refused. A line that isn't a JSON object is its log, written to stderr as
+  `[peer <name>] …`, as its own stderr is.
+- **Lifecycle:** a `peer` event (`op: start`, then `op: exit` with its `status`) reports it, and
+  `peer op=status` lists the running ones. `peer op=stop` ends it and everything it started,
+  as the simulator does on exit. In a paired launch, put the peer under its device in `devices:`,
+  or each device's simulator starts its own.
+
+In Python, `Simulator.peer()` is the client end of a peer: `GattPeripheral` and the rest work
+unchanged over the peer's stdin and stdout, so the same device code serves a test that plays it
+in-process and a fixture that runs it as a peer:
+
+```python
+if __name__ == "__main__":
+    radio = MeshCoreRadio.load(sys.argv[1])
+    sim = Simulator.peer()      # print() goes to stderr from here: stdout is the channel
+    radio.attach(sim)
+    sim.serve()                 # until the simulator ends it
+```
 
 ### Home screen and widgets
 
