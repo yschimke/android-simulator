@@ -170,13 +170,15 @@ class ModeScreen(carContext: CarContext) : Screen(carContext) {
 
 /**
  * A [PlaceListMapTemplate] whose rows have spanned text — a [DistanceSpan] and a
- * [ForegroundCarColorSpan], as a point-of-interest app writes them — over a map surface the
- * simulator does not draw.
+ * [ForegroundCarColorSpan], as a point-of-interest app writes them — and a place each, which the
+ * host's map shows beside the anchor. Picking a place navigates to it ([CarContext.startCarApp]
+ * with [CarContext.ACTION_NAVIGATE]), which the car's navigation app answers.
  */
 class PlacesScreen(carContext: CarContext) : Screen(carContext) {
   override fun onGetTemplate(): Template {
     val list = ItemList.Builder()
-    for ((name, km) in listOf("Hall A" to 1.0, "Hall B" to 2.5)) {
+    val halls = listOf(Triple("Hall A", 1.0, 51.51 to -0.09), Triple("Hall B", 2.5, 51.49 to -0.12))
+    for ((name, km, at) in halls) {
       val detail = SpannableString("  \u00b7 $name")
       detail.setSpan(
         DistanceSpan.create(Distance.create(km, Distance.UNIT_KILOMETERS)),
@@ -196,11 +198,16 @@ class PlacesScreen(carContext: CarContext) : Screen(carContext) {
           .addText(detail)
           .setMetadata(
             androidx.car.app.model.Metadata.Builder()
-              .setPlace(Place.Builder(CarLocation.create(51.5, -0.1)).build())
+              .setPlace(Place.Builder(CarLocation.create(at.first, at.second)).build())
               .build(),
           )
           .setOnClickListener {
-            CarToast.makeText(carContext, "$name picked", CarToast.LENGTH_SHORT).show()
+            carContext.startCarApp(
+              Intent(
+                CarContext.ACTION_NAVIGATE,
+                android.net.Uri.parse("geo:0,0?q=${at.first},${at.second}"),
+              ),
+            )
           }
           .build(),
       )
@@ -208,6 +215,7 @@ class PlacesScreen(carContext: CarContext) : Screen(carContext) {
     return PlaceListMapTemplate.Builder()
       .setTitle("Places")
       .setHeaderAction(Action.BACK)
+      .setAnchor(Place.Builder(CarLocation.create(51.5, -0.1)).build())
       .setItemList(list.build())
       .build()
   }

@@ -197,6 +197,26 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `glimmer and xr displays are the emulators'`() {
+    // The AI glasses emulator's projected display, as a projected activity's configuration reads
+    // it: sw394dp w450dp h394dp 160dpi smll land night finger dpad.
+    assertEquals(
+      "w450dp-h394dp-small-land-night-mdpi-finger-dpad",
+      ApkFormFactor.byId("glimmer")?.qualifiers,
+    )
+    // The Android XR emulator's Home Space panel: sw640dp w1024dp h640dp 320dpi lrg land night.
+    assertEquals("w1024dp-h640dp-large-land-night-xhdpi", ApkFormFactor.byId("xr")?.qualifiers)
+    assertEquals(
+      Triple(450, 394, 160),
+      AndroidSimulatorCommand.displayPixels(ApkFormFactor.GLIMMER.qualifiers),
+    )
+    assertEquals(
+      Triple(2048, 1280, 320),
+      AndroidSimulatorCommand.displayPixels(ApkFormFactor.XR.qualifiers),
+    )
+  }
+
+  @Test
   fun `form factors are named for the flag`() {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
     assertEquals(null, ApkFormFactor.byId("tv"))

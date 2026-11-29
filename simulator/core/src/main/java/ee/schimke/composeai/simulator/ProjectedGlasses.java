@@ -8,24 +8,45 @@ import java.lang.reflect.Method;
 import java.util.concurrent.Executor;
 
 /**
- * A pair of AI glasses connected to the phone, as the glasses' companion connects them: a virtual
- * device named {@code ProjectionDevice} with one display, {@code ProjectionDisplay}, at the
- * Glimmer display's 960×720 and density 1. That is what Jetpack XR's {@code ProjectedContext}
- * looks for — {@code isProjectedDeviceConnected} reads true, {@code createProjectedActivityOptions}
- * names the display — so a glasses app's phone half can start its projected activity, which then
- * runs on that display beside the phone's (see {@code Displays}: {@code screenshot} and {@code tap}
- * take its {@code display} id).
+ * A pair of AI glasses connected to the phone, as the glasses' companion (Glasses Core, {@code
+ * com.google.android.glasses.core}) connects them on the AI glasses emulator: a virtual device
+ * named {@code ProjectionDevice-<glasses name>} with a display, {@code ProjectionDisplay}, of 450×394
+ * at 160 dpi. Jetpack XR's {@code ProjectedContext} matches the device by that prefix and the
+ * display by that exact name — {@code isProjectedDeviceConnected} reads true, {@code
+ * createProjectedActivityOptions} names the display, {@code getProjectedDeviceName} returns the
+ * whole device name — so a glasses app's phone half can start its projected activity, which then
+ * runs in the phone's process on that display beside the phone's (see {@code Displays}: {@code
+ * screenshot} and {@code tap} take its {@code display} id).
  *
  * <p>Connected on a phone launch of an APK that declares a projected activity ({@value #PROPERTY},
- * set by the CLI). Not simulated: the glasses' touchpad, camera, microphone, and the projected
- * device's own permissions and system services ({@code createProjectedDeviceContext} gets the
- * phone's).
+ * set by the CLI). Not simulated: the glasses' system UI display ({@code ProjectionDisplaySysui},
+ * 450×450, private), the virtual navigation touchpad and D-pad Glasses Core attaches to each
+ * display, the glasses' sensors, camera and microphone, and the projected device's own permissions
+ * and system services ({@code createProjectedDeviceContext} gets the phone's).
  */
 final class ProjectedGlasses {
 
   static final String PROPERTY = "composeai.simulator.projectedGlasses";
-  static final String DEVICE_NAME = "ProjectionDevice";
+
+  /** {@code ProjectedContext.PROJECTED_DEVICE_NAME}, a prefix, then the glasses' own name. */
+  static final String DEVICE_NAME = "ProjectionDevice-Glasses Simulator";
+
+  /** {@code ProjectedContext.PROJECTED_DISPLAY_NAME}, matched exactly. */
   static final String DISPLAY_NAME = "ProjectionDisplay";
+
+  /** The projected display as the AI glasses emulator's Glasses Core creates it. */
+  static final int DISPLAY_WIDTH = 450;
+
+  static final int DISPLAY_HEIGHT = 394;
+  static final int DISPLAY_DPI = 160;
+
+  /** The connected glasses' {@code ProjectionDisplay}; -1 when no glasses are connected. */
+  private static volatile int displayId = -1;
+
+  /** The connected glasses' {@code ProjectionDisplay}, or -1. */
+  public static int displayId() {
+    return displayId;
+  }
 
   private ProjectedGlasses() {}
 
@@ -53,7 +74,8 @@ final class ProjectedGlasses {
               Class.forName("android.companion.virtual.VirtualDeviceParams"));
       Object device = create.invoke(manager, 1, params);
       VirtualDisplayConfig config =
-          new VirtualDisplayConfig.Builder(DISPLAY_NAME, 960, 720, 160).build();
+          new VirtualDisplayConfig.Builder(DISPLAY_NAME, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_DPI)
+              .build();
       Executor direct = Runnable::run;
       Object display =
           device
@@ -66,6 +88,7 @@ final class ProjectedGlasses {
               .invoke(device, config, direct, null);
       int displayId =
           ((android.hardware.display.VirtualDisplay) display).getDisplay().getDisplayId();
+      ProjectedGlasses.displayId = displayId;
       System.err.println("glasses: connected " + DEVICE_NAME + ", " + DISPLAY_NAME + " is display " + displayId);
     } catch (ReflectiveOperationException | RuntimeException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;

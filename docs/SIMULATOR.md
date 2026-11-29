@@ -396,8 +396,8 @@ detection, `--qualifiers` the display.
 | --- | --- | --- | --- |
 | phone | anything else | `w360dp-h640dp-hdpi` | |
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
-| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w960dp-h720dp-land-mdpi`, the AI-glasses display the Glimmer previews use (30 pixels per degree at density 1) | |
-| xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h720dp-land-mdpi`, a Home Space panel | |
+| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | `touchpad` (the glasses' touchpad) |
+| xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h640dp-large-land-night-xhdpi`, the Android XR emulator's Home Space panel (2048×1280 at 320 dpi) | |
 | car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
@@ -410,33 +410,75 @@ corners), and the window paints the corners black. `rotary` sends the crown's ro
 deliver them as touches.
 
 **Glimmer.** Jetpack Compose Glimmer is plain Compose: the app runs as is, on the glasses display, a
-pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
+pure-black additive canvas, and its cards and list items answer `tap`. On glasses a person
+reaches them with the touchpad instead: `touchpad` strokes it, as the glasses' companion replays
+their touchpad on the phone (see below). When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
 as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
 (`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
-connected: a virtual device named `ProjectionDevice` with one display, `ProjectionDisplay`
-(960×720 at density 1), which is what Jetpack XR's `ProjectedContext` looks for. So
+connected, as the AI glasses emulator's companion (Glasses Core) connects them: a virtual device
+named `ProjectionDevice-Glasses Simulator` with a display, `ProjectionDisplay` (450×394 at
+160 dpi). Jetpack XR's `ProjectedContext` matches the device by its `ProjectionDevice` prefix and
+the display by its exact name, and `getProjectedDeviceName` returns the whole device name. So
 `isProjectedDeviceConnected` reads true, `createProjectedActivityOptions` names that display, and
-the phone half's "show on glasses" starts the projected activity there, beside the phone, where
-`screenshot` (`"display":"all"`), `tap` and `hierarchy` reach it by its display id. The glasses'
-camera, microphone and their own system services and permissions are not simulated
-(`createProjectedDeviceContext` returns a context whose services are the phone's). The glasses' touchpad is not
-simulated yet: Glimmer navigates by moving focus, and in the simulator neither a touch-navigation
-stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a Glimmer list; the window's
-Compose view never took input focus.
+the phone half's "show on glasses" starts the projected activity there, in the phone app's own
+process as on the emulator pair, beside the phone, where `screenshot` (`"display":"all"`), `tap`
+and `hierarchy` reach it by its display id.
+
+**The glasses' touchpad.** On the emulator pair the glasses stream their touchpad's raw touches to
+the phone, where Glasses Core replays them from a virtual navigation touchpad on the glasses'
+display (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296).
+`touchpad` does the same: `{"cmd":"touchpad","gesture":"swipe_forward"}` (or `swipe_backward`,
+`swipe_up`, `swipe_down`, `tap`), a stroke of its own (`x1`, `y1`, `x2`, `y2`), or a tap at `x`,
+`y`, in touchpad coordinates, from a touchpad registered with those ranges, so Compose takes X as
+the stroke's primary axis. The `SOURCE_TOUCH_NAVIGATION` events go to the focused view of the
+display's focused window, by default the connected glasses' display, else the default display.
+That window leaves touch mode, as on a display nobody touches, so it has a focused view. Compose
+turns the stroke into an indirect pointer event for the focused node: a Glimmer list moves its
+focus on a swipe forward or backward (about two items for the default 220-pixel swipe) and clicks
+the focused item on a tap; the first stroke focuses the first item. `adb shell input
+touchnavigation tap|swipe` sends the same.
+
+```
+→ {"id":1,"cmd":"touchpad","gesture":"swipe_forward"}
+← {"id":1,"ok":true,"result":{"gesture":"swipe_forward","display":1,"x1":661,"y1":148.5,"x2":881,"y2":148.5,"durationMs":150}}
+→ {"id":2,"cmd":"touchpad","gesture":"tap"}
+```
+
+Not simulated, beside what a real pair has:
+
+- the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
+  flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
+  30 fps);
+- the glasses' virtual D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
+  strokes;
+- the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
+  magnetometer, light, temperature and game rotation vector), camera and microphone, and the
+  projected device's own permissions and system services (`createProjectedDeviceContext` returns
+  a context whose services are the phone's).
+
+The `glimmer` display is the projected display's configuration (`small`, `night`, `dpad`
+navigation). The Glimmer previews' `AI_GLASSES_DEVICE_SPEC`, 960×720 at 30 pixels per degree, is
+larger than the emulator's display.
 
 **XR.** An Android XR app runs in Home Space, the way it runs on a phone or on a headset before it
 asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
 branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
 `Orbiter` included, composes with no XR runtime on the classpath.
 
-An `xr` launch also reports the Jetpack XR system features (`android.software.xr.api.spatial` and
-`android.software.xr.api.openxr`), which `LocalSpatialConfiguration.hasXrSpatialFeature` reads: an
-app then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
+An `xr` launch also reports the system features the Android XR emulator does: the Jetpack XR APIs
+(`android.software.xr.api.spatial` and `android.software.xr.api.openxr`), which
+`LocalSpatialConfiguration.hasXrSpatialFeature` reads, and the headset's input
+(`android.hardware.xr.input.controller`, `hand_tracking` and `eye_tracking`). The emulator gives
+the APIs versions (`spatial=1`, `openxr=65537`, OpenXR 1.1); the simulator's carry none. An app
+then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
 XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
-in Home Space. Full Space, `Subspace` / `SpatialPanel` layout, anchors and ARCore, and Meta's
-Spatial SDK (Quest apps, which need Horizon OS's native runtime) are not simulated.
+in Home Space. On the emulator the same request takes the app's task to Full Space
+(`full-space-managed`) with its configuration unchanged, and `SpatialPanel`s and `Orbiter`s become
+windows of their own placed in 3D. Full Space, `Subspace` / `SpatialPanel` layout, anchors and
+ARCore (the emulator image has no perception service either), and Meta's Spatial SDK (Quest apps,
+which need Horizon OS's native runtime) are not simulated.
 
 **Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
 display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
@@ -452,20 +494,34 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
 `samples/car` is a small app to try it on.
 
+A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
+where their coordinates fall relative to each other and labelled with the place's marker label (else
+the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
+`geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
+phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
+its end action leaves; anything else starts as an activity. Each is a `car` event, `op:
+"startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
+`action` and the `data`.
+
 Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
 at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
 `SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
-list or actions they have (a `PlaceListMapTemplate` or `PlaceListNavigationTemplate` draws its place
-list, not the map); alerts, the microphone and location from the host; the car hardware
-manager (`CarHardwareManager`: speed, fuel, sensors); `CarContext.startCarApp` (a "Navigate to…"
-action); and media apps (`MediaBrowserService`, which Android Auto draws itself). Host validation is
-the simulator's: it replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app
-that allow-lists Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read
-from its `ScreenManager` rather than through the library's serialization, which Robolectric's
-`__robo_data__` field on a `CarSpan` (`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService` runs its phone UI by default;
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); and media apps (`MediaBrowserService`, which
+Android Auto draws itself). Host validation is the simulator's: it replaces the app's
+`HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists Android Auto's and
+AAOS's signed hosts runs unchanged. The app's template is read from its `ScreenManager` rather than
+through the library's serialization, which Robolectric's `__robo_data__` field on a `CarSpan`
+(`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService`
+runs its phone UI by default;
 `--form-factor car` shows its car screen instead.
 
 ## The control channel
+
+Tests drive it through the [Python and Kotlin clients](TESTING.md), which add the UI helpers,
+event waits and device peers every app's tests need.
 
 With `--control stdio`, each line on stdin is one JSON command and each line on stdout is one JSON
 object; everything else the app and Robolectric print goes to stderr, and so does anything a native
@@ -509,6 +565,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `swipe` | `x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`? | `holdMs` holds still first, as a drag starts |
 | `touch` | `action` (`down` / `move` / `up`), `x`, `y`, `display`? | one pointer event, answered at once without settling: for relaying a person's touches as they happen (what the emulator gRPC endpoint of [`--adb`](#as-a-device-adb-and-android-studio) sends) |
 | `rotary` | `delta`? (-1), `count`? (1), `intervalMs`? (20) | turns a watch's crown: rotary-encoder `ACTION_SCROLL`s to the focused view; negative scrolls down. The scroll animates: `wait` a second or two before a `screenshot` |
+| `touchpad` | `gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`? | a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors)) |
 | `key` | `key` (`"BACK"`, `"ENTER"`, a code, or an array of them), `longPress`? | key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode) |
 | `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.onBackPressed` or `system` |
 | `text` | `text` | types into the focused field |
@@ -585,7 +642,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `update` | `apk`, `keepData`? (true), `settle`? (true) | another APK (a rebuild) in a fresh simulator JVM, as `adb install -r` |
 | `reload` | `full`?, `keepData`? (true), `settle`? (true) | with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload) |
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
-| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), and Play services' data for the app (`play-services.json`) |
+| `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `quit` | | exits |
 
 ### Runtime permissions

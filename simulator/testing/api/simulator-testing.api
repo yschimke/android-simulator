@@ -1,0 +1,97 @@
+public final class ee/schimke/composeai/simulator/testing/Characteristic {
+	public fun <init> (Ljava/lang/String;[Ljava/lang/String;[B)V
+	public synthetic fun <init> (Ljava/lang/String;[Ljava/lang/String;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getProperties ()[Ljava/lang/String;
+	public final fun getUuid ()Ljava/lang/String;
+	public final fun getValue ()[B
+}
+
+public final class ee/schimke/composeai/simulator/testing/EventLog {
+	public fun <init> ()V
+	public final fun add (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;)V
+}
+
+public final class ee/schimke/composeai/simulator/testing/GattPeripheral {
+	public fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;ILjava/util/List;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;ILjava/util/List;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advertise ()V
+	public final fun disconnect ()V
+	public final fun getAddress ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getReceived ()Ljava/util/List;
+	public final fun getRssi ()I
+	public final fun notify (Ljava/lang/String;[BJ)Z
+	public static synthetic fun notify$default (Lee/schimke/composeai/simulator/testing/GattPeripheral;Ljava/lang/String;[BJILjava/lang/Object;)Z
+	public final fun onWrite (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun onWrite$default (Lee/schimke/composeai/simulator/testing/GattPeripheral;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun outOfRange ()V
+	public final fun writes (Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun writes$default (Lee/schimke/composeai/simulator/testing/GattPeripheral;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/testing/Simulator : java/lang/AutoCloseable {
+	public static final field Companion Lee/schimke/composeai/simulator/testing/Simulator$Companion;
+	public static final field READY_TIMEOUT_MILLIS J
+	public fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/testing/EventLog;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/testing/EventLog;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun activity (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/lang/String;
+	public static synthetic fun activity$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun appErrors (I)Ljava/util/List;
+	public static synthetic fun appErrors$default (Lee/schimke/composeai/simulator/testing/Simulator;IILjava/lang/Object;)Ljava/util/List;
+	public final fun awaitEvent (Ljava/lang/String;IJLkotlin/jvm/functions/Function1;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun awaitEvent$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;IJLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+	public final fun awaitNotification (Ljava/lang/String;JLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun awaitNotification$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;JLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+	public final fun back (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public static synthetic fun back$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
+	public fun close ()V
+	public final fun command (Ljava/lang/String;[Lkotlin/Pair;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;J)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun command$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;[Lkotlin/Pair;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;JILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+	public final fun find (Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun find$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun getDevice ()Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+	public final fun getEvents ()Ljava/util/List;
+	public final fun getSession ()Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
+	public final fun mark ()I
+	public final fun nodes (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun nodes$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun notifications (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun notifications$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun onEvent (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun permissions ([Lkotlin/Pair;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun permissions$default (Lee/schimke/composeai/simulator/testing/Simulator;[Lkotlin/Pair;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+	public final fun screenshot (Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/io/File;
+	public static synthetic fun screenshot$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/io/File;
+	public final fun scrollTo (Ljava/lang/String;ILee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun scrollTo$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;ILee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun tap (Ljava/lang/String;Ljava/lang/Integer;ZZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public static synthetic fun tap$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Ljava/lang/Integer;ZZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
+	public final fun tapAt (IIZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public static synthetic fun tapAt$default (Lee/schimke/composeai/simulator/testing/Simulator;IIZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
+	public final fun texts (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun texts$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun touchpad (Ljava/lang/String;Ljava/lang/Integer;ZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun touchpad$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Ljava/lang/Integer;ZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+	public final fun typeText (Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
+	public static synthetic fun typeText$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
+	public final fun waitFor (Ljava/lang/String;JLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
+	public static synthetic fun waitFor$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;JLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun waitStill (ILee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun waitStill$default (Lee/schimke/composeai/simulator/testing/Simulator;ILee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
+}
+
+public final class ee/schimke/composeai/simulator/testing/Simulator$Companion {
+	public final fun getPLAY_SERVICES_NOISE ()Ljava/util/Set;
+	public final fun start (Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;J)Lee/schimke/composeai/simulator/testing/Simulator;
+	public final fun start (Ljava/io/File;Ljava/io/File;ZLjava/lang/String;IZLee/schimke/composeai/simulator/launch/AppSimulatorHost;J)Lee/schimke/composeai/simulator/testing/Simulator;
+	public static synthetic fun start$default (Lee/schimke/composeai/simulator/testing/Simulator$Companion;Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;JILjava/lang/Object;)Lee/schimke/composeai/simulator/testing/Simulator;
+	public static synthetic fun start$default (Lee/schimke/composeai/simulator/testing/Simulator$Companion;Ljava/io/File;Ljava/io/File;ZLjava/lang/String;IZLee/schimke/composeai/simulator/launch/AppSimulatorHost;JILjava/lang/Object;)Lee/schimke/composeai/simulator/testing/Simulator;
+}
+
+public final class ee/schimke/composeai/simulator/testing/SimulatorRule : org/junit/rules/TestRule {
+	public fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun apply (Lorg/junit/runners/model/Statement;Lorg/junit/runner/Description;)Lorg/junit/runners/model/Statement;
+	public final fun getSim ()Lee/schimke/composeai/simulator/testing/Simulator;
+}
+

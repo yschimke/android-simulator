@@ -562,6 +562,7 @@ public final class Session {
       case "longPress":
       case "swipe":
       case "rotary":
+      case "touchpad":
       case "key":
       case "text":
       case "back":
@@ -869,6 +870,8 @@ public final class Session {
         }
       case "touch":
         return touch(c);
+      case "touchpad":
+        return touchpad(c);
       case "scroll":
         return scroll(c);
       case "key":
@@ -975,7 +978,12 @@ public final class Session {
         checkPackage(c);
         return files.command(c);
       case "snapshotData":
-        return files.snapshot(new File(c.getString("to")).getAbsoluteFile());
+        {
+          File to = new File(c.getString("to")).getAbsoluteFile();
+          JSONObject snapshot = files.snapshot(to);
+          navigator.permissions.saveTo(to);
+          return snapshot;
+        }
       case "backup":
         checkPackage(c);
         return new AppBackup(app).command(c);
@@ -1445,6 +1453,76 @@ public final class Session {
             inject(
                 touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x2, y2), displayId));
     return new Protocol.Json().put("durationMs", duration).put("steps", steps).object();
+  }
+
+  /**
+   * A stroke on the AI glasses' touchpad ({@link GlassesTouchpad}): {@code gesture} ({@code tap},
+   * {@code swipe_forward}, {@code swipe_backward}, {@code swipe_up}, {@code swipe_down}), a stroke
+   * of its own from {@code x1}, {@code y1} to {@code x2}, {@code y2}, or a tap at {@code x}, {@code
+   * y}, in touchpad coordinates (X 0–1541, Y 0–296), over {@code durationMs} (150; a tap's is 50);
+   * {@code adb shell input touchnavigation tap|swipe} sends one. The {@code
+   * SOURCE_TOUCH_NAVIGATION} events go to the focused view of {@code display}'s focused window: by
+   * default the connected glasses' projected display, else the default display. A Glimmer list
+   * moves its focus on a swipe forward or backward and clicks the focused item on a tap.
+   */
+  private JSONObject touchpad(JSONObject c) throws JSONException {
+    int displayId = c.has("display") ? displays.target(c) : GlassesTouchpad.defaultDisplay();
+    boolean positioned = c.has("x1") || c.has("x");
+    String gesture = c.optString("gesture", positioned ? "" : "tap");
+    float[] stroke;
+    if (!gesture.isEmpty()) {
+      stroke = GlassesTouchpad.gesture(gesture);
+    } else if (c.has("x1")) {
+      stroke =
+          new float[] {
+            (float) c.getDouble("x1"),
+            (float) c.getDouble("y1"),
+            (float) c.getDouble("x2"),
+            (float) c.getDouble("y2")
+          };
+    } else {
+      float x = (float) c.getDouble("x");
+      float y = (float) c.getDouble("y");
+      stroke = new float[] {x, y, x, y};
+    }
+    boolean tap = stroke[0] == stroke[2] && stroke[1] == stroke[3];
+    long duration = Math.max(1, c.optLong("durationMs", tap ? 50 : 150));
+    int steps = tap ? 0 : Math.max(2, (int) (duration / 16));
+    int device = GlassesTouchpad.device(app, displayId);
+    long down = SystemClock.uptimeMillis();
+    inject(
+        GlassesTouchpad.event(device, down, down, MotionEvent.ACTION_DOWN, stroke[0], stroke[1]),
+        displayId);
+    for (int i = 1; i <= steps; i++) {
+      float f = i / (float) steps;
+      float x = stroke[0] + (stroke[2] - stroke[0]) * f;
+      float y = stroke[1] + (stroke[3] - stroke[1]) * f;
+      long at = duration * i / (steps + 1);
+      later(
+          at,
+          () ->
+              inject(
+                  GlassesTouchpad.event(
+                      device, down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x, y),
+                  displayId));
+    }
+    later(
+        duration,
+        () ->
+            inject(
+                GlassesTouchpad.event(
+                    device, down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, stroke[2],
+                    stroke[3]),
+                displayId));
+    return new Protocol.Json()
+        .put("gesture", gesture.isEmpty() ? "stroke" : gesture)
+        .put("display", displayId)
+        .put("x1", stroke[0])
+        .put("y1", stroke[1])
+        .put("x2", stroke[2])
+        .put("y2", stroke[3])
+        .put("durationMs", duration)
+        .object();
   }
 
   /**
