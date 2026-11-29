@@ -261,8 +261,9 @@ versions.
   ship native libraries (`survey`). `host-natives-watch.yml` runs it weekly; each `host-natives-<recipe>.yml`
   publishes a recipe when its tag is new, here and not already indexed from elsewhere (`released`).
   Both open their index changes as PRs. `host-natives-index.yml` closes an open index PR that adds
-  no archive main's index lacks (`new-urls`): a later PR merged its builds, or it records a rebuild
-  of a release main already names, at hashes that cannot match.
+  nothing to main's index (`adds`, from the PR's merge base): a later PR merged its changes, or it
+  only re-hashes a release main already names, at hashes that cannot match. New build IDs and
+  other metadata count as additions.
 - **Compatibility.** Every released CLI reads the same file, so a new field must be optional and
   every entry keeps a plain `library`. `HostNativesProvisionTest` parses the index with the first
   released CLI's model.

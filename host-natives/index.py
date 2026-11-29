@@ -25,9 +25,9 @@ Commands:
   index.py watch                add new versions (downloads them to hash or compare them)
   index.py add-release --dist <dir>
                                 record the host-natives tarballs in <dir>
-  index.py new-urls --head <json>
-                                the archive URLs another copy of the index (an index PR's) names
-                                that this one does not: none means that PR adds nothing new
+  index.py adds --base <json> --head <json>
+                                what an index PR (its index at [head], from [base], its merge base
+                                with main) adds to this index: none means it adds nothing
   index.py released <tag>       whether a build from release <tag> is indexed, from any repository
                                 (exit 0, printing its URL), so a recipe is not published again
   index.py survey [--out <md>]  the AndroidX menu: every AndroidX artifact whose AAR ships native
@@ -748,11 +748,42 @@ def urls(index: dict) -> set[str]:
     }
 
 
-def new_urls(index: dict, head: dict) -> list[str]:
-    """The archive URLs [head] names that [index] does not. An index PR with none adds nothing:
-    each archive it names is indexed already, at the hash main checked online, and one at another
-    hash is a rebuild of a published release that cannot be fetched at that hash."""
-    return sorted(urls(head) - urls(index))
+def facts(index: dict) -> set[tuple]:
+    """[index] as a set of facts, each one thing a PR can add: a library field, a build field, one
+    of a build's `androidBuildIds`, or one platform's entry (`("platform", library, version,
+    platform, url, the entry as JSON)`)."""
+    out: set[tuple] = set()
+    for library in index["libraries"]:
+        lib = label(library)
+        for key, value in library.items():
+            if key != "builds":
+                out.add(("library", lib, key, json.dumps(value, sort_keys=True)))
+        for build in library["builds"]:
+            version = build["version"]
+            for key, value in build.items():
+                if key == "androidBuildIds":
+                    out.update(("buildId", lib, version, i) for i in value)
+                elif key != "platforms":
+                    out.add(("build", lib, version, key, json.dumps(value, sort_keys=True)))
+            for platform, entry in build["platforms"].items():
+                out.add(("platform", lib, version, platform, entry["url"],
+                         json.dumps(entry, sort_keys=True)))
+    return out
+
+
+def adds(index: dict, base: dict, head: dict) -> list[str]:
+    """What an index PR whose branch holds [head], from [base] (its merge base with main), adds to
+    [index] (main's): each change it makes that main lacks. A change main already has does not
+    count, nor a new hash for an archive URL main names (a rebuild of a published release, which
+    cannot be fetched at that hash). None means the PR adds nothing."""
+    have = facts(index)
+    indexed = urls(index)
+    out = []
+    for fact in sorted(facts(head) - facts(base) - have, key=repr):
+        if fact[0] == "platform" and fact[4] in indexed:
+            continue
+        out.append(" ".join(str(part) for part in fact[:5]))
+    return out
 
 
 def released(index: dict, tag: str) -> str | None:
@@ -768,8 +799,9 @@ def main() -> int:
     sub.add_parser("watch")
     release = sub.add_parser("add-release")
     release.add_argument("--dist", type=Path, required=True)
-    new = sub.add_parser("new-urls")
-    new.add_argument("--head", type=Path, required=True)
+    adds_cmd = sub.add_parser("adds")
+    adds_cmd.add_argument("--base", type=Path, required=True)
+    adds_cmd.add_argument("--head", type=Path, required=True)
     tag = sub.add_parser("released")
     tag.add_argument("tag")
     survey_cmd = sub.add_parser("survey")
@@ -791,9 +823,9 @@ def main() -> int:
         return 1 if errors else 0
     if errors:
         return 1
-    if args.command == "new-urls":
-        for url in new_urls(index, load(args.head)):
-            print(url)
+    if args.command == "adds":
+        for line in adds(index, load(args.base), load(args.head)):
+            print(line)
         return 0
     if args.command == "released":
         url = released(index, args.tag)

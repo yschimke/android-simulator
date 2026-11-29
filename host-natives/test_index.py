@@ -322,7 +322,7 @@ class IndexPrs(unittest.TestCase):
         head = copy.deepcopy(base)
         for entry in self._graphics_path(head)["builds"][0]["platforms"].values():
             entry["sha256"] = "0" * 64
-        self.assertEqual(index.new_urls(base, head), [])
+        self.assertEqual(index.adds(base, base, head), [])
 
     def test_a_pr_with_a_new_archive_adds_it(self):
         base = index.load()
@@ -333,7 +333,28 @@ class IndexPrs(unittest.TestCase):
         for entry in build["platforms"].values():
             entry["url"] = url
         self._graphics_path(head)["builds"].append(build)
-        self.assertEqual(index.new_urls(base, head), [url])
+        self.assertTrue(index.adds(base, base, head))
+        self.assertTrue(all(url in line for line in index.adds(base, base, head)
+                            if line.startswith("platform")))
+
+    def test_a_pr_that_only_adds_build_ids_adds_them(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        build = self._graphics_path(head)["builds"][0]
+        build["androidBuildIds"] = [*build.get("androidBuildIds", []), "f" * 40]
+        self.assertEqual(index.adds(base, base, head),
+                         [f"buildId {index.label(self._graphics_path(head))} {build['version']} {'f' * 40}"])
+
+    def test_what_main_changed_since_the_pr_branched_is_not_the_prs(self):
+        base = index.load()
+        main = copy.deepcopy(base)
+        self._graphics_path(main)["release"]["note"] = "changed on main"
+        head = copy.deepcopy(base)
+        for entry in self._graphics_path(head)["builds"][0]["platforms"].values():
+            entry["sha256"] = "0" * 64
+        self.assertEqual(index.adds(main, base, head), [])
+        # and a change already merged into main is not new either
+        self.assertEqual(index.adds(main, base, main), [])
 
     def test_a_release_is_found_in_any_repository(self):
         idx = index.load()

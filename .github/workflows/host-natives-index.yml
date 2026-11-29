@@ -46,10 +46,10 @@ jobs:
       - name: Check every build in the index
         run: python3 host-natives/index.py check --online
 
-  # An index PR whose every archive main already names adds nothing (index.py new-urls): its builds
-  # merged through another PR, or it records a rebuild of a release main indexes at another hash,
-  # which can never pass the check above (#144). Close it, on each index change on main, weekly and
-  # by hand.
+  # An index PR that adds nothing to main's index (index.py adds: each change it made, from its
+  # merge base, is on main already, or is a new hash for an archive main names, a rebuild of a
+  # published release that can never pass the check above, #144). Build IDs and other metadata
+  # count as additions. Close it, on each index change on main, weekly and by hand.
   close-superseded:
     name: Close superseded index PRs
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -62,6 +62,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: true
+          fetch-depth: 0
       - name: Close index PRs that add nothing to main's index
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,17 +73,19 @@ jobs:
           while read -r number head; do
             # Only a comparison that ran says a PR adds nothing: one whose index cannot be read or
             # compared is kept open, for its own check to report.
-            if ! git fetch -q --depth 1 origin "$head" ||
+            if ! git fetch -q origin "$head" ||
+               ! base="$(git merge-base HEAD FETCH_HEAD)" ||
+               ! git show "$base:host-natives/index.json" > base.json ||
                ! git show FETCH_HEAD:host-natives/index.json > head.json ||
-               ! added="$(python3 host-natives/index.py new-urls --head head.json)"; then
+               ! added="$(python3 host-natives/index.py adds --base base.json --head head.json)"; then
               echo "::warning::#$number: could not compare its index with main's; keeping it"
               continue
             fi
             if [ -n "$added" ]; then
-              echo "#$number adds new builds; keeping it"
+              echo "#$number adds to the index; keeping it"
               continue
             fi
             echo "#$number adds nothing main's index does not name; closing it"
-            gh pr close "$number" --delete-branch --comment "Closed by \`host-natives-index.yml\`: every archive this PR names is already in \`host-natives/index.json\` on main (\`index.py new-urls\` finds none), so it adds nothing. Where its hashes differ, it records a rebuild of a release main already indexes, which cannot pass the online check."
+            gh pr close "$number" --delete-branch --comment "Closed by \`host-natives-index.yml\`: each change this PR makes to \`host-natives/index.json\` is on main already (\`index.py adds\` finds none), so it adds nothing. A new hash for an archive main already names is a rebuild of a published release, which cannot pass the online check."
           done
 
