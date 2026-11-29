@@ -860,9 +860,10 @@ device's browser stay:
   filters, so an OAuth redirect to the app's scheme (`rcha://auth-callback?code=…&state=…`) reaches
   the activity that takes it, AppAuth's `RedirectUriReceiverActivity` among them. An `intent:` URL is
   parsed as Chrome parses one, its component dropped. `{"cmd":"browser","cancel":true}` closes it with
-  nothing handed back, as backing out of the browser does. While the page is open the browser covers the app: its top activity is paused and stopped, and
-  comes back on `cancel` (AppAuth's `onResume` then reports the user cancelled), or under the activity
-  a returned URL starts. A caller that started the browser for a
+  nothing handed back, as backing out of the browser does. While any page is open the browser covers the app: its top activity is paused and stopped, and
+  comes back when the last page is cancelled (AppAuth's `onResume` then reports the user cancelled),
+  or under the activity a returned URL starts. A `url` none of the app's activities takes is an error
+  and leaves the page open, to answer again. A caller that started the browser for a
   result gets `RESULT_CANCELED` either way, which is what a browser returns. `answer` names the page,
   else the oldest open one; the events that follow are `op: return` (with `to`) and `op: closed`.
 

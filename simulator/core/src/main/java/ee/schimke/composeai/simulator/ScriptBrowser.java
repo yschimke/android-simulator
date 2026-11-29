@@ -46,8 +46,6 @@ final class ScriptBrowser {
     final Intent intent;
     final int requestCode;
     final Activity requester;
-    /** The app's activity the browser covered (stopped), or null when none was resumed. */
-    Navigator.Entry covered;
 
     Request(int id, Intent intent, int requestCode, Activity requester) {
       this.id = id;
@@ -61,6 +59,11 @@ final class ScriptBrowser {
   private final Protocol protocol;
   private final Navigator navigator;
   private final List<Request> pending = new ArrayList<>();
+  /**
+   * The app's activity the browser covered (stopped) when its first page opened, or null when none
+   * was resumed. It stays covered while any page is open.
+   */
+  private Navigator.Entry covered;
   private int nextId = 1;
 
   private ScriptBrowser(Application app, Protocol protocol, Navigator navigator) {
@@ -88,7 +91,7 @@ final class ScriptBrowser {
     // The browser is on screen now: the app's activity under it is paused and stopped, as a
     // Custom Tab or the browser's task covers it. AppAuth relies on that: the onResume after it
     // is how its AuthorizationManagementActivity learns the browser closed.
-    if (pending.size() == 1) request.covered = navigator.screenOff();
+    if (pending.size() == 1) covered = navigator.screenOff();
     protocol.event("browser", put(put(describe(request), "op", "open"), "waiting", true));
     return true;
   }
@@ -127,18 +130,44 @@ final class ScriptBrowser {
     JSONObject reply = describe(request);
     if (c.optBoolean("cancel", false)) {
       close(request);
-      // Backing out of the browser: the app's activity it covered comes back, as on a device.
-      navigator.screenOn(request.covered);
+      // Backing out of the browser's last page: the app's activity it covered comes back.
+      if (pending.isEmpty()) uncover();
       protocol.event("browser", put(describe(request), "op", "closed"));
       return reply.put("answer", "closed");
     }
     String url = c.getString("url");
     Intent link = linkIntent(url);
+    // Checked before the page closes, so an answer that cannot launch leaves it open to answer
+    // again: a link only the browser takes stays in the browser, and nothing here starts another
+    // app's activity.
+    if (!appHandles(link)) {
+      throw new IllegalArgumentException(
+          "no activity of " + app.getPackageName() + " handles " + url + "; the page stays open");
+    }
     // Closed first: the app's activity the link starts comes up over the app, not over a browser.
     close(request);
+    // The link's activity goes on top; the covered one stays under it, as it is on a device.
+    if (pending.isEmpty()) covered = null;
     protocol.event("browser", put(describe(request), "op", "return").put("to", url));
     JSONObject started = navigator.startActivity(link, -1);
     return reply.put("answer", "return").put("to", url).put("started", started);
+  }
+
+  /** Whether one of the app's own activities takes [link], as a browser's start would find it. */
+  private boolean appHandles(Intent link) {
+    if (link.getPackage() != null && !link.getPackage().equals(app.getPackageName())) return false;
+    for (ResolveInfo info : app.getPackageManager().queryIntentActivities(link, 0)) {
+      if (info.activityInfo != null && info.activityInfo.packageName.equals(app.getPackageName())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The app's activity the browser covered comes back. */
+  private void uncover() {
+    navigator.screenOn(covered);
+    covered = null;
   }
 
   /** The intent a browser starts for a link it does not open itself. */
