@@ -52,21 +52,30 @@ public final class AppSettings {
 
   /** A setting: its name in the command and its app op, if it has one. */
   public enum Setting {
-    UNRESTRICTED_BATTERY("unrestrictedBattery", null),
-    EXACT_ALARMS("exactAlarms", "android:schedule_exact_alarm"),
-    OVERLAY("overlay", AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW),
-    WRITE_SETTINGS("writeSettings", AppOpsManager.OPSTR_WRITE_SETTINGS),
-    INSTALL_UNKNOWN_APPS("installUnknownApps", "android:request_install_packages"),
-    ALL_FILES_ACCESS("allFilesAccess", "android:manage_external_storage"),
-    FULL_SCREEN_INTENT("fullScreenIntent", "android:use_full_screen_intent"),
-    NOTIFICATIONS("notifications", null);
+    UNRESTRICTED_BATTERY("unrestrictedBattery", null, 0),
+    EXACT_ALARMS("exactAlarms", "android:schedule_exact_alarm", 31),
+    OVERLAY("overlay", AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, 23),
+    WRITE_SETTINGS("writeSettings", AppOpsManager.OPSTR_WRITE_SETTINGS, 23),
+    INSTALL_UNKNOWN_APPS("installUnknownApps", "android:request_install_packages", 26),
+    ALL_FILES_ACCESS("allFilesAccess", "android:manage_external_storage", 30),
+    FULL_SCREEN_INTENT("fullScreenIntent", "android:use_full_screen_intent", 34),
+    NOTIFICATIONS("notifications", null, 0);
 
     final String id;
     final String op;
 
-    Setting(String id, String op) {
+    /** The API level its app op appeared in: an older platform has no such op to set. */
+    final int opSdk;
+
+    Setting(String id, String op, int opSdk) {
       this.id = id;
       this.op = op;
+      this.opSdk = opSdk;
+    }
+
+    /** Whether this platform has its app op. */
+    boolean hasOp() {
+      return op != null && Build.VERSION.SDK_INT >= opSdk;
     }
 
     /** The setting [id] names, or null. */
@@ -165,7 +174,7 @@ public final class AppSettings {
   public boolean set(Setting setting, boolean on) {
     if (read(setting) == on) return false;
     apply(app, setting, on);
-    if (setting.op != null) setOp(app, setting.op, on);
+    setOp(app, setting, on);
     broadcast(setting, on);
     protocol.event(
         "appSettings", new Protocol.Json().put("setting", setting.id).put("value", on).object());
@@ -304,12 +313,14 @@ public final class AppSettings {
     }
   }
 
-  private static void setOp(Application app, String op, boolean on) {
+  /** Sets [setting]'s app op, where this platform has it ({@link Setting#hasOp}). */
+  private static void setOp(Application app, Setting setting, boolean on) {
+    if (!setting.hasOp()) return;
     AppOpsManager ops = app.getSystemService(AppOpsManager.class);
     if (ops == null) return;
     ShadowAppOpsManager shadow = Shadow.extract(ops);
     shadow.setMode(
-        op,
+        setting.op,
         Process.myUid(),
         app.getPackageName(),
         on ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED);
@@ -349,15 +360,13 @@ public final class AppSettings {
     // Every setting's app op agrees with what the app reads: write settings and all-files access
     // denied until the user allows them, as on a device (Robolectric's app ops start allowed), and
     // the others as their own API answers at install.
-    setOp(app, Setting.WRITE_SETTINGS.op, false);
-    setOp(app, Setting.ALL_FILES_ACCESS.op, false);
-    setOp(app, Setting.OVERLAY.op, Settings.canDrawOverlays(app));
-    setOp(app, Setting.INSTALL_UNKNOWN_APPS.op, app.getPackageManager().canRequestPackageInstalls());
-    setOp(app, Setting.FULL_SCREEN_INTENT.op, fullScreenIntent);
+    setOp(app, Setting.WRITE_SETTINGS, false);
+    setOp(app, Setting.ALL_FILES_ACCESS, false);
+    setOp(app, Setting.OVERLAY, Settings.canDrawOverlays(app));
+    setOp(app, Setting.INSTALL_UNKNOWN_APPS, app.getPackageManager().canRequestPackageInstalls());
+    setOp(app, Setting.FULL_SCREEN_INTENT, fullScreenIntent);
     AlarmManager alarms = app.getSystemService(AlarmManager.class);
-    setOp(
-        app,
-        Setting.EXACT_ALARMS.op,
+    setOp(app, Setting.EXACT_ALARMS,
         Build.VERSION.SDK_INT < 31 || (alarms != null && alarms.canScheduleExactAlarms()));
     String from = System.getProperty(AppFiles.RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return;
@@ -370,7 +379,7 @@ public final class AppSettings {
         if (!saved.has(setting.id)) continue;
         boolean on = saved.getBoolean(setting.id);
         apply(app, setting, on);
-        if (setting.op != null) setOp(app, setting.op, on);
+        setOp(app, setting, on);
       }
       JSONObject channels = saved.optJSONObject("channels");
       if (channels != null) {

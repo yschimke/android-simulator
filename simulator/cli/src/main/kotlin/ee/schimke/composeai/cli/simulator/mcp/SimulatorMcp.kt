@@ -1369,7 +1369,11 @@ class SimulatorMcp(
           "finish; activities; startActivity {intent}; startService/stopService/bindService/" +
           "unbindService {intent}; services; broadcast {intent}; notifications; query {uri, " +
           "projection?, selection?, args?, sort?, limit?}; components; qualifiers {value: " +
-          "+land|+night|…}; permissions {policy?: grant|deny|ask, grant?, deny?, answer?, " +
+          "+land|+night|…}; appSettings {set?: {unrestrictedBattery|exactAlarms|overlay|" +
+          "writeSettings|installUnknownApps|allFilesAccess|fullScreenIntent|notifications: " +
+          "bool}, channels?: {<id>: none|min|low|default|high}} (the app's settings a " +
+          "device's Settings changes, as the app reads them; the reply names what changed); " +
+          "permissions {policy?: grant|deny|ask, grant?, deny?, answer?, " +
           "requestId?} (how the app's runtime permission requests are answered, granted by " +
           "default, as a device's permission controller does: already granted, not in the " +
           "manifest and denied twice are not asked; grant/deny name permissions and apply now " +
@@ -1485,7 +1489,7 @@ class SimulatorMcp(
           {"type":"object","required":["cmd"],"properties":{
             "simulator":{"type":"string","description":"Simulator id from simulator_launch; optional when only one runs."},
             "device":{"type":"string","description":"With a paired or multi-app (`install`) launch: which device or package runs the command (e.g. phone, watch, watch/<pkg>, or <pkg>)."},
-            "cmd":{"type":"string","enum":["info","hierarchy","find","tap","longPress","swipe","touch","key","back","text","launch","finish","activities","startActivity","startService","stopService","bindService","unbindService","services","broadcast","notifications","query","components","qualifiers","permissions","biometric","speech","credentials","clipboard","alarms","jobs","downloads","pick","assistant","appfunctions","wait","ping","dataLayer","companion","shell","settings","logcat","files","content","network","wifi","bluetooth","display","displays","resize","device","rotate","posture","fontScale","split","foreground","battery","location","timezone","forceStop","clearData","kill","recreate","savedState","snapshotData","getprop","package","packages","screen","ambient","tilt","wake","palm","sleep","playServices","home","drawer","shortcuts","shortcut","widgets","widget","picker","launcher","notification","ongoing","tiles","watchface","clock","health","weather","accel","quickSettings","rotary","zoom"]},
+            "cmd":{"type":"string","enum":["info","hierarchy","find","tap","longPress","swipe","touch","key","back","text","launch","finish","activities","startActivity","startService","stopService","bindService","unbindService","services","broadcast","notifications","query","components","qualifiers","permissions","appSettings","biometric","speech","credentials","clipboard","alarms","jobs","downloads","pick","assistant","appfunctions","wait","ping","dataLayer","companion","shell","settings","logcat","files","content","network","wifi","bluetooth","display","displays","resize","device","rotate","posture","fontScale","split","foreground","battery","location","timezone","forceStop","clearData","kill","recreate","savedState","snapshotData","getprop","package","packages","screen","ambient","tilt","wake","palm","sleep","playServices","home","drawer","shortcuts","shortcut","widgets","widget","picker","launcher","notification","ongoing","tiles","watchface","clock","health","weather","accel","quickSettings","rotary","zoom"]},
             "text":{"type":"string"},"textContains":{"type":"string"},"desc":{"type":"string"},"descContains":{"type":"string"},
             "resourceId":{"type":"string"},"cls":{"type":"string"},"clickable":{"type":"boolean"},"index":{"type":"integer"},
             "x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},
@@ -1496,6 +1500,8 @@ class SimulatorMcp(
             "policy":{"type":"string","enum":["grant","deny","accept","reject","ask","succeed","cancel","auto"],"description":"permissions: grant|deny|ask; wifi/bluetooth/companion: accept|reject|ask; biometric: ask|succeed|cancel; speech/pick: ask|cancel; credentials: auto|ask|cancel"},"grant":{"type":"array","items":{"type":"string"}},"deny":{"type":"array","items":{"type":"string"}},"reset":{"type":"boolean"},
             "command":{"type":"string","description":"shell: an adb shell command line"},
             "op":{"type":"string"},"namespace":{"type":"string","enum":["system","secure","global"]},
+            "set":{"type":"object","description":"appSettings: settings to change, each a boolean (unrestrictedBattery, exactAlarms, overlay, writeSettings, installUnknownApps, allFilesAccess, fullScreenIntent, notifications)"},
+            "channels":{"type":"object","description":"appSettings: a notification channel id to its importance: none|min|low|default|high"},
             "path":{"type":"string"},"to":{"type":"string"},"from":{"type":"string"},"recursive":{"type":"boolean"},
             "values":{"type":"object"},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
             "wifi":{"type":"boolean"},"airplane":{"type":"boolean"},"data":{"type":["boolean","string"],"description":"network: mobile data on/off; dataLayer: payload bytes, base64"},

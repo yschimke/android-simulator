@@ -225,7 +225,7 @@ public class AppSettingsTest {
     assertFalse("no USE_FULL_SCREEN_INTENT in its manifest", settings.read(AppSettings.Setting.FULL_SCREEN_INTENT));
     // Each app op agrees with what its setting reads, so either check gives the same answer.
     for (AppSettings.Setting setting : AppSettings.Setting.values()) {
-      if (setting.op == null) continue;
+      if (!setting.hasOp()) continue;
       int expected = settings.read(setting) ? AppOpsManager.MODE_ALLOWED : AppOpsManager.MODE_ERRORED;
       assertEquals(setting.id, expected, op(setting.op));
     }

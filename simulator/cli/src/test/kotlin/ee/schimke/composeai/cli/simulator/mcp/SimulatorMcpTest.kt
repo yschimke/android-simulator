@@ -263,6 +263,15 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `the command schema has the app settings command and its arguments`() {
+    val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
+    val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
+    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    assertThat(cmds).contains("appSettings")
+    assertThat(properties.keys).containsAtLeast("set", "channels")
+  }
+
+  @Test
   fun `the command schema accepts the screen and Play services states`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
