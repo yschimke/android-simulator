@@ -52,9 +52,9 @@ jobs:
             platform: linux-x86_64
             container: quay.io/pypa/manylinux_2_28_x86_64
             timeout: ${{ inputs.linux-timeout }}
-          # One universal (arm64 + x86_64) dylib, built with Apple's toolchain.
+          # Apple silicon only (arm64), built with Apple's toolchain; Intel Macs are not supported.
           - runner: macos-latest
-            platform: macos-universal
+            platform: macos-arm64
             container: ''
             timeout: ${{ inputs.macos-timeout }}
     steps:
@@ -175,11 +175,8 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux-x86_64
-          # Each slice of the universal dylib, on its own architecture.
           - runner: macos-latest
-            platform: macos-universal
-          - runner: macos-15-intel
-            platform: macos-universal
+            platform: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -239,11 +236,9 @@ jobs:
         include:
           - runner: ubuntu-latest
             platform: linux-x86_64
-          # Each slice of the universal dylib, on its own architecture, over ANGLE on Metal.
+          # Over ANGLE on Metal.
           - runner: macos-latest
-            platform: macos-universal
-          - runner: macos-15-intel
-            platform: macos-universal
+            platform: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,9 +310,9 @@ jobs:
             library: librive-android.so
             files: ''
             cache: linux-x86_64
-          # The universal library's arm64 slice; the simulator picks its host's. ANGLE beside it.
+          # Apple silicon, with ANGLE beside the library.
           - runner: macos-latest
-            platform: macos-universal
+            platform: macos-arm64
             library: librive-android.dylib
             files: ./libEGL.dylib ./libGLESv2.dylib
             cache: macos-arm64

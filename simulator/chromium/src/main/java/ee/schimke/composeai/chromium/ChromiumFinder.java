@@ -80,7 +80,6 @@ public final class ChromiumFinder {
           "chrome-headless-shell-linux64/chrome-headless-shell",
           "chrome-linux/headless_shell",
           "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-          "chrome-headless-shell-mac-x64/chrome-headless-shell",
           "chrome-mac/headless_shell",
           "chrome-headless-shell-win64/chrome-headless-shell.exe");
 

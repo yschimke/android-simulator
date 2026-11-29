@@ -61,6 +61,21 @@ class Validate(unittest.TestCase):
         errors = index.validate(bad)
         self.assertEqual(len(errors), 4, errors)
 
+    def test_keeps_intel_mac_rows_published_before_they_were_dropped(self):
+        entry = {"url": "https://x/a.jar", "sha256": "a" * 64, "entry": "lib.dylib"}
+        idx = {
+            "schema": index.SCHEMA,
+            "libraries": [
+                {
+                    "library": "x",
+                    "artifact": "a:b",
+                    "builds": [{"version": "1.0.0", "platforms": {"macos-x86_64": entry}}],
+                }
+            ],
+        }
+        self.assertEqual(index.validate(idx), [])
+        self.assertNotIn("macos-x86_64", index.PLATFORMS)
+
 
 class Retries(unittest.TestCase):
     """A rate-limited public host is retried, not taken for a missing archive."""
@@ -124,6 +139,7 @@ class Watch(unittest.TestCase):
                         "since": "2.5.0",
                         "entries": {
                             "linux-x86_64": "natives/linux_x64/libsqliteJni.so",
+                            # Intel Macs are not supported: watch adds no build for them.
                             "macos-x86_64": "natives/osx_x64/libsqliteJni.dylib",
                         },
                     },
@@ -131,7 +147,7 @@ class Watch(unittest.TestCase):
                 }
             ],
         }
-        data = jar("natives/linux_x64/libsqliteJni.so")
+        data = jar("natives/linux_x64/libsqliteJni.so", "natives/osx_x64/libsqliteJni.dylib")
         added = index.watch(
             idx,
             fetch_versions=lambda repo, art: ["2.4.0", "2.5.0", "2.6.0-alpha01", "2.6.0"],
@@ -151,7 +167,32 @@ class Watch(unittest.TestCase):
 
 
 class AddRelease(unittest.TestCase):
-    def test_records_both_mac_architectures_from_the_universal_tarball(self):
+    def test_records_apple_silicon_from_an_arm64_tarball(self):
+        idx = copy.deepcopy(index.load())
+        for library in idx["libraries"]:
+            if library.get("release", {}).get("recipe") == "graphics-path":
+                library["builds"] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            props = (
+                "recipe=graphics-path\ntag=host-natives-graphics-path-1.0.1\n"
+                "platform=macos-arm64\nlibrary=androidx.graphics.path\n"
+                "artifact=androidx.graphics:graphics-path\nversion=1.0.1\n"
+                "file=libandroidx.graphics.path.dylib\n"
+            )
+            data = tarball(
+                {"host-natives.properties": props, "libandroidx.graphics.path.dylib": "x"}
+            )
+            (dist / "host-natives-graphics-path-1.0.1-macos-arm64.tar.gz").write_bytes(data)
+            added = index.add_release(idx, dist)
+        self.assertEqual(
+            added, ["androidx.graphics.path 1.0.1 macos-arm64 from host-natives-graphics-path-1.0.1"]
+        )
+        library = next(l for l in idx["libraries"] if l["library"] == "androidx.graphics.path")
+        self.assertEqual(set(library["builds"][0]["platforms"]), {"macos-arm64"})
+        self.assertEqual(index.validate(idx), [])
+
+    def test_records_only_apple_silicon_from_a_universal_tarball(self):
         idx = copy.deepcopy(index.load())
         # Independent of what the checked-in index already lists for graphics-path.
         for library in idx["libraries"]:
@@ -170,14 +211,15 @@ class AddRelease(unittest.TestCase):
             )
             (dist / "host-natives-graphics-path-1.0.1-macos-universal.tar.gz").write_bytes(data)
             added = index.add_release(idx, dist)
-        self.assertEqual(len(added), 2, added)
+        self.assertEqual(len(added), 1, added)
         library = next(l for l in idx["libraries"] if l["library"] == "androidx.graphics.path")
         build = library["builds"][0]
         self.assertEqual(build["version"], "1.0.1")
-        self.assertEqual(set(build["platforms"]), {"macos-arm64", "macos-x86_64"})
+        # Intel Macs are not supported: the x86_64 slice is not indexed.
+        self.assertEqual(set(build["platforms"]), {"macos-arm64"})
         self.assertEqual(
             build["platforms"]["macos-arm64"]["url"],
-            "https://github.com/yschimke/compose-ai-tools/releases/download/"
+            "https://github.com/yschimke/android-simulator/releases/download/"
             "host-natives-graphics-path-1.0.1/host-natives-graphics-path-1.0.1-macos-universal.tar.gz",
         )
         self.assertEqual(index.validate(idx), [])
@@ -193,7 +235,7 @@ class AddRelease(unittest.TestCase):
             dist = Path(tmp)
             props = (
                 "recipe=filament\ntag=host-natives-filament-1.77.3-r3\n"
-                "platform=macos-universal\nlibrary=filament-jni\n"
+                "platform=macos-arm64\nlibrary=filament-jni\n"
                 "artifact=com.google.android.filament:filament-android\nversion=1.77.3\n"
                 "file=libfilament-jni.dylib\nextra=libEGL.dylib libGLESv2.dylib\n"
             )
@@ -205,13 +247,12 @@ class AddRelease(unittest.TestCase):
                     "libGLESv2.dylib": "x",
                 }
             )
-            (dist / "host-natives-filament-1.77.3-macos-universal.tar.gz").write_bytes(data)
+            (dist / "host-natives-filament-1.77.3-macos-arm64.tar.gz").write_bytes(data)
             index.add_release(idx, dist)
         library = next(l for l in idx["libraries"] if l["library"] == "filament-jni")
-        for platform in ("macos-arm64", "macos-x86_64"):
-            entry = library["builds"][0]["platforms"][platform]
-            self.assertEqual(entry["entry"], "libfilament-jni.dylib")
-            self.assertEqual(entry["files"], ["libEGL.dylib", "libGLESv2.dylib"])
+        entry = library["builds"][0]["platforms"]["macos-arm64"]
+        self.assertEqual(entry["entry"], "libfilament-jni.dylib")
+        self.assertEqual(entry["files"], ["libEGL.dylib", "libGLESv2.dylib"])
         self.assertEqual(index.validate(idx), [])
 
     def test_files_only_come_out_of_a_tarball(self):
