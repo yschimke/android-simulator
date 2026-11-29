@@ -5,6 +5,7 @@ import ee.schimke.composeai.simulator.DeviceProviders;
 import ee.schimke.composeai.simulator.DeviceServices;
 import ee.schimke.composeai.simulator.Navigator;
 import ee.schimke.composeai.simulator.SimulatorHooks;
+import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
@@ -179,15 +180,37 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
   /**
    * The system services Robolectric has no fetcher for, which a device always has: {@code
    * AppFunctionManager} (API 36), whose calls {@link SimulatorShadowAppFunctionManager} answers.
+   * And one {@code LocationManager} for every context, as a device has one location service:
+   * Robolectric keeps providers and fixes per instance, and a {@code ContextImpl} caches its own,
+   * so a fix the {@code location} command gives the application's would not reach a service's or a
+   * car app's {@code CarContext}.
    */
   @Implementation
   @Override
   protected Object getSystemService(String name) {
+    if (Context.LOCATION_SERVICE.equals(name)) return locationManager(name);
     Object service = super.getSystemService(name);
     if (service == null && "app_function".equals(name) && Build.VERSION.SDK_INT >= 36) {
       service = appFunctionManager();
     }
     return service;
+  }
+
+  private static Object location;
+  private static Object locationApp;
+
+  /** The launch's one {@code LocationManager}: the first context to ask creates it. */
+  private Object locationManager(String name) {
+    Object app = RuntimeEnvironment.getApplication();
+    synchronized (SimulatorShadowContextImpl.class) {
+      if (location == null || locationApp != app) {
+        Object created = super.getSystemService(name);
+        if (created == null) return null;
+        location = created;
+        locationApp = app;
+      }
+      return location;
+    }
   }
 
   private static Object appFunctions;

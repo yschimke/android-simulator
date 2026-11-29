@@ -549,7 +549,9 @@ A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
 number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
 ([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
-is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+is what `hierarchy` and `find` read. As a car's host does, it shows the first 6 rows and places,
+the place list's content limit an app reads from `ConstraintManager` (the car library's default:
+the simulator's host does not answer it), and says on stderr how many it left out. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
 phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
@@ -684,7 +686,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
-| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers |
+| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
@@ -1039,8 +1041,9 @@ device`, below. `--browser <mode>` picks another:
   quitting) cancels it: the app comes back as the screen and keyguard allow, and AppAuth reports the
   user cancelled. Popups
   (`window.open`, `target=_blank`) are tabs too, with their `opener`. It works with `--control stdio`,
-  with `--desktop` (where it takes the links the host's default browser would get), and with neither
-  (the events then go to stderr). The browser is found and started as below ([Chromium](#chromium)).
+  with `--desktop` (where it takes the links the host's default browser would get), with a one-app
+  `--scenario` (its events go to the scenario's), and with none of them (the events then go to
+  stderr). The browser is found and started as below ([Chromium](#chromium)).
 
   `browser` events report each tab by its number, `tab`, from 1: `op: open` (`url`, `opener`?,
   `headless`), `navigate` (the top frame's `url`), `return` (`to`, the `intent` started, `ok`, and
@@ -1779,6 +1782,84 @@ if __name__ == "__main__":
     sim.serve()                 # until the simulator ends it
 ```
 
+### Scenarios
+
+`--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and
+any snapshots) to `--report-dir` (default `build/compose-previews/scenario/<name>`), and exits 2
+when a step fails. The watch face steps are [below](#wear-system-ui);
+a phone app's flow reads like the Python client's, and a fixture's peer plays the device:
+
+```yaml
+# beside MeshCore's fixture (samples/scenarios/meshcore/pair_companion.yaml takes it from --state)
+name: meshcore-pair-companion
+state: ../fixtures/companion.yaml          # fixtures, relative to this file
+groups:
+  open-ble-scanner:
+    - tap: BLE
+    - tap: { label: Grant permission, optional: true }
+steps:
+  - permissions: { policy: grant }
+  - include: open-ble-scanner
+  - waitFor: { label: MeshCore-SIM1, timeoutMs: 30000 }
+  - tap: Connect
+  - waitFor: { label: SimNode, timeoutMs: 40000 }
+  - waitFor: Alice
+    snapshot: connected
+    expect:
+      shown: [SimNode, Alice]
+      events.contains: { event: gatt, op: write }
+```
+
+- **A step** is a control command (`{cmd: wait, until: still}`), a shorthand naming one
+  (`permissions`, `bluetooth`, `usb`, `peer`, `location`, `network`, `battery`, `notification`,
+  …), or one of the steps below, with `device` (and `display`) to aim it, then `snapshot` and
+  `expect`.
+- **Labels** follow the clients' rules: a node's text, else its content description, else a text
+  or description containing it. `tap: Connect` taps the first match and waits for the screen to
+  settle; `tap: { label: Connect, index: -1 }` taps the last (a card's button after its title of
+  the same text), `optional: true` does nothing when the label isn't shown, and `settle: false`
+  doesn't wait. A selector (`{ resourceId: username }`, `text`, `desc`, `textContains`,
+  `descContains`, `cls`, `clickable`) stands in for a label anywhere. A `tap` with a point or a
+  selector and none of those keys is the `tap` command, as before.
+- **`waitFor`** polls, letting the app run half a second between looks, until a label is shown
+  (`waitFor: SimNode`), or gone (`{ label: Connecting, gone: true }`), or an event has come
+  (`{ event: gatt, op: write }`: its other keys must match; `new: true` counts only events after
+  the step started). `timeoutMs` defaults to 20 s; a failure says what the screen shows. The step's
+  result (the nodes, or the event) is `last` for `expect`.
+- **`expect`** without a `status.` key never asks for `watchface status`: `shown` / `notShown`
+  (a label, a selector or a list), `appErrors` (the app's `error` events, Google Play services'
+  startup service intents left out, matched like any value: `0`, `"< 2"`), `info.<path>` (the
+  `info` command: `info.activity`), `last.<path>` and `events.contains`.
+- **`browser`** works the page in the launch's [browser mode](#the-browser---browser): `url`,
+  `cancel` and `answer` go to the `browser` command (in `script`, `url` answers the page with the
+  redirect, `rcha://auth-callback?code=…`); `fill: <element>, value: …` and `click: <element>`
+  fill and click, in `host` through the CLI's browser command (a CSS selector, or `text=Log in`)
+  and in `device` as taps and text on the device's browser screen (a label or selector); `op`
+  passes any `host` operation through; `waitFor: open` (or `{ op: return }`) waits for that
+  `browser` event. A scenario runs with `--browser none` unless it (`browser: device`), a fixture's
+  `launch` or the command line asks for a mode.
+- **`include`** inlines steps: a group of the file's `groups`, another scenario file's `steps`
+  (relative to this one), `{ file: common.yaml, group: sign-in }`, or a list. A `device` beside it
+  aims each included step that names none. A cycle is an error.
+- **Setup keys**: `state` adds `--state` fixtures (before the command line's), and `launch` sets
+  flags as a fixture's `launch` does (`browser` is short for `launch: { browser: … }`). The command
+  line wins over the scenario, and the scenario over its fixtures.
+- **`matrix`** runs the scenario once per combination, each in a launch of its own with its report
+  in `<report-dir>/<cell>` (`phone-de-DE-1.3-dark`), and writes `<report-dir>/report.json` listing
+  the cells; it exits 2 if any failed.
+
+  ```yaml
+  matrix:
+    device: [phone, tablet]       # --device
+    locale: [en-US, de-DE]        # the qualifiers command, once the app is up: +de-rDE
+    fontScale: [1.0, 1.3]         # --font-scale
+    theme: [light, dark]          # the qualifiers command: +notnight / +night
+  ```
+
+  `device` and `fontScale` are launch flags, so the app starts with them; `locale` and `theme` are
+  configuration changes made once the app is ready, as a person changing them in Settings, since
+  `--qualifiers` are the display's. A matrix axis can't also be given on the command line.
+
 ### Home screen and widgets
 
 The home screen is an activity in the app's process, as nothing else could host the app's widgets
@@ -2351,7 +2432,8 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   `expect` (dotted paths into `last` — the step's command result — `status` (`watchface op:status`)
   and `events`, matched by value, `#RRGGBB±tol`, `"> 0.1"`-style comparisons, `contains`,
   `events.contains` and `frame.changedFrom` / `unchangedFrom` / `litPixelRatio` / `regionColor`).
-  It writes `report.json` and exits 2 on any failed step. Full architecture and protocol details
+  It writes `report.json` and exits 2 on any failed step; a phone app's steps (labels, `waitFor`,
+  `browser`, `include`, `matrix`) are in [Scenarios](#scenarios). Full architecture and protocol details
   live in
   [`design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md`](design/SIMULATOR_WEAR_WATCHFACE_SCENARIOS.md).
 
