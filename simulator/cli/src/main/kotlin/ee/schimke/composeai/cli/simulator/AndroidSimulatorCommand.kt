@@ -1971,7 +1971,13 @@ class AndroidSimulatorCommand(
       }
     val hasWatch = devices.any(LaunchTopology::isWatch)
     fun optionsOf(app: LaunchTopology.App): Options {
-      var own = deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+      var own =
+        deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
+          // A device --app named picks its devices: section; one the launcher named (phone,
+          // watch) goes by the app's form factor, as a lone launch does.
+          .copy(
+            stateDevice = app.device.takeIf { d -> topology.any { it.named && it.device == d } },
+          )
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
         own =
@@ -2217,6 +2223,11 @@ class AndroidSimulatorCommand(
     val playServices: String? = null,
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
     val state: String? = null,
+    /**
+     * The `--app` device this JVM is (its `devices:` state section); else from [dataLayer] or the
+     * form factor.
+     */
+    val stateDevice: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
@@ -2919,7 +2930,13 @@ class AndroidSimulatorCommand(
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
-      options.state?.let { properties["composeai.simulator.state"] = it }
+      // The shared sections and this JVM's device's: an --app device, else the form factor's.
+      val stateDevice =
+        options.stateDevice
+          ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
+      StateFiles.forDevice(options.state, stateDevice)?.let {
+        properties["composeai.simulator.state"] = it
+      }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }

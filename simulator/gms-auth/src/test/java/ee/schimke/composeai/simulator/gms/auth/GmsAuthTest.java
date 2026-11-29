@@ -227,4 +227,12 @@ public class GmsAuthTest {
     LaunchState.load(new JSONObject("{\"auth\":{\"action\":\"sms\",\"message\":\"1\"}}"));
     GmsAuth.installForTest(null, queue::add);
   }
+
+  @Test
+  public void theRequestIdIsNotTheAccountId() throws Exception {
+    JSONObject reply = auth.command(new JSONObject().put("id", 7).put("email", "e@example.com"));
+    assertEquals(GmsAuth.DEFAULT_USER_ID, reply.getString("userId"));
+    reply = auth.command(new JSONObject().put("id", 8).put("userId", "u-42"));
+    assertEquals("u-42", reply.getString("userId"));
+  }
 }

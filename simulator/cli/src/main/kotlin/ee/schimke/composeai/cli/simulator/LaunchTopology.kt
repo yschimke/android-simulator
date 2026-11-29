@@ -18,9 +18,15 @@ internal object LaunchTopology {
 
   /**
    * One app of the topology, on [device]. A [lazy] app (`--apps`) is installed but its simulator is
-   * started only when something needs it.
+   * started only when something needs it. [named] when `--app` named its device, rather than the
+   * launcher calling it `phone` or `watch` for the APK argument, `--pair` or `--install`.
    */
-  data class App(val device: String, val apk: File, val lazy: Boolean = false)
+  data class App(
+    val device: String,
+    val apk: File,
+    val lazy: Boolean = false,
+    val named: Boolean = false,
+  )
 
   /** A device name: lower case, a letter first; `watch` or `watch-…` is a Wear OS watch. */
   private val DEVICE = Regex("[a-z][a-z0-9-]*")
@@ -35,7 +41,7 @@ internal object LaunchTopology {
     require(DEVICE.matches(device)) {
       "--app's device is a lower-case name, as phone, watch or tablet; not $device"
     }
-    return App(device, File(spec.substring(colon + 1)).absoluteFile)
+    return App(device, File(spec.substring(colon + 1)).absoluteFile, named = true)
   }
 
   fun isWatch(device: String): Boolean = device == "watch" || device.startsWith("watch-")

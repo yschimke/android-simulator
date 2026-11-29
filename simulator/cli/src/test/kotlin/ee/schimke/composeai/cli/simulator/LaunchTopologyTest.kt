@@ -17,6 +17,7 @@ class LaunchTopologyTest {
     val parsed = LaunchTopology.parse("watch:/tmp/w.apk")
     assertEquals("watch", parsed.device)
     assertEquals(File("/tmp/w.apk"), parsed.apk)
+    assertTrue(parsed.named)
     assertFailsWith<IllegalArgumentException> { LaunchTopology.parse("/tmp/w.apk") }
     assertFailsWith<IllegalArgumentException> { LaunchTopology.parse("Phone:/tmp/w.apk") }
   }

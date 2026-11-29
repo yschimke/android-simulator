@@ -764,6 +764,54 @@ class LaunchCommandTest {
   }
 
   @Test
+  fun `each simulator JVM gets the shared state and its own device's`() {
+    val state =
+      """{"schema":"android-simulator-state/v1","battery":[{"level":50}],""" +
+        """"devices":{"watch":{"battery":[{"level":20}]}}}"""
+    fun property(
+      formFactor: String,
+      dataLayer: AndroidSimulatorCommand.DataLayerNode?,
+      stateDevice: String? = null,
+    ) =
+      AndroidSimulatorCommand.simulatorCommand(
+          java = File("java"),
+          classpath = emptyList(),
+          apk = File("app.apk"),
+          classes = emptyList(),
+          options =
+            AndroidSimulatorCommand.Options(
+              sdk = 35,
+              qualifiers = AndroidSimulatorCommand.DEFAULT_QUALIFIERS,
+              fontScale = null,
+              headless = true,
+              control = true,
+              installProviders = true,
+              formFactor = formFactor,
+              state = state,
+              dataLayer = dataLayer,
+              stateDevice = stateDevice,
+            ),
+          robolectricProperties = emptyMap(),
+          robolectricJvmArgs = emptyList(),
+        )
+        .single { it.startsWith("-Dcomposeai.simulator.state=") }
+        .removePrefix("-Dcomposeai.simulator.state=")
+    val watch = property(ApkFormFactor.WEAR.id, null)
+    assertTrue(""""level":20""" in watch, watch)
+    assertFalse("devices" in watch, watch)
+    val phone = property(ApkFormFactor.PHONE.id, null)
+    assertFalse(""""level":20""" in phone, phone)
+    // The launcher's own name for a device (its Data Layer node) is not an --app name: the form
+    // factor decides, so a car app beside --install apps is still `car`.
+    val implicit =
+      property(ApkFormFactor.PHONE.id, AndroidSimulatorCommand.DataLayerNode(0, "watch"))
+    assertFalse(""""level":20""" in implicit, implicit)
+    // An --app device's name wins over the form factor, with or without a Data Layer node.
+    val lone = property(ApkFormFactor.PHONE.id, null, stateDevice = "watch")
+    assertTrue(""""level":20""" in lone, lone)
+  }
+
+  @Test
   fun `a Play services state becomes a system property, and installed is the default`() {
     fun command(playServices: String?) =
       AndroidSimulatorCommand.simulatorCommand(

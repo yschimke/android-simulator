@@ -550,7 +550,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `id`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
@@ -1128,6 +1128,28 @@ whatever a command sets can be preset. The file is JSON or YAML (the subset scen
 field. A section for a command the device lacks (`auth` on an image without Google Play services,
 `widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
 a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+A file can pull in others and keep state per device:
+
+```yaml
+# paired.yaml
+include: [shared/signed-in.yaml]    # relative to this file; merged first, so this file wins
+battery: { level: 60 }
+devices:
+  watch:                            # only the watch's simulator
+    battery: { level: 15 }
+    auth: { signedIn: false }
+```
+
+`include` takes a path or a list, resolved against the including file; a cycle is an error.
+`devices` maps a device's name to sections for it alone, applied after the shared ones: an
+[`--app`](#devices-and-their-apps) device's name, else `watch` for a Wear app and the form factor
+(`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
+resolved sections only, and rejects either key.
+
+The control channel's `id` is the request's, on every command, so `auth` names the account's id
+`userId`; `billing` `addProduct`, `maps` `tapMarker` and `cast` `addDevice` still read their own
+`id`, so send those without a request id, or use `cast`'s `deviceId`.
 
 The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
 `gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,

@@ -37,9 +37,15 @@ public final class GmsMaps {
   private final Executor main;
   private final AtomicInteger nextId = new AtomicInteger(1);
 
-  private volatile double cameraLat = 37.4220;
-  private volatile double cameraLng = -122.0841;
-  private volatile float cameraZoom = 12f;
+  /** Where the camera starts unless the {@code maps} command or {@code --state} moves it. */
+  public static final double DEFAULT_CAMERA_LAT = 37.4220;
+
+  public static final double DEFAULT_CAMERA_LNG = -122.0841;
+  public static final float DEFAULT_CAMERA_ZOOM = 12f;
+
+  private volatile double cameraLat = DEFAULT_CAMERA_LAT;
+  private volatile double cameraLng = DEFAULT_CAMERA_LNG;
+  private volatile float cameraZoom = DEFAULT_CAMERA_ZOOM;
   private volatile float cameraTilt = 0f;
   private volatile float cameraBearing = 0f;
   private volatile int mapType = MAP_TYPE_NORMAL;
@@ -510,7 +516,7 @@ public final class GmsMaps {
     switch (action) {
       case "clear":
         clearOverlays();
-        setCamera(37.4220, -122.0841, 12f, 0f, 0f);
+        setCamera(DEFAULT_CAMERA_LAT, DEFAULT_CAMERA_LNG, DEFAULT_CAMERA_ZOOM, 0f, 0f);
         mapType = MAP_TYPE_NORMAL;
         return describe();
       case "tap":
