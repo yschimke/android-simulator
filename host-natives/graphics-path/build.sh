@@ -29,12 +29,13 @@ if [[ "$platform" == linux-* ]]; then
 else
   lib="$out/lib$library.dylib"
   "${CXX:-clang++}" "${common[@]}" -I "$JAVA_HOME/include/darwin" \
-    -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 \
+    -arch arm64 -mmacosx-version-min=11.0 \
     -Wl,-exported_symbol,_JNI_OnLoad -install_name "@rpath/lib$library.dylib" \
     -o "$lib" "${sources[@]}" >&2
-  exported="$(nm -gU -arch arm64 "$lib" | awk '{ print $3 }' | sed 's/^_//')"
-  [[ "$(lipo -archs "$lib")" == *arm64* && "$(lipo -archs "$lib")" == *x86_64* ]] || {
-    echo "host-natives: $lib is not a universal arm64 + x86_64 binary" >&2
+  exported="$(nm -gU "$lib" | awk '{ print $3 }' | sed 's/^_//')"
+  # Apple silicon only: Intel Macs are not supported.
+  [[ "$(lipo -archs "$lib")" == arm64 ]] || {
+    echo "host-natives: $lib is $(lipo -archs "$lib"), not arm64 alone" >&2
     exit 1
   }
 fi

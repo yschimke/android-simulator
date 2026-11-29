@@ -16,9 +16,12 @@ Each [release](https://github.com/yschimke/android-simulator/releases/latest) ha
 |---|---|
 | `android-simulator-<version>-linux-x64.deb` | Debian and Ubuntu: `/opt/android-simulator`, with `android-simulator` on the `PATH` |
 | `android-simulator-<version>-windows-x64.msi` | Windows: `Program Files\android-simulator\android-simulator.exe` |
-| `android-simulator-<version>-macos-arm64.dmg` | macOS on Apple silicon: `android-simulator.app` (on an Intel Mac, use the `.tar.gz`) |
-| `android-simulator-<version>.tar.gz` | any OS with Java 21: `bin/android-simulator` |
+| `android-simulator-<version>-macos-arm64.dmg` | macOS on Apple silicon: `android-simulator.app` |
+| `android-simulator-<version>.tar.gz` | any supported OS with Java 21: `bin/android-simulator` |
 | `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
+
+The simulator runs on Linux, Windows and Apple silicon Macs. Intel Macs are not supported: there is
+no installer or host native library build for them.
 
 The installers bring their own Java 21, which runs the simulator too. Every way needs an Android
 SDK platform for the simulator's `android.jar`, which no installer can carry (the SDK's license

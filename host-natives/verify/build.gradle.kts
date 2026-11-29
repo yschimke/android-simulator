@@ -11,7 +11,7 @@ val hostNativesDir: File =
   (findProperty("hostNativesDir") as String?)?.let(::File)
     ?: rootDir.resolve(
       "../build/graphics-path/" +
-        if (System.getProperty("os.name").startsWith("Mac")) "macos-universal" else "linux-x86_64"
+        if (System.getProperty("os.name").startsWith("Mac")) "macos-arm64" else "linux-x86_64"
     )
 
 // Robolectric fetches android-all itself, outside Gradle's repositories, so the private Maven cache

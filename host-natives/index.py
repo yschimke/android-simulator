@@ -59,12 +59,19 @@ SCHEMA = "compose-preview-host-natives/v1"
 RELEASE_REPO = "yschimke/compose-ai-tools"
 
 # What `HostNativesProvision.platformToken` maps a host onto.
-PLATFORMS = ("linux-x86_64", "linux-arm64", "macos-arm64", "macos-x86_64", "windows-x86_64")
+PLATFORMS = ("linux-x86_64", "linux-arm64", "macos-arm64", "windows-x86_64")
+
+# Platforms the index still has builds for but nothing adds to: Intel Macs, which are not supported.
+# Their rows from before stay, as they are what released CLIs read; `watch` and `add-release` never
+# write one.
+RETIRED_PLATFORMS = ("macos-x86_64",)
 
 # Which index platforms one host-natives tarball serves.
 RELEASE_PLATFORMS = {
     "linux-x86_64": ("linux-x86_64",),
-    "macos-universal": ("macos-arm64", "macos-x86_64"),
+    "macos-arm64": ("macos-arm64",),
+    # Tarballs built before Intel Macs were dropped: universal (arm64 + x86_64), indexed for arm64.
+    "macos-universal": ("macos-arm64",),
 }
 
 STABLE_RE = re.compile(r"^\d+(\.\d+)*$")
@@ -174,7 +181,7 @@ def validate(index: dict) -> list[str]:
                 errors.append(f"{where} {v}: androidBuildIds must be lowercase hex")
             for platform, entry in build.get("platforms", {}).items():
                 at = f"{where} {v} {platform}"
-                if platform not in PLATFORMS:
+                if platform not in PLATFORMS + RETIRED_PLATFORMS:
                     errors.append(f"{at}: unknown platform")
                 if not entry.get("url", "").startswith("https://"):
                     errors.append(f"{at}: url must be https")
@@ -381,6 +388,8 @@ def watch(index: dict, fetch_versions=maven_versions, fetch_bytes=fetch) -> list
             sha = hashlib.sha256(data).hexdigest()
             platforms = {}
             for platform, template in upstream["entries"].items():
+                if platform not in PLATFORMS:
+                    continue
                 entry = template.replace("{version}", version)
                 if entry in names:
                     platforms[platform] = {"url": url, "sha256": sha, "entry": entry}
