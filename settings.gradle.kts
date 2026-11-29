@@ -149,6 +149,10 @@ include(":samples:watchface")
 // simulator.
 include(":samples:car")
 
+// A Google Maps app (a MapView with markers, a polyline and a circle) for the simulator's maps and
+// `--map-tiles`, not part of the published simulator.
+include(":samples:maps")
+
 // A phone app and a watch app of one package, paired over the Wearable Data Layer: the fixtures for
 // the paired and bundle tests (`AppSimulatorLauncherTest`), not part of the published simulator.
 include(":samples:datalayer-phone")

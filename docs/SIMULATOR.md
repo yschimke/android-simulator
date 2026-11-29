@@ -1482,7 +1482,8 @@ same on every machine, offline and in CI. `--map-tiles osm` draws OpenStreetMap'
 them instead (`--map-tiles https://tiles.example.com/{z}/{x}/{y}.png` another Web-Mercator tile
 server's, `--map-tiles none` the grid). The camera is the map's own: a `GoogleMap`'s target, zoom and
 bearing (its world 256·2^zoom px wide, as Google Maps' is), and for the car map a view fitted to the
-places. `MAP_TYPE_NONE` stays blank.
+places. `MAP_TYPE_NONE` stays blank. [`samples/maps`](../samples/maps/README.md) is a `MapView` app
+to try it on, and `samples/car`'s "Places" screen the car map.
 
 Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
 each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
