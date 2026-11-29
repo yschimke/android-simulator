@@ -76,6 +76,9 @@ final class Har {
             .put("encoding", "base64");
       }
     }
+    if (decoded.truncated()) {
+      content.put("comment", "decoded body truncated at " + HttpInspector.MAX_BODY + " bytes");
+    }
     if (e.responseTruncated()) {
       content.put("comment", "truncated at " + HttpInspector.MAX_BODY + " bytes");
     }

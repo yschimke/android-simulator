@@ -251,6 +251,14 @@ The scenario runner (`--scenario`) is watch-face shaped today. For phone apps it
 
 **Depends**: T1's label rules (shared). **Done when**: MeshCore's pairing flow is expressible as a
 scenario plus its peer (T3).
+**Status**: done (this PR). `tap` / `waitFor` / `expect: shown` on labels, `waitFor` events,
+`browser` (`script` / `host` / `device`; `--browser host` now takes a one-app `--scenario`),
+`include` with `groups`, `state` / `launch` / `browser` setup keys, and `matrix` (one launch per
+cell). `samples/scenarios/meshcore/pair_companion.yaml` with MeshCore's `companion.yaml` fixture
+and its radio peer passes against the debug APK (scan, connect, `SimNode`, `Alice`); a
+`theme × locale × fontScale` matrix, `host` and `device` browser steps also ran for real.
+Still to do: moving the scenario into meshcore-mobile's `scripts/simulator/` (T9); `script`-mode
+`browser` steps are unit-tested only (no app here opens a sign-in page).
 
 ### T7. Device control from instrumentation tests
 
@@ -516,6 +524,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | an instrumentation test had no way to run simulator commands (`UiAutomation.executeShellCommand` reached only the adb shell translation) | fixed, T7 (`SimulatorDevice`) |
 | simulator | the browser mode can't change during a run: a suite that needs `device` for one test runs all of them with it | open |
 | simulator | SIMULATOR.md names `samples/android-instrumented` as the suite CI runs through `simulatorDebugAndroidTest`; this repo has no such sample, and CI ran no instrumented suite before `samples/usb` | open |
+| simulator | every scenario snapshot, and every `expect` with `events.contains`, sent `watchface status`, a command a phone doesn't have | fixed, T6 |
+| simulator | `--browser host` refused `--scenario` | fixed, T6 |
+| simulator | device browser: the toolbar keeps the title the page loaded with; a later `document.title` change doesn't show | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
 | Confetti | the shipped phone APK has no `CarAppService` (only `automotiveApp` declares it), so a release build can't reach the car UI | open |

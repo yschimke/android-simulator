@@ -104,9 +104,15 @@ public final class NetworkInspectorWindow {
     return area;
   }
 
-  /** From OkHttp's threads: coalesced onto the event thread. */
+  /**
+   * From OkHttp's threads: coalesced onto the event thread, at most one refresh per timer period.
+   * Not restarted while pending, so steady traffic still refreshes the table.
+   */
   private void refreshSoon() {
-    SwingUtilities.invokeLater(refresh::restart);
+    SwingUtilities.invokeLater(
+        () -> {
+          if (!refresh.isRunning()) refresh.start();
+        });
   }
 
   private void refreshNow() {
