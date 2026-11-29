@@ -427,6 +427,41 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a launch cancelled during its first screenshot closes its simulator`() {
+    val child = AtomicReference<Process>()
+    // Ready at once, then never answers: the initial screenshot capture is still waiting.
+    val stalled =
+      SimulatorMcp(
+        start = { _, _ ->
+          ProcessBuilder(
+              "bash",
+              "-c",
+              "echo '{\"event\":\"ready\",\"package\":\"com.example\"}'; sleep 60",
+            )
+            .start()
+            .also(child::set)
+        },
+        readyTimeoutMs = 10_000,
+        bridgeFile = null,
+        initialScreenshotTimeoutMs = 2_000L,
+      )
+    runBlocking {
+      val call = async {
+        stalled.handle(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+      }
+      while (child.get() == null) delay(20)
+      delay(500)
+      call.cancelAndJoin()
+    }
+    assertThat(child.get().isAlive).isFalse()
+    val result = runBlocking {
+      stalled.handle(SimulatorMcp.COMMAND, buildJsonObject { put("cmd", "info") })!!
+    }
+    assertThat((result.content.first() as ContentBlock.Text).text).contains("No simulator")
+    stalled.shutdown()
+  }
+
+  @Test
   fun `a missing apk is refused before anything starts`() {
     val result = call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", "/no/such.apk") })
     assertThat(result.isError).isTrue()
