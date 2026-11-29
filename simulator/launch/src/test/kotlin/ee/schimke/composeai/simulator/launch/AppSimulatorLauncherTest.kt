@@ -805,7 +805,21 @@ class AppSimulatorLauncherTest {
                 },
               )
             }
-            awaitTrue("the client's notification never reached :remote", timeoutMillis = 30_000) {
+            // The client's two alarms, which hold :remote's PendingIntents: fired now, as the
+            // system fires an alarm when it is due.
+            repeat(2) {
+              session.command(
+                client,
+                buildJsonObject {
+                  put("cmd", "alarms")
+                  put("fire", "next")
+                },
+              )
+            }
+            awaitTrue(
+              "the client's notification and alarms never reached :remote",
+              timeoutMillis = 30_000,
+            ) {
               val dump =
                 session.command(
                   remote,
@@ -821,7 +835,9 @@ class AppSimulatorLauncherTest {
                   (it.jsonObject["message"] as JsonPrimitive).content
                 }
               "RemoteReceiver com.example.multi:remote from a notification" in messages &&
-                "heard service from an action" in messages
+                "heard service from an action" in messages &&
+                "RemoteReceiver com.example.multi:remote from an alarm" in messages &&
+                "heard service from an alarm" in messages
             }
           }
         tap(client, "Open document")

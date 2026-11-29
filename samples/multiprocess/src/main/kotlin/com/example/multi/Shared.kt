@@ -88,9 +88,10 @@ class SharedService : Service() {
 
 /**
  * Exported, in `:remote`: `call("who")` answers with its process and caller; `call("heard")` with
- * what [Shared.heard] holds; `call("pending")` with `:remote`'s PendingIntents, a broadcast to its
- * [RemoteReceiver] and a start of [SharedService]; `call("sameSigner")` with whether this app holds
- * the interop vault's signature permission, which it, of another signer, must not.
+ * what [Shared.heard] holds; `call("pending")` with `:remote`'s PendingIntents, broadcasts to its
+ * [RemoteReceiver] and starts of [SharedService], for another app's notification and alarms;
+ * `call("sameSigner")` with whether this app holds the interop vault's signature permission, which
+ * it, of another signer, must not.
  */
 class SharedProvider : ContentProvider() {
   override fun onCreate() = true
@@ -123,6 +124,25 @@ class SharedProvider : ContentProvider() {
               context,
               2,
               Intent(context, SharedService::class.java).putExtra("text", "from an action"),
+              PendingIntent.FLAG_IMMUTABLE,
+            ),
+          )
+          // And two for another app's alarms.
+          putParcelable(
+            "alarmBroadcast",
+            PendingIntent.getBroadcast(
+              context,
+              3,
+              Intent(context, RemoteReceiver::class.java).putExtra("text", "from an alarm"),
+              PendingIntent.FLAG_IMMUTABLE,
+            ),
+          )
+          putParcelable(
+            "alarmService",
+            PendingIntent.getService(
+              context,
+              4,
+              Intent(context, SharedService::class.java).putExtra("text", "from an alarm"),
               PendingIntent.FLAG_IMMUTABLE,
             ),
           )
