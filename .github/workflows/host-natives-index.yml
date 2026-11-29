@@ -45,3 +45,38 @@ jobs:
         run: python3 host-natives/test_index.py -v
       - name: Check every build in the index
         run: python3 host-natives/index.py check --online
+
+  # An index PR whose every archive main already names adds nothing (index.py new-urls): its builds
+  # merged through another PR, or it records a rebuild of a release main indexes at another hash,
+  # which can never pass the check above (#144). Close it, on each index change on main, weekly and
+  # by hand.
+  close-superseded:
+    name: Close superseded index PRs
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - name: Close index PRs that add nothing to main's index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh pr list --state open --base main --limit 100 --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("agent/host-natives-index-")) | "\(.number) \(.headRefName)"' |
+          while read -r number head; do
+            git fetch -q --depth 1 origin "$head"
+            git show FETCH_HEAD:host-natives/index.json > head.json
+            if [ -n "$(python3 host-natives/index.py new-urls --head head.json)" ]; then
+              echo "#$number adds new builds; keeping it"
+              continue
+            fi
+            echo "#$number adds nothing main's index does not name; closing it"
+            gh pr close "$number" --delete-branch --comment "Closed by \`host-natives-index.yml\`: every archive this PR names is already in \`host-natives/index.json\` on main (\`index.py new-urls\` finds none), so it adds nothing. Where its hashes differ, it records a rebuild of a release main already indexes, which cannot pass the online check."
+          done
+

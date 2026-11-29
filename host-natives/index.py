@@ -25,6 +25,11 @@ Commands:
   index.py watch                add new versions (downloads them to hash or compare them)
   index.py add-release --dist <dir>
                                 record the host-natives tarballs in <dir>
+  index.py new-urls --head <json>
+                                the archive URLs another copy of the index (an index PR's) names
+                                that this one does not: none means that PR adds nothing new
+  index.py released <tag>       whether a build from release <tag> is indexed, from any repository
+                                (exit 0, printing its URL), so a recipe is not published again
   index.py survey [--out <md>]  the AndroidX menu: every AndroidX artifact whose AAR ships native
                                 libraries, any upstream host build of it, and whether the index has
                                 it; written to host-natives/ANDROIDX.md
@@ -733,6 +738,28 @@ def render_survey(rows: list[dict], index: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def urls(index: dict) -> set[str]:
+    """Every archive URL [index] names."""
+    return {
+        entry["url"]
+        for library in index["libraries"]
+        for build in library["builds"]
+        for entry in build["platforms"].values()
+    }
+
+
+def new_urls(index: dict, head: dict) -> list[str]:
+    """The archive URLs [head] names that [index] does not. An index PR with none adds nothing:
+    each archive it names is indexed already, at the hash main checked online, and one at another
+    hash is a rebuild of a published release that cannot be fetched at that hash."""
+    return sorted(urls(head) - urls(index))
+
+
+def released(index: dict, tag: str) -> str | None:
+    """An indexed archive URL from release [tag], in any repository, or None."""
+    return next((url for url in sorted(urls(index)) if f"/releases/download/{tag}/" in url), None)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="command", required=True)
@@ -741,6 +768,10 @@ def main() -> int:
     sub.add_parser("watch")
     release = sub.add_parser("add-release")
     release.add_argument("--dist", type=Path, required=True)
+    new = sub.add_parser("new-urls")
+    new.add_argument("--head", type=Path, required=True)
+    tag = sub.add_parser("released")
+    tag.add_argument("tag")
     survey_cmd = sub.add_parser("survey")
     survey_cmd.add_argument("--out", type=Path, default=SURVEY)
     args = ap.parse_args()
@@ -760,6 +791,15 @@ def main() -> int:
         return 1 if errors else 0
     if errors:
         return 1
+    if args.command == "new-urls":
+        for url in new_urls(index, load(args.head)):
+            print(url)
+        return 0
+    if args.command == "released":
+        url = released(index, args.tag)
+        if url:
+            print(url)
+        return 0 if url else 1
     if args.command == "survey":
         rows = survey()
         args.out.write_text(render_survey(rows, index))

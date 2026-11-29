@@ -259,7 +259,10 @@ versions.
   unchanged (`watch`), records new releases (`add-release`), and regenerates
   [`host-natives/ANDROIDX.md`](../../host-natives/ANDROIDX.md), the menu of AndroidX artifacts that
   ship native libraries (`survey`). `host-natives-watch.yml` runs it weekly; each `host-natives-<recipe>.yml`
-  publishes a recipe when its tag is new. Both open their index changes as PRs.
+  publishes a recipe when its tag is new, here and not already indexed from elsewhere (`released`).
+  Both open their index changes as PRs. `host-natives-index.yml` closes an open index PR that adds
+  no archive main's index lacks (`new-urls`): a later PR merged its builds, or it records a rebuild
+  of a release main already names, at hashes that cannot match.
 - **Compatibility.** Every released CLI reads the same file, so a new field must be optional and
   every entry keeps a plain `library`. `HostNativesProvisionTest` parses the index with the first
   released CLI's model.

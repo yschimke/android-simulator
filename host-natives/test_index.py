@@ -313,6 +313,36 @@ def aar(classes: dict[str, bytes], natives: tuple[str, ...] = ()) -> bytes:
     return outer.getvalue()
 
 
+class IndexPrs(unittest.TestCase):
+    def _graphics_path(self, idx):
+        return next(lib for lib in idx["libraries"] if lib.get("release", {}).get("recipe") == "graphics-path")
+
+    def test_a_pr_that_only_rehashes_indexed_archives_adds_nothing(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        for entry in self._graphics_path(head)["builds"][0]["platforms"].values():
+            entry["sha256"] = "0" * 64
+        self.assertEqual(index.new_urls(base, head), [])
+
+    def test_a_pr_with_a_new_archive_adds_it(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        build = copy.deepcopy(self._graphics_path(head)["builds"][0])
+        build["version"] = "9.9.9"
+        url = "https://github.com/yschimke/android-simulator/releases/download/t/new.tar.gz"
+        for entry in build["platforms"].values():
+            entry["url"] = url
+        self._graphics_path(head)["builds"].append(build)
+        self.assertEqual(index.new_urls(base, head), [url])
+
+    def test_a_release_is_found_in_any_repository(self):
+        idx = index.load()
+        url = next(iter(self._graphics_path(idx)["builds"][0]["platforms"].values()))["url"]
+        tag = url.split("/releases/download/")[1].split("/")[0]
+        self.assertEqual(index.released(idx, tag), url)
+        self.assertIsNone(index.released(idx, "host-natives-graphics-path-0.0.0"))
+
+
 class NativeApi(unittest.TestCase):
     def test_lists_only_native_methods(self):
         cls = class_file(
