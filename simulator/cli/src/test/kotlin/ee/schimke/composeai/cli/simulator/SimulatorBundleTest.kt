@@ -110,12 +110,11 @@ class SimulatorBundleTest {
     val bundle =
       SimulatorBundle.write(File(dir, "app.simapp"), apkWithCode(), classesJar(), manifest())
 
-    assertNull(bundle.mismatch("conv", "android-36", "reloc"))
-    val platform = assertNotNull(bundle.mismatch("conv", "android-37", "reloc"))
-    assertTrue("converted for android-36" in platform, platform)
-    assertTrue("android-simulator bundle code.apk -o app.simapp" in platform, platform)
-    assertNotNull(bundle.mismatch("other", "android-36", "reloc"))
-    assertNotNull(bundle.mismatch("conv", "android-36", "other"))
+    assertNull(bundle.mismatch("conv", "reloc"))
+    val converter = assertNotNull(bundle.mismatch("other", "reloc"))
+    assertTrue("another simulator's converter" in converter, converter)
+    assertTrue("android-simulator bundle code.apk -o app.simapp" in converter, converter)
+    assertNotNull(bundle.mismatch("conv", "other"))
   }
 
   @Test
@@ -158,5 +157,32 @@ class SimulatorBundleTest {
       listOf("/apks/app-debug.apk", "--bundle-out", "app-debug.simapp"),
       AndroidSimulatorCommand.bundleCommandLine(listOf("/apks/app-debug.apk")),
     )
+  }
+
+  @Test
+  fun systemAppsAreTheBundlesThisSimulatorRuns() {
+    val lib = File(dir, "lib-apps").also { it.mkdirs() }
+    SimulatorBundle.write(File(lib, "clock.simapp"), apkWithCode(), classesJar(), manifest())
+    SimulatorBundle.write(
+      File(lib, "old.simapp"),
+      apkWithCode(),
+      classesJar(),
+      manifest().copy(packageName = "com.example.old", converter = "older"),
+    )
+    File(lib, "broken.simapp").mkdirs()
+    File(lib, "broken.simapp/bundle.json").writeText("{}")
+    File(lib, "notes").mkdirs()
+    val warnings = mutableListOf<String>()
+
+    val usable = SystemAppBundles.usable(lib, "conv", "reloc") { warnings += it }
+
+    assertEquals(listOf("com.example"), usable.map { it.manifest.packageName })
+    assertEquals(2, warnings.size, warnings.joinToString("\n"))
+    assertTrue(
+      warnings.any { "old.simapp" in it && "another simulator" in it },
+      warnings.toString(),
+    )
+    assertTrue(warnings.any { "broken.simapp" in it }, warnings.toString())
+    assertEquals(emptyList(), SystemAppBundles.usable(null, "conv", "reloc") {})
   }
 }

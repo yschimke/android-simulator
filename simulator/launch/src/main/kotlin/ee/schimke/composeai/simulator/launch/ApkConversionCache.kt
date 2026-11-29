@@ -309,13 +309,13 @@ public class ApkConversionCache(
       stamp(converterJars, "${platformJar.parentFile?.name}/${platformJar.length()}")
 
     /**
-     * [converterStamp] with the platform named by its API level alone (`android-36`), not the size
-     * of the SDK revision installed: a prebuilt bundle's classes (`.simapp`) are valid on any
-     * machine with the same converter and platform level, where a cache entry is only valid on the
-     * one that made it.
+     * [converterStamp] without the platform: what a prebuilt bundle (`.simapp`) checks. The
+     * platform jar only resolves supertypes for the converter's frames, and a conversion already
+     * runs on Robolectric's `android-all` for `--sdk`, not on the jar it was converted against, so
+     * a bundle made against one platform is as valid elsewhere as a cache entry is.
      */
-    public fun portableConverterStamp(converterJars: List<File>, platformJar: File): String =
-      stamp(converterJars, platformOf(platformJar))
+    public fun portableConverterStamp(converterJars: List<File>): String =
+      stamp(converterJars, "portable")
 
     /** The platform [platformJar] belongs to, by its directory: `android-36`. */
     public fun platformOf(platformJar: File): String =

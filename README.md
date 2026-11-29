@@ -48,6 +48,8 @@ own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
 - `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and module assembly.
 - `simulator/cli` — `android-simulator` CLI, supervisor, pool, paired launch, live reload,
   scenario runner, virtual ADB/gRPC device, DWF runtime resolver, and `HostNativesProvision`.
+- `system-apps/` — real apps standing in for those an emulator comes with (a clock, Settings),
+  bundled ahead of time into the release's `lib-apps/`.
 - `host-natives/` — desktop host builds of Android native libraries (`graphics-path`, `filament`,
   `rive`) and their index.
 

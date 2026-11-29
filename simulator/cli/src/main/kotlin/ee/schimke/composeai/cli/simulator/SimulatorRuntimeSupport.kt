@@ -139,6 +139,20 @@ internal object SimulatorRuntimeSupport {
     }
   }
 
+  /**
+   * A sidecar directory of the CLI install that holds something other than jars (`lib-apps/`), in
+   * [locateSidecarJars]' order; null when there is none.
+   */
+  fun locateSidecarDir(sidecarName: String): File? {
+    val appHome = System.getProperty("composeai.cli.appHome") ?: System.getenv("APP_HOME")
+    return listOfNotNull(
+        System.getProperty(sidecarSysprop(sidecarName))?.let { File(it) },
+        appHome?.let { File(it, sidecarName) },
+        inferSidecarFromClasspath(sidecarName),
+      )
+      .firstOrNull { it.isDirectory }
+  }
+
   /** Human-readable description of where [locateSidecarJars] looked, for error messages. */
   fun sidecarSearchDescription(sidecarName: String): String {
     val sysprop = sidecarSysprop(sidecarName)
@@ -166,6 +180,7 @@ internal object SimulatorRuntimeSupport {
       "lib-usage-psi" -> "composeai.cli.libUsagePsiDir"
       "lib-simulator" -> "composeai.cli.libSimulatorDir"
       "lib-dex2jar" -> "composeai.cli.libDex2jarDir"
+      "lib-apps" -> "composeai.cli.libAppsDir"
       else -> "composeai.cli.${sidecarName.replace('-', '.')}Dir"
     }
 

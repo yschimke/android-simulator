@@ -19,8 +19,8 @@ import kotlinx.serialization.json.Json
  *
  * `android-simulator bundle <app.apk>` makes one, and every place that takes an APK takes one. A
  * bundle is never converted again: it carries no dex. It runs only on a simulator whose converter
- * and shared libraries are the ones that made it, and on the same platform level, which a release's
- * own bundles always are; any other simulator refuses it ([mismatch]), saying how to rebuild it.
+ * and shared libraries are the ones that made it, which a release's own bundles always are; any
+ * other simulator refuses it ([mismatch]), saying how to rebuild it.
  */
 internal data class SimulatorBundle(val dir: File, val manifest: Manifest) {
 
@@ -41,9 +41,11 @@ internal data class SimulatorBundle(val dir: File, val manifest: Manifest) {
     /** The APK (or split set) the bundle was made from, by name, and its SHA-256. */
     val source: String,
     val sourceSha256: String,
-    /** The converter's stamp, with the platform by its level ([portable][converter]). */
+    /**
+     * The converter's stamp, without the platform (`ApkConversionCache.portableConverterStamp`).
+     */
     val converter: String,
-    /** The platform the classes were converted against: `android-36`. */
+    /** The platform the classes were converted against (`android-36`), for the record. */
     val platform: String,
     /** The stamp of the shared libraries the relocation decision was made against. */
     val relocation: String,
@@ -56,14 +58,12 @@ internal data class SimulatorBundle(val dir: File, val manifest: Manifest) {
   )
 
   /**
-   * Why this bundle cannot run on a simulator whose converter, platform and shared libraries have
-   * the stamps given; null when it can.
+   * Why this bundle cannot run on a simulator whose converter and shared libraries have the stamps
+   * given; null when it can. The platform it was converted against is recorded, not checked: a
+   * conversion runs on Robolectric's `android-all`, whatever `android.jar` made it.
    */
-  fun mismatch(converter: String, platform: String, relocation: String): String? {
+  fun mismatch(converter: String, relocation: String): String? {
     val reasons = buildList {
-      if (manifest.platform != platform) {
-        add("it was converted for ${manifest.platform}, and this simulator uses $platform")
-      }
       if (manifest.converter != converter) add("it was converted by another simulator's converter")
       if (manifest.relocation != relocation) {
         add("it was made against another simulator's shared libraries")

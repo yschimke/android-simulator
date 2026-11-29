@@ -724,14 +724,14 @@ class AndroidSimulatorCommand(
     }
     val bundlePlatform = ApkConversionCache.platformOf(androidJar)
     val bundleConverter =
-      ApkConversionCache.portableConverterStamp(converterJars + providedTestJars, androidJar)
+      ApkConversionCache.portableConverterStamp(converterJars + providedTestJars)
     val bundleRelocation = LibraryRelocations.stamp(relocationRuntime, null)
     /** A prebuilt bundle's classes, as they are: nothing converted, nothing relocated. */
     fun bundledConversion(bundle: SimulatorBundle, context: Conversion?): Conversion {
       if (context != null) {
         fail("a test APK runs against an app's APK, not a bundle: give --instrument the app's APK")
       }
-      bundle.mismatch(bundleConverter, bundlePlatform, bundleRelocation)?.let { fail(it) }
+      bundle.mismatch(bundleConverter, bundleRelocation)?.let { fail(it) }
       val entry =
         ApkConversionCache.Entry(bundle.classesJar, bundle.manifest.conversion, cached = true)
       return Conversion(bundle.apk, entry, 0, relocated = bundle.manifest.relocated)
@@ -1709,6 +1709,36 @@ class AndroidSimulatorCommand(
     // and without an activity, long enough to tell its label and launcher icons; then exit.
     if (appDir != null && "--index" in args)
       finish(indexApps(appDir, options, ::conversionOf, ::supervise))
+    // The release's system apps (lib-apps/): on a phone of several apps, or with --system-apps.
+    val systemAppsAsked = "--system-apps" in args
+    val systemAppsOff = "--no-system-apps" in args
+    if (systemAppsAsked) {
+      val clash =
+        listOfNotNull(
+          "--adb".takeIf { adb },
+          "--instrument".takeIf { instrumentApk != null },
+          "--desktop".takeIf { desktop },
+          "--data-layer".takeIf { args.flagValue("--data-layer") != null },
+          "--system-apps' --no-system-apps".takeIf { systemAppsOff },
+        )
+      if (clash.isNotEmpty()) {
+        fail("--system-apps installs apps beside this one; drop ${clash.joinToString(", ")}")
+      }
+      if (primaryDevice == WATCH) fail("--system-apps installs a phone's apps; this is a watch")
+    }
+    val systemApps by lazy {
+      SystemAppBundles.usable(SystemAppBundles.dir(), bundleConverter, bundleRelocation) {
+        System.err.println("compose-preview android-simulator: $it")
+      }
+    }
+    fun wantsSystemApps(apps: List<LaunchTopology.App>): Boolean =
+      !systemAppsOff &&
+        !LaunchTopology.isWatch(apps.first().device) &&
+        !adb &&
+        instrumentApk == null &&
+        !desktop &&
+        args.flagValue("--data-layer") == null &&
+        (systemAppsAsked || apps.size > 1 || appSpecs.isNotEmpty() || appDir != null)
     val apps = buildList {
       add(
         if (positional == null && appSpecs.isNotEmpty()) appSpecs.first()
@@ -1727,6 +1757,19 @@ class AndroidSimulatorCommand(
       for (app in dirApps) {
         if (app.packageName in present) continue
         add(LaunchTopology.App(first.device, appDir!!.apk(app).absoluteFile, lazy = true))
+      }
+      // The system apps, as the directory's are: installed, started only when needed, and never
+      // over an app of the same package the launch already has.
+      if (wantsSystemApps(this)) {
+        val installed = filter { it.device == first.device }.map { ApkFormFactor.packageOf(it.apk) }
+        val added = systemApps.filter { it.manifest.packageName !in installed }
+        added.forEach { add(LaunchTopology.App(first.device, it.apk, lazy = true)) }
+        if (systemAppsAsked && systemApps.isEmpty()) {
+          System.err.println(
+            "compose-preview android-simulator: --system-apps: this install has no system apps " +
+              "(${SystemAppBundles.DIR}/), so the device keeps its code-less stand-ins",
+          )
+        }
       }
     }
     // Each app's other processes (android:process), each a simulator of its own started when
@@ -3464,7 +3507,12 @@ class AndroidSimulatorCommand(
 
       bundle converts an APK ahead of time into a .simapp directory (its resources, its converted
       classes, no dex), which launches with nothing to convert. A bundle runs only on the
-      simulator that made it, at the same platform level; any other refuses it.
+      simulator that made it; any other refuses it.
+
+      A release carries system apps (lib-apps/: the clock and Settings), installed on a phone of
+      several apps (--install, --apps, --app, --pair) and started only when needed, in place of
+      the code-less stand-ins. --system-apps installs them beside a single app too;
+      --no-system-apps leaves them out.
 
       --adb makes the simulator a device adb and Android Studio see, as an emulator is:
       emulator-5554 (the first free port pair), with adb install / uninstall / shell / push /
