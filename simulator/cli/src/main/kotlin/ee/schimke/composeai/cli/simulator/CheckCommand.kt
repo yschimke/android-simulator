@@ -22,9 +22,12 @@ internal class CheckCommand(private val args: List<String>) {
       return
     }
     val own = setOf("--out", "--only", "--junit", "--max-labels")
-    val apk =
-      firstSimulatorPositional(args)?.let { File(it).absoluteFile }
-        ?: fail("check takes an APK: ${USAGE.lines().first().trim()}")
+    // The launch's options: everything but check's own options and their values, so a value
+    // (`--only firstFrame`) is never taken for the APK.
+    val rest = withoutOptions(args, own)
+    val apkArg =
+      firstSimulatorPositional(rest) ?: fail("check takes an APK: ${USAGE.lines().first().trim()}")
+    val apk = File(apkArg).absoluteFile
     if (!apk.isFile) fail("no such APK: $apk")
     val out = File(args.flagValue("--out") ?: "build/simulator-check").absoluteFile
     val junit =
@@ -33,21 +36,7 @@ internal class CheckCommand(private val args: List<String>) {
       args.flagValue("--only")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
     val maxLabels = args.flagValue("--max-labels")?.toIntOrNull() ?: 8
     // Everything else is a launch option, passed on as given.
-    val launch = buildList {
-      var i = 0
-      while (i < args.size) {
-        val arg = args[i]
-        when {
-          arg in own -> i += 2
-          own.any { arg.startsWith("$it=") } -> i++
-          File(arg).absoluteFile == apk -> i++
-          else -> {
-            add(arg)
-            i++
-          }
-        }
-      }
-    }
+    val launch = rest.toMutableList().apply { remove(apkArg) }
     val cli =
       DesktopCommand.launcherScript()?.let { listOf(it.path) }
         ?: fail("cannot find this install's android-simulator launcher to start the app with")
@@ -80,6 +69,23 @@ internal class CheckCommand(private val args: List<String>) {
   }
 
   companion object {
+    /** [args] without each of [options] (`--out x` or `--out=x`) and its value. */
+    internal fun withoutOptions(args: List<String>, options: Set<String>): List<String> =
+      buildList {
+        var i = 0
+        while (i < args.size) {
+          val arg = args[i]
+          when {
+            arg in options -> i += 2
+            options.any { arg.startsWith("$it=") } -> i++
+            else -> {
+              add(arg)
+              i++
+            }
+          }
+        }
+      }
+
     val USAGE =
       """
       android-simulator check <app.apk> [--out <dir>] [--only <check,…>] [--junit <file>] [--max-labels <n>] [launch options]

@@ -39,8 +39,9 @@ public class CliSession(
 ) : AppSimulatorSession {
 
   override val devices: List<AppSimulatorDevice> =
-    if ("--pair" in command) listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH)
-    else listOf(AppSimulatorDevice.PHONE)
+    if (command.any { it == "--pair" || it.startsWith("--pair=") }) {
+      listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH)
+    } else listOf(AppSimulatorDevice.PHONE)
 
   private val process: Process =
     ProcessBuilder(command + listOf("--control", "stdio"))

@@ -154,6 +154,15 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aPairedLaunchHasAWatchInEitherFormOfTheOption() {
+    for (pair in listOf(listOf("--pair", "watch.apk"), listOf("--pair=watch.apk"))) {
+      CliSession(listOf("python3", "-c", "pass") + pair, onEvent = { _, _ -> }).use {
+        assertEquals(listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH), it.devices)
+      }
+    }
+  }
+
+  @Test
   fun aCliThatExitsFailsWaitingForReady() {
     CliSession(listOf("python3", "-c", "import sys; sys.exit(3)"), onEvent = { _, _ -> }).use {
       assertEquals(false, it.awaitReady(10_000))
