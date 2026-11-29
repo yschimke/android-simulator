@@ -77,6 +77,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--apps",
     "--browser",
     "--build-dir",
+    "--bundle-out",
     "--complication",
     "--control",
     "--coverage-out",

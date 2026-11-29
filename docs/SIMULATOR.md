@@ -275,6 +275,42 @@ compose-preview android-simulator ./splits/           # base.apk, split_config.*
 A merge is made once per bundle, under `<cache>/composeai/simulator/merged/`, and then converted
 like any APK.
 
+### Prebuilt bundles (`.simapp`)
+
+`bundle` converts an app ahead of time, so that a launch processes nothing:
+
+```
+compose-preview android-simulator bundle app.apk -o app.simapp    # also a split set (.apks, …)
+compose-preview android-simulator app.simapp --control stdio      # anywhere an APK goes
+```
+
+A bundle is a directory:
+
+| File | What it is |
+| --- | --- |
+| `app.apk` | the APK (a split set merged) without its `classes*.dex`: manifest, resources, assets, native libraries, and its APK Signing Block, so its certificates are still reported |
+| `classes.jar` | the classes the app runs from, converted and, where it needs it, [relocated](#release-builds-and-the-apps-guava) |
+| `bundle.json` | the package, the source APK's name and SHA-256, what the [form-factor detection](#form-factors) found in its dex, the packages relocated, the converter's summary, and three stamps |
+
+A launch from a bundle runs `classes.jar` as it is: no conversion, no relocation, nothing written
+to the conversion cache, and the `conversion` event reports `cached: true` and `ms: 0`. It takes
+a bundle wherever it takes an APK (the app, `--install`, `--pair`, `--app`), except as the app a
+test APK runs against (`--instrument`), which needs the app's own dex.
+
+**Ahead of time only.** A bundle carries no dex, so it is never converted again. It runs only when
+its three stamps are this simulator's:
+
+- `converter`: the converter's classes, dex2jar, and the androidx.test classes the converter drops
+  (the [cache](#how-it-works)'s stamp, with the platform by its level alone);
+- `platform`: the `android.jar` the classes were converted against, by its platform directory
+  (`android-36`), not its SDK revision;
+- `relocation`: the shared libraries the relocation decision was made against (the names and sizes
+  of `lib-simulator/` and Robolectric's jars).
+
+Any other simulator refuses it, naming which stamp differs and the `bundle` command that remakes
+it. A release's bundles always match the release they are built with; a bundle made by one release
+does not run on the next.
+
 ### Release builds and the app's Guava
 
 The sandbox serves an app its own copy of each class, except Guava (see **Classes** below). An R8

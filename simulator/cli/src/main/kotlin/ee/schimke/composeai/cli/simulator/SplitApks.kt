@@ -394,6 +394,25 @@ internal object SplitApks {
     return Merged(out, base.packageName, base.file.name, splits.map { it.split!! })
   }
 
+  /**
+   * [apk] without its code (`classes*.dex`), written to [out]: every other entry as it was (stored
+   * entries aligned again), and its APK Signing Block, so the app's certificates are still
+   * reported. What a prebuilt bundle ([SimulatorBundle]) runs from, since its classes are
+   * converted.
+   */
+  internal fun withoutCode(apk: File, out: File) {
+    ZipFile(apk).use { zip ->
+      CountingZip(out).use { written ->
+        for (entry in zip.entries()) {
+          if (entry.isDirectory || isDex(entry.name)) continue
+          val bytes = zip.getInputStream(entry).use { it.readBytes() }
+          written.put(entry.name, bytes, entry.method == ZipEntry.STORED)
+        }
+      }
+    }
+    copySigningBlock(apk, out)
+  }
+
   /** Entries a split carries that describe the split itself, not the app. */
   private val SPLIT_ONLY = setOf("AndroidManifest.xml", "resources.arsc", "stamp-cert-sha256")
 

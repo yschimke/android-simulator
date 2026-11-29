@@ -305,7 +305,23 @@ public class ApkConversionCache(
      * every other jar it runs from (dex2jar), and the platform jar's name and size (its content is
      * large and changes only with a new platform).
      */
-    public fun converterStamp(converterJars: List<File>, platformJar: File): String {
+    public fun converterStamp(converterJars: List<File>, platformJar: File): String =
+      stamp(converterJars, "${platformJar.parentFile?.name}/${platformJar.length()}")
+
+    /**
+     * [converterStamp] with the platform named by its API level alone (`android-36`), not the size
+     * of the SDK revision installed: a prebuilt bundle's classes (`.simapp`) are valid on any
+     * machine with the same converter and platform level, where a cache entry is only valid on the
+     * one that made it.
+     */
+    public fun portableConverterStamp(converterJars: List<File>, platformJar: File): String =
+      stamp(converterJars, platformOf(platformJar))
+
+    /** The platform [platformJar] belongs to, by its directory: `android-36`. */
+    public fun platformOf(platformJar: File): String =
+      platformJar.absoluteFile.parentFile?.name ?: platformJar.name
+
+    private fun stamp(converterJars: List<File>, platform: String): String {
       val digest = MessageDigest.getInstance("SHA-256")
       for (jar in converterJars.sortedBy { it.name }) {
         digest.update(jar.name.toByteArray())
@@ -325,7 +341,7 @@ public class ApkConversionCache(
           }
         digest.update(part.toByteArray())
       }
-      digest.update("${platformJar.parentFile?.name}/${platformJar.length()}".toByteArray())
+      digest.update(platform.toByteArray())
       return digest.digest().toHex().take(16)
     }
 

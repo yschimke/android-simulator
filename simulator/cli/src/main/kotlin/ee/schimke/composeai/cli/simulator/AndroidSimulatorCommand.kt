@@ -111,6 +111,12 @@ class AndroidSimulatorCommand(
       OpenCommand(args.drop(1), environment).run()
       return
     }
+    // `android-simulator bundle <app.apk> [-o app.simapp]`: the app converted ahead of time
+    // (SimulatorBundle), by this launch path up to its conversion, then written out.
+    if (commandLine.firstOrNull() == "bundle") {
+      AndroidSimulatorCommand(bundleCommandLine(commandLine.drop(1)), invokedAs, environment).run()
+      return
+    }
     // `android-simulator desktop install|uninstall|list|run`: APKs as installed desktop apps.
     if (args.firstOrNull() == "desktop") {
       DesktopCommand(args.drop(1), environment).run()
@@ -366,6 +372,11 @@ class AndroidSimulatorCommand(
     // Split APKs (.apks, .apkm, .xapk, a zip or directory of APKs) run as one merged APK.
     val bundleSdk = args.flagValue("--sdk")?.toIntOrNull() ?: SimulatorRuntimeSupport.DEFAULT_SDK
     fun asApk(file: File): File {
+      // A prebuilt bundle runs from its own dex-free APK; its classes are checked at conversion.
+      if (SimulatorBundle.isBundle(file)) {
+        return runCatching { SimulatorBundle.read(file).apk }
+          .getOrElse { fail(it.message ?: "cannot read the bundle $file") }
+      }
       if (!SplitApks.isBundle(file)) return file
       val merged =
         try {
@@ -649,7 +660,27 @@ class AndroidSimulatorCommand(
         LibraryRelocations.Outcome(null, emptyList(), "")
       }
     }
+    val bundlePlatform = ApkConversionCache.platformOf(androidJar)
+    val bundleConverter =
+      ApkConversionCache.portableConverterStamp(converterJars + providedTestJars, androidJar)
+    val bundleRelocation = LibraryRelocations.stamp(relocationRuntime, null)
+    /** A prebuilt bundle's classes, as they are: nothing converted, nothing relocated. */
+    fun bundledConversion(bundle: SimulatorBundle, context: Conversion?): Conversion {
+      if (context != null) {
+        fail("a test APK runs against an app's APK, not a bundle: give --instrument the app's APK")
+      }
+      bundle.mismatch(bundleConverter, bundlePlatform, bundleRelocation)?.let { fail(it) }
+      val entry =
+        ApkConversionCache.Entry(bundle.classesJar, bundle.manifest.conversion, cached = true)
+      return Conversion(bundle.apk, entry, 0, relocated = bundle.manifest.relocated)
+    }
     fun conversionOf(apk: File, context: Conversion? = null): Conversion {
+      SimulatorBundle.ownerOf(apk)?.let {
+        return bundledConversion(it, context)
+      }
+      if (context != null && SimulatorBundle.ownerOf(context.apk) != null) {
+        fail("a test APK runs against an app's APK, not a bundle: give --instrument the app's APK")
+      }
       val start = System.nanoTime()
       val entryStamp =
         if (context == null) stamp
@@ -759,6 +790,16 @@ class AndroidSimulatorCommand(
     }
     if (adb && (installs.isNotEmpty() || appSpecs.isNotEmpty())) {
       fail("--adb runs one app on one device; drop --install and --app")
+    }
+    args.flagValue("--bundle-out")?.let { out ->
+      writeBundle(
+        apk ?: fail("bundle converts an APK: android-simulator bundle <app.apk> -o <app.simapp>"),
+        File(out),
+        File(environment.firstPositional(args) ?: apk.path),
+        { file -> conversionOf(file) },
+        Triple(bundleConverter, bundlePlatform, bundleRelocation),
+      )
+      return
     }
     if ("--prepare" in args) {
       if (apk == null && dwfRuntime == null) {
@@ -2316,6 +2357,58 @@ class AndroidSimulatorCommand(
   }
 
   /** An APK's converted classes, and what getting them cost: a cache hit, or a conversion. */
+  /**
+   * The bundle command's work: [apk] (the launch's, split sets merged) converted through the cache
+   * as a launch converts it, then written to [out] with what a launch reads from its dex, and the
+   * [stamps] (converter, platform, shared libraries) a simulator checks before running it.
+   */
+  private fun writeBundle(
+    apk: File,
+    out: File,
+    source: File,
+    conversionOf: (File) -> Conversion,
+    stamps: Triple<String, String, String>,
+  ) {
+    if (SimulatorBundle.ownerOf(apk) != null) fail("${source.name} is a bundle already")
+    val target =
+      if (out.name.endsWith(SimulatorBundle.EXTENSION)) out
+      else File(out.path + SimulatorBundle.EXTENSION)
+    val conversion = conversionOf(apk)
+    val (converter, platform, relocation) = stamps
+    val manifest =
+      SimulatorBundle.Manifest(
+        packageName =
+          ApkFormFactor.packageOf(apk) ?: fail("cannot read the package of ${source.name}"),
+        source = source.name,
+        sourceSha256 = ApkConversionCache.rememberedSha256(apk),
+        converter = converter,
+        platform = platform,
+        relocation = relocation,
+        relocated = conversion.relocated,
+        formFactor = ApkFormFactor.encode(ApkFormFactor.inspect(apk)),
+        conversion = conversion.entry.summary,
+      )
+    val bundle = runCatching {
+      SimulatorBundle.write(target, apk, conversion.entry.classesJar, manifest)
+    }
+      .getOrElse { fail("cannot write the bundle $target: ${it.message}") }
+    val bytes = bundle.dir.walk().filter { it.isFile }.sumOf { it.length() }
+    System.err.println(
+      "compose-preview android-simulator: ${source.name} bundled for $platform into ${bundle.dir} " +
+        "(${bytes / 1024} KB; it runs only on this simulator)",
+    )
+    println(
+      kotlinx.serialization.json
+        .buildJsonObject {
+          put("bundle", bundle.dir.absolutePath)
+          put("package", manifest.packageName)
+          put("platform", platform)
+          put("bytes", bytes)
+        }
+        .toString(),
+    )
+  }
+
   internal data class Conversion(
     val apk: File,
     /**
@@ -2931,6 +3024,33 @@ class AndroidSimulatorCommand(
      * The simulator's device presets (`DisplayGeometry.PRESETS` in `:simulator-host`), which the
      * control channel's `device` command switches between at run time.
      */
+    /**
+     * The bundle verb's arguments as a launch's: `-o` / `--out` becomes `--bundle-out`, which
+     * defaults to the APK's name with `.simapp`, in the working directory.
+     */
+    internal fun bundleCommandLine(args: List<String>): List<String> {
+      val rest = mutableListOf<String>()
+      var out: String? = null
+      var i = 0
+      while (i < args.size) {
+        when (val arg = args[i]) {
+          "-o",
+          "--out" -> {
+            out = args.getOrNull(i + 1) ?: throw IllegalArgumentException("$arg takes a directory")
+            i += 2
+          }
+          else -> {
+            rest += arg
+            i++
+          }
+        }
+      }
+      val source = firstSimulatorPositional(rest)
+      val target =
+        out ?: source?.let { File(it).name.substringBeforeLast('.') + SimulatorBundle.EXTENSION }
+      return if (target == null) rest else rest + listOf("--bundle-out", target)
+    }
+
     val DEVICES = listOf("phone", "foldable", "foldable-folded", "tablet", "desktop")
 
     /**
@@ -3249,6 +3369,7 @@ class AndroidSimulatorCommand(
       compose-preview android-simulator dwf-runtime [status|pull|install]
       compose-preview android-simulator desktop [install|uninstall|list|run]
       compose-preview android-simulator open <app.apk> | --register | --unregister
+      compose-preview android-simulator bundle <app.apk> [-o app.simapp]
 
       (`compose-preview launch` is the same command under its original name.)
 
@@ -3257,6 +3378,10 @@ class AndroidSimulatorCommand(
       by content; Robolectric comes from the Android daemon sidecar. With no APK the device
       boots to its system UI alone: the home screen, or on a watch the watch face. Split APKs
       (.apks, .apkm, .xapk, a zip or directory of APKs) are merged into one APK first.
+
+      bundle converts an APK ahead of time into a .simapp directory (its resources, its converted
+      classes, no dex), which launches with nothing to convert. A bundle runs only on the
+      simulator that made it, at the same platform level; any other refuses it.
 
       --adb makes the simulator a device adb and Android Studio see, as an emulator is:
       emulator-5554 (the first free port pair), with adb install / uninstall / shell / push /
