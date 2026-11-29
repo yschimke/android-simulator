@@ -55,7 +55,12 @@ def start_home_assistant(port: int):
     with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
         f.write(CONFIG)
     subprocess.run(["docker", "cp", f.name, f"{ha.name}:/config/configuration.yaml"], check=True)
-    subprocess.run(["docker", "restart", ha.name], check=True, capture_output=True)
+    # Home Assistant saves its auth store a few seconds after onboarding creates the owner. A
+    # restart before that, or one that kills it mid-shutdown (Docker's default 10 s), loses the
+    # owner: the login then finds `restore`'s credentials with no user and makes a new one, an
+    # admin that is not the owner (the frontend's `restore`, `is_owner: false`).
+    wait_owner_saved(ha)
+    subprocess.run(["docker", "restart", "-t", "60", ha.name], check=True, capture_output=True)
     ha._wait(240)
     client_id = f"{ha.url}/"
     flow = ha.post_json("/auth/login_flow", {"client_id": client_id, "handler": ["homeassistant", None],
@@ -69,6 +74,20 @@ def start_home_assistant(port: int):
     with urllib.request.urlopen(f"{ha.url}/api/onboarding") as r:
         assert all(s["done"] for s in json.load(r)), "onboarding is not complete"
     return ha, OWNER
+
+
+def wait_owner_saved(ha, timeout: float = 60) -> None:
+    """Waits until Home Assistant's saved auth store holds the onboarded owner."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        done = subprocess.run(["docker", "exec", ha.name, "cat", "/config/.storage/auth"],
+                              capture_output=True, text=True)
+        if done.returncode == 0 and any(
+            user["is_owner"] for user in json.loads(done.stdout)["data"]["users"]
+        ):
+            return
+        time.sleep(1)
+    raise RuntimeError("Home Assistant never saved its owner to its auth store")
 
 
 def webview(sim: Simulator, op: str, contains: str = "", timeout: float = 90):
