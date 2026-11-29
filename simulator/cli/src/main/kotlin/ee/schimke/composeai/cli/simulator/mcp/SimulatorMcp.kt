@@ -561,16 +561,7 @@ class SimulatorMcp(
     }
     val initialShots =
       if (!simulator.exited && initialScreenshotTimeoutMs > 0L) {
-        try {
-          withContext(Dispatchers.IO) { captureInitialScreenshots(simulator) }
-        } catch (e: CancellationException) {
-          // The simulator is registered but its id never reaches the caller: stop it now rather
-          // than leave it to the idle reaper.
-          simulators.remove(id, simulator)
-          withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
-          syncBridge()
-          throw e
-        }
+        withContext(Dispatchers.IO) { captureInitialScreenshots(simulator) }
       } else {
         emptyMap()
       }
