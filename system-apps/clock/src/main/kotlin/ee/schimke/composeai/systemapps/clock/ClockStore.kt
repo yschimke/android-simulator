@@ -63,11 +63,17 @@ data class Timer(val id: Int, val lengthSeconds: Int, val label: String, val end
  * `AlarmManager`: an alarm as an alarm clock (`setAlarmClock`, which `getNextAlarmClock` reports),
  * a timer as an exact alarm. [RingReceiver] rings them.
  */
-class ClockStore(private val context: Context) {
+class ClockStore(context: Context) {
+
+  /**
+   * The application's context: an alarm outlives the activity or receiver that set it, as it does
+   * with the device's one `AlarmManager`.
+   */
+  private val context: Context = context.applicationContext
 
   private val preferences: SharedPreferences =
-    context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-  private val alarmManager = context.getSystemService(AlarmManager::class.java)
+    this.context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+  private val alarmManager = this.context.getSystemService(AlarmManager::class.java)
 
   /** Calls [listener] after every change, until [stop] is called with the returned handle. */
   fun watch(listener: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
@@ -132,9 +138,13 @@ class ClockStore(private val context: Context) {
    * skips to its next day. Returns how many it dismissed.
    */
   fun dismiss(now: ZonedDateTime = now(), matching: (Alarm) -> Boolean): Int {
-    val hits = alarms().filter { it.enabled && matching(it) }
     val ringing = preferences.getInt(RINGING, NONE)
-    if (hits.any { it.id == ringing }) preferences.edit().remove(RINGING).commit()
+    // The alarm ringing now is a candidate too: a one-off one is off by the time it rings.
+    val hits = alarms().filter { (it.enabled || it.id == ringing) && matching(it) }
+    if (hits.any { it.id == ringing }) {
+      preferences.edit().remove(RINGING).commit()
+      clearRing(context, KIND_ALARM, ringing)
+    }
     saveAlarms(
       alarms().map { alarm ->
         if (alarm !in hits) alarm
@@ -147,6 +157,10 @@ class ClockStore(private val context: Context) {
     )
     return hits.size
   }
+
+  /** The id of the alarm ringing now (rung, and neither dismissed nor snoozed), or null. */
+  fun ringing(): Int? =
+    preferences.getInt(RINGING, NONE).takeIf { id -> alarms().any { it.id == id } }
 
   /**
    * Snoozes for [minutes] the alarm ringing now, as `ACTION_SNOOZE_ALARM` does on a device, else
@@ -180,7 +194,10 @@ class ClockStore(private val context: Context) {
   /** Removes timers, as `ACTION_DISMISS_TIMER` does with those that have rung; returns how many. */
   fun dismissTimers(matching: (Timer) -> Boolean): Int {
     val hits = timers().filter(matching)
-    hits.forEach { cancel(ringIntent(KIND_TIMER, it.id)) }
+    hits.forEach {
+      cancel(ringIntent(KIND_TIMER, it.id))
+      clearRing(context, KIND_TIMER, it.id)
+    }
     saveTimers(timers() - hits.toSet())
     return hits.size
   }
@@ -193,8 +210,9 @@ class ClockStore(private val context: Context) {
     saveAlarms(
       alarms().map {
         if (it.id != id) it
-        else if (it.snoozedUntil != null) it.copy(snoozedUntil = null)
-        else if (it.days.isEmpty()) it.copy(enabled = false) else it
+        // A one-off alarm is done once it has rung, snoozed or not; a repeating one rings on.
+        else if (it.days.isEmpty()) it.copy(enabled = false, snoozedUntil = null)
+        else it.copy(snoozedUntil = null)
       },
     )
   }
@@ -306,6 +324,14 @@ class ClockStore(private val context: Context) {
     private const val TIMER_CODES = 1_000_000
 
     fun now(): ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault())
+
+    /** The notification an alarm or timer rings with ([RingReceiver]). */
+    fun ringNotification(kind: String, id: Int): Int = kind.hashCode() + id
+
+    /** Takes down the notification [kind] [id] rang with, once it is dismissed. */
+    fun clearRing(context: Context, kind: String, id: Int) {
+      context.getSystemService(NotificationManager::class.java)?.cancel(ringNotification(kind, id))
+    }
 
     /** The channel the clock rings on. */
     fun ensureChannel(context: Context) {
