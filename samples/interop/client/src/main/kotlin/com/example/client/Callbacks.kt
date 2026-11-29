@@ -11,6 +11,14 @@ object Callbacks {
   @Volatile var broadcast: Intent? = null
   @Volatile var activity: Intent? = null
   @Volatile var result: Pair<Int, Intent?>? = null
+  @Volatile var oneShot = 0
+}
+
+/** Counts each time the one-shot PendingIntent ran: once, however often it is sent. */
+class OneShotReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    Callbacks.oneShot++
+  }
 }
 
 /** Not exported: reached only by a PendingIntent the client made. */

@@ -140,6 +140,11 @@ class MainActivity : Activity() {
                 val lines = File(filesDir, "processes.log").readLines()
                 require("sibling $remoteName to siblings" in lines) { "$lines" }
               }
+              check("...and its manifest receiver, in :remote only") {
+                val lines = File(filesDir, "processes.log").readLines()
+                require("RemoteReceiver $remoteName to siblings" in lines) { "$lines" }
+                require("RemoteReceiver $packageName to siblings" !in lines) { "ran here: $lines" }
+              }
               check("receiver in :remote") {
                 val lines = File(filesDir, "processes.log").readLines()
                 require("RemoteReceiver $remoteName hello :remote" in lines) { "$lines" }

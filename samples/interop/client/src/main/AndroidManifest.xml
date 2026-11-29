@@ -33,5 +33,6 @@
         <!-- Not exported: only the client's own PendingIntent reaches it. -->
         <receiver android:name=".CallbackReceiver" android:exported="false" />
         <activity android:name=".CallbackActivity" android:exported="false" />
+        <receiver android:name=".OneShotReceiver" android:exported="false" />
     </application>
 </manifest>

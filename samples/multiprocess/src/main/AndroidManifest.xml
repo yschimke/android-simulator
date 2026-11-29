@@ -26,7 +26,11 @@
         <receiver
             android:name=".RemoteReceiver"
             android:exported="true"
-            android:process=":remote" />
+            android:process=":remote">
+            <intent-filter>
+                <action android:name="com.example.multi.SIBLING" />
+            </intent-filter>
+        </receiver>
 
         <!-- The main process's own, for comparison. -->
         <service android:name=".LocalService" android:exported="false" />

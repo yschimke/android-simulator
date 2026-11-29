@@ -134,11 +134,13 @@ class FireService : Service() {
     val pending = intent?.getParcelableExtra("pending", android.app.PendingIntent::class.java)
     Log.i(NotesProvider.TAG, "fire $pending from ${pending?.creatorPackage}")
     try {
-      pending?.send(
-        this,
-        intent.getIntExtra("code", 0),
-        Intent().putExtra("firedBy", packageName).putExtra("creator", pending.creatorPackage),
-      )
+      repeat(intent?.getIntExtra("times", 1) ?: 1) {
+        pending?.send(
+          this,
+          intent.getIntExtra("code", 0),
+          Intent().putExtra("firedBy", packageName).putExtra("creator", pending.creatorPackage),
+        )
+      }
     } catch (e: android.app.PendingIntent.CanceledException) {
       Log.w(NotesProvider.TAG, "fire: cancelled", e)
       // Tells the app that handed it over that it was cancelled.

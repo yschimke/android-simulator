@@ -21,8 +21,19 @@ final class PendingIntents {
    * and reports what it became.
    */
   static JSONObject send(PendingIntent pending, Intent fillIn, Navigator navigator) {
+    return send(pending, fillIn, navigator, false);
+  }
+
+  /**
+   * As {@link #send(PendingIntent, Intent, Navigator)}; [accepted] is a send already accepted for
+   * it, a one-shot PendingIntent's, which that send consumed ({@link PendingIntentTokens}).
+   */
+  static JSONObject send(
+      PendingIntent pending, Intent fillIn, Navigator navigator, boolean accepted) {
     ShadowPendingIntent shadow = Shadow.extract(pending);
-    if (shadow.isCanceled()) throw new IllegalStateException("the PendingIntent was cancelled");
+    if (shadow.isCanceled() && !accepted) {
+      throw new IllegalStateException("the PendingIntent was cancelled");
+    }
     Intent[] saved = shadow.getSavedIntents();
     if (saved == null || saved.length == 0) {
       throw new IllegalStateException("the PendingIntent carries no intent");

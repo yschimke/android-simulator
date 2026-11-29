@@ -2114,6 +2114,8 @@ public final class Navigator {
       if (receiver == null || dynamic.contains(receiver.name)) continue;
       // Another app of the device's: its receiver runs in its own simulator (DeviceBroadcasts).
       if (!app.getPackageName().equals(receiver.packageName)) continue;
+      // One the app declares in another of its processes runs there, not here (DeviceBroadcasts).
+      if (AppProcesses.elsewhere(receiver) != null) continue;
       BroadcastReceiver instance =
           instantiate(
               () -> factory().instantiateReceiver(app.getClassLoader(), receiver.name, intent));

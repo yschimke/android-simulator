@@ -89,9 +89,20 @@ public final class PendingIntentTokens {
         SEND,
         (from, body, reply) -> {
           PendingIntent pending = exported.get(body.getLong("id"));
-          // Cancelled by this app since it was handed over: the sender's send() throws.
-          if (pending == null
-              || Shadow.<ShadowPendingIntent>extract(pending).isCanceled()) {
+          // Cancelled by this app since it was handed over, or a one-shot one already sent: the
+          // sender's send() throws. Checked and consumed at once, so two sends of a one-shot
+          // PendingIntent racing each other run it once.
+          boolean accepted = false;
+          if (pending != null) {
+            ShadowPendingIntent shadow = Shadow.extract(pending);
+            synchronized (shadow) {
+              if (!shadow.isCanceled()) {
+                accepted = true;
+                if ((shadow.getFlags() & PendingIntent.FLAG_ONE_SHOT) != 0) pending.cancel();
+              }
+            }
+          }
+          if (!accepted) {
             reply.send(new Protocol.Json().put("canceled", true).object());
             return;
           }
@@ -250,7 +261,7 @@ public final class PendingIntentTokens {
                   if (shadow.isForegroundService()) app.startForegroundService(start);
                   else app.startService(start);
                 } else if (navigator != null) {
-                  PendingIntents.send(pending, fillIn, navigator);
+                  PendingIntents.send(pending, fillIn, navigator, true);
                 } else {
                   pending.send(app, code, fillIn);
                 }

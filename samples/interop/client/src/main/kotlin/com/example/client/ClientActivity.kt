@@ -680,6 +680,7 @@ class ClientActivity : ComponentActivity() {
     Callbacks.broadcast = null
     Callbacks.activity = null
     Callbacks.result = null
+    Callbacks.oneShot = 0
     val flags =
       android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
     check("PendingIntent broadcast handed over") {
@@ -723,6 +724,21 @@ class ClientActivity : ComponentActivity() {
       pending.cancel()
       fire(pending)
     }
+    check("one-shot PendingIntent sent twice") {
+      startService(
+        vaultIntent("FireService")
+          .putExtra(
+            "pending",
+            android.app.PendingIntent.getBroadcast(
+              this,
+              4,
+              Intent(this, OneShotReceiver::class.java),
+              android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            ),
+          )
+          .putExtra("times", 2),
+      )
+    }
     check("createPendingResult handed over") {
       fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
     }
@@ -753,6 +769,7 @@ class ClientActivity : ComponentActivity() {
         expect("PendingIntent activity keeps its extras", activity?.getStringExtra("mine"), "kept")
         val result = Callbacks.result
         expect("PendingIntent cancelled: the vault's send() threw", canceled, true)
+        expect("one-shot PendingIntent ran once", Callbacks.oneShot, 1)
         expect("createPendingResult code", result?.first, RESULT_OK)
         expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
         done("pending")
