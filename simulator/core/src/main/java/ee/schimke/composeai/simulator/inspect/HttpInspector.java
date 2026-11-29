@@ -256,6 +256,7 @@ public final class HttpInspector {
     Decoded decoded = decode(raw, encoding);
     out.put("size", decoded.bytes.length);
     if (decoded.encoding != null) out.put("contentEncoding", decoded.encoding);
+    if (decoded.truncated) out.put("note", "decoded body truncated at " + MAX_BODY + " bytes");
     String text = utf8(decoded.bytes);
     if (text != null) {
       out.put("text", text);
@@ -266,23 +267,31 @@ public final class HttpInspector {
   }
 
   /** [bytes] decoded, and the content encoding still on them when it could not be undone. */
-  record Decoded(byte[] bytes, String encoding) {}
+  record Decoded(byte[] bytes, String encoding, boolean truncated) {}
 
   static Decoded decode(byte[] raw, String encoding) {
     if (encoding == null || encoding.isBlank() || encoding.equalsIgnoreCase("identity")) {
-      return new Decoded(raw, null);
+      return new Decoded(raw, null, false);
     }
-    if (!encoding.equalsIgnoreCase("gzip")) return new Decoded(raw, encoding);
+    if (!encoding.equalsIgnoreCase("gzip")) return new Decoded(raw, encoding, false);
+    // Inflated to MAX_BODY at most: a small compressed body can expand without bound.
     ByteArrayOutputStream out = new ByteArrayOutputStream();
+    boolean truncated = false;
     try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(raw))) {
       byte[] chunk = new byte[8192];
       int n;
-      while ((n = in.read(chunk)) > 0) out.write(chunk, 0, n);
+      while ((n = in.read(chunk, 0, Math.min(chunk.length, MAX_BODY - out.size()))) > 0) {
+        out.write(chunk, 0, n);
+        if (out.size() >= MAX_BODY) {
+          truncated = in.read() >= 0;
+          break;
+        }
+      }
     } catch (IOException e) {
-      // Truncated at MAX_BODY: what inflated so far.
-      if (out.size() == 0) return new Decoded(raw, encoding);
+      // The captured bytes were truncated at MAX_BODY: what inflated so far.
+      if (out.size() == 0) return new Decoded(raw, encoding, false);
     }
-    return new Decoded(out.toByteArray(), null);
+    return new Decoded(out.toByteArray(), null, truncated);
   }
 
   /** [bytes] as UTF-8 text, or null when they are not. */

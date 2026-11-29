@@ -191,6 +191,29 @@ public class HttpInspectorTest {
   }
 
   @Test
+  public void boundsWhatAGzipBodyInflatesTo() throws IOException {
+    ByteArrayOutputStream zipped = new ByteArrayOutputStream();
+    try (GZIPOutputStream gz = new GZIPOutputStream(zipped)) {
+      gz.write(new byte[8 * HttpInspector.MAX_BODY]);
+    }
+    assertTrue(zipped.size() < HttpInspector.MAX_BODY);
+    HttpInspector.Decoded decoded = HttpInspector.decode(zipped.toByteArray(), "gzip");
+    assertEquals(HttpInspector.MAX_BODY, decoded.bytes().length);
+    assertTrue(decoded.truncated());
+    HttpInspector.Decoded small = HttpInspector.decode(gzip("hi"), "gzip");
+    assertEquals("hi", new String(small.bytes(), StandardCharsets.UTF_8));
+    assertFalse(small.truncated());
+  }
+
+  private static byte[] gzip(String text) throws IOException {
+    ByteArrayOutputStream zipped = new ByteArrayOutputStream();
+    try (GZIPOutputStream gz = new GZIPOutputStream(zipped)) {
+      gz.write(text.getBytes(StandardCharsets.UTF_8));
+    }
+    return zipped.toByteArray();
+  }
+
+  @Test
   public void neverReadsAheadOfTheApp() throws Exception {
     call("record", true);
     // Were the inspector to buffer the body, this would wait for the server's 10 s.
