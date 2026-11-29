@@ -1234,9 +1234,10 @@ socket. Only a connected socket is the test's: one created and never connected r
 The test plays the device: what the app writes is an
 `rfcomm` event (`op: write`, hex `value`, the `socket` id), as it arrives; `bluetooth rfcomm`
 (`address`, `value`, `socket`? — default the newest open one) writes what the app reads, and
-`bluetooth rfcommClose` ends that stream (the app's read returns -1). `open`, `refused` and `close`
-(the app closed its socket, or the device went: `disconnect`, `remove`, the radio off, which end
-both directions, the app's reads returning -1 and its writes failing) are `rfcomm` events too.
+`bluetooth rfcommClose` closes the channel from the device's side. `open`, `refused` and `close`
+are `rfcomm` events too. `close` means the app closed its socket, or the device closed it: by
+`rfcommClose`, `disconnect`, `remove` or the radio going off. Each of those ends both directions:
+the app's reads return -1 and its writes fail.
 
 ```
 → {"cmd":"bluetooth","op":"connect","address":"A4:C1:38:00:5A:02","name":"Pool Phones","uuids":["fef0"]}

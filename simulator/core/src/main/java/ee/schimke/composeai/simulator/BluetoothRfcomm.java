@@ -111,11 +111,12 @@ final class BluetoothRfcomm {
     return link.id;
   }
 
-  /** {@code bluetooth rfcommClose}: the device ends the stream; the app's read returns -1. */
-  int close(String address, Integer socketId) throws IOException {
-    Link link = find(address, socketId);
-    link.shadow.getInputStreamFeeder().close();
-    return finish(link);
+  /**
+   * {@code bluetooth rfcommClose}: the device closes the channel, which ends both directions as an
+   * RFCOMM disconnect does: the app's reads return -1, its writes fail, and the reader stops.
+   */
+  int close(String address, Integer socketId) {
+    return drop(find(address, socketId));
   }
 
   /** The device went: both directions end, the app's reads return -1 and its writes fail. */

@@ -400,11 +400,7 @@ public final class BluetoothSim {
       case "rfcommClose":
         {
           Integer socket = c.has("socket") ? c.getInt("socket") : null;
-          try {
-            return new Protocol.Json().put("socket", rfcomm.close(c.getString("address"), socket)).object();
-          } catch (java.io.IOException e) {
-            throw new IllegalStateException(e.getMessage());
-          }
+          return new Protocol.Json().put("socket", rfcomm.close(c.getString("address"), socket)).object();
         }
       case "battery":
         {
