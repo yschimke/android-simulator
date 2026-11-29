@@ -10,7 +10,9 @@ need, standard library only.
         sim.screenshot("out/settings.png")
         assert not sim.app_errors()
 
-Every command takes `device=` (`"watch"`, `"phone/<package>"`) for paired and multi-app runs.
+Every command takes `device=` (`"watch"`, `"phone/<package>"`) for paired and multi-app runs, and
+every UI helper `display=` (default 0) for a device's other displays: a glasses app's projected
+activity is on the phone's display 1 after "Show on glasses".
 Events arrive on a reader thread; handlers registered with `on()` run on a thread of their own, in
 order, so a handler may answer an event with a command (a peripheral answering a GATT write).
 """
@@ -259,46 +261,65 @@ class Simulator:
 
     # -- the UI ------------------------------------------------------------------------------------
 
-    def wait_still(self, ms: int = 3000, device: str | None = None) -> Any:
-        """Lets the app run until the screen stops changing (at most [ms] of simulated time)."""
-        return self.cmd("wait", until="still", ms=ms, **_device(device))
+    def wait_still(self, ms: int = 3000, device: str | None = None, display: int | None = None) -> Any:
+        """Lets the app run until [display]'s screen stops changing (at most [ms] of simulated
+        time)."""
+        return self.cmd("wait", until="still", ms=ms, **_target(device, display))
 
-    def nodes(self, device: str | None = None) -> list[dict]:
+    def info(self, device: str | None = None, display: int | None = None) -> dict:
+        """`info`; with [display], its `width`, `height`, `density` and `activity` are that
+        display's."""
+        return self.cmd("info", **_target(device, display))
+
+    def nodes(self, device: str | None = None, display: int | None = None) -> list[dict]:
         """Every node of the hierarchy, flattened: `text`, `desc`, `resourceId`, `bounds`, `flags`."""
         flat: list[dict] = []
-        _walk(self.cmd("hierarchy", flat=True, **_device(device)), flat)
+        _walk(self.cmd("hierarchy", flat=True, **_target(device, display)), flat)
         return flat
 
-    def texts(self, device: str | None = None) -> list[str]:
+    def texts(self, device: str | None = None, display: int | None = None) -> list[str]:
         """Each node's text or description, in hierarchy order."""
         out = []
-        for node in self.nodes(device):
+        for node in self.nodes(device, display):
             for key in ("text", "desc"):
                 if node.get(key):
                     out.append(node[key])
         return out
 
-    def find(self, label: str | None = None, *, device: str | None = None, **selector: Any) -> list[dict]:
+    def find(
+        self,
+        label: str | None = None,
+        *,
+        device: str | None = None,
+        display: int | None = None,
+        **selector: Any,
+    ) -> list[dict]:
         """Nodes matching [label] (a node's text, else its content description, else text
         containing it) or an explicit selector (`text`, `textContains`, `desc`, `descContains`,
         `resourceId`, `cls`, `clickable`)."""
         for sel in _selectors(label, selector):
-            nodes = self.cmd("find", **sel, **_device(device)).get("nodes") or []
+            nodes = self.cmd("find", **sel, **_target(device, display)).get("nodes") or []
             if nodes:
                 return nodes
         return []
 
     def wait_for(
-        self, label: str | None = None, *, timeout: float = 20, device: str | None = None, **selector: Any
+        self,
+        label: str | None = None,
+        *,
+        timeout: float = 20,
+        device: str | None = None,
+        display: int | None = None,
+        **selector: Any,
     ) -> list[dict]:
         """Waits until [label] (or the selector) is on screen; raises with what is shown instead."""
         deadline = time.time() + timeout
         while True:
-            nodes = self.find(label, device=device, **selector)
+            nodes = self.find(label, device=device, display=display, **selector)
             if nodes:
                 return nodes
             if time.time() > deadline:
-                shown = self.texts(device)[:40]
+                shown = self.texts(device, display)[:40]
                 raise SimulatorError(f"{label or selector} is not shown; the screen has {shown}")
             self.cmd("wait", ms=500, **_device(device))
 
@@ -310,47 +331,56 @@ class Simulator:
         scroll: bool = False,
         settle: bool = True,
         device: str | None = None,
+        display: int | None = None,
         **selector: Any,
     ) -> Any:
         """Taps the node [label] names (text, else description, else text containing it) or the
         selector picks. With several matches, [index] chooses (`-1` the last: a card's button after
         its title of the same text). [scroll] swipes up until it is shown."""
+        where = _target(device, display)
         if label is None and "x" in selector and "y" in selector:
-            reply = self.cmd("tap", x=selector["x"], y=selector["y"], **_device(device))
+            reply = self.cmd("tap", x=selector["x"], y=selector["y"], **where)
         else:
             if scroll:
-                self.scroll_to(label, device=device, **selector)
+                self.scroll_to(label, device=device, display=display, **selector)
             for sel in _selectors(label, selector):
-                nodes = self.cmd("find", **sel, **_device(device)).get("nodes") or []
+                nodes = self.cmd("find", **sel, **where).get("nodes") or []
                 if not nodes:
                     continue
                 chosen = 0 if index is None else index % len(nodes)
-                reply = self.cmd("tap", index=chosen, **sel, **_device(device))
+                reply = self.cmd("tap", index=chosen, **sel, **where)
                 break
             else:
-                shown = self.texts(device)[:40]
+                shown = self.texts(device, display)[:40]
                 raise SimulatorError(f"nothing to tap for {label or selector}; the screen has {shown}")
         if settle:
-            self.wait_still(device=device)
+            self.wait_still(device=device, display=display)
         return reply
 
     def scroll_to(
-        self, label: str | None = None, *, max_swipes: int = 8, device: str | None = None, **selector: Any
+        self,
+        label: str | None = None,
+        *,
+        max_swipes: int = 8,
+        device: str | None = None,
+        display: int | None = None,
+        **selector: Any,
     ) -> list[dict]:
         """Swipes up (scrolling content down) until [label] is shown."""
+        where = _target(device, display)
         for _ in range(max_swipes + 1):
-            nodes = self.find(label, device=device, **selector)
+            nodes = self.find(label, device=device, display=display, **selector)
             if nodes:
                 return nodes
-            info = self.cmd("info", **_device(device))
+            info = self.info(device, display)
             w, h = info.get("width", 540), info.get("height", 960)
-            self.cmd("swipe", x1=w // 2, y1=int(h * 0.8), x2=w // 2, y2=int(h * 0.3), **_device(device))
-            self.wait_still(1500, device=device)
+            self.cmd("swipe", x1=w // 2, y1=int(h * 0.8), x2=w // 2, y2=int(h * 0.3), **where)
+            self.wait_still(1500, device=device, display=display)
         raise SimulatorError(f"{label or selector} is not shown after {max_swipes} swipes")
 
-    def type_text(self, text: str, device: str | None = None) -> Any:
+    def type_text(self, text: str, device: str | None = None, display: int | None = None) -> Any:
         """Types into the focused field."""
-        return self.cmd("text", text=text, **_device(device))
+        return self.cmd("text", text=text, **_target(device, display))
 
     def touchpad(
         self,
@@ -369,27 +399,37 @@ class Simulator:
         args = dict(stroke)
         if "x1" not in stroke and "x" not in stroke:
             args["gesture"] = gesture
-        if display is not None:
-            args["display"] = display
-        reply = self.cmd("touchpad", **args, **_device(device))
+        reply = self.cmd("touchpad", **args, **_target(device, display))
         if settle:
-            self.wait_still(1500, device=device)
+            # The display the stroke went to: the glasses' by default.
+            self.wait_still(1500, device=device, display=reply.get("display", display))
         return reply
 
-    def back(self, device: str | None = None) -> Any:
-        reply = self.cmd("back", **_device(device))
-        self.wait_still(2000, device=device)
+    def key(
+        self, key: str | int, *, settle: bool = True, device: str | None = None, display: int | None = None
+    ) -> Any:
+        """Presses [key] (`"ENTER"`, `"DPAD_DOWN"`, a key code) on [display]'s focused window."""
+        reply = self.cmd("key", key=key, **_target(device, display))
+        if settle:
+            self.wait_still(1500, device=device, display=display)
         return reply
 
-    def screenshot(self, path: str, device: str | None = None, **args: Any) -> Any:
-        """A PNG of the screen at [path] (directories made)."""
+    def back(self, device: str | None = None, display: int | None = None) -> Any:
+        reply = self.cmd("back", **_target(device, display))
+        self.wait_still(2000, device=device, display=display)
+        return reply
+
+    def screenshot(
+        self, path: str, device: str | None = None, display: int | None = None, **args: Any
+    ) -> Any:
+        """A PNG of [display]'s screen at [path] (directories made)."""
         path = os.path.abspath(path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        return self.cmd("screenshot", path=path, **args, **_device(device))
+        return self.cmd("screenshot", path=path, **args, **_target(device, display))
 
-    def activity(self, device: str | None = None) -> str | None:
-        """The activity on top."""
-        return self.cmd("info", **_device(device)).get("activity")
+    def activity(self, device: str | None = None, display: int | None = None) -> str | None:
+        """The activity on top of [display]."""
+        return self.info(device, display).get("activity")
 
     # -- system shortcuts --------------------------------------------------------------------------
 
@@ -467,6 +507,14 @@ def _predicate(match: str | Predicate) -> Predicate:
 
 def _device(device: str | None) -> dict:
     return {"device": device} if device else {}
+
+
+def _target(device: str | None, display: int | None) -> dict:
+    """The `device` and `display` arguments a command takes; neither when not given."""
+    where = _device(device)
+    if display is not None:
+        where["display"] = display
+    return where
 
 
 def _selectors(label: str | None, selector: dict) -> list[dict]:

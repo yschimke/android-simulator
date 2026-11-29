@@ -166,29 +166,45 @@ public class Simulator(
 
   // -- the UI ----------------------------------------------------------------------------------
 
-  /** Lets the app run until the screen stops changing, at most [ms] of simulated time. */
-  public fun waitStill(ms: Int = 3000, on: AppSimulatorDevice = device): JsonObject =
-    command("wait", "until" to "still", "ms" to ms, on = on)
+  /**
+   * Lets the app run until [display]'s screen stops changing, at most [ms] of simulated time.
+   *
+   * Every UI call takes a `display` (default 0, the device's own screen): a glasses app's projected
+   * activity is on the phone's display 1 after "Show on glasses".
+   */
+  public fun waitStill(
+    ms: Int = 3000,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+  ): JsonObject = command("wait", "until" to "still", "ms" to ms, *at(display), on = on)
+
+  /** `info`; with [display], its `width`, `height`, `density` and `activity` are that display's. */
+  public fun info(display: Int? = null, on: AppSimulatorDevice = device): JsonObject =
+    command("info", *at(display), on = on)
 
   /** Every node of the hierarchy, flattened (`text`, `desc`, `resourceId`, `bounds`, `flags`). */
-  public fun nodes(on: AppSimulatorDevice = device): List<JsonObject> {
+  public fun nodes(display: Int? = null, on: AppSimulatorDevice = device): List<JsonObject> {
     val out = mutableListOf<JsonObject>()
-    walk(command("hierarchy", "flat" to true, on = on), out)
+    walk(command("hierarchy", "flat" to true, *at(display), on = on), out)
     return out
   }
 
   /** Each node's text or description, in hierarchy order. */
-  public fun texts(on: AppSimulatorDevice = device): List<String> =
-    nodes(on).flatMap { listOfNotNull(it.string("text"), it.string("desc")) }
+  public fun texts(display: Int? = null, on: AppSimulatorDevice = device): List<String> =
+    nodes(display, on).flatMap { listOfNotNull(it.string("text"), it.string("desc")) }
 
   /**
    * The nodes [label] names: a node's text, else its content description, else text or a
    * description containing it. Compose merges a button's label into the button, a toolbar icon has
    * only a description: one label finds either.
    */
-  public fun find(label: String, on: AppSimulatorDevice = device): List<JsonObject> {
+  public fun find(
+    label: String,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+  ): List<JsonObject> {
     for ((key, value) in selectors(label)) {
-      val nodes = command("find", key to value, on = on)["nodes"]?.jsonArray.orEmpty()
+      val nodes = command("find", key to value, *at(display), on = on)["nodes"]?.jsonArray.orEmpty()
       if (nodes.isNotEmpty()) return nodes.map { it.jsonObject }
     }
     return emptyList()
@@ -198,14 +214,15 @@ public class Simulator(
   public fun waitFor(
     label: String,
     timeoutMillis: Long = 20_000,
+    display: Int? = null,
     on: AppSimulatorDevice = device,
   ): List<JsonObject> {
     val deadline = System.currentTimeMillis() + timeoutMillis
     while (true) {
-      val nodes = find(label, on)
+      val nodes = find(label, display, on)
       if (nodes.isNotEmpty()) return nodes
       check(System.currentTimeMillis() < deadline) {
-        "\"$label\" is not shown; the screen has ${texts(on).take(40)}"
+        "\"$label\" is not shown; the screen has ${texts(display, on).take(40)}"
       }
       command("wait", "ms" to 500, on = on)
     }
@@ -221,23 +238,30 @@ public class Simulator(
     index: Int? = null,
     scroll: Boolean = false,
     settle: Boolean = true,
+    display: Int? = null,
     on: AppSimulatorDevice = device,
   ) {
-    if (scroll) scrollTo(label, on = on)
+    if (scroll) scrollTo(label, display = display, on = on)
     val (key, value, count) =
       selectors(label).firstNotNullOfOrNull { (key, value) ->
-        val n = command("find", key to value, on = on)["nodes"]?.jsonArray?.size ?: 0
+        val n = command("find", key to value, *at(display), on = on)["nodes"]?.jsonArray?.size ?: 0
         if (n > 0) Triple(key, value, n) else null
-      } ?: error("nothing to tap for \"$label\"; the screen has ${texts(on).take(40)}")
+      } ?: error("nothing to tap for \"$label\"; the screen has ${texts(display, on).take(40)}")
     val chosen = if (index == null) 0 else Math.floorMod(index, count)
-    command("tap", key to value, "index" to chosen, on = on)
-    if (settle) waitStill(on = on)
+    command("tap", key to value, "index" to chosen, *at(display), on = on)
+    if (settle) waitStill(display = display, on = on)
   }
 
   /** Taps the point ([x], [y]) in device pixels. */
-  public fun tapAt(x: Int, y: Int, settle: Boolean = true, on: AppSimulatorDevice = device) {
-    command("tap", "x" to x, "y" to y, on = on)
-    if (settle) waitStill(on = on)
+  public fun tapAt(
+    x: Int,
+    y: Int,
+    settle: Boolean = true,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+  ) {
+    command("tap", "x" to x, "y" to y, *at(display), on = on)
+    if (settle) waitStill(display = display, on = on)
   }
 
   /**
@@ -252,9 +276,21 @@ public class Simulator(
     settle: Boolean = true,
     on: AppSimulatorDevice = device,
   ): JsonObject {
-    val args = listOfNotNull("gesture" to gesture, display?.let { "display" to it })
-    val reply = command("touchpad", *args.toTypedArray(), on = on)
-    if (settle) waitStill(ms = 1500, on = on)
+    val reply = command("touchpad", "gesture" to gesture, *at(display), on = on)
+    // The display the stroke went to: the glasses' by default.
+    if (settle) waitStill(ms = 1500, display = reply.int("display") ?: display, on = on)
+    return reply
+  }
+
+  /** Presses [key] (`"ENTER"`, `"DPAD_DOWN"`, a key code) on [display]'s focused window. */
+  public fun key(
+    key: Any,
+    settle: Boolean = true,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+  ): JsonObject {
+    val reply = command("key", "key" to key, *at(display), on = on)
+    if (settle) waitStill(ms = 1500, display = display, on = on)
     return reply
   }
 
@@ -262,12 +298,13 @@ public class Simulator(
   public fun scrollTo(
     label: String,
     maxSwipes: Int = 8,
+    display: Int? = null,
     on: AppSimulatorDevice = device,
   ): List<JsonObject> {
     repeat(maxSwipes + 1) {
-      val nodes = find(label, on)
+      val nodes = find(label, display, on)
       if (nodes.isNotEmpty()) return nodes
-      val info = command("info", on = on)
+      val info = info(display, on)
       val w = info.int("width") ?: 540
       val h = info.int("height") ?: 960
       command(
@@ -276,34 +313,39 @@ public class Simulator(
         "y1" to h * 8 / 10,
         "x2" to w / 2,
         "y2" to h * 3 / 10,
+        *at(display),
         on = on,
       )
-      waitStill(1500, on)
+      waitStill(1500, display, on)
     }
     error("\"$label\" is not shown after $maxSwipes swipes")
   }
 
   /** Types into the focused field. */
-  public fun typeText(text: String, on: AppSimulatorDevice = device) {
-    command("text", "text" to text, on = on)
+  public fun typeText(text: String, display: Int? = null, on: AppSimulatorDevice = device) {
+    command("text", "text" to text, *at(display), on = on)
   }
 
   /** Back, as the system delivers it. */
-  public fun back(on: AppSimulatorDevice = device) {
-    command("back", on = on)
-    waitStill(2000, on)
+  public fun back(display: Int? = null, on: AppSimulatorDevice = device) {
+    command("back", *at(display), on = on)
+    waitStill(2000, display, on)
   }
 
-  /** A PNG of the screen at [file], directories made. */
-  public fun screenshot(file: File, on: AppSimulatorDevice = device): File {
+  /** A PNG of [display]'s screen at [file], directories made. */
+  public fun screenshot(
+    file: File,
+    display: Int? = null,
+    on: AppSimulatorDevice = device,
+  ): File {
     file.absoluteFile.parentFile?.mkdirs()
-    command("screenshot", "path" to file.absolutePath, on = on)
+    command("screenshot", "path" to file.absolutePath, *at(display), on = on)
     return file
   }
 
-  /** The activity on top. */
-  public fun activity(on: AppSimulatorDevice = device): String? =
-    command("info", on = on).string("activity")
+  /** The activity on top of [display]. */
+  public fun activity(display: Int? = null, on: AppSimulatorDevice = device): String? =
+    info(display, on).string("activity")
 
   // -- system ----------------------------------------------------------------------------------
 
@@ -398,6 +440,10 @@ public class EventLog {
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 
 internal fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+
+/** A command's `display` argument, or none: the default display. */
+private fun at(display: Int?): Array<Pair<String, Any?>> =
+  if (display == null) emptyArray() else arrayOf("display" to display)
 
 private fun selectors(label: String): List<Pair<String, String>> =
   listOf("text" to label, "desc" to label, "textContains" to label, "descContains" to label)
