@@ -186,13 +186,17 @@ final class RestoreKeys {
   /**
    * An assertion of [key] for [requestJson] (a WebAuthn request options JSON, as {@code
    * GetRestoreCredentialOption} carries it): the authentication response JSON, its {@code
-   * userHandle} the key's {@code user.id}. Advances the key's signature counter.
+   * userHandle} the key's {@code user.id}. Advances the key's signature counter. Null when the
+   * request names another relying party ({@code rpId}): WebAuthn scopes a credential to the RP it
+   * was created for, so there is no credential for it.
    */
   static String assert_(Key key, String requestJson, String origin)
       throws GeneralSecurityException, JSONException {
     JSONObject request = parse(requestJson);
     String challenge = request.optString("challenge", "");
     if (challenge.isEmpty()) throw new IllegalArgumentException("challenge must be defined");
+    String rpId = request.optString("rpId", "");
+    if (!rpId.isEmpty() && !rpId.equals(key.rpId)) return null;
     key.signCount++;
     byte[] authData =
         authenticatorData(key.rpId, backupFlags(key.cloudBackup), key.signCount, null);

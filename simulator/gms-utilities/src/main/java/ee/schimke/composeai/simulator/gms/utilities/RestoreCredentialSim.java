@@ -212,7 +212,7 @@ public final class RestoreCredentialSim {
     }
     try {
       String json = RestoreKeys.assert_(key, requestJson, origin);
-      record("get", pkg, "returned");
+      record("get", pkg, json == null ? "no restore credential for that rpId" : "returned");
       return Outcome.ok(json);
     } catch (IllegalArgumentException e) {
       record("get", pkg, "FIDO_FAILURE: " + e.getMessage());

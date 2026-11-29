@@ -110,6 +110,18 @@ public class RestoreCredentialSimTest {
   }
 
   @Test
+  public void aRequestForAnotherRelyingPartyFindsNoCredential() throws Exception {
+    sim.create("com.example", createJson(), true, ORIGIN);
+    String other = new JSONObject(getJson()).put("rpId", "staging.example.com").toString();
+    RestoreCredentialSim.Outcome got = sim.get("com.example", other, ORIGIN);
+    assertEquals(0, got.status);
+    assertNull(got.json);
+    JSONObject unscoped = new JSONObject(getJson());
+    unscoped.remove("rpId");
+    assertNotNull("No rpId: the app's one key", sim.get("com.example", unscoped.toString(), ORIGIN).json);
+  }
+
+  @Test
   public void cloudBackupNeedsEndToEndEncryption() throws Exception {
     BlockStoreSim.current().command(new JSONObject().put("action", "e2ee").put("available", false));
     assertEquals(
