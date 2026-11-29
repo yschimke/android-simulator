@@ -357,6 +357,33 @@ each, in a module both the CLI and the simulator JVM can use:
 one launcher and client, the duplicates are gone, and `host` no longer leaves a tab stuck on the
 external-protocol dialog.
 
+### T12. Digital Asset Links for credentials: report, enforce or off
+
+Credential Manager ties a WebAuthn credential to a domain (`rp.id`) through that domain's
+`/.well-known/assetlinks.json`, which must name the app's package and signing-certificate SHA-256
+with `delegate_permission/common.get_login_creds`. The simulator signs a Restore Credential's
+assertion with the app's real origin (`android:apk-key-hash:` of the APK's actual certificate, so a
+debug build has its debug key's), but never reads asset links: Terrazzo's `rp.id`
+(`yschimke.github.io`) works here whatever that site serves. Whether Play services checks asset
+links for Restore Credentials is not confirmed (#1595, #1636); for passkeys it does.
+
+- **`report`** (the default): on `create`, fetch `https://<rp.id>/.well-known/assetlinks.json`, or
+  the copy a fixture supplies (offline CI), and check it for the app's package and the APK's
+  signing-certificate fingerprint. The result goes in `restoreCredential` state and an event
+  (`assetLinks: {checked, ok, reason, fingerprint}`); the call is not failed. A test can assert on
+  it, and an app's open risk shows on every run.
+- **`enforce`**: a failed check fails `create` as a phone's would, for passkeys if they are added,
+  and for Restore Credentials once Google's behaviour is confirmed.
+- **`off`**: today's behaviour.
+- **Debug builds**: the report names the fingerprint that would have to be listed (debug or
+  release), so an app knows what to publish for the build under test.
+- The mode is a flag (`--asset-links report|enforce|off`), settable from a fixture and the Kotlin
+  client like `--browser` and `--webview`.
+
+**Depends**: nothing. **Done when**: Terrazzo's zero-tap test reports its asset-links result in
+`report` mode (today: not listed), a test covers a listed debug fingerprint, an unlisted one and an
+offline fixture copy, and `enforce` fails `create` with the error a phone gives.
+
 ## Conventions for sessions picking up an item
 
 - **One item per PR.** Update its **Status** here in the same PR, and add **Findings** for
@@ -445,6 +472,7 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
 | simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | open, T11 |
 | simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | open, T11 |
+| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | open, T12 |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
