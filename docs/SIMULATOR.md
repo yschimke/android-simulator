@@ -1312,12 +1312,20 @@ a Compose `AndroidView`, and every overload reach it.
   it, an `AlertDialog` over the activity; without a chrome client, dialogs are dismissed.
 - **`CookieManager`** is the WebViews' context's cookie jar: `setCookie`, `getCookie`,
   `removeAllCookies`, `removeSessionCookies`, `hasCookies`, `flush`. A cookie the app sets before its
-  first WebView is kept and handed to the context when it starts.
+  first WebView is kept and handed to the context when it starts. `setAcceptCookie(false)` keeps the
+  pages from sending or keeping cookies: the context's cookies are kept aside (the app's own calls
+  still read and change them) until cookies are accepted again, `document.cookie` is off, and a
+  response that sets one anyway has the context cleared after it (Chromium stores a `Set-Cookie`
+  before DevTools sees the response, so a request in between can still carry it).
 - **`WebSettings`**: `userAgentString` (a device WebView's own by default,
   `… (Linux; Android 16; <model> Build/<id>; wv) … Version/4.0 Chrome/<version> Mobile …`, also
-  `WebSettings.getDefaultUserAgent`), `javaScriptEnabled` (`Emulation.setScriptExecutionDisabled`)
-  and `textZoom` (`-webkit-text-size-adjust`) reach the page; the others are recorded only (DOM
-  storage is always on).
+  `WebSettings.getDefaultUserAgent`), `javaScriptEnabled` (`Emulation.setScriptExecutionDisabled`,
+  off until the app turns it on), `textZoom` (`-webkit-text-size-adjust`) and `blockNetworkLoads`
+  (the page offline) reach the page; the others are recorded only (DOM storage is always on).
+- **Navigation state.** `getUrl`, `getOriginalUrl` (what each main-frame navigation asked for,
+  before a server's redirect: the app's, the page's own and history's), `getTitle` (current by
+  `onPageFinished`), `getProgress`, `canGoBack` / `canGoForward` and `copyBackForwardList` follow the
+  page, not only the app's calls.
 - **androidx.webkit.** `WebView.getCurrentWebViewPackage()` (and `WebViewCompat`'s) is
   `com.google.android.webview` at Chromium's version. The package has no support library glue, so
   `WebViewFeature.isFeatureSupported` reports every feature that needs it unsupported

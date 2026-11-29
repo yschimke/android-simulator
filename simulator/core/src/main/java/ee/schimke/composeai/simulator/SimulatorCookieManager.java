@@ -28,6 +28,14 @@ final class SimulatorCookieManager extends RoboCookieManager {
   private volatile Chromium live;
   private volatile boolean accept = true;
 
+  /**
+   * While cookies are refused, the context's cookies, kept here (as {@code Storage.setCookies}
+   * takes them) so the context has none to send; the app's own calls read and change these, as a
+   * device's store keeps its cookies while the WebView neither sends nor accepts any. Null while
+   * cookies are accepted.
+   */
+  private JSONArray aside;
+
   static synchronized SimulatorCookieManager get() {
     if (instance == null) instance = new SimulatorCookieManager();
     return instance;
@@ -50,7 +58,21 @@ final class SimulatorCookieManager extends RoboCookieManager {
         // A URL Chromium would not take either.
       }
     }
+    synchronized (early) {
+      if (!accept) {
+        // Refused before the first WebView: kept aside until they are accepted.
+        aside = cookies;
+        return;
+      }
+    }
     if (cookies.length() > 0) WebViewTab.setCookies(browser, cookies);
+  }
+
+  /** The cookies set aside while refused; null while accepted or before the context starts. */
+  private JSONArray aside() {
+    synchronized (early) {
+      return live != null && !accept ? aside : null;
+    }
   }
 
   private static long nowSeconds() {
@@ -59,13 +81,34 @@ final class SimulatorCookieManager extends RoboCookieManager {
 
   @Override
   public void setCookie(String url, String value) {
-    if (!acceptCookie() || url == null || value == null) return;
+    if (url == null || value == null) return;
     Chromium browser;
     synchronized (early) {
       browser = live;
       if (browser == null) {
         early.add(new String[] {url, value});
         super.setCookie(url, value);
+        return;
+      }
+      if (!accept) {
+        // The app's own cookie is kept while the WebViews refuse cookies, for when they accept.
+        try {
+          JSONObject param = WebViewTab.cookieParam(url, value, nowSeconds());
+          JSONArray kept = new JSONArray();
+          for (int i = 0; i < aside.length(); i++) {
+            JSONObject cookie = aside.optJSONObject(i);
+            boolean same =
+                cookie != null
+                    && cookie.optString("name").equals(param.optString("name"))
+                    && cookie.optString("domain").equals(param.optString("domain"))
+                    && cookie.optString("path").equals(param.optString("path"));
+            if (!same) kept.put(cookie);
+          }
+          kept.put(param);
+          aside = kept;
+        } catch (RuntimeException e) {
+          System.err.println("webview: cannot set a cookie for " + url + ": " + e);
+        }
         return;
       }
     }
@@ -87,6 +130,8 @@ final class SimulatorCookieManager extends RoboCookieManager {
   public String getCookie(String url) {
     Chromium browser = live;
     if (browser == null) return super.getCookie(url);
+    JSONArray kept = aside();
+    if (kept != null) return WebViewTab.cookieHeader(kept, url, nowSeconds());
     try {
       return WebViewTab.cookieHeader(WebViewTab.cookies(browser), url, nowSeconds());
     } catch (RuntimeException e) {
@@ -103,6 +148,8 @@ final class SimulatorCookieManager extends RoboCookieManager {
   public boolean hasCookies() {
     Chromium browser = live;
     if (browser == null) return super.hasCookies();
+    JSONArray kept = aside();
+    if (kept != null) return kept.length() > 0;
     return WebViewTab.cookies(browser).length() > 0;
   }
 
@@ -115,6 +162,7 @@ final class SimulatorCookieManager extends RoboCookieManager {
   public void removeAllCookie() {
     synchronized (early) {
       early.clear();
+      if (aside != null) aside = new JSONArray();
     }
     super.removeAllCookie();
     Chromium browser = live;
@@ -130,10 +178,18 @@ final class SimulatorCookieManager extends RoboCookieManager {
 
   @Override
   public void removeSessionCookie() {
-    // Before the context starts, the cookies it will be handed are also kept here: a session
-    // cookie removed now must not reach it.
+    // Before the context starts, the cookies it will be handed are also kept here, and while
+    // cookies are refused, the context's: a session cookie removed now must not come back.
     synchronized (early) {
       early.removeIf(cookie -> isSession(cookie[1]));
+      if (aside != null) {
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < aside.length(); i++) {
+          JSONObject cookie = aside.optJSONObject(i);
+          if (cookie != null && cookie.has("expires")) kept.put(cookie);
+        }
+        aside = kept;
+      }
     }
     super.removeSessionCookie();
     Chromium browser = live;
@@ -182,10 +238,44 @@ final class SimulatorCookieManager extends RoboCookieManager {
     super.removeExpiredCookie();
   }
 
+  /**
+   * With [accept] off, the app's WebViews neither store nor send cookies, as on a device: each
+   * page drops {@code Set-Cookie} and turns {@code document.cookie} off ({@link
+   * WebViewTab#acceptCookies}), and the context's cookies are set aside here, so it has none to
+   * send, until cookies are accepted again.
+   */
   @Override
   public void setAcceptCookie(boolean accept) {
-    this.accept = accept;
+    Chromium browser;
+    JSONArray restore = null;
+    synchronized (early) {
+      if (this.accept == accept) return;
+      this.accept = accept;
+      browser = live;
+      if (browser != null) {
+        if (!accept) {
+          JSONArray now = WebViewTab.cookies(browser);
+          aside = new JSONArray();
+          for (int i = 0; i < now.length(); i++) {
+            JSONObject cookie = now.optJSONObject(i);
+            if (cookie != null) aside.put(WebViewTab.cookieParam(cookie));
+          }
+        } else {
+          restore = aside;
+          aside = null;
+        }
+      }
+    }
     super.setAcceptCookie(accept);
+    if (browser != null) {
+      // Refused: the context holds none to send. Accepted again: what it got while refused
+      // (a Set-Cookie before its page cleared it) goes, and the kept cookies come back.
+      WebViewTab.clearCookies(browser);
+      if (accept && restore != null && restore.length() > 0) {
+        WebViewTab.setCookies(browser, restore);
+      }
+    }
+    WebViews.cookiesAccepted(accept);
   }
 
   @Override

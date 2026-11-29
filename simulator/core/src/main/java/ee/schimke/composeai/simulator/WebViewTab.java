@@ -46,8 +46,11 @@ final class WebViewTab implements AutoCloseable {
     /** A new picture of the viewport (JPEG) and its scroll metadata. */
     void frame(byte[] jpeg, JSONObject metadata);
 
-    /** The main frame committed a new document at [url]. */
-    void pageStarted(String url);
+    /**
+     * The main frame committed a new document at [url], which its navigation asked for as
+     * [originalUrl] (before any server redirect).
+     */
+    void pageStarted(String url, String originalUrl);
 
     /** The main frame's URL is now [url], in a new document or the same one. */
     void historyChanged(String url, boolean sameDocument);
@@ -295,6 +298,8 @@ final class WebViewTab implements AutoCloseable {
   private final Cdp.Listener sessionListener = this::event;
   private final Cdp.Listener browserListener = this::browserEvent;
   private final Map<String, Resource> requests = new java.util.concurrent.ConcurrentHashMap<>();
+  /** Each main-frame navigation's first URL, by its loader (its document request's id). */
+  private final Map<String, String> originals = new java.util.concurrent.ConcurrentHashMap<>();
   private volatile String mainFrame;
   private volatile String url = "about:blank";
   private volatile String title = "";
@@ -404,12 +409,44 @@ final class WebViewTab implements AutoCloseable {
     cdp.call(session, "Fetch.enable", json("patterns", patterns));
   }
 
+  private volatile boolean cookiesBlocked;
+
+  /**
+   * {@code CookieManager.setAcceptCookie} for this page: with [accept] off it keeps none, as a
+   * device's WebView then does. {@code document.cookie} is off ({@code
+   * Emulation.setDocumentCookieDisabled}), and a response that sets one anyway has the context's
+   * cookies cleared after it: Chromium stores a {@code Set-Cookie} before {@code Fetch} sees the
+   * response, so it cannot be dropped there. The context holds none to send while cookies are
+   * refused ({@link SimulatorCookieManager} keeps them aside).
+   */
+  void acceptCookies(boolean accept) {
+    if (cookiesBlocked == !accept) return;
+    cookiesBlocked = !accept;
+    cdp.send(session, "Emulation.setDocumentCookieDisabled", json("disabled", !accept));
+  }
+
   void userAgent(String userAgent) {
     if (userAgent == null || userAgent.isEmpty()) return;
     cdp.call(
         session,
         "Emulation.setUserAgentOverride",
         json("userAgent", userAgent, "platform", "Linux armv8l"));
+  }
+
+  /** {@code blockNetworkLoads}: the page is offline, as a device's WebView then fails a load. */
+  void networkBlocked(boolean block) {
+    cdp.send(
+        session,
+        "Network.emulateNetworkConditions",
+        json(
+            "offline",
+            block,
+            "latency",
+            0,
+            "downloadThroughput",
+            -1,
+            "uploadThroughput",
+            -1));
   }
 
   /** {@code javaScriptEnabled}: off stops the page's scripts, not {@link #evaluate}'s. */
@@ -830,6 +867,18 @@ final class WebViewTab implements AutoCloseable {
         json("cookies", cookies, "browserContextId", context(browser)));
   }
 
+  /** A cookie as {@link #cookies} reads it, as {@code Storage.setCookies} takes it back. */
+  static JSONObject cookieParam(JSONObject cookie) {
+    JSONObject param = new JSONObject();
+    for (String key :
+        new String[] {"name", "value", "domain", "path", "secure", "httpOnly", "sameSite"}) {
+      if (cookie.has(key)) put(param, key, cookie.opt(key));
+    }
+    double expires = cookie.optDouble("expires", -1);
+    if (!cookie.optBoolean("session", expires <= 0) && expires > 0) put(param, "expires", expires);
+    return param;
+  }
+
   static void clearCookies(Chromium browser) {
     browser.cdp.call("", "Storage.clearCookies", json("browserContextId", context(browser)));
   }
@@ -910,7 +959,9 @@ final class WebViewTab implements AutoCloseable {
           title = "";
           expected = null;
           client.progress(30);
-          client.pageStarted(committed);
+          String loader = frame.optString("loaderId", "");
+          String original = loader.isEmpty() ? null : originals.remove(loader);
+          client.pageStarted(committed, original != null ? original : committed);
           client.historyChanged(committed, false);
           // Back or forward to a page Chromium kept whole: no load event comes, but it is loaded.
           if ("BackForwardCacheRestore".equals(params.optString("type"))) {
@@ -958,6 +1009,12 @@ final class WebViewTab implements AutoCloseable {
         if (params.has("redirectResponse") && "Document".equals(params.optString("type"))) {
           external(requestUrl, true, main, false);
         }
+        if (main && !params.has("redirectResponse")) {
+          // A main-frame navigation's first request: the URL it was asked for, whoever asked
+          // (the app, the page, history), kept by its loader until it commits.
+          if (originals.size() > 100) originals.clear();
+          originals.put(params.optString("requestId"), requestUrl);
+        }
         if (requests.size() > 2000) requests.clear();
         requests.put(
             params.optString("requestId"),
@@ -984,6 +1041,15 @@ final class WebViewTab implements AutoCloseable {
         }
       }
       case "Network.loadingFinished" -> requests.remove(params.optString("requestId"));
+      case "Network.responseReceivedExtraInfo" -> {
+        if (cookiesBlocked && setsCookie(params.optJSONObject("headers"))) {
+          // Refused: what the server set goes again (sent, not waited for).
+          String refused = contextIfStarted();
+          if (refused != null) {
+            cdp.send("", "Storage.clearCookies", json("browserContextId", refused));
+          }
+        }
+      }
       case "Network.loadingFailed" -> {
         Resource resource = requests.remove(params.optString("requestId"));
         String error = params.optString("errorText");
@@ -1037,6 +1103,15 @@ final class WebViewTab implements AutoCloseable {
           default -> "log";
         };
     client.console(level, text.toString(), source, line);
+  }
+
+  private static boolean setsCookie(JSONObject headers) {
+    if (headers == null) return false;
+    Iterator<String> names = headers.keys();
+    while (names.hasNext()) {
+      if ("set-cookie".equalsIgnoreCase(names.next())) return true;
+    }
+    return false;
   }
 
   private boolean isMainFrame(String frameId) {

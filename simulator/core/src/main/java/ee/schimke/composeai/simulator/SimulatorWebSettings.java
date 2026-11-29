@@ -6,8 +6,9 @@ import org.robolectric.fakes.RoboWebSettings;
  * A WebView's settings: Robolectric's record of every value, with the ones the page feels sent to
  * it. {@code userAgentString} (a device WebView's own by default, {@link WebViews#defaultUserAgent},
  * with {@code ; wv}), {@code javaScriptEnabled} (off by default, as on a device: {@code
- * Emulation.setScriptExecutionDisabled}) and {@code textZoom} ({@code -webkit-text-size-adjust}).
- * The rest are recorded only: DOM storage, for one, is always on.
+ * Emulation.setScriptExecutionDisabled}), {@code textZoom} ({@code -webkit-text-size-adjust}) and
+ * {@code blockNetworkLoads} (the page offline, {@code Network.emulateNetworkConditions}). The rest
+ * are recorded only: DOM storage, for one, is always on.
  */
 final class SimulatorWebSettings extends RoboWebSettings {
 
@@ -34,6 +35,13 @@ final class SimulatorWebSettings extends RoboWebSettings {
   public synchronized void setJavaScriptEnabled(boolean enabled) {
     super.setJavaScriptEnabled(enabled);
     page.scriptsEnabled(enabled);
+  }
+
+  @Override
+  public synchronized void setBlockNetworkLoads(boolean block) {
+    boolean changed = block != getBlockNetworkLoads();
+    super.setBlockNetworkLoads(block);
+    if (changed) page.networkBlocked(block);
   }
 
   @Override

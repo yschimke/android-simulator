@@ -493,6 +493,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                   // is off until the app turns it on, as on a device. A change after this is
                   // queued behind it.
                   opened.scriptsEnabled(settings.getJavaScriptEnabled());
+                  opened.acceptCookies(SimulatorCookieManager.get().acceptCookie());
+                  if (settings.getBlockNetworkLoads()) opened.networkBlocked(true);
                   page.set(opened);
                   tab = opened;
                 } catch (RuntimeException e) {
@@ -1031,11 +1033,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   }
 
   @Override
-  public void pageStarted(String started) {
+  public void pageStarted(String started, String original) {
     main.post(
         () -> {
           if (destroyed) return;
           url = started;
+          originalUrl = original;
           title = "";
           WebViewClient now = client;
           if (now != null) now.onPageStarted(view, started, null);
@@ -1050,6 +1053,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
         () -> {
           if (!sameDocument) reloading = false;
           url = now;
+          // A same-document navigation is an entry of its own, its own original URL.
+          if (sameDocument) originalUrl = now;
           WebViewClient c = client;
           if (c != null) c.doUpdateVisitedHistory(view, now, reload);
           if (sameDocument) {
@@ -1595,6 +1600,14 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     run(t -> t.userAgent(userAgent));
   }
 
+  void networkBlocked(boolean block) {
+    run(t -> t.networkBlocked(block));
+  }
+
+  void acceptCookies(boolean accept) {
+    run(t -> t.acceptCookies(accept));
+  }
+
   void scriptsEnabled(boolean enabled) {
     run(t -> t.scriptsEnabled(enabled));
   }
@@ -1664,9 +1677,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     }
 
     @Override
-    public void pageStarted(String url) {
+    public void pageStarted(String url, String originalUrl) {
       WebViewProviderHandler h = get();
-      if (h != null) h.pageStarted(url);
+      if (h != null) h.pageStarted(url, originalUrl);
     }
 
     @Override
