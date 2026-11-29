@@ -43,33 +43,38 @@ final class SimulatorCookieManager extends RoboCookieManager {
 
   /** The WebViews' context has started: it takes the cookies set until now. */
   void started(Chromium browser) {
-    List<String[]> pending;
+    // One step, under the lock every cookie call takes: the early cookies are handed over (or,
+    // refused, kept aside) before the context is published, so a cookie call that comes meanwhile
+    // waits, and then neither finds the jar missing nor is overwritten by an older early cookie.
+    // The connection's events thread never takes this lock, so waiting on Chromium here is safe.
     synchronized (early) {
       // Every WebView's page reports the shared context's start; only the first hands it the
       // early cookies. A later one must not touch the cookies kept aside while refused.
       if (live != null) return;
-      pending = new ArrayList<>(early);
-      early.clear();
-      live = browser;
-    }
-    long now = nowSeconds();
-    JSONArray cookies = new JSONArray();
-    for (String[] cookie : pending) {
-      try {
-        cookies.put(WebViewTab.cookieParam(cookie[0], cookie[1], now));
-      } catch (RuntimeException e) {
-        // A URL Chromium would not take either.
+      long now = nowSeconds();
+      JSONArray cookies = new JSONArray();
+      for (String[] cookie : early) {
+        try {
+          cookies.put(WebViewTab.cookieParam(cookie[0], cookie[1], now));
+        } catch (RuntimeException e) {
+          // A URL Chromium would not take either.
+        }
       }
-    }
-    synchronized (early) {
+      early.clear();
       if (!accept) {
         // Refused before the first WebView: kept aside until they are accepted.
         aside = cookies;
-        return;
+      } else if (cookies.length() > 0) {
+        WebViewTab.setCookies(browser, cookies);
       }
+      live = browser;
+      Runnable hook = afterStarted;
+      if (hook != null) hook.run();
     }
-    if (cookies.length() > 0) WebViewTab.setCookies(browser, cookies);
   }
+
+  /** For a test: runs in {@link #started}, the context just published, the lock still held. */
+  static volatile Runnable afterStarted;
 
   /** The cookies set aside while refused; null while accepted or before the context starts. */
   private JSONArray aside() {

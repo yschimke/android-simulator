@@ -116,6 +116,28 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private Bitmap frame;
   private volatile String url;
   private volatile String originalUrl;
+  /** Each history entry's original URL, by its id: a revisit makes no new request. */
+  private final Map<Integer, String> entryOriginals = new HashMap<>();
+
+  /**
+   * The current history entry's original URL: an entry seen before (back or forward, from the
+   * back-forward cache or not, a reload) has the one its first visit had; a new entry keeps the
+   * one its commit gave. Main thread.
+   */
+  private void rememberOriginal(JSONObject read) {
+    JSONArray entries = read.optJSONArray("entries");
+    JSONObject current = entries == null ? null : entries.optJSONObject(read.optInt("currentIndex"));
+    if (current == null || !current.has("id")) return;
+    int entry = current.optInt("id");
+    String known = entryOriginals.get(entry);
+    if (known != null) {
+      originalUrl = known;
+    } else if (originalUrl != null) {
+      if (entryOriginals.size() > 200) entryOriginals.clear();
+      entryOriginals.put(entry, originalUrl);
+    }
+  }
+
   /** loadDataWithBaseURL's {base URL, history URL}, until that load commits. */
   private String[] historyUrl;
   private volatile String title = "";
@@ -1099,6 +1121,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                         history = read;
                         canGoBack = canGo(-1);
                         canGoForward = canGo(1);
+                        rememberOriginal(read);
                       }
                       then.run();
                     }));

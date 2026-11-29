@@ -424,6 +424,23 @@ public class SimulatorShadowWebViewTest {
   }
 
   @Test
+  public void aPageBackFromHistoryKeepsItsOriginalUrl() {
+    load(base + "/");
+    events.clear();
+    webView.evaluateJavascript("location.href = '/hop'", null);
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    events.clear();
+    webView.goBack();
+    awaitEvent("finished " + base + "/");
+    events.clear();
+    // Forward again: a page the back-forward cache kept, so no request asks for /hop.
+    webView.goForward();
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+  }
+
+  @Test
   public void loadDataWithBaseUrlKeepsItsHistoryUrlAsTheOriginal() {
     events.clear();
     webView.loadDataWithBaseURL(

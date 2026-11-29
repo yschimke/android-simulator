@@ -192,6 +192,38 @@ public class WebViewLifecycleTest {
     WebViewTab.clearCookies(browser);
   }
 
+  @Test
+  public void aCookieSetWhileTheContextStartsIsKept() throws Exception {
+    // Refused cookies, and an app thread setting one just as the context is published.
+    SimulatorCookieManager cookies = new SimulatorCookieManager();
+    cookies.setAcceptCookie(false);
+    Chromium browser = WebViews.chromium();
+    Thread[] writer = new Thread[1];
+    SimulatorCookieManager.afterStarted =
+        () -> {
+          writer[0] = new Thread(() -> cookies.setCookie("http://race.test/", "raced=1; path=/"));
+          writer[0].start();
+          try {
+            // Long enough for a write that does not wait for the start to happen now.
+            writer[0].join(300);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    try {
+      cookies.started(browser);
+    } finally {
+      SimulatorCookieManager.afterStarted = null;
+    }
+    writer[0].join(5_000);
+    try {
+      assertEquals("the cookie set during the start", "raced=1", cookies.getCookie("http://race.test/"));
+    } finally {
+      cookies.setAcceptCookie(true);
+      WebViewTab.clearCookies(browser);
+    }
+  }
+
   /** A WebView made, loaded and let go of; its id. */
   private static int drop(Activity activity) {
     WebView webView = new WebView(activity);
