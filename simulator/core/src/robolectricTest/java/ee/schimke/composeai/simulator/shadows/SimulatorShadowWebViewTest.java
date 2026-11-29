@@ -90,6 +90,13 @@ public class SimulatorShadowWebViewTest {
     assumeTrue("no Chromium installed", chromium() != null);
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext(
+        "/hop",
+        exchange -> {
+          exchange.getResponseHeaders().add("Location", "/next");
+          exchange.sendResponseHeaders(302, -1);
+          exchange.close();
+        });
+    server.createContext(
         "/",
         exchange -> {
           String cookie = exchange.getRequestHeaders().getFirst("Cookie");
@@ -353,6 +360,125 @@ public class SimulatorShadowWebViewTest {
         String.valueOf(webView.getTitle()).contains("fromApp=2"));
     cookies.removeAllCookies(null);
     assertNull(cookies.getCookie(base + "/"));
+  }
+
+  @Test
+  public void aPageInitiatedRedirectKeepsItsOriginalUrl() {
+    load(base + "/");
+    events.clear();
+    webView.evaluateJavascript("location.href = '/hop'", null);
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/next", webView.getUrl());
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+  }
+
+  @Test
+  public void refusedCookiesAreNeitherSentNorStoredButKept() {
+    CookieManager cookies = CookieManager.getInstance();
+    cookies.removeAllCookies(null);
+    cookies.setCookie(base, "fromApp=2; path=/");
+    load(base + "/");
+    await(
+        "the page's cookie",
+        () -> String.valueOf(cookies.getCookie(base + "/")).contains("fromPage=1"));
+    cookies.removeAllCookies(null);
+    cookies.setCookie(base, "fromApp=2; path=/");
+    cookies.setAcceptCookie(false);
+    try {
+      load(base + "/cookie");
+      assertEquals("the request's Cookie header", "null", webView.getTitle());
+      // The page's document.cookie is off: it stores nothing either.
+      load(base + "/");
+      // The app's store still has its cookie, as on a device.
+      assertEquals("fromApp=2", cookies.getCookie(base + "/"));
+    } finally {
+      cookies.setAcceptCookie(true);
+    }
+    load(base + "/cookie");
+    assertEquals("fromApp=2", webView.getTitle());
+    cookies.removeAllCookies(null);
+  }
+
+  @Test
+  public void refusedCookiesSurviveAnotherWebViewOpening() {
+    CookieManager cookies = CookieManager.getInstance();
+    load(base + "/");
+    cookies.removeAllCookies(null);
+    cookies.setCookie(base, "fromApp=2; path=/");
+    cookies.setAcceptCookie(false);
+    WebView second = new WebView(activity);
+    try {
+      // The second WebView's page is open once a script runs in it: the context has been told
+      // it started again by then.
+      String[] ran = new String[1];
+      second.evaluateJavascript("1", value -> ran[0] = value);
+      await("the second WebView's page", () -> ran[0] != null);
+      assertEquals("the kept cookies", "fromApp=2", cookies.getCookie(base + "/"));
+    } finally {
+      second.destroy();
+      cookies.setAcceptCookie(true);
+    }
+    load(base + "/cookie");
+    assertEquals("restored and sent", "fromApp=2", webView.getTitle());
+    cookies.removeAllCookies(null);
+  }
+
+  @Test
+  public void aPageBackFromHistoryKeepsItsOriginalUrl() {
+    load(base + "/");
+    events.clear();
+    webView.evaluateJavascript("location.href = '/hop'", null);
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    events.clear();
+    webView.goBack();
+    awaitEvent("finished " + base + "/");
+    events.clear();
+    // Forward again: a page the back-forward cache kept, so no request asks for /hop.
+    webView.goForward();
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+  }
+
+  @Test
+  public void backAndForwardWithinADocumentKeepEachEntrysOriginalUrl() {
+    load(base + "/");
+    events.clear();
+    webView.evaluateJavascript("location.href = '/hop'", null);
+    awaitEvent("finished " + base + "/next");
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    // A new same-document entry: its own URL is its original.
+    webView.evaluateJavascript("location.hash = 'a'", null);
+    await("the fragment's entry", () -> (base + "/next#a").equals(webView.getUrl()));
+    assertEquals(base + "/next#a", webView.getOriginalUrl());
+    // Back within the document, to the redirected page's entry: its original again.
+    webView.goBack();
+    await("back to /next", () -> (base + "/next").equals(webView.getUrl()));
+    assertEquals(base + "/hop", webView.getOriginalUrl());
+    // Forward to the fragment's entry: its own original, not the page's.
+    webView.goForward();
+    await("forward to /next#a", () -> (base + "/next#a").equals(webView.getUrl()));
+    assertEquals(base + "/next#a", webView.getOriginalUrl());
+  }
+
+  @Test
+  public void loadDataWithBaseUrlKeepsItsHistoryUrlAsTheOriginal() {
+    events.clear();
+    webView.loadDataWithBaseURL(
+        base + "/", "<title>data</title>", "text/html", null, "https://history.example/entry");
+    awaitEvent("finished " + base + "/");
+    assertEquals("https://history.example/entry", webView.getOriginalUrl());
+  }
+
+  @Test
+  public void blockNetworkLoadsFailsTheLoad() {
+    webView.getSettings().setBlockNetworkLoads(true);
+    String url = base + "/";
+    webView.loadUrl(url);
+    await(
+        "the load to fail",
+        () -> events.stream().anyMatch(e -> e.startsWith("error ") && e.endsWith(" " + url)));
+    webView.getSettings().setBlockNetworkLoads(false);
   }
 
   @Test

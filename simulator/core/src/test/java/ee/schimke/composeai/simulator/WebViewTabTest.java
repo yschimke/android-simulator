@@ -69,6 +69,27 @@ public class WebViewTabTest {
           respond(exchange, 302, "");
         });
     server.createContext("/missing", exchange -> respond(exchange, 404, "<p>gone"));
+    server.createContext(
+        "/hop",
+        exchange -> {
+          exchange.getResponseHeaders().add("Location", "/next");
+          respond(exchange, 302, "");
+        });
+    server.createContext(
+        "/set-cookie",
+        exchange -> {
+          exchange.getResponseHeaders().add("Set-Cookie", "fromServer=1; Path=/");
+          respond(exchange, 200, "<!doctype html><title>set</title>");
+        });
+    server.createContext(
+        "/echo-cookie",
+        exchange ->
+            respond(
+                exchange,
+                200,
+                "<!doctype html><title>cookie:"
+                    + exchange.getRequestHeaders().getFirst("Cookie")
+                    + "</title>"));
     server.start();
     base = "http://10.0.2.2:" + server.getAddress().getPort();
     chromium = Chromium.shared();
@@ -105,14 +126,16 @@ public class WebViewTabTest {
     final BlockingQueue<String> events = new LinkedBlockingQueue<>();
     final BlockingQueue<WebViewTab.Request> navigations = new LinkedBlockingQueue<>();
     final BlockingQueue<String> bridge = new LinkedBlockingQueue<>();
+    final BlockingQueue<String> refused = new LinkedBlockingQueue<>();
     volatile boolean override;
 
     @Override
     public void frame(byte[] jpeg, JSONObject metadata) {}
 
     @Override
-    public void pageStarted(String url) {
+    public void pageStarted(String url, String originalUrl) {
       events.add("started " + url);
+      if (!originalUrl.equals(url)) events.add("original " + originalUrl);
     }
 
     @Override
@@ -215,6 +238,11 @@ public class WebViewTabTest {
       events.add("closed");
     }
 
+    @Override
+    public void refusedCookie() {
+      refused.add("refused cookie");
+    }
+
     String await(String prefix) throws InterruptedException {
       long deadline = System.currentTimeMillis() + 10_000;
       while (System.currentTimeMillis() < deadline) {
@@ -305,6 +333,19 @@ public class WebViewTabTest {
   }
 
   @Test
+  public void aCommitCarriesTheUrlItsNavigationAskedFor() throws Exception {
+    // The app's load, redirected by the server.
+    tab.navigate(base + "/hop", null);
+    assertEquals("started " + base + "/next", recorder.await("started"));
+    assertEquals("original " + base + "/hop", recorder.await("original"));
+    recorder.await("finished");
+    // The page's own navigation, redirected too.
+    tab.evaluateNow("location.href = '/hop'");
+    assertEquals("started " + base + "/next", recorder.await("started"));
+    assertEquals("original " + base + "/hop", recorder.await("original"));
+  }
+
+  @Test
   public void anHttpErrorIsReported() throws Exception {
     tab.navigate(base + "/missing", null);
     assertEquals("http 404 " + base + "/missing", recorder.await("http"));
@@ -362,6 +403,66 @@ public class WebViewTabTest {
     tab.evaluate("alert('careful')");
     assertEquals("dialog alert careful", recorder.await("dialog"));
     assertEquals("\"typed\"", tab.evaluate("prompt('name?')").get(10, TimeUnit.SECONDS));
+  }
+
+  @Test
+  public void withCookiesRefusedThePageStoresNone() throws Exception {
+    long now = System.currentTimeMillis() / 1000;
+    WebViewTab.clearCookies(chromium);
+    WebViewTab.setCookies(
+        chromium, new JSONArray().put(WebViewTab.cookieParam(base + "/", "stored=1; Path=/", now)));
+    tab.acceptCookies(false);
+    try {
+      tab.evaluateNow("document.cookie = 'fromPage=1; path=/'");
+      assertEquals("", tab.evaluateNow("document.cookie"));
+      // A server's Set-Cookie is stored by Chromium before Fetch sees it: it is reported, for
+      // the cookie jar to clear the context after it (SimulatorCookieManager).
+      load(base + "/set-cookie");
+      assertEquals("refused cookie", recorder.refused.poll(10, TimeUnit.SECONDS));
+    } finally {
+      tab.acceptCookies(true);
+    }
+    load(base + "/set-cookie");
+    load(base + "/echo-cookie");
+    // The page clears nothing itself (the jar does, on the report): both are sent.
+    assertEquals("cookie:stored=1; fromServer=1", tab.evaluateNow("document.title"));
+    WebViewTab.clearCookies(chromium);
+  }
+
+  @Test
+  public void aPartitionedCookieKeepsItsPartitionThroughTheJar() throws Exception {
+    // A partitioned (CHIPS) cookie, as Chromium holds one: read, held, given back.
+    String site = "https://localhost/";
+    JSONObject partition =
+        new JSONObject().put("topLevelSite", "https://localhost").put("hasCrossSiteAncestor", false);
+    WebViewTab.clearCookies(chromium);
+    try {
+      WebViewTab.setCookies(
+          chromium,
+          new JSONArray()
+              .put(
+                  new JSONObject()
+                      .put("name", "chip")
+                      .put("value", "1")
+                      .put("url", site)
+                      .put("secure", true)
+                      .put("sameSite", "None")
+                      .put("partitionKey", partition)));
+    } catch (RuntimeException e) {
+      assumeTrue("this Chromium takes no partitioned cookie: " + e, false);
+    }
+    JSONObject stored = WebViewTab.cookies(chromium).optJSONObject(0);
+    assumeTrue("this Chromium kept no partition", stored != null && stored.has("partitionKey"));
+    JSONObject held = WebViewTab.cookieParam(stored);
+    WebViewTab.clearCookies(chromium);
+    WebViewTab.setCookies(chromium, new JSONArray().put(held));
+    JSONObject back = WebViewTab.cookies(chromium).optJSONObject(0);
+    assertNotNull("the cookie came back", back);
+    assertEquals(
+        "its partition",
+        stored.get("partitionKey").toString(),
+        String.valueOf(back.opt("partitionKey")));
+    WebViewTab.clearCookies(chromium);
   }
 
   @Test

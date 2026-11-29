@@ -128,6 +128,11 @@ public final class WebViews {
     return pages;
   }
 
+  /** {@code CookieManager.setAcceptCookie}: every open page stores cookies, or none. */
+  static void cookiesAccepted(boolean accept) {
+    for (WebViewProviderHandler page : pages()) page.acceptCookies(accept);
+  }
+
   /** WebView [id] was collected without {@code destroy()}: its page has closed. */
   static void collected(int id) {
     JSONObject body = new JSONObject();

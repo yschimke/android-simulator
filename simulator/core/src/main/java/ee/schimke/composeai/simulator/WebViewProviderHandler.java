@@ -116,6 +116,38 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private Bitmap frame;
   private volatile String url;
   private volatile String originalUrl;
+  /** Each history entry's original URL, by its id: a revisit makes no new request. */
+  private final Map<Integer, String> entryOriginals = new HashMap<>();
+
+  /**
+   * The current history entry's original URL: an entry seen before (back or forward, from the
+   * back-forward cache, within the document or not, a reload) has the one its first visit had; a
+   * new entry has [newEntry] (a same-document navigation's own URL), else the one its commit gave.
+   * While a load the app started has not committed, its own original URL stands. Main thread.
+   */
+  private void rememberOriginal(JSONObject read, String newEntry) {
+    if (loadPending) return;
+    JSONArray entries = read.optJSONArray("entries");
+    JSONObject current = entries == null ? null : entries.optJSONObject(read.optInt("currentIndex"));
+    if (current == null || !current.has("id")) return;
+    int entry = current.optInt("id");
+    String known = entryOriginals.get(entry);
+    if (known != null) {
+      originalUrl = known;
+      return;
+    }
+    if (newEntry != null) originalUrl = newEntry;
+    if (originalUrl != null) {
+      if (entryOriginals.size() > 200) entryOriginals.clear();
+      entryOriginals.put(entry, originalUrl);
+    }
+  }
+
+  /** A load the app started (loadUrl and the like) that has not committed or failed yet. */
+  private boolean loadPending;
+
+  /** loadDataWithBaseURL's {base URL, history URL}, until that load commits. */
+  private String[] historyUrl;
   private volatile String title = "";
   private volatile int progress = 100;
   private volatile boolean canGoBack;
@@ -235,7 +267,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
           loadDataWithBaseUrl(
               (String) a[0], (String) a[1], (String) a[2], (String) a[3], (String) a[4]);
       case "evaluateJavaScript" -> evaluate((String) a[0], (ValueCallback<String>) a[1]);
-      case "stopLoading" -> run(WebViewTab::stop);
+      case "stopLoading" -> {
+        // A stopped load neither commits nor fails: the current entry's original stands again.
+        loadPending = false;
+        run(WebViewTab::stop);
+      }
       case "reload" -> {
         reloading = true;
         run(WebViewTab::reload);
@@ -493,6 +529,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                   // is off until the app turns it on, as on a device. A change after this is
                   // queued behind it.
                   opened.scriptsEnabled(settings.getJavaScriptEnabled());
+                  opened.acceptCookies(SimulatorCookieManager.get().acceptCookie());
+                  if (settings.getBlockNetworkLoads()) opened.networkBlocked(true);
                   page.set(opened);
                   tab = opened;
                 } catch (RuntimeException e) {
@@ -538,6 +576,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     }
     url = target;
     originalUrl = target;
+    historyUrl = null;
+    loadPending = true;
     Map<String, String> sent = headers == null ? Map.of() : new HashMap<>(headers);
     run(t -> t.navigate(target, new WebViewTab.Load(sent, null, null)));
   }
@@ -545,6 +585,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private void post(String target, byte[] body) {
     url = target;
     originalUrl = target;
+    historyUrl = null;
+    loadPending = true;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null, body)));
   }
 
@@ -557,6 +599,8 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                 + Base64.getEncoder().encodeToString(utf8(data));
     url = target;
     originalUrl = target;
+    historyUrl = null;
+    loadPending = true;
     run(t -> t.navigate(target, new WebViewTab.Load(null, null, null)));
   }
 
@@ -583,6 +627,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
             : utf8(data == null ? "" : data);
     url = historyUrl != null && !historyUrl.isEmpty() ? historyUrl : baseUrl;
     originalUrl = url;
+    loadPending = true;
+    // The page loads at the base URL; the app named its history entry: that is its original URL.
+    this.historyUrl = historyUrl != null && !historyUrl.isEmpty() ? new String[] {baseUrl, url} : null;
     String contentType = mime.contains("charset") ? mime : mime + "; charset=utf-8";
     run(t -> t.navigate(baseUrl, new WebViewTab.Load(null, body, contentType)));
   }
@@ -1031,11 +1078,19 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   }
 
   @Override
-  public void pageStarted(String started) {
+  public void pageStarted(String started, String original) {
     main.post(
         () -> {
           if (destroyed) return;
           url = started;
+          loadPending = false;
+          String[] synthetic = historyUrl;
+          if (synthetic != null && synthetic[0].equals(started)) {
+            originalUrl = synthetic[1];
+          } else {
+            originalUrl = original;
+          }
+          historyUrl = null;
           title = "";
           WebViewClient now = client;
           if (now != null) now.onPageStarted(view, started, null);
@@ -1046,7 +1101,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   @Override
   public void historyChanged(String now, boolean sameDocument) {
     boolean reload = reloading && !sameDocument;
+    // A new same-document entry's original URL is its own; back or forward to one, its stored one.
     afterHistory(
+        sameDocument ? now : null,
         () -> {
           if (!sameDocument) reloading = false;
           url = now;
@@ -1066,6 +1123,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
    * answers come in the order asked.
    */
   private void afterHistory(Runnable then) {
+    afterHistory(null, then);
+  }
+
+  /** {@link #afterHistory(Runnable)}; a new history entry's original URL is [newEntry]. */
+  private void afterHistory(String newEntry, Runnable then) {
     WebViewTab now = tab;
     if (now == null) {
       main.post(then);
@@ -1081,6 +1143,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                         history = read;
                         canGoBack = canGo(-1);
                         canGoForward = canGo(1);
+                        rememberOriginal(read, newEntry);
                       }
                       then.run();
                     }));
@@ -1482,6 +1545,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     main.post(
         () -> {
           if (destroyed) return;
+          if (resource.mainFrame) loadPending = false;
           int code = errorCode(error, resource.url);
           WebViewClient c = client;
           if (c != null) {
@@ -1595,6 +1659,14 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     run(t -> t.userAgent(userAgent));
   }
 
+  void networkBlocked(boolean block) {
+    run(t -> t.networkBlocked(block));
+  }
+
+  void acceptCookies(boolean accept) {
+    run(t -> t.acceptCookies(accept));
+  }
+
   void scriptsEnabled(boolean enabled) {
     run(t -> t.scriptsEnabled(enabled));
   }
@@ -1664,9 +1736,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     }
 
     @Override
-    public void pageStarted(String url) {
+    public void pageStarted(String url, String originalUrl) {
       WebViewProviderHandler h = get();
-      if (h != null) h.pageStarted(url);
+      if (h != null) h.pageStarted(url, originalUrl);
     }
 
     @Override
@@ -1747,6 +1819,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     public void closed() {
       WebViewProviderHandler h = get();
       if (h != null) h.closed();
+    }
+
+    @Override
+    public void refusedCookie() {
+      // The jar's, not this WebView's: reported even when the view has gone.
+      SimulatorCookieManager.get().refusedCookieArrived();
     }
   }
 
