@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.inspect;
 import ee.schimke.composeai.simulator.Protocol;
 import ee.schimke.composeai.simulator.net.HostClock;
 import ee.schimke.composeai.simulator.net.OkHttpHook;
+import ee.schimke.composeai.simulator.net.SocketLog;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -83,6 +84,7 @@ public final class HttpInspector {
   /** Turns recording on or off; calls already under way keep what they started with. */
   public static void record(boolean on) {
     recording = on;
+    SocketLog.record(on);
     for (Consumer<HttpExchange> l : listeners) l.accept(null);
   }
 
@@ -113,6 +115,7 @@ public final class HttpInspector {
     synchronized (exchanges) {
       exchanges.clear();
     }
+    SocketLog.clear();
     for (Consumer<HttpExchange> l : listeners) l.accept(null);
   }
 
@@ -161,8 +164,9 @@ public final class HttpInspector {
   /**
    * The control channel's {@code http}: {@code record} (true/false), {@code clear}, {@code
    * exchange} (one exchange in full, by the id listed; not {@code id}, which is the command's own),
-   * {@code har} (a path to write the kept exchanges to), {@code redact} (false keeps credential
-   * headers), {@code limit} (the summaries listed, newest; default 50).
+   * {@code har} (a path to write the kept exchanges to), {@code netlog} (a path for a Chrome NetLog
+   * of them and the sockets), {@code redact} (false keeps credential headers), {@code limit} (the
+   * summaries listed, newest; default 50).
    */
   public static JSONObject command(JSONObject c) throws IOException, org.json.JSONException {
     if (c.has("record")) record(c.getBoolean("record"));
@@ -177,6 +181,11 @@ public final class HttpInspector {
           "no exchange " + id + " (kept: the last " + MAX_EXCHANGES + ")");
     }
     JSONObject status = status();
+    if (c.has("netlog")) {
+      File file = new File(c.getString("netlog"));
+      writeNetLog(file, exchanges(), redact);
+      put(status, "netlog", file.getPath());
+    }
     if (c.has("har")) {
       File file = new File(c.getString("har"));
       writeHar(file, exchanges(), redact);
@@ -312,6 +321,21 @@ public final class HttpInspector {
   static void put(JSONObject o, String key, Object value) {
     try {
       o.put(key, value == null ? JSONObject.NULL : value);
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * Writes [list], and the sockets recorded with them, as a Chrome NetLog, which the netlog viewer
+   * opens.
+   */
+  public static void writeNetLog(File file, List<HttpExchange> list, boolean redact)
+      throws IOException {
+    File parent = file.getAbsoluteFile().getParentFile();
+    if (parent != null) parent.mkdirs();
+    try {
+      Files.writeString(file.toPath(), NetLog.of(list, SocketLog.events(), redact).toString());
     } catch (org.json.JSONException e) {
       throw new IllegalStateException(e);
     }

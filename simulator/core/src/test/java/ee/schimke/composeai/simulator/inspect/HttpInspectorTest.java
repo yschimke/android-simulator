@@ -64,6 +64,7 @@ public class HttpInspectorTest {
             out.write(body);
           }
         });
+    server.createContext("/drop", ex -> ex.close());
     server.createContext(
         "/gzip",
         ex -> {
@@ -256,6 +257,39 @@ public class HttpInspectorTest {
     assertEquals(
         HttpInspector.REDACTED,
         header(entry.getJSONObject("response").getJSONArray("headers"), "Set-Cookie"));
+  }
+
+  @Test
+  public void writesANetLogTheViewerLoads() throws Exception {
+    call("record", true);
+    call("get", base + "/json");
+    try {
+      call("get", base + "/drop");
+    } catch (IOException expected) {
+      // The server hung up without answering.
+    }
+    File file = new File(temp.getRoot(), "netlog.json");
+    JSONObject result =
+        new JSONObject((String) call("command", "{\"netlog\":\"" + file.getPath() + "\"}"));
+    assertEquals(file.getPath(), result.getString("netlog"));
+    JSONObject log = new JSONObject(Files.readString(file.toPath()));
+    NetLogTest.assertViewerLoads(log);
+    java.util.List<String> names = NetLogTest.names(log);
+    assertTrue(names.toString(), names.contains("BEGIN URL_REQUEST_START_JOB"));
+    assertTrue(names.toString(), names.contains("NONE HTTP_TRANSACTION_READ_RESPONSE_HEADERS"));
+    assertTrue(names.toString(), names.contains("NONE FAILED"));
+    JSONObject start = NetLogTest.first(log, "URL_REQUEST_START_JOB", NetLog.PHASE_BEGIN);
+    assertEquals(base + "/json", start.getJSONObject("params").getString("url"));
+    JSONArray headers =
+        NetLogTest.first(log, "HTTP_TRANSACTION_READ_RESPONSE_HEADERS", NetLog.PHASE_NONE)
+            .getJSONObject("params")
+            .getJSONArray("headers");
+    assertEquals("HTTP/1.1 200 OK", headers.getString(0));
+    assertTrue(
+        headers.toString(),
+        headers.toString().toLowerCase(java.util.Locale.ROOT).contains("set-cookie: <redacted>"));
+    JSONObject failed = NetLogTest.first(log, "FAILED", NetLog.PHASE_NONE);
+    assertEquals(-324, failed.getJSONObject("params").getInt("net_error"));
   }
 
   @Test

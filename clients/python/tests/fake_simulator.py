@@ -98,6 +98,8 @@ for line in sys.stdin:
             result = {"id": c["exchange"], "redacted": c.get("redact")}
         if "har" in c:
             result["har"] = c["har"]
+        if "netlog" in c:
+            result["netlog"] = c["netlog"]
         out({"id": ident, "ok": True, "result": result})
     elif name == "pcap":
         out({"id": ident, "ok": True, "result": {"capturing": "path" in c, **c}})

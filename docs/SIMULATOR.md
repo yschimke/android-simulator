@@ -581,7 +581,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
-| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept |
+| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |
@@ -1586,6 +1586,23 @@ OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`
 OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
 that is not OkHttp's (`HttpURLConnection`, Ktor CIO, a WebView) is not seen. `samples/network`
 is an app to try it on.
+
+#### Chrome NetLog
+
+`http` with `"netlog":"<path>"`, or the Network Inspector's Save NetLog, writes what the inspector
+recorded as a Chrome NetLog: the JSON `chrome://net-export` writes, which the netlog viewer
+(netlog-viewer.appspot.com) opens. Each HTTP exchange is a `URL_REQUEST` source (`REQUEST_ALIVE`,
+`URL_REQUEST_START_JOB` with the URL and method, the request and response headers, the bytes
+read, and `FAILED` with Chrome's net error for a failure: `ERR_EMPTY_RESPONSE`,
+`ERR_CONNECTION_RESET`, `ERR_TIMED_OUT`, …). Each socket the app opened while recording is a
+`SOCKET` source (`TCP_CONNECT` with the host and address, and the local address it got, each burst
+of bytes sent and received, and the close), from the same socket seam as the [Wireshark
+capture](#wireshark-capture). Requests and sockets are not linked to each other: OkHttp does not
+say which pooled connection carried a request. Times are the host's monotonic clock, as NetLog
+keeps them, with `timeTickOffset` the wall-clock time they count from. Credential headers are
+redacted unless `"redact":false`, as net-export's "Strip private information" does. Sockets are
+recorded while the inspector records (`--inspect-network`, `"record":true` or the window), the
+last 50,000 events kept.
 
 #### Wireshark capture
 
