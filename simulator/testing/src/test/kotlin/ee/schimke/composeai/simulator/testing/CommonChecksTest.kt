@@ -1,0 +1,295 @@
+package ee.schimke.composeai.simulator.testing
+
+import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+class CommonChecksTest {
+  private fun node(
+    text: String? = null,
+    desc: String? = null,
+    clickable: Boolean = false,
+    bounds: List<Int>,
+  ) = buildJsonObject {
+    if (text != null) put("text", text)
+    if (desc != null) put("desc", desc)
+    if (clickable) put("flags", JsonArray(listOf(JsonPrimitive("clickable"))))
+    put("bounds", JsonArray(bounds.map { JsonPrimitive(it) }))
+  }
+
+  @Test
+  fun aClickableIsNamedByItsOwnLabelOrTheFirstLabelInsideIt() {
+    // Compose's unmerged tree: a clickable Row, then its Text; an icon button with a description;
+    // a clickable with nothing inside it; a label after it that is outside its bounds.
+    val nodes =
+      listOf(
+        node(text = "Title", bounds = listOf(0, 0, 540, 40)),
+        node(clickable = true, bounds = listOf(0, 100, 540, 200)),
+        node(text = "Podcasts", bounds = listOf(20, 120, 300, 160)),
+        node(text = "Pocket Casts, Libro.fm", bounds = listOf(20, 160, 500, 190)),
+        node(desc = "Settings", clickable = true, bounds = listOf(480, 0, 540, 40)),
+        node(clickable = true, bounds = listOf(0, 300, 100, 340)),
+        node(text = "Outside", bounds = listOf(200, 300, 400, 340)),
+      )
+    val checks = CommonChecks(Simulator(NoSession, EventLog()), File("unused"))
+    assertEquals(listOf("Podcasts", "Settings"), checks.clickableLabels(nodes))
+  }
+
+  @Test
+  fun permissionResultsComeFromEachEventsResults() {
+    fun result(permission: String, by: String) = buildJsonObject {
+      put("permission", permission)
+      put("granted", false)
+      put("by", by)
+      put("reason", "$permission by $by")
+    }
+    val events =
+      listOf(
+        buildJsonObject {
+          put("event", "permissions")
+          put("state", "answered")
+          put(
+            "results",
+            JsonArray(
+              listOf(
+                result("android.permission.ACCESS_FINE_LOCATION", "ignored"),
+                result("android.permission.CAMERA", "policy"),
+              ),
+            ),
+          )
+        },
+        buildJsonObject { put("event", "activity") },
+      )
+    val checks = CommonChecks(Simulator(NoSession, EventLog()), File("unused"))
+    val results = checks.permissionResults(events)
+    assertEquals(2, results.size)
+    assertEquals(
+      listOf("android.permission.ACCESS_FINE_LOCATION"),
+      results
+        .filter { it["by"]!!.jsonPrimitive.content == "ignored" }
+        .map { it["permission"]!!.jsonPrimitive.content },
+    )
+  }
+
+  @Test
+  fun junitXmlCountsEachOutcomeAndEscapesMessages() {
+    val file = File.createTempFile("checks", ".xml").apply { deleteOnExit() }
+    writeJUnitXml(
+      "check app",
+      listOf(
+        CheckResult("firstFrame", CheckOutcome.PASSED, "MainActivity", durationMillis = 1500),
+        CheckResult("navigation", CheckOutcome.FAILED, "\"BLE\": Back went to <null>\nsecond line"),
+        CheckResult("notifications", CheckOutcome.SKIPPED, "none posted"),
+      ),
+      file,
+    )
+    val xml = file.readText()
+    assertTrue("tests=\"3\" failures=\"1\" errors=\"0\" skipped=\"1\"" in xml, xml)
+    assertTrue(
+      "<failure message=\"&quot;BLE&quot;: Back went to &lt;null&gt;\">" in xml,
+      xml,
+    )
+    assertTrue("<skipped message=\"none posted\"/>" in xml, xml)
+    assertTrue("name=\"firstFrame\" time=\"1.5\"" in xml, xml)
+  }
+
+  /** A CLI that says it is ready, answers each command with its name, and fails `fail`. */
+  private val fakeCli =
+    listOf(
+      "python3",
+      "-c",
+      """
+      import json, sys
+      print("a log line, not JSON", flush=True)
+      print(json.dumps({"event": "ready", "package": "fake.app", "activity": "fake.app.Main"}), flush=True)
+      for line in sys.stdin:
+          c = json.loads(line)
+          if c["cmd"] == "quit":
+              print(json.dumps({"id": c["id"], "ok": True, "result": {}}), flush=True)
+              break
+          if c["cmd"] == "fail":
+              print(json.dumps({"id": c["id"], "ok": False, "error": "it failed"}), flush=True)
+              continue
+          print(json.dumps({"event": "echo", "cmd": c["cmd"]}), flush=True)
+          if c["cmd"] == "installed":
+              print(json.dumps({"event": "foreground", "device": "phone/other.app", "onScreen": True}), flush=True)
+          print(json.dumps({"id": c["id"], "ok": True, "result": {"cmd": c["cmd"], "argv": sys.argv[1:], "device": c.get("device")}}), flush=True)
+      """
+        .trimIndent(),
+    )
+
+  @Test
+  fun aCliSessionAnswersCommandsForwardsEventsAndPassesTheControlFlag() {
+    val events = CopyOnWriteArrayList<JsonObject>()
+    CliSession(fakeCli + listOf("app.apk"), onEvent = { _, e -> events += e }).use { session ->
+      assertTrue(session.awaitReady(10_000))
+      assertEquals("fake.app", session.onScreen(AppSimulatorDevice.PHONE).packageName)
+      val result =
+        session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", "info") })
+          as JsonObject
+      assertEquals("info", result["cmd"]!!.jsonPrimitive.content)
+      assertEquals("[\"app.apk\",\"--control\",\"stdio\"]", result["argv"].toString())
+      val failure =
+        assertFailsWith<IllegalStateException> {
+          session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", "fail") })
+        }
+      assertTrue("it failed" in failure.message!!, failure.message)
+      // An app sharing the device is named `<device>/<package>` once an event has named it so.
+      val other =
+        ee.schimke.composeai.simulator.launch.AppSimulatorApp(AppSimulatorDevice.PHONE, "other.app")
+      fun deviceFor(cmd: String) =
+        (session.command(other, buildJsonObject { put("cmd", cmd) }) as JsonObject)["device"]
+          .toString()
+      assertEquals("null", deviceFor("installed"))
+      assertEquals("\"phone/other.app\"", deviceFor("permissions"))
+      // A process of its own is named by its process name, whether or not it has spoken yet.
+      val remote =
+        ee.schimke.composeai.simulator.launch.AppSimulatorApp(
+          AppSimulatorDevice.PHONE,
+          "fake.app",
+          "fake.app:remote",
+        )
+      assertEquals(
+        "\"phone/fake.app:remote\"",
+        (session.command(remote, buildJsonObject { put("cmd", "info") }) as JsonObject)["device"]
+          .toString(),
+      )
+      // Its `foreground` event put it on screen.
+      assertEquals("other.app", session.onScreen(AppSimulatorDevice.PHONE).packageName)
+      val deadline = System.currentTimeMillis() + 5000
+      while (
+        events.none { it["event"]!!.jsonPrimitive.content == "echo" } &&
+          System.currentTimeMillis() < deadline
+      ) {
+        Thread.sleep(20)
+      }
+      assertEquals(
+        listOf("ready", "echo"),
+        events.map { it["event"]!!.jsonPrimitive.content }.take(2),
+      )
+    }
+  }
+
+  @Test
+  fun aCliSessionHasTheAppsTheCliAnnouncesAndWaitsForEachDevicesLaunchedApp() {
+    // No --pair: the watch comes from the CLI's `launch` event (an `--app watch:…`, a fixture).
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, sys, time
+        def say(m): print(json.dumps(m), flush=True)
+        say({"event": "launch", "apps": ["phone/a.b", "phone/c.d", "watch"]})
+        say({"event": "ready", "device": "phone/a.b", "package": "a.b"})
+        # phone/c.d shares the phone: installed, not launched, it sends no ready.
+        time.sleep(1.5)
+        say({"event": "ready", "device": "watch", "package": "w.x"})
+        for line in sys.stdin:
+            c = json.loads(line)
+            say({"id": c["id"], "ok": True, "result": {}})
+            if c["cmd"] == "quit": break
+        """
+          .trimIndent(),
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      assertEquals(false, session.awaitReady(500), "the watch is not ready yet")
+      assertTrue(session.awaitReady(10_000))
+      assertEquals(listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH), session.devices)
+      assertEquals(
+        listOf("phone" to "a.b", "phone" to "c.d", "watch" to "w.x"),
+        session.apps.map { it.device.id to it.packageName },
+      )
+    }
+  }
+
+  @Test
+  fun aLaunchWithADeviceThatIsNeitherPhoneNorWatchFailsWaitingForReady() {
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        "import json, sys, time\n" +
+          "print(json.dumps({'event': 'launch', 'apps': ['phone', 'watch-2']}), flush=True)\n" +
+          "time.sleep(3)",
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      val failure = assertFailsWith<IllegalStateException> { session.awaitReady(10_000) }
+      assertTrue("watch-2" in failure.message!!, failure.message)
+    }
+  }
+
+  @Test
+  fun aCheckNameThatIsNoCheckFails() {
+    CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
+    CommonChecks.requireKnown(null)
+    val failure =
+      assertFailsWith<IllegalArgumentException> {
+        CommonChecks.requireKnown(setOf("firstFrame", "firstframe"))
+      }
+    assertTrue("no check named firstframe" in failure.message!!, failure.message)
+  }
+
+  @Test
+  fun aPairedLaunchHasAWatchInEitherFormOfTheOption() {
+    for (pair in listOf(listOf("--pair", "watch.apk"), listOf("--pair=watch.apk"))) {
+      CliSession(listOf("python3", "-c", "pass") + pair, onEvent = { _, _ -> }).use {
+        assertEquals(listOf(AppSimulatorDevice.PHONE, AppSimulatorDevice.WATCH), it.devices)
+      }
+    }
+  }
+
+  @Test
+  fun aCliThatExitsFailsWaitingForReady() {
+    CliSession(listOf("python3", "-c", "import sys; sys.exit(3)"), onEvent = { _, _ -> }).use {
+      assertEquals(false, it.awaitReady(10_000))
+    }
+  }
+}
+
+/** A session nothing is sent to: [CommonChecks.clickableLabels] needs no simulator. */
+private object NoSession : ee.schimke.composeai.simulator.launch.AppSimulatorSession {
+  override val devices = listOf(AppSimulatorDevice.PHONE)
+  override val apps = emptyList<ee.schimke.composeai.simulator.launch.AppSimulatorApp>()
+  override val alive = false
+
+  override fun isRunning(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) = false
+
+  override fun onScreen(device: AppSimulatorDevice) = error("no session")
+
+  override fun awaitReady(timeoutMillis: Long) = false
+
+  override fun command(device: AppSimulatorDevice, command: JsonObject, timeoutMillis: Long) =
+    error("no session")
+
+  override fun command(
+    app: ee.schimke.composeai.simulator.launch.AppSimulatorApp,
+    command: JsonObject,
+    timeoutMillis: Long,
+  ) = error("no session")
+
+  override fun pids() = emptyList<Long>()
+
+  override fun pids(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) = emptyList<Long>()
+
+  override fun pause() = Unit
+
+  override fun resume() = Unit
+
+  override fun stderrTail(device: AppSimulatorDevice) = emptyList<String>()
+
+  override fun stderrTail(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) =
+    emptyList<String>()
+
+  override fun close() = Unit
+}

@@ -17,7 +17,7 @@ import struct
 import sys
 import threading
 
-import _client  # noqa: F401  (puts android_simulator on the path)
+import _client  # puts android_simulator on the path
 from android_simulator import Simulator
 
 ADDRESS = (sys.argv[1] if len(sys.argv) > 1 else "A4:C1:38:00:5A:02").upper()
@@ -56,7 +56,7 @@ class Headset:
         self.sim = sim
         self.buffers: dict[int, bytes] = {}
         self.lock = threading.Lock()
-        sim.on(self.is_mine, self.on_rfcomm)
+        _client.on_every(sim, self.is_mine, self.on_rfcomm)
 
     @staticmethod
     def is_mine(event: dict) -> bool:

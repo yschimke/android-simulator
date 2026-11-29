@@ -557,7 +557,9 @@ simulator.
 
 Replies are `{"id":…,"ok":true,"result":{…}}` or `{"id":…,"ok":false,"error":"…"}`; an exception
 the app throws while handling a command becomes an error reply, and the simulator keeps running.
-Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `newIntent` /
+Events arrive unasked: from the CLI, `launch` first (`apps`: each app's name on the channel, as
+`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then `ready`
+(once per app, with `info`), `activity` (`resumed` / `newIntent` /
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
@@ -1949,6 +1951,31 @@ if __name__ == "__main__":
     radio.attach(sim)
     sim.serve()                 # until the simulator ends it
 ```
+
+### Common checks (`check`)
+
+`android-simulator check <app.apk>` runs a suite of checks against any APK with no configuration,
+writes a screenshot per step and `check-results.xml` (JUnit) to `--out` (default
+`build/simulator-check`), prints one line per check, and exits 1 when one fails:
+
+| Check | What it does |
+| --- | --- |
+| `firstFrame` | the first activity is up and drawn, with no app errors on the way |
+| `navigation` | each clickable label on the first screen (at most `--max-labels`, default 8) opens without an error, and Back comes back to the first screen. Text fields and taps that change nothing are not navigation; Back leaving the app (after onboarding's "Skip") is noted, not failed |
+| `recreate` | the top activity re-created from its saved state, as a configuration change does |
+| `darkTheme`, `fontScale`, `rightToLeft` | `+night`, a 2× font and `+ldrtl` as configuration changes, each with a screenshot |
+| `offline` | no network, and the screen re-created, without an error |
+| `notifications` | each posted notification has a channel, and tapping one with a content intent opens the app |
+| `unhandledIntents` | intents the app started that nothing handles, over the run |
+| `deniedPermissions` | every runtime permission denied, then a fresh start (`restart`) |
+| `ignoredPermissions` | permission requests the platform ignores (FINE without COARSE, say), over the run |
+
+`--only firstFrame,navigation` runs some of them. Every other option is a launch option and applies
+to the app's launch (`--state` fixtures, `--form-factor`, `--browser`, …): `check` starts the app
+through this same CLI. A check that fails records why and its screenshots, and the next one runs; one
+that leaves the app gets it restarted first. In a JVM test, the same suite is
+`CommonChecks(sim, outDir).run()` in `:simulator-testing` (`Simulator.startCli` launches through the
+CLI, fixtures included).
 
 ### Scenarios
 

@@ -16,7 +16,7 @@ Each [release](https://github.com/yschimke/android-simulator/releases/latest) ha
 |---|---|
 | `android-simulator-<version>-linux-x64.deb` | Debian and Ubuntu: `/opt/android-simulator`, with `android-simulator` on the `PATH` |
 | `android-simulator-<version>-windows-x64.msi` | Windows: `Program Files\android-simulator\android-simulator.exe` |
-| `android-simulator-<version>-macos-arm64.dmg`, `-macos-x64.dmg` | macOS (Apple silicon, Intel): `android-simulator.app` |
+| `android-simulator-<version>-macos-arm64.dmg` | macOS on Apple silicon: `android-simulator.app` (on an Intel Mac, use the `.tar.gz`) |
 | `android-simulator-<version>.tar.gz` | any OS with Java 21: `bin/android-simulator` |
 | `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
 

@@ -169,6 +169,14 @@ dependency; on a device or an emulator it skips the test.
 [SIMULATOR.md](SIMULATOR.md#devices-from-inside-the-test) has the details, and
 [`samples/usb`](../samples/usb) a suite.
 
+## Common checks
+
+`android-simulator check app.apk --out build/simulator-check` runs the checks every app should
+pass, with no configuration: the first frame, a navigation sweep with Back, re-creation, dark
+theme, 2× font, right to left, offline, notifications, unhandled intents and denied permissions
+([SIMULATOR.md](SIMULATOR.md#common-checks-check)). It writes JUnit XML for CI. From Kotlin,
+`CommonChecks(Simulator.startCli(listOf(apk)), outDir).run()`.
+
 ## Laying out an app's simulator tests
 
 ```
