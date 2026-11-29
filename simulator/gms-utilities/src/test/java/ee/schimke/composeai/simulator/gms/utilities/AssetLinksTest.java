@@ -1,0 +1,338 @@
+package ee.schimke.composeai.simulator.gms.utilities;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+/** Digital Asset Links on Restore Credentials' create: {@code report}, {@code enforce}, {@code off}. */
+public class AssetLinksTest {
+
+  private static final String PKG = "ee.schimke.harc";
+  private static final String RP_ID = "yschimke.github.io";
+  private static final String ORIGIN = "android:apk-key-hash:abc";
+
+  /** A stand-in for the debug keystore's certificate: any bytes hash the same way. */
+  private static final byte[] DEBUG_CERT = "debug certificate".getBytes(StandardCharsets.UTF_8);
+
+  private static final byte[] RELEASE_CERT = "release certificate".getBytes(StandardCharsets.UTF_8);
+
+  private static final String DEBUG = AssetLinks.fingerprint(DEBUG_CERT);
+  private static final String RELEASE = AssetLinks.fingerprint(RELEASE_CERT);
+
+  private RestoreCredentialSim sim;
+  private final List<String> fetched = new ArrayList<>();
+  private final List<JSONObject> events = new ArrayList<>();
+
+  @Before
+  public void setUp() {
+    sim = RestoreCredentialSim.installForTest(Runnable::run);
+    BlockStoreSim.installForTest(Runnable::run);
+    sim.events(
+        (name, body) -> {
+          try {
+            events.add(body.put("event", name));
+          } catch (org.json.JSONException e) {
+            throw new AssertionError(e);
+          }
+        });
+  }
+
+  @After
+  public void tearDown() {
+    RestoreCredentialSim.resetCurrent();
+    BlockStoreSim.resetCurrent();
+  }
+
+  private static String createJson() throws Exception {
+    String b64 = Base64.getUrlEncoder().withoutPadding().encodeToString(new byte[16]);
+    return new JSONObject()
+        .put("challenge", b64)
+        .put("rp", new JSONObject().put("id", RP_ID).put("name", "Terrazzo"))
+        .put("user", new JSONObject().put("id", b64).put("name", "vault"))
+        .toString();
+  }
+
+  private static JSONArray statements(String pkg, String fingerprint, String... relations)
+      throws Exception {
+    JSONArray relation = new JSONArray();
+    for (String r : relations) relation.put(r);
+    return new JSONArray()
+        .put(
+            new JSONObject()
+                .put("relation", relation)
+                .put(
+                    "target",
+                    new JSONObject()
+                        .put("namespace", "android_app")
+                        .put("package_name", pkg)
+                        .put("sha256_cert_fingerprints", new JSONArray().put(fingerprint))));
+  }
+
+  /** Serves [body] as {@code application/json} for every URL, recording each. */
+  private void serve(JSONArray body) {
+    sim.fetcher(
+        url -> {
+          fetched.add(url);
+          return new AssetLinks.Response(200, "application/json", null, body.toString());
+        });
+  }
+
+  private void mode(String mode) throws Exception {
+    sim.command(new JSONObject().put("assetLinksMode", mode));
+  }
+
+  private JSONObject lastCheck() throws Exception {
+    return sim.command(new JSONObject()).getJSONObject("assetLinks").getJSONObject("last").getJSONObject(PKG);
+  }
+
+  @Test
+  public void theFingerprintIsKeytoolsColonSeparatedUppercaseHex() {
+    assertTrue(DEBUG, DEBUG.matches("([0-9A-F]{2}:){31}[0-9A-F]{2}"));
+  }
+
+  @Test
+  public void aListedDebugFingerprintPasses() throws Exception {
+    serve(statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS));
+    mode("enforce");
+    RestoreCredentialSim.Outcome created = sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(0, created.status);
+    assertEquals(List.of("https://yschimke.github.io/.well-known/assetlinks.json"), fetched);
+    JSONObject check = lastCheck();
+    assertTrue(check.getBoolean("checked"));
+    assertTrue(check.getBoolean("ok"));
+    assertEquals(AssetLinks.OK, check.getString("reason"));
+    assertEquals(AssetLinks.SOURCE_NETWORK, check.getString("source"));
+    assertEquals(AssetLinks.GET_LOGIN_CREDS, check.getString("relation"));
+    assertEquals(DEBUG, check.getString("fingerprint"));
+    assertEquals(RP_ID, check.getString("rpId"));
+    assertEquals(PKG, check.getString("package"));
+    JSONObject key = sim.command(new JSONObject()).getJSONObject("packages").getJSONObject(PKG);
+    assertTrue(key.getJSONObject("assetLinks").getBoolean("ok"));
+  }
+
+  @Test
+  public void handleAllUrlsAloneIsAccepted() throws Exception {
+    serve(statements(PKG, DEBUG, AssetLinks.HANDLE_ALL_URLS));
+    mode("enforce");
+    assertEquals(0, sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+    assertEquals(AssetLinks.HANDLE_ALL_URLS, lastCheck().getString("relation"));
+  }
+
+  @Test
+  public void anUnlistedFingerprintIsReportedButCreatesInReportMode() throws Exception {
+    serve(statements(PKG, RELEASE, AssetLinks.GET_LOGIN_CREDS));
+    RestoreCredentialSim.Outcome created = sim.create(PKG, createJson(), true, ORIGIN, DEBUG);
+    assertEquals(0, created.status);
+    JSONObject check = lastCheck();
+    assertEquals("report", check.getString("mode"));
+    assertTrue(check.getBoolean("checked"));
+    assertFalse(check.getBoolean("ok"));
+    assertEquals(AssetLinks.FINGERPRINT_NOT_LISTED, check.getString("reason"));
+    assertEquals("What the app would have to publish", DEBUG, check.getString("fingerprint"));
+    assertEquals(RELEASE, check.getJSONArray("listedFingerprints").getString(0));
+
+    JSONArray history = sim.command(new JSONObject()).getJSONArray("history");
+    JSONObject entry = history.getJSONObject(0);
+    assertEquals("assetLinks", entry.getString("op"));
+    assertFalse(entry.getBoolean("ok"));
+    // The create's own entry keeps its shape, so a test comparing it whole still matches.
+    JSONObject create = history.getJSONObject(1);
+    assertEquals(create.toString(), 3, create.length());
+    assertEquals("create", create.getString("op"));
+    assertEquals(PKG, create.getString("package"));
+    assertEquals("created (cloud)", create.getString("outcome"));
+
+    assertEquals(1, events.size());
+    assertEquals("restoreCredential", events.get(0).getString("event"));
+    assertEquals("assetLinks", events.get(0).getString("op"));
+    assertEquals(AssetLinks.FINGERPRINT_NOT_LISTED, events.get(0).getString("reason"));
+  }
+
+  @Test
+  public void anUnlistedFingerprintFailsCreateInEnforceMode() throws Exception {
+    serve(statements(PKG, RELEASE, AssetLinks.GET_LOGIN_CREDS));
+    mode("enforce");
+    RestoreCredentialSim.Outcome created = sim.create(PKG, createJson(), true, ORIGIN, DEBUG);
+    assertEquals(RestoreCredentialSim.STATUS_FIDO_FAILURE, created.status);
+    assertEquals(RestoreCredentialSim.NOT_VALIDATED, created.message);
+    assertFalse("No key", sim.command(new JSONObject()).getJSONObject("packages").has(PKG));
+    assertEquals(AssetLinks.FINGERPRINT_NOT_LISTED, lastCheck().getString("reason"));
+    JSONArray history = sim.command(new JSONObject()).getJSONArray("history");
+    assertEquals(
+        "FIDO_FAILURE: asset links fingerprint-not-listed",
+        history.getJSONObject(1).getString("outcome"));
+  }
+
+  @Test
+  public void anotherPackagesStatementDoesNotCount() throws Exception {
+    serve(statements("ee.schimke.other", DEBUG, AssetLinks.GET_LOGIN_CREDS));
+    mode("enforce");
+    assertEquals(
+        RestoreCredentialSim.STATUS_FIDO_FAILURE,
+        sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+    assertEquals(AssetLinks.PACKAGE_NOT_LISTED, lastCheck().getString("reason"));
+  }
+
+  @Test
+  public void aStatementWithoutACredentialsRelationFails() throws Exception {
+    serve(statements(PKG, DEBUG, "delegate_permission/common.use_as_origin"));
+    RestoreCredentialSim.Outcome created = sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(0, created.status);
+    assertEquals(AssetLinks.RELATION_MISSING, lastCheck().getString("reason"));
+  }
+
+  @Test
+  public void aFixtureCopyIsReadInsteadOfTheNetwork() throws Exception {
+    serve(new JSONArray());
+    sim.command(
+        new JSONObject()
+            .put(
+                "assetLinks",
+                new JSONObject().put(RP_ID, statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS))));
+    assertFalse(sim.fetchesAssetLinks(createJson()));
+    mode("enforce");
+    assertEquals(0, sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+    assertTrue("No fetch", fetched.isEmpty());
+    JSONObject check = lastCheck();
+    assertTrue(check.getBoolean("ok"));
+    assertEquals(AssetLinks.SOURCE_FIXTURE, check.getString("source"));
+    assertEquals(
+        RP_ID, sim.command(new JSONObject()).getJSONObject("assetLinks").getJSONArray("fixtures").getString(0));
+
+    // null removes the copy: the network again.
+    sim.command(new JSONObject().put("assetLinks", new JSONObject().put(RP_ID, JSONObject.NULL)));
+    assertTrue(sim.fetchesAssetLinks(createJson()));
+  }
+
+  @Test
+  public void fetchErrorsAreRecordedByKind() throws Exception {
+    sim.fetcher(
+        url -> {
+          throw new UnknownHostException(RP_ID);
+        });
+    assertEquals(0, sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+    JSONObject check = lastCheck();
+    assertFalse(check.getBoolean("checked"));
+    assertFalse(check.getBoolean("ok"));
+    assertEquals(AssetLinks.DNS, check.getString("reason"));
+    assertEquals(AssetLinks.SOURCE_NETWORK, check.getString("source"));
+    assertEquals(DEBUG, check.getString("fingerprint"));
+
+    sim.fetcher(
+        url -> {
+          throw new SocketTimeoutException("read timed out");
+        });
+    sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(AssetLinks.TIMEOUT, lastCheck().getString("reason"));
+
+    sim.fetcher(url -> new AssetLinks.Response(404, "text/html", null, null));
+    sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals("http-404", lastCheck().getString("reason"));
+    assertEquals(404, lastCheck().getInt("httpStatus"));
+
+    sim.fetcher(url -> new AssetLinks.Response(301, null, "https://elsewhere/", null));
+    sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(AssetLinks.REDIRECT, lastCheck().getString("reason"));
+
+    sim.fetcher(url -> new AssetLinks.Response(200, "text/html", null, "[]"));
+    sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(AssetLinks.CONTENT_TYPE, lastCheck().getString("reason"));
+
+    sim.fetcher(url -> new AssetLinks.Response(200, "application/json", null, "{\"not\":1}"));
+    sim.create(PKG, createJson(), false, ORIGIN, DEBUG);
+    assertEquals(AssetLinks.BAD_JSON, lastCheck().getString("reason"));
+
+    mode("enforce");
+    assertEquals(
+        "Enforced, an unreachable file fails too",
+        RestoreCredentialSim.STATUS_FIDO_FAILURE,
+        sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+  }
+
+  @Test
+  public void offDoesNoFetchAndNoCheck() throws Exception {
+    serve(statements(PKG, RELEASE, AssetLinks.GET_LOGIN_CREDS));
+    mode("off");
+    assertFalse(sim.fetchesAssetLinks(createJson()));
+    assertEquals(0, sim.create(PKG, createJson(), false, ORIGIN, DEBUG).status);
+    assertTrue(fetched.isEmpty());
+    assertTrue(events.isEmpty());
+    JSONObject check = lastCheck();
+    assertFalse(check.getBoolean("checked"));
+    assertFalse(check.has("ok"));
+    assertEquals(AssetLinks.OFF, check.getString("reason"));
+    assertEquals(DEBUG, check.getString("fingerprint"));
+    JSONArray history = sim.command(new JSONObject()).getJSONArray("history");
+    assertEquals(1, history.length());
+    assertEquals("create", history.getJSONObject(0).getString("op"));
+  }
+
+  @Test
+  public void aBadModeOrDocumentIsRefused() throws Exception {
+    try {
+      mode("strict");
+      throw new AssertionError("strict is no mode");
+    } catch (IllegalArgumentException expected) {
+      assertNotNull(expected.getMessage());
+    }
+    try {
+      sim.command(new JSONObject().put("assetLinks", new JSONObject().put(RP_ID, "nope")));
+      throw new AssertionError("a string is no statement list");
+    } catch (IllegalArgumentException expected) {
+      assertNotNull(expected.getMessage());
+    }
+    assertNull(AssetLinks.mode("strict"));
+    assertEquals("enforce", AssetLinks.mode(" Enforce "));
+  }
+
+  @Test
+  public void theHttpFetcherReadsTheFileAndDoesNotFollowARedirect() throws Exception {
+    com.sun.net.httpserver.HttpServer server =
+        com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+    byte[] body = statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS).toString().getBytes(StandardCharsets.UTF_8);
+    server.createContext(
+        "/.well-known/assetlinks.json",
+        exchange -> {
+          exchange.getResponseHeaders().add("Content-Type", "application/json");
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    server.createContext(
+        "/moved",
+        exchange -> {
+          exchange.getResponseHeaders().add("Location", "/.well-known/assetlinks.json");
+          exchange.sendResponseHeaders(302, -1);
+          exchange.close();
+        });
+    server.start();
+    try {
+      String base = "http://127.0.0.1:" + server.getAddress().getPort();
+      AssetLinks.Response ok = AssetLinks.HTTP.fetch(base + "/.well-known/assetlinks.json");
+      assertEquals(200, ok.status);
+      assertEquals("application/json", ok.contentType);
+      assertEquals(PKG, new JSONArray(ok.body).getJSONObject(0).getJSONObject("target").getString("package_name"));
+      AssetLinks.Response moved = AssetLinks.HTTP.fetch(base + "/moved");
+      assertEquals(302, moved.status);
+      assertEquals("/.well-known/assetlinks.json", moved.location);
+      assertNull(moved.body);
+    } finally {
+      server.stop(0);
+    }
+  }
+}

@@ -52,6 +52,12 @@ public object SimulatorJvm {
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"
   public const val PROPERTY_NO_LAUNCH: String = "composeai.simulator.noLaunch"
   public const val PROPERTY_SHOW_AGENT: String = "composeai.simulator.showAgent"
+
+  /**
+   * `--asset-links`: `report` (the default), `enforce` or `off`, for Restore Credentials' Digital
+   * Asset Links check. Set it in [AppSimulatorLaunch.properties].
+   */
+  public const val PROPERTY_ASSET_LINKS: String = "composeai.simulator.assetLinks"
   public const val PROPERTY_DATALAYER_HUB: String = "composeai.simulator.datalayer.hub"
   public const val PROPERTY_DATALAYER_AGENT: String = "composeai.simulator.datalayer.agent"
   public const val PROPERTY_DATALAYER_NODE: String = "composeai.simulator.datalayer.node"

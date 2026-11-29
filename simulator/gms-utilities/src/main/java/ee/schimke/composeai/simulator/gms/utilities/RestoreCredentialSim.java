@@ -7,6 +7,7 @@ import android.content.pm.Signature;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import ee.schimke.composeai.simulator.LaunchState;
 import ee.schimke.composeai.simulator.PlayServices;
 import ee.schimke.composeai.simulator.PlayServicesData;
 import java.lang.reflect.Constructor;
@@ -16,6 +17,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -34,6 +37,11 @@ import org.json.JSONObject;
  * e2ee} off (shared with Block Store). Where the key goes when the app's data moves is {@link #save}: kept on a restart, kept on
  * a device-to-device transfer, kept on a cloud restore only when it was created for the cloud and
  * E2EE was available, and deleted by an uninstall and by {@code pm clear}.
+ *
+ * <p>A create checks the {@code rp.id}'s Digital Asset Links ({@link AssetLinks}) for the app's
+ * package and signing certificate, as {@code --asset-links} says: {@code report} (the default)
+ * records the result and creates the key anyway, {@code enforce} fails the create as Play services
+ * fails a request it cannot validate, and {@code off} does not check.
  */
 public final class RestoreCredentialSim {
 
@@ -80,23 +88,84 @@ public final class RestoreCredentialSim {
   /** What the last few calls asked for and got, for the {@code restoreCredential} command. */
   private final java.util.ArrayDeque<JSONObject> history = new java.util.ArrayDeque<>();
 
+  /** {@code --asset-links}: {@code report}, {@code enforce} or {@code off}. */
+  private volatile String assetLinksMode = AssetLinks.MODE_REPORT;
+
+  /** {@code rp.id} → the statement list a fixture supplied, read instead of the network. */
+  private final Map<String, JSONArray> assetLinksFixtures = new LinkedHashMap<>();
+
+  /** Package → its last create's asset-links result. */
+  private final Map<String, JSONObject> assetLinksChecks = new LinkedHashMap<>();
+
+  private volatile AssetLinks.Fetcher fetcher = AssetLinks.HTTP;
+
+  /** The control channel's events ({@code restoreCredential}, {@code op: assetLinks}). */
+  private volatile BiConsumer<String, JSONObject> events = (name, body) -> {};
+
+  /** The message Play services gives a request whose relying party does not vouch for the app. */
+  static final String NOT_VALIDATED = "The incoming request cannot be validated";
+
   private RestoreCredentialSim(Application app, Executor main) {
     this.app = app;
     this.main = main;
   }
 
   public static RestoreCredentialSim install(Application app) {
+    return install(app, null);
+  }
+
+  /**
+   * Installs the engine for [app], its events going to [events]: the asset-links mode and copies
+   * from the launch's system properties, then the launch state's {@code restoreCredential} entries.
+   */
+  public static RestoreCredentialSim install(
+      Application app, BiConsumer<String, JSONObject> events) {
     RestoreCredentialSim existing = active;
-    if (existing != null && existing.app == app) return existing;
+    if (existing != null && existing.app == app) {
+      if (events != null) existing.events = events;
+      return existing;
+    }
     Handler handler = new Handler(Looper.getMainLooper());
     RestoreCredentialSim engine = new RestoreCredentialSim(app, handler::post);
+    if (events != null) engine.events = events;
+    engine.configureFromLaunch();
     active = engine;
     PlayServicesData.register("restoreCredentials", engine.store());
     return engine;
   }
 
+  /** {@code --asset-links}, {@code --asset-links-file} and a fixture's {@code restoreCredential}. */
+  private void configureFromLaunch() {
+    String mode = AssetLinks.mode(System.getProperty(AssetLinks.MODE_PROPERTY));
+    if (mode != null) assetLinksMode = mode;
+    String documents = System.getProperty(AssetLinks.DOCUMENTS_PROPERTY);
+    try {
+      if (documents != null && !documents.isEmpty()) {
+        command(new JSONObject().put("assetLinks", new JSONObject(documents)));
+      }
+      for (JSONObject entry : LaunchState.take("restoreCredential")) command(entry);
+    } catch (JSONException | RuntimeException e) {
+      System.err.println("restoreCredential: launch state not applied: " + e);
+    }
+  }
+
+  /** For tests: what fetches {@code assetlinks.json}. */
+  void fetcher(AssetLinks.Fetcher fetcher) {
+    this.fetcher = fetcher;
+  }
+
+  /** For tests: where the events go. */
+  void events(BiConsumer<String, JSONObject> events) {
+    this.events = events;
+  }
+
   static RestoreCredentialSim installForTest(Executor main) {
     RestoreCredentialSim engine = new RestoreCredentialSim(null, main);
+    // A unit test never reaches the network: one that wants asset links sets a fetcher.
+    engine.fetcher =
+        url -> {
+          throw new java.net.UnknownHostException("no network in a unit test: " + url);
+        };
     active = engine;
     return engine;
   }
@@ -179,14 +248,37 @@ public final class RestoreCredentialSim {
     }
   }
 
-  synchronized Outcome create(String pkg, String requestJson, boolean cloud, String origin) {
+  Outcome create(String pkg, String requestJson, boolean cloud, String origin) {
+    return create(pkg, requestJson, cloud, origin, null);
+  }
+
+  /**
+   * A create for the app [pkg], whose signing certificate's SHA-256 is [fingerprint] (as {@code
+   * assetlinks.json} lists it). May fetch the {@code rp.id}'s asset links: not on the main thread.
+   */
+  Outcome create(String pkg, String requestJson, boolean cloud, String origin, String fingerprint) {
     pkg = normalize(pkg);
-    if (cloud && !e2eeAvailable()) {
-      record("create", pkg, "E2EE_UNAVAILABLE");
-      return Outcome.error(
-          STATUS_E2EE_UNAVAILABLE,
-          "E2ee is not available on the device. Check whether the backup and screen lock are"
-              + " enabled.");
+    synchronized (this) {
+      if (cloud && !e2eeAvailable()) {
+        record("create", pkg, "E2EE_UNAVAILABLE");
+        return Outcome.error(
+            STATUS_E2EE_UNAVAILABLE,
+            "E2ee is not available on the device. Check whether the backup and screen lock are"
+                + " enabled.");
+      }
+    }
+    JSONObject links = assetLinks(pkg, rpId(requestJson), fingerprint);
+    return createChecked(pkg, requestJson, cloud, origin, links);
+  }
+
+  private synchronized Outcome createChecked(
+      String pkg, String requestJson, boolean cloud, String origin, JSONObject links) {
+    if (links != null) assetLinksChecks.put(pkg, links);
+    if (links != null
+        && AssetLinks.MODE_ENFORCE.equals(links.optString("mode"))
+        && !links.optBoolean("ok", false)) {
+      record("create", pkg, "FIDO_FAILURE: asset links " + links.optString("reason"));
+      return Outcome.error(STATUS_FIDO_FAILURE, NOT_VALIDATED);
     }
     try {
       RestoreKeys.Created created = RestoreKeys.create(requestJson, cloud, origin);
@@ -199,6 +291,76 @@ public final class RestoreCredentialSim {
     } catch (Exception e) {
       record("create", pkg, "INTERNAL_FAILURE: " + e);
       return Outcome.error(STATUS_INTERNAL_FAILURE, String.valueOf(e));
+    }
+  }
+
+  /** A request's {@code rp.id}, or null when it has none (a FIDO failure of its own). */
+  private static String rpId(String requestJson) {
+    if (requestJson == null) return null;
+    try {
+      JSONObject rp = new JSONObject(requestJson).optJSONObject("rp");
+      String id = rp == null ? "" : rp.optString("id", "");
+      return id.isEmpty() ? null : id;
+    } catch (JSONException e) {
+      return null;
+    }
+  }
+
+  /** Whether a create for [requestJson] fetches asset links over the network. */
+  boolean fetchesAssetLinks(String requestJson) {
+    if (AssetLinks.MODE_OFF.equals(assetLinksMode)) return false;
+    String rpId = rpId(requestJson);
+    if (rpId == null) return false;
+    synchronized (this) {
+      return !assetLinksFixtures.containsKey(rpId);
+    }
+  }
+
+  /**
+   * The asset-links result for a create: {@code off}, without a check; else the check, recorded in
+   * the history and sent as an event. Null for a request without an {@code rp.id}, which fails as
+   * a FIDO request anyway.
+   */
+  private JSONObject assetLinks(String pkg, String rpId, String fingerprint) {
+    if (rpId == null) return null;
+    String mode = assetLinksMode;
+    try {
+      if (AssetLinks.MODE_OFF.equals(mode)) {
+        return new JSONObject()
+            .put("mode", mode)
+            .put("checked", false)
+            .put("reason", AssetLinks.OFF)
+            .put("rpId", rpId)
+            .put("package", pkg)
+            .put("fingerprint", fingerprint == null ? JSONObject.NULL : fingerprint);
+      }
+      JSONArray fixture;
+      synchronized (this) {
+        fixture = assetLinksFixtures.get(rpId);
+      }
+      JSONObject result = AssetLinks.check(mode, rpId, pkg, fingerprint, fixture, fetcher);
+      synchronized (this) {
+        history.addLast(new JSONObject(result.toString()).put("op", "assetLinks"));
+        while (history.size() > 20) history.removeFirst();
+      }
+      events.accept("restoreCredential", new JSONObject(result.toString()).put("op", "assetLinks"));
+      System.err.println(
+          "restoreCredential: asset links of "
+              + rpId
+              + " for "
+              + pkg
+              + " ("
+              + mode
+              + ", "
+              + result.optString("source")
+              + "): "
+              + result.optString("reason")
+              + (result.optBoolean("ok") ? "" : " " + result.optString("detail"))
+              + "; this build's fingerprint "
+              + fingerprint);
+      return result;
+    } catch (JSONException e) {
+      return null;
     }
   }
 
@@ -329,8 +491,60 @@ public final class RestoreCredentialSim {
     Bundle data = bundle(request, "getRequestBundle");
     String json = data == null ? null : data.getString(KEY_CREATE_REQUEST);
     boolean cloud = data != null && data.getBoolean(KEY_BACKUP_TO_CLOUD, false);
-    return finish(loader, create(pkg, json, cloud, origin(pkg)), "CreateRestoreCredentialResponse",
-        KEY_CREATE_RESPONSE);
+    byte[] certificate = signingCertificate(pkg);
+    String origin = origin(certificate);
+    String fingerprint = AssetLinks.fingerprint(certificate);
+    if (!fetchesAssetLinks(json)) {
+      return finish(
+          loader,
+          create(pkg, json, cloud, origin, fingerprint),
+          "CreateRestoreCredentialResponse",
+          KEY_CREATE_RESPONSE);
+    }
+    // Play services verifies over the network, off the app's thread; so does this. The command
+    // waits for it (awaitCreates), so a state read after the app's call sees the call's outcome.
+    synchronized (creating) {
+      creating[0]++;
+    }
+    return GmsUtilitiesTasks.deferredAsync(
+        loader,
+        main,
+        "restore-credential-asset-links",
+        () -> {
+          Outcome outcome;
+          try {
+            outcome = create(pkg, json, cloud, origin, fingerprint);
+          } finally {
+            synchronized (creating) {
+              creating[0]--;
+              creating.notifyAll();
+            }
+          }
+          return response(
+              loader, outcome, "CreateRestoreCredentialResponse", KEY_CREATE_RESPONSE);
+        });
+  }
+
+  /** Creates checking asset links on a thread of their own, not finished yet. */
+  private final int[] creating = new int[1];
+
+  private static final long AWAIT_CREATES_MS = 30_000;
+
+  /** Waits (a while) for the creates fetching asset links to finish. */
+  void awaitCreates() {
+    long deadline = System.nanoTime() + AWAIT_CREATES_MS * 1_000_000L;
+    synchronized (creating) {
+      while (creating[0] > 0) {
+        long left = (deadline - System.nanoTime()) / 1_000_000L;
+        if (left <= 0) return;
+        try {
+          creating.wait(left);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
+    }
   }
 
   private Object onGet(ClassLoader loader, String pkg, Object request) {
@@ -338,7 +552,7 @@ public final class RestoreCredentialSim {
     if (unavailable != null) return GmsUtilitiesTasks.deferredFailure(loader, main, unavailable);
     Bundle data = bundle(request, "getRequestBundle");
     String json = data == null ? null : data.getString(KEY_GET_REQUEST);
-    return finish(loader, get(pkg, json, origin(pkg)), "GetRestoreCredentialResponse",
+    return finish(loader, get(pkg, json, origin(signingCertificate(pkg))), "GetRestoreCredentialResponse",
         KEY_GET_RESPONSE);
   }
 
@@ -351,9 +565,19 @@ public final class RestoreCredentialSim {
   }
 
   private Object finish(ClassLoader loader, Outcome outcome, String responseClass, String key) {
+    try {
+      return GmsUtilitiesTasks.deferredResult(
+          loader, main, response(loader, outcome, responseClass, key));
+    } catch (Exception e) {
+      return GmsUtilitiesTasks.deferredFailure(loader, main, e);
+    }
+  }
+
+  /** [outcome]'s Play services response, or its {@code ApiException} thrown. */
+  private static Object response(
+      ClassLoader loader, Outcome outcome, String responseClass, String key) throws Exception {
     if (outcome.status != 0) {
-      return GmsUtilitiesTasks.deferredFailure(
-          loader, main, GmsUtilitiesTasks.apiException(loader, outcome.status, outcome.message));
+      throw GmsUtilitiesTasks.apiException(loader, outcome.status, outcome.message);
     }
     try {
       Bundle bundle = new Bundle();
@@ -361,12 +585,9 @@ public final class RestoreCredentialSim {
       Constructor<?> ctor =
           Class.forName(PKG + responseClass, false, loader).getDeclaredConstructor(Bundle.class);
       ctor.setAccessible(true);
-      return GmsUtilitiesTasks.deferredResult(loader, main, ctor.newInstance(bundle));
+      return ctor.newInstance(bundle);
     } catch (ReflectiveOperationException e) {
-      return GmsUtilitiesTasks.deferredFailure(
-          loader,
-          main,
-          GmsUtilitiesTasks.apiException(loader, STATUS_INTERNAL_FAILURE, String.valueOf(e)));
+      throw GmsUtilitiesTasks.apiException(loader, STATUS_INTERNAL_FAILURE, String.valueOf(e));
     }
   }
 
@@ -381,16 +602,27 @@ public final class RestoreCredentialSim {
     }
   }
 
-  /** The app's WebAuthn origin, from its signing certificate as the PackageManager reports it. */
+  /**
+   * The app's signing certificate as the PackageManager reports it ({@code PackageSignatures}
+   * installs the APK's real one), or null.
+   */
   @SuppressWarnings("deprecation")
-  private String origin(String pkg) {
+  private byte[] signingCertificate(String pkg) {
     try {
-      if (app == null) return RestoreKeys.apkKeyHashOrigin(null);
+      if (app == null) return null;
       PackageInfo info =
           app.getPackageManager().getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
       Signature[] signatures = info.signatures;
-      return RestoreKeys.apkKeyHashOrigin(
-          signatures != null && signatures.length > 0 ? signatures[0].toByteArray() : null);
+      return signatures != null && signatures.length > 0 ? signatures[0].toByteArray() : null;
+    } catch (Exception e) {
+      return null;
+    }
+  }
+
+  /** The app's WebAuthn origin, from its signing certificate [certificate]. */
+  private static String origin(byte[] certificate) {
+    try {
+      return RestoreKeys.apkKeyHashOrigin(certificate);
     } catch (Exception e) {
       return "android:apk-key-hash:";
     }
@@ -398,12 +630,50 @@ public final class RestoreCredentialSim {
 
   // --- The control command -----------------------------------------------------------------------
 
+  private Object checkOf(String pkg) {
+    JSONObject check = assetLinksChecks.get(pkg);
+    return check == null ? JSONObject.NULL : check;
+  }
+
   /**
    * The {@code restoreCredential} command: without {@code action} (or {@code state}), each
    * package's key and the recent calls; {@code clear} deletes the app's key ({@code package}
-   * another's), as an uninstall does.
+   * another's), as an uninstall does. {@code assetLinks} (an {@code rp.id} → statement list map, a
+   * null removing one) supplies asset-links copies read instead of the network, and {@code
+   * assetLinksMode} changes {@code --asset-links}'s mode.
    */
-  public synchronized JSONObject command(JSONObject c) throws JSONException {
+  public JSONObject command(JSONObject c) throws JSONException {
+    awaitCreates();
+    return commandNow(c);
+  }
+
+  private synchronized JSONObject commandNow(JSONObject c) throws JSONException {
+    if (c.has("assetLinksMode")) {
+      String mode = AssetLinks.mode(c.optString("assetLinksMode"));
+      if (mode == null) {
+        throw new IllegalArgumentException(
+            "assetLinksMode is report, enforce or off, not " + c.opt("assetLinksMode"));
+      }
+      assetLinksMode = mode;
+    }
+    JSONObject documents = c.optJSONObject("assetLinks");
+    if (c.has("assetLinks") && documents == null) {
+      throw new IllegalArgumentException("assetLinks maps each rp.id to its statement list");
+    }
+    if (documents != null) {
+      for (java.util.Iterator<String> it = documents.keys(); it.hasNext(); ) {
+        String rpId = it.next();
+        Object statements = documents.get(rpId);
+        if (statements == JSONObject.NULL) {
+          assetLinksFixtures.remove(rpId);
+        } else if (statements instanceof JSONArray) {
+          assetLinksFixtures.put(rpId, (JSONArray) statements);
+        } else {
+          throw new IllegalArgumentException(
+              "assetLinks." + rpId + " is a statement list (assetlinks.json's array), or null");
+        }
+      }
+    }
     String action = c.optString("action", "state").trim().toLowerCase(Locale.ROOT);
     switch (action) {
       case "clear":
@@ -426,11 +696,22 @@ public final class RestoreCredentialSim {
               .put("userId", key.userId)
               .put("userName", key.userName)
               .put("cloudBackup", key.cloudBackup)
-              .put("signCount", key.signCount));
+              .put("signCount", key.signCount)
+              .put("assetLinks", checkOf(entry.getKey())));
+    }
+    JSONObject last = new JSONObject();
+    for (Map.Entry<String, JSONObject> entry : assetLinksChecks.entrySet()) {
+      last.put(entry.getKey(), entry.getValue());
     }
     return new JSONObject()
         .put("e2eeAvailable", e2eeAvailable())
         .put("screenLock", screenLock())
+        .put(
+            "assetLinks",
+            new JSONObject()
+                .put("mode", assetLinksMode)
+                .put("fixtures", new JSONArray(assetLinksFixtures.keySet()))
+                .put("last", last))
         .put("packages", packages)
         .put("history", new org.json.JSONArray(history));
   }

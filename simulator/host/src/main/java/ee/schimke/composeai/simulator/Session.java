@@ -296,7 +296,7 @@ public final class Session {
       ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
       ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
       ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app, protocol::event);
       ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
       ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
