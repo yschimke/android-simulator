@@ -52,6 +52,7 @@ public class AppSettingsTest {
   @After
   public void tearDown() {
     System.clearProperty(AppFiles.RESTORE_PROPERTY);
+    AppSettings.forgetChannels();
   }
 
   private int op(String op) {
@@ -180,6 +181,33 @@ public class AppSettingsTest {
       assertTrue(setting.id, settings.read(setting));
     }
     assertTrue("a restore broadcasts nothing", broadcasts.isEmpty());
+  }
+
+  @Test
+  public void aRestartKeepsAChannelTheUserBlockedWhenTheAppCreatesItAgain() throws Exception {
+    NotificationManager manager = app.getSystemService(NotificationManager.class);
+    manager.createNotificationChannel(
+        new NotificationChannel("alerts", "Alerts", NotificationManager.IMPORTANCE_HIGH));
+    settings.command(new JSONObject().put("channels", new JSONObject().put("alerts", "none")));
+    File dir = Files.createTempDirectory("snapshot").toFile();
+    settings.saveTo(dir);
+    // The restarted app's process: nothing kept in memory, the channel created as on every start.
+    AppSettings.forgetChannels();
+    manager.deleteNotificationChannel("alerts");
+
+    System.setProperty(AppFiles.RESTORE_PROPERTY, dir.getPath());
+    AppSettings.install(app);
+    manager.createNotificationChannel(
+        new NotificationChannel("alerts", "Alerts", NotificationManager.IMPORTANCE_HIGH));
+
+    assertEquals(
+        NotificationManager.IMPORTANCE_NONE,
+        manager.getNotificationChannel("alerts").getImportance());
+    // A channel the user left alone keeps what the app asks for.
+    manager.createNotificationChannel(
+        new NotificationChannel("other", "Other", NotificationManager.IMPORTANCE_LOW));
+    assertEquals(
+        NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel("other").getImportance());
   }
 
   @Test

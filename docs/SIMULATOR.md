@@ -790,7 +790,8 @@ allowed, which is what an app saw before.
 Each change is an `appSettings` event, however it was made: the command, `alarms` `exact`, or adb's
 `appops set <package> <op> allow|deny` (for the ops above) and `dumpsys deviceidle whitelist
 +<package>` / `-<package>` (`cmd deviceidle` too). A `restart` keeps them, as a device keeps an
-app's settings when its process starts again. Another app on the device cannot change them yet: the device's
+app's settings when its process starts again, a channel's importance included: when the restarted
+app creates the channel again, it gets the importance the user set, not the one it asks for. Another app on the device cannot change them yet: the device's
 Settings app ([system apps](#pickers-sharing-and-other-apps)) answers its requests with a result
 code only, until it calls the platform's own privileged APIs (the next step of
 [the design](design/SIMULATOR_SYSTEM_APPS.md)).

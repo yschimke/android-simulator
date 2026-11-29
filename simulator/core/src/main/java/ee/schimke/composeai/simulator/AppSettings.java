@@ -87,6 +87,14 @@ public final class AppSettings {
 
   private static final String[] IMPORTANCE = {"none", "min", "low", "default", "high"};
 
+  /**
+   * Channel importances the user set and a restart kept ({@link #install}): applied again when the
+   * app creates each channel ({@link #channelCreated}), as a device keeps a channel's settings
+   * however often the app creates it.
+   */
+  private static final Map<String, Integer> keptChannels =
+      new java.util.concurrent.ConcurrentHashMap<>();
+
   /** Whether full-screen intents are allowed: {@code canUseFullScreenIntent}'s answer. */
   private static volatile boolean fullScreenIntent = true;
 
@@ -100,6 +108,20 @@ public final class AppSettings {
     this.app = app;
     this.protocol = protocol;
     this.broadcaster = broadcaster;
+  }
+
+  /**
+   * The app created [channel] (or created it again, as it does on every start): the importance the
+   * user set for it, if any, replaces the one the app asked for, as on a device.
+   */
+  public static void channelCreated(NotificationChannel channel) {
+    Integer kept = channel == null ? null : keptChannels.get(channel.getId());
+    if (kept != null) channel.setImportance(kept);
+  }
+
+  /** Forgets the kept channel importances: a test's fresh app. */
+  static void forgetChannels() {
+    keptChannels.clear();
   }
 
   /** What {@code NotificationManager.canUseFullScreenIntent} answers. */
@@ -211,6 +233,7 @@ public final class AppSettings {
     int was = channel.getImportance();
     if (was == importance) return false;
     channel.setImportance(importance);
+    keptChannels.put(id, importance);
     if (Build.VERSION.SDK_INT >= 28
         && (was == NotificationManager.IMPORTANCE_NONE) != (importance == NotificationManager.IMPORTANCE_NONE)) {
       broadcaster.accept(
@@ -312,7 +335,8 @@ public final class AppSettings {
    * full-screen intents allowed when the manifest asks for {@code USE_FULL_SCREEN_INTENT}, as a
    * device installs an app (Android 14 grants that one at install); then the settings a
    * restart's snapshot kept, applied with no broadcast, as the app's new process finds them on a
-   * device. Channels come back when the app creates them again, as it does on every start.
+   * device. A channel's importance comes back when the app creates it again, as it does on every
+   * start ({@link #channelCreated}).
    */
   public static void install(Application app) {
     fullScreenIntent = requests(app, "android.permission.USE_FULL_SCREEN_INTENT");
@@ -331,6 +355,13 @@ public final class AppSettings {
         boolean on = saved.getBoolean(setting.id);
         apply(app, setting, on);
         if (setting.op != null) setOp(app, setting.op, on);
+      }
+      JSONObject channels = saved.optJSONObject("channels");
+      if (channels != null) {
+        for (Iterator<String> it = channels.keys(); it.hasNext(); ) {
+          String id = it.next();
+          keptChannels.put(id, importanceOf(channels.getString(id)));
+        }
       }
     } catch (IOException | JSONException e) {
       System.err.println("compose-preview: could not read the saved app settings: " + e);
