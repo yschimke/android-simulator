@@ -11,6 +11,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class DataLayerHubTest {
 
@@ -152,6 +153,124 @@ class DataLayerHubTest {
       }
     } finally {
       dir.deleteRecursively()
+    }
+  }
+
+  /** A Unix-socket client of [hub]. */
+  private fun unixClient(hub: DataLayerHub): SocketChannel =
+    SocketChannel.open(StandardProtocolFamily.UNIX).apply {
+      connect(UnixDomainSocketAddress.of(hub.socket!!.toPath()))
+    }
+
+  @Test
+  fun `a hub on its Unix socket alone opens no loopback port`() {
+    val dir = Files.createTempDirectory("hub").toFile()
+    try {
+      DataLayerHub().startOn(java.io.File(dir, "bus.sock")).use { hub ->
+        assertEquals(-1, hub.port, "nothing on the host's loopback for a sandboxed session")
+        assertEquals(java.io.File(dir, "bus.sock").path, hub.address)
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `connections past the limit, and ones that never say hello, are closed`() {
+    val dir = Files.createTempDirectory("hub").toFile()
+    try {
+      DataLayerHub(maxConnections = 2).startOn(java.io.File(dir, "bus.sock")).use { hub ->
+        hub.helloDeadlineMillis = 300
+        val first = unixClient(hub)
+        val second = unixClient(hub)
+        while (hub.connected < 2) Thread.sleep(10)
+        val third = unixClient(hub)
+        // The third is closed at once: its read ends.
+        assertEquals(-1, third.read(java.nio.ByteBuffer.allocate(1)))
+        assertEquals(2, hub.connected)
+        send(
+          DataOutputStream(
+            ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.output(first),
+          ),
+          """{"type":"hello","from":"com.a"}""",
+        )
+        // The second said nothing, and is closed at the deadline; the first stays.
+        val deadline = System.currentTimeMillis() + 5_000
+        while (hub.connected > 1 && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        assertEquals(1, hub.connected)
+        listOf(first, second, third).forEach { it.close() }
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `a frame is read as its bytes arrive, not allocated from its length`() {
+    val dir = Files.createTempDirectory("hub").toFile()
+    try {
+      DataLayerHub().startOn(java.io.File(dir, "bus.sock")).use { hub ->
+        // Fifty connections each announcing the largest frame and sending four bytes of it: read
+        // whole on announcement, 3 GB of this process's heap (audit H2).
+        val clients =
+          (1..50).map {
+            unixClient(hub).also { channel ->
+              val out =
+                DataOutputStream(
+                  ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams.output(channel),
+                )
+              out.writeInt(DataLayerHub.MAX_FRAME)
+              out.write(byteArrayOf(1, 2, 3, 4))
+              out.flush()
+            }
+          }
+        Thread.sleep(300)
+        val runtime = Runtime.getRuntime()
+        assertTrue(
+          runtime.totalMemory() - runtime.freeMemory() < 1L shl 30,
+          "${(runtime.totalMemory() - runtime.freeMemory()) shr 20} MB in use",
+        )
+        clients.forEach { it.close() }
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `requests held for an app that never joins are bounded`() {
+    DataLayerHub(startOnDemand = { true }).start().use { hub ->
+      val a = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val out = DataOutputStream(a.getOutputStream())
+      send(out, """{"type":"hello","from":"com.a"}""")
+      val padding = "x".repeat(64 * 1024)
+      // 8 MB of requests for an app that is "starting" and never says hello.
+      repeat(128) { send(out, """{"type":"request","to":"com.never","id":$it,"p":"$padding"}""") }
+      // A frame after them reaching another peer: every request before it has been held or
+      // dropped, since one connection's frames are handled in order.
+      val c = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val cIn = DataInputStream(c.getInputStream())
+      send(DataOutputStream(c.getOutputStream()), """{"type":"hello","from":"com.c"}""")
+      while (hub.connected < 2) Thread.sleep(10)
+      Thread.sleep(100)
+      send(out, """{"type":"message","from":"com.a","marker":true}""")
+      while ("marker" !in read(cIn)) Unit
+      val b = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      val bIn = DataInputStream(b.getInputStream())
+      send(DataOutputStream(b.getOutputStream()), """{"type":"hello","from":"com.never"}""")
+      // What was held reaches it, up to the cap, and the rest was dropped.
+      var heard = 0
+      b.soTimeout = 2_000
+      runCatching {
+        while (true) {
+          read(bIn)
+          heard++
+        }
+      }
+      assertTrue(heard in 1 until 128, "$heard")
+      a.close()
+      b.close()
+      c.close()
     }
   }
 }

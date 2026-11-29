@@ -1,6 +1,9 @@
 package ee.schimke.composeai.simulator.launch
 
 import java.io.File
+import java.io.OutputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Runs `:simulator-host`'s `ApkClassConverter` (an APK's dex to JVM classes) in a JVM of its own,
@@ -27,6 +30,12 @@ public object ApkConverter {
 
   /** `-XX:+ExitOnOutOfMemoryError`'s exit status. */
   public const val OUT_OF_MEMORY_EXIT: Int = 3
+
+  /** [convert]'s deadline per attempt when not told otherwise. */
+  public const val DEFAULT_TIMEOUT_MILLIS: Long = 60L * 60 * 1000
+
+  /** The converter's output kept: its summary line is its last. */
+  private const val MAX_OUTPUT_BYTES: Int = 1024 * 1024
 
   /**
    * The jars the converter runs from: `:simulator-core` (the converter itself), `:simulator-wear`
@@ -124,6 +133,8 @@ public object ApkConverter {
     processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
     stderr: ProcessBuilder.Redirect = ProcessBuilder.Redirect.INHERIT,
     onRetry: (ranOut: String, next: String) -> Unit = { _, _ -> },
+    /** How long one attempt may take before it is ended: an hour, beyond any real APK. */
+    timeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS,
   ): String {
     for ((attempt, heap) in HEAPS.withIndex()) {
       val process =
@@ -132,8 +143,37 @@ public object ApkConverter {
           )
           .redirectError(stderr)
           .start()
-      val summary = process.inputStream.bufferedReader().readText()
-      val exit = process.waitFor()
+      // Its output read to a bound, beside a deadline: the converter runs on the APK's bytes.
+      val output = CompletableFuture<ByteArray>()
+      Thread(
+          {
+            runCatching {
+                process.inputStream.use { input ->
+                  val kept = input.readNBytes(MAX_OUTPUT_BYTES)
+                  input.transferTo(OutputStream.nullOutputStream())
+                  kept
+                }
+              }
+              .fold(output::complete, output::completeExceptionally)
+          },
+          "apk-converter-out",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+      if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
+        process.waitFor()
+        error("the APK converter took more than ${timeoutMillis / 1000}s, and was ended")
+      }
+      val exit = process.exitValue()
+      val summary = runCatching {
+        output.get(10, TimeUnit.SECONDS)
+      }
+        .getOrDefault(ByteArray(0))
+        .decodeToString()
       if (exit == 0) return summary.lineSequence().lastOrNull { it.startsWith("{") } ?: "{}"
       val next = HEAPS.getOrNull(attempt + 1)
       check(exit == OUT_OF_MEMORY_EXIT && next != null) { "the APK converter exited $exit" }

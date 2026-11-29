@@ -314,6 +314,21 @@ class SandboxProxyTest {
         "224.0.0.1",
         "fd12::1",
         "fe80::1",
+        // Reserved, benchmarking, protocol and documentation blocks, and the broadcast address.
+        "192.0.0.1",
+        "198.18.0.1",
+        "203.0.113.5",
+        "240.0.0.1",
+        "255.255.255.255",
+        // IPv6 that a gateway turns into IPv4 (NAT64, 6to4, Teredo), IPv4-compatible, and
+        // documentation and discard (audit F-10).
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::1",
+        "2002:a9fe:a9fe::1",
+        "2001:0:4136:e378::1",
+        "::a9fe:a9fe",
+        "2001:db8::1",
+        "100::1",
       )) {
       assertTrue(private(address), address)
     }
@@ -375,5 +390,75 @@ class SandboxProxyTest {
       }
     // Plain HTTP tunnels too, to the address, and the request in the tunnel is origin-form.
     assertEquals(listOf("CONNECT 8.8.8.8:80 HTTP/1.1", "GET /status HTTP/1.0"), heads.toList())
+  }
+
+  @Test
+  fun `a server's proxy reaches allowed hosts only at the ports it names`() {
+    SandboxProxy(File(dir, "p.sock"), proxies = null, ports = setOf(80, 443)).start().use { proxy ->
+      for (target in listOf("example.com:25", "example.com:22", "example.com:5432")) {
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel).write("CONNECT $target HTTP/1.1\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+          assertTrue(reply.startsWith("HTTP/1.1 403"), "$target: $reply")
+        }
+      }
+    }
+  }
+
+  @Test
+  fun `a plain request carries the host asked for, not the client's Host`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val port = server { s ->
+      val head = SandboxProxy.readHead(s.getInputStream()) ?: return@server
+      seen += head.lineSequence().filter { it.startsWith("Host:", ignoreCase = true) }
+      s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".toByteArray())
+    }
+    SandboxProxy(File(dir, "h.sock"), hostPorts = setOf(port), proxies = null).start().use { proxy
+      ->
+      client(proxy.socket).use { channel ->
+        ChannelStreams.output(channel)
+          .write(
+            "GET http://10.0.2.2:$port/ HTTP/1.1\r\nHost: other-tenant.example\r\n\r\n"
+              .toByteArray(),
+          )
+        channel.shutdownOutput()
+        ChannelStreams.input(channel).readBytes()
+      }
+    }
+    assertEquals(listOf("Host: 10.0.2.2:$port"), seen)
+  }
+
+  @Test
+  fun `the hosts recorded are bounded, however many names the app asks for`() {
+    SandboxProxy(File(dir, "n.sock"), allow = setOf("example.com"), proxies = null).start().use {
+      proxy ->
+      repeat(SandboxProxy.MAX_HOSTS + 50) { i ->
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("CONNECT h$i.example.net:443 HTTP/1.1\r\n\r\n".toByteArray())
+          ChannelStreams.input(channel).bufferedReader().readLine()
+        }
+      }
+      assertEquals(SandboxProxy.MAX_HOSTS + 1, proxy.hosts.size)
+      assertEquals(50L, proxy.hosts.getValue(SandboxProxy.OTHER_HOSTS).refused)
+      // A name longer than DNS allows is not a host at all.
+      client(proxy.socket).use { channel ->
+        ChannelStreams.output(channel)
+          .write("CONNECT ${"a".repeat(300)}.com:443 HTTP/1.1\r\n\r\n".toByteArray())
+        val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+        assertTrue(reply.startsWith("HTTP/1.1 400"), reply)
+      }
+    }
+  }
+
+  @Test
+  fun `this machine's own addresses are refused to a server's proxy`() {
+    val own =
+      java.net.NetworkInterface.networkInterfaces()
+        .toList()
+        .flatMap { it.inetAddresses().toList() }
+        .filterNot { it.isLoopbackAddress }
+    for (address in own) assertTrue(SandboxProxy.isLocalInterface(address), "$address")
+    assertTrue(!SandboxProxy.isLocalInterface(java.net.InetAddress.getByName("8.8.8.8")))
   }
 }

@@ -65,6 +65,14 @@ class SandboxTest {
     assertEquals("bwrap", command.first())
     assertEquals(listOf("--", "java", "Main"), command.takeLast(3))
     assertTrue("--unshare-all" in command)
+    // A user namespace always (not --unshare-user-try), no nested one, and no capabilities.
+    assertTrue(command.containsAll(Bubblewrap.HARDENING))
+    assertTrue(command.windowed(2).contains(listOf("--cap-drop", "ALL")))
+    assertTrue(
+      command
+        .windowed(4)
+        .contains(listOf("--size", Bubblewrap.TMP_BYTES.toString(), "--tmpfs", "/tmp")),
+    )
     assertFalse("--share-net" in command)
     assertTrue(command.windowed(3).contains(listOf("--ro-bind-try", "/usr", "/usr")))
     assertTrue(command.windowed(3).contains(listOf("--ro-bind-try", read.path, read.path)))

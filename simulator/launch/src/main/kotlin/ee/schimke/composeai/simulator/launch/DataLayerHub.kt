@@ -45,19 +45,38 @@ public class DataLayerHub(
    */
   private val startOnDemand: ((String) -> Boolean)? = null,
   private val onFrame: ((JsonObject) -> Unit)? = null,
+  /**
+   * The most simulators connected at once: one per app that can join, and a few more. A connection
+   * beyond it is closed as it arrives, as is one that does not say `hello` within
+   * [HELLO_DEADLINE_MILLIS]: each costs a thread in this process.
+   */
+  private val maxConnections: Int = DEFAULT_MAX_CONNECTIONS,
 ) : AutoCloseable {
 
   /** The hub as it was before on-demand starts: kept for binary compatibility. */
   public constructor(log: (String) -> Unit) : this(log, null, null)
 
-  /** Requests held for apps being started, by package. */
-  private val held = HashMap<String, MutableList<ByteArray>>()
+  /** The hub as it was before its connection limit: kept for binary compatibility. */
+  public constructor(
+    log: (String) -> Unit,
+    startOnDemand: ((String) -> Boolean)?,
+    onFrame: ((JsonObject) -> Unit)?,
+  ) : this(log, startOnDemand, onFrame, DEFAULT_MAX_CONNECTIONS)
 
-  private val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+  /** [HELLO_DEADLINE_MILLIS], shorter in tests. */
+  internal var helloDeadlineMillis: Long = HELLO_DEADLINE_MILLIS
+
+  /** Requests held for apps being started, by package, and their bytes in all. */
+  private val held = HashMap<String, MutableList<ByteArray>>()
+  private var heldBytes = 0L
+
+  /** The loopback listener, once [start] opened it; none for a hub that is [listenOn]'s only. */
+  @Volatile private var server: ServerSocket? = null
   private val connections = CopyOnWriteArrayList<Connection>()
 
+  /** The loopback port [start] listens on; -1 for a hub on a Unix socket only ([startOn]). */
   public val port: Int
-    get() = server.localPort
+    get() = server?.localPort ?: -1
 
   /** The Unix socket the hub also listens on ([listenOn]), if any. */
   @Volatile
@@ -97,7 +116,9 @@ public class DataLayerHub(
     }
   }
 
+  /** Listens on a loopback port, for simulators that share this host's network. */
   public fun start(): DataLayerHub {
+    val server = ServerSocket(0, 8, InetAddress.getLoopbackAddress()).also { this.server = it }
     thread("datalayer-hub") {
       while (!server.isClosed) {
         val socket =
@@ -148,13 +169,48 @@ public class DataLayerHub(
     return this
   }
 
+  /**
+   * Listens on the Unix socket [path] alone, with no loopback port: for sandboxed simulators, which
+   * reach nothing else, so a port would only be open to the rest of this host.
+   */
+  public fun startOn(path: File): DataLayerHub = listenOn(path)
+
   /** Where a simulator is told to connect: [socket]'s path when listening on one, else [port]. */
   public val address: String
     get() = socket?.path ?: port.toString()
 
   private fun accepted(connection: Connection) {
-    connections += connection
+    synchronized(connections) {
+      if (connections.size >= maxConnections) {
+        if (log !== NO_LOG) log("refused a connection: $maxConnections connected")
+        connection.close()
+        return
+      }
+      connections += connection
+    }
+    // One that never says hello is not a simulator, and holds a thread here for nothing.
+    DEADLINES.schedule(
+      { if (connection.node == null) connection.close() },
+      helloDeadlineMillis,
+      java.util.concurrent.TimeUnit.MILLISECONDS,
+    )
     thread("datalayer-hub-peer") { relay(connection) }
+  }
+
+  /**
+   * The next frame's [length] bytes, in a buffer that grows only as they arrive: allocated whole
+   * from its length, a frame need only be announced to cost its size here.
+   */
+  private fun readFrame(input: DataInputStream, length: Int): ByteArray {
+    var bytes = ByteArray(minOf(length, READ_CHUNK))
+    var read = 0
+    while (read < length) {
+      if (read == bytes.size) bytes = bytes.copyOf(minOf(length, bytes.size * 2))
+      val n = input.read(bytes, read, bytes.size - read)
+      if (n < 0) throw EOFException()
+      read += n
+    }
+    return bytes
   }
 
   private fun relay(from: Connection) {
@@ -163,8 +219,7 @@ public class DataLayerHub(
         while (true) {
           val length = input.readInt()
           if (length < 0 || length > MAX_FRAME) throw IOException("bad frame length $length")
-          val bytes = ByteArray(length)
-          input.readFully(bytes)
+          val bytes = readFrame(input, length)
           val parsed =
             if (from.node == null || startOnDemand != null || onFrame != null) parse(bytes)
             else null
@@ -182,7 +237,7 @@ public class DataLayerHub(
           if (type == "request" && hold(parsed!!, bytes)) continue
           for (to in connections) if (to !== from) to.send(bytes)
           // What was held for the app that just joined, after its hello reached the others.
-          joined?.let { node -> synchronized(held) { held.remove(node) }?.forEach(from::send) }
+          joined?.let { node -> release(node)?.forEach(from::send) }
         }
       }
     } catch (_: EOFException) {
@@ -211,6 +266,13 @@ public class DataLayerHub(
     val first: Boolean
     synchronized(held) {
       if (connections.any { it.node == to }) return false
+      // Held for an app the sender may itself keep from ever joining: bounded, and over that the
+      // request is dropped, as one to an app that never answers.
+      if (heldBytes + bytes.size > MAX_HELD_BYTES) {
+        if (log !== NO_LOG) log("dropped a request to $to: $MAX_HELD_BYTES bytes held")
+        return true
+      }
+      heldBytes += bytes.size
       val waiting = held[to]
       if (waiting != null) {
         waiting += bytes
@@ -221,7 +283,7 @@ public class DataLayerHub(
     }
     if (first && !runCatching { start(to) }.getOrDefault(false)) {
       // Not an app this device can start: the request goes out as before, and nobody answers.
-      val dropped = synchronized(held) { held.remove(to) }.orEmpty()
+      val dropped = release(to).orEmpty()
       for (each in dropped) for (connection in connections) connection.send(each)
     }
     return true
@@ -232,14 +294,20 @@ public class DataLayerHub(
    * fails what waits on an app that left.
    */
   public fun abandon(pkg: String) {
-    val dropped = synchronized(held) { held.remove(pkg) } ?: return
+    val dropped = release(pkg) ?: return
     if (dropped.isEmpty()) return
     val bye = """{"type":"bye","from":${Json.encodeToString(pkg)}}""".toByteArray()
     for (connection in connections) connection.send(bye)
   }
 
+  /** Takes what was held for [pkg], no longer counted against [MAX_HELD_BYTES]. */
+  private fun release(pkg: String): List<ByteArray>? =
+    synchronized(held) {
+      held.remove(pkg)?.also { list -> heldBytes -= list.sumOf { it.size.toLong() } }
+    }
+
   override fun close() {
-    runCatching { server.close() }
+    runCatching { server?.close() }
     runCatching { unixServer?.close() }
     socket?.delete()
     for (connection in connections) connection.close()
@@ -250,6 +318,22 @@ public class DataLayerHub(
 
     /** As the simulator side's `DataLayerLink.MAX_FRAME`. */
     public const val MAX_FRAME: Int = 64 * 1024 * 1024
+
+    /** [maxConnections] when not told otherwise. */
+    public const val DEFAULT_MAX_CONNECTIONS: Int = 64
+
+    /** How long a connection has to say `hello`. */
+    public const val HELLO_DEADLINE_MILLIS: Long = 30_000
+
+    /** The most bytes of requests held, in all, for apps being started. */
+    public const val MAX_HELD_BYTES: Long = 4L * 1024 * 1024
+
+    private const val READ_CHUNK = 64 * 1024
+
+    private val DEADLINES =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "datalayer-hub-deadlines").apply { isDaemon = true }
+      }
 
     private fun parse(bytes: ByteArray): JsonObject? = runCatching {
       Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
