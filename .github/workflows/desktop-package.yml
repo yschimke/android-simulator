@@ -63,7 +63,8 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
-      # jpackage and the bundled runtime: Java 21. Gradle itself runs on 17, set up last.
+      # jpackage, the bundled runtime and the system apps' converter: Java 21. Gradle itself runs
+      # on 17, set up last.
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         id: jdk21
         with:
@@ -103,12 +104,14 @@ jobs:
       - name: Build the installer
         env:
           JPACKAGE_JDK: ${{ steps.jdk21.outputs.path }}
+          # The system apps (lib-apps/) are bundled on the same Java 21.
+          COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
         run: |
           set -euo pipefail
           if [[ -n "$RELEASE_TAG" ]]; then
             export SIMULATOR_VERSION="${RELEASE_TAG#v}"
           fi
-          ./gradlew :simulator-cli:packageInstaller --stacktrace
+          ./gradlew :simulator-cli:packageInstaller -Pandroid-simulator.systemApps=true --stacktrace
 
       # The .deb as a person gets it: installed with apt, on PATH, recommending bubblewrap, gone
       # again with apt remove.

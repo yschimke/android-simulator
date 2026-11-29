@@ -4,7 +4,9 @@ nodes); `fakeEmit` commands make it print events, as the simulator does unasked,
 the commands so far with the display each named, and `log` every command with its arguments.
 FAKE_BROWSER is the `--browser` mode the `browser` command answers as (default `none`: it fails, as
 the simulator's does without a browser); FAKE_BROWSER_AVAILABLE=0 makes a device browser report
-`available: false`."""
+`available: false`. `screenshot` writes a one-pixel PNG at its `path`, `logcat` dumps two lines,
+`http` reports `recording` once asked (or with FAKE_RECORDING=1), `exit` ends the process at once,
+as a crash does, and the arguments after the script go to stderr, as the simulator logs."""
 
 import json
 import os
@@ -17,6 +19,12 @@ sent = []
 log = []
 browser_mode = os.environ.get("FAKE_BROWSER", "none")
 pages = []
+recording = os.environ.get("FAKE_RECORDING") == "1"
+# A one-pixel PNG.
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+)
 
 
 def matches(node, sel):
@@ -40,6 +48,7 @@ def out(obj):
 
 
 print("not json: the app's log line", flush=True)
+print("fake simulator stderr:", *sys.argv[1:], file=sys.stderr, flush=True)
 out({"event": "ready", "info": {"package": "fake"}})
 for line in sys.stdin:
     c = json.loads(line)
@@ -51,7 +60,15 @@ for line in sys.stdin:
     if name == "quit":
         out({"id": ident, "ok": True, "result": {}})
         break
-    if name == "find":
+    if name == "exit":
+        os._exit(3)
+    if name == "screenshot":
+        with open(c["path"], "wb") as f:
+            f.write(PNG)
+        out({"id": ident, "ok": True, "result": {"path": c["path"]}})
+    elif name == "logcat":
+        out({"id": ident, "ok": True, "result": {"lines": ["01-01 I Fake: one", "01-01 E Fake: two"]}})
+    elif name == "find":
         sel = {k: v for k, v in c.items() if k != "index"}
         out({"id": ident, "ok": True, "result": {"nodes": [n for n in screen if matches(n, sel)]}})
     elif name == "hierarchy":
@@ -93,15 +110,20 @@ for line in sys.stdin:
         bluetooth.append(c)
         out({"id": ident, "ok": True, "result": {"delivered": 1, "calls": bluetooth}})
     elif name == "http":
-        result = {"recording": c.get("record", False), "exchanges": [{"id": 1, "code": 200}]}
+        recording = c.get("record", recording)
+        result = {"recording": recording, "exchanges": [{"id": 1, "code": 200}] if recording else []}
         if "exchange" in c:
             result = {"id": c["exchange"], "redacted": c.get("redact")}
         if "har" in c:
+            with open(c["har"], "w") as f:
+                json.dump({"log": {"entries": []}}, f)
             result["har"] = c["har"]
         if "netlog" in c:
             result["netlog"] = c["netlog"]
         out({"id": ident, "ok": True, "result": result})
     elif name == "pcap":
+        if "path" in c:
+            open(c["path"], "wb").close()
         out({"id": ident, "ok": True, "result": {"capturing": "path" in c, **c}})
     elif name == "fakeEmit":
         for event in c["events"]:

@@ -9,6 +9,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class PairedLaunchTest {
 
@@ -117,4 +119,83 @@ class PairedLaunchTest {
       watch.close()
     }
   }
+
+  @Test
+  fun `each app's simulator says it started, with its own pid, and that it exited`() {
+    // A stand-in simulator: ready, then an answer to each command; `exit` ends it with code 7.
+    val fake =
+      """
+      echo '{"event":"ready"}'
+      while IFS= read -r line; do
+        id=$(printf '%s' "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+        case "${'$'}line" in
+          *'"exit"'*) exit 7 ;;
+          *) echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{}}" ;;
+        esac
+      done
+      """
+        .trimIndent()
+    val out = java.util.concurrent.LinkedBlockingQueue<kotlinx.serialization.json.JsonObject>()
+    val emit = { line: String ->
+      out.add(kotlinx.serialization.json.Json.parseToJsonElement(line).jsonObject)
+      Unit
+    }
+    fun supervisor(device: String) =
+      SimulatorSupervisor(
+        device = device,
+        initial = SimulatorSupervisor.Launch(java.io.File("$device.apk"), emptyList()),
+        command = { listOf("bash", "-c", fake) },
+        emit = emit,
+        log = {},
+        control = true,
+      )
+    val commands = java.io.PipedWriter()
+    val input = java.io.PipedReader(commands)
+    val launch =
+      PairedLaunch(
+        listOf("phone" to supervisor("phone"), "watch" to supervisor("watch")),
+        control = true,
+        input = input,
+        output = emit,
+        onDemand = mapOf("phone/od.app" to { supervisor("phone/od.app") }),
+      )
+    val session = java.util.concurrent.CompletableFuture.supplyAsync { launch.run() }
+    fun send(line: String) {
+      commands.write(line + "\n")
+      commands.flush()
+    }
+    fun next(event: String, device: String): kotlinx.serialization.json.JsonObject {
+      while (true) {
+        val line = out.poll(20, TimeUnit.SECONDS) ?: error("no $event from $device")
+        if (line.string("event") == event && line.string("device") == device) return line
+      }
+    }
+    fun kotlinx.serialization.json.JsonObject.number(key: String) =
+      getValue(key).jsonPrimitive.content.toLong()
+
+    try {
+      val phone = next("started", "phone").number("pid")
+      val watch = next("started", "watch").number("pid")
+      assert(phone != watch && phone != ProcessHandle.current().pid())
+      assert(ProcessHandle.of(watch).isPresent)
+
+      // An on-demand app starts when a command names it, and exits on its own.
+      send("""{"id":1,"cmd":"info","device":"phone/od.app"}""")
+      val onDemand = next("started", "phone/od.app").number("pid")
+      assert(onDemand != phone && onDemand != watch)
+      send("""{"id":2,"cmd":"exit","device":"phone/od.app"}""")
+      assertEquals(7L, next("exited", "phone/od.app").number("code"))
+
+      // The first of the pair to end ends the session, and says so.
+      send("""{"id":3,"cmd":"exit","device":"watch"}""")
+      assertEquals(7L, next("exited", "watch").number("code"))
+      assertEquals(7, session.get(20, TimeUnit.SECONDS))
+    } finally {
+      commands.close()
+      session.cancel(true)
+    }
+  }
+
+  private fun kotlinx.serialization.json.JsonObject.string(key: String) =
+    (get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content
 }

@@ -22,6 +22,7 @@ class SimulatorSupervisorTest {
   private val fake =
     """
     echo "simulator for $1" >&2
+    if [ "$1" = "broken.apk" ]; then exit 5; fi
     restore="$2"
     warm=false
     if [ "$3" = "true" ]; then
@@ -146,6 +147,39 @@ class SimulatorSupervisorTest {
       "second.apk",
       nextWith("id", "7")["result"]!!.jsonObject["apk"]!!.jsonPrimitive.content,
     )
+    supervisor.close()
+  }
+
+  @Test
+  fun `each simulator that starts is announced, and a replacement that never got ready stopped`() {
+    val started = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    val stopped = java.util.concurrent.CopyOnWriteArrayList<Int>()
+    val supervisor =
+      supervisor(
+        extra = { s, cmd, _ ->
+          val apk =
+            if (cmd == "update") "second.apk" else if (cmd == "break") "broken.apk" else null
+          apk?.let { s.restart(SimulatorSupervisor.Launch(File(it), emptyList()), false, cmd) }
+        },
+      )
+    supervisor.onStarted = { started += it }
+    supervisor.onStopped = { stopped += it }
+    supervisor.start()
+    nextWith("event", "ready")
+    assertEquals(listOf(supervisor.pid!!), started)
+
+    supervisor.submit("""{"id":"u","cmd":"update"}""")
+    assertEquals("true", nextWith("id", "u")["ok"]!!.jsonPrimitive.content)
+    assertEquals(2, started.size)
+    assertEquals(supervisor.pid, started.last())
+    assertTrue(started[0] != started[1])
+    assertEquals(emptyList(), stopped)
+
+    supervisor.submit("""{"id":"b","cmd":"break"}""")
+    assertEquals("false", nextWith("id", "b")["ok"]!!.jsonPrimitive.content)
+    assertEquals(3, started.size)
+    assertEquals(listOf(5), stopped)
+    assertNull(supervisor.pid)
     supervisor.close()
   }
 

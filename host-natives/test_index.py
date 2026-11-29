@@ -313,6 +313,74 @@ def aar(classes: dict[str, bytes], natives: tuple[str, ...] = ()) -> bytes:
     return outer.getvalue()
 
 
+class IndexPrs(unittest.TestCase):
+    def _graphics_path(self, idx):
+        return next(lib for lib in idx["libraries"] if lib.get("release", {}).get("recipe") == "graphics-path")
+
+    def test_a_pr_that_only_rehashes_indexed_archives_adds_nothing(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        for entry in self._graphics_path(head)["builds"][0]["platforms"].values():
+            entry["sha256"] = "0" * 64
+        self.assertEqual(index.adds(base, base, head), [])
+
+    def test_a_pr_with_a_new_archive_adds_it(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        build = copy.deepcopy(self._graphics_path(head)["builds"][0])
+        build["version"] = "9.9.9"
+        url = "https://github.com/yschimke/android-simulator/releases/download/t/new.tar.gz"
+        for entry in build["platforms"].values():
+            entry["url"] = url
+        self._graphics_path(head)["builds"].append(build)
+        self.assertTrue(index.adds(base, base, head))
+        self.assertTrue(all(url in line for line in index.adds(base, base, head)
+                            if line.startswith("platform")))
+
+    def test_a_pr_that_only_adds_build_ids_adds_them(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        build = self._graphics_path(head)["builds"][0]
+        build["androidBuildIds"] = [*build.get("androidBuildIds", []), "f" * 40]
+        self.assertEqual(index.adds(base, base, head),
+                         [f"buildId {index.label(self._graphics_path(head))} {build['version']} {'f' * 40}"])
+
+    def test_what_main_changed_since_the_pr_branched_is_not_the_prs(self):
+        base = index.load()
+        main = copy.deepcopy(base)
+        self._graphics_path(main)["release"]["note"] = "changed on main"
+        head = copy.deepcopy(base)
+        for entry in self._graphics_path(head)["builds"][0]["platforms"].values():
+            entry["sha256"] = "0" * 64
+        self.assertEqual(index.adds(main, base, head), [])
+        # and a change already merged into main is not new either
+        self.assertEqual(index.adds(main, base, main), [])
+
+    def test_a_pr_that_changes_an_entrys_files_at_an_indexed_url_adds_that(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        entry = next(iter(self._graphics_path(head)["builds"][0]["platforms"].values()))
+        entry["files"] = [*entry.get("files", []), "libextra.so"]
+        added = index.adds(base, base, head)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].startswith("platform"))
+
+    def test_a_pr_that_changes_an_entrys_library_path_adds_that(self):
+        base = index.load()
+        head = copy.deepcopy(base)
+        entry = next(iter(self._graphics_path(head)["builds"][0]["platforms"].values()))
+        entry["entry"] = "lib/" + entry["entry"]
+        entry["sha256"] = "0" * 64
+        self.assertEqual(len(index.adds(base, base, head)), 1)
+
+    def test_a_release_is_found_in_any_repository(self):
+        idx = index.load()
+        url = next(iter(self._graphics_path(idx)["builds"][0]["platforms"].values()))["url"]
+        tag = url.split("/releases/download/")[1].split("/")[0]
+        self.assertEqual(index.released(idx, tag), url)
+        self.assertIsNone(index.released(idx, "host-natives-graphics-path-0.0.0"))
+
+
 class NativeApi(unittest.TestCase):
     def test_lists_only_native_methods(self):
         cls = class_file(

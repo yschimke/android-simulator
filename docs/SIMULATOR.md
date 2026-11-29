@@ -276,6 +276,48 @@ compose-preview android-simulator ./splits/           # base.apk, split_config.*
 A merge is made once per bundle, under `<cache>/composeai/simulator/merged/`, and then converted
 like any APK.
 
+### Prebuilt bundles (`.simapp`)
+
+`bundle` converts an app ahead of time, so that a launch processes nothing:
+
+```
+compose-preview android-simulator bundle app.apk -o app.simapp    # also a split set (.apks, …)
+compose-preview android-simulator app.simapp --control stdio      # anywhere an APK goes
+```
+
+A bundle is a directory:
+
+| File | What it is |
+| --- | --- |
+| `app.apk` | the APK (a split set merged) without its `classes*.dex`: manifest, resources, assets, native libraries, and its APK Signing Block, so its certificates are still reported |
+| `classes.jar` | the classes the app runs from, converted and, where it needs it, [relocated](#release-builds-and-the-apps-guava) |
+| `bundle.json` | the package, the source APK's name and SHA-256, what the [form-factor detection](#form-factors) found in its dex, the packages relocated, the converter's summary, the platform it was converted against, and two stamps |
+
+A launch from a bundle runs `classes.jar` as it is: no conversion, no relocation, nothing written
+to the conversion cache, and the `conversion` event reports `cached: true` and `ms: 0`. It takes
+a bundle wherever it takes an APK (the app, `--install`, `--pair`, `--app`), except as the app a
+test APK runs against (`--instrument`), which needs the app's own dex.
+
+**Ahead of time only.** A bundle carries no dex, so it is never converted again. It runs only when
+two stamps are this simulator's:
+
+- `converter`: the converter's classes, dex2jar, and the androidx.test classes the converter drops
+  (the [cache](#how-it-works)'s stamp, without the platform);
+- `relocation`: the shared libraries the relocation decision was made against (the names and sizes
+  of `lib-simulator/` and Robolectric's jars).
+
+Any other simulator refuses it, naming which stamp differs and the `bundle` command that remakes
+it. A release's bundles always match the release they are built with; a bundle made by one release
+does not run on the next.
+
+`bundle.json` also records the `platform` the classes were converted against (`android-36`), but a
+simulator with another platform runs the bundle all the same. The platform's `android.jar` only
+resolves supertypes for the converter's stack-map frames, and converted classes run on
+Robolectric's `android-all` for `--sdk`, never on the jar that converted them: a cache entry made
+against the highest platform installed runs on API 36 the same way. Converting one APK against
+`android-36` and `android-37.0` gives the same classes but for the local-variable slots of about a
+fifth of them; converting it twice against one platform gives the same bytes.
+
 ### Release builds and the app's Guava
 
 The sandbox serves an app its own copy of each class, except Guava (see **Classes** below). An R8
@@ -558,7 +600,12 @@ simulator.
 Replies are `{"id":…,"ok":true,"result":{…}}` or `{"id":…,"ok":false,"error":"…"}`; an exception
 the app throws while handling a command becomes an error reply, and the simulator keeps running.
 Events arrive unasked: from the CLI, `launch` first (`apps`: each app's name on the channel, as
-`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then `ready`
+`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then, for
+each app whose simulator JVM starts, `started` (`device`: its name, `pid`: the JVM's), again with
+the new `pid` when a `restart`, `update` or `reload` replaces it, and `exited` (`device`, `code`)
+when it ends, or when a replacement fails to become ready: an app started on demand (`--apps`,
+not among `launch`'s `apps`) or an app's other process (`phone/<process>`) starts only when first
+needed and can exit while the session goes on; then `ready`
 (once per app, with `info`), `activity` (`resumed` / `newIntent` /
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
@@ -581,6 +628,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
+| `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
@@ -989,6 +1037,32 @@ path, and its component names name no class. A real app wins over one. An APK of
 on the device (`--install`, `--apps`, or the app itself) is installed instead of the stand-in, and
 an intent that another app of the device handles goes to that app (`--install`'s shared
 manifests), so a real clock or contacts app takes its intents once it is installed.
+
+**System apps.** A release also carries real apps for two of these, prebuilt as
+[bundles](#prebuilt-bundles-simapp) in its `lib-apps/`:
+
+| Package | What it does |
+| --- | --- |
+| `com.android.deskclock` (Clock) | alarms and timers: `SET_ALARM`, `DISMISS_ALARM`, `SNOOZE_ALARM`, `SET_TIMER` and `DISMISS_TIMER` (its activity for them declares `com.android.alarm.permission.SET_ALARM`, as a device's clock does), and `SHOW_ALARMS` / `SHOW_TIMERS`. It keeps what it was asked for, schedules each with `AlarmManager` (an alarm as an alarm clock), and rings by notification; `EXTRA_SKIP_UI` keeps it off screen |
+| `com.android.settings` (Settings) | the `Settings.ACTION_*` screens above but the radios' and the home app's: an app's details, its notification and channel settings, the installed apps, the permission requests (battery optimisation, exact alarms, overlays, all-files access, …) with Allow and Don't allow, and the rest by title |
+
+They are installed on a phone of several apps (`--install`, `--apps`, `--app`, `--pair`), each
+started only when it is opened or called into, as `--apps`' are, and in place of the code-less
+stand-in of their package; `--system-apps` installs them beside a single app too (not with
+`--adb`, `--instrument`, `--desktop` or `--data-layer`), and `--no-system-apps` leaves them out. A
+single app's launch without `--system-apps` keeps the stand-ins, since it runs one simulator JVM and
+the system apps need the device's bus. Their data is kept between launches, as an app's is.
+
+What they cannot do is change the asking app's state: that app runs in a simulator of its own, and
+on a device only the system changes another app's settings. Allowing a request in Settings returns
+`RESULT_OK` and changes nothing else (`isIgnoringBatteryOptimizations` stays as it was), and an
+alarm the clock sets is in its own `AlarmManager`, not the app's `getNextAlarmClock`.
+
+A bundle that another simulator made is skipped, with a line on stderr, and the stand-in stays.
+They are built from `system-apps/` with `-Pandroid-simulator.systemApps=true`, which the release,
+its installers and CI pass (`:simulator-cli:stageSystemApps`, on the Java 21 of
+`COMPOSE_PREVIEW_SIMULATOR_JAVA` or `-PsimulatorJava`); a plain `installDist` leaves them out. They
+are not shrunk: the converter does not yet translate every R8-optimised Compose method.
 
 The `startActivity` command (`am start`) starts a stand-in's intent the same way, as if the app on
 screen had started it, and replies with the stand-in that took it
@@ -1660,7 +1734,11 @@ The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and 
 through their accessibility nodes) as a tree, the selected node's class, id, text, description,
 state, bounds and flags beside it, and its bounds outlined on the device window. The outline is on
 the window's glass pane, like the agent's marks, so screenshots never contain it. Refresh takes a
-new snapshot on the app's main thread, and Live takes one a second. Studio's own Layout Inspector
+new snapshot on the app's main thread, and Live takes one a second. Pick finds a node by pointing at it, as
+Studio's and Chrome's inspectors do: hovering over the device window outlines the node under the
+pointer and names it in the status line, and a click selects it in the tree; while picking, the
+window's clicks go to the inspector, not the app, and Escape cancels. `nodeAt` is the same pick for
+an agent. Studio's own Layout Inspector
 needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point

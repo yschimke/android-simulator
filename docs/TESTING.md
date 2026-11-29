@@ -116,6 +116,40 @@ or put `clients/python` on `PYTHONPATH`. MeshCore's
 full example: a fake companion radio from a JSON device file, pairing, sync, messaging,
 background notifications and a paired watch.
 
+### When a test fails
+
+`android_simulator.testing` keeps what the screen showed. Derive a `unittest` case from
+`SimulatorTestCase` (or mix `CaptureOnFailure` into your own base) and keep the session in
+`self.sim`: a test or `setUp` that fails or errors writes its evidence before `tearDown` closes the
+session, and the failure is re-raised unchanged. Under pytest the plugin the client registers
+(`pytest11`) does the same for any test with a `Simulator` among its fixtures. Elsewhere (a
+script), call `save_failure(sim, name, error)` yourself.
+
+```python
+from android_simulator import Simulator
+from android_simulator.testing import SimulatorTestCase
+
+class SettingsTest(SimulatorTestCase):
+    def setUp(self):
+        self.sim = Simulator(["app-debug.apk"], args=["--launcher"], log="build/simulator/sim.log")
+        self.sim.wait_ready()
+
+    def tearDown(self):
+        self.sim.close()
+```
+
+The files go to `$SIM_ARTIFACTS` (default `build/simulator/artifacts`), named after the test id:
+`<id>.png` (the screen), `.nodes.json` (the UI tree, `hierarchy`), `.logcat.txt` (`logcat`
+`op: dump`), `.har` (when the network inspector was recording), `.pcapng` (with
+`SIM_CAPTURE_NETWORK=1`, which makes every session start with `--inspect-network --pcap`; a
+passing test's capture is deleted), `.stderr.txt` (the tail of the session's `log` file),
+`.events.json` and `.error.txt`. Each is best effort: a simulator that has exited still leaves its
+stderr tail, events and the error.
+
+`python3 -m android_simulator.testing` takes `python3 -m unittest`'s arguments and also writes
+JUnit XML (`$SIM_JUNIT`, default `<artifacts>/junit/unittest.xml`), each failure with its
+screenshot as a property; pytest's `--junitxml` gets the same properties from the plugin.
+
 ## Kotlin
 
 ```kotlin
@@ -135,7 +169,9 @@ class StorageTest {
 }
 ```
 
-A failing test leaves a screenshot and the simulator's stderr tail under `build/simulator-test`.
+A failing test leaves a screenshot (`<class>.<method>.png`), the UI tree (`.nodes.json`) and the
+simulator's stderr tail (`.stderr.txt`) in `$SIM_ARTIFACTS` when it is set (the reusable workflow
+sets it), else `build/simulator-test`.
 `SimulatorIntegrationTest` in `:simulator-testing` runs this against a real APK, with Cadence's
 OpenSwim headset as an `RfcommPeer`: `./gradlew :simulator-testing:test
 -PsimulatorTestApk=<cadence.apk>`. `BrowserIntegrationTest` signs in to Terrazzo with
@@ -157,6 +193,100 @@ browser.fill("#password", password)
 browser.click("text=Log in")
 browser.awaitReturn(since = mark)
 ```
+
+## In CI: the reusable workflow
+
+`yschimke/android-simulator/.github/workflows/simulator-tests.yml` runs an app's simulator tests on
+a GitHub-hosted runner against a released android-simulator, from the first release that contains
+it (the one after 0.6.0). The workflow and `version` name the same release:
+
+```yaml
+jobs:
+  simulator:
+    uses: yschimke/android-simulator/.github/workflows/simulator-tests.yml@v0.7.0
+    with:
+      version: 0.7.0
+      build: ./gradlew :app:assembleDebug
+      test: python3 -m unittest discover -s simulator
+```
+
+It checks the caller out, sets up the build's JDK (`java-version`, default 21) and a JDK 21 for the
+simulator, the Android SDK (`sdk-packages`, default `platform-tools platforms;android-36`), Gradle
+(`gradle`, its cache read-only off the default branch), and Python with the client (`python`).
+It runs `build` (or downloads `apk-artifact` into `apk-path`), installs the release with
+`SIM_CLI`, `ANDROID_SIMULATOR_HOME`, `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS` set, and runs `test`. Then, pass
+or fail, it uploads `SIM_ARTIFACTS` and `artifacts-path` (default `build/simulator`) as
+`artifact-name` (default `simulator-report`) and writes the job summary: a table of each test from
+the JUnit XML with its result, duration and, for a failure, its screenshot's file name; the
+simulator's stderr tail; the artifact's link; and an `::error file=…,line=…::` annotation where a
+failure's traceback names a file in the repository. `python3 -m unittest …` in `test` runs as
+`python3 -m android_simulator.testing …`, and a pytest run gets `--junitxml`, so both are in the
+table (`junit: false` turns that off). The CLI release, the Robolectric runtime, pip and Gradle are
+cached.
+
+| Input | Default | |
+| --- | --- | --- |
+| `version` | (required) | the release, without the `v` |
+| `build` | | shell command that builds the APK(s) |
+| `apk-artifact`, `apk-path` | , `build/apk` | download an artifact of the run (an APK an earlier job built) instead |
+| `test` | | shell command that runs the tests (optional only with `common-checks`) |
+| `python`, `python-version` | `true`, `3.13` | set up Python and install the client |
+| `junit` | `true` | JUnit XML from unittest and pytest runs |
+| `java-version`, `java-distribution` | `21`, `temurin` | the build's JDK; the simulator always gets a 21 |
+| `sdk-packages` | `platform-tools platforms;android-36` | for `android-actions/setup-android` |
+| `gradle` | `true` | `gradle/actions/setup-gradle` |
+| `capture-network` | `false` | Python sessions record HTTP and capture TCP; a failure keeps its `.har` and `.pcapng` |
+| `common-checks`, `apk`, `check-args` | `false` | also `android-simulator check <apk>` ([above](#common-checks)), in the same report |
+| `secret-env` | | names of secrets to export to `build` and `test` (with `secrets: inherit`) |
+| `artifact-name`, `artifacts-path` | `simulator-report`, `build/simulator` | what is uploaded |
+| `timeout-minutes`, `runs-on` | `45`, `ubuntu-latest` | |
+| `simulator-ref`, `cli-path` | | android-simulator's own CI: the action and client from a commit, a CLI built from source |
+
+Outputs: `artifact-name`, `artifact-url` (the run's URL if nothing was uploaded) and
+`failed-count`, so a later job can comment on the pull request. A caller that wants one run per
+branch, and secrets for its build:
+
+```yaml
+concurrency:
+  group: simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    uses: yschimke/android-simulator/.github/workflows/simulator-tests.yml@v0.7.0
+    secrets: inherit
+    with:
+      version: 0.7.0
+      build: ./gradlew :app:assembleDebug
+      secret-env: GRADLE_CACHE_TOKEN
+      test: python3 -m pytest simulator
+      common-checks: true
+      apk: app/build/outputs/apk/debug/app-debug.apk
+  comment:
+    needs: simulator
+    if: failure() && needs.simulator.outputs.failed-count != '0'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ needs.simulator.outputs.failed-count }} failed; ${{ needs.simulator.outputs.artifact-url }}"
+```
+
+Why the workflow checks itself out: in a reusable workflow `uses: ./…` is a path in the caller's
+checkout, and `uses:` takes no expressions, so it cannot name "this workflow's own ref". The
+workflow checks yschimke/android-simulator out at `v<version>` (`simulator-ref`) into
+`.android-simulator/` and runs the install action, client and report from there.
+
+Without the reusable workflow, the install action alone does the setup in a job of your own; it
+needs `ANDROID_HOME` and a JDK 21, installs the client into the current Python, and sets
+`SIM_CLI`, `ANDROID_SIMULATOR_HOME` (for Kotlin `SimulatorRule` tests), `COMPOSE_PREVIEW_SIMULATOR_JAVA` and `SIM_ARTIFACTS`:
+
+```yaml
+      - uses: yschimke/android-simulator/.github/actions/install@v0.7.0
+        with:
+          version: 0.7.0
+```
+
+A Kotlin `SimulatorRule` suite writes its evidence to `SIM_ARTIFACTS` too, and its Gradle test
+results can go in `artifacts-path` to be in the table (`build/test-results/test`).
 
 ## From the app's own androidTest suite
 

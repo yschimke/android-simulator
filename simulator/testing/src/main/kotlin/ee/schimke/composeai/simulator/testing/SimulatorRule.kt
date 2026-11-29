@@ -7,7 +7,10 @@ import org.junit.runners.model.Statement
 
 /**
  * A JUnit 4 rule that starts the simulator before each test and closes it after; a failing test
- * leaves a screenshot and the simulator's stderr tail in [artifacts] (`<class>.<method>.png`).
+ * leaves a screenshot, the UI tree and the simulator's stderr tail in [artifacts]
+ * (`<class>.<method>.png`, `.nodes.json`, `.stderr.txt`). [artifacts] defaults to `$SIM_ARTIFACTS`
+ * when it is set (the reusable `simulator-tests` workflow sets it, and uploads it), else
+ * `build/simulator-test`.
  *
  * ```
  * @get:Rule val simulator = SimulatorRule { Simulator.start(File("app-debug.apk"), launcher = true) }
@@ -22,7 +25,7 @@ import org.junit.runners.model.Statement
  * `ANDROID_SIMULATOR_HOME`, Java 21 or `android.jar` — so a suite still passes where it is absent.
  */
 public class SimulatorRule(
-  private val artifacts: File = File("build/simulator-test"),
+  private val artifacts: File = defaultArtifacts(),
   private val start: () -> Simulator,
 ) : TestRule {
   private var current: Simulator? = null
@@ -44,6 +47,12 @@ public class SimulatorRule(
           val name = "${description.className}.${description.methodName}"
           runCatching { simulator.screenshot(File(artifacts, "$name.png")) }
           runCatching {
+            File(artifacts, "$name.nodes.json")
+              .writeText(
+                simulator.command("hierarchy", "flat" to true, timeoutMillis = 20_000).toString(),
+              )
+          }
+          runCatching {
             File(artifacts, "$name.stderr.txt")
               .writeText(simulator.session.stderrTail(simulator.device).joinToString("\n"))
           }
@@ -55,3 +64,7 @@ public class SimulatorRule(
       }
     }
 }
+
+/** `$SIM_ARTIFACTS` when set (and not blank), else `build/simulator-test`. */
+internal fun defaultArtifacts(getenv: (String) -> String? = System::getenv): File =
+  File(getenv("SIM_ARTIFACTS")?.takeIf { it.isNotBlank() } ?: "build/simulator-test")

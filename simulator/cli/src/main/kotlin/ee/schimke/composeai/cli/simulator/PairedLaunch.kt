@@ -61,7 +61,10 @@ internal class PairedLaunch(
         try {
           make().also {
             supervisors[name] = it
-            if (!ended.isDone) it.start()
+            if (!ended.isDone) {
+              announce(name, it)
+              it.start()
+            }
           }
         } catch (e: Exception) {
           // Its conversion or JVM failed: what waits on it fails, and the next need retries.
@@ -74,8 +77,12 @@ internal class PairedLaunch(
         // As an app's process dying leaves the device running: forgotten, and started again
         // the next time it is needed.
         java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
-          .thenRun {
-            supervisors.remove(name, supervisor)
+          .thenAccept { code ->
+            // Under [ensure]'s lock: a replacement's `started` cannot come before this `exited`.
+            synchronized(this@PairedLaunch) {
+              supervisors.remove(name, supervisor)
+              if (control) output(exitedEvent(name, code))
+            }
             onDemandEnded(name)
           }
       }
@@ -83,15 +90,29 @@ internal class PairedLaunch(
     }
   }
 
+  /**
+   * With the control channel, each JVM [supervisor] starts for [name] is a `started` event, and one
+   * a failed restart leaves dead an `exited`.
+   */
+  private fun announce(name: String, supervisor: SimulatorSupervisor) {
+    if (!control) return
+    supervisor.onStarted = { pid -> output(startedEvent(name, pid)) }
+    supervisor.onStopped = { code -> output(exitedEvent(name, code)) }
+  }
+
   fun run(): Int {
     // Before any simulator starts: the apps this session runs, by their control-channel names, so a
     // client knows which `ready`s to wait for however the launch was put together (`--pair`,
     // `--app`, `--install`, a fixture's `launch`).
     if (control) output(launchEvent(devices.map { it.first }))
-    devices.forEach { (_, supervisor) ->
+    devices.forEach { (name, supervisor) ->
+      announce(name, supervisor)
       supervisor.start()
       java.util.concurrent.CompletableFuture.supplyAsync { supervisor.awaitExit() }
-        .thenAccept { ended.complete(it) }
+        .thenAccept {
+          if (control) output(exitedEvent(name, it))
+          ended.complete(it)
+        }
     }
     val hook = Thread { supervisors.values.forEach { it.destroy() } }
     Runtime.getRuntime().addShutdownHook(hook)
@@ -157,7 +178,6 @@ internal class PairedLaunch(
 
     private const val PUMP_DRAIN_MS = 500L
 
-    /** A line for this process's stdout, whole even when both simulators print at once. */
     /** `{"event":"launch","apps":[…]}`: the session's apps, by their names, in order. */
     fun launchEvent(names: List<String>): String =
       JsonObject(
@@ -168,6 +188,32 @@ internal class PairedLaunch(
         )
         .toString()
 
+    /**
+     * `{"event":"started","device":<name>,"pid":…}`: the app [name] names has a simulator JVM, its
+     * first or one a restart put in place of the last.
+     */
+    fun startedEvent(name: String, pid: Long): String =
+      JsonObject(
+          mapOf(
+            "event" to JsonPrimitive("started"),
+            "device" to JsonPrimitive(name),
+            "pid" to JsonPrimitive(pid),
+          ),
+        )
+        .toString()
+
+    /** `{"event":"exited","device":<name>,"code":…}`: the app [name] names is no longer running. */
+    fun exitedEvent(name: String, code: Int): String =
+      JsonObject(
+          mapOf(
+            "event" to JsonPrimitive("exited"),
+            "device" to JsonPrimitive(name),
+            "code" to JsonPrimitive(code),
+          ),
+        )
+        .toString()
+
+    /** A line for this process's stdout, whole even when both simulators print at once. */
     fun emit(line: String) {
       synchronized(System.out) {
         println(line)

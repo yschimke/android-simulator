@@ -3,9 +3,11 @@
 //
 // Self-contained: zero project dependencies on `:cli` or `:bundle-format`. Packages a standalone
 // `android-simulator` distribution (`installDist` / `distTar`) with `lib-simulator/`,
-// `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`.
+// `lib-robolectric/` and `lib-dex2jar/` staged alongside its `bin/` and `lib/`, and with
+// `-Pandroid-simulator.systemApps=true` the system apps' bundles in `lib-apps/`.
 import java.util.zip.ZipFile
 import javax.inject.Inject
+import org.gradle.process.ExecOperations
 import org.gradle.work.DisableCachingByDefault
 
 plugins {
@@ -151,6 +153,105 @@ val stageRobolectric =
     outputDir.set(layout.buildDirectory.dir("lib-robolectric"))
   }
 
+// The system apps (`system-apps/`): real apps standing in for those an emulator comes with, each
+// bundled ahead of time (`android-simulator bundle`) into `lib-apps/`, which every phone installs.
+val systemApps =
+  configurations.create("systemApps") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+  }
+
+dependencies {
+  add("systemApps", project(":system-apps:clock", "systemApp"))
+  add("systemApps", project(":system-apps:settings", "systemApp"))
+}
+
+// The sidecars as the distribution ships them, as directories the bundling CLI runs from: the same
+// files under the same names, so its stamps are the ones the installed CLI computes.
+val stageSimulatorSidecar =
+  tasks.register<Sync>("stageSimulatorSidecar") {
+    from(simulatorSidecar)
+    into(layout.buildDirectory.dir("staged/lib-simulator"))
+  }
+
+val stageDex2jar =
+  tasks.register<Sync>("stageDex2jar") {
+    from(simulatorDex2jar)
+    into(layout.buildDirectory.dir("staged/lib-dex2jar"))
+  }
+
+/**
+ * Runs this CLI's `bundle` on each system app's release APK, against the staged sidecars, into
+ * [outputDir]: the release's `lib-apps/`. The converter runs on Java 21, from `--java` ([java]),
+ * else `COMPOSE_PREVIEW_SIMULATOR_JAVA` as the CLI reads it.
+ */
+@DisableCachingByDefault(because = "Runs the simulator's converter, which caches its own work")
+abstract class StageSystemAppsTask @Inject constructor(private val exec: ExecOperations) :
+  DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val apks: ConfigurableFileCollection
+
+  @get:Classpath abstract val cliClasspath: ConfigurableFileCollection
+
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val libSimulator: DirectoryProperty
+
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val libRobolectric: DirectoryProperty
+
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val libDex2jar: DirectoryProperty
+
+  @get:Input @get:Optional abstract val java: Property<String>
+
+  @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun run() {
+    val out = outputDir.get().asFile
+    out.deleteRecursively()
+    out.mkdirs()
+    val found = apks.asFileTree.matching { include("**/*.apk") }.files.sortedBy { it.name }
+    check(found.isNotEmpty()) { "no system app APKs to bundle" }
+    for (apk in found) {
+      val name = apk.name.removeSuffix(".apk").removeSuffix("-release")
+      exec.javaexec {
+        classpath = cliClasspath
+        mainClass.set("ee.schimke.composeai.cli.simulator.SimulatorMainKt")
+        systemProperty("composeai.cli.libSimulatorDir", libSimulator.get().asFile.path)
+        systemProperty("composeai.cli.libRobolectricDir", libRobolectric.get().asFile.path)
+        systemProperty("composeai.cli.libDex2jarDir", libDex2jar.get().asFile.path)
+        args("bundle", apk.path, "-o", File(out, "$name.simapp").path)
+        java.orNull?.let { args("--java", it) }
+      }
+    }
+  }
+}
+
+val stageSystemApps =
+  tasks.register<StageSystemAppsTask>("stageSystemApps") {
+    apks.from(systemApps)
+    cliClasspath.from(sourceSets.main.map { it.runtimeClasspath })
+    libSimulator.set(layout.dir(stageSimulatorSidecar.map { it.destinationDir }))
+    libRobolectric.set(stageRobolectric.flatMap { it.outputDir })
+    libDex2jar.set(layout.dir(stageDex2jar.map { it.destinationDir }))
+    java.set(
+      providers
+        .gradleProperty("simulatorJava")
+        .orElse(providers.environmentVariable("COMPOSE_PREVIEW_SIMULATOR_JAVA")),
+    )
+    outputDir.set(layout.buildDirectory.dir("lib-apps"))
+  }
+
+// The system apps go into the distribution with `-Pandroid-simulator.systemApps=true`, as the
+// release and CI builds pass it: bundling converts each app (about half a minute) on Java 21.
+val includeSystemApps =
+  providers.gradleProperty("android-simulator.systemApps").map { it.toBoolean() }.getOrElse(false)
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
@@ -158,6 +259,7 @@ distributions {
       into("lib-simulator") { from(simulatorSidecar) }
       into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
+      if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
     }
   }
 }
@@ -291,9 +393,12 @@ abstract class PackageInstallerTask : DefaultTask() {
       addAll(
         listOf(
           "--app-content",
-          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar").joinToString(",") {
-            File(dist, it).path
-          },
+          // `lib-apps/` too when the distribution has the system apps
+          // (`android-simulator.systemApps`).
+          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps")
+            .map { File(dist, it) }
+            .filter { it.isDirectory }
+            .joinToString(",") { it.path },
         ),
       )
       javaOptions.forEach { addAll(listOf("--java-options", it)) }

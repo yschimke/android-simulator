@@ -11,5 +11,11 @@ requires-python = ">=3.9"
 license = { text = "Apache-2.0" }
 dependencies = []
 
+# A failing test's simulator evidence under pytest (android_simulator/pytest_plugin.py). Named
+# after its module, so a conftest's `pytest_plugins = ["android_simulator.pytest_plugin"]` beside
+# an installed client is the same plugin, not a second registration.
+[project.entry-points.pytest11]
+"android_simulator.pytest_plugin" = "android_simulator.pytest_plugin"
+
 [tool.setuptools]
 packages = ["android_simulator"]

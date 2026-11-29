@@ -59,6 +59,14 @@ public final class LayoutInspectorWindow {
       };
   private final JLabel status = new JLabel();
   private final JCheckBox live = new JCheckBox("Live");
+  private final javax.swing.JToggleButton pick = new javax.swing.JToggleButton("Pick");
+
+  /** The last snapshot shown, which picking searches; top-most window last. */
+  private List<Hierarchy.Node> windows = List.of();
+
+  /** Picking waits for this to be shown: the snapshot taken when Pick was turned on. */
+  private boolean pickAfterSnapshot;
+
   private final Timer liveTimer = new Timer(LIVE_MS, e -> refresh());
   private boolean pending;
 
@@ -90,6 +98,9 @@ public final class LayoutInspectorWindow {
     bar.setFloatable(false);
     bar.add(refresh);
     bar.add(live);
+    pick.setToolTipText("Hover over the device window, click a node to select it (Esc cancels)");
+    pick.addActionListener(e -> pick(pick.isSelected()));
+    bar.add(pick);
     bar.addSeparator();
     bar.add(status);
 
@@ -108,6 +119,7 @@ public final class LayoutInspectorWindow {
           public void windowClosing(java.awt.event.WindowEvent e) {
             liveTimer.stop();
             live.setSelected(false);
+            pick(false);
             outline(null);
           }
         });
@@ -143,6 +155,13 @@ public final class LayoutInspectorWindow {
 
   private void show(List<Hierarchy.Node> windows, String failure) {
     pending = false;
+    this.windows = windows;
+    if (pickAfterSnapshot) {
+      pickAfterSnapshot = false;
+      // On the event thread already: starting here leaves no queued gap for Pick to be turned
+      // off in, after which a deferred start would take the window's clicks.
+      beginPick();
+    }
     List<String> path = selectedPath();
     DefaultMutableTreeNode root = new DefaultMutableTreeNode("windows");
     int[] count = {0};
@@ -216,6 +235,83 @@ public final class LayoutInspectorWindow {
     row("flags", node.flags.isEmpty() ? null : String.join(", ", node.flags));
     row("children", String.valueOf(node.children.size()));
     outline(b);
+  }
+
+  /**
+   * Starts or ends pick mode: the device window's pointer outlines the node under it, and a click
+   * selects that node here. Picking begins once a fresh snapshot is shown, so it matches the
+   * screen.
+   */
+  private void pick(boolean on) {
+    AgentOverlay to = overlay;
+    if (!on) {
+      pickAfterSnapshot = false;
+      if (to != null) to.pick(null);
+      pick.setSelected(false);
+      selected(); // the selection's outline again, in place of the hovered one
+      return;
+    }
+    if (source == null) {
+      pick.setSelected(false);
+      status.setText("no app session yet");
+      return;
+    }
+    // Picking starts once this snapshot is shown, so a pick never searches an older screen.
+    pickAfterSnapshot = true;
+    status.setText("taking a snapshot to pick in…");
+    refresh();
+  }
+
+  /** Hands the device window's pointer to the pick, the fresh snapshot now in [windows]. */
+  private void beginPick() {
+    // Pick turned off, or the inspector closed, while the snapshot was on its way.
+    if (!pick.isSelected() || !frame.isVisible()) return;
+    AgentOverlay to = overlay;
+    boolean started =
+        to != null
+            && to.pick(
+                new AgentOverlay.PickListener() {
+                  @Override
+                  public void hover(int x, int y) {
+                    Hierarchy.Node node = Hierarchy.nodeAt(windows, x, y);
+                    outline(node == null ? null : node.bounds);
+                    status.setText(node == null ? x + "," + y : label(node) + "  @ " + x + "," + y);
+                  }
+
+                  @Override
+                  public void picked(int x, int y) {
+                    pick.setSelected(false);
+                    Hierarchy.Node node = Hierarchy.nodeAt(windows, x, y);
+                    if (node != null) select(node);
+                    else selected();
+                    frame.toFront();
+                  }
+
+                  @Override
+                  public void cancelled() {
+                    pick.setSelected(false);
+                    selected();
+                  }
+                });
+    if (!started) {
+      pick.setSelected(false);
+      status.setText("no device window to pick in");
+    }
+  }
+
+  /** Selects [node]'s row in the tree, expanding down to it. */
+  private void select(Hierarchy.Node node) {
+    DefaultMutableTreeNode root = (DefaultMutableTreeNode) treeModel.getRoot();
+    java.util.Enumeration<javax.swing.tree.TreeNode> all = root.depthFirstEnumeration();
+    while (all.hasMoreElements()) {
+      DefaultMutableTreeNode row = (DefaultMutableTreeNode) all.nextElement();
+      if (row.getUserObject() == node) {
+        TreePath path = new TreePath(row.getPath());
+        tree.setSelectionPath(path);
+        tree.scrollPathToVisible(path);
+        return;
+      }
+    }
   }
 
   private void row(String name, String value) {

@@ -20,9 +20,9 @@ import org.json.JSONObject;
 /**
  * The on-screen UI as accessibility nodes: classic views through {@code
  * View.createAccessibilityNodeInfo()}, and anything that exposes an {@link
- * AccessibilityNodeProvider} — a Compose {@code AndroidComposeView} above all — through its
- * virtual node tree, so Compose semantics (text, content descriptions, {@code testTag}s exposed as
- * resource ids, click and scroll actions) appear alongside views.
+ * AccessibilityNodeProvider} — a Compose {@code AndroidComposeView} above all — through its virtual
+ * node tree, so Compose semantics (text, content descriptions, {@code testTag}s exposed as resource
+ * ids, click and scroll actions) appear alongside views.
  *
  * <p>Only the windows a user could see on one display are walked: the resumed activity's, and
  * dialogs and popups on top of it. Stopped activities further down the back stack are skipped.
@@ -43,6 +43,12 @@ final class Hierarchy {
     final Rect bounds = new Rect();
     final List<String> flags = new ArrayList<>();
     final List<Node> children = new ArrayList<>();
+
+    /**
+     * Where this node is drawn among its siblings, 0 first (under the rest): the view's place in
+     * its parent's drawing order, else its index. Not in the JSON; picking reads it.
+     */
+    int drawRank;
 
     boolean has(String flag) {
       return flags.contains(flag);
@@ -111,17 +117,20 @@ final class Hierarchy {
       if (host != null) virtualChildren(view, provider, host, node, depth + 1, new HashSet<>());
     } else if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup) view;
+      int[] ranks = drawRanks(group);
       for (int i = 0; i < group.getChildCount(); i++) {
         Node child = view(group.getChildAt(i), depth + 1);
-        if (child != null) node.children.add(child);
+        if (child == null) continue;
+        child.drawRank = ranks[i];
+        node.children.add(child);
       }
     }
     return node;
   }
 
   /**
-   * The provider's virtual children of [parent]. A child can also be a real view inside the host
-   * (a Compose {@code AndroidView}): its id names that view, with no virtual part, and asking the
+   * The provider's virtual children of [parent]. A child can also be a real view inside the host (a
+   * Compose {@code AndroidView}): its id names that view, with no virtual part, and asking the
    * provider for it would answer the host again. Such a child is walked as a view; [visited] stops
    * any other cycle a provider reports.
    */
@@ -264,7 +273,8 @@ final class Hierarchy {
       if (node.id == null) return false;
       if (!node.id.equals(want) && !node.id.endsWith(":id/" + want)) return false;
     }
-    if (selector.has("cls") && (node.cls == null || !node.cls.endsWith(selector.getString("cls")))) {
+    if (selector.has("cls")
+        && (node.cls == null || !node.cls.endsWith(selector.getString("cls")))) {
       return false;
     }
     if (selector.has("clickable") && selector.getBoolean("clickable") != node.has("clickable")) {
@@ -279,6 +289,77 @@ final class Hierarchy {
   }
 
   /** Every node with something to say: text, a description, an id, or an action. */
+  /**
+   * The node drawn at device pixel ([x], [y]): in the top-most window that has a node there, the
+   * deepest one whose bounds hold the point, a later sibling (drawn over an earlier one) first.
+   * Null when no node covers it. [windows] is top-most last, as {@link #snapshot} returns them.
+   */
+  static Node nodeAt(List<Node> windows, int x, int y) {
+    for (int i = windows.size() - 1; i >= 0; i--) {
+      Node found = deepestAt(windows.get(i), x, y);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private static Node deepestAt(Node node, int x, int y) {
+    Rect b = node.bounds;
+    if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) return null;
+    List<Node> onTopFirst = new ArrayList<>(node.children);
+    // Stable: siblings of one rank keep their order, the later first.
+    java.util.Collections.reverse(onTopFirst);
+    onTopFirst.sort((a, c) -> Integer.compare(c.drawRank, a.drawRank));
+    for (Node child : onTopFirst) {
+      Node found = deepestAt(child, x, y);
+      if (found != null) return found;
+    }
+    return node;
+  }
+
+  private static Method childrenDrawingOrderEnabled;
+
+  /**
+   * Each child's place in [group]'s drawing order, as {@code ViewGroup.buildOrderedChildList} draws
+   * them: the custom child drawing order when the group enables one, then a stable sort by Z
+   * (elevation plus translationZ), so an elevated child is drawn over later ones.
+   */
+  static int[] drawRanks(ViewGroup group) {
+    int count = group.getChildCount();
+    List<Integer> order = new ArrayList<>(count);
+    boolean custom = customDrawingOrder(group);
+    for (int i = 0; i < count; i++) {
+      int index = i;
+      if (custom) {
+        int ordered = group.getChildDrawingOrder(i);
+        if (ordered >= 0 && ordered < count) index = ordered;
+      }
+      float z = group.getChildAt(index).getZ();
+      int at = order.size();
+      while (at > 0 && group.getChildAt(order.get(at - 1)).getZ() > z) at--;
+      order.add(at, index);
+    }
+    int[] ranks = new int[count];
+    for (int i = 0; i < count; i++) ranks[i] = i;
+    // A custom order that repeats an index leaves the other a rank of its own index.
+    for (int position = 0; position < order.size(); position++)
+      ranks[order.get(position)] = position;
+    return ranks;
+  }
+
+  /** {@code ViewGroup.isChildrenDrawingOrderEnabled()}, which is protected. */
+  private static boolean customDrawingOrder(ViewGroup group) {
+    try {
+      if (childrenDrawingOrderEnabled == null) {
+        Method m = ViewGroup.class.getDeclaredMethod("isChildrenDrawingOrderEnabled");
+        m.setAccessible(true);
+        childrenDrawingOrderEnabled = m;
+      }
+      return (Boolean) childrenDrawingOrderEnabled.invoke(group);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return false;
+    }
+  }
+
   static JSONArray flatten(List<Node> windows) {
     JSONArray array = new JSONArray();
     Set<Node> seen = new HashSet<>();

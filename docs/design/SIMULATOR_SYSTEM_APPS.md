@@ -1,6 +1,6 @@
 # Design: stand-ins for the apps a device comes with
 
-Status: first set landed (see [Pickers, sharing and other apps](../SIMULATOR.md#pickers-sharing-and-other-apps)).
+Status: code-less stand-ins landed, and real clock and Settings apps in the release (see [Pickers, sharing and other apps](../SIMULATOR.md#pickers-sharing-and-other-apps)).
 
 ## The problem
 
@@ -71,6 +71,29 @@ Not as built, and the rule that keeps it so is the one `:simulator-core` already
   itself).
 - The `startActivity` command (`am start`) hands a stand-in's intent to the system handlers instead
   of failing on its missing class: `am start -a android.intent.action.SET_ALARM` is a `handoff`.
+
+## Real stand-ins in the release
+
+The clock and Settings are now real apps (`system-apps/clock`, `system-apps/settings`), prebuilt as
+bundles in the release's `lib-apps/` and installed on a phone of several apps, each started only
+when needed. They are the APK tier above, without its costs: no conversion at run time (a bundle),
+and no JVM until something opens or calls into one (lazy, as `--apps`' apps are).
+
+- **Where they run.** On the device's bus, which only the multi-app launch has. A single app's
+  launch runs one simulator JVM, and adding the bus to it would change every mode that launch
+  supports (the window-only run, `--desktop`, `--instrument`, `--standby`); `--system-apps` opts
+  a single app in.
+- **What they can change.** Their own state only. A Settings request answered Allow returns
+  `RESULT_OK` but cannot set the asking app's battery optimisation or exact-alarm grant: that is the
+  asking app's simulator's. The in-process follow-ups below are still the way to that.
+- **Which platform.** A bundle's classes are converted against the build machine's `android.jar`,
+  and run on Robolectric's `android-all` like any conversion, so a bundle is not refused for
+  another platform: `bundle.json` records it, and only the converter and shared-library stamps are
+  checked. Converting one APK against `android-36` and `android-37.0` gives the same classes but for
+  the local-variable slots of about a fifth of them.
+- **Not shrunk.** An R8-optimised Compose build fails the JVM's verifier after conversion (a
+  `VerifyError`, "Call to wrong `<init>` method"), so each ships unshrunk, about 8 MB; fixing the
+  converter would make them about 1 MB.
 
 ## Follow-ups: stand-ins with behaviour
 

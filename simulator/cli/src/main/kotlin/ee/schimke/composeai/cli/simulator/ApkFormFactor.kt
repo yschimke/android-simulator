@@ -114,9 +114,16 @@ internal enum class ApkFormFactor(
      * declarative Watch Face Format APK; [PHONE] and no activity when nothing marks it, or it
      * cannot be read.
      */
-    fun inspect(apk: File): Detected =
-      decode(FileFacts.remember(apk, "form-factor-5") { encode(inspectNow(apk)) })
+    fun inspect(apk: File): Detected {
+      // A bundle's APK has no dex to read: what was found in it is recorded with the bundle.
+      SimulatorBundle.ownerOf(apk)?.let { bundle ->
+        decode(bundle.manifest.formFactor)?.let {
+          return it
+        }
+      }
+      return decode(FileFacts.remember(apk, "form-factor-5") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
+    }
 
     /** [Detected] as one line of `key=value` pairs, for [FileFacts]. */
     internal fun encode(detected: Detected): String =

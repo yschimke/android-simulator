@@ -305,7 +305,23 @@ public class ApkConversionCache(
      * every other jar it runs from (dex2jar), and the platform jar's name and size (its content is
      * large and changes only with a new platform).
      */
-    public fun converterStamp(converterJars: List<File>, platformJar: File): String {
+    public fun converterStamp(converterJars: List<File>, platformJar: File): String =
+      stamp(converterJars, "${platformJar.parentFile?.name}/${platformJar.length()}")
+
+    /**
+     * [converterStamp] without the platform: what a prebuilt bundle (`.simapp`) checks. The
+     * platform jar only resolves supertypes for the converter's frames, and a conversion already
+     * runs on Robolectric's `android-all` for `--sdk`, not on the jar it was converted against, so
+     * a bundle made against one platform is as valid elsewhere as a cache entry is.
+     */
+    public fun portableConverterStamp(converterJars: List<File>): String =
+      stamp(converterJars, "portable")
+
+    /** The platform [platformJar] belongs to, by its directory: `android-36`. */
+    public fun platformOf(platformJar: File): String =
+      platformJar.absoluteFile.parentFile?.name ?: platformJar.name
+
+    private fun stamp(converterJars: List<File>, platform: String): String {
       val digest = MessageDigest.getInstance("SHA-256")
       for (jar in converterJars.sortedBy { it.name }) {
         digest.update(jar.name.toByteArray())
@@ -325,7 +341,7 @@ public class ApkConversionCache(
           }
         digest.update(part.toByteArray())
       }
-      digest.update("${platformJar.parentFile?.name}/${platformJar.length()}".toByteArray())
+      digest.update(platform.toByteArray())
       return digest.digest().toHex().take(16)
     }
 
