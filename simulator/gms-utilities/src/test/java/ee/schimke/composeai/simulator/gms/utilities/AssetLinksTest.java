@@ -346,6 +346,67 @@ public class AssetLinksTest {
   }
 
   @Test
+  public void aClearCommandCancelsACreateStillCheckingInsteadOfWaitingForIt() throws Exception {
+    java.util.concurrent.CountDownLatch fetching = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+    String body = statements(PKG, DEBUG, AssetLinks.GET_LOGIN_CREDS).toString();
+    sim.fetcher(
+        url -> {
+          fetching.countDown();
+          try {
+            release.await();
+          } catch (InterruptedException e) {
+            throw new java.io.IOException(e);
+          }
+          return new AssetLinks.Response(200, "application/json", null, body);
+        });
+    // As onCreate does: the call's generation, and the create counted as in flight.
+    int generation = sim.generation(PKG);
+    sim.beginAsyncCreate();
+    RestoreCredentialSim.Outcome[] outcome = new RestoreCredentialSim.Outcome[1];
+    Thread worker =
+        new Thread(
+            () -> {
+              try {
+                outcome[0] = sim.create(PKG, createJson(), true, ORIGIN, DEBUG, generation);
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              } finally {
+                sim.endAsyncCreate();
+              }
+            });
+    worker.start();
+    assertTrue(fetching.await(10, java.util.concurrent.TimeUnit.SECONDS));
+
+    JSONObject[] reply = new JSONObject[1];
+    Thread clear =
+        new Thread(
+            () -> {
+              try {
+                reply[0] =
+                    sim.command(new JSONObject().put("action", "clear").put("package", PKG));
+              } catch (Exception e) {
+                throw new AssertionError(e);
+              }
+            });
+    clear.start();
+    // The clear takes effect while the fetch is still blocked, not after the create finishes.
+    long deadline = System.currentTimeMillis() + 10_000;
+    while (sim.generation(PKG) == generation && System.currentTimeMillis() < deadline) {
+      Thread.sleep(10);
+    }
+    assertTrue("the clear did not wait for the create", sim.generation(PKG) != generation);
+    release.countDown();
+    worker.join(10_000);
+    clear.join(10_000);
+
+    assertEquals(RestoreCredentialSim.STATUS_INTERNAL_FAILURE, outcome[0].status);
+    assertNotNull("The reply still comes, once the create settled", reply[0]);
+    assertFalse(reply[0].getJSONObject("packages").has(PKG));
+    assertFalse(sim.command(new JSONObject()).getJSONObject("packages").has(PKG));
+  }
+
+  @Test
   public void anInvalidLaunchConfigurationFailsTheLaunch() throws Exception {
     try {
       ee.schimke.composeai.simulator.LaunchState.load(

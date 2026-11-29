@@ -582,9 +582,7 @@ public final class RestoreCredentialSim {
     // waits for it (awaitCreates), so a state read after the app's call sees the call's outcome.
     // The generation is the call's, not the worker's: a clear before the worker runs cancels it.
     int generation = generation(pkg);
-    synchronized (creating) {
-      creating[0]++;
-    }
+    beginAsyncCreate();
     return GmsUtilitiesTasks.deferredAsync(
         loader,
         main,
@@ -594,10 +592,7 @@ public final class RestoreCredentialSim {
           try {
             outcome = create(pkg, json, cloud, origin, fingerprint, generation);
           } finally {
-            synchronized (creating) {
-              creating[0]--;
-              creating.notifyAll();
-            }
+            endAsyncCreate();
           }
           return response(
               loader, outcome, "CreateRestoreCredentialResponse", KEY_CREATE_RESPONSE);
@@ -608,6 +603,21 @@ public final class RestoreCredentialSim {
   private final int[] creating = new int[1];
 
   private static final long AWAIT_CREATES_MS = 30_000;
+
+  /** A create starts checking asset links on a thread of its own. */
+  void beginAsyncCreate() {
+    synchronized (creating) {
+      creating[0]++;
+    }
+  }
+
+  /** That create has finished. */
+  void endAsyncCreate() {
+    synchronized (creating) {
+      creating[0]--;
+      creating.notifyAll();
+    }
+  }
 
   /** Waits (a while) for the creates fetching asset links to finish. */
   void awaitCreates() {
@@ -722,6 +732,11 @@ public final class RestoreCredentialSim {
    * assetLinksMode} changes {@code --asset-links}'s mode.
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    // A clear takes effect at once, cancelling a create still checking asset links as the app's
+    // own clear and pm clear do; only then does the reply wait, so the state it returns is settled.
+    if ("clear".equals(c.optString("action", "").trim().toLowerCase(Locale.ROOT))) {
+      removeKey(normalize(c.optString("package", null)));
+    }
     awaitCreates();
     return commandNow(c);
   }
