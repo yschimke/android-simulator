@@ -7,13 +7,16 @@ import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.shadows.ShadowViewGroup;
 
 /**
  * Play services {@code MapView} shadow that mounts {@code SimulatedMapCanvasView} and delivers a
- * simulated {@code GoogleMap} to {@code getMapAsync}.
+ * simulated {@code GoogleMap} to {@code getMapAsync}. A {@code MapView} is a {@code FrameLayout},
+ * so its shadow extends Robolectric's {@code ShadowViewGroup}: Robolectric casts a view's shadow to
+ * {@code ShadowView} when it lays out and draws it.
  */
 @Implements(className = ShadowMapView.MAP_VIEW, isInAndroidSdk = false)
-public class ShadowMapView {
+public class ShadowMapView extends ShadowViewGroup {
 
   public static final String MAP_VIEW = "com.google.android.gms.maps.MapView";
   private static final String ON_MAP_READY = "com.google.android.gms.maps.OnMapReadyCallback";
