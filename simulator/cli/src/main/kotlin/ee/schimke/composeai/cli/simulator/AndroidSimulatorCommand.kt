@@ -1969,7 +1969,11 @@ class AndroidSimulatorCommand(
     fun optionsOf(app: LaunchTopology.App): Options {
       var own =
         deviceOptions(options, topology, primaryDevice, hasWatch, pairQualifiers, app)
-          .copy(stateDevice = app.device)
+          // A device --app named picks its devices: section; one the launcher named (phone,
+          // watch) goes by the app's form factor, as a lone launch does.
+          .copy(
+            stateDevice = app.device.takeIf { d -> topology.any { it.named && it.device == d } },
+          )
       dataLayer?.let { own = own.copy(dataLayer = DataLayerNode(it.port, app.device)) }
       buses[app.device]?.let { bus ->
         own =
@@ -2925,7 +2929,6 @@ class AndroidSimulatorCommand(
       // The shared sections and this JVM's device's: an --app device, else the form factor's.
       val stateDevice =
         options.stateDevice
-          ?: options.dataLayer?.device
           ?: if (options.formFactor == ApkFormFactor.WEAR.id) "watch" else options.formFactor
       StateFiles.forDevice(options.state, stateDevice)?.let {
         properties["composeai.simulator.state"] = it

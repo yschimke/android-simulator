@@ -801,10 +801,12 @@ class LaunchCommandTest {
     assertFalse("devices" in watch, watch)
     val phone = property(ApkFormFactor.PHONE.id, null)
     assertFalse(""""level":20""" in phone, phone)
-    // An --app device's name wins over the form factor.
-    val named = property(ApkFormFactor.PHONE.id, AndroidSimulatorCommand.DataLayerNode(0, "watch"))
-    assertTrue(""""level":20""" in named, named)
-    // A lone --app device has no Data Layer node; its name still picks its section.
+    // The launcher's own name for a device (its Data Layer node) is not an --app name: the form
+    // factor decides, so a car app beside --install apps is still `car`.
+    val implicit =
+      property(ApkFormFactor.PHONE.id, AndroidSimulatorCommand.DataLayerNode(0, "watch"))
+    assertFalse(""""level":20""" in implicit, implicit)
+    // An --app device's name wins over the form factor, with or without a Data Layer node.
     val lone = property(ApkFormFactor.PHONE.id, null, stateDevice = "watch")
     assertTrue(""""level":20""" in lone, lone)
   }
