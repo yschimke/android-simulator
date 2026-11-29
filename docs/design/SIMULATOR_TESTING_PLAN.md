@@ -69,14 +69,14 @@ The control channel with the helpers above, so a test holds only its scenario.
 
 **Depends**: nothing. **Done when**: both are merged with tests in CI, and MeshCore's
 `scripts/simulator` uses the Python client instead of its own copy (T1b).
-**Status**: in progress (this PR series).
+**Status**: done, #107.
 
 ### T1b. MeshCore on the Python client
 
 Replace `scripts/simulator/simdrive.py` with `android_simulator`, and the radio's Bluetooth
 plumbing with `GattPeripheral`, keeping only its protocol. **Depends**: T1 merged.
 **Done when**: `pair_companion_test.py --pair` passes 22/22 on the client (verified locally on the
-T1 branch). **Status**: ready, waiting for T1.
+T1 branch). **Status**: in review, yschimke/meshcore-mobile#867.
 
 ### T2. Device fixture files
 
@@ -112,6 +112,10 @@ rfcomm` writes. Robolectric's `ShadowBluetoothSocket` has piped streams to build
 
 **Depends**: nothing (#103 has the audio connection). **Done when**: Cadence's OpenSwim probe and a
 volume or EQ command round-trip against a test-played device, documented in `SIMULATOR.md`.
+**Status**: done in this item's PR. Against Cadence 0.1.41, a renamed headset offering `0xFEF0` is
+probed and verified over RFCOMM; switching to MP3 and choosing the Vocal EQ each round-trip; each
+socket reports `open`, `write` and `close`. A Python or Kotlin `RfcommPeer` like `GattPeripheral`
+is left to a follow-up (T1 clients).
 
 ### T5. `android-simulator check`: the common-checks suite
 
@@ -210,7 +214,10 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | no USB, removable storage or Bluetooth audio | fixed, #103 |
 | simulator | no BLE pairing (PIN, bonding prompt, "insufficient authentication" errors) | open |
 | simulator | no companion-device presence (`startObservingDevicePresence`) | open |
-| simulator | no RFCOMM sockets | open, T4 |
+| simulator | no RFCOMM sockets | fixed, T4 |
+| simulator | Robolectric's `createRfcommSocketToServiceRecord` returns one static socket for every device and call: after one close, no RFCOMM socket connects again | fixed, T4 |
+| simulator | Robolectric's `BluetoothSocket.close()` leaves its streams open: the peer never sees the end, the app's read never returns | fixed, T4 |
+| simulator | Robolectric's `closeProfileProxy` unregisters the profile service: an app that closes and re-requests its proxies loses its connected headphones | fixed, T4 |
 | MeshCore | watch package differed from the phone's; no `horologist_phone` capability | fixed, meshcore-mobile#863 |
 | MeshCore | background messages neither synced nor notified | fixed, meshcore-mobile#863 |
 | Cadence | headphone battery level is stale (no `BATTERY_LEVEL_CHANGED` receiver) | open |

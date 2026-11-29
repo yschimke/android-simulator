@@ -120,6 +120,11 @@ public final class SimulatorSandbox {
                 SimulatorShadowBluetoothGatt.class,
                 // UsbManager.requestPermission as the system's permission dialog (UsbSim).
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowUsbManager.class,
+                // RFCOMM sockets that reach a device the test plays (BluetoothSim).
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothDevice.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothSocket.class,
+                // closeProfileProxy releases the caller's handle, not the A2DP/HEADSET service.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothAdapter.class,
                 SimulatorShadowResultReceiver.class,
                 SimulatorShadowActivityClient.class,
                 SimulatorShadowAppWidgetManager.class,

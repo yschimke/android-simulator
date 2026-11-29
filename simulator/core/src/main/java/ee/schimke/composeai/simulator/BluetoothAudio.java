@@ -178,6 +178,11 @@ final class BluetoothAudio {
             .putExtra(EXTRA_BATTERY_LEVEL, level));
   }
 
+  /** Whether [proxy] is the A2DP or HEADSET proxy this provides. */
+  boolean provides(BluetoothProfile proxy) {
+    return proxy == a2dp || proxy == headset;
+  }
+
   /** Whether [device] is connected for audio. */
   boolean isConnected(BluetoothDevice device) {
     return connected.containsKey(device.getAddress());

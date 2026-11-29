@@ -512,7 +512,7 @@ Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `new
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
-`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `alarm`, `job`
+`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
 and `download` ([below](#alarms-jobs-and-downloads)), `error` for an intent the app sent that
 nothing handles (and for a foreground service that misses its deadline), and with `--launcher` `home`, `widget` and `shortcut` on a phone (see [Home screen and
 widgets](#home-screen-and-widgets)) or `surface`, `tile` and `widget` on a watch (see [Wear system
@@ -559,7 +559,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
-| `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, and classic audio devices (headphones) connecting over A2DP and HFP ([below](#network-wi-fi-and-bluetooth)) |
+| `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth)) |
 | `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event |
 | `files` | `op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`? | the app's storage; every answer carries `hostPath` |
@@ -1102,7 +1102,27 @@ and HEADSET proxies `getProfileProxy` hands out list it in `getConnectedDevices(
 (`address`, `level`) changes the level, with `BATTERY_LEVEL_CHANGED`. `bluetooth disconnect`, `remove`
 and turning the radio off disconnect it: `AUDIO_BECOMING_NOISY` first (media apps pause on it),
 then each profile's state, the adapter's and `ACL_DISCONNECTED`. Each is a `bluetooth` event
-(`connected` / `disconnected`, with the profiles).
+(`connected` / `disconnected`, with the profiles). An app that closes its profile proxies and asks
+again (`closeProfileProxy`, then `getProfileProxy`) gets them back, as on a device.
+
+**RFCOMM.** A connected device (`bluetooth connect`; `profiles: []` for one without audio, a
+serial-port device) accepts RFCOMM sockets to the services it offers: its `rfcomm` UUIDs, or its
+service `uuids`. `createRfcommSocketToServiceRecord` (and the insecure one) makes a new socket each
+time; `connect()` succeeds to an offered service and otherwise fails as a device's does (`read
+failed, socket might closed or timeout`). The test plays the device: what the app writes is an
+`rfcomm` event (`op: write`, hex `value`, the `socket` id), as it arrives; `bluetooth rfcomm`
+(`address`, `value`, `socket`? — default the newest open one) writes what the app reads, and
+`bluetooth rfcommClose` ends that stream (the app's read returns -1). `open`, `refused` and `close`
+(the app closed its socket, or the device went: `disconnect`, `remove`, the radio off) are
+`rfcomm` events too.
+
+```
+→ {"cmd":"bluetooth","op":"connect","address":"A4:C1:38:00:5A:02","name":"Pool Phones","uuids":["fef0"]}
+← {"event":"rfcomm","op":"open","address":"A4:C1:38:00:5A:02","uuid":"0000fef0-…","socket":1}
+← {"event":"rfcomm","op":"write","socket":1,"value":"a55a3000010000002c00…"}
+→ {"cmd":"bluetooth","op":"rfcomm","address":"A4:C1:38:00:5A:02","socket":1,"value":"a55a2c00010100002800…"}
+← {"event":"rfcomm","op":"close","socket":1,…}
+```
 
 ### USB devices and removable storage
 
