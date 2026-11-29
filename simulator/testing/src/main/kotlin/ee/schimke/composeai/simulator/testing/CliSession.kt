@@ -32,6 +32,10 @@ import kotlinx.serialization.json.jsonPrimitive
  * first app, the one launched; a command names its device when there are two. Before that event
  * (and from a CLI that sends none) they are [AppSimulatorDevice.PHONE], with
  * [AppSimulatorDevice.WATCH] when `--pair` is given.
+ *
+ * [isRunning] and [pids] of an app follow the CLI's `started` (with the JVM's pid) and `exited`
+ * events for its name: an app started on demand is not running until it starts, nor after it ends.
+ * From a CLI that sends none, every app has the whole session's answer.
  */
 public class CliSession(
   /** The command line: the CLI and its arguments; `--control stdio` is added. */
@@ -85,7 +89,54 @@ public class CliSession(
   override val alive: Boolean
     get() = process.isAlive
 
-  override fun isRunning(app: AppSimulatorApp): Boolean = app.device in devices && alive
+  override fun isRunning(app: AppSimulatorApp): Boolean =
+    app.device in devices && alive && (statesOf(app)?.any { it.running } ?: true)
+
+  /**
+   * An app's simulator JVM, by its control-channel name, as the CLI's `started` and `exited` events
+   * tell: [pid] while [running].
+   */
+  private data class AppState(val running: Boolean, val pid: Long?)
+
+  private val states = ConcurrentHashMap<String, AppState>()
+
+  /**
+   * The states of the JVMs that run [app], or null when the CLI sends no `started` / `exited` (then
+   * the whole session answers for every app). An app's `:process` is `<device>/<process>`; an app
+   * sharing its device `<device>/<package>`; else its device's own name, which is the device's
+   * first app; a device's app with no package is every app of that device. A name with no `started`
+   * yet (an app started on demand, which `launch` does not list, a process not yet asked for) has
+   * not started.
+   */
+  private fun statesOf(app: AppSimulatorApp): List<AppState>? {
+    if (states.isEmpty()) return null
+    val notStarted = AppState(running = false, pid = null)
+    val device = app.device.id
+    app.process?.let {
+      return listOf(states["$device/$it"] ?: notStarted)
+    }
+    val apps = launched.orEmpty()
+    val named = "$device/${app.packageName}"
+    if (app.packageName.isNotEmpty() && (named in apps || states.containsKey(named)))
+      return listOf(states[named] ?: notStarted)
+    if (device in apps || states.containsKey(device)) {
+      // The device's own name is its first app: another package (one started on demand, which
+      // `launch` does not list) has not started until its own name has.
+      val first = readyByName[device]
+      if (app.packageName.isNotEmpty() && first != null && first != app.packageName)
+        return listOf(notStarted)
+      return listOf(states[device] ?: notStarted)
+    }
+    // A package no app's name has, on a device whose apps are all `<device>/<package>`: one started
+    // on demand, not yet started. The device itself (no package) is every JVM it has: the apps
+    // `launch` listed and those started since, on demand.
+    if (app.packageName.isNotEmpty()) return listOf(notStarted)
+    return (apps + states.keys)
+      .distinct()
+      .filter { it.substringBefore('/') == device }
+      .map { states[it] ?: notStarted }
+      .ifEmpty { listOf(notStarted) }
+  }
 
   override fun onScreen(device: AppSimulatorDevice): AppSimulatorApp =
     AppSimulatorApp(device, screen[device] ?: ready[device] ?: "")
@@ -154,10 +205,29 @@ public class CliSession(
       if (reply["ok"]?.jsonPrimitive?.contentOrNull != "true") {
         error("${command["cmd"]}: ${reply["error"]?.jsonPrimitive?.contentOrNull ?: reply}")
       }
+      replaced(destination, reply["result"] as? JsonObject)
       return reply["result"]
     } finally {
       pending.remove(id)
     }
+  }
+
+  /**
+   * A `restart`, `update` or `reload` reply (its `reason` and the new app's `info`): the
+   * replacement sends no `ready` of its own, so its package, another after an `update` to another
+   * APK, is taken from here for the app the command went to.
+   */
+  private fun replaced(destination: String?, result: JsonObject?) {
+    if (result == null || "reason" !in result) return
+    val pkg = (result["info"] as? JsonObject)?.string("package") ?: return
+    val name = destination ?: launched?.firstOrNull() ?: devices.first().id
+    if (name.substringAfter('/', "").isNotEmpty()) return // `<device>/<package>` keeps its name
+    val device = deviceNamed(name)
+    synchronized(readyLock) {
+      readyByName[name] = pkg
+      ready[device] = pkg
+    }
+    screen[device] = pkg
   }
 
   override fun command(
@@ -181,7 +251,12 @@ public class CliSession(
   override fun pids(): List<Long> =
     listOf(process.pid()) + process.descendants().map { it.pid() }.toList()
 
-  override fun pids(app: AppSimulatorApp): List<Long> = pids()
+  override fun pids(app: AppSimulatorApp): List<Long> =
+    statesOf(app)?.flatMap { state ->
+      val pid = state.pid?.takeIf { state.running } ?: return@flatMap emptyList()
+      val handle = ProcessHandle.of(pid).orElse(null) ?: return@flatMap emptyList()
+      listOf(pid) + handle.descendants().map { it.pid() }.toList()
+    } ?: pids()
 
   override fun pause() {
     throw UnsupportedOperationException("a CLI session is not paused")
@@ -243,6 +318,22 @@ public class CliSession(
                 (readyLock as Object).notifyAll()
               }
             }
+          }
+          // Each app's simulator JVM starting and ending (`PairedLaunch`); a lone simulator's own
+          // `exited` (it ended, a live session outliving it) names no device.
+          when (message.string("event")) {
+            "started" ->
+              message.string("device")?.let { name ->
+                states[name] =
+                  AppState(
+                    running = true,
+                    pid = (message["pid"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull(),
+                  )
+              }
+            "exited" ->
+              (message.string("device") ?: launched?.singleOrNull())?.let { name ->
+                if (states.containsKey(name)) states[name] = AppState(running = false, pid = null)
+              }
           }
           val device = deviceOf(message)
           if (message.string("event") == "ready") {
