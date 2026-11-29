@@ -633,7 +633,7 @@ final class PhoneSystemUi {
 
     StatusBarView(Context context) {
       super(context);
-      slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
       setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 
@@ -984,7 +984,7 @@ final class PhoneSystemUi {
 
     ShadeRoot(Context context) {
       super(context);
-      slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
       setFocusable(true);
       setFocusableInTouchMode(true);
     }
@@ -1459,7 +1459,7 @@ final class PhoneSystemUi {
       super(context);
       this.item = item;
       this.headsUp = headsUp;
-      this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      this.slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
     }
 
     @Override

@@ -131,6 +131,8 @@ testing {
       useJUnit(libs.versions.junit)
       dependencies {
         implementation(files(sourceSets.main.map { it.output.classesDirs }))
+        // The WebView's engine (SimulatorShadowWebViewTest); org.json is the sandbox's.
+        implementation(project(":simulator-chromium"))
         implementation(libs.robolectric)
         implementation(files(androidJar))
       }

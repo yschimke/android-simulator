@@ -74,8 +74,12 @@ final class Hierarchy {
 
   private int count;
 
-  /** Snapshots every visible window on display [displayId], top-most last. */
+  /** Snapshots every visible window on display [displayId], top-most last ({@link SystemWork}). */
   List<Node> snapshot(Set<Object> hiddenWindowTokens, int displayId) {
+    return SystemWork.run(() -> walk(hiddenWindowTokens, displayId));
+  }
+
+  private List<Node> walk(Set<Object> hiddenWindowTokens, int displayId) {
     count = 0;
     List<Node> windows = new ArrayList<>();
     for (View root : WindowInspector.getGlobalWindowViews()) {

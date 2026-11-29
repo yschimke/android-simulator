@@ -48,7 +48,7 @@ final class WebSurface extends View {
     super(activity);
     this.activity = activity;
     this.density = activity.getResources().getDisplayMetrics().density;
-    this.slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+    this.slop = SystemWork.viewConfiguration(activity).getScaledTouchSlop();
     setFocusable(true);
     setFocusableInTouchMode(true);
     setBackgroundColor(Color.WHITE);

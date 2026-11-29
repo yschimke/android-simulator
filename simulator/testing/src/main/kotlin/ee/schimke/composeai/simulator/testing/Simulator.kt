@@ -56,6 +56,10 @@ public class Simulator(
      * `none`, a link handed off. `host` is the CLI's (it drives the host's Chromium), not one a
      * simulator started here can take.
      *
+     * [webview] is `--webview`: `chromium` (null, the default) draws the app's WebView with a host
+     * Chromium where one is installed, whatever [browser] is; `none` keeps Robolectric's, which
+     * loads nothing and starts no Chromium.
+     *
      * @throws IllegalStateException when the simulator is unavailable here
      *   ([AppSimulatorLauncher.unavailableReason]) or the app did not come up in time.
      */
@@ -70,6 +74,7 @@ public class Simulator(
       readyTimeoutMillis: Long = READY_TIMEOUT_MILLIS,
       browser: String? = null,
       assetLinks: String? = null,
+      webview: String? = null,
     ): Simulator {
       require(browser == null || browser in BROWSER_MODES) {
         "browser is ${BROWSER_MODES.joinToString(", ")}, not $browser" +
@@ -87,6 +92,7 @@ public class Simulator(
           network = network,
           launcher = launcher,
           sdk = sdk,
+          webview = webview,
           properties =
             browser?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
               assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),

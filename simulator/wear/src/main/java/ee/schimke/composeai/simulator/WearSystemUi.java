@@ -1281,7 +1281,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     Root(Context context, WearSystemUi ui) {
       super(context);
       this.ui = ui;
-      this.slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      this.slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
       setFocusable(true);
       setFocusableInTouchMode(true);
     }
@@ -1343,7 +1343,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         if (scroller == null) return false;
         float delta =
             -event.getAxisValue(MotionEvent.AXIS_SCROLL)
-                * ViewConfiguration.get(getContext()).getScaledVerticalScrollFactor();
+                * SystemWork.viewConfiguration(getContext()).getScaledVerticalScrollFactor();
         scroller.scrollBy(0, Math.round(delta));
         return true;
       }
