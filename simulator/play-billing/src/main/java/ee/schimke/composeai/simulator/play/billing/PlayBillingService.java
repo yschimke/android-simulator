@@ -232,7 +232,13 @@ public final class PlayBillingService {
     this.app = app;
     this.main = main;
     this.binder = app != null ? new BillingBinder() : null;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("billing");
 
   /** Installs the {@code IInAppBillingService} binder into {@code com.android.vending}. */
   public static PlayBillingService install(Application app) {
@@ -487,6 +493,10 @@ public final class PlayBillingService {
   // ---- Control-channel command ("billing") ----
 
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "");
     switch (action) {
       case "clear":

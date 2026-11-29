@@ -1,0 +1,22 @@
+# Car rooms
+
+A Car App Library app for the simulator's car form factor (see
+[docs/SIMULATOR.md, "Form factors"](../../docs/SIMULATOR.md#form-factors)). It has no activity: a
+car's templates host binds its `CarAppService`, and the simulator is that host.
+
+| Part | Exercises |
+| --- | --- |
+| `RoomsCarAppService` | the `androidx.car.app.CarAppService` action, which makes the APK a car app; `ALLOW_ALL_HOSTS_VALIDATOR`, since the simulator's host is not a signed Android Auto or AAOS host |
+| `RoomsScreen` | `ListTemplate`: a header with the app icon, rows with texts and a click that pushes a screen, a row with a `Toggle`, and an action strip |
+| `RoomScreen` | `PaneTemplate` with the back action, and an action that changes state and calls `invalidate()` |
+| `ScenesScreen` | `GridTemplate`, whose items show a `CarToast` |
+
+```
+./gradlew :simulator-cli:installDist :samples:car:assembleDebug
+simulator/cli/build/install/android-simulator/bin/android-simulator \
+    samples/car/build/outputs/apk/debug/car-debug.apk
+```
+
+Driven over the control channel (`--control stdio`), `{"cmd":"tap","text":"Living room"}` opens
+the room's pane, `{"cmd":"tap","text":"Turn off"}` switches its lights, `{"cmd":"back"}` returns to
+the list (now "Lights off"), and `{"cmd":"tap","text":"Away  [off]"}` flips the toggle.

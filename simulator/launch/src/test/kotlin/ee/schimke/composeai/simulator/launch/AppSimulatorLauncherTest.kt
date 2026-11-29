@@ -867,6 +867,97 @@ class AppSimulatorLauncherTest {
   }
 
   /**
+   * A responsive app on the real simulator: `adaptive.apk`, built from `samples/adaptive` (that
+   * README has the commands), taken from a phone to an open foldable, its book and tabletop
+   * postures, folded, a tablet and a free-size window. Each layout the app chooses is logged as a
+   * `STATE` line under the tag `AdaptiveSample`. Its activity has no no-argument constructor and
+   * declares no `configChanges`, so every change re-creates it through the app's
+   * `AppComponentFactory`, from its saved state. Off unless `APP_SIMULATOR_E2E_DIR` holds it.
+   */
+  @Test
+  fun `a responsive app follows the fold, rotation and window size, re-created by its factory`() {
+    val e2e = System.getenv("APP_SIMULATOR_E2E_DIR")?.let(::File)
+    assumeTrue(
+      "APP_SIMULATOR_E2E_DIR not set",
+      e2e != null && File(e2e!!, "adaptive.apk").isFile,
+    )
+    AppSimulatorLauncher.start(
+        AppSimulatorLaunch(
+          mapOf(AppSimulatorDevice.PHONE to File(e2e, "adaptive.apk")),
+          network = "offline",
+        ),
+      )
+      .use { session ->
+        assertTrue(
+          session.awaitReady(180_000),
+          "never ready: ${session.apps.associateWith { session.stderrTail(it).takeLast(5) }}",
+        )
+        val app = session.apps.single()
+        fun command(cmd: String, vararg args: Pair<String, Any>) =
+          session.command(
+            app,
+            buildJsonObject {
+              put("cmd", cmd)
+              for ((key, value) in args) {
+                if (value is Number) put(key, value) else put(key, value.toString())
+              }
+            },
+          )
+        fun lines(): List<String> {
+          val dump =
+            session.command(
+              app,
+              buildJsonObject {
+                put("cmd", "logcat")
+                put("op", "dump")
+                put("filters", buildJsonObject { put("AdaptiveSample", "V") })
+                put("default", "S")
+              },
+            ) as JsonObject
+          return (dump["entries"] as JsonArray).map {
+            (it.jsonObject["message"] as JsonPrimitive).content
+          }
+        }
+        fun expect(vararg parts: String) =
+          awaitTrue("no STATE with ${parts.toList()}: ${lines().takeLast(3)}") {
+            val state = lines().lastOrNull { it.startsWith("STATE ") }
+            state != null && parts.all { it in state }
+          }
+
+        command("device", "value" to "phone")
+        command("tap", "textContains" to "Message 3:")
+        expect("411x891dp", "class=COMPACT", "nav=NavigationBar", "panes=1(detail)", "selected=2")
+        command("device", "value" to "foldable")
+        expect(
+          "673x841dp",
+          "class=MEDIUM",
+          "nav=NavigationRail",
+          "selected=2",
+          "fold=FLAT,VERTICAL",
+        )
+        command("posture", "value" to "book")
+        expect("673x841dp", "fold=HALF_OPENED,VERTICAL", "separating=true", "tabletop=false")
+        command("tap", "text" to "Player")
+        command("rotate", "value" to "landscape")
+        command("posture", "value" to "tabletop")
+        expect("841x673dp", "nav=NavigationBar", "dest=PLAYER", "player=tabletop", "tabletop=true")
+        command("device", "value" to "foldable-folded")
+        expect("411x891dp", "class=COMPACT", "dest=PLAYER", "fold=none")
+        command("tap", "text" to "Inbox")
+        command("device", "value" to "tablet")
+        expect("1280x800dp", "class=LARGE", "nav=NavigationRail", "panes=2(list+detail)")
+        command("tap", "text" to "Photos")
+        command("resize", "widthDp" to 700, "heightDp" to 800)
+        expect("700x800dp", "class=MEDIUM", "dest=PHOTOS", "cols=5")
+
+        val creates = lines().filter { it.startsWith("CREATE ") }
+        assertTrue(creates.size >= 7, "$creates")
+        assertEquals(listOf("CREATE restored=false by=factory"), creates.take(1))
+        assertTrue(creates.drop(1).all { it == "CREATE restored=true by=factory" }, "$creates")
+      }
+  }
+
+  /**
    * A simulator stand-in: prints [event], then answers every command line it reads with `ok`. A
    * callback that commands the app back must get its answer, not wait on the reader delivering it.
    */

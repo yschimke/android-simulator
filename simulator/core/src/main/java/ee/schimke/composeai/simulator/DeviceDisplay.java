@@ -292,10 +292,11 @@ final class DeviceDisplay {
     }
     Navigator.Entry top = navigator.top();
     if (top != null) {
-      top.controller.configurationChange(
-          app.getResources().getConfiguration(), app.getResources().getDisplayMetrics());
+      navigator.defaultDisplayChanged(
+          top, app.getResources().getConfiguration(), app.getResources().getDisplayMetrics());
       // An activity that does not handle the change is recreated, and Robolectric's recreate stops
       // short of attaching the new window.
+      top = navigator.top();
       Activity activity = top.activity();
       if (activity.getWindow() != null
           && !activity.getWindow().getDecorView().isAttachedToWindow()) {

@@ -287,7 +287,13 @@ public final class GmsLocation {
   GmsLocation(Context context, Executor main) {
     this.context = context;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("gmsLocation");
 
   /**
    * Installs or attaches {@link GmsLocation} for the running simulator session. Preserves any
@@ -853,6 +859,10 @@ public final class GmsLocation {
   // ---- Control-channel command ("gmsLocation") ----
 
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     if ("clear".equals(c.optString("action"))) {
       lastLocation = null;
       mockLocation = null;
