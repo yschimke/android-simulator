@@ -346,9 +346,19 @@ public final class AppSettings {
    */
   public static void install(Application app) {
     fullScreenIntent = requests(app, "android.permission.USE_FULL_SCREEN_INTENT");
-    // Denied until the user allows them, as on a device; Robolectric's app ops start allowed.
+    // Every setting's app op agrees with what the app reads: write settings and all-files access
+    // denied until the user allows them, as on a device (Robolectric's app ops start allowed), and
+    // the others as their own API answers at install.
     setOp(app, Setting.WRITE_SETTINGS.op, false);
     setOp(app, Setting.ALL_FILES_ACCESS.op, false);
+    setOp(app, Setting.OVERLAY.op, Settings.canDrawOverlays(app));
+    setOp(app, Setting.INSTALL_UNKNOWN_APPS.op, app.getPackageManager().canRequestPackageInstalls());
+    setOp(app, Setting.FULL_SCREEN_INTENT.op, fullScreenIntent);
+    AlarmManager alarms = app.getSystemService(AlarmManager.class);
+    setOp(
+        app,
+        Setting.EXACT_ALARMS.op,
+        Build.VERSION.SDK_INT < 31 || (alarms != null && alarms.canScheduleExactAlarms()));
     String from = System.getProperty(AppFiles.RESTORE_PROPERTY);
     if (from == null || from.isEmpty()) return;
     File file = new File(from, SNAPSHOT_FILE);
