@@ -394,8 +394,8 @@ detection, `--qualifiers` the display.
 | --- | --- | --- | --- |
 | phone | anything else | `w360dp-h640dp-hdpi` | |
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
-| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w960dp-h720dp-land-mdpi`, the AI-glasses display the Glimmer previews use (30 pixels per degree at density 1) | |
-| xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h720dp-land-mdpi`, a Home Space panel | |
+| glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | |
+| xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h640dp-large-land-night-xhdpi`, the Android XR emulator's Home Space panel (2048×1280 at 320 dpi) | |
 | car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
@@ -413,28 +413,53 @@ activity for the projected display, as a glasses app beside its phone launcher d
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
 as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
 (`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
-connected: a virtual device named `ProjectionDevice` with one display, `ProjectionDisplay`
-(960×720 at density 1), which is what Jetpack XR's `ProjectedContext` looks for. So
+connected, as the AI glasses emulator's companion (Glasses Core) connects them: a virtual device
+named `ProjectionDevice-Glasses Simulator` with a display, `ProjectionDisplay` (450×394 at
+160 dpi). Jetpack XR's `ProjectedContext` matches the device by its `ProjectionDevice` prefix and
+the display by its exact name, and `getProjectedDeviceName` returns the whole device name. So
 `isProjectedDeviceConnected` reads true, `createProjectedActivityOptions` names that display, and
-the phone half's "show on glasses" starts the projected activity there, beside the phone, where
-`screenshot` (`"display":"all"`), `tap` and `hierarchy` reach it by its display id. The glasses'
-camera, microphone and their own system services and permissions are not simulated
-(`createProjectedDeviceContext` returns a context whose services are the phone's). The glasses' touchpad is not
-simulated yet: Glimmer navigates by moving focus, and in the simulator neither a touch-navigation
-stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a Glimmer list; the window's
-Compose view never took input focus.
+the phone half's "show on glasses" starts the projected activity there, in the phone app's own
+process as on the emulator pair, beside the phone, where `screenshot` (`"display":"all"`), `tap`
+and `hierarchy` reach it by its display id.
+
+Not simulated, beside what a real pair has:
+
+- the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
+  flags Glasses Core's displays carry (`TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED`,
+  30 fps);
+- the glasses' input. On the emulator pair the glasses recognise TAP and SWIPE_FORWARD, _BACKWARD,
+  _UP and _DOWN on their touchpad, but with on-glasses gesture detection off they stream the raw
+  touches to the phone, where Glasses Core attaches a virtual navigation touchpad
+  (`projection-vnt-N`: sources `TOUCHPAD | TOUCH_NAVIGATION`, raw X 0–1541 and Y 0–296, the
+  glasses' touchpad) and a virtual D-pad (`projection-dpad-N`) to each display. In the simulator
+  neither a touch-navigation stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a
+  Glimmer list; the window's Compose view never took input focus;
+- the glasses' sensors (Glasses Core gives the virtual device an accelerometer, gyroscope,
+  magnetometer, light, temperature and game rotation vector), camera and microphone, and the
+  projected device's own permissions and system services (`createProjectedDeviceContext` returns
+  a context whose services are the phone's).
+
+The `glimmer` display is the projected display's configuration (`small`, `night`, `dpad`
+navigation). The Glimmer previews' `AI_GLASSES_DEVICE_SPEC`, 960×720 at 30 pixels per degree, is
+larger than the emulator's display.
 
 **XR.** An Android XR app runs in Home Space, the way it runs on a phone or on a headset before it
 asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
 branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
 `Orbiter` included, composes with no XR runtime on the classpath.
 
-An `xr` launch also reports the Jetpack XR system features (`android.software.xr.api.spatial` and
-`android.software.xr.api.openxr`), which `LocalSpatialConfiguration.hasXrSpatialFeature` reads: an
-app then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
+An `xr` launch also reports the system features the Android XR emulator does: the Jetpack XR APIs
+(`android.software.xr.api.spatial` and `android.software.xr.api.openxr`), which
+`LocalSpatialConfiguration.hasXrSpatialFeature` reads, and the headset's input
+(`android.hardware.xr.input.controller`, `hand_tracking` and `eye_tracking`). The emulator gives
+the APIs versions (`spatial=1`, `openxr=65537`, OpenXR 1.1); the simulator's carry none. An app
+then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
 XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
-in Home Space. Full Space, `Subspace` / `SpatialPanel` layout, anchors and ARCore, and Meta's
-Spatial SDK (Quest apps, which need Horizon OS's native runtime) are not simulated.
+in Home Space. On the emulator the same request takes the app's task to Full Space
+(`full-space-managed`) with its configuration unchanged, and `SpatialPanel`s and `Orbiter`s become
+windows of their own placed in 3D. Full Space, `Subspace` / `SpatialPanel` layout, anchors and
+ARCore (the emulator image has no perception service either), and Meta's Spatial SDK (Quest apps,
+which need Horizon OS's native runtime) are not simulated.
 
 **Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
 display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library

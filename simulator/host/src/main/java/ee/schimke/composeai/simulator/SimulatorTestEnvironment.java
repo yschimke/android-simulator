@@ -89,8 +89,12 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
    * The features a car or an XR headset reports, which Robolectric leaves out whatever the
    * qualifiers say: {@code android.hardware.type.automotive} in the {@code car} UI mode (Android
    * Automotive OS; the Car App Library and apps branch on it), and on an {@code xr} launch the
-   * Jetpack XR features ({@code android.software.xr.api.spatial}, {@code openxr}), which
-   * {@code LocalSpatialConfiguration.hasXrSpatialFeature} reads to offer full space.
+   * features the Android XR emulator reports: the Jetpack XR APIs ({@code
+   * android.software.xr.api.spatial}, {@code openxr}), which {@code
+   * LocalSpatialConfiguration.hasXrSpatialFeature} reads to offer full space, and the headset's
+   * input ({@code android.hardware.xr.input.controller}, {@code hand_tracking}, {@code
+   * eye_tracking}). The emulator versions the APIs ({@code spatial=1}, {@code openxr=65537}, OpenXR
+   * 1.1); Robolectric's features carry no version.
    */
   static void formFactorFeatures(Application app) {
     ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
@@ -101,6 +105,9 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     if (FormFactor.current() == FormFactor.XR) {
       shadow.setSystemFeature("android.software.xr.api.spatial", true);
       shadow.setSystemFeature("android.software.xr.api.openxr", true);
+      shadow.setSystemFeature("android.hardware.xr.input.controller", true);
+      shadow.setSystemFeature("android.hardware.xr.input.hand_tracking", true);
+      shadow.setSystemFeature("android.hardware.xr.input.eye_tracking", true);
     }
   }
 
