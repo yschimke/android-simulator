@@ -22,6 +22,7 @@ final class Radios {
   private final NetworkSim network;
   private final WifiSim wifi;
   private final BluetoothSim bluetooth;
+  private final UsbSim usb;
   private final Protocol protocol;
   private final Navigator navigator;
 
@@ -49,6 +50,7 @@ final class Radios {
     this.network = NetworkSim.get();
     this.wifi = network.wifi();
     this.bluetooth = new BluetoothSim(app, protocol, navigator);
+    this.usb = new UsbSim(app, protocol, navigator);
     network.attach(navigator, bluetooth);
     wifi.attach(protocol);
     navigator.addSystemUi(this::systemIntent);
@@ -68,13 +70,22 @@ final class Radios {
         return wifi.command(c);
       case "bluetooth":
         return bluetooth.command(c);
+      case "usb":
+        try {
+          return usb.command(c);
+        } catch (java.io.IOException e) {
+          throw new IllegalStateException(e);
+        }
       default:
         return null;
     }
   }
 
   static boolean changesUi(String name) {
-    return name.equals("network") || name.equals("wifi") || name.equals("bluetooth");
+    return name.equals("network")
+        || name.equals("wifi")
+        || name.equals("bluetooth")
+        || name.equals("usb");
   }
 
   /** A {@code settings put} the radios act on; null when [key] is not theirs. */

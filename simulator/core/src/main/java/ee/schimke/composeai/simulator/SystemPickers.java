@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import java.io.File;
 import java.io.IOException;
@@ -165,7 +166,7 @@ final class SystemPickers {
         data = created(request, c, uris);
         break;
       case TREE:
-        data = tree(c, uris);
+        data = tree(request, c, uris);
         break;
       case CAMERA:
         data = captured(request, c, uris);
@@ -251,12 +252,27 @@ final class SystemPickers {
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
   }
 
-  private Intent tree(JSONObject c, JSONArray uris) {
-    String path = c.optString("path", "/sdcard/Download");
-    File dir = files.resolve(path);
-    checkInStorage(dir, path);
-    dir.mkdirs();
-    Uri uri = DocumentsStore.treeUri(dir);
+  /**
+   * The tree the user chose: [c]'s {@code path} (a {@code /sdcard/…} directory, or {@code
+   * /storage/<uuid>/…} on a mounted removable volume); without one, where the picker opened, the
+   * request's {@code EXTRA_INITIAL_URI} when it is a directory the store has (a device's picker
+   * opens there, and "Use this folder" takes it); else {@code /sdcard/Download}.
+   */
+  private Intent tree(Request request, JSONObject c, JSONArray uris) {
+    Uri uri;
+    String initial = c.has("path") ? null : initialDirectory(request.intent);
+    if (initial != null) {
+      uri = DocumentsContract.buildTreeDocumentUri(DocumentsStore.AUTHORITY, initial);
+    } else {
+      String path = c.optString("path", "/sdcard/Download");
+      File dir = onVolume(path);
+      if (dir == null) {
+        dir = files.resolve(path);
+        checkInStorage(dir, path);
+      }
+      dir.mkdirs();
+      uri = DocumentsStore.treeUri(dir);
+    }
     uris.put(uri.toString());
     return new Intent()
         .setData(uri)
@@ -339,6 +355,38 @@ final class SystemPickers {
     }
   }
 
+  private static final java.util.regex.Pattern VOLUME_PATH =
+      java.util.regex.Pattern.compile("/storage/([0-9A-Fa-f]{4}-[0-9A-Fa-f]{4})(/.*)?");
+
+  /** [path] on a mounted removable volume, {@code /storage/<uuid>/…}, as a host file; else null. */
+  private static File onVolume(String path) {
+    java.util.regex.Matcher m = VOLUME_PATH.matcher(path);
+    if (!m.matches()) return null;
+    RemovableVolumes.Volume volume = RemovableVolumes.byUuid(m.group(1));
+    if (volume == null) throw new IllegalArgumentException("no volume " + m.group(1) + " is mounted");
+    String rest = m.group(2) == null ? "" : m.group(2);
+    for (String segment : rest.split("/")) {
+      if (segment.equals("..")) throw new IllegalArgumentException(path + " climbs out");
+    }
+    return rest.isEmpty() ? volume.dir : new File(volume.dir, rest.substring(1));
+  }
+
+  /** The document id of [intent]'s {@code EXTRA_INITIAL_URI}, when it is a directory of the store's. */
+  private static String initialDirectory(Intent intent) {
+    @SuppressWarnings("deprecation")
+    Uri initial = intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI);
+    if (initial == null || !DocumentsStore.AUTHORITY.equals(initial.getAuthority())) return null;
+    try {
+      String id =
+          DocumentsContract.isTreeUri(initial)
+              ? DocumentsContract.getTreeDocumentId(initial)
+              : DocumentsContract.getDocumentId(initial);
+      return DocumentsStore.isDirectory(id) ? id : null;
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
   private static boolean allowsMultiple(Intent intent) {
     if (intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)) return true;
     // MediaStore.EXTRA_PICK_IMAGES_MAX, API 33.
@@ -364,8 +412,15 @@ final class SystemPickers {
         .put("mimeTypes", types)
         .put("multiple", allowsMultiple(intent))
         .put("title", intent.getStringExtra(Intent.EXTRA_TITLE))
+        .put("initialUri", initialUri(intent))
         .put("requester", request.requester == null ? null : request.requester.getClass().getName())
         .object();
+  }
+
+  private static String initialUri(Intent intent) {
+    @SuppressWarnings("deprecation")
+    Uri initial = intent.getParcelableExtra(DocumentsContract.EXTRA_INITIAL_URI);
+    return initial == null ? null : initial.toString();
   }
 
   private static JSONObject put(JSONObject json, String key, Object value) {

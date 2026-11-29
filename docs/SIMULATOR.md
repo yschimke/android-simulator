@@ -484,7 +484,7 @@ Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `new
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
-`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `alarm`, `job`
+`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `alarm`, `job`
 and `download` ([below](#alarms-jobs-and-downloads)), `error` for an intent the app sent that
 nothing handles (and for a foreground service that misses its deadline), and with `--launcher` `home`, `widget` and `shortcut` on a phone (see [Home screen and
 widgets](#home-screen-and-widgets)) or `surface`, `tile` and `widget` on a watch (see [Wear system
@@ -531,7 +531,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `settings` | `op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`? | `Settings.*`; a put the system acts on is applied (below) |
 | `network` | `mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `dataSaver`? | the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state |
 | `wifi` | `op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`? | access points in range, the one associated with, and the app's peer-to-peer requests |
-| `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each |
+| `bluetooth` | `op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `battery`? / `level`?, `answer`?, `policy`? | the adapter, its enable dialog, peripherals in range and a GATT server behind each, and classic audio devices (headphones) connecting over A2DP and HFP ([below](#network-wi-fi-and-bluetooth)) |
+| `usb` | `op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`? | USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage)) |
 | `logcat` | `op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`? | the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event |
 | `files` | `op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`? | the app's storage; every answer carries `hostPath` |
 | `getprop` | `name`? | `ro.build.*`, `ro.product.*` and a few more, from `Build` |
@@ -1062,9 +1063,64 @@ with `bluetooth notify` (`onCharacteristicChanged`) or `disconnect`. A `connectG
 in range fails with status 133, as a device's times out. Bytes are hex (`"0a1b"`), `{"text":…}`,
 `{"base64":…}` or a number array.
 
+**Audio devices.** `bluetooth connect` connects a classic audio device (headphones, earbuds, a car
+kit) by `address`, with its `name`, `profiles` (`["a2dp", "hfp"]` by default) and `battery`. It
+is bonded, gets a headphones `BluetoothClass` (unless `deviceClass` says otherwise) and the
+profiles' service UUIDs (plus any `uuids`), and connects as a device reports it: `ACL_CONNECTED`,
+then each profile's `CONNECTION_STATE_CHANGED` (connecting, connected) and the adapter's. The A2DP
+and HEADSET proxies `getProfileProxy` hands out list it in `getConnectedDevices()`,
+`getProfileConnectionState` follows, and `AudioManager` has a `TYPE_BLUETOOTH_A2DP` (and
+`TYPE_BLUETOOTH_SCO`) output device, its `AudioDeviceCallback`s told. `bluetooth battery`
+(`address`, `level`) changes the level, with `BATTERY_LEVEL_CHANGED`. `bluetooth disconnect`, `remove`
+and turning the radio off disconnect it: `AUDIO_BECOMING_NOISY` first (media apps pause on it),
+then each profile's state, the adapter's and `ACL_DISCONNECTED`. Each is a `bluetooth` event
+(`connected` / `disconnected`, with the profiles).
+
+### USB devices and removable storage
+
+`usb attach` plugs in a USB device (`vendorId`, `productId`, as numbers or hex strings like
+`"05E3"`; `manufacturer`, `product`, `serial`, `deviceClass`): `UsbManager.getDeviceList()` lists
+it and `USB_DEVICE_ATTACHED` (with `EXTRA_DEVICE`) reaches the app's runtime and manifest
+receivers. As on a device, an activity whose `USB_DEVICE_ATTACHED` filter and `usb-device` filter
+resource match it is offered the device (the system's "Open … to handle …?" dialog): under the
+`accept` policy (the default) it starts with the attach intent and the app is granted the device;
+`reject` leaves it; `ask` raises a `usb` event (`state: waiting`, `request: open`) that waits for
+`usb request` `answer`. `UsbManager.requestPermission` is the permission dialog, answered the same
+way, its `PendingIntent` sent with `EXTRA_PERMISSION_GRANTED`; `permission: true` attaches a device
+the app may already use. `usb detach` (`device`, or `vendorId` / `productId`, else the last
+attached) unplugs it: `USB_DEVICE_DETACHED`.
+
+With `storage` (`{"label": "SWIM PRO", "dir": "/host/dir", "uuid": "1A2B-3C4D"}`) the device is a
+mass-storage device (a USB drive, or headphones and cameras that present one) and the phone mounts
+it: a removable volume backed by the host directory (`dir`, default one in the simulator's data;
+`uuid` defaults to one derived from the serial). `StorageManager.getStorageVolumes()` lists it
+(removable, not emulated, mounted, `getUuid()` the UUID, described by the label),
+`MEDIA_MOUNTED` announces it, and the external storage documents provider serves it as a root, as
+Android's does: document ids `1A2B-3C4D:Music/a.mp3`, a root titled by the label. A detach ejects
+and unmounts it first (`MEDIA_EJECT`, `MEDIA_UNMOUNTED`): it leaves the volume list, and its
+documents, granted trees included, no longer open (`FileNotFoundException`). Each step is a `storage`
+event (`mounted` / `unmounted`).
+
+`OPEN_DOCUMENT_TREE` reaches it as on a device: `pick` with `path` `/storage/1A2B-3C4D/…`, or with no
+`path` where the picker opened, the request's `EXTRA_INITIAL_URI` (an app that opens the picker on
+the drive's root gets that root back, as "Use this folder" there does); the `pick` event carries the
+`initialUri`.
+
+```
+→ {"cmd":"usb","op":"attach","vendorId":"05E3","productId":"0761","product":"SWIM PRO","storage":{"label":"SWIM PRO","dir":"/tmp/swim","uuid":"1A2B-3C4D"}}
+← {"event":"usb","state":"attached","device":"/dev/bus/usb/001/002","vendorId":"05E3","productId":"0761",…}
+← {"event":"usb","state":"answered","request":"open","answer":"accept",…}
+← {"event":"storage","state":"mounted","uuid":"1A2B-3C4D","label":"SWIM PRO",…}
+→ {"cmd":"tap","text":"Add a folder"}
+← {"event":"pick","kind":"tree","initialUri":"content://com.android.externalstorage.documents/document/1A2B-3C4D%3A","waiting":true,…}
+→ {"cmd":"pick","answer":"next"}
+← {"result":{"answer":"RESULT_OK","uris":["content://com.android.externalstorage.documents/tree/1A2B-3C4D%3A"]},…}
+```
+
 ### Storage volumes
 
-The device has one storage device, its internal storage, as most phones and watches do. The
+The device has one storage device, its internal storage, as most phones and watches do, plus a
+removable volume for each mass-storage device [plugged in by USB](#usb-devices-and-removable-storage). The
 storage service (`mount`, `IStorageManager`) is the simulator's (`DeviceStorage`), registered
 before the app starts in place of Robolectric's, whose every answer is null. `StorageManager`'s
 own code runs on it unchanged:
