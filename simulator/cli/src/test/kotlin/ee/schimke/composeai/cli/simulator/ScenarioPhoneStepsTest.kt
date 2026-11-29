@@ -232,6 +232,112 @@ class ScenarioPhoneStepsTest {
   }
 
   @Test
+  fun `a step's device scopes the events waitFor matches`() {
+    val phone = FakePhone(emptyList())
+    phone.events += buildJsonObject {
+      put("event", "gatt")
+      put("op", "write")
+      put("device", "watch")
+    }
+    phone.onWait = { n ->
+      if (n == 2) {
+        phone.events += buildJsonObject {
+          put("event", "gatt")
+          put("op", "write")
+          put("device", "phone/com.example")
+        }
+      }
+    }
+    val report =
+      run(
+        """
+        steps:
+          - device: phone
+            waitFor: { event: gatt, op: write }
+            expect:
+              last.device: phone/com.example
+          - device: watch
+            waitFor: { event: gatt, op: write }
+            expect:
+              last.device: watch
+        """,
+        phone,
+      )
+    assertTrue(report.passed, report.toJson().toString())
+    assertTrue(phone.waits >= 2)
+    assertTrue(ScenarioPhoneSteps.fromDevice(buildJsonObject { put("event", "x") }, "phone"))
+    assertFalse(
+      ScenarioPhoneSteps.fromDevice(buildJsonObject { put("device", "phone2/x") }, "phone"),
+    )
+  }
+
+  @Test
+  fun `a step naming an app by its package matches that app's events`() {
+    // com.example alone on the phone (named `phone`); com.other and com.third share the watch.
+    val (_, aliases) =
+      LaunchTopology.names(
+        listOf(
+          LaunchTopology.App("phone", File("com.example.apk")),
+          LaunchTopology.App("watch", File("com.other.apk")),
+          LaunchTopology.App("watch", File("com.third.apk")),
+        ),
+      ) {
+        it.nameWithoutExtension
+      }
+    fun event(device: String) = buildJsonObject {
+      put("event", "gatt")
+      put("op", "write")
+      put("device", device)
+    }
+    val phone = FakePhone(emptyList())
+    phone.events += event("watch/com.other")
+    phone.events += event("phone")
+    phone.events += event("watch/com.third")
+    val spec =
+      ScenarioRunner.parseScenario(
+        """
+        steps:
+          - device: com.example
+            waitFor: { event: gatt, op: write }
+            expect: { last.device: phone }
+          - device: com.third
+            waitFor: { event: gatt, op: write }
+            expect: { last.device: watch/com.third }
+        """
+          .trimIndent(),
+        jsonFormat = false,
+      )
+    val report =
+      ScenarioRunner.execute(spec, File(dir, "report"), phone, deviceAliases = { aliases })
+    assertTrue(report.passed, report.toJson().toString())
+    // Without the topology's aliases a package matches none of these.
+    assertFalse(ScenarioPhoneSteps.fromDevice(event("phone"), "com.example"))
+    assertTrue(ScenarioPhoneSteps.fromDevice(event("phone"), "com.example", aliases))
+  }
+
+  @Test
+  fun `a scenario's launch false takes a fixture's switch off`() {
+    val scenario =
+      StateFiles.launchFlags(
+        Json.parseToJsonElement("""{"launcher":false,"browser":"device"}""").jsonObject,
+        "--scenario",
+      )
+    val fixture = mapOf("--launcher" to emptyList<String>(), "--browser" to listOf("host"))
+    val cell = mapOf("--font-scale" to listOf("1.3"))
+    assertEquals(
+      mapOf("--font-scale" to listOf("1.3"), "--browser" to listOf("device")),
+      StateFiles.layerLaunch(cell, scenario, fixture),
+    )
+    assertEquals(
+      listOf("app.apk", "--font-scale", "1.3", "--browser", "device"),
+      StateFiles.withLaunchFlags(
+        listOf("app.apk"),
+        StateFiles.layerLaunch(cell, scenario, fixture),
+      ),
+    )
+  }
+
+  @Test
   fun `phone expectations ask the screen, info and events, never watchface status`() {
     val phone = FakePhone(listOf(Node(text = "SimNode"), Node(text = "Alice")))
     phone.events += buildJsonObject {

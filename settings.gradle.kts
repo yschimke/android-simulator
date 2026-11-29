@@ -132,6 +132,10 @@ include(":simulator-testing")
 
 project(":simulator-testing").projectDir = file("simulator/testing")
 
+include(":simulator-device")
+
+project(":simulator-device").projectDir = file("simulator/device")
+
 // An Android app for host-natives-rive.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
@@ -183,3 +187,7 @@ include(":samples:multiprocess")
 // An androidTest suite over the simulator's accessibility surface (UiAutomation's node tree,
 // UiAutomator, ATF), not part of the published simulator.
 include(":samples:accessibility")
+
+// A Compose app listing USB devices, and an androidTest suite that plugs them in mid-test through
+// `:simulator-device`'s SimulatorDevice rule, not part of the published simulator.
+include(":samples:usb")

@@ -1,0 +1,25 @@
+# Swimming headphones: a Bluetooth audio headset (A2DP and HFP) whose vendor RFCOMM channel
+# (0xFEF0) answers as Shokz OpenSwim Pro does, and the same headphones on USB as a mass-storage
+# drive (their MP3 player's storage). The headset's channel is played by peers/openswim_headset.py.
+#   android-simulator app.apk --state fixtures/headphones.yaml
+schema: android-simulator-state/v1
+name: headphones
+bluetooth:
+  - op: connect
+    address: "A4:C1:38:00:5A:02"
+    name: OpenSwim Pro
+    battery: 70
+    profiles: [a2dp, hfp]
+    uuids: ["0000fef0-0000-1000-8000-00805f9b34fb"]
+usb:
+  - op: attach
+    vendorId: "05E3"
+    productId: "0761"
+    manufacturer: Genesys Logic
+    product: SWIM PRO
+    serial: "SIM0761"
+    storage: { label: SWIM PRO, uuid: "1A2B-3C4D" }
+peer:
+  - name: headset
+    command: [python3, peers/openswim_headset.py, "A4:C1:38:00:5A:02"]
+    addresses: ["A4:C1:38:00:5A:02"]

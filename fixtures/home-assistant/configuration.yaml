@@ -1,0 +1,41 @@
+# A small Home Assistant for app tests: `frontend` brings in auth, onboarding, the REST API and the
+# WebSocket API. No default_config, so it starts quickly and makes no outbound calls. The entities
+# come from Home Assistant's own helpers, not from a fake.
+homeassistant:
+  name: Simulator Home
+  unit_system: metric
+  time_zone: UTC
+  country: GB
+  currency: GBP
+  latitude: 51.5
+  longitude: -0.12
+
+frontend:
+
+input_boolean:
+  kitchen_light:
+    name: Kitchen light
+    icon: mdi:lightbulb
+  away_mode:
+    name: Away mode
+
+input_number:
+  thermostat:
+    name: Thermostat
+    min: 10
+    max: 30
+    step: 0.5
+    unit_of_measurement: "°C"
+    initial: 21
+
+input_select:
+  scene:
+    name: Scene
+    options: [Morning, Evening, Night]
+
+template:
+  - sensor:
+      - name: Living room temperature
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state: "{{ states('input_number.thermostat') | float(0) - 0.5 }}"

@@ -194,6 +194,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field HOST_JAR_PREFIX Ljava/lang/String;
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/SimulatorJvm;
 	public static final field LAUNCH_MAIN Ljava/lang/String;
+	public static final field PROPERTY_ASSET_LINKS Ljava/lang/String;
 	public static final field PROPERTY_CONTROL Ljava/lang/String;
 	public static final field PROPERTY_DATALAYER_AGENT Ljava/lang/String;
 	public static final field PROPERTY_DATALAYER_HUB Ljava/lang/String;
