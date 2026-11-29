@@ -51,6 +51,8 @@ for line in sys.stdin:
             continue
         taps.append(found[c.get("index", 0)])
         out({"id": ident, "ok": True, "result": {"tapped": found[c.get("index", 0)]}})
+    elif name == "touchpad":
+        out({"id": ident, "ok": True, "result": c})
     elif name == "taps":
         out({"id": ident, "ok": True, "result": {"taps": taps}})
     elif name == "bluetooth":

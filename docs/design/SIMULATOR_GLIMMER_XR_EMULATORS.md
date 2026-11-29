@@ -143,23 +143,24 @@ This matches the simulator's `phone` detection for `:app`.
 
 ![The simulator's phone launch with the glasses connected: "Show on glasses" puts the room on display 1](evidence/glimmer-xr/simulator-phone-and-glasses.png)
 
-## A design for Glimmer input
+## Glimmer input in the simulator
 
-Glasses Core turns the glasses' touchpad into input on the phone, at the projected display: a
-virtual navigation touchpad (`SOURCE_TOUCHPAD | SOURCE_TOUCH_NAVIGATION`, 1542×297 raw) and a
-virtual D-pad, one of each per display. The simulator could do the same:
+The simulator now has the touchpad Glasses Core gives the phone, as `touchpad` in the control
+channel (`docs/SIMULATOR.md` → Form factors → The glasses' touchpad), `touchpad()` in both clients,
+and `adb shell input touchnavigation tap|swipe`:
 
-- **A touchpad.** Attach a touch-navigation input device to `ProjectionDisplay`, sized 1542×297.
-  A `touchpad` control command (`{"cmd":"touchpad","gesture":"swipe_forward"}`, and `tap`,
-  `swipe_backward`, `swipe_up`, `swipe_down`) would send a DOWN, MOVE…, UP stroke from it, along
-  X for forward and backward and along Y for up and down. In the window, the arrow keys over the
-  glasses display would send the same strokes.
-- **A D-pad.** Send `KEYCODE_DPAD_*` and `KEYCODE_DPAD_CENTER` from a D-pad device on the same
-  display. That is the fallback if the touch-navigation strokes still don't move Compose focus,
-  which they didn't before these fixes.
+- a touch-navigation `InputDevice` per display, `projection-vnt-N`, with sources
+  `TOUCHPAD | TOUCH_NAVIGATION` and X 0–1541, Y 0–296. Compose reads the event's device to pick
+  the primary axis, so the ranges matter;
+- strokes like the glasses': 220 px along X for forward (+X) and backward, 80 px along Y for up and
+  down, and a 50 ms press for a tap;
+- the `SOURCE_TOUCH_NAVIGATION` events go to the focused view of the display's focused window,
+  which leaves touch mode first, as on a display nobody touches.
 
-What isn't known yet is which of the two Glasses Core actually injects into the app for a swipe
-and a tap. With the Projection Client crashing, the app's display was inactive and nothing reached
-it. On a host where the glasses emulator renders, `adb -s <phone> shell getevent -lt` while
-swiping, plus an `onKeyEvent` / `onGenericMotionEvent` logger in `GlassesRoomActivity`, would
-settle it.
+On `glasses-debug.apk`, a first tap focuses and clicks the first item (Heater turns off). Each swipe
+forward or backward moves focus about two items, and a tap clicks the focused one (Lamp turns off).
+This works on a `glimmer` launch, and on a phone launch after "Show on glasses", where the strokes
+go to the glasses' display.
+
+Not simulated: the glasses' D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
+strokes. What reaches the app on the real pair is still unverified; see Input above.

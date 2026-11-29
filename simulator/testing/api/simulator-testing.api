@@ -70,6 +70,8 @@ public final class ee/schimke/composeai/simulator/testing/Simulator : java/lang/
 	public static synthetic fun tapAt$default (Lee/schimke/composeai/simulator/testing/Simulator;IIZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
 	public final fun texts (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
 	public static synthetic fun texts$default (Lee/schimke/composeai/simulator/testing/Simulator;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Ljava/util/List;
+	public final fun touchpad (Ljava/lang/String;Ljava/lang/Integer;ZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lkotlinx/serialization/json/JsonObject;
+	public static synthetic fun touchpad$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Ljava/lang/Integer;ZLee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)Lkotlinx/serialization/json/JsonObject;
 	public final fun typeText (Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)V
 	public static synthetic fun typeText$default (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/lang/String;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;ILjava/lang/Object;)V
 	public final fun waitFor (Ljava/lang/String;JLee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;

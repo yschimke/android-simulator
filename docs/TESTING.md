@@ -26,6 +26,9 @@ it talks to.
   its title of the same text). A label that is not there fails with what the screen shows.
 - **Settling**: `tap` waits for the screen to stop changing (`wait until:still`) unless told not
   to; `wait_still` / `waitStill` on its own.
+- **AI glasses**: `touchpad("swipe_forward")` (or `swipe_backward`, `swipe_up`, `swipe_down`,
+  `tap`) strokes the glasses' touchpad. A Glimmer app moves its focus on a swipe and clicks the
+  focused item on a tap, by default on the connected glasses' display.
 - **Events**: `events`, `mark()` and `wait_event(name, since=…, **fields)` / `awaitEvent`;
   `on(name, handler)` / `onEvent` runs a handler on an event thread of its own, so it may answer
   with commands.
