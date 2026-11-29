@@ -136,6 +136,27 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * A device always has an {@code ANDROID_ID}: since Android 8 sixteen hex digits, one per app
+   * signing key and user. Robolectric leaves it unset, and apps that use it as their device's id
+   * (Home Assistant Companion's {@code provideDeviceId}) throw on the null. This one is the app's
+   * package's, the same on every run.
+   */
+  static void androidId(Application app) {
+    android.content.ContentResolver resolver = app.getContentResolver();
+    if (android.provider.Settings.Secure.getString(
+            resolver, android.provider.Settings.Secure.ANDROID_ID)
+        != null) {
+      return;
+    }
+    long hash = 1125899906842597L;
+    for (char c : app.getPackageName().toCharArray()) hash = 31 * hash + c;
+    android.provider.Settings.Secure.putString(
+        resolver,
+        android.provider.Settings.Secure.ANDROID_ID,
+        String.format(java.util.Locale.ROOT, "%016x", hash));
+  }
+
+  /**
    * A device's panel has at least one display mode, its size at its refresh rate. Robolectric's
    * default display reports none, and apps that pick the highest refresh rate ({@code
    * getSupportedModes().maxOf { it.refreshRate }}, as Olauncher does) throw on the empty array.
@@ -560,6 +581,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       watchFeature(app);
       formFactorFeatures(app);
       inputMethod(app);
+      androidId(app);
       displayModes(app);
       userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default

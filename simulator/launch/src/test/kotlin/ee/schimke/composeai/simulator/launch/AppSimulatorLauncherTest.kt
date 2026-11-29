@@ -6,6 +6,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -104,6 +105,26 @@ class AppSimulatorLauncherTest {
     assertEquals("Simulated Watch", props[SimulatorJvm.PROPERTY_DATALAYER_NAME])
     assertEquals("true", props[SimulatorJvm.PROPERTY_LAUNCHER])
     assertTrue("-Xmx1g" in command)
+  }
+
+  @Test
+  fun `webview none reaches the simulator, and the default sets nothing`() {
+    fun webview(launch: AppSimulatorLaunch): String? =
+      properties(
+        AppSimulatorLauncher.command(
+          environment,
+          launch,
+          AppSimulatorDevice.PHONE,
+          File("/a.apk"),
+          File("/c.jar"),
+          hubPort = null,
+          robolectricProperties = emptyMap(),
+        ),
+      )[SimulatorJvm.PROPERTY_WEBVIEW]
+    val apks = mapOf(AppSimulatorDevice.PHONE to File("/a.apk"))
+    assertEquals("none", webview(AppSimulatorLaunch(apks, webview = "none")))
+    assertEquals(null, webview(AppSimulatorLaunch(apks)))
+    assertFailsWith<IllegalArgumentException> { AppSimulatorLaunch(apks, webview = "robolectric") }
   }
 
   @Test

@@ -623,6 +623,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
+| `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
@@ -679,6 +680,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
 | `browser` (`--browser device`) | `url`?, `start`? | the device browser's open pages (`url`, `title`, `customTab`), and `available: false` with the `error` once its Chromium could not start; `start` starts it now rather than on the first link (`available` either way); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser)) |
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
+| `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
@@ -1314,6 +1316,126 @@ With `--browser host`, the same sign-in, completed in the page:
 ← {"event":"browser","mode":"host","op":"closed","tab":1,"reason":"returned","returned":true}
 ```
 
+### WebView (`--webview`)
+
+An app's `android.webkit.WebView` loads and draws its pages, whatever `--browser` says: `--webview
+chromium`, the default for every kind of launch (driven, unattended, the Kotlin client's
+`AppSimulatorLauncher`), wherever a Chromium is found. Each WebView is a page (a DevTools target) of
+the same host Chromium the device browser uses (found and started as there, on first use), in a
+browser context the app's WebViews share, so they share cookies and storage as a device's WebView
+profile does, apart from the device browser's. `--webview none` keeps Robolectric's WebView, which
+records its calls and loads nothing, and starts no Chromium: for a run that must not start a
+browser. Without a Chromium (or one that will not start), the first WebView says so once (a
+`webview` event `op: error` and a line on stderr) and every WebView stays blank, as with `none`.
+`AppSimulatorLaunch.webview` and a fixture's `launch: {webview: none}` set it too.
+
+The framework's own `WebView` class runs: the simulator gives it a `WebViewProvider` (and the
+framework's `WebViewFactory` a factory), as a device's Chromium package does, so an app's subclass,
+a Compose `AndroidView`, and every overload reach it.
+
+- **The view.** The page is the view's laid-out size in CSS pixels at the display's density
+  (`Emulation.setDeviceMetricsOverride`, mobile, touch), resized with it, and painted into it by
+  `Page.startScreencast` while the view is attached and shown, and after each touch or key by
+  `Page.captureScreenshot`, so a `screenshot` right after a `tap` shows what the tap did. A touch
+  that stays put is a click (`Input.dispatchMouseEvent`); one that moves scrolls (`mouseWheel`).
+  Keys and text (`text`, `key`, the on-screen keyboard's commits) go to the focused element as in
+  the device browser. `hierarchy`, `find` and `tap {"resourceId":…}` see the page's links,
+  buttons, fields and text in view (`EditText`, `Button`, `TextView` nodes under the
+  `android.webkit.WebView`), read from the DOM when asked. `computeVerticalScrollOffset` and
+  `canScrollVertically` follow the page, so a `SwipeRefreshLayout` around it works.
+- **Loading.** `loadUrl` (its headers sent with the request: `Fetch.continueRequest`), `postUrl`,
+  `loadData`, `loadDataWithBaseURL` (a page at the base URL's origin, its body answered through
+  `Fetch.fulfillRequest`), `reload`, `stopLoading`, `goBack` / `goForward` / `goBackOrForward` and
+  their `canGo…`, `getUrl`, `getOriginalUrl`, `getTitle`, `getProgress`, `getContentHeight`,
+  `copyBackForwardList`, `clearHistory`, `destroy` (which closes the page). `file:///android_asset/`
+  and `file:///android_res/` are the APK's assets and resources: Chromium cannot pause a `file:`
+  load, so such a page is at a stand-in origin (`https://android-asset.invalid/`) that no network
+  serves, and every URL the app sees is mapped back.
+- **JavaScript.** `evaluateJavascript(script, callback)`: `Runtime.evaluate`, its value as a
+  device's WebView hands it back (JSON: `"text"`, `3`, `{"a":1}`, `null` for `undefined` or an
+  exception), the callback on the main thread. `addJavascriptInterface(object, name)` puts `name` on
+  `window` from the next document on, before its own scripts run (`Page.addScriptToEvaluateOnNewDocument`),
+  with each of the object's `@JavascriptInterface` methods: one returning nothing calls back
+  through `Runtime.addBinding`; one returning a value makes a synchronous request (to
+  `/__simulator_java_bridge__` on the page's origin) that is answered through `Fetch` with the
+  method's value. Methods run on a `JavaBridge` thread, as on a device, with JavaScript's arguments
+  converted to their parameters' types. `removeJavascriptInterface` takes effect from the next
+  document. `javaScriptEnabled` is off until the app turns it on, as on a device.
+- **`WebViewClient`.** `shouldOverrideUrlLoading` (the `WebResourceRequest` overload, whose default
+  calls the deprecated `String` one) hears every navigation the page starts in its main frame: a
+  link, `location`, a form's `GET`, a server's redirect (`isRedirect`), each paused at
+  `Fetch.requestPaused` until it answers; `true` cancels it. A navigation to a scheme that is not
+  the web's (`homeassistant://auth-callback?code=…`, `intent:`, `tel:`) never reaches Chromium's
+  own handling (the device browser's guard) and is asked about the same way; one the client leaves
+  fails with `ERROR_UNSUPPORTED_SCHEME`. Without a client, the WebView starts such a URL as a
+  device's does (`Intent.parseUri`, `BROWSABLE`). `onPageStarted` (the main frame's commit),
+  `onPageFinished` (its `load`, or a page restored from the back-forward cache),
+  `doUpdateVisitedHistory` (`canGoBack` already right), `onLoadResource`, `onReceivedError`
+  (`net::ERR_…` as `ERROR_HOST_LOOKUP`, `ERROR_CONNECT`, `ERROR_TIMEOUT`, …), `onReceivedHttpError`
+  (a status of 400 or more). `shouldInterceptRequest`, when the client overrides it, is asked about
+  every request, on a thread of its own, and a `WebResourceResponse` answers it.
+- **`WebChromeClient`.** `onConsoleMessage` (each `console` call and uncaught exception; one the
+  client does not take goes to logcat as `chromium`), `onProgressChanged`, `onReceivedTitle`,
+  `onJsAlert` / `onJsConfirm` / `onJsPrompt` / `onJsBeforeUnload` (`Page.javascriptDialogOpening`;
+  the `JsResult` answers the page). A dialog the client leaves is shown as a device's WebView shows
+  it, an `AlertDialog` over the activity; without a chrome client, dialogs are dismissed.
+- **`CookieManager`** is the WebViews' context's cookie jar: `setCookie`, `getCookie`,
+  `removeAllCookies`, `removeSessionCookies`, `hasCookies`, `flush`. A cookie the app sets before its
+  first WebView is kept and handed to the context when it starts.
+- **`WebSettings`**: `userAgentString` (a device WebView's own by default,
+  `… (Linux; Android 16; <model> Build/<id>; wv) … Version/4.0 Chrome/<version> Mobile …`, also
+  `WebSettings.getDefaultUserAgent`), `javaScriptEnabled` (`Emulation.setScriptExecutionDisabled`)
+  and `textZoom` (`-webkit-text-size-adjust`) reach the page; the others are recorded only (DOM
+  storage is always on).
+- **androidx.webkit.** `WebView.getCurrentWebViewPackage()` (and `WebViewCompat`'s) is
+  `com.google.android.webview` at Chromium's version. The package has no support library glue, so
+  `WebViewFeature.isFeatureSupported` reports every feature that needs it unsupported
+  (`WEB_MESSAGE_LISTENER`, `DOCUMENT_START_SCRIPT`, `FORCE_DARK_STRATEGY`, …) and the app falls
+  back, as with an old WebView: Home Assistant Companion uses its `externalApp` bridge, not
+  `addWebMessageListener`.
+- **Lifecycle.** Each WebView is a page of its own; `destroy()` closes it; a detached or hidden
+  view is not painted (its scripts still run); a WebView the app drops without `destroy()` is
+  garbage-collected as on a device, and its page closes with it.
+
+`webview` events report each WebView by its number, `tab` (from 1), with its `url` and `title`:
+`op: open` (`engine`: whether it has a Chromium, `class`), `navigate` (each document the main frame
+commits; `sameDocument` for the History API), `loaded`, `title`, `override` (a navigation
+`shouldOverrideUrlLoading` was asked about: `to`, `overridden`), `bridge` (a call of an
+`addJavascriptInterface` object: `interface`, `method`, never its arguments), `console` (`level`,
+`message`, `source`, `line`), `dialog` (`type`, `message`), `error` (the main frame's: `to`,
+`error`, `code`; or no Chromium), `crashed` (the page's renderer went away) and `closed`
+(`collected` when the app dropped it). The `webview` command lists the open WebViews (`tabs`:
+`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`) and with `eval`
+runs a script in one (`tab`, else the newest), answering its value as `evaluateJavascript` would.
+`-Dcomposeai.simulator.browser.trace=true` prints every page event but frames to stderr.
+
+Home Assistant Companion, against a real Home Assistant: onboarding's WebView shows HA's login
+page, the page's redirect to the app reaches `shouldOverrideUrlLoading`, and the frontend's external
+bus authenticates through the app's `externalApp` interface
+([`ha_companion_e2e.py`](design/evidence/webview/ha_companion_e2e.py)):
+
+```
+→ {"id":4,"cmd":"tap","text":"Connect"}
+← {"event":"webview","op":"open","tab":1,"url":null,"engine":true,"class":"android.webkit.WebView"}
+← {"event":"webview","op":"navigate","tab":1,"url":"http://10.0.2.2:8133/auth/authorize?response_type=code&client_id=https://home-assistant.io/android&redirect_uri=homeassistant://auth-callback"}
+→ {"id":5,"cmd":"tap","resourceId":"username"}
+→ {"id":6,"cmd":"text","text":"restore"}
+→ …
+→ {"id":9,"cmd":"tap","text":"Log in"}
+← {"event":"webview","op":"override","tab":1,"to":"homeassistant://auth-callback?code=…","overridden":true,…}
+→ …
+← {"event":"webview","op":"open","tab":3,…}
+← {"event":"webview","op":"navigate","tab":3,"url":"http://10.0.2.2:8133/?external_auth=1"}
+← {"event":"webview","op":"bridge","tab":3,"interface":"externalApp","method":"externalBus",…}
+← {"event":"webview","op":"bridge","tab":3,"interface":"externalApp","method":"getExternalAuth",…}
+← {"event":"webview","op":"title","tab":3,"url":"http://10.0.2.2:8133/home/overview?external_auth=1","title":"Overview – Home Assistant"}
+→ {"id":20,"cmd":"webview","eval":"document.querySelector('home-assistant').hass.user.name"}
+← {"id":20,"ok":true,"result":{"tab":3,"url":"…/home/overview?external_auth=1","result":"\"Simulator Test\""}}
+```
+
+![Home Assistant's login page in Home Assistant Companion's onboarding WebView](design/evidence/webview/1-login.png)
+![Home Assistant Companion's dashboard, signed in through the external bus](design/evidence/webview/3-dashboard.png)
+
 ### App Actions, AppSearch and App Functions
 
 **App Actions.** `assistant` lists the `<capability>` elements of the `shortcuts.xml` the app's
@@ -1599,7 +1721,11 @@ The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and 
 through their accessibility nodes) as a tree, the selected node's class, id, text, description,
 state, bounds and flags beside it, and its bounds outlined on the device window. The outline is on
 the window's glass pane, like the agent's marks, so screenshots never contain it. Refresh takes a
-new snapshot on the app's main thread, and Live takes one a second. Studio's own Layout Inspector
+new snapshot on the app's main thread, and Live takes one a second. Pick finds a node by pointing at it, as
+Studio's and Chrome's inspectors do: hovering over the device window outlines the node under the
+pointer and names it in the status line, and a click selects it in the tree; while picking, the
+window's clicks go to the inspector, not the app, and Escape cancels. `nodeAt` is the same pick for
+an agent. Studio's own Layout Inspector
 needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point

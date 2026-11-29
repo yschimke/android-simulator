@@ -416,9 +416,11 @@ App-specific scenarios:
   `--browser host` (or `script`): in review, homeassistant-remotecompose#1827 (`simulator/`, on
   `android_simulator`, with a reinstall control), green in CI on a stock runner. It can replace
   `:app-container-tests`' `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
-- **Home Assistant Companion (home-assistant/android):** once T10 exists, its frontend in the
-  WebView against the same real instance: onboarding and sign-in in the WebView, the external bus
-  (`externalApp` V1) authenticating, the dashboard loading.
+- **Home Assistant Companion (home-assistant/android):** its frontend in the WebView against the
+  same real instance: onboarding and sign-in in the WebView, the external bus (`externalApp` V1)
+  authenticating, the dashboard loading. Runs with T10 as
+  `docs/design/evidence/webview/ha_companion_e2e.py`, locally; CI needs the minimal APK built
+  (it fetches `:microwakeword`'s native sources) and Docker.
 - **Confetti car:** the permission, the conference map list, a detail, then "Navigate to…".
   Assert on the `car` event (`op: "startCarApp"`, `handled: "navigation"`) and the map's `desc`.
 
@@ -450,9 +452,56 @@ same engine inside the app's own view:
 
 Reuse #113's `ChromiumTab` / `WebSurface`, on T11's one launcher and DevTools client.
 
+**Policy**: the WebView is independent of `--browser` and shares only the engine (T11's launcher
+and client). `--webview chromium` is the default for every launch kind (a driven launch, the
+unattended `--instrument` / `--android-test` / `--scenario`, the Kotlin client's
+`AppSimulatorLauncher`) wherever a Chromium is found; without one, a `webview` event `op: error`
+says so once and WebViews stay blank, as Robolectric's. `--webview none` (`AppSimulatorLaunch.webview`,
+a fixture's `launch.webview`) keeps Robolectric's WebView and starts no Chromium, for runs that must
+not start a browser.
+
 **Depends**: #113, T11. **Done when**: Home Assistant Companion (home-assistant/android, minimal
 flavor) loads its frontend in the simulator against a real Home Assistant instance, its external
 bus authenticates, and it is signed in, with a test that runs in CI.
+
+**Status**: done in this item's PR. The framework's own `WebView` runs with a `WebViewProvider` of
+the simulator's (a proxy of the hidden interface, installed by `SimulatorShadowWebView` in place of
+Robolectric's shadow), so subclasses and Compose's `AndroidView` reach it; `WebViewFactory` gets a
+factory of the simulator's for the statics, `CookieManager` and the WebView package. Each WebView is
+a `WebViewTab`, a target of T11's Chromium in a browser context the app's WebViews share. Covered:
+rendering into the view (screencast while attached and shown), touch, keys and text, the page's
+elements as accessibility nodes (`hierarchy` / `tap` / `text`); `loadUrl` with headers, `postUrl`,
+`loadData`, `loadDataWithBaseURL`, history, `reload`, `stopLoading`, `file:///android_asset/` and
+`android_res` (a stand-in origin served through `Fetch`, as Fetch cannot pause `file:` loads);
+`evaluateJavascript`; `addJavascriptInterface` with void methods (`Runtime.addBinding`) and
+value-returning ones (a synchronous XHR answered by `Fetch.fulfillRequest`); `WebViewClient`
+(`shouldOverrideUrlLoading` both overloads, for the page's own main-frame navigations and app
+schemes; `onPageStarted` / `onPageFinished` / `doUpdateVisitedHistory` / `onLoadResource` /
+`onReceivedError` / `onReceivedHttpError`; `shouldInterceptRequest`); `WebChromeClient` (console,
+alert / confirm / prompt / beforeunload, title, progress); `CookieManager`; `WebSettings` (user
+agent, JavaScript, text zoom); `WebViewFeature` reporting the support-library features unsupported;
+a WebView dropped without `destroy()` collected with its page. `--webview none` per the policy.
+`webview` events (`open`, `navigate`, `loaded`, `title`, `override`, `bridge`, `console`, `dialog`,
+`error`, `crashed`, `closed`) and a `webview` command (`tabs`, `eval`).
+
+Verified end to end with Home Assistant Companion `:app:assembleMinimalDebug` against the pinned
+Home Assistant (2026.11.3) in Docker: the onboarding WebView shows HA's login page, signing in there
+reaches the app's `shouldOverrideUrlLoading` (`homeassistant://auth-callback?code=…`; HA's
+`indieauth.py` special-cases that client id, so nothing is fetched), the frontend's external bus
+calls `externalApp.getExternalAuth` / `externalBus`, the app answers through `evaluateJavascript`,
+and the owner's dashboard loads (`docs/design/evidence/webview/`). Tests: `WebViewTabTest` (real
+Chromium, skipped without one), `SimulatorShadowWebViewTest` and `WebViewLifecycleTest` (Robolectric
+with real Chromium, skipped without one), `InertWebViewTest`, and the flag's `WebViewModeTest`s. The
+Companion run itself is not in CI: it needs the APK (whose `:microwakeword` fetches native sources
+from GitHub archives at build time) and Docker.
+
+Not covered: `postWebMessage`, `createWebMessageChannel` and `addWebMessageListener` (the first two
+are framework APIs androidx reports supported by API level; they do nothing here); `onShowFileChooser`,
+`onPermissionRequest`, `onGeolocationPermissionsShowPrompt`, `onReceivedHttpAuthRequest`,
+`onReceivedSslError`, `onShowCustomView` and downloads (`DownloadListener`) are never called;
+pinch zoom and multi-touch (a touch is a mouse click or wheel); DOM storage is always on; cookies
+and storage last as long as the simulator's Chromium, not across a restart; a page loaded from an
+asset sees `https://android-asset.invalid` as its origin.
 
 ### T11. One Chromium launcher and DevTools client
 
@@ -564,7 +613,10 @@ zero-tap test passes unchanged in `report`; see Findings for what it reports.
   `device` (and starts a Chromium when one is installed) unless it passes `--browser none` or sets
   it in its fixture; the Kotlin client's `Simulator.start` uses `AppSimulatorLauncher` in-process,
   which sets no browser mode, so a Kotlin test gets the handoff (`none`) unless it passes
-  `Simulator.start(browser = "device")` (or `script`; T1c).
+  `Simulator.start(browser = "device")` (or `script`; T1c). `--webview` is separate: a WebView
+  is Chromium's wherever one is found, for every client and launch kind (T10's policy);
+  `--webview none` (or `AppSimulatorLaunch.webview`, or a fixture's `launch.webview`) keeps a
+  run from starting one through a WebView.
 - **Memory in an agent's cloud session** (16 GB, 4 CPUs, often shared with subagents): the
   build daemons, not the simulator, run it out of memory. A zero-tap run peaks at about 1.6 GB
   (simulator JVM 830 MB, CLI 145 MB, Chromium 373 MB, Home Assistant 262 MB); two Gradle and two
@@ -648,7 +700,10 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | `--browser host` could not start Chromium on GitHub's runners (unprivileged user namespaces restricted, no sandbox) | fixed, #112 |
 | Terrazzo | its debug build (`ee.schimke.harc`, signing-certificate SHA-256 `B1:BF:FE:E0:0C:B6:99:44:D1:5C:48:05:0B:E0:5D:2C:75:E6:9B:4D:2C:81:FC:5D:40:C8:33:91:9C:A2:34:7C`) would need listing in `yschimke.github.io/.well-known/assetlinks.json` with `get_login_creds` if Play services checks Restore Credentials as it checks passkeys; the file itself was not reachable from the T12 sandbox (`reason: connect`), and with a fixture copy that lists that fingerprint the zero-tap test passes in `enforce` too | open |
 | simulator | `--browser host` missed a popup's first navigation (attached after it started) | fixed, #112 |
-| simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | open, T10 |
+| simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | fixed, T10 |
+| simulator | `Settings.Secure.ANDROID_ID` was unset: Home Assistant Companion's device id is it, and its launch threw | fixed, T10 |
+| simulator | the simulator's own work on the main thread (the `hierarchy` walk, `screenshot`'s encoding, its system UI's `ViewConfiguration.get`) tripped an app's StrictMode death penalty: Home Assistant Companion's debug build exited on the first `screenshot` | fixed, T10 |
+| Home Assistant (test instance) | `ha_instance.py`'s configuration has no `mobile_app`, and onboarding's `integration` step stays open, so Home Assistant Companion cannot register its device and its frontend goes to onboarding (T10's run adds both) | open |
 | simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
 | simulator | device browser: a caller that started the browser for a result never got `RESULT_CANCELED` (the stored request was the rewritten intent) | fixed, #118 |
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
