@@ -136,6 +136,7 @@ final class BluetoothAudio {
     shadow.setUuids(uuids.toArray(new ParcelUuid[0]));
 
     String address = device.getAddress();
+    boolean firstConnection = connected.isEmpty();
     Set<String> already = connected.get(address);
     if (already == null) {
       shadow.setConnected(true);
@@ -155,7 +156,10 @@ final class BluetoothAudio {
       adapter.setProfileConnectionState(profileId(profile), BluetoothProfile.STATE_CONNECTED);
       addOutput(address, profile);
     }
-    adapterConnectionState(device, BluetoothAdapter.STATE_DISCONNECTED, BluetoothAdapter.STATE_CONNECTED);
+    // The adapter's state is the aggregate: connected with its first device, not again per device.
+    if (firstConnection) {
+      adapterConnectionState(device, BluetoothAdapter.STATE_DISCONNECTED, BluetoothAdapter.STATE_CONNECTED);
+    }
     if (c.has("battery")) battery(device, c.getInt("battery"));
     protocol.event(
         "bluetooth",
@@ -211,7 +215,10 @@ final class BluetoothAudio {
       }
     }
     removeOutputs(device.getAddress());
-    adapterConnectionState(device, BluetoothAdapter.STATE_CONNECTED, BluetoothAdapter.STATE_DISCONNECTED);
+    // Disconnected only when the last device goes.
+    if (connected.isEmpty()) {
+      adapterConnectionState(device, BluetoothAdapter.STATE_CONNECTED, BluetoothAdapter.STATE_DISCONNECTED);
+    }
     ShadowBluetoothDevice shadow = Shadow.extract(device);
     shadow.setConnected(false);
     send(new Intent(BluetoothDevice.ACTION_ACL_DISCONNECTED), device);
