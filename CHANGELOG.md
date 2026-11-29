@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0](https://github.com/yschimke/android-simulator/compare/v0.8.0...v0.9.0) (2026-11-29)
+
+
+### Features
+
+* **cli:** add session daemon CLI, --pair-module, and one-flag Firebase emulator startup ([#184](https://github.com/yschimke/android-simulator/issues/184)) ([506e796](https://github.com/yschimke/android-simulator/commit/506e7961164054f81d0225e7a14d734c1494701b))
+* **simulator-launch:** bound what a hostile app can cost the host, and harden the jail ([#181](https://github.com/yschimke/android-simulator/issues/181)) ([57e0663](https://github.com/yschimke/android-simulator/commit/57e0663d1053f66a0a720af0aa59caee616fe28f))
+
+
+### Bug Fixes
+
+* **mcp:** close a simulator whose launch is cancelled during initial screenshots ([#179](https://github.com/yschimke/android-simulator/issues/179)) ([33b5803](https://github.com/yschimke/android-simulator/commit/33b580323ed8111e008d64cb7a5c8a7bb44fc3d7))
+* **mcp:** report the release version from android-simulator mcp serve ([#180](https://github.com/yschimke/android-simulator/issues/180)) ([da8579f](https://github.com/yschimke/android-simulator/commit/da8579fc55d4d0feb6305ba43b9f9f04aae7d19d))
+* **simulator-launch:** close a jail whose JVM never started ([#182](https://github.com/yschimke/android-simulator/issues/182)) ([7f02d98](https://github.com/yschimke/android-simulator/commit/7f02d981eb6d3d033a49586e2880344099f4af50))
+* **simulator:** keep the previous build's relocation inputs in the new cache entry ([#177](https://github.com/yschimke/android-simulator/issues/177)) ([84d9bcf](https://github.com/yschimke/android-simulator/commit/84d9bcfbea132da55ee7476afc0be25e59db4708))
+
 ## [0.8.0](https://github.com/yschimke/android-simulator/compare/v0.7.0...v0.8.0) (2026-11-29)
 
 
