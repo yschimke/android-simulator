@@ -193,7 +193,7 @@ public final class SimulatorSandbox {
     // WebView on the host Chromium (WebViews), unless --webview none.
     for (String shadow : webViewShadows(System.getProperty(WebViewMode.PROPERTY))) {
       try {
-        shadows.addShadowClasses(Class.forName(shadow));
+        shadows.addShadowClasses(Class.forName(shadow, false, SimulatorSandbox.class.getClassLoader()));
       } catch (ClassNotFoundException e) {
         throw new IllegalStateException(e);
       }

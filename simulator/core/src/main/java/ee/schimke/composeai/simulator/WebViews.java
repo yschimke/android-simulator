@@ -47,7 +47,9 @@ public final class WebViews {
 
 
   private static Protocol protocol;
-  private static final List<WebViewProviderHandler> open = new CopyOnWriteArrayList<>();
+  /** The WebViews, weakly: one the app lets go of is collected, as on a device. */
+  private static final List<java.lang.ref.WeakReference<WebViewProviderHandler>> open =
+      new CopyOnWriteArrayList<>();
   private static int nextId = 1;
   private static Chromium chromium;
   private static String unavailable;
@@ -104,7 +106,7 @@ public final class WebViews {
   }
 
   static void opened(WebViewProviderHandler page) {
-    open.add(page);
+    open.add(new java.lang.ref.WeakReference<>(page));
     JSONObject body = page.describe();
     put(body, "engine", startedChromium() != null);
     put(body, "class", page.view.getClass().getName());
@@ -112,7 +114,26 @@ public final class WebViews {
   }
 
   static void closed(WebViewProviderHandler page) {
-    open.remove(page);
+    open.removeIf(ref -> ref.get() == null || ref.get() == page);
+  }
+
+  /** The open WebViews, oldest first. */
+  private static List<WebViewProviderHandler> pages() {
+    open.removeIf(ref -> ref.get() == null);
+    List<WebViewProviderHandler> pages = new java.util.ArrayList<>();
+    for (java.lang.ref.WeakReference<WebViewProviderHandler> ref : open) {
+      WebViewProviderHandler page = ref.get();
+      if (page != null) pages.add(page);
+    }
+    return pages;
+  }
+
+  /** WebView [id] was collected without {@code destroy()}: its page has closed. */
+  static void collected(int id) {
+    JSONObject body = new JSONObject();
+    put(body, "id", id);
+    put(body, "collected", true);
+    event("closed", body);
   }
 
   static void event(String op, JSONObject body) {
@@ -134,7 +155,7 @@ public final class WebViews {
       return result;
     }
     JSONArray pages = new JSONArray();
-    for (WebViewProviderHandler page : open) pages.put(page.state());
+    for (WebViewProviderHandler page : pages()) pages.put(page.state());
     JSONObject state = new JSONObject().put("pages", pages);
     state.put("available", unavailable == null);
     if (unavailable != null) state.put("error", unavailable);
@@ -143,7 +164,7 @@ public final class WebViews {
 
   private static WebViewProviderHandler page(int id) {
     WebViewProviderHandler found = null;
-    for (WebViewProviderHandler page : open) {
+    for (WebViewProviderHandler page : pages()) {
       if (id < 0 || page.id == id) found = page;
     }
     if (found == null) {

@@ -611,7 +611,7 @@ public class PhoneHome extends Activity {
           postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
           break;
         case MotionEvent.ACTION_MOVE:
-          float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+          float slop = SystemWork.viewConfiguration(getContext()).getScaledTouchSlop();
           if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) {
             removeCallbacks(longPress);
           }

@@ -104,6 +104,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private final SimulatorWebSettings settings;
   private final PageNodes nodes;
   private volatile WebViewTab tab;
+  /** The page, for {@link #CLEANER}: closed when the app drops its WebView without destroy(). */
+  private final java.util.concurrent.atomic.AtomicReference<WebViewTab> page =
+      new java.util.concurrent.atomic.AtomicReference<>();
+
+  private boolean detached = true;
   private Future<?> opening;
   private volatile WebViewClient client;
   private volatile WebChromeClient chrome;
@@ -140,6 +145,9 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     }
   }
 
+  /** Closes the pages of WebViews the app let go of without {@code destroy()}. */
+  private static final java.lang.ref.Cleaner CLEANER = java.lang.ref.Cleaner.create();
+
   WebViewProviderHandler(WebView view, int id) {
     this.view = view;
     this.id = id;
@@ -150,6 +158,21 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     this.io = Executors.newFixedThreadPool(2, thread("webview-io-" + id));
     this.settings = new SimulatorWebSettings(this);
     this.nodes = new PageNodes(view, this::elements, "android.webkit.WebView");
+    // A WebView the app drops is collected, as on a device; its page goes with it. Nothing on the
+    // engine's side holds this handler but weakly (WeakClient).
+    java.util.concurrent.atomic.AtomicReference<WebViewTab> held = page;
+    ExecutorService[] threads = {engine, bridgeThread, io};
+    int number = id;
+    CLEANER.register(
+        this,
+        () -> {
+          WebViewTab gone = held.get();
+          if (gone != null && !gone.isClosed()) {
+            gone.close();
+            WebViews.collected(number);
+          }
+          for (ExecutorService thread : threads) thread.shutdown();
+        });
     try {
       Class<?> providerType = Class.forName("android.webkit.WebViewProvider");
       Class<?> viewType = Class.forName("android.webkit.WebViewProvider$ViewDelegate");
@@ -304,8 +327,16 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     switch (name) {
       case "onDraw" -> draw((Canvas) a[0]);
       case "onSizeChanged" -> sized((Integer) a[0], (Integer) a[1]);
-      case "onAttachedToWindow", "onDetachedFromWindow", "onWindowVisibilityChanged" ->
-          updatePainting();
+      case "onAttachedToWindow" -> {
+        detached = false;
+        updatePainting();
+      }
+      case "onDetachedFromWindow" -> {
+        // Still attached while it hears it.
+        detached = true;
+        updatePainting();
+      }
+      case "onWindowVisibilityChanged" -> updatePainting();
       case "onVisibilityChanged" -> updatePainting();
       case "onMeasure" -> measure((Integer) a[0], (Integer) a[1]);
       case "onTouchEvent" -> {
@@ -448,7 +479,11 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                 try {
                   WebViewTab.context(chromium);
                   SimulatorCookieManager.get().started(chromium);
-                  tab = WebViewTab.open(chromium, this, cssWidth, cssHeight, density, userAgent);
+                  WebViewTab opened =
+                      WebViewTab.open(
+                          chromium, new WeakClient(this), cssWidth, cssHeight, density, userAgent);
+                  page.set(opened);
+                  tab = opened;
                 } catch (RuntimeException e) {
                   System.err.println("webview: cannot open a page: " + e);
                   main.post(
@@ -793,6 +828,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   private void updatePainting() {
     boolean on =
         !destroyed
+            && !detached
             && view.isAttachedToWindow()
             && view.isShown()
             && view.getWindowVisibility() == View.VISIBLE
@@ -1527,14 +1563,12 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
 
   /** [script]'s value as {@code evaluateJavascript} would hand it back, waiting for it. */
   String evaluateNow(String script, long timeoutMs) throws Exception {
-    Future<String> result =
-        engine.submit(
-            () -> {
-              WebViewTab now = tab;
-              if (now == null) throw new IllegalStateException("the page has no engine");
-              return now.evaluate(script).get(timeoutMs, TimeUnit.MILLISECONDS);
-            });
-    return result.get(timeoutMs + 1000, TimeUnit.MILLISECONDS);
+    // Sent from here, not queued behind the engine thread's calls: one of those may be waiting
+    // on a request the main thread answers (shouldOverrideUrlLoading), and this holds the main
+    // thread.
+    WebViewTab now = tab;
+    if (now == null) throw new IllegalStateException("the page has no engine");
+    return now.evaluate(script).get(timeoutMs, TimeUnit.MILLISECONDS);
   }
 
   void userAgent(String userAgent) {
@@ -1585,6 +1619,114 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
       json.put(key, value);
     } catch (JSONException e) {
       throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * The page's {@link WebViewTab.Client}: this handler, held weakly, so the connection's listeners
+   * keep no WebView alive. Once the WebView is gone, its requests go on and its events are dropped.
+   */
+  private static final class WeakClient implements WebViewTab.Client {
+    private final java.lang.ref.WeakReference<WebViewProviderHandler> handler;
+
+    WeakClient(WebViewProviderHandler handler) {
+      this.handler = new java.lang.ref.WeakReference<>(handler);
+    }
+
+    private WebViewProviderHandler get() {
+      return handler.get();
+    }
+
+    @Override
+    public void frame(byte[] jpeg, JSONObject metadata) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.frame(jpeg, metadata);
+    }
+
+    @Override
+    public void pageStarted(String url) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.pageStarted(url);
+    }
+
+    @Override
+    public void historyChanged(String url, boolean sameDocument) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.historyChanged(url, sameDocument);
+    }
+
+    @Override
+    public void pageFinished(String url) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.pageFinished(url);
+    }
+
+    @Override
+    public void progress(int percent) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.progress(percent);
+    }
+
+    @Override
+    public void title(String title) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.title(title);
+    }
+
+    @Override
+    public void console(String level, String message, String source, int line) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.console(level, message, source, line);
+    }
+
+    @Override
+    public void dialog(String type, String message, String defaultPrompt, String url) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.dialog(type, message, defaultPrompt, url);
+    }
+
+    @Override
+    public void request(WebViewTab.Request request) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.request(request);
+      else request.proceed();
+    }
+
+    @Override
+    public void external(String url, boolean redirect, boolean mainFrame) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.external(url, redirect, mainFrame);
+    }
+
+    @Override
+    public void bridge(String payload) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.bridge(payload);
+    }
+
+    @Override
+    public void loadResource(String url) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.loadResource(url);
+    }
+
+    @Override
+    public void failed(WebViewTab.Resource resource, String error) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.failed(resource, error);
+    }
+
+    @Override
+    public void httpError(
+        WebViewTab.Resource resource, int status, String reason, String mimeType, JSONObject headers) {
+      WebViewProviderHandler h = get();
+      if (h != null) h.httpError(resource, status, reason, mimeType, headers);
+    }
+
+    @Override
+    public void closed() {
+      WebViewProviderHandler h = get();
+      if (h != null) h.closed();
     }
   }
 

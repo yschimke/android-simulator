@@ -494,7 +494,7 @@ final class LockScreen implements SimulatorHooks.LockScreenHost {
 
     Root(android.content.Context context) {
       super(context);
-      slop = ViewConfiguration.get(context).getScaledTouchSlop();
+      slop = SystemWork.viewConfiguration(context).getScaledTouchSlop();
       setFocusable(true);
     }
 
@@ -557,7 +557,7 @@ final class LockScreen implements SimulatorHooks.LockScreenHost {
           downY = event.getY();
           return true;
         case MotionEvent.ACTION_UP:
-          int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+          int slop = SystemWork.viewConfiguration(getContext()).getScaledTouchSlop();
           if (Math.abs(event.getX() - downX) < slop && Math.abs(event.getY() - downY) < slop) {
             onTap.run();
           }

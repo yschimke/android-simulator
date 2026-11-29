@@ -1423,7 +1423,12 @@ public final class Session {
    * "display":"all"} one per display: {@code path} for the default display and {@code
    * <path>-display<id>.png} beside it for each other one.
    */
+  /** The {@code screenshot} command, as the system takes one ({@link SystemWork}). */
   private JSONObject screenshot(JSONObject c) throws Exception {
+    return SystemWork.run(() -> screenshotNow(c));
+  }
+
+  private JSONObject screenshotNow(JSONObject c) throws Exception {
     if ("all".equals(c.optString("display"))) {
       JSONArray shots = new JSONArray();
       JSONArray all = displays.list();
@@ -1714,7 +1719,7 @@ public final class Session {
       if (i == 0) turn.run();
       else later(interval * i, turn);
     }
-    float factor = android.view.ViewConfiguration.get(app).getScaledVerticalScrollFactor();
+    float factor = SystemWork.viewConfiguration(app).getScaledVerticalScrollFactor();
     return new Protocol.Json()
         .put("delta", delta)
         .put("count", count)
