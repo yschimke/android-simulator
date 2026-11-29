@@ -178,10 +178,14 @@ default here, private, link-local and shared addresses, a cloud's metadata servi
 (`blockPrivateNetworks`, off for `--desktop`, whose user may want a backend on their LAN). `start`
 and `unavailableReason` refuse a sandbox that cannot run here rather than run unsandboxed.
 
-A sandboxed launch runs **one JVM** for now: a pair, `installs`, and an app's other processes
-(`android:process`; launch it with `oneProcess`) are refused, because those JVMs meet on the host's
-loopback (the Data Layer hub, a device's bus), which a sandbox's own network namespace cannot
-reach. Each sandboxed launch also copies Robolectric's runtime assets into its own temporary
+A sandboxed session of several JVMs (a pair, `installs`, an app's other processes) meets over Unix
+sockets rather than the host's loopback, which a jail's network namespace cannot reach: each
+`DataLayerHub` also listens on a socket (`listenOn`) in a directory of the session's own under
+`workDir`, a jailed simulator is told the socket's path where others get the port
+(`composeai.simulator.datalayer.hub` and `composeai.simulator.device.bus` take either), and each
+jail is given, read-only, only the sockets it uses and its device's other APKs, and, writable, its
+device's shared `/sdcard` and its app's data directory. The session's directory is deleted with it,
+without following links. Each sandboxed launch also copies Robolectric's runtime assets into its own temporary
 directory (about 165 MB, 1.2 s), which `--desktop` avoids with `RuntimeAssetCache`'s warm-up.
 
 ```kotlin

@@ -1,14 +1,21 @@
 package ee.schimke.composeai.simulator.launch
 
+import ee.schimke.composeai.simulator.launch.sandbox.ChannelStreams
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.Socket
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -52,12 +59,28 @@ public class DataLayerHub(
   public val port: Int
     get() = server.localPort
 
+  /** The Unix socket the hub also listens on ([listenOn]), if any. */
+  @Volatile
+  public var socket: File? = null
+    private set
+
+  private var unixServer: ServerSocketChannel? = null
+
   /** The simulators connected now. */
   public val connected: Int
     get() = connections.size
 
-  private inner class Connection(val socket: Socket) {
-    val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+  private inner class Connection(
+    val input: InputStream,
+    output: OutputStream,
+    private val channel: Closeable,
+  ) {
+    val out = DataOutputStream(BufferedOutputStream(output))
+
+    fun close() {
+      runCatching { channel.close() }
+    }
+
     @Volatile var node: String? = null
     @Volatile var pkg: String? = null
 
@@ -84,17 +107,59 @@ public class DataLayerHub(
             return@thread
           }
         socket.tcpNoDelay = true
-        val connection = Connection(socket)
-        connections += connection
-        thread("datalayer-hub-peer") { relay(connection) }
+        accepted(Connection(socket.getInputStream(), socket.getOutputStream(), socket))
       }
     }
     return this
   }
 
+  /**
+   * Also listen on a Unix socket at [path], for simulators that cannot reach this host's loopback:
+   * a sandboxed one has a network namespace of its own, and is given the socket's path (its
+   * directory bound in) where others get [port]. The file is replaced if it exists, and removed on
+   * [close].
+   */
+  public fun listenOn(path: File): DataLayerHub {
+    check(unixServer == null) { "the hub listens on ${socket} already" }
+    val file = path.absoluteFile
+    file.parentFile?.mkdirs()
+    file.delete()
+    val channel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+    try {
+      // A path over the platform's limit for a socket fails here, or in naming it.
+      channel.bind(UnixDomainSocketAddress.of(file.toPath()))
+    } catch (e: Throwable) {
+      runCatching { channel.close() }
+      throw e
+    }
+    unixServer = channel
+    socket = file
+    thread("datalayer-hub-unix") {
+      while (channel.isOpen) {
+        val client =
+          try {
+            channel.accept()
+          } catch (_: IOException) {
+            return@thread
+          }
+        accepted(Connection(ChannelStreams.input(client), ChannelStreams.output(client), client))
+      }
+    }
+    return this
+  }
+
+  /** Where a simulator is told to connect: [socket]'s path when listening on one, else [port]. */
+  public val address: String
+    get() = socket?.path ?: port.toString()
+
+  private fun accepted(connection: Connection) {
+    connections += connection
+    thread("datalayer-hub-peer") { relay(connection) }
+  }
+
   private fun relay(from: Connection) {
     try {
-      DataInputStream(BufferedInputStream(from.socket.getInputStream())).use { input ->
+      DataInputStream(BufferedInputStream(from.input)).use { input ->
         while (true) {
           val length = input.readInt()
           if (length < 0 || length > MAX_FRAME) throw IOException("bad frame length $length")
@@ -126,7 +191,7 @@ public class DataLayerHub(
       if (log !== NO_LOG) log("connection failed: $e")
     } finally {
       connections -= from
-      runCatching { from.socket.close() }
+      from.close()
       from.node?.let { node ->
         val pkg = from.pkg?.let { ""","package":${Json.encodeToString(it)}""" }.orEmpty()
         val bye = """{"type":"bye","from":${Json.encodeToString(node)}$pkg}""".toByteArray()
@@ -175,7 +240,9 @@ public class DataLayerHub(
 
   override fun close() {
     runCatching { server.close() }
-    for (connection in connections) runCatching { connection.socket.close() }
+    runCatching { unixServer?.close() }
+    socket?.delete()
+    for (connection in connections) connection.close()
   }
 
   public companion object {

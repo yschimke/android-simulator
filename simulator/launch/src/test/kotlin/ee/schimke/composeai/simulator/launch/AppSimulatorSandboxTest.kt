@@ -3,9 +3,12 @@ package ee.schimke.composeai.simulator.launch
 import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
 import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -14,7 +17,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
@@ -54,19 +56,38 @@ class AppSimulatorSandboxTest {
   }
 
   @Test
-  fun `a launch of one JVM runs sandboxed, and the others are refused yet`() {
-    val one = AppSimulatorLaunch(apks = mapOf(apk))
-    assertNull(AppSimulatorLauncher.sandboxedLaunchProblem(one, jvms = 1))
-    val pair = AppSimulatorLaunch(apks = mapOf(apk, AppSimulatorDevice.WATCH to File("watch.apk")))
-    assertNotNull(AppSimulatorLauncher.sandboxedLaunchProblem(pair, jvms = 2))
-    val installs =
-      AppSimulatorLaunch(
-        apks = mapOf(apk),
-        installs = mapOf(AppSimulatorDevice.PHONE to listOf(File("other.apk"))),
-      )
-    assertNotNull(AppSimulatorLauncher.sandboxedLaunchProblem(installs, jvms = 2))
-    val processes = AppSimulatorLauncher.sandboxedLaunchProblem(one, jvms = 2)
-    assertTrue(processes!!.contains("oneProcess"), processes)
+  fun `a jailed JVM reaches its hub by the socket bound in, and the host's loopback stays shut`() {
+    assumeTrue("needs bubblewrap", Bubblewrap.probe() == null)
+    val source = File(root, "app/Peer.java").apply { parentFile.mkdirs() }
+    source.writeText(PEER)
+    val java = File(System.getProperty("java.home"), "bin/java").absolutePath
+    val sandbox = AppSimulatorSandbox(Bubblewrap(), File(root, "work"))
+    DataLayerHub().start().listenOn(File(root, "s/dl.sock")).use { hub ->
+      val phone = Socket(InetAddress.getLoopbackAddress(), hub.port)
+      sandbox.simulator().use { jail ->
+        val command = listOf(java, source.absolutePath, "@${hub.socket}", "${hub.port}")
+        val process =
+          ProcessBuilder(jail.wrap(command, extraRead = emptySet(), sockets = setOf(hub.socket!!)))
+            .redirectErrorStream(true)
+            .start()
+        val input = DataInputStream(phone.getInputStream())
+        val hello = ByteArray(input.readInt()).also(input::readFully).decodeToString()
+        assertEquals("""{"type":"hello","from":"watch-sim"}""", hello)
+        val reply = """{"type":"hello","from":"phone-sim"}""".toByteArray()
+        DataOutputStream(phone.getOutputStream()).apply {
+          writeInt(reply.size)
+          write(reply)
+          flush()
+        }
+        val text = process.inputStream.bufferedReader().readText()
+        assertTrue(process.waitFor(2, TimeUnit.MINUTES))
+        assertTrue("""heard={"type":"hello","from":"phone-sim"}""" in text, text)
+        assertTrue("loopback=blocked" in text, text)
+        // Only the socket is bound in: its directory there is the jail's own, not the host's.
+        assertFalse(File(root, "s/planted").exists(), text)
+      }
+      phone.close()
+    }
   }
 
   @Test
@@ -187,6 +208,48 @@ class AppSimulatorSandboxTest {
   }
 
   private companion object {
+    /** A simulator's side of the hub: its hello over the socket, the reply, and the port tried. */
+    val PEER =
+      """
+      import java.io.*;
+      import java.net.*;
+      import java.nio.ByteBuffer;
+      import java.nio.channels.*;
+      import java.nio.file.*;
+
+      public class Peer {
+        public static void main(String[] args) throws Exception {
+          String path = args[0].substring(1);
+          try (SocketChannel channel = SocketChannel.open(StandardProtocolFamily.UNIX)) {
+            channel.connect(UnixDomainSocketAddress.of(path));
+            byte[] hello = "{\"type\":\"hello\",\"from\":\"watch-sim\"}".getBytes();
+            ByteBuffer out = ByteBuffer.allocate(4 + hello.length).putInt(hello.length).put(hello);
+            out.flip();
+            while (out.hasRemaining()) channel.write(out);
+            ByteBuffer length = ByteBuffer.allocate(4);
+            while (length.hasRemaining()) channel.read(length);
+            length.flip();
+            ByteBuffer frame = ByteBuffer.allocate(length.getInt());
+            while (frame.hasRemaining()) channel.read(frame);
+            System.out.println("heard=" + new String(frame.array()));
+          }
+          try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", Integer.parseInt(args[1])), 2000);
+            System.out.println("loopback=reached");
+          } catch (IOException e) {
+            System.out.println("loopback=blocked");
+          }
+          try {
+            Files.writeString(Path.of(path).resolveSibling("planted"), "x");
+            System.out.println("write-socket-dir=ok");
+          } catch (IOException e) {
+            System.out.println("write-socket-dir=blocked");
+          }
+        }
+      }
+      """
+        .trimIndent()
+
     /** What an app's code might try, each printed as `name=ok|blocked|<status>`. */
     val HOSTILE =
       """

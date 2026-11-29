@@ -338,11 +338,11 @@ public final class DataLayer {
 
   private void connect() {
     if (!agent) {
-      int port = Integer.parseInt(System.getProperty(HUB_PROPERTY));
+      String hub = System.getProperty(HUB_PROPERTY);
       try {
-        link = DataLayerLink.connect(port, this::receive, this::hubClosed);
-      } catch (java.io.IOException e) {
-        System.err.println("datalayer: cannot reach the hub on port " + port + ": " + e);
+        link = DataLayerLink.connect(hub, this::receive, this::hubClosed);
+      } catch (java.io.IOException | RuntimeException e) {
+        System.err.println("datalayer: cannot reach the hub at " + hub + ": " + e);
         return;
       }
     }

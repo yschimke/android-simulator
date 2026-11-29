@@ -214,8 +214,11 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lan
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun abandon (Ljava/lang/String;)V
 	public fun close ()V
+	public final fun getAddress ()Ljava/lang/String;
 	public final fun getConnected ()I
 	public final fun getPort ()I
+	public final fun getSocket ()Ljava/io/File;
+	public final fun listenOn (Ljava/io/File;)Lee/schimke/composeai/simulator/launch/DataLayerHub;
 	public final fun start ()Lee/schimke/composeai/simulator/launch/DataLayerHub;
 }
 
@@ -263,6 +266,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun command (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Ljava/util/List;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/SimulatorJvm;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/Map;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/List;
 	public final fun dataLayerProperties (ILjava/lang/String;)Ljava/util/Map;
+	public final fun dataLayerProperties (Ljava/lang/String;Ljava/lang/String;)Ljava/util/Map;
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
@@ -343,8 +347,8 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxFiles {
 public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Companion;
 	public fun <init> ()V
-	public fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;)V
-	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Ljava/util/Set;
 	public final fun component3 ()Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
@@ -352,8 +356,9 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy {
 	public final fun component5 ()Ljava/util/Map;
 	public final fun component6 ()Ljava/util/Map;
 	public final fun component7 ()Ljava/util/Set;
-	public final fun copy (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+	public final fun component8 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Set;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getEnvironment ()Ljava/util/Map;
 	public final fun getHome ()Ljava/io/File;
@@ -361,6 +366,7 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy {
 	public final fun getNetwork ()Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
 	public final fun getRead ()Ljava/util/Set;
 	public final fun getReadAt ()Ljava/util/Map;
+	public final fun getSockets ()Ljava/util/Set;
 	public final fun getWrite ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;

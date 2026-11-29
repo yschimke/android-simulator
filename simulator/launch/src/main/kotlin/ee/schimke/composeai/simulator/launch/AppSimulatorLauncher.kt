@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.launch
 
 import ee.schimke.composeai.io.composeAiCacheDir
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.BufferedWriter
 import java.io.Closeable
 import java.io.File
@@ -568,9 +569,6 @@ public object AppSimulatorLauncher {
             throw IllegalArgumentException("$it is on ${device.id} twice: one package per app")
           }
       }
-      host.sandbox
-        ?.let { sandboxedLaunchProblem(launch, bundle.size) }
-        ?.let { throw IllegalArgumentException(it) }
       val firsts =
         bundle.indices.filter { i -> bundle.indexOfFirst { it.first == bundle[i].first } == i }
       // Each device's launch app starts now; an install too, unless it waits to be needed. An app's
@@ -583,8 +581,28 @@ public object AppSimulatorLauncher {
       // Set when the session closes: a lazy start still converting then takes no hold and starts no
       // JVM, since close() has already released what the session held.
       val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+      // Sandboxed, what a session's JVMs share lives in a directory of its own under the sandbox's:
+      // the hubs' Unix sockets (a jail has a loopback of its own, not this host's) and each
+      // device's /sdcard. Deleted with the session, without following links an app left there.
+      val shared =
+        host.sandbox?.let { sandbox ->
+          sandbox.workDir.absoluteFile
+            .also(File::mkdirs)
+            .let { java.nio.file.Files.createTempDirectory(it.toPath(), "s-").toFile() }
+            .also { dir -> held += Closeable { SandboxFiles.deleteTree(dir) } }
+        }
+      fun sharedDir(name: String): File =
+        if (shared == null) {
+          java.nio.file.Files.createTempDirectory(name).toFile().also { sdcards += it }
+        } else java.nio.file.Files.createTempDirectory(shared.toPath(), name).toFile()
+      // Held for cleanup before its socket is bound: a bind that fails (a socket path over the
+      // platform's limit, say) still closes the hub's loopback server with the rest.
+      fun DataLayerHub.reachable(name: String): DataLayerHub = apply {
+        hubs += this
+        shared?.let { listenOn(File(it, "$name.sock")) }
+      }
       // Devices share the Wearable Data Layer; the apps of one device share its bus and /sdcard.
-      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().also { hubs += it } else null
+      val dataLayer = if (launch.apks.size > 1) DataLayerHub().start().reachable("dl") else null
       val onDemand = launch.lazyInstalls || apps.any { it.process != null }
       val buses =
         (launch.installs.filterValues { it.isNotEmpty() }.keys +
@@ -596,23 +614,14 @@ public object AppSimulatorLauncher {
                   else { pkg -> session.get()?.startOnDemand(device, pkg) ?: false },
               )
               .start()
-              .also { hubs += it }
+              .reachable("bus-${device.id}")
           }
-      val sdcardOf =
-        buses.keys.associateWith {
-          java.nio.file.Files.createTempDirectory("app-simulator-${it.id}-sdcard").toFile().also {
-            sdcards += it
-          }
-        }
+      val sdcardOf = buses.keys.associateWith { sharedDir("app-simulator-${it.id}-sdcard") }
       // An app of several processes keeps one data directory, which each of its processes opens.
       val processData =
         apps0
           .filter { processes[it].orEmpty().isNotEmpty() }
-          .associateWith {
-            java.nio.file.Files.createTempDirectory("app-simulator-process-data").toFile().also {
-              sdcards += it
-            }
-          }
+          .associateWith { sharedDir("app-simulator-process-data") }
       val robolectric = robolectricProperties(environment, host, launch.sdk)
       // Each conversion is held as soon as it is made, and for the session's life: converting the
       // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
@@ -636,7 +645,7 @@ public object AppSimulatorLauncher {
         val deviceProperties =
           (buses[device]?.let { bus ->
             deviceBusProperties(
-              busPort = bus.port,
+              busAddress = bus.address,
               // The device's other apps: neither this one nor its own processes, and each once,
               // though an app of several processes has an entry per process.
               peers =
@@ -671,12 +680,23 @@ public object AppSimulatorLauncher {
             device = device,
             apk = apk,
             classes = classes,
-            hubPort = dataLayer?.port,
+            hubAddress = dataLayer?.address,
             robolectricProperties = robolectric,
             deviceProperties = deviceProperties + jailProperties,
           )
         check(!closed.get()) { "the session closed" }
-        val jailed = jail?.wrap(command, extraRead = setOfNotNull(mavenDir)) ?: command
+        // A jail reaches its hubs by their sockets, bound in, and writes the /sdcard and data
+        // directory it shares with its device's other apps.
+        val jailed =
+          jail?.wrap(
+            command,
+            extraRead =
+              setOfNotNull(mavenDir) +
+                // The device's other apps' APKs, whose manifests this one reads.
+                bundle.filter { it.first == device }.map { it.second },
+            sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
+            extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
+          ) ?: command
         val process =
           host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
         return DeviceProcess(apps[i], process)
@@ -729,23 +749,6 @@ public object AppSimulatorLauncher {
     )
 
   /**
-   * Why [launch], of [jvms] simulator JVMs, cannot run sandboxed yet; null when it can. JVMs of one
-   * session meet on the host's loopback (the Data Layer hub, a device's bus), which a sandbox's own
-   * network namespace cannot reach. Pure, for tests.
-   */
-  internal fun sandboxedLaunchProblem(launch: AppSimulatorLaunch, jvms: Int): String? =
-    when {
-      launch.apks.size > 1 ->
-        "a sandboxed launch runs one device yet; a pair's Data Layer hub is on the host's loopback"
-      launch.installs.values.any { it.isNotEmpty() } ->
-        "a sandboxed launch runs one app yet; a device's other apps meet on the host's loopback"
-      jvms > 1 ->
-        "a sandboxed launch runs one process yet; this app declares others (android:process): " +
-          "launch it with oneProcess"
-      else -> null
-    }
-
-  /**
    * Robolectric's own Maven repository, where its resolver finds `android-all` when no provisioned
    * directory is named: read-only to a sandboxed simulator, which has no network to download it.
    */
@@ -777,7 +780,7 @@ public object AppSimulatorLauncher {
     device: AppSimulatorDevice,
     apk: File,
     classes: File,
-    hubPort: Int?,
+    hubAddress: String?,
     robolectricProperties: Map<String, String>,
     physicalMemoryBytes: Long? = physicalMemoryBytes(),
     deviceProperties: Map<String, String> = emptyMap(),
@@ -789,7 +792,7 @@ public object AppSimulatorLauncher {
         launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
         if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
         launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
-        hubPort?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
+        hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
         putAll(deviceProperties)
         putAll(launch.properties)
         putAll(robolectricProperties)
@@ -812,13 +815,13 @@ public object AppSimulatorLauncher {
    * app on screen, a start in the background with no activity. Pure, for tests.
    */
   internal fun deviceBusProperties(
-    busPort: Int,
+    busAddress: String,
     peers: List<File>,
     sdcard: File,
     background: Boolean,
     oneProcess: Boolean = false,
   ): Map<String, String> = buildMap {
-    put(SimulatorJvm.PROPERTY_DEVICE_BUS, busPort.toString())
+    put(SimulatorJvm.PROPERTY_DEVICE_BUS, busAddress)
     if (oneProcess) put(SimulatorJvm.PROPERTY_DEVICE_ONE_PROCESS, "true")
     put(SimulatorJvm.PROPERTY_DEVICE_PEERS, peers.joinToString(File.pathSeparator) { it.path })
     put(SimulatorJvm.PROPERTY_DEVICE_SDCARD, sdcard.path)

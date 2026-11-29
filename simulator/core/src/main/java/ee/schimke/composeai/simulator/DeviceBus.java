@@ -27,7 +27,10 @@ import org.json.JSONObject;
  */
 public final class DeviceBus {
 
-  /** The localhost port of the CLI's hub; set only for a launch of several apps. */
+  /**
+   * The CLI's hub, set only for a launch of several apps: its localhost port, or its Unix socket's
+   * absolute path (a sandboxed simulator's way to it).
+   */
   static final String BUS_PROPERTY = "composeai.simulator.device.bus";
 
   /** The other apps' APKs, {@link java.io.File#pathSeparator}-separated. */
@@ -96,10 +99,10 @@ public final class DeviceBus {
     try {
       connected =
           DataLayerLink.connect(
-              Integer.parseInt(System.getProperty(BUS_PROPERTY)),
+              System.getProperty(BUS_PROPERTY),
               DeviceBus::receive,
               () -> failAll("the device bus closed"));
-    } catch (IOException e) {
+    } catch (IOException | RuntimeException e) {
       System.err.println("device bus: cannot connect: " + e);
       synchronized (held) {
         joining = false;

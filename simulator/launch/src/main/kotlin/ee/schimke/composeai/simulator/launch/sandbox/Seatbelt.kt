@@ -120,7 +120,7 @@ public class Seatbelt(internal val binary: String = "/usr/bin/sandbox-exec") : S
       appendLine("(allow mach-lookup")
       for (service in MACH_SERVICES) appendLine("  (global-name ${string(service)})")
       appendLine(")")
-      val read = SYSTEM_READ.map(::File) + policy.read + policy.readAt.values
+      val read = SYSTEM_READ.map(::File) + policy.read + policy.readAt.values + policy.sockets
       val write = policy.write.toList()
       appendLine("(allow file-read*")
       for (path in paths(read + write)) appendLine("  (subpath ${string(path)})")
@@ -143,6 +143,9 @@ public class Seatbelt(internal val binary: String = "/usr/bin/sandbox-exec") : S
           appendLine("(allow network-outbound")
           for (path in paths(write)) {
             appendLine("  (remote unix-socket (subpath ${string(path)}))")
+          }
+          for (path in paths(policy.sockets)) {
+            appendLine("  (remote unix-socket (literal ${string(path)}))")
           }
           for (port in policy.loopbackPorts.sorted()) {
             appendLine("  (remote ip ${string("localhost:$port")})")

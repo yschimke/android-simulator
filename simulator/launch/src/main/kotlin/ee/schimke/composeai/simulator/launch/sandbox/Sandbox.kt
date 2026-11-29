@@ -32,6 +32,12 @@ public data class SandboxPolicy(
    * a sandbox that shares the host's loopback ([Sandbox.sharesHostLoopback]) needs them named.
    */
   val loopbackPorts: Set<Int> = emptySet(),
+  /**
+   * Unix sockets the sandboxed program may connect to (a host's hubs), with nothing else of where
+   * they are: bound in read-only by bubblewrap, where connecting needs no more; named to Seatbelt,
+   * which otherwise lets a program connect only to sockets in [write].
+   */
+  val sockets: Set<File> = emptySet(),
 ) {
   public enum class Network {
     /** The host's network, as unsandboxed. */
@@ -197,7 +203,7 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
     val write = policy.write.map { it.absolutePath }
     // Inside a writable directory, a path stays writable: a read-only bind there would hide it.
     val read =
-      policy.read
+      (policy.read + policy.sockets)
         .map { it.absolutePath }
         .filterNot(::coveredBySystem)
         .filterNot { path -> write.any { path == it || path.startsWith("$it/") } }
