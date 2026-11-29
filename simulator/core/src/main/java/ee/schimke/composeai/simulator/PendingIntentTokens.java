@@ -195,6 +195,37 @@ public final class PendingIntentTokens {
    */
   public static boolean send(PendingIntent pending, int code, Intent fillIn)
       throws PendingIntent.CanceledException {
+    return send(pending, code, fillIn, null, null);
+  }
+
+  /**
+   * As {@link #send(PendingIntent, int, Intent)}, telling [onFinished] once the send is done, on
+   * [handler] (a binder thread when null), as the system does.
+   */
+  public static boolean send(
+      PendingIntent pending,
+      int code,
+      Intent fillIn,
+      PendingIntent.OnFinished onFinished,
+      Handler handler)
+      throws PendingIntent.CanceledException {
+    boolean handled = sendWithoutCallback(pending, code, fillIn);
+    if (handled && onFinished != null) {
+      Intent sent = fillIn == null ? new Intent() : new Intent(fillIn);
+      Runnable finish = () -> onFinished.onSendFinished(pending, sent, code, null, null);
+      if (handler != null) {
+        handler.post(finish);
+      } else {
+        Thread thread = new Thread(finish, "PendingIntent-finished");
+        thread.setDaemon(true);
+        thread.start();
+      }
+    }
+    return handled;
+  }
+
+  private static boolean sendWithoutCallback(PendingIntent pending, int code, Intent fillIn)
+      throws PendingIntent.CanceledException {
     String token = tokens.get(pending);
     if (token != null) {
       int split = token.lastIndexOf('\u0001');

@@ -671,8 +671,13 @@ class ClientActivity : ComponentActivity() {
   // ---------------------------------------------------------------------------------------------
   // PendingIntents handed to another app
 
-  private fun fire(pending: android.app.PendingIntent, code: Int = 0) {
-    startService(vaultIntent("FireService").putExtra("pending", pending).putExtra("code", code))
+  private fun fire(pending: android.app.PendingIntent, code: Int = 0, finished: Boolean = false) {
+    startService(
+      vaultIntent("FireService")
+        .putExtra("pending", pending)
+        .putExtra("code", code)
+        .putExtra("finished", finished),
+    )
   }
 
   private fun pendingIntents() {
@@ -683,6 +688,16 @@ class ClientActivity : ComponentActivity() {
     Callbacks.oneShot = 0
     val flags =
       android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
+    var finished = false
+    registerReceiver(
+      object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+          finished = true
+        }
+      },
+      android.content.IntentFilter("com.example.client.FIRE_FINISHED"),
+      RECEIVER_EXPORTED,
+    )
     check("PendingIntent broadcast handed over") {
       fire(
         android.app.PendingIntent.getBroadcast(
@@ -691,6 +706,7 @@ class ClientActivity : ComponentActivity() {
           Intent(this, CallbackReceiver::class.java).putExtra("mine", "kept"),
           flags,
         ),
+        finished = true,
       )
     }
     check("PendingIntent activity handed over") {
@@ -770,6 +786,7 @@ class ClientActivity : ComponentActivity() {
         val result = Callbacks.result
         expect("PendingIntent cancelled: the vault's send() threw", canceled, true)
         expect("one-shot PendingIntent ran once", Callbacks.oneShot, 1)
+        expect("PendingIntent send's OnFinished called in the vault", finished, true)
         expect("createPendingResult code", result?.first, RESULT_OK)
         expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
         done("pending")

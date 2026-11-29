@@ -92,7 +92,9 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
   @Override
   protected void send(int code, PendingIntent.OnFinished onFinished, Handler handler)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, null)) super.send(code, onFinished, handler);
+    if (!PendingIntentTokens.send(real(), code, null, onFinished, handler)) {
+      super.send(code, onFinished, handler);
+    }
   }
 
   @Implementation
@@ -111,7 +113,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
       PendingIntent.OnFinished onFinished,
       Handler handler)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, intent)) {
+    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler)) {
       super.send(context, code, intent, onFinished, handler);
     }
   }
@@ -126,7 +128,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
       Handler handler,
       String requiredPermission)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, intent)) {
+    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler)) {
       super.send(context, code, intent, onFinished, handler, requiredPermission);
     }
   }
@@ -142,7 +144,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
       String requiredPermission,
       Bundle options)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, intent)) {
+    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler)) {
       super.send(context, code, intent, onFinished, handler, requiredPermission, options);
     }
   }

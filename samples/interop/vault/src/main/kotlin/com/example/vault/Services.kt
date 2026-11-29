@@ -135,11 +135,24 @@ class FireService : Service() {
     Log.i(NotesProvider.TAG, "fire $pending from ${pending?.creatorPackage}")
     try {
       repeat(intent?.getIntExtra("times", 1) ?: 1) {
-        pending?.send(
-          this,
-          intent.getIntExtra("code", 0),
-          Intent().putExtra("firedBy", packageName).putExtra("creator", pending.creatorPackage),
-        )
+        val fillIn =
+          Intent().putExtra("firedBy", packageName).putExtra("creator", pending?.creatorPackage)
+        if (intent?.getBooleanExtra("finished", false) == true) {
+          // With a completion callback: it tells the app that handed it over.
+          pending?.send(
+            this,
+            intent.getIntExtra("code", 0),
+            fillIn,
+            { sent, _, _, _, _ ->
+              sendBroadcast(
+                Intent("com.example.client.FIRE_FINISHED").setPackage(sent.creatorPackage),
+              )
+            },
+            null,
+          )
+        } else {
+          pending?.send(this, intent?.getIntExtra("code", 0) ?: 0, fillIn)
+        }
       }
     } catch (e: android.app.PendingIntent.CanceledException) {
       Log.w(NotesProvider.TAG, "fire: cancelled", e)

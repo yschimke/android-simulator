@@ -69,7 +69,14 @@ public final class DeviceBus {
 
   /** Joins the bus as [packageName]; a no-op without one. */
   static synchronized void start(String packageName) {
+    start(packageName, packageName);
+  }
+
+  /** As {@link #start(String)}, at [address], one of [pkg]'s processes. */
+  static synchronized void start(String address, String pkg) {
     if (!enabled() || link != null) return;
+    ownPackage = pkg;
+    String packageName = address;
     self = packageName;
     try {
       link =
@@ -89,7 +96,22 @@ public final class DeviceBus {
             .put("type", "hello")
             .put("from", packageName)
             .put("pid", PID)
+            .put("pkg", ownPackage)
             .object());
+  }
+
+  /** This app's package, which its frames carry: its address may be one of its processes. */
+  private static volatile String ownPackage;
+
+  /** The package of each address heard from, as its frames said. */
+  private static final Map<String, String> packages = new ConcurrentHashMap<>();
+
+  /**
+   * The package of [address], an app or one of its processes, as its frames said; null when it has
+   * not been heard from.
+   */
+  static String packageOf(String address) {
+    return address == null ? null : packages.get(address);
   }
 
   /** This JVM's pid, which each request carries: its {@code Binder.getCallingPid()} elsewhere. */
@@ -241,6 +263,7 @@ public final class DeviceBus {
             .put("type", "request")
             .put("from", self)
             .put("pid", PID)
+            .put("pkg", ownPackage)
             .put("to", to)
             .put("id", id)
             .put("op", op)
@@ -285,6 +308,8 @@ public final class DeviceBus {
     String sender = frame.optString("from", null);
     if (sender != null && !sender.isEmpty()) {
       if (frame.has("pid")) pids.put(sender, frame.optInt("pid"));
+      String pkg = frame.optString("pkg", null);
+      if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
       if (running.add(sender)) AppProcesses.refresh();
     }
     if (type.equals("broadcast")) {

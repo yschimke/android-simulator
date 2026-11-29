@@ -125,6 +125,12 @@ public final class AppProcesses {
   /** The package of [address], a bus address: a package, or one of its processes. */
   static String packageOf(String address) {
     if (address == null) return null;
+    // As the address's own frames said: a process may have a full name of its own.
+    String told = DeviceBus.packageOf(address);
+    if (told != null) return told;
+    for (String process : all()) {
+      if (address(process).equals(address)) return packageName;
+    }
     int colon = address.indexOf(':');
     return colon < 0 ? address : address.substring(0, colon);
   }
