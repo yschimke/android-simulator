@@ -110,6 +110,58 @@ public class DeviceBrowserTest {
     }
   }
 
+  /** An activity that starts the browser for a result, as AppAuth's management activity may. */
+  public static final class Requester extends android.app.Activity {
+    int requestCode = -1;
+    int resultCode = 99;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+      this.requestCode = requestCode;
+      this.resultCode = resultCode;
+    }
+  }
+
+  @Test
+  public void aCallerWaitingForTheBrowsersResultGetsCancelledWhenItCloses() {
+    DeviceBrowser.Engine before = DeviceBrowser.engine;
+    // An engine that is there for the link, but whose page never opens: no Chromium here.
+    boolean[] first = {true};
+    DeviceBrowser.engine =
+        () -> {
+          if (first[0]) {
+            first[0] = false;
+            return null;
+          }
+          throw new IllegalStateException("no page in this test");
+        };
+    try {
+      System.setProperty(ScriptBrowser.PROPERTY, DeviceBrowser.DEVICE);
+      Protocol protocol = Protocol.create();
+      Navigator navigator = new Navigator(app, protocol);
+      DeviceBrowser browser = DeviceBrowser.installIfEnabled(app, protocol, navigator);
+      Requester requester = new Requester();
+      navigator.startHome(
+          requester,
+          new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(app, Requester.class)));
+      // An implicit link, as the app starts it: the browser's screen runs an explicit copy.
+      Intent link =
+          new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/sign-in"))
+              .addCategory(Intent.CATEGORY_BROWSABLE);
+      requester.startActivityForResult(link, 42);
+      org.robolectric.Shadows.shadowOf(app).clearNextStartedActivities();
+
+      assertTrue(browser.handle(link, 42, requester));
+      navigator.finishTop(android.view.Display.DEFAULT_DISPLAY);
+
+      assertEquals(42, requester.requestCode);
+      assertEquals(android.app.Activity.RESULT_CANCELED, requester.resultCode);
+    } finally {
+      DeviceBrowser.engine = before;
+      System.clearProperty(ScriptBrowser.PROPERTY);
+    }
+  }
+
   @Test
   public void theBrowserActivityTakesEveryConfigurationChange() throws Exception {
     ActivityInfo info = app.getPackageManager().getActivityInfo(DeviceBrowser.ACTIVITY, 0);

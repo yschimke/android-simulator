@@ -444,7 +444,9 @@ final class ChromiumTab implements AutoCloseable {
    */
   private void external(String target, boolean guarded) {
     if (target == null || target.isEmpty() || BrowserUrls.isWeb(target)) return;
-    synchronized (this) {
+    // Not the tab's monitor: this runs on the socket's thread, which must stay free to deliver the
+    // answer a caller holding that monitor (resize) waits for.
+    synchronized (guardLock) {
       if (guarded) {
         lastGuarded = target;
       } else if (target.equals(lastGuarded)) {
@@ -455,6 +457,7 @@ final class ChromiumTab implements AutoCloseable {
     listener.external(target);
   }
 
+  private final Object guardLock = new Object();
   private String lastGuarded;
 
   /**

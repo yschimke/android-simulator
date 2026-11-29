@@ -153,7 +153,8 @@ public final class BrowserActivity extends Activity implements ChromiumTab.Liste
               () -> {
                 try {
                   ChromiumTab opened =
-                      ChromiumTab.open(Chromium.shared(), this, cssWidth, cssHeight, density);
+                      ChromiumTab.open(
+                          DeviceBrowser.engine.start(), this, cssWidth, cssHeight, density);
                   tab = opened;
                   if (isDestroyed()) {
                     opened.close();
