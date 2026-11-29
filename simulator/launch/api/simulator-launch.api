@@ -16,6 +16,8 @@ public final class ee/schimke/composeai/simulator/launch/ApkConversionCache$Comp
 	public final fun converterStamp (Ljava/util/List;Ljava/io/File;)Ljava/lang/String;
 	public final fun getSHARED_LIBRARY_PACKAGES ()Ljava/util/List;
 	public final fun indexOf (Ljava/io/File;)Ljava/io/File;
+	public final fun platformOf (Ljava/io/File;)Ljava/lang/String;
+	public final fun portableConverterStamp (Ljava/util/List;)Ljava/lang/String;
 	public final fun rememberedSha256 (Ljava/io/File;)Ljava/lang/String;
 	public final fun sha256 (Ljava/io/File;)Ljava/lang/String;
 }

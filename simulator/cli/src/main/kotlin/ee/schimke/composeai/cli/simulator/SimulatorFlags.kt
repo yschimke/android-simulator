@@ -80,6 +80,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--browser",
     "--webview",
     "--build-dir",
+    "--bundle-out",
     "--complication",
     "--control",
     "--coverage-out",

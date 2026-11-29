@@ -1,0 +1,62 @@
+// The device's Settings, `com.android.settings`: a real app standing in for the one an emulator
+// comes with. It shows the screens apps open with `Settings.ACTION_*` (an app's details, its
+// notifications and channels, the permission screens it asks for, and the rest by name), and the
+// installed apps. The radio and home screens stay the simulator's own (a `systemUi` event), so it
+// does not declare them. The release bundles it into `lib-apps/`
+// (`:simulator-cli:stageSystemApps`).
+plugins {
+  id("composeai.base-conventions")
+  alias(libs.plugins.android.application)
+  alias(libs.plugins.compose.compiler)
+}
+
+android {
+  namespace = "ee.schimke.composeai.systemapps.settings"
+  // Compose 1.12 (the stable BOM) publishes minCompileSdk 37 metadata.
+  compileSdk = 37
+  buildFeatures { compose = true }
+
+  defaultConfig {
+    applicationId = "com.android.settings"
+    minSdk = 26
+    targetSdk = 36
+    versionCode = 1
+    versionName = "1.0"
+  }
+  buildTypes {
+    getByName("release") {
+      // Not shrunk: the simulator's converter does not yet translate every R8-optimised Compose
+      // method (a VerifyError, "Call to wrong <init> method"). Signed with the debug key, as a
+      // simulator checks no signature but reports it.
+      isMinifyEnabled = false
+      signingConfig = signingConfigs.getByName("debug")
+    }
+  }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
+  packaging { resources { excludes += "META-INF/*" } }
+}
+
+dependencies {
+  implementation(platform(libs.compose.bom.stable))
+  implementation(libs.compose.ui)
+  implementation(libs.compose.foundation)
+  implementation(libs.compose.material3)
+  implementation(libs.activity.compose)
+}
+
+// The release APK, for `:simulator-cli:stageSystemApps` to bundle into the release's `lib-apps/`.
+val systemApp =
+  configurations.create("systemApp") {
+    isCanBeConsumed = true
+    isCanBeResolved = false
+  }
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+  artifacts.add(
+    systemApp.name,
+    variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK),
+  )
+}

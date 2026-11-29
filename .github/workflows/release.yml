@@ -102,6 +102,14 @@ jobs:
       - name: Derive version from tag
         run: echo "SIMULATOR_VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
+      # The simulator's converter, which bundles the system apps into lib-apps/: Java 21. Gradle
+      # itself runs on 17, set up after it.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: jdk21
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -132,7 +140,9 @@ jobs:
           cache-read-only: true
 
       - name: Build the distribution
-        run: ./gradlew :simulator-cli:distTar
+        env:
+          COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
+        run: ./gradlew :simulator-cli:distTar -Pandroid-simulator.systemApps=true
 
       - name: Upload the distribution
         run: >-
