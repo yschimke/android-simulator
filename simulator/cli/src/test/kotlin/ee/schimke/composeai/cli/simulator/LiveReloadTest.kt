@@ -394,4 +394,39 @@ class LiveReloadTest {
       AndroidSimulatorCommand.outlivesExits(project = false, control = true, live = false),
     )
   }
+
+  @Test
+  fun `assembleWith builds phone and watch modules in one Gradle invocation`() = fixture { root ->
+    val project = File(root, "proj").apply { mkdirs() }
+    val phoneApk = project.write("androidApp/build/outputs/apk/debug/androidApp-debug.apk", "phone")
+    val watchApk = project.write("wearApp/build/outputs/apk/debug/wearApp-debug.apk", "watch")
+    val ran = mutableListOf<List<String>>()
+    val phone =
+      LiveReload(
+        projectDir = project,
+        module = ":androidApp",
+        variant = "debug",
+        gradleArguments = emptyList(),
+        workDir = File(root, "work-phone"),
+        log = {},
+        runner = { tasks ->
+          ran += tasks
+          LiveReload.Build(ok = true, ms = 10, tasks = tasks, errors = emptyList())
+        },
+      )
+    val watch =
+      LiveReload(
+        projectDir = project,
+        module = ":wearApp",
+        variant = "debug",
+        gradleArguments = emptyList(),
+        workDir = File(root, "work-watch"),
+        log = {},
+      )
+    val (build, built) = phone.assembleWith(watch)
+    assertTrue(build.ok)
+    assertEquals(listOf(listOf(":androidApp:assembleDebug", ":wearApp:assembleDebug")), ran)
+    assertEquals(phoneApk, built.first)
+    assertEquals(watchApk, built.second)
+  }
 }

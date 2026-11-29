@@ -100,6 +100,12 @@ internal class LiveReload(
     return build to if (build.ok) findApk() else null
   }
 
+  /** Builds this module and [other] in a single Gradle invocation (for `--pair-module`). */
+  fun assembleWith(other: LiveReload): Pair<Build, Pair<File?, File?>> {
+    val build = run(listOf(assembleTask, other.assembleTask))
+    return build to if (build.ok) findApk() to other.findApk() else null to null
+  }
+
   /** The variant's APK under the module's `build/outputs/apk/`. */
   fun findApk(): File? {
     val root =
