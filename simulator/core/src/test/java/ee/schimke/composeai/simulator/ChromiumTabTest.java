@@ -34,7 +34,8 @@ public class ChromiumTabTest {
           + " style='display:block;width:300px;height:60px'"
           + " onclick=\"location.href='myapp://cb?x=1'\">Log in</button><a id=redirect"
           + " href='/redirect' style='display:block;height:60px'>Redirected</a><a id=next"
-          + " href='/next' style='display:block;height:60px'>Next page</a><a id=app"
+          + " href='/next' style='display:block;height:60px'>Next page</a><a id=again"
+          + " href='/again' style='display:block;height:60px'>Same again</a><a id=app"
           + " href='intent://cb#Intent;scheme=myapp;end' style='display:block;height:60px'>Open"
           + " app</a><div style='height:3000px'></div></body></html>";
 
@@ -54,6 +55,12 @@ public class ChromiumTabTest {
         "/redirect",
         exchange -> {
           exchange.getResponseHeaders().add("Location", "myapp://cb?x=2");
+          respond(exchange, 302, "");
+        });
+    server.createContext(
+        "/again",
+        exchange -> {
+          exchange.getResponseHeaders().add("Location", "myapp://cb?x=1");
           respond(exchange, 302, "");
         });
     server.start();
@@ -201,6 +208,19 @@ public class ChromiumTabTest {
       assertEquals("myapp://cb?x=2", recorder.external.poll(10, TimeUnit.SECONDS));
       tapOn(tab, element(tab, "Next page"));
       awaitNavigated(recorder, "Next");
+    }
+  }
+
+  @Test
+  public void aServerRedirectToTheUrlALinkReachedIsHandedToTheDeviceToo() throws Exception {
+    // The device refused the link (nothing to do here: the page stays either way); a server's
+    // redirect to the same URL is another navigation, failed in Chromium, so it must come too.
+    Recorder recorder = new Recorder();
+    try (ChromiumTab tab = load(recorder)) {
+      tapOn(tab, element(tab, "Log in"));
+      assertEquals("myapp://cb?x=1", recorder.external.poll(10, TimeUnit.SECONDS));
+      tapOn(tab, element(tab, "Same again"));
+      assertEquals("myapp://cb?x=1", recorder.external.poll(10, TimeUnit.SECONDS));
     }
   }
 

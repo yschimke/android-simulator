@@ -140,12 +140,19 @@ public final class ExternalNavigations implements AutoCloseable {
           JSONObject request = params.optJSONObject("request");
           boolean document =
               "Document".equals(params.optString("type")) || params.has("redirectResponse");
-          if (request != null && document) {
-            report(
-                request.optString("url") + request.optString("urlFragment", ""), Source.REQUEST);
+          if (request == null || !document) break;
+          String url = request.optString("url") + request.optString("urlFragment", "");
+          if (WebSchemes.isWeb(url)) {
+            // A document the browser loads: a new navigation, whatever its redirects reach.
+            newNavigation();
+          } else {
+            report(url, Source.REQUEST);
           }
           break;
         }
+      case "Page.frameNavigated":
+        newNavigation();
+        break;
       default:
         break;
     }
@@ -181,11 +188,23 @@ public final class ExternalNavigations implements AutoCloseable {
     return null;
   }
 
+  /**
+   * A web document started loading or committed: what is reported next is another navigation's,
+   * even to the URL reported last (a link to {@code myapp://cb}, then a server's redirect there).
+   */
+  private void newNavigation() {
+    synchronized (lock) {
+      lastUrl = null;
+      lastSources.clear();
+    }
+  }
+
   private void report(String url, Source source) {
     if (url == null || url.isEmpty() || WebSchemes.isWeb(url)) return;
     synchronized (lock) {
       // One navigation, seen again by another of the sources: not a second. A source seeing the
-      // same URL again is the page navigating to it again.
+      // same URL again is the page navigating to it again, and a web document in between
+      // (newNavigation) starts another navigation.
       if (url.equals(lastUrl) && !lastSources.contains(source)) {
         lastSources.add(source);
         return;
