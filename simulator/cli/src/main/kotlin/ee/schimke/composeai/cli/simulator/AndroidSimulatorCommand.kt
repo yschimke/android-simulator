@@ -2027,6 +2027,10 @@ class AndroidSimulatorCommand(
                     },
                   "composeai.simulator.device.sdcard" to sdcards.getValue(app.device).path,
                 ) +
+                // Every app's components in its one simulator: another app's are reached there.
+                (if ("--one-process" in args)
+                  mapOf("composeai.simulator.device.oneProcess" to "true")
+                else emptyMap()) +
                 // What the device's lazy apps told when they last ran: their labels and icons.
                 (if (appDir != null && topology.any { it.device == app.device && it.lazy })
                   mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)

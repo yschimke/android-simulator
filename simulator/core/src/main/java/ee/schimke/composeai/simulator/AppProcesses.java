@@ -39,6 +39,20 @@ public final class AppProcesses {
   /** The app's processes, comma-separated, its default one first: set when it has several. */
   static final String PROCESSES_PROPERTY = "composeai.simulator.processes";
 
+  /** Set when the device runs every app's components in its one JVM (--one-process). */
+  static final String ONE_PROCESS_PROPERTY = "composeai.simulator.device.oneProcess";
+
+  /**
+   * The bus address of another app's component [info], of package [pkg]: the process it declares
+   * when that is not the app's default one and the device runs processes apart; [pkg] otherwise.
+   */
+  static String peerAddress(android.content.pm.ComponentInfo info, String pkg) {
+    if (info == null || Boolean.getBoolean(ONE_PROCESS_PROPERTY)) return pkg;
+    String process = info.processName;
+    String main = info.applicationInfo == null ? null : info.applicationInfo.processName;
+    return process != null && !process.equals(pkg) && !process.equals(main) ? process : pkg;
+  }
+
   /** The data directory the app's processes share. */
   static final String DATA_PROPERTY = "composeai.simulator.process.data";
 

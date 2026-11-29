@@ -164,7 +164,7 @@ public final class PendingIntentTokens {
       }
       id = known;
     }
-    return DeviceBus.self() + "\u0001" + LIFE + "\u0001" + id;
+    return DeviceBus.address() + "\u0001" + LIFE + "\u0001" + id;
   }
 
   /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
@@ -172,7 +172,7 @@ public final class PendingIntentTokens {
     Token parsed = Token.parse(token);
     String owner = parsed.owner;
     long id = parsed.id;
-    if (owner.equals(DeviceBus.self()) && LIFE.equals(parsed.life)) {
+    if (owner.equals(DeviceBus.address()) && LIFE.equals(parsed.life)) {
       PendingIntent own = exported.get(id);
       if (own != null) return own;
     }
@@ -277,6 +277,8 @@ public final class PendingIntentTokens {
       JSONObject answer;
       try {
         // The creating app answers at once, before it sends: whether it still holds the intent.
+        // One still starting (on the bus before it serves) is waited for first.
+        DeviceBus.awaitRunning(owner);
         answer =
             DeviceBus.request(
                     owner,

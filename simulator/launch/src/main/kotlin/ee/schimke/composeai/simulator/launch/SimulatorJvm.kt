@@ -63,6 +63,13 @@ public object SimulatorJvm {
   /** The device's other apps' APKs, path-separated: each app reads the others' manifests. */
   public const val PROPERTY_DEVICE_PEERS: String = "composeai.simulator.device.peers"
 
+  /**
+   * Set when the device runs every app's components in its one JVM
+   * ([AppSimulatorLaunch.oneProcess], `--one-process`): another app's component declared in another
+   * of its processes is reached at that app, not at a process that never starts.
+   */
+  public const val PROPERTY_DEVICE_ONE_PROCESS: String = "composeai.simulator.device.oneProcess"
+
   /** The app's processes, comma-separated, its default one first, when it has several. */
   public const val PROPERTY_PROCESSES: String = "composeai.simulator.processes"
 

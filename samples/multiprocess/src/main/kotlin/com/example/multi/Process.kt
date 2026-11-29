@@ -36,7 +36,24 @@ class MultiApp : Application() {
     log(this, "onCreate ${getProcessName()}")
     // From the main process's own startup: the service runs in :remote all the same.
     if (getProcessName() == packageName) {
-      startService(Intent(this, StartupService::class.java))
+      // A PendingIntent made before this process is on the device's bus, which :remote sends back.
+      registerReceiver(
+        object : BroadcastReceiver() {
+          override fun onReceive(context: Context, intent: Intent) {
+            log(context, "startup pending heard in ${Application.getProcessName()}")
+          }
+        },
+        android.content.IntentFilter("com.example.multi.STARTUP_PENDING"),
+        RECEIVER_NOT_EXPORTED,
+      )
+      val pending =
+        android.app.PendingIntent.getBroadcast(
+          this,
+          0,
+          Intent("com.example.multi.STARTUP_PENDING").setPackage(packageName),
+          android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+      startService(Intent(this, StartupService::class.java).putExtra("pending", pending))
       // ...and asks :remote's provider, which answers at once, before this process has started.
       val where = runCatching {
         contentResolver
@@ -53,6 +70,11 @@ class MultiApp : Application() {
 class StartupService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     log(this, "StartupService ${Application.getProcessName()}")
+    try {
+      intent?.getParcelableExtra("pending", android.app.PendingIntent::class.java)?.send()
+    } catch (e: android.app.PendingIntent.CanceledException) {
+      log(this, "startup pending cancelled: $e")
+    }
     stopSelf(startId)
     return START_NOT_STICKY
   }

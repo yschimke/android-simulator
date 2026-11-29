@@ -110,20 +110,22 @@ public final class DeviceBus {
     // Answered as soon as this app is on the bus: an app that waits for another to be running
     // (one the CLI starts on demand, --apps) asks it this first.
     ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
-    connected.send(
+    JSONObject hello =
         new Protocol.Json()
             .put("type", "hello")
             .put("from", packageName)
             .put("pid", PID)
             .put("pkg", ownPackage)
-            .object()
-            .toString());
+            .object();
+    markEarly(hello);
+    connected.send(hello.toString());
     // Then what this app sent before it joined, from it, and only then anything else.
     synchronized (held) {
       for (JSONObject frame : held) {
         try {
           // One made before this app knew its address (from its Application.onCreate).
           if (frame.isNull("from")) frame.put("from", packageName).put("pkg", ownPackage);
+          markEarly(frame);
         } catch (JSONException e) {
           throw new IllegalStateException(e);
         }
@@ -132,6 +134,19 @@ public final class DeviceBus {
       held.clear();
       link = connected;
       joining = false;
+    }
+  }
+
+  /**
+   * Marks [frame] as sent before this app serves: the others do not take it for running from it,
+   * so they ping it first, and the ping waits until it serves.
+   */
+  private static void markEarly(JSONObject frame) {
+    if (!earlyJoin) return;
+    try {
+      frame.put("early", true);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
     }
   }
 
@@ -317,6 +332,15 @@ public final class DeviceBus {
     return self;
   }
 
+  /**
+   * The address this app has, or will have once it joins: a token made before that (an intent
+   * its Application.onCreate sends another process) names it, not null.
+   */
+  static String address() {
+    String joined = self;
+    return joined != null ? joined : String.valueOf(AppProcesses.busAddress());
+  }
+
   /** Hears the other apps' broadcasts of [event] from now on. */
   static void onBroadcast(String event, Listener listener) {
     listeners.put(event, listener);
@@ -365,6 +389,7 @@ public final class DeviceBus {
             .put("op", op)
             .put("body", body)
             .object();
+    markEarly(frame);
     if (link == null) {
       synchronized (held) {
         if (link == null) {
@@ -392,6 +417,7 @@ public final class DeviceBus {
   private static boolean joining;
 
   private static void send(JSONObject frame) {
+    markEarly(frame);
     DataLayerLink current = link;
     if (current == null) {
       synchronized (held) {
@@ -438,7 +464,8 @@ public final class DeviceBus {
       if (frame.has("pid")) pids.put(sender, frame.optInt("pid"));
       String pkg = frame.optString("pkg", null);
       if (pkg != null && !pkg.isEmpty()) packages.put(sender, pkg);
-      if (running.add(sender)) AppProcesses.refresh();
+      // One that joined early, before it serves, is not running yet: a call into it pings first.
+      if (!frame.optBoolean("early") && running.add(sender)) AppProcesses.refresh();
     }
     if (type.equals("broadcast") || type.equals("request")) {
       synchronized (early) {

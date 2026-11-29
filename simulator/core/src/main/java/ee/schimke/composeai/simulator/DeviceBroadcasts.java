@@ -341,10 +341,13 @@ public final class DeviceBroadcasts {
     for (ResolveInfo info : app.getPackageManager().queryBroadcastReceivers(intent, 0)) {
       ActivityInfo receiver = info.activityInfo;
       if (receiver == null || !pkg.equals(receiver.packageName)) continue;
-      String process = receiver.processName;
-      String main =
-          receiver.applicationInfo == null ? null : receiver.applicationInfo.processName;
-      if (process != null && !process.equals(pkg) && !process.equals(main)) out.add(process);
+      out.add(AppProcesses.peerAddress(receiver, pkg));
+    }
+    // One naming the package but no receiver: also its running processes' runtime receivers.
+    if (intent.getComponent() == null) {
+      for (String address : DeviceBus.runningPeers()) {
+        if (pkg.equals(DeviceBus.packageOf(address))) out.add(address);
+      }
     }
     return new ArrayList<>(out);
   }

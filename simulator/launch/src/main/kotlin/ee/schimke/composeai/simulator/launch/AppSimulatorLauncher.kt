@@ -599,6 +599,7 @@ public object AppSimulatorLauncher {
                   .distinct(),
               sdcard = sdcardOf.getValue(device),
               background = i !in firsts,
+              oneProcess = launch.oneProcess,
             )
           } ?: emptyMap()) +
             (processData[device to apk]?.let { data ->
@@ -724,8 +725,10 @@ public object AppSimulatorLauncher {
     peers: List<File>,
     sdcard: File,
     background: Boolean,
+    oneProcess: Boolean = false,
   ): Map<String, String> = buildMap {
     put(SimulatorJvm.PROPERTY_DEVICE_BUS, busPort.toString())
+    if (oneProcess) put(SimulatorJvm.PROPERTY_DEVICE_ONE_PROCESS, "true")
     put(SimulatorJvm.PROPERTY_DEVICE_PEERS, peers.joinToString(File.pathSeparator) { it.path })
     put(SimulatorJvm.PROPERTY_DEVICE_SDCARD, sdcard.path)
     if (background) {

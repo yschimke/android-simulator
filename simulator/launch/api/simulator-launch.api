@@ -201,6 +201,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DATALAYER_NODE Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_BACKGROUND Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_BUS Ljava/lang/String;
+	public static final field PROPERTY_DEVICE_ONE_PROCESS Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_PEERS Ljava/lang/String;
 	public static final field PROPERTY_DEVICE_SDCARD Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;

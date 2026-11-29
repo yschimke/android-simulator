@@ -235,7 +235,7 @@ final class BinderParcels {
       }
       id = known;
     }
-    return TOKEN + String.valueOf(DeviceBus.self()) + "\u0001" + DeviceBus.LIFE + "\u0001" + id;
+    return TOKEN + DeviceBus.address() + "\u0001" + DeviceBus.LIFE + "\u0001" + id;
   }
 
   /** The lives of the apps and processes that died: their tokens name dead binders from now on. */
@@ -248,7 +248,7 @@ final class BinderParcels {
     String owner = rest.substring(0, middle);
     String life = rest.substring(middle + 1, last);
     long id = Long.parseLong(rest.substring(last + 1));
-    if (owner.equals(String.valueOf(DeviceBus.self())) && life.equals(DeviceBus.LIFE)) {
+    if (owner.equals(DeviceBus.address()) && life.equals(DeviceBus.LIFE)) {
       IBinder own = exported.get(id);
       if (own != null) return own;
     }

@@ -121,6 +121,10 @@ class MainActivity : Activity() {
             val lines = File(filesDir, "processes.log").readLines()
             require("StartupService $remoteName" in lines) { "$lines" }
           }
+          check("a PendingIntent from Application.onCreate comes back from :remote") {
+            val lines = File(filesDir, "processes.log").readLines()
+            require("startup pending heard in $packageName" in lines) { "$lines" }
+          }
           check("a provider in :remote answers Application.onCreate") {
             val lines = File(filesDir, "processes.log").readLines()
             require("startup provider $remoteName" in lines) { "$lines" }
