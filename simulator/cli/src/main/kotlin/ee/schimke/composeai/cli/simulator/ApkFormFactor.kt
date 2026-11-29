@@ -43,16 +43,19 @@ internal enum class ApkFormFactor(
   WEAR("wear", "w227dp-h227dp-round-watch-xhdpi"),
 
   /**
-   * The AI-glasses display the Glimmer previews use: 960×720 px at density 1.0, Glimmer's 30
-   * pixels-per-degree calibration (`samples/xr-glimmer`'s `AI_GLASSES_DEVICE_SPEC`).
+   * The AI glasses' projected display as the AI glasses emulator gives it to a projected activity:
+   * 450×394 px at 160 dpi, `small`, landscape and `night`, with a `dpad` navigation (Glasses Core's
+   * virtual D-pad and navigation touchpad). The Glimmer previews' `AI_GLASSES_DEVICE_SPEC`
+   * (960×720) is larger than the emulator's display.
    */
-  GLIMMER("glimmer", "w960dp-h720dp-land-mdpi"),
+  GLIMMER("glimmer", "w450dp-h394dp-small-land-night-mdpi-finger-dpad"),
 
   /**
-   * A home-space panel: Android XR's default 2D panel for an app, 1024×720dp, at density 1.0 so it
-   * fits on a laptop screen.
+   * A Home Space panel as the Android XR emulator opens an app's: a freeform 1024×640dp window
+   * (2048×1280 px) at the headset's 320 dpi, `large`, landscape and `night`. Full Space keeps the
+   * same configuration.
    */
-  XR("xr", "w1024dp-h720dp-land-mdpi"),
+  XR("xr", "w1024dp-h640dp-large-land-night-xhdpi"),
 
   /**
    * A car's centre display: the Android Automotive OS emulator's 1024×768 landscape panel at
