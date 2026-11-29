@@ -72,7 +72,7 @@ public class WebViewLifecycleTest {
 
   private static JSONArray pages() {
     try {
-      return WebViews.command(new JSONObject()).getJSONArray("pages");
+      return WebViews.command(new JSONObject()).getJSONArray("tabs");
     } catch (Exception e) {
       throw new AssertionError(e);
     }
@@ -81,14 +81,14 @@ public class WebViewLifecycleTest {
   private static JSONObject page(int id) {
     JSONArray pages = pages();
     for (int i = 0; i < pages.length(); i++) {
-      if (pages.optJSONObject(i).optInt("id") == id) return pages.optJSONObject(i);
+      if (pages.optJSONObject(i).optInt("tab") == id) return pages.optJSONObject(i);
     }
     return null;
   }
 
   private static int newest() {
     JSONArray pages = pages();
-    return pages.optJSONObject(pages.length() - 1).optInt("id");
+    return pages.optJSONObject(pages.length() - 1).optInt("tab");
   }
 
   @Test

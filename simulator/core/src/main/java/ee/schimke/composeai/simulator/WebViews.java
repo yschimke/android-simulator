@@ -131,7 +131,7 @@ public final class WebViews {
   /** WebView [id] was collected without {@code destroy()}: its page has closed. */
   static void collected(int id) {
     JSONObject body = new JSONObject();
-    put(body, "id", id);
+    put(body, "tab", id);
     put(body, "collected", true);
     event("closed", body);
   }
@@ -148,7 +148,7 @@ public final class WebViews {
    */
   static JSONObject command(JSONObject c) throws Exception {
     if (c.has("eval")) {
-      WebViewProviderHandler page = page(c.optInt("id", -1));
+      WebViewProviderHandler page = page(c.optInt("tab", -1));
       String value = page.evaluateNow(c.getString("eval"), c.optLong("timeoutMs", 10_000));
       JSONObject result = page.describe();
       result.put("result", value);
@@ -156,7 +156,7 @@ public final class WebViews {
     }
     JSONArray pages = new JSONArray();
     for (WebViewProviderHandler page : pages()) pages.put(page.state());
-    JSONObject state = new JSONObject().put("pages", pages);
+    JSONObject state = new JSONObject().put("tabs", pages).put("pages", pages);
     state.put("available", unavailable == null);
     if (unavailable != null) state.put("error", unavailable);
     return state;

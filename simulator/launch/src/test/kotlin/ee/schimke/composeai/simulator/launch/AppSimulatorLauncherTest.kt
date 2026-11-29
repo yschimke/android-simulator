@@ -119,7 +119,7 @@ class AppSimulatorLauncherTest {
           File("/c.jar"),
           hubPort = null,
           robolectricProperties = emptyMap(),
-        )
+        ),
       )[SimulatorJvm.PROPERTY_WEBVIEW]
     val apks = mapOf(AppSimulatorDevice.PHONE to File("/a.apk"))
     assertEquals("none", webview(AppSimulatorLaunch(apks, webview = "none")))

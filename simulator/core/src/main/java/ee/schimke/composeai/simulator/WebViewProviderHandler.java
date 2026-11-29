@@ -737,6 +737,15 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
     if (bridged == null) throw new IllegalStateException("no interface " + message.optString("o"));
     String name = message.optString("m");
     JSONArray args = message.optJSONArray("a");
+    // Which method the page called, never its arguments (a token, a message of the app's).
+    String object = message.optString("o");
+    main.post(
+        () -> {
+          JSONObject body = describe();
+          put(body, "interface", object);
+          put(body, "method", name);
+          WebViews.event("bridge", body);
+        });
     int count = args == null ? 0 : args.length();
     for (Method method : bridged.object.getClass().getMethods()) {
       if (!method.getName().equals(name) || method.getParameterCount() != count) continue;
@@ -1541,7 +1550,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
   /** {@code id}, {@code url} and {@code title} of the page, and the view's state. */
   JSONObject describe() {
     JSONObject json = new JSONObject();
-    put(json, "id", id);
+    put(json, "tab", id);
     put(json, "url", url == null ? JSONObject.NULL : url);
     if (!title.isEmpty()) put(json, "title", title);
     return json;
