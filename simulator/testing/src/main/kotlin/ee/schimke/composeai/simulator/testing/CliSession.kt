@@ -94,6 +94,9 @@ public class CliSession(
     val deadline = System.currentTimeMillis() + timeoutMillis
     synchronized(readyLock) {
       while (!isReady()) {
+        check(unsupported.isEmpty()) {
+          "a CliSession drives the phone and the watch; this launch has ${unsupported.joinToString()}"
+        }
         val left = deadline - System.currentTimeMillis()
         if (left <= 0 || !process.isAlive) return false
         (readyLock as Object).wait(minOf(left, 500))
@@ -109,9 +112,12 @@ public class CliSession(
       readyByName.keys.containsAll(names.distinctBy { it.substringBefore('/') })
     } ?: (ready.size >= guessed.size)
 
+  // Only an [unsupported] launch has a device of another name, and it fails awaitReady.
   private fun deviceNamed(id: String): AppSimulatorDevice =
-    AppSimulatorDevice.entries.firstOrNull { it.id == id }
-      ?: if (id.startsWith("watch")) AppSimulatorDevice.WATCH else AppSimulatorDevice.PHONE
+    AppSimulatorDevice.entries.firstOrNull { it.id == id } ?: AppSimulatorDevice.PHONE
+
+  /** The launch's device names that are no [AppSimulatorDevice] (`watch-2`, `tablet`). */
+  @Volatile private var unsupported: List<String> = emptyList()
 
   override fun command(
     device: AppSimulatorDevice,
@@ -226,7 +232,9 @@ public class CliSession(
               }
             if (!names.isNullOrEmpty()) {
               appNames += names.filter { '/' in it }
+              val ids = AppSimulatorDevice.entries.map { it.id }.toSet()
               synchronized(readyLock) {
+                unsupported = names.map { it.substringBefore('/') }.distinct().filter { it !in ids }
                 launched = names
                 (readyLock as Object).notifyAll()
               }

@@ -202,6 +202,22 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aLaunchWithADeviceThatIsNeitherPhoneNorWatchFailsWaitingForReady() {
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        "import json, sys, time\n" +
+          "print(json.dumps({'event': 'launch', 'apps': ['phone', 'watch-2']}), flush=True)\n" +
+          "time.sleep(3)",
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      val failure = assertFailsWith<IllegalStateException> { session.awaitReady(10_000) }
+      assertTrue("watch-2" in failure.message!!, failure.message)
+    }
+  }
+
+  @Test
   fun aCheckNameThatIsNoCheckFails() {
     CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
     CommonChecks.requireKnown(null)
