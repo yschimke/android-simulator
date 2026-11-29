@@ -61,6 +61,10 @@ final class SystemApps {
   /** {@code ContactsContract.QuickContact.ACTION_QUICK_CONTACT}. */
   static final String ACTION_QUICK_CONTACT = "android.provider.action.QUICK_CONTACT";
 
+  /** The stand-ins installed on this device: a real app of one of these names is not one. */
+  private static final java.util.Set<String> STAND_INS =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+
   private static final String[] ANY_TYPE = {"*/*"};
   private static final String[] NONE = {};
   private static final String[] CONTENT = {"content"};
@@ -173,28 +177,18 @@ final class SystemApps {
     if (SystemImageProfile.current().hasGms()) installMaps(packages, manager);
   }
 
-  /** Whether [packageName] is one of these, which run nothing. */
+  /**
+   * Whether [packageName] is one of these stand-ins, which run nothing: one this device installed,
+   * not a real app of the same name (the app itself, or one of the device's other apps).
+   */
   static boolean isSystemApp(String packageName) {
-    switch (packageName) {
-      case DOCUMENTS:
-      case MEDIA:
-      case CAMERA:
-      case RESOLVER:
-      case BROWSER:
-      case DIALER:
-      case EMAIL:
-      case SETTINGS:
-      case CONTACTS:
-      case MESSAGING:
-      case CALENDAR:
-      case CLOCK:
-      case GALLERY:
-      case MAPS:
-      case STORE:
-        return true;
-      default:
-        return false;
-    }
+    return packageName != null && STAND_INS.contains(packageName);
+  }
+
+  /** Records that [pkg] is a stand-in on this device ({@code PlayServicesPackages}' store). */
+  static void standIn(String pkg, boolean installed) {
+    if (installed) STAND_INS.add(pkg);
+    else STAND_INS.remove(pkg);
   }
 
   /**
@@ -422,7 +416,7 @@ final class SystemApps {
   /**
    * Installs [pkg] as a system app signed with the platform key, with the activity [name] and its
    * [filters], unless a package of that name is already installed: one of the device's other apps,
-   * which is the real thing. Settings is the exception, as it is seeded with no components.
+   * which is the real thing. Only an installed stand-in counts as one ({@link #isSystemApp}).
    */
   private static void activity(
       ShadowPackageManager packages,
@@ -430,7 +424,7 @@ final class SystemApps {
       String pkg,
       String name,
       IntentFilter... filters) {
-    if (!pkg.equals(SETTINGS) && installed(manager, pkg)) return;
+    if (installed(manager, pkg)) return;
     ApplicationInfo application = new ApplicationInfo();
     application.packageName = pkg;
     application.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
@@ -443,6 +437,7 @@ final class SystemApps {
     PackageSignatures.apply(info, ApkSigners.platform());
     packages.installPackage(info);
     addActivity(packages, application, new ComponentName(pkg, name), filters);
+    STAND_INS.add(pkg);
   }
 
   /** Adds the exported activity [component] of [application], with [filters] and no others. */

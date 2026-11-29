@@ -36,6 +36,7 @@ final class PlayServicesPackages {
     ShadowPackageManager packages = Shadow.extract(context.getPackageManager());
     if (!PlayServices.installed()) {
       packages.removeActivity(STORE_ACTIVITY);
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, false);
       packages.removePackage(PlayServices.GMS_PACKAGE);
       packages.removePackage(PlayServices.STORE_PACKAGE);
       return;
@@ -55,8 +56,10 @@ final class PlayServicesPackages {
               true);
       packages.installPackage(store);
       SystemApps.addActivity(packages, store.applicationInfo, STORE_ACTIVITY, marketFilter());
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, true);
     } else {
       packages.removeActivity(STORE_ACTIVITY);
+      SystemApps.standIn(PlayServices.STORE_PACKAGE, false);
       packages.removePackage(PlayServices.STORE_PACKAGE);
     }
     // installPackage leaves the enabled setting as it was; disabled is that setting on a device.
