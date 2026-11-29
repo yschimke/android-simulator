@@ -113,9 +113,9 @@ by the clients, so a manual run, a scenario and a test start from the same setup
   plus onboarding of owner, `core_config` and `analytics`), or Confetti's Firebase emulator. A
   fixture can name a service with its start, readiness and setup steps, or point at a peer that
   runs one.
-- **The browser mode** (`--browser device|script|host|none`) is settable from a fixture; unset, the
-  launch's default applies (`device` for a driven launch, `none` for unattended runs and
-  `--desktop`, #113).
+- **The browser mode** (`--browser device|script|host|none`) is settable from a fixture
+  (`launch: { browser: … }`, #117); an explicit flag still wins, and unset, the launch's default
+  applies (`device` for a driven launch, `none` for unattended runs and `--desktop`, #113).
 
 **Depends**: nothing. **Done when**: `--devices` applies a file covering each kind; documented;
 tested in `:simulator-host` or `:simulator-cli`.
@@ -267,9 +267,9 @@ For each app (MeshCore, Cadence, Confetti, Home Assistant):
 
 App-specific scenarios:
 - **Terrazzo:** sign in → backup → restore → zero-tap, on a real Home Assistant instance and
-  `--browser host` (or `script`): homeassistant-remotecompose#1827 (`simulator/`, on
-  `android_simulator`, with a reinstall control), green in CI on a stock runner. It can replace `:app-container-tests`'
-  `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
+  `--browser host` (or `script`): in review, homeassistant-remotecompose#1827 (`simulator/`, on
+  `android_simulator`, with a reinstall control), green in CI on a stock runner. It can replace
+  `:app-container-tests`' `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
 - **Home Assistant Companion (home-assistant/android):** once T10 exists, its frontend in the
   WebView against the same real instance: onboarding and sign-in in the WebView, the external bus
   (`externalApp` V1) authenticating, the dashboard loading.
@@ -357,7 +357,9 @@ external-protocol dialog.
   Chromium: `$COMPOSE_PREVIEW_CHROMIUM`, else the discovery order of T11. On GitHub's Ubuntu
   runners it runs without its sandbox (unprivileged user namespaces are restricted). A browser
   test skips without a Chromium and waits longer than Chromium's own 30 s start budget (#115).
-  `--browser none` keeps a run from starting one, for reproducibility.
+  `--browser none` keeps a run from starting one, for reproducibility. The Python and Kotlin
+  clients launch with `--control stdio`, a driven launch, so a client test gets `device` (and starts
+  a Chromium when one is installed) unless it passes `--browser none` or sets it in its fixture.
 - **Real-app verification**: build the CLI (`./gradlew :simulator-cli:installDist`). Then set:
   - `SIM_CLI` (Python): `simulator/cli/build/install/android-simulator/bin/android-simulator`;
   - `ANDROID_SIMULATOR_HOME` (Kotlin): the distribution root,
