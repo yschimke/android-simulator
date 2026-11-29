@@ -14,8 +14,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,7 +35,7 @@ import java.util.concurrent.Executors;
  * offline and in CI.
  *
  * <p>Tiles are fetched in the background, two at a time, with a {@code User-Agent} naming the
- * simulator, and kept on disk under the simulator's cache (per tile server) and in memory: a tile
+ * simulator, and kept on disk under the simulator's cache (per tile source) and in memory: a tile
  * is fetched once per machine and never again, as OpenStreetMap's tile usage policy asks. When the
  * server refuses (403, 418, 429) fetching stops for ten minutes. A tile not yet loaded
  * draws nothing, and the map redraws when it arrives. Every map that draws tiles shows the
@@ -130,14 +133,30 @@ public final class MapTiles {
     return null;
   }
 
-  /** Where [template]'s tiles are kept: a directory per tile server under [cacheRoot]. */
+  /**
+   * Where [template]'s tiles are kept under [cacheRoot]: a directory per tile source, named for its
+   * host and a hash of the whole template, so two styles on one server never share tiles.
+   */
   static File cacheDir(String template, String cacheRoot) {
     File root =
         cacheRoot != null && !cacheRoot.isBlank()
             ? new File(cacheRoot)
             : new File(System.getProperty("java.io.tmpdir"), "composeai-map-tiles");
     String host = host(template);
-    return new File(root, host == null ? "tiles" : host);
+    return new File(root, (host == null ? "tiles" : host) + "-" + sourceHash(template));
+  }
+
+  /** The first 12 hex digits of [template]'s SHA-256. */
+  static String sourceHash(String template) {
+    try {
+      byte[] digest =
+          MessageDigest.getInstance("SHA-256").digest(template.getBytes(StandardCharsets.UTF_8));
+      StringBuilder hex = new StringBuilder();
+      for (int i = 0; i < 6; i++) hex.append(String.format("%02x", digest[i] & 0xFF));
+      return hex.toString();
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /** [template]'s host, its placeholders taken out (a {s} subdomain is a host too). */
@@ -282,6 +301,8 @@ public final class MapTiles {
     fetcher.execute(
         () -> {
           try {
+            // Queued before the server refused: leave it for after the back-off.
+            if (System.currentTimeMillis() < refusedUntil) return;
             byte[] png = fetch(url(z, x, y));
             File parent = file.getParentFile();
             if (parent != null && (parent.isDirectory() || parent.mkdirs())) {
@@ -312,10 +333,25 @@ public final class MapTiles {
             System.err.println("compose-preview: map tile " + key + ": " + e);
           } finally {
             loading.remove(key);
-            if (redraw != null) mainHandler().post(redraw);
+            if (redraw != null) {
+              mainHandler().post(redraw);
+              // A still map draws again only when asked: ask once the tile may be tried again.
+              long retryAt = retryAt(key);
+              long delay = retryAt - System.currentTimeMillis();
+              if (retryAt > 0 && delay > 0) mainHandler().postDelayed(redraw, delay + 50);
+            }
           }
         });
     return null;
+  }
+
+  /** When [key] may be fetched again: after its own retry delay and the server's back-off; 0 if loaded. */
+  private long retryAt(String key) {
+    Long failedAt = failed.get(key);
+    long retry = failedAt == null ? 0 : failedAt + RETRY_MILLIS;
+    return failedAt == null && System.currentTimeMillis() >= refusedUntil
+        ? 0
+        : Math.max(retry, refusedUntil);
   }
 
   private Handler mainHandler() {
