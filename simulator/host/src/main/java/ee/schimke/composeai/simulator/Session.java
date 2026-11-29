@@ -91,6 +91,7 @@ public final class Session {
   private final SystemPickers pickers;
   /** {@code --browser script}'s browser, or null without it. */
   private final ScriptBrowser scriptBrowser;
+  private final DeviceBrowser deviceBrowser;
   private final AppActions appActions;
   private final AppFunctions appFunctions;
   private final ee.schimke.composeai.simulator.firebase.FirebaseServices firebase;
@@ -151,6 +152,24 @@ public final class Session {
     return event.getAction() == android.view.KeyEvent.ACTION_UP;
   }
 
+  /**
+   * A touchpad gesture from a glasses display's window ({@link GlassesTouchpad#installWindowKeys}),
+   * on the main thread. A key held down repeats faster than a stroke plays, so one that comes while
+   * the last stroke, or anything else deferred, is still playing is dropped.
+   */
+  static void windowTouchpad(int displayId, String gesture) {
+    Session session = current;
+    if (session == null || session.busyUntil() > SystemClock.uptimeMillis()) return;
+    try {
+      JSONObject command =
+          new JSONObject().put("cmd", "touchpad").put("gesture", gesture).put("display", displayId);
+      session.overlay.status(summary("touchpad", command));
+      session.touchpad(command);
+    } catch (JSONException | RuntimeException e) {
+      System.err.println("glasses: touchpad " + gesture + ": " + e);
+    }
+  }
+
   Session(Application app, UiAutomation ui, Protocol protocol) {
     current = this;
     this.app = app;
@@ -160,6 +179,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
@@ -169,6 +189,10 @@ public final class Session {
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
     if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
+    // A glasses display's window plays its arrow keys as touchpad strokes.
+    if (ProjectedGlasses.enabled() || FormFactor.current() == FormFactor.GLIMMER) {
+      GlassesTouchpad.installWindowKeys();
+    }
     this.notifications = new NotificationStream(app, navigator, protocol);
     this.wear = WearSystemUi.create(app, navigator, protocol, notifications);
     this.wearStatusBar = WearStatusBar.create(app, wear);
@@ -261,6 +285,8 @@ public final class Session {
         });
     // --browser script: a link for the browser stays open until the `browser` command answers it.
     this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
+    // --browser device: a browser screen on the device, its page a host Chromium's.
+    this.deviceBrowser = DeviceBrowser.installIfEnabled(app, protocol, navigator);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -1830,10 +1856,12 @@ public final class Session {
   /** The {@code browser} command: the mode {@code --browser} chose, and script mode's pages. */
   private JSONObject browser(JSONObject c) throws JSONException {
     if (scriptBrowser != null) return scriptBrowser.command(c);
+    if (deviceBrowser != null) return deviceBrowser.command(c);
     String mode = ScriptBrowser.mode();
     if (mode == null) {
       throw new IllegalArgumentException(
-          "no browser: links are handed off (a handoff event); start with --browser script");
+          "no browser: links are handed off (a handoff event); start with --browser device"
+              + " or script");
     }
     return new JSONObject().put("mode", mode);
   }

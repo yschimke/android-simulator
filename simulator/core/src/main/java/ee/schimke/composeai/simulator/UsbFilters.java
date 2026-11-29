@@ -20,6 +20,44 @@ final class UsbFilters {
       String manufacturer,
       String product,
       String serial) {
+    return matches(
+        filter, vendorId, productId, new int[][] {{deviceClass, subclass, protocol}},
+        manufacturer, product, serial);
+  }
+
+  /**
+   * As the platform's {@code DeviceFilter.matches(UsbDevice)}: the identity attributes (vendor and
+   * product ids, names, serial) must all match, and the class attributes must match the device's
+   * class, subclass and protocol or those of one of its interfaces ([classes]: the device's first,
+   * then each interface's). A mass-storage filter ({@code class="8"}) thus matches a drive whose
+   * device class is 0 and whose interface is 8.
+   */
+  static boolean matches(
+      Map<String, String> filter,
+      int vendorId,
+      int productId,
+      int[][] classes,
+      String manufacturer,
+      String product,
+      String serial) {
+    for (int[] c : classes) {
+      if (matchesOne(filter, vendorId, productId, c[0], c[1], c[2], manufacturer, product, serial)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static boolean matchesOne(
+      Map<String, String> filter,
+      int vendorId,
+      int productId,
+      int deviceClass,
+      int subclass,
+      int protocol,
+      String manufacturer,
+      String product,
+      String serial) {
     for (Map.Entry<String, String> attribute : filter.entrySet()) {
       String value = attribute.getValue();
       if (value == null) continue;

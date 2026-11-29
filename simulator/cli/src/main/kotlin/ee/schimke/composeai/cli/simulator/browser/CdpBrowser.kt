@@ -67,6 +67,16 @@ private constructor(
       "Target.setDiscoverTargets",
       buildJsonObject { put("discover", true) },
     )
+    // Every new target is attached paused: a popup's listeners are on before its first navigation
+    // (a sign-in popup can redirect to the app's scheme at once), and only then does it run.
+    cdp.call(
+      "Target.setAutoAttach",
+      buildJsonObject {
+        put("autoAttach", true)
+        put("waitForDebuggerOnStart", true)
+        put("flatten", true)
+      },
+    )
   }
 
   override fun open(url: String): Int {
@@ -301,21 +311,37 @@ private constructor(
         val url = params.string("url") ?: return
         state.url = url
       }
-      "Target.targetCreated" -> {
+      "Target.attachedToTarget" -> {
+        val session = params.string("sessionId") ?: return
         val info = params["targetInfo"] as? JsonObject ?: return
-        val opener = info.string("openerId")?.let(byTarget::get) ?: return
         val targetId = info.string("targetId") ?: return
-        if (info.string("type") != "page" || byTarget.containsKey(targetId)) return
-        val popup = TabState(numbers.incrementAndGet(), targetId, null, opener.tab)
-        popup.url = info.string("url") ?: "about:blank"
-        byTarget[targetId] = popup
-        // Attached off this thread: attaching waits on answers this thread delivers.
+        val opener = info.string("openerId")?.let(byTarget::get)
+        val popup =
+          if (info.string("type") == "page" && opener != null && !byTarget.containsKey(targetId)) {
+            TabState(numbers.incrementAndGet(), targetId, null, opener.tab).also {
+              it.url = info.string("url") ?: "about:blank"
+              it.sessionId = session
+              byTarget[targetId] = it
+              bySession[session] = it
+            }
+          } else {
+            null
+          }
+        // Off this thread: each call waits on answers this thread delivers. A popup's listeners
+        // go on before it is let go; any other target (a tab of ours, attached again on its own
+        // session) just runs.
         Thread(
             {
-              runCatching { attach(popup) }
-              listener.opened(popup.tab, popup.url, opener.tab)
+              if (popup != null) {
+                runCatching { cdp.call("Page.enable", sessionId = session) }
+                runCatching { cdp.call("Network.enable", sessionId = session) }
+              }
+              runCatching { cdp.call("Runtime.runIfWaitingForDebugger", sessionId = session) }
+              if (popup != null && opener != null) {
+                listener.opened(popup.tab, popup.url, opener.tab)
+              }
             },
-            "browser-popup",
+            "browser-attach",
           )
           .apply { isDaemon = true }
           .start()

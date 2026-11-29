@@ -2,8 +2,12 @@ package ee.schimke.composeai.simulator;
 
 import android.content.Context;
 import android.hardware.input.InputManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
 import android.view.InputDevice;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import java.util.HashMap;
 import java.util.Locale;
@@ -36,7 +40,11 @@ public final class GlassesTouchpad {
   /** Device ids clear of the ones Robolectric and the simulator's other devices use. */
   private static final int DEVICE_ID_BASE = 0x6c00;
 
+  private static final int DPAD_DEVICE_ID_BASE = 0x6d00;
+
   private static final Map<Integer, Integer> devices = new HashMap<>();
+
+  private static final Map<Integer, Integer> dpads = new HashMap<>();
 
   private GlassesTouchpad() {}
 
@@ -88,32 +96,183 @@ public final class GlassesTouchpad {
     Integer known = devices.get(display);
     if (known != null) return known;
     int id = DEVICE_ID_BASE + display;
+    register(
+        context,
+        id,
+        "projection-vnt-" + display,
+        "simulator-glasses-touchpad-" + display,
+        InputDevice.SOURCE_TOUCHPAD | InputDevice.SOURCE_TOUCH_NAVIGATION,
+        display,
+        true);
+    devices.put(display, id);
+    return id;
+  }
+
+  /**
+   * The glasses' virtual D-pad on display [display], {@code projection-dpad-N} ({@code KEYBOARD |
+   * DPAD}), registered the first time: the device a key sent to the glasses' display comes from.
+   */
+  public static synchronized int dpad(Context context, int display) {
+    Integer known = dpads.get(display);
+    if (known != null) return known;
+    int id = DPAD_DEVICE_ID_BASE + display;
+    register(
+        context,
+        id,
+        "projection-dpad-" + display,
+        "simulator-glasses-dpad-" + display,
+        InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_DPAD,
+        display,
+        false);
+    dpads.put(display, id);
+    return id;
+  }
+
+  /** Whether [display] is the glasses': the connected glasses' display, or a Glimmer launch's. */
+  public static boolean isGlassesDisplay(int display) {
+    int glasses = ProjectedGlasses.displayId();
+    if (glasses >= 0) return display == glasses;
+    return display == Display.DEFAULT_DISPLAY && FormFactor.current() == FormFactor.GLIMMER;
+  }
+
+  /**
+   * [event], a D-pad key sent to the glasses' display [display], as the glasses' D-pad sends it:
+   * from {@code projection-dpad-N}, with its sources. Other keys, and keys that name a device of
+   * their own, are returned as they are.
+   */
+  public static KeyEvent fromDpad(Context context, KeyEvent event, int display) {
+    if (!isDpadKey(event.getKeyCode())) return event;
+    int from = event.getDeviceId();
+    if (from != KeyCharacterMap.VIRTUAL_KEYBOARD && from != 0) return event;
+    int id = dpad(context, display);
+    KeyEvent dpad =
+        new KeyEvent(
+            event.getDownTime(),
+            event.getEventTime(),
+            event.getAction(),
+            event.getKeyCode(),
+            event.getRepeatCount(),
+            event.getMetaState(),
+            id,
+            event.getScanCode(),
+            event.getFlags(),
+            InputDevice.SOURCE_KEYBOARD | InputDevice.SOURCE_DPAD);
+    ShadowInputEvent shadow = Shadow.extract(dpad);
+    shadow.setDevice(InputDevice.getDevice(id));
+    return dpad;
+  }
+
+  private static boolean isDpadKey(int code) {
+    switch (code) {
+      case KeyEvent.KEYCODE_DPAD_UP:
+      case KeyEvent.KEYCODE_DPAD_DOWN:
+      case KeyEvent.KEYCODE_DPAD_LEFT:
+      case KeyEvent.KEYCODE_DPAD_RIGHT:
+      case KeyEvent.KEYCODE_DPAD_CENTER:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The touchpad gesture a desktop key plays on the glasses' display, the window's stand-in for
+   * the glasses' touchpad: → and ← swipe forward and backward, ↑ and ↓ up and down, and Enter or
+   * Space taps. Null for any other key, or one pressed with a modifier (the window's shortcuts).
+   */
+  static String gestureForKey(int awtKeyCode, int modifiersEx) {
+    int modifiers =
+        java.awt.event.InputEvent.SHIFT_DOWN_MASK
+            | java.awt.event.InputEvent.CTRL_DOWN_MASK
+            | java.awt.event.InputEvent.ALT_DOWN_MASK
+            | java.awt.event.InputEvent.META_DOWN_MASK;
+    if ((modifiersEx & modifiers) != 0) return null;
+    switch (awtKeyCode) {
+      case java.awt.event.KeyEvent.VK_RIGHT:
+        return "swipe_forward";
+      case java.awt.event.KeyEvent.VK_LEFT:
+        return "swipe_backward";
+      case java.awt.event.KeyEvent.VK_UP:
+        return "swipe_up";
+      case java.awt.event.KeyEvent.VK_DOWN:
+        return "swipe_down";
+      case java.awt.event.KeyEvent.VK_ENTER:
+      case java.awt.event.KeyEvent.VK_SPACE:
+        return "tap";
+      default:
+        return null;
+    }
+  }
+
+  private static boolean windowKeysInstalled;
+
+  /**
+   * Plays the arrow keys, Enter and Space pressed in a glasses display's window as touchpad
+   * strokes ({@link #gestureForKey}), through {@link SimulatorHooks#touchpad} on the main thread,
+   * instead of sending them to the app as keys: a person at the window has the glasses' touchpad
+   * under their fingers, not its D-pad. The {@code key} command still sends D-pad keys.
+   */
+  static synchronized void installWindowKeys() {
+    if (windowKeysInstalled || java.awt.GraphicsEnvironment.isHeadless()) return;
+    windowKeysInstalled = true;
+    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .addKeyEventDispatcher(
+            e -> {
+              Integer display = Displays.displayOf(e.getComponent());
+              if (display == null || !isGlassesDisplay(display)) return false;
+              if (e.getID() == java.awt.event.KeyEvent.KEY_TYPED) {
+                // Enter's and Space's characters, which would otherwise be typed.
+                char c = e.getKeyChar();
+                return (c == ' ' || c == '\n' || c == '\r') && e.getModifiersEx() == 0;
+              }
+              String gesture = gestureForKey(e.getKeyCode(), e.getModifiersEx());
+              if (gesture == null) return false;
+              if (e.getID() == java.awt.event.KeyEvent.KEY_PRESSED) {
+                int target = display;
+                new Handler(Looper.getMainLooper())
+                    .post(() -> SimulatorHooks.touchpad(target, gesture));
+              }
+              e.consume();
+              return true;
+            });
+  }
+
+  private static void register(
+      Context context,
+      int id,
+      String name,
+      String descriptor,
+      int sources,
+      int display,
+      boolean touchpadRanges) {
     try {
       Class<?> builderClass = Class.forName("android.view.InputDevice$Builder");
       Object builder = builderClass.getConstructor().newInstance();
       builderClass.getMethod("setId", int.class).invoke(builder, id);
-      builderClass.getMethod("setName", String.class).invoke(builder, "projection-vnt-" + display);
-      builderClass
-          .getMethod("setDescriptor", String.class)
-          .invoke(builder, "simulator-glasses-touchpad-" + display);
-      builderClass
-          .getMethod("setSources", int.class)
-          .invoke(builder, InputDevice.SOURCE_TOUCHPAD | InputDevice.SOURCE_TOUCH_NAVIGATION);
+      builderClass.getMethod("setName", String.class).invoke(builder, name);
+      builderClass.getMethod("setDescriptor", String.class).invoke(builder, descriptor);
+      builderClass.getMethod("setSources", int.class).invoke(builder, sources);
       builderClass.getMethod("setAssociatedDisplayId", int.class).invoke(builder, display);
-      var range =
-          builderClass.getMethod(
-              "addMotionRange",
-              int.class,
-              int.class,
-              float.class,
-              float.class,
-              float.class,
-              float.class,
-              float.class);
-      int source = InputDevice.SOURCE_TOUCH_NAVIGATION;
-      range.invoke(builder, MotionEvent.AXIS_X, source, 0f, (float) MAX_X, 0f, 0f, 0f);
-      range.invoke(builder, MotionEvent.AXIS_Y, source, 0f, (float) MAX_Y, 0f, 0f, 0f);
-      range.invoke(builder, MotionEvent.AXIS_PRESSURE, source, 0f, 1f, 0f, 0f, 0f);
+      if (touchpadRanges) {
+        var range =
+            builderClass.getMethod(
+                "addMotionRange",
+                int.class,
+                int.class,
+                float.class,
+                float.class,
+                float.class,
+                float.class,
+                float.class);
+        int source = InputDevice.SOURCE_TOUCH_NAVIGATION;
+        range.invoke(builder, MotionEvent.AXIS_X, source, 0f, (float) MAX_X, 0f, 0f, 0f);
+        range.invoke(builder, MotionEvent.AXIS_Y, source, 0f, (float) MAX_Y, 0f, 0f, 0f);
+        range.invoke(builder, MotionEvent.AXIS_PRESSURE, source, 0f, 1f, 0f, 0f, 0f);
+      } else {
+        builderClass
+            .getMethod("setKeyboardType", int.class)
+            .invoke(builder, InputDevice.KEYBOARD_TYPE_NON_ALPHABETIC);
+      }
       InputDevice device = (InputDevice) builderClass.getMethod("build").invoke(builder);
       ShadowInputManager shadow = Shadow.extract(context.getSystemService(InputManager.class));
       shadow.addInputDevice(device);
@@ -127,10 +286,8 @@ public final class GlassesTouchpad {
       if (globalDevices != null) globalDevices.put(id, device);
     } catch (ReflectiveOperationException | RuntimeException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;
-      System.err.println("glasses: touchpad device not registered: " + cause);
+      System.err.println("glasses: " + name + " not registered: " + cause);
     }
-    devices.put(display, id);
-    return id;
   }
 
   /** One event of a stroke from touchpad [deviceId], at touchpad coordinates [x], [y]. */
