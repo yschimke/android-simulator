@@ -175,10 +175,11 @@ public final class AppSettings {
     if (read(setting) == on) return false;
     apply(app, setting, on);
     setOp(app, setting, on);
+    // The app's other processes hold the new value before any of them hears the change.
+    share();
     broadcast(setting, on);
     protocol.event(
         "appSettings", new Protocol.Json().put("setting", setting.id).put("value", on).object());
-    share();
     return true;
   }
 
@@ -244,6 +245,8 @@ public final class AppSettings {
     if (was == importance) return false;
     channel.setImportance(importance);
     keptChannels.put(id, importance);
+    // As for a setting: the other processes hold the new importance before the broadcast.
+    share();
     if (Build.VERSION.SDK_INT >= 28
         && (was == NotificationManager.IMPORTANCE_NONE) != (importance == NotificationManager.IMPORTANCE_NONE)) {
       broadcaster.accept(
@@ -256,7 +259,6 @@ public final class AppSettings {
     }
     protocol.event(
         "appSettings", new Protocol.Json().put("channel", id).put("importance", name).object());
-    share();
     return true;
   }
 
