@@ -106,6 +106,7 @@ internal class ScenarioPhoneSteps(
         events
           .firstOrNull {
             (it["event"] as? JsonPrimitive)?.contentOrNull == eventName &&
+              fromDevice(it, target.device) &&
               ScenarioRunner.subsetMatches(it, fields)
           }
           ?.let {
@@ -214,6 +215,17 @@ internal class ScenarioPhoneSteps(
       setOf("text", "desc", "textContains", "descContains", "resourceId", "cls", "clickable")
     private val WAIT_KEYS = setOf("event", "timeoutMs", "pollMs", "new")
     private val STEP_KEYS = setOf("settle", "device")
+
+    /**
+     * Whether [event] is [device]'s: in a paired launch an event names its device (`watch`, or
+     * `phone/<package>` for one of a device's apps). A step without a device, or an event that
+     * names none (a one-device launch), matches.
+     */
+    fun fromDevice(event: JsonObject, device: String?): Boolean {
+      if (device == null) return true
+      val from = (event["device"] as? JsonPrimitive)?.contentOrNull ?: return true
+      return from == device || from.startsWith("$device/")
+    }
 
     /** The selectors to try in order for a label, or the one a selector object gives. */
     fun selectorsFor(spec: JsonElement): List<Map<String, JsonElement>> {

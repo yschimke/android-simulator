@@ -116,11 +116,8 @@ class AndroidSimulatorCommand(
       } ?: emptyMap()
     val cellFlags = matrixCell?.let(ScenarioMatrix::flags) ?: emptyMap()
     StateFiles.withLaunchFlags(
-      StateFiles.withLaunchFlags(
-        commandLine,
-        cellFlags + scenarioFlags.filterKeys { it !in cellFlags },
-      ),
-      fixtures.launch,
+      commandLine,
+      StateFiles.layerLaunch(cellFlags, scenarioFlags, fixtures.launch),
     )
   }
 
