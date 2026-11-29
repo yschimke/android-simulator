@@ -705,54 +705,57 @@ public object AppSimulatorLauncher {
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
         val jail = host.sandbox?.simulator()
-        // With no provisioned directory, Robolectric resolves android-all from the host's Maven
-        // repository, bound in read-only; named, since the jail's user.home has none.
-        val mavenDir = if (jail != null && robolectric.isEmpty()) robolectricMavenDir() else null
-        val jailProperties =
-          jail?.properties.orEmpty() +
-            (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) } ?: emptyMap())
-        val command =
-          command(
-            environment = environment,
-            launch = launch,
-            device = device,
-            apk = apk,
-            classes = classes,
-            hubAddress = dataLayer?.address,
-            robolectricProperties = robolectric,
-            deviceProperties = deviceProperties + jailProperties,
-          )
-        check(!closed.get()) { "the session closed" }
-        // A jail reaches its hubs by their sockets, bound in, and writes the /sdcard and data
-        // directory it shares with its device's other apps.
-        val jailed =
-          jail?.wrap(
-            command,
-            // Exactly what this launcher put on the command line, never found in it.
-            reads =
-              setOfNotNull(
-                SandboxPolicy.jdkOf(environment.java),
-                apk,
-                classes,
-                environment.androidJar,
-                mavenDir,
-                robolectric["robolectric.dependency.dir"]?.let(::File),
-              ) +
-                environment.simulatorJars +
-                environment.robolectricJars +
-                // The device's other apps' APKs, whose manifests this one reads.
-                bundle.filter { it.first == device }.map { it.second },
-            sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
-            extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
-          ) ?: command
-        val process =
-          try {
+        // The jail is closed here until a DeviceProcess owns it: a session that closed meanwhile,
+        // or a command that could not be built, leaves no jail directory or proxy behind.
+        try {
+          // With no provisioned directory, Robolectric resolves android-all from the host's Maven
+          // repository, bound in read-only; named, since the jail's user.home has none.
+          val mavenDir = if (jail != null && robolectric.isEmpty()) robolectricMavenDir() else null
+          val jailProperties =
+            jail?.properties.orEmpty() +
+              (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
+                ?: emptyMap())
+          val command =
+            command(
+              environment = environment,
+              launch = launch,
+              device = device,
+              apk = apk,
+              classes = classes,
+              hubAddress = dataLayer?.address,
+              robolectricProperties = robolectric,
+              deviceProperties = deviceProperties + jailProperties,
+            )
+          check(!closed.get()) { "the session closed" }
+          // A jail reaches its hubs by their sockets, bound in, and writes the /sdcard and data
+          // directory it shares with its device's other apps.
+          val jailed =
+            jail?.wrap(
+              command,
+              // Exactly what this launcher put on the command line, never found in it.
+              reads =
+                setOfNotNull(
+                  SandboxPolicy.jdkOf(environment.java),
+                  apk,
+                  classes,
+                  environment.androidJar,
+                  mavenDir,
+                  robolectric["robolectric.dependency.dir"]?.let(::File),
+                ) +
+                  environment.simulatorJars +
+                  environment.robolectricJars +
+                  // The device's other apps' APKs, whose manifests this one reads.
+                  bundle.filter { it.first == device }.map { it.second },
+              sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
+              extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
+            ) ?: command
+          val process =
             host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
-          } catch (e: Throwable) {
-            jail?.let { runCatching { it.close() } }
-            throw e
-          }
-        return DeviceProcess(apps[i], process, jail)
+          return DeviceProcess(apps[i], process, jail)
+        } catch (e: Throwable) {
+          jail?.let { runCatching { it.close() } }
+          throw e
+        }
       }
       // Converted before any JVM starts, so a slow conversion holds up no running simulator.
       eager.forEach(::conversion)
