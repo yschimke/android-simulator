@@ -1016,6 +1016,8 @@ public final class Session {
           if (homeApp && isHomeIntent(intent)) return deviceApps.goHome();
           JSONObject inOtherApp = deviceApps.startInOtherApp(intent);
           if (inOtherApp != null) return inOtherApp;
+          JSONObject inSystemApp = navigator.startInSystemApp(intent);
+          if (inSystemApp != null) return inSystemApp;
           android.os.Bundle savedState = savedState(c);
           if (c.optBoolean("forceStop", false)) navigator.forceStop();
           return navigator.startActivity(intent, -1, launchOptions(c), savedState);

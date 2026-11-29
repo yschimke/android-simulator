@@ -1649,6 +1649,25 @@ public final class Navigator {
     return false;
   }
 
+  /**
+   * The {@code startActivity} command's start of [intent] when it resolves to one of {@link
+   * SystemApps}' stand-ins, which have no class to run: it goes to the system handlers, as the app's
+   * own start would ({@link Handoffs}, {@link SystemPickers}, the browser), with the top activity
+   * as the requester and no result asked for. The reply names the stand-in; null when [intent] is
+   * not a stand-in's, or no handler took it.
+   */
+  public JSONObject startInSystemApp(Intent intent) {
+    String handler = SystemApps.standInFor(intent, app);
+    if (handler == null) return null;
+    Entry top = stack.peek();
+    if (!handledBySystem(intent, -1, top == null ? null : top.activity())) return null;
+    try {
+      return new JSONObject().put("systemApp", handler).put("intent", Intents.toJson(intent));
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   private boolean handledBySystem(Intent intent, int requestCode, Activity requester) {
     for (SystemUi ui : systemUis) {
       if (ui.handle(intent, requestCode, requester)) return true;
