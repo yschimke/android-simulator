@@ -121,7 +121,9 @@ class CommonChecksTest {
               print(json.dumps({"id": c["id"], "ok": False, "error": "it failed"}), flush=True)
               continue
           print(json.dumps({"event": "echo", "cmd": c["cmd"]}), flush=True)
-          print(json.dumps({"id": c["id"], "ok": True, "result": {"cmd": c["cmd"], "argv": sys.argv[1:]}}), flush=True)
+          if c["cmd"] == "installed":
+              print(json.dumps({"event": "foreground", "device": "phone/other.app"}), flush=True)
+          print(json.dumps({"id": c["id"], "ok": True, "result": {"cmd": c["cmd"], "argv": sys.argv[1:], "device": c.get("device")}}), flush=True)
       """
         .trimIndent(),
     )
@@ -142,6 +144,14 @@ class CommonChecksTest {
           session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", "fail") })
         }
       assertTrue("it failed" in failure.message!!, failure.message)
+      // An app sharing the device is named `<device>/<package>` once an event has named it so.
+      val other =
+        ee.schimke.composeai.simulator.launch.AppSimulatorApp(AppSimulatorDevice.PHONE, "other.app")
+      fun deviceFor(cmd: String) =
+        (session.command(other, buildJsonObject { put("cmd", cmd) }) as JsonObject)["device"]
+          .toString()
+      assertEquals("null", deviceFor("installed"))
+      assertEquals("\"phone/other.app\"", deviceFor("permissions"))
       val deadline = System.currentTimeMillis() + 5000
       while (
         events.none { it["event"]!!.jsonPrimitive.content == "echo" } &&
@@ -149,7 +159,10 @@ class CommonChecksTest {
       ) {
         Thread.sleep(20)
       }
-      assertEquals(listOf("ready", "echo"), events.map { it["event"]!!.jsonPrimitive.content })
+      assertEquals(
+        listOf("ready", "echo"),
+        events.map { it["event"]!!.jsonPrimitive.content }.take(2),
+      )
     }
   }
 

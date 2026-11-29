@@ -94,6 +94,13 @@ public class CliSession(
     command: JsonObject,
     timeoutMillis: Long,
   ): JsonElement? {
+    return send(command, if (devices.size > 1) device.id else null, timeoutMillis)
+  }
+
+  /** The `<device>/<package>` names events came from: the apps sharing a device. */
+  private val appNames = ConcurrentHashMap.newKeySet<String>()
+
+  private fun send(command: JsonObject, destination: String?, timeoutMillis: Long): JsonElement? {
     check(process.isAlive) { "the simulator exited (${process.exitValue()})" }
     val id = nextId.incrementAndGet()
     val replies = LinkedBlockingQueue<JsonObject>()
@@ -103,7 +110,8 @@ public class CliSession(
         JsonObject(
           command +
             ("id" to JsonPrimitive(id)) +
-            (if (devices.size > 1) mapOf("device" to JsonPrimitive(device.id)) else emptyMap()),
+            (if (destination != null) mapOf("device" to JsonPrimitive(destination))
+            else emptyMap()),
         )
       synchronized(writer) {
         writer.write(sent.toString())
@@ -128,7 +136,12 @@ public class CliSession(
     timeoutMillis: Long,
   ): JsonElement? {
     require(app.device in devices) { "no app $app in this session" }
-    return command(app.device, command, timeoutMillis)
+    // Apps sharing a device are `<device>/<package>` on the control channel, which names each
+    // event's app so; the device's own name goes to whichever app is on its screen.
+    val name = "${app.device.id}/${app.packageName}"
+    if (app.packageName.isEmpty() || name !in appNames)
+      return command(app.device, command, timeoutMillis)
+    return send(command, name, timeoutMillis)
   }
 
   override fun pids(): List<Long> =
@@ -175,6 +188,7 @@ public class CliSession(
         val message =
           runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
         if ("event" in message) {
+          message.string("device")?.takeIf { '/' in it }?.let { appNames += it }
           val device = deviceOf(message)
           if (message.string("event") == "ready") {
             // The CLI's `ready` carries `info()`'s fields at its top level.
