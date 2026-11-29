@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.7.0](https://github.com/yschimke/android-simulator/compare/v0.6.0...v0.7.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* drop Intel Mac (macOS x86_64) support ([#153](https://github.com/yschimke/android-simulator/issues/153))
+
+### Features
+
+* **ci:** reusable simulator-tests workflow with failure screenshots ([#161](https://github.com/yschimke/android-simulator/issues/161)) ([d49c691](https://github.com/yschimke/android-simulator/commit/d49c69135a877925049523c54111a62e9ab326f6))
+* **fixtures:** shared fixtures and peers for headphones, a watch, sign-in and Home Assistant ([#142](https://github.com/yschimke/android-simulator/issues/142)) ([6169d96](https://github.com/yschimke/android-simulator/commit/6169d963473230bd1ef8647e789c56052638d173))
+* **mcp:** serve the simulator_* MCP tools from android-simulator, with install.sh and self-update ([#155](https://github.com/yschimke/android-simulator/issues/155)) ([9443f80](https://github.com/yschimke/android-simulator/commit/9443f80cd6d1fc080986a3eff0fcb10b87519c01))
+* **scenario:** phone-app steps, browser modes, includes and a matrix ([#137](https://github.com/yschimke/android-simulator/issues/137)) ([c4c1f6e](https://github.com/yschimke/android-simulator/commit/c4c1f6ef32c3fda8e2b9d79a666e67bcfd3df50b))
+* **simulator:** android-simulator check, the common-checks suite (plan T5) ([#145](https://github.com/yschimke/android-simulator/issues/145)) ([d7fc5be](https://github.com/yschimke/android-simulator/commit/d7fc5be1ee7b07d517f1e80d2dde07903e5f7394))
+* **simulator:** Chrome NetLog export of the network inspector's requests and sockets ([#154](https://github.com/yschimke/android-simulator/issues/154)) ([414df61](https://github.com/yschimke/android-simulator/commit/414df61869369b242187074e269d020dbb051381))
+* **simulator:** Digital Asset Links for Restore Credentials — report, enforce or off (plan T12) ([#135](https://github.com/yschimke/android-simulator/issues/135)) ([2b24aa6](https://github.com/yschimke/android-simulator/commit/2b24aa66233627a42d2c002138c77a8656ae6f2b))
+* **simulator:** Layout Inspector pick mode, and `nodeAt` for agents ([#157](https://github.com/yschimke/android-simulator/issues/157)) ([170c0ed](https://github.com/yschimke/android-simulator/commit/170c0ed859235bf66be9b8b25824d11d6766e4d6))
+* **simulator:** prebuilt .simapp bundles, and real clock and Settings apps in the release ([#146](https://github.com/yschimke/android-simulator/issues/146)) ([eec1ee4](https://github.com/yschimke/android-simulator/commit/eec1ee4f351df26b444659658673c39c31d56aac))
+* **simulator:** SimulatorDevice rule for device control from instrumentation tests ([#136](https://github.com/yschimke/android-simulator/issues/136)) ([e0b0e68](https://github.com/yschimke/android-simulator/commit/e0b0e68f38528713e126efb0321973e8d8e43691))
+* **simulator:** WebView backed by host Chromium, and --webview (plan T10) ([#151](https://github.com/yschimke/android-simulator/issues/151)) ([2e4f0de](https://github.com/yschimke/android-simulator/commit/2e4f0de407012472c1eb5c6f14851517b84b327d))
+* **simulator:** Wireshark capture (pcapng) of the app's TCP connections, tshark used when installed ([#152](https://github.com/yschimke/android-simulator/issues/152)) ([267f128](https://github.com/yschimke/android-simulator/commit/267f128077105c9f1582820d000e171691484404))
+* **testing:** browser helper, type_text replace and RfcommPeer in both clients ([#141](https://github.com/yschimke/android-simulator/issues/141)) ([f4e0c6d](https://github.com/yschimke/android-simulator/commit/f4e0c6d7bec48d9c31998e2c3d095ccfc69a351e))
+
+
+### Bug Fixes
+
+* **fixtures:** peers answer events that arrived while they were starting ([#148](https://github.com/yschimke/android-simulator/issues/148)) ([80df64f](https://github.com/yschimke/android-simulator/commit/80df64f6f5de17b8c24853254f2611edd31359ce))
+* **simulator:** a Layout Inspector pick cancelled while its snapshot loads stays cancelled ([#159](https://github.com/yschimke/android-simulator/issues/159)) ([5f3ae99](https://github.com/yschimke/android-simulator/commit/5f3ae9917ca9f810d7dcdcbaa7b6eabf729f35a0))
+* **simulator:** Layout Inspector picks in drawing order, from the snapshot taken for the pick ([#158](https://github.com/yschimke/android-simulator/issues/158)) ([ef1360b](https://github.com/yschimke/android-simulator/commit/ef1360b5b86934cf04ef1caa34b9d88ffc4085dc))
+* **simulator:** network inspector bounds gzip inflation and refreshes its window under steady traffic ([#134](https://github.com/yschimke/android-simulator/issues/134)) ([385709e](https://github.com/yschimke/android-simulator/commit/385709e9edea80220a92787f7d56fbe32f2f8a65))
+* **simulator:** one LocationManager for every context, and the car host caps a place list at 6 ([#139](https://github.com/yschimke/android-simulator/issues/139)) ([a06bc97](https://github.com/yschimke/android-simulator/commit/a06bc971f1816219e7419f89d3c43f137aecf3f4))
+* **simulator:** pcap capture finishes on exit, and a stalled tshark summary times out ([#156](https://github.com/yschimke/android-simulator/issues/156)) ([1cb874e](https://github.com/yschimke/android-simulator/commit/1cb874ece9f442d037f4e11d82eea15b5e266dd7))
+* **simulator:** scenario launch overrides and device-scoped event waits ([#143](https://github.com/yschimke/android-simulator/issues/143)) ([cfcd003](https://github.com/yschimke/android-simulator/commit/cfcd003227b630df33da8e204707882c491b0b4e))
+* **system-apps:** the clock keeps its alarms when its activity goes, and tidies up after a ring ([#160](https://github.com/yschimke/android-simulator/issues/160)) ([1a7b2e5](https://github.com/yschimke/android-simulator/commit/1a7b2e55fede1071db0605368de0d31c0e3a2ef6))
+
+
+### Performance Improvements
+
+* **build,browser:** compile Kotlin in the Gradle daemon; headless launches take chrome-headless-shell ([#149](https://github.com/yschimke/android-simulator/issues/149)) ([8eca002](https://github.com/yschimke/android-simulator/commit/8eca00211a8b967c3544c21bf146d3799a4f10ef))
+
+
+### Build System
+
+* drop Intel Mac (macOS x86_64) support ([#153](https://github.com/yschimke/android-simulator/issues/153)) ([8f1d39d](https://github.com/yschimke/android-simulator/commit/8f1d39dfe26b64653d6a50514f8dd21aedcea797))
+
 ## [0.6.0](https://github.com/yschimke/android-simulator/compare/v0.5.0...v0.6.0) (2026-11-29)
 
 

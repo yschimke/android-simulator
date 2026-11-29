@@ -9,7 +9,8 @@
   "always-bump-minor": true,
   "packages": {
     ".": {
-      "initial-version": "0.1.0"
+      "initial-version": "0.1.0",
+      "release-as": "0.7.0"
     }
   }
 }

@@ -437,6 +437,13 @@ jobs:
               echo "$tag is already published; skipping $recipe"
               continue
             fi
+            # Also when the index names a build from that tag published elsewhere (before #129 the
+            # recipes released from compose-ai-tools): a rebuild is not byte-identical, so it would
+            # add a second release of the tag at other hashes (#144).
+            if indexed="$(python3 host-natives/index.py released "$tag")"; then
+              echo "$tag is already indexed ($indexed); skipping $recipe"
+              continue
+            fi
             version="$(sed -n 's/^version=//p' "host-natives/$recipe/recipe.properties")"
             library="$(sed -n 's/^library=//p' "host-natives/$recipe/recipe.properties")"
             commit="$(sed -n 's/^commit=//p' "host-natives/$recipe/recipe.properties")"
