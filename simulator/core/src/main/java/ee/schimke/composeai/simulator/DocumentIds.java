@@ -2,8 +2,9 @@ package ee.schimke.composeai.simulator;
 
 /**
  * Document ids of the simulated external storage, as Android's {@code ExternalStorageProvider}
- * writes them: {@code primary:} and the path below the storage root, {@code /}-separated, with
- * {@code primary:} alone the root. Plain Java, so the mapping is tested without a sandbox.
+ * writes them: a root ({@code primary}, the internal shared storage, or a mounted removable
+ * volume's UUID, {@link RemovableVolumes}), {@code :}, and the path below it, {@code /}-separated,
+ * with {@code <root>:} alone the root. Plain Java, so the mapping is tested without a sandbox.
  */
 final class DocumentIds {
 
@@ -18,16 +19,29 @@ final class DocumentIds {
     return ROOT_ID + trimmed;
   }
 
-  /** The path below the storage root that [documentId] names; refuses another root or {@code ..}. */
-  static String path(String documentId) {
-    if (!documentId.startsWith(ROOT_ID)) {
-      throw new IllegalArgumentException("not a document of the primary storage: " + documentId);
+  /** The root of [documentId]: {@code primary} or a mounted volume's UUID; refuses any other. */
+  static String root(String documentId) {
+    int colon = documentId.indexOf(':');
+    String root = colon < 0 ? "" : documentId.substring(0, colon);
+    if (!root.equals(ROOT) && RemovableVolumes.byUuid(root) == null) {
+      throw new IllegalArgumentException("not a document of a mounted storage volume: " + documentId);
     }
-    String path = documentId.substring(ROOT_ID.length());
+    return root;
+  }
+
+  /** The path below its root that [documentId] names; refuses an unknown root or {@code ..}. */
+  static String path(String documentId) {
+    String root = root(documentId);
+    String path = documentId.substring(root.length() + 1);
     for (String segment : path.split("/")) {
       if (segment.equals("..")) throw new IllegalArgumentException(documentId + " climbs out");
     }
     return path;
+  }
+
+  /** The id of [relativePath] below the root [root]. */
+  static String of(String root, String relativePath) {
+    return root + ":" + of(relativePath).substring(ROOT_ID.length());
   }
 
   /** The id of [name] inside the directory [parentId]. */
@@ -36,11 +50,12 @@ final class DocumentIds {
       throw new IllegalArgumentException("not a file name: " + name);
     }
     String parent = path(parentId);
-    return of(parent.isEmpty() ? name : parent + "/" + name);
+    return of(root(parentId), parent.isEmpty() ? name : parent + "/" + name);
   }
 
-  /** Whether [childId] is [parentId] or below it. */
+  /** Whether [childId] is [parentId] or below it, on the same root. */
   static boolean isChild(String parentId, String childId) {
+    if (!root(parentId).equals(root(childId))) return false;
     String parent = path(parentId);
     String child = path(childId);
     return parent.isEmpty() || child.equals(parent) || child.startsWith(parent + "/");

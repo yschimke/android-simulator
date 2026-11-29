@@ -81,6 +81,8 @@ public final class BluetoothSim {
   private final Set<Object> seenLeCallbacks = Collections.newSetFromMap(new IdentityHashMap<>());
   private final List<BluetoothGatt> connecting = Collections.synchronizedList(new ArrayList<>());
   private final List<EnableRequest> enableRequests = new ArrayList<>();
+  /** Classic audio connections (A2DP, HFP); null on a device without an adapter. */
+  private BluetoothAudio audio;
   private int nextRequestId = 1;
 
   private static final class Peripheral {
@@ -117,6 +119,7 @@ public final class BluetoothSim {
       ShadowPackageManager packages = Shadow.extract(app.getPackageManager());
       packages.setSystemFeature(PackageManager.FEATURE_BLUETOOTH, true);
       packages.setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true);
+      audio = new BluetoothAudio(app, navigator, protocol, shadowAdapter());
     }
     // Launched in airplane mode: Bluetooth is off, and comes back when airplane mode ends.
     onBeforeAirplane = true;
@@ -179,7 +182,10 @@ public final class BluetoothSim {
     if (!on) {
       // Scans and connections end with the radio.
       wasDiscovering = false;
-      for (Peripheral p : peripherals.values()) disconnectAll(p.device, 0);
+      for (Peripheral p : peripherals.values()) {
+        disconnectAll(p.device, 0);
+        if (audio != null) audio.disconnect(p.device, shadow);
+      }
     }
   }
 
@@ -301,7 +307,31 @@ public final class BluetoothSim {
       case "remove":
         {
           Peripheral p = peripherals.remove(c.getString("address").toUpperCase());
-          if (p != null) disconnectAll(p.device, 8); // GATT_CONN_TIMEOUT: out of range.
+          if (p != null) {
+            disconnectAll(p.device, 8); // GATT_CONN_TIMEOUT: out of range.
+            if (audio != null) audio.disconnect(p.device, shadowAdapter());
+          }
+          break;
+        }
+      case "connect":
+        {
+          // A classic audio device (headphones) connecting: A2DP and HFP, by default.
+          if (audio == null) throw new IllegalStateException("the simulated device has no Bluetooth");
+          if (!isOn()) throw new IllegalStateException("Bluetooth is off");
+          JSONObject spec = new JSONObject(c.toString());
+          if (!spec.has("ble")) spec.put("ble", false);
+          Peripheral p = peripheral(c.getString("address"), spec);
+          if (p.device.getBondState() != BluetoothDevice.BOND_BONDED) {
+            bond(c.getString("address"), spec, true);
+          }
+          audio.connect(p.device, c, shadowAdapter());
+          break;
+        }
+      case "battery":
+        {
+          Peripheral p = peripherals.get(c.getString("address").toUpperCase());
+          if (p == null) throw new IllegalArgumentException("no device " + c.getString("address"));
+          if (audio != null) audio.battery(p.device, c.getInt("level"));
           break;
         }
       case "bond":
@@ -315,12 +345,13 @@ public final class BluetoothSim {
           Peripheral p = peripherals.get(c.getString("address").toUpperCase());
           if (p == null) throw new IllegalArgumentException("no device " + c.getString("address"));
           disconnectAll(p.device, 19); // GATT_CONN_TERMINATE_PEER_USER.
+          if (audio != null) audio.disconnect(p.device, shadowAdapter());
           break;
         }
       default:
         throw new IllegalArgumentException(
             "bluetooth op is status, enable, disable, request, advertise, found, remove, bond,"
-                + " unbond, notify or disconnect, not "
+                + " unbond, connect, battery, notify or disconnect, not "
                 + op);
     }
     return state();
@@ -397,6 +428,12 @@ public final class BluetoothSim {
               .put("bonded", p.device.getBondState() == BluetoothDevice.BOND_BONDED)
               .put("gattClients", gatts)
               .put("connected", connected)
+              .put(
+                  "audio",
+                  audio == null || audio.profilesOf(e.getKey()).isEmpty()
+                      ? null
+                      : new JSONArray(audio.profilesOf(e.getKey())))
+              .put("battery", audio == null ? null : audio.batteryOf(e.getKey()))
               .object());
     }
     BluetoothAdapter adapter = adapter();

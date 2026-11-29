@@ -232,6 +232,12 @@ public final class DocumentsStore extends DocumentsProvider {
   }
 
   static String idOf(File file) {
+    RemovableVolumes.Volume volume = RemovableVolumes.containing(file);
+    if (volume != null) {
+      String base = volume.dir.toPath().normalize().toString();
+      String path = canonical(file).toPath().normalize().toString();
+      return DocumentIds.of(volume.uuid, path.substring(base.length()));
+    }
     String base = root().getAbsoluteFile().toPath().normalize().toString();
     String path = file.getAbsoluteFile().toPath().normalize().toString();
     if (!path.equals(base) && !path.startsWith(base + File.separator)) {
@@ -240,12 +246,41 @@ public final class DocumentsStore extends DocumentsProvider {
     return DocumentIds.of(path.substring(base.length()));
   }
 
+  /**
+   * The file behind [documentId]: under the shared storage for {@code primary:}, under a mounted
+   * volume's directory for its UUID. A volume that was unmounted (its device unplugged) has no
+   * documents any more: {@code FileNotFoundException}, as on a device.
+   */
   private static File fileOf(String documentId) throws FileNotFoundException {
     try {
+      String root = DocumentIds.root(documentId);
       String path = DocumentIds.path(documentId);
-      return path.isEmpty() ? root() : new File(root(), path);
+      File base = root.equals(DocumentIds.ROOT) ? root() : RemovableVolumes.byUuid(root).dir;
+      return path.isEmpty() ? base : new File(base, path);
     } catch (IllegalArgumentException e) {
       throw new FileNotFoundException(e.getMessage());
+    }
+  }
+
+  /** Whether [documentId] names an existing directory of the store's. */
+  static boolean isDirectory(String documentId) {
+    try {
+      return fileOf(documentId).isDirectory();
+    } catch (FileNotFoundException e) {
+      return false;
+    }
+  }
+
+  /** Whether [documentId] is the root of its volume ({@code primary:}, {@code 1A2B-3C4D:}). */
+  private static boolean isRoot(String documentId) {
+    return documentId.endsWith(":") && documentId.indexOf(':') == documentId.length() - 1;
+  }
+
+  private static File canonical(File file) {
+    try {
+      return file.getCanonicalFile();
+    } catch (IOException e) {
+      return file.getAbsoluteFile();
     }
   }
 
@@ -265,6 +300,16 @@ public final class DocumentsStore extends DocumentsProvider {
     row.add(Root.COLUMN_TITLE, "Internal storage");
     row.add(Root.COLUMN_DOCUMENT_ID, DocumentIds.ROOT_ID);
     row.add(Root.COLUMN_AVAILABLE_BYTES, root().getUsableSpace());
+    for (RemovableVolumes.Volume volume : RemovableVolumes.mounted()) {
+      MatrixCursor.RowBuilder usb = cursor.newRow();
+      usb.add(Root.COLUMN_ROOT_ID, volume.uuid);
+      usb.add(
+          Root.COLUMN_FLAGS,
+          Root.FLAG_SUPPORTS_CREATE | Root.FLAG_SUPPORTS_IS_CHILD | Root.FLAG_LOCAL_ONLY);
+      usb.add(Root.COLUMN_TITLE, volume.label);
+      usb.add(Root.COLUMN_DOCUMENT_ID, volume.uuid + ":");
+      usb.add(Root.COLUMN_AVAILABLE_BYTES, volume.dir.getUsableSpace());
+    }
     return cursor;
   }
 
@@ -296,18 +341,24 @@ public final class DocumentsStore extends DocumentsProvider {
     boolean dir = file.isDirectory();
     MatrixCursor.RowBuilder row = cursor.newRow();
     row.add(Document.COLUMN_DOCUMENT_ID, documentId);
-    row.add(
-        Document.COLUMN_DISPLAY_NAME,
-        documentId.equals(DocumentIds.ROOT_ID) ? "Internal storage" : file.getName());
+    row.add(Document.COLUMN_DISPLAY_NAME, displayName(documentId, file));
     row.add(Document.COLUMN_MIME_TYPE, dir ? Document.MIME_TYPE_DIR : mimeType(file.getName()));
     row.add(Document.COLUMN_SIZE, dir ? null : file.length());
     row.add(Document.COLUMN_LAST_MODIFIED, file.lastModified());
     int flags = dir ? Document.FLAG_DIR_SUPPORTS_CREATE : Document.FLAG_SUPPORTS_WRITE;
     // The storage root is the volume itself: it is neither deleted nor renamed.
-    if (!documentId.equals(DocumentIds.ROOT_ID)) {
+    if (!isRoot(documentId)) {
       flags |= Document.FLAG_SUPPORTS_DELETE | Document.FLAG_SUPPORTS_RENAME;
     }
     row.add(Document.COLUMN_FLAGS, flags);
+  }
+
+  /** A volume's root is named for the volume ("Internal storage", the drive's label). */
+  private static String displayName(String documentId, File file) {
+    if (!isRoot(documentId)) return file.getName();
+    if (documentId.equals(DocumentIds.ROOT_ID)) return "Internal storage";
+    RemovableVolumes.Volume volume = RemovableVolumes.byUuid(DocumentIds.root(documentId));
+    return volume != null ? volume.label : file.getName();
   }
 
   @Override
@@ -357,7 +408,7 @@ public final class DocumentsStore extends DocumentsProvider {
 
   private static void checkNotRoot(String documentId, String operation)
       throws FileNotFoundException {
-    if (documentId.equals(DocumentIds.ROOT_ID)) {
+    if (isRoot(documentId)) {
       throw new FileNotFoundException("the storage root cannot be " + operation);
     }
   }

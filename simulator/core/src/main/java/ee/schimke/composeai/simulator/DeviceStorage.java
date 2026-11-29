@@ -168,6 +168,14 @@ public final class DeviceStorage {
               // The same volume, where Robolectric keeps the apps' external directories.
               : volume(volumeInfo, emulated + ";" + user + ":" + index, "TYPE_EMULATED", root, 0));
     }
+    for (RemovableVolumes.Volume removable : RemovableVolumes.mounted()) {
+      // A public volume (a USB drive), as vold names one: public:<major>,<minor>.
+      Object volume =
+          volume(volumeInfo, "public:8," + (16 * index++), "TYPE_PUBLIC", removable.dir, visible(volumeInfo));
+      ReflectionHelpers.setField(volume, "fsUuid", removable.uuid);
+      ReflectionHelpers.setField(volume, "fsLabel", removable.label);
+      out.add(volume);
+    }
     Object[] array = (Object[]) Array.newInstance(volumeInfo, out.size());
     return out.toArray(array);
   }
@@ -187,7 +195,11 @@ public final class DeviceStorage {
     return roots;
   }
 
-  /** {@code getVolumeList(uid, packageName, flags)}: the primary shared storage only. */
+  /**
+   * {@code getVolumeList(uid, packageName, flags)}: the primary shared storage, then each removable
+   * volume mounted ({@link RemovableVolumes}): removable, not emulated, mounted, described by its
+   * label, {@code getUuid()} its filesystem UUID.
+   */
   static StorageVolume[] volumeList() {
     File root = sharedRoot();
     UserHandle owner = UserHandle.getUserHandleForUid(Process.myUid());
@@ -213,7 +225,28 @@ public final class DeviceStorage {
     } catch (RuntimeException e) {
       // Before Android 12, getStorageUuid() reads the filesystem UUID (null: UUID_DEFAULT).
     }
-    return new StorageVolume[] {primary};
+    List<StorageVolume> volumes = new ArrayList<>();
+    volumes.add(primary);
+    int index = 1;
+    for (RemovableVolumes.Volume removable : RemovableVolumes.mounted()) {
+      volumes.add(
+          new StorageVolumeBuilder(
+                  "public:8," + (16 * index++),
+                  removable.dir,
+                  removable.label,
+                  owner,
+                  Environment.MEDIA_MOUNTED)
+              .setIsPrimary(false)
+              .setIsEmulated(false)
+              .setIsRemovable(true)
+              .setAllowMassStorage(false)
+              .setMaxFileSize(0)
+              .setInternalPath(removable.dir)
+              // A FAT volume's UUID: getUuid() reports it, and the documents provider's root id.
+              .setFsUuid(removable.uuid)
+              .build());
+    }
+    return volumes.toArray(new StorageVolume[0]);
   }
 
   private static Object volume(Class<?> volumeInfo, String id, String type, File path, int flags) {
@@ -355,6 +388,8 @@ public final class DeviceStorage {
      * internal storage; any other is a volume this device does not have.
      */
     private static File internal(String volumeUuid) {
+      RemovableVolumes.Volume removable = RemovableVolumes.byUuid(volumeUuid);
+      if (removable != null) return removable.dir;
       if (volumeUuid == null || volumeUuid.equals("primary_physical")) {
         // The last root is the one on the host's disk: Robolectric's /data is not there.
         List<File> roots = privateRoots();

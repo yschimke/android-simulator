@@ -1,0 +1,30 @@
+package ee.schimke.composeai.simulator;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.util.Map;
+import org.junit.Test;
+
+public class UsbFiltersTest {
+
+  private static boolean genesys(Map<String, String> filter) {
+    // Cadence's filter: the Genesys Logic storage bridge of the OpenSwim Pro, 05E3:0761.
+    return UsbFilters.matches(filter, 0x05E3, 0x0761, 0, 0, 0, "Genesys", "SWIM PRO", "SIM1");
+  }
+
+  @Test
+  public void decimalAndHexIdsMatchAsThePlatformReadsThem() {
+    assertTrue(genesys(Map.of("vendor-id", "1507", "product-id", "1889")));
+    assertTrue(genesys(Map.of("vendor-id", "0x05e3", "product-id", "0x0761")));
+    assertFalse(genesys(Map.of("vendor-id", "1507", "product-id", "1890")));
+  }
+
+  @Test
+  public void everyGivenAttributeMustMatchAndNoneMatchesAll() {
+    assertTrue(genesys(Map.of()));
+    assertTrue(genesys(Map.of("product-name", "SWIM PRO", "class", "0")));
+    assertFalse(genesys(Map.of("product-name", "SWIM", "vendor-id", "1507")));
+    assertFalse(genesys(Map.of("serial-number", "OTHER")));
+  }
+}
