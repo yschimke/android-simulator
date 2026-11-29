@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- A runtime permission: granted in the default process, held by :remote too (one uid). -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <application
         android:name=".MultiApp"
         android:label="Multi"

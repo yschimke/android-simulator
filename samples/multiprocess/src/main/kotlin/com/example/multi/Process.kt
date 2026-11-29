@@ -167,6 +167,10 @@ class RemoteProvider : ContentProvider() {
       putInt("pid", Process.myPid())
       putInt("counter", Statics.counter)
       putInt("applicationCreated", Statics.applicationCreated)
+      putInt(
+        "readContacts",
+        context!!.checkSelfPermission(android.Manifest.permission.READ_CONTACTS),
+      )
     }
 
   override fun query(

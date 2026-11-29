@@ -235,6 +235,76 @@ public final class AppProcesses {
   static void serve() {
     if (!multi() || isMain()) return;
     DeviceBus.on(EXIT, (from, body, reply) -> kill(android.os.Process.myPid()));
+    // The default process's runtime grants and revocations, as the person makes them.
+    DeviceBus.onBroadcast(
+        PERMISSIONS,
+        (from, body) -> {
+          Application current = app;
+          if (current == null || !packageName.equals(packageOf(from))) return;
+          applyGrants(current, body.optJSONObject("grants"));
+        });
+    // And any made between this process's start and now.
+    Application current = app;
+    if (current != null) applySharedPermissions(current);
+  }
+
+  private static final String PERMISSIONS = "processPermissions";
+
+  /** The file beside the shared data directory that holds the app's runtime grants. */
+  private static Path permissionsFile() {
+    String shared = System.getProperty(DATA_PROPERTY);
+    if (shared == null || shared.isEmpty()) return null;
+    Path data = Path.of(shared);
+    return data.resolveSibling(data.getFileName() + ".permissions.json");
+  }
+
+  /**
+   * The default process's runtime permission state ([grants]: each permission, granted or not),
+   * which the app's other processes share, one uid's as on a device: kept for a process that starts
+   * later, and sent to those running.
+   */
+  static void sharePermissions(java.util.Map<String, Boolean> grants) {
+    if (!multi() || !isMain()) return;
+    org.json.JSONObject json = new org.json.JSONObject();
+    try {
+      for (java.util.Map.Entry<String, Boolean> e : grants.entrySet()) json.put(e.getKey(), e.getValue());
+    } catch (org.json.JSONException e) {
+      return;
+    }
+    Path file = permissionsFile();
+    if (file != null) {
+      try {
+        Files.writeString(file, json.toString());
+      } catch (IOException e) {
+        System.err.println("process " + current() + ": cannot share permissions: " + e);
+      }
+    }
+    if (DeviceBus.enabled()) {
+      DeviceBus.broadcast(PERMISSIONS, new Protocol.Json().put("grants", json).object());
+    }
+  }
+
+  /** In one of the app's other processes: the runtime grants the default process shared. */
+  static void applySharedPermissions(Application application) {
+    if (!multi() || isMain()) return;
+    Path file = permissionsFile();
+    if (file == null || !Files.isRegularFile(file)) return;
+    try {
+      applyGrants(application, new org.json.JSONObject(Files.readString(file)));
+    } catch (IOException | org.json.JSONException e) {
+      System.err.println("process " + current() + ": cannot read shared permissions: " + e);
+    }
+  }
+
+  private static void applyGrants(Application application, org.json.JSONObject grants) {
+    if (grants == null) return;
+    org.robolectric.shadows.ShadowApplication shadow =
+        org.robolectric.shadow.api.Shadow.extract(application);
+    for (java.util.Iterator<String> it = grants.keys(); it.hasNext(); ) {
+      String name = it.next();
+      if (grants.optBoolean(name)) shadow.grantPermissions(name);
+      else shadow.denyPermissions(name);
+    }
   }
 
   /** The running processes again, after one joined or left the bus. */

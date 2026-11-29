@@ -833,6 +833,11 @@ class ClientActivity : ComponentActivity() {
           broadcast?.getStringExtra("creator"),
           packageName,
         )
+        expect(
+          "PendingIntent mutable as the vault holds it",
+          broadcast?.getBooleanExtra("holderImmutable", true),
+          false,
+        )
         val activity = Callbacks.activity
         expect(
           "PendingIntent activity started by the vault",

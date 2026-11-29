@@ -136,7 +136,11 @@ class FireService : Service() {
     try {
       repeat(intent?.getIntExtra("times", 1) ?: 1) {
         val fillIn =
-          Intent().putExtra("firedBy", packageName).putExtra("creator", pending?.creatorPackage)
+          Intent()
+            .putExtra("firedBy", packageName)
+            .putExtra("creator", pending?.creatorPackage)
+            // What the vault, holding it, sees of its mutability.
+            .putExtra("holderImmutable", pending?.isImmutable)
         val permission = intent?.getStringExtra("permission")
         if (permission != null) {
           // Only to receivers that hold [permission].

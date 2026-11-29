@@ -362,6 +362,10 @@ final class Permissions {
       }
       pm.setShouldShowRequestPermissionRationale(name, model.rationale(name));
     }
+    // The app's other processes (android:process) share its uid, and so its grants.
+    java.util.Map<String, Boolean> grants = new java.util.HashMap<>();
+    for (String name : known) grants.put(name, model.isGranted(name));
+    AppProcesses.sharePermissions(grants);
   }
 
   private List<PermissionModel.Decision> pendingDecisions() {

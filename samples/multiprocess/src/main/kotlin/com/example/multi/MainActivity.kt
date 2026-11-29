@@ -70,6 +70,12 @@ class MainActivity : Activity() {
       }
       answer.getString("process")
     }
+    check("a runtime permission granted here is granted in :remote") {
+      val here = checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+      val there = contentResolver.call(provider, "where", null, null)!!.getInt("readContacts")
+      require(here == android.content.pm.PackageManager.PERMISSION_GRANTED) { "not granted here" }
+      require(there == here) { ":remote says $there" }
+    }
     sendBroadcast(
       Intent(this, RemoteReceiver::class.java).putExtra("text", "hello :remote"),
     )

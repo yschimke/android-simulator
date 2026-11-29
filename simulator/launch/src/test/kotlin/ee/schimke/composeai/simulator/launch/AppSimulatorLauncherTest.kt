@@ -836,6 +836,14 @@ class AppSimulatorLauncherTest {
             (it.jsonObject["message"] as JsonPrimitive).content
           }
         }
+        // A runtime permission the person grants, in the default process: :remote shares it.
+        session.command(
+          main,
+          buildJsonObject {
+            put("cmd", "permissions")
+            put("grant", JsonArray(listOf(JsonPrimitive("android.permission.READ_CONTACTS"))))
+          },
+        )
         // Tapped again while nothing is logged: :remote starting beside it can leave the screen
         // not yet laid out for the first tap.
         for (attempt in 1..3) {

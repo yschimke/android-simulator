@@ -84,25 +84,33 @@ public final class PendingIntentTokens {
     }
   }
 
-  /** A token's parts: the app or process that made it, that JVM's life, and the id there. */
+  /**
+   * A token's parts: the app or process that made it, that JVM's life, the id there, and whether
+   * the PendingIntent is mutable (its id written with an {@code m} before it).
+   */
   private static final class Token {
     final String owner;
     final String life;
     final long id;
+    final boolean mutable;
 
-    private Token(String owner, String life, long id) {
+    private Token(String owner, String life, long id, boolean mutable) {
       this.owner = owner;
       this.life = life;
       this.id = id;
+      this.mutable = mutable;
     }
 
     static Token parse(String token) {
       int last = token.lastIndexOf('\u0001');
       int middle = token.lastIndexOf('\u0001', last - 1);
+      String id = token.substring(last + 1);
+      boolean mutable = id.startsWith("m");
       return new Token(
           token.substring(0, middle),
           token.substring(middle + 1, last),
-          Long.parseLong(token.substring(last + 1)));
+          Long.parseLong(mutable ? id.substring(1) : id),
+          mutable);
     }
   }
 
@@ -211,7 +219,10 @@ public final class PendingIntentTokens {
       }
       id = known;
     }
-    return DeviceBus.address() + "\u0001" + LIFE + "\u0001" + id;
+    ShadowPendingIntent shadow = Shadow.extract(pending);
+    // Its mutability, which the holder sees (isImmutable(), a fill-in the system drops or keeps).
+    String mutable = shadow.isImmutable() ? "" : "m";
+    return DeviceBus.address() + "\u0001" + LIFE + "\u0001" + mutable + id;
   }
 
   /** The PendingIntent [token] names: this app's own, or a stand-in for another's. */
@@ -223,10 +234,10 @@ public final class PendingIntentTokens {
       PendingIntent own = exported.get(id);
       if (own != null) return own;
     }
-    return standIns.computeIfAbsent(token, t -> standIn(t, owner));
+    return standIns.computeIfAbsent(token, t -> standIn(t, owner, parsed.mutable));
   }
 
-  private static PendingIntent standIn(String token, String owner) {
+  private static PendingIntent standIn(String token, String owner, boolean mutable) {
     // Before Session serves (a provider's answer to Application.onCreate): the app itself.
     Application context = app != null ? app : org.robolectric.RuntimeEnvironment.getApplication();
     if (context == null) throw new IllegalStateException("no app to hold " + token);
@@ -235,7 +246,8 @@ public final class PendingIntentTokens {
             context,
             requestCodes.getAndIncrement(),
             new Intent(ACTION).setPackage(context.getPackageName()).putExtra("token", token),
-            PendingIntent.FLAG_IMMUTABLE);
+            // As mutable as the PendingIntent it stands for: its holder reads isImmutable().
+            mutable ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE);
     ShadowPendingIntent shadow = Shadow.extract(pending);
     String creator = AppProcesses.packageOf(owner);
     shadow.setCreatorPackage(creator);
