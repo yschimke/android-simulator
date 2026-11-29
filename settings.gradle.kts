@@ -145,6 +145,9 @@ include(":samples:desktop")
 // A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
 include(":samples:watchface")
 
+// An OkHttp 5 app for the network inspector (`http`), not part of the published simulator.
+include(":samples:network")
+
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
 include(":samples:car")

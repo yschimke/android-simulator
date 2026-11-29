@@ -43,7 +43,8 @@ window's View menu, zoom in, out and back to one device pixel per point; View �
 fits it to the screen. A display bigger than the screen starts fitted to 85% of it, and every
 window is kept on its screen, its title bar and View menu first, so it can always be moved,
 closed and zoomed out; a secondary display opens fitted into the room beside the phone. The
-window goes behind others like any window; View → Keep on Top floats it above them. Only the
+window goes behind others like any window; View → Keep on Top floats it above them. Tools opens
+the [network](#inspecting-traffic) and [layout](#inspecting-layout) inspectors. Only the
 picture scales: clicks are mapped back to device pixels, and `screenshot`, `hierarchy` bounds and
 the control channel's coordinates stay in device pixels. The `zoom` command does the same from the
 control channel.
@@ -557,7 +558,7 @@ Events arrive unasked: `ready` (once, with `info`), `activity` (`resumed` / `new
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
-`prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
+`http` (an exchange the [network inspector](#inspecting-traffic) saw end), `prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
 and `download` ([below](#alarms-jobs-and-downloads)), `error` for an intent the app sent that
 nothing handles (and for a foreground service that misses its deadline), and with `--launcher` `home`, `widget` and `shortcut` on a phone (see [Home screen and
 widgets](#home-screen-and-widgets)) or `surface`, `tile` and `widget` on a watch (see [Wear system
@@ -575,6 +576,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
+| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept |
+| `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |
 | `longPress` | as `tap`, `durationMs`? | |
 | `swipe` | `x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`? | `holdMs` holds still first, as a drag starts |
@@ -1299,6 +1302,58 @@ still fails on the name; the JVM's `InetAddress` resolver, wrapped; and a `Socke
 the platform's sockets. Clients on `java.net.Socket` — OkHttp, `HttpURLConnection`, Ktor's OkHttp
 and Android engines — are covered; NIO channels (Ktor CIO, `java.net.http.HttpClient`) and SOCKS
 proxies see only the resolver. The reply's `traffic` counts what was `refused` and `cut`.
+
+#### Inspecting traffic
+
+The network inspector shows what the app's OkHttp 5 sent and received, as Android Studio's does:
+every request after the app's own interceptors and OkHttp's bridge (with the `Host`,
+`Accept-Encoding` and `User-Agent` headers sent), its response, and both bodies, gzip decoded. A
+redirect, retry or reused-connection failure is an exchange of its own, as it was on the wire.
+It records once asked: `--inspect-network` from launch, `http` with `"record":true`, or the
+window's Tools → Network Inspector. Agents get each exchange as an `http` event when it ends
+(`id`, `state`, `method`, `url`, `code`, `protocol`, `bytes`, `ms`, `error`), list them with `http`,
+read one in full with `"exchange":<id>`, and write a HAR 1.2 file with `"har":"<path>"`, which
+Chrome DevTools (Network → Import HAR) and HAR viewers open. The last 1000 exchanges are kept, and
+the first MiB of each body.
+
+```
+→ {"id":7,"cmd":"http","record":true}
+← {"event":"http","id":1,"state":"complete","method":"GET","url":"https://api.example.com/items","code":200,"protocol":"h2","bytes":5120,"ms":84,"error":null}
+→ {"id":8,"cmd":"http","exchange":1}
+→ {"id":9,"cmd":"http","har":"build/network.har"}
+```
+
+`Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values leave the simulator as
+`<redacted>` (in events, replies and HAR files) unless the command says `"redact":false`; the
+window, on this machine, shows them.
+
+How it hooks in. OkHttp 5's `RealCall.getResponseWithInterceptorChain` reads the client's network
+interceptors once per call; the sandbox's class loader rewrites that one read (the APK is not
+converted again) to ask the inspector, which hands back the app's own list while not recording
+and, while recording, that list with its interceptor last. The client the app sees is never
+changed: its `networkInterceptors()` and `newBuilder()` keep the app's list. The interceptor keeps
+to a network interceptor's contract (one `proceed`, the request untouched) and copies a response
+body as the app reads it, never ahead, so a stream (server-sent events, a long poll) flows as it
+did. A request body is copied only when it can be written twice (not `isOneShot()` or
+`isDuplex()`) and its length is known. An inspector failure is recorded (`inspectorError`) and
+the call goes on uninspected. WebSockets are not inspected: OkHttp skips network interceptors for
+them.
+
+Only OkHttp 5 is hooked. The version comes from the APK's `okhttp3.OkHttp.VERSION`; OkHttp 4 and
+below, a release build whose R8 renamed or inlined OkHttp, and a `RealCall` that is not the shape
+OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`, or `skipped:
+OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
+that is not OkHttp's (`HttpURLConnection`, Ktor CIO, a WebView) is not seen. `samples/network`
+is an app to try it on.
+
+#### Inspecting layout
+
+The window's Tools → Layout Inspector shows what `hierarchy` sees (views, and Compose semantics
+through their accessibility nodes) as a tree, the selected node's class, id, text, description,
+state, bounds and flags beside it, and its bounds outlined on the device window. The outline is on
+the window's glass pane, like the agent's marks, so screenshots never contain it. Refresh takes a
+new snapshot on the app's main thread, and Live takes one a second. Studio's own Layout Inspector
+needs a device's app-inspection agent and does not attach (see [debugging](#as-a-device-adb-and-android-studio)).
 
 **Wi-Fi.** `WifiManager` reports the radio (`WIFI_STATE_CHANGED` when it changes), the access point
 (SSID `AndroidWifi` unless `wifi connect` names another; `NETWORK_STATE_CHANGED` on each
