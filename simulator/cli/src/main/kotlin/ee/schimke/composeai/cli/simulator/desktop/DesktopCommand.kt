@@ -205,7 +205,19 @@ internal class DesktopCommand(
           }
             .getOrNull(),
         )
-      return homes.map { File(it, "bin/$name") }.firstOrNull { it.isFile }?.absoluteFile
+      val home = homes.firstOrNull { File(it, "bin/$name").isFile } ?: return null
+      return File(stableHome(home), "bin/$name").absoluteFile
+    }
+
+    /**
+     * `<root>/current` when [home] is the version it points at, as `scripts/install.sh` lays an
+     * install out (`<root>/<version>/`, `<root>/current -> <version>`), else [home]. A launcher
+     * written into a desktop entry then survives `self-update`, which removes the old version.
+     */
+    internal fun stableHome(home: File): File {
+      val current = File(home.absoluteFile.parentFile ?: return home, "current")
+      val same = runCatching { current.canonicalFile == home.canonicalFile }.getOrDefault(false)
+      return if (same) current else home
     }
 
     val USAGE =

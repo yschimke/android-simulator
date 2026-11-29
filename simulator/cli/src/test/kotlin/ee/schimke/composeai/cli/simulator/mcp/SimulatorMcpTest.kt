@@ -141,6 +141,8 @@ class SimulatorMcpTest {
     val apk = apk()
     call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk.path) })
     assertThat(started.single()).containsNoneOf("--headless", "--hide-agent")
+    // The CLI gives a control channel no window unless asked, so the default has to ask.
+    assertThat(started.single()).contains("--window")
     mcp.shutdown()
     call(
       SimulatorMcp.LAUNCH,
@@ -550,6 +552,7 @@ class SimulatorMcpTest {
         "--max-workers=2",
         "--control",
         "stdio",
+        "--window",
       )
       .inOrder()
 

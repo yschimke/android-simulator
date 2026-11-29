@@ -41,12 +41,12 @@ import kotlinx.serialization.json.putJsonObject
 
 /**
  * An Android app running in Robolectric's simulator, driven by the agent: the `simulator_*` tools
- * over `compose-preview android-simulator <apk> --control stdio` (run as its original name,
- * `launch`; compose-ai-tools' `docs/SIMULATOR.md`).
+ * over this distribution's `android-simulator <apk> --control stdio` (`docs/SIMULATOR.md`).
  *
  * - `simulator_launch` starts the CLI on an APK and waits for its `ready` event. The window stays
- *   up unless `headless`, so the person watches the agent work (the CLI draws each tap and swipe
- *   over it); with no display the CLI runs headless anyway.
+ *   up unless `headless` (`--window`, since the CLI gives a control channel none by default), so
+ *   the person watches the agent work (the CLI draws each tap and swipe over it); with no display
+ *   the CLI runs headless anyway.
  * - `simulator_command` sends one control-channel command (tap, swipe, text, back, hierarchy,
  *   startActivity, startService, broadcast, query, …) and returns its result, plus the events the
  *   app produced since the last call (activities resumed, services started, unhandled intents).
@@ -428,7 +428,13 @@ class SimulatorMcp(
       formFactor?.let { addAll(listOf("--form-factor", it)) }
       add("--control")
       add("stdio")
-      if (args.boolean("headless") == true) add("--headless")
+      // The CLI gives an agent's control channel no window unless asked for one; these tools
+      // show one by default, so the person can watch, and the CLI still runs without one when
+      // there is no display. An adb device is shown by Android Studio instead.
+      when {
+        args.boolean("headless") == true -> add("--headless")
+        !adbDevice -> add("--window")
+      }
       if (args.boolean("showAgent") == false) add("--hide-agent")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
@@ -1321,7 +1327,7 @@ class SimulatorMcp(
             "live":{"type":"boolean","description":"With project: reload by itself whenever a source file is saved; each reload is a `reload` event."},
             "gradleArgs":{"type":"array","items":{"type":"string"},"description":"With project: extra Gradle arguments, e.g. --max-workers=2."},
             "standby":{"type":"boolean","description":"Keep a second simulator JVM prepared up to the app's own code, so simulator_restart and simulator_reload take seconds. Default on with project, off otherwise; it costs a second JVM's memory."},
-            "headless":{"type":"boolean","description":"No window. Default false: the person can watch."},
+            "headless":{"type":"boolean","description":"No window. Default false: the person can watch. A machine with no display always runs without one."},
             "showAgent":{"type":"boolean","description":"Draw your taps, swipes and commands over the window. Default true."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
