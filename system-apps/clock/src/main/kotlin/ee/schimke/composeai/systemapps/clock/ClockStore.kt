@@ -138,8 +138,9 @@ class ClockStore(context: Context) {
    * skips to its next day. Returns how many it dismissed.
    */
   fun dismiss(now: ZonedDateTime = now(), matching: (Alarm) -> Boolean): Int {
-    val hits = alarms().filter { it.enabled && matching(it) }
     val ringing = preferences.getInt(RINGING, NONE)
+    // The alarm ringing now is a candidate too: a one-off one is off by the time it rings.
+    val hits = alarms().filter { (it.enabled || it.id == ringing) && matching(it) }
     if (hits.any { it.id == ringing }) {
       preferences.edit().remove(RINGING).commit()
       clearRing(context, KIND_ALARM, ringing)
@@ -156,6 +157,10 @@ class ClockStore(context: Context) {
     )
     return hits.size
   }
+
+  /** The id of the alarm ringing now (rung, and neither dismissed nor snoozed), or null. */
+  fun ringing(): Int? =
+    preferences.getInt(RINGING, NONE).takeIf { id -> alarms().any { it.id == id } }
 
   /**
    * Snoozes for [minutes] the alarm ringing now, as `ACTION_SNOOZE_ALARM` does on a device, else

@@ -70,8 +70,12 @@ class HandleApiCalls : Activity() {
           val minutes = intent.getIntExtra(AlarmClock.EXTRA_MINUTES, 0)
           store.dismiss { it.hour == hour && it.minutes == minutes }
         }
-        // No search mode: the alarm that rings next, as a device's clock picks it.
-        else -> store.dismiss { it.id == next?.id }
+        // No search mode: the alarm ringing now, else the one that rings next, as a device's
+        // clock picks it.
+        else -> {
+          val target = store.ringing() ?: next?.id
+          store.dismiss { it.id == target }
+        }
       }
     return dismissed > 0
   }
