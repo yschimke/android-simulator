@@ -1384,6 +1384,60 @@ devices:
 (`phone`, `car`, `xr`, …) otherwise. The launcher resolves both; the `configure` command takes the
 resolved sections only, and rejects either key.
 
+A state file is also a **device fixture**: what is in range or plugged in at launch is a section
+like any other, so a manual run, a [client](TESTING.md) test and a scenario start from one file.
+
+```yaml
+# fixtures/pool.yaml
+name: at the pool
+battery:   { level: 40, plugged: none }
+network:   { mode: offline }
+location:  { lat: 59.437, lng: 24.7536 }
+bluetooth:
+  - { op: advertise, address: "C0:FF:EE:00:00:01", name: MeshCore-SIM1,
+      serviceUuids: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e"], gatt: { services: [...] } }
+  - { op: connect, address: "A4:C1:38:00:5A:02", name: OpenSwim Pro, battery: 70,
+      uuids: ["0000fef0-0000-1000-8000-00805f9b34fb"] }
+usb:
+  - { op: attach, vendorId: "05E3", productId: "0761", product: SWIM PRO,
+      storage: { label: SWIM PRO, uuid: 1A2B-3C4D } }
+launch:                                # flags this setup needs
+  launcher: true
+  browser: host
+services:                              # servers the app talks to
+  - name: homeassistant
+    command: [docker, run, --rm, --name, ha-sim, -p, "8123:8123", ghcr.io/home-assistant/home-assistant:stable]
+    ready:   { url: "http://127.0.0.1:8123/manifest.json", timeoutSeconds: 300 }
+    setup:   [[python3, onboard.py, --url, "http://127.0.0.1:8123"]]
+    stop:    [docker, stop, ha-sim]
+```
+
+Two more keys are the launcher's, like `include` and `devices`:
+
+- **`launch`** sets command-line flags: each key is a flag without `--` (`formFactor` or
+  `form-factor`), a string or number its value, a list repeats it, `true` a switch, and `false`
+  takes an earlier file's switch back off. The command line wins (`--browser device` beats a file's
+  `browser: host`), and a later file beats an earlier one. A key that isn't a documented flag fails
+  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`.
+- **`services`** are started in order before the simulator, each up (and set up) before the next,
+  and stopped in reverse when it exits: `stop` runs first if given, then the process is
+  terminated. `ready` is a `url` (any HTTP status below 500) or a `port` (a TCP connection), with
+  `timeoutSeconds` (default 120). A service that already answers is **reused**, not started, and
+  its `setup` is not run, as a running server is taken as set up (`reuse: false` starts it
+  regardless). One with only `ready` is waited for, not started. `command`, `setup` steps and
+  `stop` take an argv list, or a string run through `sh -c`. `dir` (default: the file's
+  directory) and `env` apply to each. Output goes to `<name>.log` under `--report-dir`'s
+  `services/`, or the temp directory's `android-simulator-services/`; a service that exits early
+  or doesn't answer in time fails the launch with the log's tail. A later file's service of the
+  same `name` replaces an earlier one's.
+
+Neither key may sit under `devices`: they belong to the launch, not to one device.
+[`docs/schema/android-simulator-state.schema.json`](schema/android-simulator-state.schema.json) is
+the document's JSON Schema, for an editor's completion and checking. It describes the device
+sections' arguments (`bluetooth`, `usb`, `battery`, `network`, `location`) and accepts any other
+command's section. A command ignores arguments it doesn't know, so the schema is how a typo like
+`network: { type: offline }` gets caught.
+
 The control channel's `id` is the request's, on every command, so commands name their own ids
 apart: `auth`'s `userId`, `billing` `addProduct`'s `productId`, `maps` `tapMarker`'s `markerId`
 and `cast` `addDevice`'s `deviceId`. The last three still read a bare `id` when that key is

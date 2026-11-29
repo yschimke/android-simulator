@@ -1,0 +1,230 @@
+package ee.schimke.composeai.cli.simulator
+
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** A `--state` file's launcher keys: `launch` flags and `services`, around its device sections. */
+class FixtureFilesTest {
+  private val dir = kotlin.io.path.createTempDirectory("fixture").toFile().apply { deleteOnExit() }
+
+  private fun file(name: String, text: String): File = File(dir, name).apply { writeText(text) }
+
+  private fun freePort() =
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+  @Test
+  fun aFileCoversDevicesAndTheLaunchFromOneDocument() {
+    val pool =
+      file(
+        "pool.yaml",
+        """
+        name: at the pool
+        launch:
+          launcher: true
+          browser: host
+          formFactor: phone
+        battery: { level: 40, plugged: none }
+        network: { mode: offline }
+        location: { lat: 59.437, lng: 24.7536 }
+        bluetooth:
+          - { op: advertise, address: "C0:FF:EE:00:00:01", name: "MeshCore-SIM1", serviceUuids: ["6e400001-b5a3-f393-e0a9-e50e24dcca9e"] }
+          - { op: connect, address: "A4:C1:38:00:5A:02", name: "OpenSwim Pro", battery: 70 }
+        usb:
+          - { op: attach, vendorId: "05E3", productId: "0761", product: "SWIM PRO", storage: { label: "SWIM PRO" } }
+        auth: { email: swimmer@example.com }
+        """
+          .trimIndent(),
+      )
+    val resolved = StateFiles.resolve(listOf(pool))
+    val state = Json.parseToJsonElement(resolved.state!!).jsonObject
+    assertEquals(
+      listOf("battery", "network", "location", "bluetooth", "usb", "auth"),
+      state.keys.filter { it !in setOf("schema", "name") },
+    )
+    assertNull(state["launch"])
+    assertEquals(
+      listOf("advertise", "connect"),
+      state["bluetooth"]!!.jsonArray.map { it.jsonObject["op"]!!.jsonPrimitive.content },
+    )
+    assertEquals(
+      mapOf(
+        "--launcher" to emptyList(),
+        "--browser" to listOf("host"),
+        "--form-factor" to listOf("phone"),
+      ),
+      resolved.launch,
+    )
+  }
+
+  @Test
+  fun theCommandLineWinsOverAFileAndALaterFileOverAnEarlierOne() {
+    val base =
+      file("base.yaml", "launch:\n  browser: host\n  launcher: true\n  network: cellular\n")
+    val top =
+      file("top.json", """{"include":"base.yaml","launch":{"network":"wifi","launcher":false}}""")
+    val resolved = StateFiles.resolve(listOf(top))
+    assertEquals(
+      mapOf("--browser" to listOf("host"), "--network" to listOf("wifi")),
+      resolved.launch,
+    )
+    assertEquals(
+      listOf("app.apk", "--browser", "device", "--network", "wifi"),
+      StateFiles.withLaunchFlags(listOf("app.apk", "--browser", "device"), resolved.launch),
+    )
+    assertEquals(
+      listOf("--browser=script", "--network", "wifi"),
+      StateFiles.withLaunchFlags(listOf("--browser=script"), resolved.launch),
+    )
+  }
+
+  @Test
+  fun aLaunchKeyMustBeADocumentedFlagAndNotOneThatPicksFiles() {
+    val typo = file("typo.yaml", "launch:\n  lanucher: true\n")
+    val e = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(typo)) }
+    assertTrue("--lanucher" in e.message.orEmpty(), e.message)
+    val state = file("state.yaml", "launch:\n  state: other.yaml\n")
+    val f = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(state)) }
+    assertTrue("include" in f.message.orEmpty(), f.message)
+    val nested = file("nested.yaml", "devices:\n  watch:\n    launch:\n      launcher: true\n")
+    assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(nested)) }
+  }
+
+  @Test
+  fun servicesParseRelativeToTheirFileAndALaterOneOfTheSameNameReplacesIt() {
+    File(dir, "ha").mkdirs()
+    file(
+      "ha/base.yaml",
+      """
+      services:
+        - name: homeassistant
+          command: [docker, run, --rm, -p, "8123:8123", ghcr.io/home-assistant/home-assistant:stable]
+          ready: { url: "http://127.0.0.1:8123/manifest.json", timeoutSeconds: 300 }
+          setup:
+            - [python3, onboard.py]
+            - "echo onboarded"
+          stop: [docker, stop, ha-sim]
+        - name: api
+          ready: { port: 9000 }
+      """
+        .trimIndent(),
+    )
+    val top =
+      file(
+        "top.yaml",
+        """
+        include: ha/base.yaml
+        services:
+          - name: api
+            command: python3 -m http.server 9001
+            dir: www
+            env: { MODE: test }
+            ready: { port: 9001 }
+            reuse: false
+        """
+          .trimIndent(),
+      )
+    val services = StateFiles.resolve(listOf(top)).services
+    assertEquals(listOf("homeassistant", "api"), services.map { it.name })
+    val ha = services[0]
+    assertEquals(File(dir, "ha").canonicalFile, ha.dir.canonicalFile)
+    assertEquals(
+      listOf(listOf("python3", "onboard.py"), listOf("sh", "-c", "echo onboarded")),
+      ha.setup,
+    )
+    assertEquals(300_000, ha.ready!!.timeoutMs)
+    assertEquals(listOf("docker", "stop", "ha-sim"), ha.stop)
+    val api = services[1]
+    assertEquals(listOf("sh", "-c", "python3 -m http.server 9001"), api.command)
+    assertEquals(File(dir, "www").canonicalFile, api.dir.canonicalFile)
+    assertEquals(mapOf("MODE" to "test"), api.env)
+    assertEquals(9001, api.ready!!.port)
+    assertFalse(api.reuse)
+  }
+
+  @Test
+  fun aServiceNeedsSomethingToStartOrWaitFor() {
+    val bad = file("bad.yaml", "services:\n  - name: nothing\n")
+    val e = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(bad)) }
+    assertTrue("nothing" in e.message.orEmpty(), e.message)
+    val unknown = file("unknown.yaml", "services:\n  - { name: x, ready: { port: 1 }, image: y }\n")
+    val f = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(unknown)) }
+    assertTrue("image" in f.message.orEmpty(), f.message)
+  }
+
+  @Test
+  fun aServiceStartsUntilReadyIsSetUpAndStopsOnClose() {
+    val port = freePort()
+    val www = File(dir, "www").apply { mkdirs() }
+    File(www, "health").writeText("ok")
+    val spec =
+      FixtureServices.Spec(
+        name = "web",
+        command = listOf("python3", "-m", "http.server", "$port", "--bind", "127.0.0.1"),
+        dir = www,
+        env = mapOf("FIXTURE" to "yes"),
+        ready = FixtureServices.Ready(url = "http://127.0.0.1:$port/health", timeoutMs = 30_000),
+        setup = listOf(listOf("sh", "-c", "echo \$FIXTURE > setup-ran")),
+        stop = null,
+        reuse = true,
+      )
+    val running = FixtureServices.start(listOf(spec), File(dir, "logs"))
+    assertTrue(FixtureServices.isReady(spec.ready!!))
+    assertTrue(running.startedHere("web"))
+    assertEquals("yes", File(www, "setup-ran").readText().trim())
+    running.close()
+    assertFalse(FixtureServices.isReady(spec.ready!!))
+  }
+
+  @Test
+  fun aServiceThatAlreadyAnswersIsReusedAndNotSetUpAgain() {
+    ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { server ->
+      val spec =
+        FixtureServices.Spec(
+          name = "running",
+          command = listOf("sh", "-c", "exit 3"),
+          dir = dir,
+          env = emptyMap(),
+          ready = FixtureServices.Ready(port = server.localPort, timeoutMs = 5_000),
+          setup = listOf(listOf("sh", "-c", "touch reused-setup")),
+          stop = null,
+          reuse = true,
+        )
+      FixtureServices.start(listOf(spec), File(dir, "logs")).use { running ->
+        assertFalse(running.startedHere("running"))
+      }
+      assertFalse(File(dir, "reused-setup").exists())
+    }
+  }
+
+  @Test
+  fun aServiceThatExitsBeforeItIsReadyFailsWithItsLog() {
+    val spec =
+      FixtureServices.Spec(
+        name = "broken",
+        command = listOf("sh", "-c", "echo missing config; exit 2"),
+        dir = dir,
+        env = emptyMap(),
+        ready = FixtureServices.Ready(port = freePort(), timeoutMs = 10_000),
+        setup = emptyList(),
+        stop = null,
+        reuse = true,
+      )
+    val e =
+      assertFailsWith<IllegalStateException> {
+        FixtureServices.start(listOf(spec), File(dir, "logs"))
+      }
+    assertTrue("broken exited (status 2)" in e.message.orEmpty(), e.message)
+    assertTrue("missing config" in e.message.orEmpty(), e.message)
+  }
+}
