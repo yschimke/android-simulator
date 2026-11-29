@@ -24,6 +24,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "android-simulator"
 
+include(":simulator-chromium")
+
+project(":simulator-chromium").projectDir = file("simulator/chromium")
+
 include(":simulator-core")
 
 project(":simulator-core").projectDir = file("simulator/core")

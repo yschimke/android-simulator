@@ -6,8 +6,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import ee.schimke.composeai.simulator.BrowserUrls.Kind;
-import java.io.File;
-import java.util.List;
 import org.junit.Test;
 
 /** Which URLs the device browser keeps, and which it hands to the device. */
@@ -53,35 +51,6 @@ public class BrowserUrlsTest {
             "intent://cb#Intent;scheme=myapp;"
                 + "S.browser_fallback_url=https%3A%2F%2Fexample.com%2Fget%3Fapp%3D1;end"));
     assertNull(BrowserUrls.fallbackUrl("intent://cb#Intent;scheme=myapp;end"));
-  }
-
-  @Test
-  public void chromiumMapsTheEmulatorsHostAlias() {
-    List<String> command =
-        Chromium.commandLine(new File("/usr/bin/chromium"), new File("/tmp/profile"), false);
-    assertFalse(command.contains("--no-sandbox"));
-    assertTrue(
-        Chromium.commandLine(new File("/usr/bin/chromium"), new File("/tmp/profile"), true)
-            .contains("--no-sandbox"));
-    assertTrue(command.contains("--host-resolver-rules=MAP 10.0.2.2 127.0.0.1"));
-    assertTrue(command.contains("--headless=new"));
-    assertTrue(command.contains("--remote-debugging-port=0"));
-    assertTrue(command.contains("--user-data-dir=/tmp/profile"));
-  }
-
-  @Test
-  public void chromiumRunsWithoutItsSandboxWhereItCannotStart() {
-    assertTrue("root", Chromium.sandboxUnavailable("root", null));
-    // GitHub's Ubuntu runners: AppArmor restricts unprivileged user namespaces.
-    assertTrue("restricted", Chromium.sandboxUnavailable("runner", "1\n"));
-    assertFalse(Chromium.sandboxUnavailable("runner", "0\n"));
-    assertFalse(Chromium.sandboxUnavailable("runner", null));
-  }
-
-  @Test
-  public void theUserAgentIsAPhonesChromeOfTheSameVersion() {
-    assertEquals("158.0.8127.36", Chromium.chromeVersion("Chrome/158.0.8127.36"));
-    assertEquals("158.0.8127.36", Chromium.chromeVersion("HeadlessChrome/158.0.8127.36"));
   }
 
   @Test

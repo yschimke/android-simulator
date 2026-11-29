@@ -1,35 +1,34 @@
 package ee.schimke.composeai.cli.simulator.browser
 
+import ee.schimke.composeai.chromium.Cdp
+import ee.schimke.composeai.chromium.Chromium
+import ee.schimke.composeai.chromium.ExternalNavigations
 import java.io.File
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.put
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
- * [BrowserHost] over the DevTools protocol of a Chromium of the host's ([HostChromium]): one
- * browser-wide connection, a flat session per tab.
+ * [BrowserHost] over the DevTools protocol of a Chromium of the host's ([Chromium], from
+ * `:simulator-chromium`): one browser-wide connection ([Cdp]), a flat session per tab.
  *
- * A page's navigation to a URL the browser does not load ([BrowserLinks.loadsItself]) is caught
- * where Chromium reports it: `Network.requestWillBeSent` for the document, which carries a custom
- * scheme's URL whether the page set `location`, followed a link, submitted a form or was redirected
- * there by a server (`302 Location: myapp://…`), and `Page.frameRequestedNavigation`, which a
- * renderer-initiated one raises first. (`Fetch.requestPaused` never sees those schemes: Chromium
- * hands them to its external-protocol handler instead of its network stack, and aborts the load.)
- * The broker then gets [BrowserHost.Listener.handBack] once per URL, and the tab's loading is
- * stopped, so a headed Chromium does not go on to ask the desktop to open the link.
+ * A page's navigation to a URL the browser does not load ([BrowserLinks.loadsItself]) never reaches
+ * Chromium's own external-protocol handling, which in a full Chromium asks, in a dialog no one
+ * sees, whether to open an application, after which the tab takes no pointer input:
+ * [ExternalNavigations] cancels it in the page (a link, `location`, a form) or fails the server's
+ * redirect to it (`302 Location: myapp://…`), as `--browser device` does, and the broker gets
+ * [BrowserHost.Listener.handBack] once per navigation. A tab the device refused therefore goes on
+ * working.
  */
 internal class CdpBrowser
 private constructor(
-  private val chromium: HostChromium,
+  private val chromium: Chromium,
   private val listener: BrowserHost.Listener,
 ) : BrowserHost {
 
@@ -40,15 +39,15 @@ private constructor(
     val opener: Int?,
   ) {
     @Volatile var url: String = "about:blank"
-    /** The non-web URLs already handed back: each once, however many events report it. */
-    val handedBack: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile var guard: ExternalNavigations? = null
   }
 
-  private lateinit var cdp: Cdp
+  private val cdp: Cdp = chromium.cdp
   private val numbers = AtomicInteger(0)
   private val byTarget = ConcurrentHashMap<String, TabState>()
   private val bySession = ConcurrentHashMap<String, TabState>()
   @Volatile private var closing = false
+  @Volatile private var gone = false
 
   override val headless: Boolean
     get() = chromium.headless
@@ -57,87 +56,71 @@ private constructor(
     get() = chromium.binary.path
 
   override val alive: Boolean
-    get() = !closing && chromium.alive && !gone
-
-  @Volatile private var gone = false
+    get() = !closing && !gone && chromium.isAlive
 
   private fun start() {
-    cdp = Cdp.connect(chromium.webSocketUrl, ::onEvent) { onGone() }
-    cdp.call(
-      "Target.setDiscoverTargets",
-      buildJsonObject { put("discover", true) },
-    )
-    // Every new target is attached paused: a popup's listeners are on before its first navigation
-    // (a sign-in popup can redirect to the app's scheme at once), and only then does it run.
-    cdp.call(
+    cdp.listenAll(::onEvent)
+    cdp.onClose(::onGone)
+    call("Target.setDiscoverTargets", json("discover", true))
+    // Every new target is attached paused: a popup's guard and listeners are on before its first
+    // navigation (a sign-in popup can redirect to the app's scheme at once), and only then does it
+    // run.
+    call(
       "Target.setAutoAttach",
-      buildJsonObject {
-        put("autoAttach", true)
-        put("waitForDebuggerOnStart", true)
-        put("flatten", true)
-      },
+      json("autoAttach", true, "waitForDebuggerOnStart", true, "flatten", true),
     )
   }
 
   override fun open(url: String): Int {
-    val created = cdp.call("Target.createTarget", buildJsonObject { put("url", "about:blank") })
-    val targetId = created.string("targetId") ?: error("Chromium made no tab")
+    val created = call("Target.createTarget", json("url", "about:blank"))
+    val targetId = created.str("targetId") ?: error("Chromium made no tab")
     val state = TabState(numbers.incrementAndGet(), targetId, null, null)
     byTarget[targetId] = state
-    attach(state)
+    val attached = call("Target.attachToTarget", json("targetId", targetId, "flatten", true))
+    val session = attached.str("sessionId") ?: error("Chromium did not attach to the tab")
+    state.sessionId = session
+    bySession[session] = state
+    guard(state, session)
+    // A tab waits for us before it runs: let it go on.
+    runCatching { call("Runtime.runIfWaitingForDebugger", null, session) }
     // The window Chromium opened with, now that a tab of ours keeps it open.
     if (state.tab == 1) closeStrayPages()
     listener.opened(state.tab, url, null)
-    cdp.call("Page.navigate", buildJsonObject { put("url", url) }, state.sessionId)
+    call("Page.navigate", json("url", url), session)
     return state.tab
   }
 
-  private fun attach(state: TabState) {
-    val attached =
-      cdp.call(
-        "Target.attachToTarget",
-        buildJsonObject {
-          put("targetId", state.targetId)
-          put("flatten", true)
-        },
-      )
-    val session = attached.string("sessionId") ?: error("Chromium did not attach to the tab")
-    state.sessionId = session
-    bySession[session] = state
-    cdp.call("Page.enable", sessionId = session)
-    cdp.call("Network.enable", sessionId = session)
-    // A popup waits for us before it runs: let it go on.
-    runCatching { cdp.call("Runtime.runIfWaitingForDebugger", sessionId = session) }
+  private fun guard(state: TabState, session: String) {
+    state.guard =
+      ExternalNavigations.install(cdp, session) { url -> listener.handBack(state.tab, url) }
   }
 
   private fun closeStrayPages() {
-    val targets = runCatching { cdp.call("Target.getTargets") }.getOrNull() ?: return
-    val infos = targets["targetInfos"] as? kotlinx.serialization.json.JsonArray ?: return
-    for (info in infos.mapNotNull { it as? JsonObject }) {
-      val id = info.string("targetId") ?: continue
-      if (info.string("type") == "page" && !byTarget.containsKey(id)) {
-        runCatching { cdp.call("Target.closeTarget", buildJsonObject { put("targetId", id) }) }
+    val infos = runCatching { call("Target.getTargets") }.getOrNull()?.optJSONArray("targetInfos")
+    for (info in infos.objects()) {
+      val id = info.optString("targetId")
+      if (info.optString("type") == "page" && !byTarget.containsKey(id)) {
+        runCatching { call("Target.closeTarget", json("targetId", id)) }
       }
     }
   }
 
   override fun tabs(): List<BrowserHost.Tab> {
-    val titles = runCatching {
-      cdp.call("Target.getTargets")
+    val infos = runCatching {
+      call("Target.getTargets")
     }
       .getOrNull()
-      ?.let { it["targetInfos"] as? kotlinx.serialization.json.JsonArray }
-      ?.mapNotNull { it as? JsonObject }
-      ?.associate { (it.string("targetId") ?: "") to it }
-      .orEmpty()
+      ?.optJSONArray("targetInfos")
+      .objects()
+      .associateBy { it.optString("targetId") }
     return byTarget.values
       .sortedBy { it.tab }
       .map { state ->
-        val info = titles[state.targetId]
+        val info = infos[state.targetId]
         BrowserHost.Tab(
           state.tab,
-          info?.string("url") ?: state.url,
-          info?.string("title") ?: "",
+          info?.str("url") ?: state.url,
+          info?.optString("title") ?: "",
           state.opener,
         )
       }
@@ -147,17 +130,12 @@ private constructor(
     val state = stateOf(tab)
     // Forgotten first, so the page's own `targetDestroyed` does not report it as the page's.
     forget(state, reason)
-    cdp.call("Target.closeTarget", buildJsonObject { put("targetId", state.targetId) })
+    call("Target.closeTarget", json("targetId", state.targetId))
   }
 
   override fun screenshot(tab: Int): ByteArray {
-    val shot =
-      cdp.call(
-        "Page.captureScreenshot",
-        buildJsonObject { put("format", "png") },
-        stateOf(tab).sessionId,
-      )
-    return Base64.getDecoder().decode(shot.string("data") ?: error("no screenshot"))
+    val shot = call("Page.captureScreenshot", json("format", "png"), stateOf(tab).sessionId)
+    return Base64.getDecoder().decode(shot.str("data") ?: error("no screenshot"))
   }
 
   override fun fill(tab: Int, selector: String, value: String, timeoutMs: Long) {
@@ -179,9 +157,9 @@ private constructor(
           """,
         ),
       )
-    require((focused as? JsonPrimitive)?.booleanOrNull == true) { "nothing matches $selector" }
+    require(focused == true) { "nothing matches $selector" }
     // Typed into the focused element as a keyboard would: the page's own input listeners run.
-    cdp.call("Input.insertText", buildJsonObject { put("text", value) }, session)
+    call("Input.insertText", json("text", value), session)
     evaluate(
       session,
       BrowserSelectors.withElement(
@@ -209,29 +187,22 @@ private constructor(
           """,
         ),
       )
-        as? JsonObject ?: throw IllegalArgumentException("nothing matches $selector")
-    if (box["clicked"] != null) return
-    val x = (box["x"] as? JsonPrimitive)?.doubleOrNull ?: return
-    val y = (box["y"] as? JsonPrimitive)?.doubleOrNull ?: return
+        as? JSONObject ?: throw IllegalArgumentException("nothing matches $selector")
+    if (box.has("clicked")) return
+    val x = box.optDouble("x").takeUnless { it.isNaN() } ?: return
+    val y = box.optDouble("y").takeUnless { it.isNaN() } ?: return
     for (type in listOf("mouseMoved", "mousePressed", "mouseReleased")) {
-      cdp.call(
-        "Input.dispatchMouseEvent",
-        buildJsonObject {
-          put("type", type)
-          put("x", x)
-          put("y", y)
-          if (type != "mouseMoved") {
-            put("button", "left")
-            put("clickCount", 1)
-          }
-        },
-        session,
-      )
+      val params = json("type", type, "x", x, "y", y)
+      if (type != "mouseMoved") {
+        params.put("button", "left")
+        params.put("clickCount", 1)
+      }
+      call("Input.dispatchMouseEvent", params, session)
     }
   }
 
   override fun eval(tab: Int, expression: String): JsonElement =
-    evaluate(stateOf(tab).sessionId, expression)
+    toJson(evaluate(stateOf(tab).sessionId, expression))
 
   override fun waitFor(
     tab: Int,
@@ -247,7 +218,7 @@ private constructor(
           val found = runCatching {
             evaluate(state.sessionId, BrowserSelectors.withElement(selector, "return !!el;"))
           }
-          (found.getOrNull() as? JsonPrimitive)?.booleanOrNull == true
+          found.getOrNull() == true
         } else urlContains == null || state.url.contains(urlContains)
       if (met) return true
       if (System.nanoTime() > deadline) return false
@@ -255,25 +226,30 @@ private constructor(
     }
   }
 
-  private fun evaluate(session: String?, expression: String): JsonElement {
+  /** [expression]'s value in [session]'s page, awaiting a promise: an org.json value or null. */
+  private fun evaluate(session: String?, expression: String): Any? {
     val result =
-      cdp.call(
+      call(
         "Runtime.evaluate",
-        buildJsonObject {
-          put("expression", expression)
-          put("returnByValue", true)
-          put("awaitPromise", true)
-          put("userGesture", true)
-        },
+        json(
+          "expression",
+          expression,
+          "returnByValue",
+          true,
+          "awaitPromise",
+          true,
+          "userGesture",
+          true,
+        ),
         session,
       )
-    (result["exceptionDetails"] as? JsonObject)?.let { details ->
+    result.optJSONObject("exceptionDetails")?.let { details ->
       val description =
-        (details["exception"] as? JsonObject)?.string("description") ?: details.string("text")
+        details.optJSONObject("exception")?.str("description") ?: details.optString("text")
       throw IllegalStateException("the page threw: $description")
     }
-    val value = result["result"] as? JsonObject ?: return JsonNull
-    return value["value"] ?: JsonNull
+    val value = result.optJSONObject("result")?.opt("value")
+    return if (value == JSONObject.NULL) null else value
   }
 
   private fun stateOf(tab: Int): TabState =
@@ -283,86 +259,76 @@ private constructor(
   private fun forget(state: TabState, reason: String) {
     if (byTarget.remove(state.targetId) == null) return
     state.sessionId?.let(bySession::remove)
+    state.guard?.close()
     listener.closed(state.tab, reason)
   }
 
-  // ---- events, on the socket's thread: nothing here waits on an answer -----------------------
+  private fun call(
+    method: String,
+    params: JSONObject? = null,
+    session: String? = null,
+  ): JSONObject = cdp.call(session ?: "", method, params, CALL_TIMEOUT_MS)
 
-  private fun onEvent(method: String, params: JsonObject, sessionId: String?) {
-    val state = sessionId?.let(bySession::get)
+  // ---- events, on the connection's events thread ---------------------------------------------
+
+  private fun onEvent(sessionId: String, method: String, params: JSONObject) {
+    val state = sessionId.takeIf { it.isNotEmpty() }?.let(bySession::get)
     when (method) {
-      "Network.requestWillBeSent" -> {
-        if (state == null || params.string("type") != "Document") return
-        val request = params["request"] as? JsonObject ?: return
-        val url = (request.string("url") ?: return) + (request.string("urlFragment") ?: "")
-        maybeHandBack(state, url)
-      }
-      "Page.frameRequestedNavigation" ->
-        state?.let { maybeHandBack(it, params.string("url") ?: return) }
       "Page.frameNavigated" -> {
-        val frame = params["frame"] as? JsonObject ?: return
-        if (state == null || frame.string("parentId") != null) return
-        val url = (frame.string("url") ?: return) + (frame.string("urlFragment") ?: "")
+        val frame = params.optJSONObject("frame") ?: return
+        if (state == null || frame.has("parentId")) return
+        val url = frame.optString("url") + frame.optString("urlFragment")
         state.url = url
         listener.navigated(state.tab, url)
       }
-      "Page.navigatedWithinDocument" -> {
-        if (state == null) return
-        val url = params.string("url") ?: return
-        state.url = url
-      }
-      "Target.attachedToTarget" -> {
-        val session = params.string("sessionId") ?: return
-        val info = params["targetInfo"] as? JsonObject ?: return
-        val targetId = info.string("targetId") ?: return
-        val opener = info.string("openerId")?.let(byTarget::get)
-        val popup =
-          if (info.string("type") == "page" && opener != null && !byTarget.containsKey(targetId)) {
-            TabState(numbers.incrementAndGet(), targetId, null, opener.tab).also {
-              it.url = info.string("url") ?: "about:blank"
-              it.sessionId = session
-              byTarget[targetId] = it
-              bySession[session] = it
-            }
-          } else {
-            null
-          }
-        // Off this thread: each call waits on answers this thread delivers. A popup's listeners
-        // go on before it is let go; any other target (a tab of ours, attached again on its own
-        // session) just runs.
-        Thread(
-            {
-              if (popup != null) {
-                runCatching { cdp.call("Page.enable", sessionId = session) }
-                runCatching { cdp.call("Network.enable", sessionId = session) }
-              }
-              runCatching { cdp.call("Runtime.runIfWaitingForDebugger", sessionId = session) }
-              if (popup != null && opener != null) {
-                listener.opened(popup.tab, popup.url, opener.tab)
-              }
-            },
-            "browser-attach",
-          )
-          .apply { isDaemon = true }
-          .start()
-      }
+      "Page.navigatedWithinDocument" -> params.str("url")?.let { state?.url = it }
+      "Target.attachedToTarget" -> attached(params)
       "Target.targetInfoChanged" -> {
-        val info = params["targetInfo"] as? JsonObject ?: return
-        val tab = info.string("targetId")?.let(byTarget::get) ?: return
-        info.string("url")?.let { tab.url = it }
+        val info = params.optJSONObject("targetInfo") ?: return
+        val tab = byTarget[info.optString("targetId")] ?: return
+        info.str("url")?.let { tab.url = it }
       }
-      "Target.targetDestroyed" ->
-        params.string("targetId")?.let(byTarget::get)?.let { forget(it, "page") }
+      "Target.targetDestroyed" -> byTarget[params.optString("targetId")]?.let { forget(it, "page") }
       "Target.detachedFromTarget" ->
-        params.string("sessionId")?.let(bySession::get)?.let { forget(it, "page") }
+        bySession[params.optString("sessionId")]?.let { forget(it, "page") }
     }
   }
 
-  private fun maybeHandBack(state: TabState, url: String) {
-    if (BrowserLinks.loadsItself(url) || !state.handedBack.add(url)) return
-    // Stopped, so a headed Chromium does not go on to ask the desktop to open it.
-    runCatching { cdp.send("Page.stopLoading", sessionId = state.sessionId) }
-    listener.handBack(state.tab, url)
+  /**
+   * A target attached, paused ([start]'s auto-attach): a popup of one of our tabs becomes a tab,
+   * guarded before it runs; any other (a tab of ours, on a session of its own) just runs. Our own
+   * attach ([open]) is reported here too, and left to [open].
+   *
+   * Nothing here waits for an answer on this thread: an answer can wait for an event behind it (a
+   * page's command is not answered while its document's `Fetch.requestPaused` waits here to be
+   * continued).
+   */
+  private fun attached(params: JSONObject) {
+    val session = params.str("sessionId") ?: return
+    if (bySession.containsKey(session)) return
+    val info = params.optJSONObject("targetInfo") ?: return
+    val targetId = info.str("targetId") ?: return
+    val opener = info.str("openerId")?.let(byTarget::get)
+    if (info.str("type") != "page" || opener == null || byTarget.containsKey(targetId)) {
+      cdp.send(session, "Runtime.runIfWaitingForDebugger", null)
+      return
+    }
+    val popup =
+      TabState(numbers.incrementAndGet(), targetId, session, opener.tab).also {
+        it.url = info.str("url") ?: ABOUT_BLANK
+        byTarget[targetId] = it
+        bySession[session] = it
+      }
+    Thread(
+        {
+          runCatching { guard(popup, session) }
+          runCatching { call("Runtime.runIfWaitingForDebugger", null, session) }
+          listener.opened(popup.tab, popup.url, opener.tab)
+        },
+        "browser-popup",
+      )
+      .apply { isDaemon = true }
+      .start()
   }
 
   private fun onGone() {
@@ -373,16 +339,22 @@ private constructor(
 
   override fun close() {
     closing = true
-    runCatching { cdp.close() }
     chromium.close()
   }
 
   companion object {
     private const val POLL_MS = 100L
+    private const val ABOUT_BLANK = "about:blank"
 
-    /** Starts [binary] ([HostChromium]) and connects to it. */
+    /** [key]'s string, or null when it is missing or empty. */
+    private fun JSONObject.str(key: String): String? = optString(key).takeIf { it.isNotEmpty() }
+
+    /** A call's budget: a page script's promise (`eval`) may take a while. */
+    private const val CALL_TIMEOUT_MS = 30_000L
+
+    /** Starts [binary] ([Chromium.launch]) and connects to it. */
     fun start(binary: File, headless: Boolean, listener: BrowserHost.Listener): CdpBrowser {
-      val chromium = HostChromium.launch(binary, headless)
+      val chromium = Chromium.launch(binary, headless)
       return try {
         CdpBrowser(chromium, listener).also { it.start() }
       } catch (e: Exception) {
@@ -391,7 +363,22 @@ private constructor(
       }
     }
 
-    private fun JsonObject.string(key: String): String? =
-      (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+    private fun json(vararg keysAndValues: Any): JSONObject =
+      ExternalNavigations.json(*keysAndValues)
+
+    private fun JSONArray?.objects(): List<JSONObject> =
+      if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+    /** An org.json value ([evaluate]'s) as kotlinx JSON. */
+    fun toJson(value: Any?): JsonElement =
+      when (value) {
+        null,
+        JSONObject.NULL -> JsonNull
+        is JSONObject,
+        is JSONArray -> Json.parseToJsonElement(value.toString())
+        is Boolean -> JsonPrimitive(value)
+        is Number -> JsonPrimitive(value)
+        else -> JsonPrimitive(value.toString())
+      }
   }
 }
