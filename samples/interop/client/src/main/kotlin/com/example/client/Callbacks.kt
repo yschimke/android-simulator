@@ -12,6 +12,15 @@ object Callbacks {
   @Volatile var activity: Intent? = null
   @Volatile var result: Pair<Int, Intent?>? = null
   @Volatile var oneShot = 0
+  /** The `mine` extra of each guarded PendingIntent broadcast that reached the client. */
+  val guarded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+}
+
+/** Reached by PendingIntents the vault sends with a receiver permission. */
+class GuardedReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    intent.getStringExtra("mine")?.let { Callbacks.guarded.add(it) }
+  }
 }
 
 /** Counts each time the one-shot PendingIntent ran: once, however often it is sent. */

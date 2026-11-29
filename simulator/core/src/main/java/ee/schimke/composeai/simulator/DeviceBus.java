@@ -78,26 +78,50 @@ public final class DeviceBus {
     ownPackage = pkg;
     String packageName = address;
     self = packageName;
+    // From here, what this app sends (an answer to a frame the bus hands it at once) waits for
+    // its hello, rather than being lost.
+    joining = true;
+    DataLayerLink connected;
     try {
-      link =
+      connected =
           DataLayerLink.connect(
               Integer.parseInt(System.getProperty(BUS_PROPERTY)),
               DeviceBus::receive,
               () -> failAll("the device bus closed"));
     } catch (IOException e) {
       System.err.println("device bus: cannot connect: " + e);
+      synchronized (held) {
+        joining = false;
+        held.clear();
+      }
       return;
     }
     // Answered as soon as this app is on the bus: an app that waits for another to be running
     // (one the CLI starts on demand, --apps) asks it this first.
     ops.putIfAbsent(PING, (from, body, reply) -> reply.send(new JSONObject()));
-    send(
+    connected.send(
         new Protocol.Json()
             .put("type", "hello")
             .put("from", packageName)
             .put("pid", PID)
             .put("pkg", ownPackage)
-            .object());
+            .object()
+            .toString());
+    // Then what this app sent before it joined, from it, and only then anything else.
+    synchronized (held) {
+      for (JSONObject frame : held) {
+        try {
+          // One made before this app knew its address (from its Application.onCreate).
+          if (frame.isNull("from")) frame.put("from", packageName).put("pkg", ownPackage);
+        } catch (JSONException e) {
+          throw new IllegalStateException(e);
+        }
+        connected.send(frame.toString());
+      }
+      held.clear();
+      link = connected;
+      joining = false;
+    }
   }
 
   /** This app's package, which its frames carry: its address may be one of its processes. */
@@ -251,14 +275,23 @@ public final class DeviceBus {
    * app is not on the bus or leaves before answering.
    */
   public static CompletableFuture<JSONObject> request(String to, String op, JSONObject body) {
+    return request(to, op, body, false);
+  }
+
+  /**
+   * As {@link #request(String, String, JSONObject)}; one made before this app joined the bus (from
+   * its {@code Application.onCreate}) is held until it has when [early], and fails otherwise.
+   */
+  static CompletableFuture<JSONObject> request(
+      String to, String op, JSONObject body, boolean early) {
     Waiting pending = new Waiting(to);
-    if (link == null) {
+    if (!enabled() || (link == null && !early)) {
       pending.future.completeExceptionally(new IllegalStateException("no device bus"));
       return pending.future;
     }
     long id = nextId.getAndIncrement();
     waiting.put(id, pending);
-    send(
+    JSONObject frame =
         new Protocol.Json()
             .put("type", "request")
             .put("from", self)
@@ -268,13 +301,45 @@ public final class DeviceBus {
             .put("id", id)
             .put("op", op)
             .put("body", body)
-            .object());
+            .object();
+    if (link == null) {
+      synchronized (held) {
+        if (link == null) {
+          held.add(frame);
+          return pending.future;
+        }
+      }
+    }
+    send(frame);
     return pending.future;
   }
 
+  /**
+   * Requests made before this app joined the bus (a service its {@code Application.onCreate}
+   * starts in another of its processes): sent once it has, after its hello.
+   */
+  private static final java.util.List<JSONObject> held = new java.util.ArrayList<>();
+
+  /** Whether this app is on the bus yet: it joins after its {@code Application.onCreate}. */
+  static boolean joined() {
+    return link != null;
+  }
+
+  /** Set while this app joins the bus: what it sends then is held until its hello is sent. */
+  private static boolean joining;
+
   private static void send(JSONObject frame) {
     DataLayerLink current = link;
-    if (current != null) current.send(frame.toString());
+    if (current == null) {
+      synchronized (held) {
+        current = link;
+        if (current == null) {
+          if (joining) held.add(frame);
+          return;
+        }
+      }
+    }
+    current.send(frame.toString());
   }
 
   private static void receive(String text) {

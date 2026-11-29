@@ -2530,7 +2530,9 @@ What the apps share:
   call, a result) reaches it as a stand-in whose `getCreatorPackage()` and `getCreatorUid()` name
   the app that made it; each `send` goes back to that app, which sends its own as the system sends
   one on its creator's behalf (an activity started, a broadcast to its receivers, those not
-  exported among them, a service started), with the sender's fill-in intent. Robolectric's own
+  exported among them, a service started), with the sender's fill-in intent; a `send` naming a
+  receiver permission reaches only the receivers that hold it, and its `OnFinished` is called once
+  the send is done. Robolectric's own
   parcelling of one is an index into its JVM's list, which another app's simulator could not read.
   `Activity.createPendingResult` gives one that, sent by any app, delivers its result code and
   data to the activity's `onActivityResult`.
@@ -2571,7 +2573,8 @@ A component an app declares in another process (`android:process=":remote"`, or 
 name) runs in a simulator JVM of its own, as it runs in a process of its own on a device. The app's
 default process starts with the launch; each other one starts the first time something calls into
 it: a start or bind of its service, a call into its content provider, or a broadcast naming its
-receiver. Each process:
+receiver. A service the default process starts or binds from its `Application.onCreate()`, before
+it joins the device's bus, goes to its process once it has. Each process:
 
 - runs `Application.onCreate()`, and has its own statics, its own `Process.myPid()` (its JVM's) and
   `Application.getProcessName()` (`<package>:remote`), and the app's uid;

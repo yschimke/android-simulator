@@ -96,6 +96,14 @@ public final class DeviceServices {
   // -----------------------------------------------------------------------------------------------
   // The calling app
 
+  /**
+   * Routes the app's service calls from its {@code Application.onCreate} on, before it joins the
+   * bus ({@link #serve}): a service it starts there in another of its processes runs there.
+   */
+  public static void install(Application application) {
+    if (app == null) app = application;
+  }
+
   /** The other app of the device whose service [service] names, or null. */
   public static String ownerOf(Intent service) {
     if (app == null || !DeviceBus.enabled() || service == null) return null;
@@ -156,14 +164,21 @@ public final class DeviceServices {
   /** {@code startService} / {@code startForegroundService} of another app's service. */
   public static ComponentName start(Intent service, boolean foreground) {
     checkAccess(service, "start");
-    JSONObject answer =
-        ask(
-            ownerOf(service),
-            START,
-            new Protocol.Json()
-                .put("intent", Parcels.encode(service))
-                .put("foreground", foreground)
-                .object());
+    JSONObject request =
+        new Protocol.Json()
+            .put("intent", Parcels.encode(service))
+            .put("foreground", foreground)
+            .object();
+    if (!DeviceBus.joined()) {
+      // From the app's Application.onCreate, before it joins the bus: sent once it has, and
+      // named at once as the system would name it.
+      DeviceBus.request(ownerOf(service), START, request, true);
+      android.content.pm.ServiceInfo info = serviceInfo(service);
+      return info != null
+          ? new ComponentName(info.packageName, info.name)
+          : service.getComponent();
+    }
+    JSONObject answer = ask(ownerOf(service), START, request);
     String component = answer == null ? null : Protocol.string(answer, "component");
     return component == null ? null : ComponentName.unflattenFromString(component);
   }
@@ -171,6 +186,16 @@ public final class DeviceServices {
   /** {@code stopService} of another app's service. */
   public static boolean stop(Intent service) {
     checkAccess(service, "stop");
+    if (!DeviceBus.joined()) {
+      // Before the app joins the bus nothing it started elsewhere is running yet; the stop
+      // follows its start there.
+      DeviceBus.request(
+          ownerOf(service),
+          STOP,
+          new Protocol.Json().put("intent", Parcels.encode(service)).object(),
+          true);
+      return false;
+    }
     JSONObject answer =
         ask(ownerOf(service), STOP, new Protocol.Json().put("intent", Parcels.encode(service)).object());
     return answer != null && answer.optBoolean("stopped");
@@ -203,7 +228,8 @@ public final class DeviceServices {
                 .put("id", id)
                 .put("intent", Parcels.encode(service))
                 .put("flags", flags)
-                .object())
+                .object(),
+            true)
         .thenAccept(
             answer -> {
               String name = Protocol.string(answer, "component");

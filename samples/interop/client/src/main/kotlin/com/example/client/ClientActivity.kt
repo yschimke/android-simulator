@@ -111,11 +111,11 @@ class ClientActivity : ComponentActivity() {
       packageName,
     )
 
-    var changes = 0
+    val changes = java.util.concurrent.atomic.AtomicInteger()
     val observer =
       object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-          changes++
+          changes.incrementAndGet()
         }
       }
     resolver.registerContentObserver(NOTES, true, observer)
@@ -208,9 +208,22 @@ class ClientActivity : ComponentActivity() {
     }
     main.postDelayed(
       {
-        resolver.unregisterContentObserver(observer)
-        report(changes >= 3, "provider ContentObserver across apps", "$changes changes")
-        done("providers")
+        // The vault's changes come over the device bus, in real time, which the main thread's
+        // clock may have run ahead of: up to five seconds more for them, off the main thread.
+        Thread {
+          val until = System.currentTimeMillis() + 5000
+          while (changes.get() < 3 && System.currentTimeMillis() < until) Thread.sleep(50)
+          main.post {
+            resolver.unregisterContentObserver(observer)
+            report(
+              changes.get() >= 3,
+              "provider ContentObserver across apps",
+              "${changes.get()} changes",
+            )
+            done("providers")
+          }
+        }
+          .start()
       },
       1500,
     )
@@ -671,14 +684,28 @@ class ClientActivity : ComponentActivity() {
   // ---------------------------------------------------------------------------------------------
   // PendingIntents handed to another app
 
-  private fun fire(pending: android.app.PendingIntent, code: Int = 0, finished: Boolean = false) {
+  private fun fire(
+    pending: android.app.PendingIntent,
+    code: Int = 0,
+    finished: Boolean = false,
+    permission: String? = null,
+  ) {
     startService(
       vaultIntent("FireService")
         .putExtra("pending", pending)
         .putExtra("code", code)
-        .putExtra("finished", finished),
+        .putExtra("finished", finished)
+        .putExtra("permission", permission),
     )
   }
+
+  private fun guarded(requestCode: Int, mine: String) =
+    android.app.PendingIntent.getBroadcast(
+      this,
+      requestCode,
+      Intent(this, GuardedReceiver::class.java).putExtra("mine", mine),
+      android.app.PendingIntent.FLAG_IMMUTABLE,
+    )
 
   private fun pendingIntents() {
     begin()
@@ -686,6 +713,7 @@ class ClientActivity : ComponentActivity() {
     Callbacks.activity = null
     Callbacks.result = null
     Callbacks.oneShot = 0
+    Callbacks.guarded.clear()
     val flags =
       android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_MUTABLE
     var finished = false
@@ -755,6 +783,11 @@ class ClientActivity : ComponentActivity() {
           .putExtra("times", 2),
       )
     }
+    check("PendingIntent sent with a receiver permission") {
+      // The client holds WRITE_NOTES, but not the vault's LOCKED.
+      fire(guarded(5, "held"), permission = "com.example.vault.permission.WRITE_NOTES")
+      fire(guarded(6, "not held"), permission = "com.example.vault.permission.LOCKED")
+    }
     check("createPendingResult handed over") {
       fire(createPendingResult(PENDING_RESULT, Intent(), flags), code = RESULT_OK)
     }
@@ -787,6 +820,11 @@ class ClientActivity : ComponentActivity() {
         expect("PendingIntent cancelled: the vault's send() threw", canceled, true)
         expect("one-shot PendingIntent ran once", Callbacks.oneShot, 1)
         expect("PendingIntent send's OnFinished called in the vault", finished, true)
+        expect(
+          "PendingIntent receiver permission: only the receiver holding it",
+          Callbacks.guarded.sorted(),
+          listOf("held"),
+        )
         expect("createPendingResult code", result?.first, RESULT_OK)
         expect("createPendingResult data", result?.second?.getStringExtra("firedBy"), VAULT)
         done("pending")

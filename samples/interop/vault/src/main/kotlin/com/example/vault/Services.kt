@@ -137,7 +137,11 @@ class FireService : Service() {
       repeat(intent?.getIntExtra("times", 1) ?: 1) {
         val fillIn =
           Intent().putExtra("firedBy", packageName).putExtra("creator", pending?.creatorPackage)
-        if (intent?.getBooleanExtra("finished", false) == true) {
+        val permission = intent?.getStringExtra("permission")
+        if (permission != null) {
+          // Only to receivers that hold [permission].
+          pending?.send(this, intent.getIntExtra("code", 0), fillIn, null, null, permission)
+        } else if (intent?.getBooleanExtra("finished", false) == true) {
           // With a completion callback: it tells the app that handed it over.
           pending?.send(
             this,

@@ -17,6 +17,11 @@
             android:name=".RemoteService"
             android:exported="false"
             android:process=":remote" />
+        <!-- Started from the main process's Application.onCreate. -->
+        <service
+            android:name=".StartupService"
+            android:exported="false"
+            android:process=":remote" />
         <provider
             android:name=".RemoteProvider"
             android:authorities="com.example.multi.remote"

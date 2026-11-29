@@ -809,7 +809,11 @@ class AppSimulatorLauncherTest {
         assertTrue(session.awaitReady(180_000), "never ready")
         val (main, remote) = session.apps
         assertEquals("com.example.multi:remote", remote.process)
-        assertFalse(session.isRunning(remote), "another process starts when it is needed")
+        // The default process's Application.onCreate starts a service of :remote's (before the
+        // app joins the bus), which starts :remote: the service runs there, not in the default one.
+        awaitTrue("the service Application.onCreate starts never brought up :remote") {
+          session.isRunning(remote)
+        }
         fun lines(): List<String> {
           val dump =
             session.command(
@@ -835,7 +839,7 @@ class AppSimulatorLauncherTest {
         awaitTrue("the checks never finished: ${lines().takeLast(5)}") {
           lines().any { it.startsWith("DONE remote ") }
         }
-        assertTrue(session.isRunning(remote), "the call into :remote started it")
+        assertTrue(session.isRunning(remote), ":remote still runs")
         assertEquals(2, session.pids().size, "two JVMs, one per process")
         // :remote kills itself: the default process hears it die, binds again, and a new :remote
         // starts.

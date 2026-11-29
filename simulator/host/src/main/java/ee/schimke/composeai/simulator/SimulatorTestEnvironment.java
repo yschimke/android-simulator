@@ -504,6 +504,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       nativeLibraryDir(app);
       // Which of the app's processes this is, and their shared data directory, before a file opens.
       AppProcesses.install(app);
+      // Its services in its other processes, and other apps', from its onCreate on.
+      DeviceServices.install(app);
       Logcat.install();
       // The device's /sdcard, shared with its other apps (--app), before anything opens a file.
       DevicePeers.shareStorage();

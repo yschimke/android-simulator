@@ -34,7 +34,20 @@ class MultiApp : Application() {
     Statics.applicationCreated++
     Log.i("Multi", "Application.onCreate in ${getProcessName()} pid ${Process.myPid()}")
     log(this, "onCreate ${getProcessName()}")
+    // From the main process's own startup: the service runs in :remote all the same.
+    if (getProcessName() == packageName) startService(Intent(this, StartupService::class.java))
   }
+}
+
+/** In `:remote`, started by the main process's `Application.onCreate`. */
+class StartupService : Service() {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    log(this, "StartupService ${Application.getProcessName()}")
+    stopSelf(startId)
+    return START_NOT_STICKY
+  }
+
+  override fun onBind(intent: Intent): IBinder? = null
 }
 
 class Note(var text: String) : Parcelable {

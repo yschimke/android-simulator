@@ -128,7 +128,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
       Handler handler,
       String requiredPermission)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler)) {
+    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler, requiredPermission)) {
       super.send(context, code, intent, onFinished, handler, requiredPermission);
     }
   }
@@ -144,7 +144,7 @@ public class SimulatorShadowPendingIntent extends ShadowPendingIntent {
       String requiredPermission,
       Bundle options)
       throws PendingIntent.CanceledException {
-    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler)) {
+    if (!PendingIntentTokens.send(real(), code, intent, onFinished, handler, requiredPermission)) {
       super.send(context, code, intent, onFinished, handler, requiredPermission, options);
     }
   }

@@ -34,5 +34,6 @@
         <receiver android:name=".CallbackReceiver" android:exported="false" />
         <activity android:name=".CallbackActivity" android:exported="false" />
         <receiver android:name=".OneShotReceiver" android:exported="false" />
+        <receiver android:name=".GuardedReceiver" android:exported="false" />
     </application>
 </manifest>

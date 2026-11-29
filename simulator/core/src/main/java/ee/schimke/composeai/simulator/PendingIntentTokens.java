@@ -107,7 +107,8 @@ public final class PendingIntentTokens {
             return;
           }
           Intent fillIn = Parcels.decode(Protocol.string(body, "fillIn"), Intent.CREATOR);
-          sendHere(pending, body.optInt("code"), fillIn);
+          sendHere(
+              pending, body.optInt("code"), fillIn, Protocol.string(body, "permission"));
           reply.send(new JSONObject());
         },
         (from, body) -> null);
@@ -209,7 +210,22 @@ public final class PendingIntentTokens {
       PendingIntent.OnFinished onFinished,
       Handler handler)
       throws PendingIntent.CanceledException {
-    boolean handled = sendWithoutCallback(pending, code, fillIn);
+    return send(pending, code, fillIn, onFinished, handler, null);
+  }
+
+  /**
+   * As {@link #send(PendingIntent, int, Intent, PendingIntent.OnFinished, Handler)}; a broadcast
+   * reaches only the receivers that hold [requiredPermission], when it is not null.
+   */
+  public static boolean send(
+      PendingIntent pending,
+      int code,
+      Intent fillIn,
+      PendingIntent.OnFinished onFinished,
+      Handler handler,
+      String requiredPermission)
+      throws PendingIntent.CanceledException {
+    boolean handled = sendWithoutCallback(pending, code, fillIn, requiredPermission);
     if (handled && onFinished != null) {
       Intent sent = fillIn == null ? new Intent() : new Intent(fillIn);
       Runnable finish = () -> onFinished.onSendFinished(pending, sent, code, null, null);
@@ -224,7 +240,8 @@ public final class PendingIntentTokens {
     return handled;
   }
 
-  private static boolean sendWithoutCallback(PendingIntent pending, int code, Intent fillIn)
+  private static boolean sendWithoutCallback(
+      PendingIntent pending, int code, Intent fillIn, String requiredPermission)
       throws PendingIntent.CanceledException {
     String token = tokens.get(pending);
     if (token != null) {
@@ -241,6 +258,7 @@ public final class PendingIntentTokens {
                         .put("id", Long.parseLong(token.substring(split + 1)))
                         .put("code", code)
                         .put("fillIn", fillIn == null ? null : Parcels.encode(fillIn))
+                        .put("permission", requiredPermission)
                         .object())
                 .get(10, java.util.concurrent.TimeUnit.SECONDS);
       } catch (InterruptedException e) {
@@ -257,14 +275,18 @@ public final class PendingIntentTokens {
       return true;
     }
     if (results.containsKey(pending)) {
-      sendHere(pending, code, fillIn);
+      sendHere(pending, code, fillIn, null);
       return true;
     }
     return false;
   }
 
-  /** Sends [pending], this app's own, as the system does on its behalf. */
-  private static void sendHere(PendingIntent pending, int code, Intent fillIn) {
+  /**
+   * Sends [pending], this app's own, as the system does on its behalf; a broadcast only to the
+   * receivers that hold [requiredPermission], when it is not null.
+   */
+  private static void sendHere(
+      PendingIntent pending, int code, Intent fillIn, String requiredPermission) {
     new Handler(Looper.getMainLooper())
         .post(
             () -> {
@@ -291,6 +313,12 @@ public final class PendingIntentTokens {
                   if (fillIn != null && !shadow.isImmutable()) start.fillIn(fillIn, 0);
                   if (shadow.isForegroundService()) app.startForegroundService(start);
                   else app.startService(start);
+                } else if (shadow.isBroadcast() && requiredPermission != null) {
+                  // Through the app's own sendBroadcast with the permission, which delivers it
+                  // only to the receivers, here and in the device's other apps, that hold it.
+                  Intent broadcast = new Intent(shadow.getSavedIntent());
+                  if (fillIn != null && !shadow.isImmutable()) broadcast.fillIn(fillIn, 0);
+                  app.sendBroadcast(broadcast, requiredPermission);
                 } else if (navigator != null) {
                   PendingIntents.send(pending, fillIn, navigator, true);
                 } else {
