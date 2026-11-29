@@ -286,6 +286,50 @@ class CommonChecksTest {
   }
 
   @Test
+  fun aCliSessionFollowsTheAppAnUpdateToAnotherPackagePutInPlace() {
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, subprocess, sys
+        def say(m): print(json.dumps(m), flush=True)
+        jvm = subprocess.Popen(["sleep", "60"])
+        say({"event": "launch", "apps": ["phone"]})
+        say({"event": "started", "device": "phone", "pid": jvm.pid})
+        say({"event": "ready", "device": "phone", "package": "p.app"})
+        for line in sys.stdin:
+            c = json.loads(line)
+            result = {}
+            if c["cmd"] == "update":
+                jvm.kill()
+                jvm = subprocess.Popen(["sleep", "60"])
+                say({"event": "started", "device": "phone", "pid": jvm.pid})
+                result = {"reason": "update", "info": {"package": "q.app"}}
+            say({"id": c["id"], "ok": True, "result": result})
+            if c["cmd"] == "quit":
+                jvm.kill()
+                break
+        """
+          .trimIndent(),
+      )
+    CliSession(cli, onEvent = { _, _ -> }).use { session ->
+      assertTrue(session.awaitReady(10_000))
+      val before = AppSimulatorApp(AppSimulatorDevice.PHONE, "p.app")
+      val after = AppSimulatorApp(AppSimulatorDevice.PHONE, "q.app")
+      assertTrue(session.isRunning(before))
+      assertEquals(false, session.isRunning(after))
+      val old = session.pids(before)
+      session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", "update") })
+      assertTrue(session.isRunning(after), "the update's app is the device's now")
+      assertEquals(false, session.isRunning(before))
+      assertEquals(1, session.pids(after).size)
+      assertTrue(session.pids(after).intersect(old.toSet()).isEmpty())
+      assertEquals("q.app", session.onScreen(AppSimulatorDevice.PHONE).packageName)
+    }
+  }
+
+  @Test
   fun aCliSessionWithoutAppEventsAnswersForTheWholeSession() {
     CliSession(fakeCli, onEvent = { _, _ -> }).use { session ->
       assertTrue(session.awaitReady(10_000))

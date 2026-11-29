@@ -203,10 +203,29 @@ public class CliSession(
       if (reply["ok"]?.jsonPrimitive?.contentOrNull != "true") {
         error("${command["cmd"]}: ${reply["error"]?.jsonPrimitive?.contentOrNull ?: reply}")
       }
+      replaced(destination, reply["result"] as? JsonObject)
       return reply["result"]
     } finally {
       pending.remove(id)
     }
+  }
+
+  /**
+   * A `restart`, `update` or `reload` reply (its `reason` and the new app's `info`): the
+   * replacement sends no `ready` of its own, so its package, another after an `update` to another
+   * APK, is taken from here for the app the command went to.
+   */
+  private fun replaced(destination: String?, result: JsonObject?) {
+    if (result == null || "reason" !in result) return
+    val pkg = (result["info"] as? JsonObject)?.string("package") ?: return
+    val name = destination ?: launched?.firstOrNull() ?: devices.first().id
+    if (name.substringAfter('/', "").isNotEmpty()) return // `<device>/<package>` keeps its name
+    val device = deviceNamed(name)
+    synchronized(readyLock) {
+      readyByName[name] = pkg
+      ready[device] = pkg
+    }
+    screen[device] = pkg
   }
 
   override fun command(
