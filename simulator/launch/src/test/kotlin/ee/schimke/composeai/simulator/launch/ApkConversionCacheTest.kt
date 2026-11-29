@@ -79,4 +79,33 @@ class ApkConversionCacheTest {
     assertFalse(ApkConversionCache.indexOf(entry.classesJar).exists())
     assertEquals("keep", canary.readText())
   }
+
+  @Test
+  fun `a rebuild hands the hook the new entry and the previous build, and what it keeps stays`() {
+    cache.ensure(apk, "stamp") { out, _ ->
+      out.writeText("v1")
+      // A build is reused for its classes only with the index the converter writes beside them.
+      ApkConversionCache.indexOf(out).writeText("index")
+      "{}"
+    }
+    apk.writeText("a rebuilt apk")
+    var seen: Pair<File, File?>? = null
+    val entry =
+      cache.ensure(
+        apk,
+        "stamp",
+        converted = { entryDir, previous ->
+          seen = entryDir to previous
+          // As the CLI keeps the previous build's relocation inputs.
+          previous?.let { it.copyTo(File(entryDir, "previous-classes.jar")) }
+        },
+      ) { out, previous ->
+        assertEquals("v1", previous?.readText(), "the previous build is there to reuse")
+        out.writeText("v2")
+        "{}"
+      }
+    assertEquals(entry.classesJar.parentFile, seen!!.first, "the entry, not the scratch directory")
+    assertEquals("v2", entry.classesJar.readText())
+    assertEquals("v1", File(entry.classesJar.parentFile, "previous-classes.jar").readText())
+  }
 }

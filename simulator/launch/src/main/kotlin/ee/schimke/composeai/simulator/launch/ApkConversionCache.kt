@@ -73,6 +73,19 @@ public class ApkConversionCache(
     apk: File,
     converterStamp: String,
     convert: (out: File, previous: File?) -> String,
+  ): Entry = ensure(apk, converterStamp, { _, _ -> }, convert)
+
+  /**
+   * As [ensure], and once a conversion has been copied into its entry, [converted] is called with
+   * the entry's directory and the previous build's jar, before pruning can remove that build: the
+   * one place a caller may keep something of the previous build beside the new one. [convert]'s
+   * `out` is in a scratch directory that is deleted after it, so nothing written there survives.
+   */
+  public fun ensure(
+    apk: File,
+    converterStamp: String,
+    converted: (entryDir: File, previous: File?) -> Unit,
+    convert: (out: File, previous: File?) -> String,
   ): Entry {
     val apkDir = File(root, rememberedSha256(apk))
     val entryDir = File(apkDir, converterStamp)
@@ -80,7 +93,7 @@ public class ApkConversionCache(
     val summaryFile = File(entryDir, SUMMARY_JSON)
     val source = apk.absolutePath
     apkDir.mkdirs()
-    var converted = false
+    var wasConverted = false
     lateinit var summaryText: String
     val lockPath = lockFile(apkDir.name).canonicalPath
     val jvmLock =
@@ -102,15 +115,18 @@ public class ApkConversionCache(
             try {
               val partial = File(scratch, "$CLASSES_JAR.partial")
               val previous = previousBuild(source, converterStamp, apkDir)
-              // The previous build's entry stays put while it is read.
-              val summary =
-                use(previous?.parentFile?.parentFile).use { convert(partial, previous).trim() }
-              check(isRegularFile(partial)) { "the converter wrote no classes for $apk" }
-              val partialIndex = indexOf(partial)
-              if (isRegularFile(partialIndex)) copyIn(partialIndex, indexOf(classesJar))
-              copyIn(partial, classesJar)
-              summaryFile.writeText(summary + "\n")
-              converted = true
+              // The previous build's entry stays put while it is read, and until [converted] has
+              // kept what it wants of it.
+              use(previous?.parentFile?.parentFile).use {
+                val summary = convert(partial, previous).trim()
+                check(isRegularFile(partial)) { "the converter wrote no classes for $apk" }
+                val partialIndex = indexOf(partial)
+                if (isRegularFile(partialIndex)) copyIn(partialIndex, indexOf(classesJar))
+                copyIn(partial, classesJar)
+                summaryFile.writeText(summary + "\n")
+                converted(entryDir, previous)
+              }
+              wasConverted = true
             } finally {
               SandboxFiles.deleteTree(scratch)
             }
@@ -121,8 +137,8 @@ public class ApkConversionCache(
     } finally {
       jvmLock.unlock()
     }
-    prune(apkDir, converterStamp, source, superseded = converted)
-    return Entry(classesJar, summaryText, cached = !converted)
+    prune(apkDir, converterStamp, source, superseded = wasConverted)
+    return Entry(classesJar, summaryText, cached = !wasConverted)
   }
 
   /** Whether [file] is a regular file itself, not a link to one. */

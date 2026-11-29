@@ -767,34 +767,35 @@ class AndroidSimulatorCommand(
       // source did, and is relocated the same way after.
       val contextJars = listOfNotNull(context?.baseJar)
       val entry =
-        cache.ensure(apk, entryStamp) { out, previous ->
+        cache.ensure(
+          apk,
+          entryStamp,
+          // The previous build's relocation, for this one to copy its unchanged classes from: kept
+          // in the new entry (the converter's own directory is scratch), before pruning removes it.
+          converted = { entryDir, previous ->
+            if (previous != null && relocationEnabled && context == null) {
+              LibraryRelocations.keepPrevious(previous, entryDir)
+            }
+          },
+        ) { out, previous ->
           System.err.println(
             "compose-preview android-simulator: converting ${apk.name} (once per APK" +
               (if (previous != null) "; reusing the unchanged classes of its previous build)"
               else ")"),
           )
           convert(
-              java,
-              converterJars,
-              apk,
-              out,
-              androidJar,
-              previous,
-              contextJars,
-              providedTestJars,
-              // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
-              // writing only its cache entry.
-              processBuilder = {
-                ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile)))
-              },
-            )
-            .also {
-              // The previous build's relocation, for this one to copy its unchanged classes from:
-              // kept now, while that entry is held, since the cache prunes it after this.
-              if (previous != null && relocationEnabled && context == null) {
-                LibraryRelocations.keepPrevious(previous, out.absoluteFile.parentFile)
-              }
-            }
+            java,
+            converterJars,
+            apk,
+            out,
+            androidJar,
+            previous,
+            contextJars,
+            providedTestJars,
+            // dex2jar parses the APK, which may be hostile: in the sandbox, with no network,
+            // writing only its cache entry.
+            processBuilder = { ProcessBuilder(sandboxed(it, setOf(out.absoluteFile.parentFile))) },
+          )
         }
       // Once per entry: a second lock on the same file from this process throws
       // (OverlappingFileLockException), as an update to an APK already running would.
