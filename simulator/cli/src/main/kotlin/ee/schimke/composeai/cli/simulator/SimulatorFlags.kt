@@ -113,6 +113,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--sandbox",
     "--sandbox-network",
     "--sdk",
+    "--state",
     "--serial",
     "--shards",
     "--size",

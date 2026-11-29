@@ -169,7 +169,13 @@ public final class GmsScanner {
     this.app = app;
     this.main = main;
     resetDefaultDocumentFixtures();
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("scanner");
 
   private void resetDefaultDocumentFixtures() {
     String jpegUri = ensureDefaultJpegFixture();
@@ -810,6 +816,10 @@ public final class GmsScanner {
   // ---------------------------------------------------------------------------
 
   public JSONObject command(JSONObject c) {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) {
     String action = c.optString("action", "");
     if ("clear".equals(action)) {
       synchronized (barcodeQueue) {

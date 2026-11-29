@@ -219,6 +219,13 @@ matches and whose lookups still resolve the same way, and translates the rest. P
 `classesN.dex`, because D8 reshuffles dex files between builds. A three-class edit to Now in Android
 reconverts in 31 s instead of 115 s.
 
+A copied class keeps the bytes the previous jar stored it as, deflated, so only the classes
+translated again are compressed; the relocation pass below copies its unchanged classes the same
+way. Every entry has the same fixed time, so the same classes make the same jar. For Cadence
+(56,446 classes), a two-class edit reconverts in 7 s instead of 15 s, and relocates in 4.3 s
+instead of 12 s; a first conversion takes 84 s instead of 91 s, since dex2jar's intermediate jar
+is no longer compressed.
+
 Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a running simulator uses
 (`<sha>.inuse`, a shared lock each launch holds): after a conversion the earlier build of the same
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
@@ -377,7 +384,7 @@ JVM's verifier does not.
 ## Form factors
 
 `launch` reads the APK's binary manifest and its dex for the device it was built for, and picks the
-display and the input that device has. `--form-factor phone|wear|glimmer|xr` overrides the
+display and the input that device has. `--form-factor phone|wear|glimmer|xr|car` overrides the
 detection, `--qualifiers` the display.
 
 | Form factor | Detected by | Display | Input beyond touch |
@@ -386,6 +393,7 @@ detection, `--qualifiers` the display.
 | wear | a required `<uses-feature android:name="android.hardware.type.watch">` | `w227dp-h227dp-round-watch-xhdpi`, 454×454, drawn round | `rotary` (the crown) |
 | glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w960dp-h720dp-land-mdpi`, the AI-glasses display the Glimmer previews use (30 pixels per degree at density 1) | |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h720dp-land-mdpi`, a Home Space panel | |
+| car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
 qualifiers, so `Configuration.isScreenRound()` and the `watch` UI mode read as on a watch and Wear
@@ -400,7 +408,15 @@ deliver them as touches.
 pure-black additive canvas, and its cards and list items answer `tap`. When the app declares an
 activity for the projected display, as a glasses app beside its phone launcher does, that activity
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
-as with `--form-factor glimmer` on an app without one, the launcher is. The glasses' touchpad is not
+as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
+(`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
+connected: a virtual device named `ProjectionDevice` with one display, `ProjectionDisplay`
+(960×720 at density 1), which is what Jetpack XR's `ProjectedContext` looks for. So
+`isProjectedDeviceConnected` reads true, `createProjectedActivityOptions` names that display, and
+the phone half's "show on glasses" starts the projected activity there, beside the phone, where
+`screenshot` (`"display":"all"`), `tap` and `hierarchy` reach it by its display id. The glasses'
+camera, microphone and their own system services and permissions are not simulated
+(`createProjectedDeviceContext` returns a context whose services are the phone's). The glasses' touchpad is not
 simulated yet: Glimmer navigates by moving focus, and in the simulator neither a touch-navigation
 stroke (`SOURCE_TOUCH_NAVIGATION`) nor a Tab key moved focus into a Glimmer list; the window's
 Compose view never took input focus.
@@ -409,6 +425,38 @@ Compose view never took input focus.
 asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
 branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
 `Orbiter` included, composes with no XR runtime on the classpath.
+
+An `xr` launch also reports the Jetpack XR system features (`android.software.xr.api.spatial` and
+`android.software.xr.api.openxr`), which `LocalSpatialConfiguration.hasXrSpatialFeature` reads: an
+app then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
+XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
+in Home Space. Full Space, `Subspace` / `SpatialPanel` layout, anchors and ARCore, and Meta's
+Spatial SDK (Quest apps, which need Horizon OS's native runtime) are not simulated.
+
+**Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
+display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
+app (Android Auto, or AAOS templates) has no activity to start: the simulator is its templates host
+(`:simulator-car`'s `CarHostActivity`, started in place of a launcher). It binds the app's
+`CarAppService` and speaks the library's host AIDL in process — the handshake at the app's latest
+car API level, `onAppCreate` / start / resume, then the `app` manager's template — with the app's
+own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
+sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
+views: the header (its back or app-icon action, title and end actions), the action strip, rows
+with their texts and toggles, grid items, and actions. A tap sends the item's click (or a toggle's
+checked change) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
+`invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
+`samples/car` is a small app to try it on.
+
+Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
+at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
+`SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
+list or actions they have; alerts, the microphone and location from the host; the car hardware
+manager (`CarHardwareManager`: speed, fuel, sensors); media apps (`MediaBrowserService`, which
+Android Auto draws itself); and host validation — the host's package is
+`ee.schimke.composeai.simulator.carhost`, which a validator that allow-lists Android Auto's and
+AAOS's signed hosts rejects, so an app needs `HostValidator.ALLOW_ALL_HOSTS_VALIDATOR` in the
+build it runs here. A phone app that also has a `CarAppService` runs its phone UI by default;
+`--form-factor car` shows its car screen instead.
 
 ## The control channel
 
@@ -502,6 +550,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `id`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold, upright |
@@ -1049,6 +1099,41 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+### Device state
+
+Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
+reports a full battery, and so on, but every such default can be replaced. `--state <file>` starts
+the device in a known state; the same document works at run time with the `configure` command, so a
+[scenario](#running-an-apk-in-the-robolectric-simulator) step and a launch share one format.
+
+```yaml
+# signed-out-low-battery.yaml
+schema: android-simulator-state/v1   # optional
+name: signed-out, low battery
+auth:    { signedIn: false, fidoAvailable: false }
+battery: { level: 9, plugged: none }
+pay:     [ { readyToPay: false } ]
+```
+
+Every key but `schema`, `name` and `description` is a control command, and its value that
+command's arguments (one object, or a list applied in order), so there is nothing new to learn and
+whatever a command sets can be preset. The file is JSON or YAML (the subset scenarios use).
+`--state` repeats: files layer in order, each section's entries concatenated, so a shared
+`base.yaml` plus a per-test `low-battery.yaml` composes, and the later file wins where both set a
+field. A section for a command the device lacks (`auth` on an image without Google Play services,
+`widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
+a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
+`gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
+`scanner`) read their section when they are created, before `Application.onCreate`, so the app's
+first read already sees it: owned purchases, Block Store entries and Health Connect records can be
+there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
+the built-in defaults, so a section cannot itself contain a `clear` (nor, for `auth`, an `sms`).
+Every other section is applied as a command when the session starts. In a Robolectric test, call
+`LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
+afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
 ### Home screen and widgets
 
@@ -2377,6 +2462,15 @@ alone:
   fragment arguments: the other fragments' declarations come from that output. The classes go
   where Gradle's compile writes them, all but the module's `.kotlin_module`, which lists every
   file's top-level declarations and must not be replaced by one listing only these.
+- An edit spanning compilations (a library module and its caller, an app and its tests) compiles
+  them in the order their class paths reach into each other, and each later one compiles against
+  what the earlier ones just wrote, ahead of the jars Gradle last built. What the warm compiler
+  wrote since Gradle's last build stays ahead of those jars for the edits after it, and is a
+  friend path (for `internal`) only within its own module.
+- A compilation owns the files its arguments list, and the files under its source sets'
+  directories: an Android module's arguments list only its Java sources, so its `src/main`,
+  `src/<variant>` and `src/<build type>` (and `src/androidTest…` for its tests) are inferred from
+  where it writes.
 - After the build that first shows it the arguments, the compiler starts in the background and
   compiles the module's largest file once, so the first edit does not pay for a cold compiler.
 
@@ -2386,18 +2480,22 @@ Gradle compiles instead, and the reload's `build` says why:
   compile may have cleared its outputs);
 - for a file added or removed, an edit to anything but a `.kt` file (resources, Java, build
   scripts, version catalogs, and every file of `buildSrc/` and included builds) or to a file no
-  compilation seen lists, and for an edit spanning more than one compilation (a library and its
-  caller, which Gradle compiles in order);
+  compilation seen lists, and for compilations whose class paths reach into each other both ways;
 - when the compile fails, so Gradle reports the errors as they are;
-- when an edit changes what other files use: a class's declaration, including Kotlin's own view of
-  it in `@kotlin.Metadata` (nullability, variance, `suspend`, which the JVM descriptors do not
-  show); a non-private member's
-  signature, access or constant value, or a synthetic entry point such as a function's `$default`
-  (its default arguments), removed or changed; a new abstract member, which the other files'
-  implementations lack; a new enum constant, or a new class extending or implementing one of the
-  module's types (a sealed type's new subtype), which an exhaustive `when` in another file does
-  not handle; or a named class removed or renamed (a removed anonymous class, which only its file
-  used, is deleted);
+- when an edit changes what other files use: a class's declaration (its JVM header, and Kotlin's
+  own view of it: supertypes with their type arguments, type parameters, modifiers, enum entries,
+  sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
+  entry point such as a function's `$default` (its default arguments), removed or changed; a
+  non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
+  arguments, `T & Any`, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  descriptors do not show) removed or changed; a new abstract member, which the other files'
+  implementations lack; a new overload of a name the class, or for a top-level declaration the
+  package's other files in the module, already had, which a call in another file may now resolve
+  to; a new enum constant, or a new class extending or implementing one of the module's
+  types (a sealed type's new subtype), which an exhaustive `when` in another file does not
+  handle; or a named class removed or renamed (a removed anonymous class, which only its file
+  used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed
+  whenever it differs at all;
 - in a module an annotation processor reads (its compilation includes KSP or kapt output), when
   any declaration, private ones included, or an annotation value changes: the processor's output
   would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
@@ -2963,9 +3061,12 @@ android-simulator --project . --module app --android-test --tests com.example.Lo
 - The first run builds the app and test APKs (`assemble<Variant>`, `assemble<Variant>AndroidTest`)
   and converts both, as `--instrument` would. They are the run's base, and the fingerprint of the
   class directories they were built from is kept beside it, under `<cache>/simulator/project-tests/`.
-- Each later run compiles the app and its tests in one Gradle build
-  (`compile<Variant>JavaWithJavac`, `compile<Variant>AndroidTestJavaWithJavac`) and diffs both
-  against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
+- Each later run compiles the edit with the [warm compiler](#warm-compile), the app's modules and
+  its tests in order, and otherwise in one Gradle build (`compile<Variant>JavaWithJavac`,
+  `compile<Variant>AndroidTestJavaWithJavac`). What the warm compiler has learned (the
+  compilations' arguments, and what it compiled since Gradle last did) is kept beside the base, so
+  the next run, a process of its own, starts from it; the compiler itself starts cold in each run.
+  `--no-warm-compile` always uses Gradle. Then it diffs both against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
   relinked resources too, when they changed), and the tests' changed classes over the converted
   test APK's in one jar, which the runner reads its tests from.
 - What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
@@ -2987,6 +3088,16 @@ s the tests. Rebuilding both APKs and running `--instrument` took about 127 s. A
 app function changed in one edit ran from the overlays alone: a new test method, calling a new
 function, passed; changing what the function returns failed it. With nothing changed since the
 base, a run takes 12 s.
+
+With the warm compiler, the same suite's `MainActivityLaunchTest` after its base:
+
+| Edit | Compile | Run |
+| --- | --- | --- |
+| A body in `shared` and its caller's test, with Gradle | 20–42 s | 30–73 s |
+| A new test method | 4.2 s (warm) | 13.9 s |
+| A new function in `shared` and a test calling it (two compilations, in order) | 4.8 s (warm) | 14.3 s |
+| That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
+| Its return type made nullable | Gradle, 22 s | — |
 
 ### Sharding
 

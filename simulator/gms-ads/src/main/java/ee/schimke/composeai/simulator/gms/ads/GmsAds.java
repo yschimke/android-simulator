@@ -63,7 +63,13 @@ public final class GmsAds {
   private GmsAds(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("ads");
 
   public static GmsAds install(Application app) {
     GmsAds existing = active;
@@ -651,6 +657,10 @@ public final class GmsAds {
    * </ul>
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "").trim().toLowerCase(Locale.ROOT);
     if ("clear".equals(action) || c.optBoolean("clear", false)) {
       adId = DEFAULT_AD_ID;

@@ -9,6 +9,7 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.pay.PayClient;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.wallet.PaymentData;
+import ee.schimke.composeai.simulator.LaunchState;
 import ee.schimke.composeai.simulator.PlayServices;
 import java.util.ArrayDeque;
 import java.util.Queue;
@@ -32,6 +33,7 @@ public class GmsPayTest {
 
   @After
   public void tearDown() {
+    LaunchState.reset();
     GmsPay.resetCurrent();
     PlayServices.set(PlayServices.State.INSTALLED);
   }
@@ -120,5 +122,22 @@ public class GmsPayTest {
     pay.command(new JSONObject().put("action", "clear"));
     assertTrue(pay.savedPassesSnapshot().isEmpty());
     assertTrue(pay.isReadyToPay());
+  }
+
+  @Test
+  public void launchStateIsTheBaselineAndClearReturnsToIt() throws Exception {
+    LaunchState.load(
+        new JSONObject(
+            "{\"pay\":[{\"readyToPay\":false},{\"cardNetwork\":\"AMEX\",\"cardLast4\":\"0005\"}]}"));
+    GmsPay preset = GmsPay.installForTest(queue::add);
+    JSONObject state = preset.describe();
+    assertFalse(state.getBoolean("readyToPay"));
+    assertEquals("AMEX", state.getString("cardNetwork"));
+    assertFalse(LaunchState.remaining().containsKey("pay"));
+
+    preset.command(new JSONObject().put("readyToPay", true).put("cardLast4", "1111"));
+    JSONObject cleared = preset.command(new JSONObject().put("action", "clear"));
+    assertFalse(cleared.getBoolean("readyToPay"));
+    assertEquals("0005", cleared.getString("cardLast4"));
   }
 }

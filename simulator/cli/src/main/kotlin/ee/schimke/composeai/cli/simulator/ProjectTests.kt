@@ -38,6 +38,8 @@ internal class ProjectTests(
   /** Where the base's record and the overlays live, one directory per project, module, variant. */
   private val stateDir: File,
   private val log: (String) -> Unit,
+  /** Whether an edit's `.kt` files compile in the [WarmCompiler] (`--no-warm-compile` not). */
+  warmCompile: Boolean = true,
   runner: ((List<String>) -> LiveReload.Build)? = null,
 ) : AutoCloseable {
 
@@ -49,6 +51,23 @@ internal class ProjectTests(
     java.nio.file.Files.createTempDirectory("compose-preview-tests").toFile().also { dir ->
       Runtime.getRuntime().addShutdownHook(Thread { dir.deleteRecursively() })
     }
+  /**
+   * The warm compiler, its state (each compilation's arguments, and the sources the outputs were
+   * built from) kept in [warmState] between runs, since each run is a process of its own. Its
+   * compiler starts with the run, so a run's compile is a cold one: still seconds where Gradle
+   * rebuilds a multiplatform module for an edit to its shared code.
+   */
+  private val warm: WarmCompiler? =
+    if (!warmCompile) null
+    else
+      WarmCompiler(
+        projectDir = projectDir,
+        workDir = File(work, "warm"),
+        log = log,
+        sourceDirs = { app.sourceDirs() },
+        warmUp = false,
+      )
+  private val warmState = File(stateDir, "warm.json")
   val app =
     LiveReload(
       projectDir,
@@ -57,6 +76,7 @@ internal class ProjectTests(
       gradleArguments,
       File(work, "app"),
       log,
+      warm = warm,
       runner = runner,
     )
   val tests =
@@ -68,6 +88,7 @@ internal class ProjectTests(
       File(work, "tests"),
       log,
       androidTest = true,
+      warm = warm,
       runner = runner,
     )
   private val state = File(stateDir, "base.json")
@@ -93,6 +114,15 @@ internal class ProjectTests(
 
   /** Brings the base up to date and works out this run's overlays; null when a build failed. */
   fun prepare(): Prepared? {
+    warm?.restore(warmState)
+    try {
+      return prepareBase()
+    } finally {
+      warm?.save(warmState)
+    }
+  }
+
+  private fun prepareBase(): Prepared? {
     val base = readBase()
     if (base == null) {
       val build = app.run(listOf(app.assembleTask, tests.assembleTask))
@@ -117,8 +147,9 @@ internal class ProjectTests(
       )
     }
     var (appApk, testApk) = base
-    // One build compiles both: the tests' compile needs the app's.
-    val build = app.run(app.compileTasks + tests.compileTasks)
+    // One build compiles both: the tests' compile needs the app's. An edit to .kt files alone
+    // compiles in the warm compiler, once a build has shown it the arguments.
+    val build = warmBuild() ?: app.run(app.compileTasks + tests.compileTasks)
     if (!build.ok) return null
     var buildMs = build.ms
     var built: String? = null
@@ -156,6 +187,25 @@ internal class ProjectTests(
       buildMs,
     )
   }
+
+  /** The edit compiled by the [warm] compiler, or null for Gradle to compile it. */
+  private fun warmBuild(): LiveReload.Build? =
+    when (val result = warm?.compile()) {
+      is WarmCompiler.Result.Compiled ->
+        LiveReload.Build(
+          ok = true,
+          ms = result.ms,
+          tasks = listOf("warm compile of ${result.files.size} file(s)"),
+          errors = emptyList(),
+        )
+      is WarmCompiler.Result.Fallback -> {
+        log(
+          "compose-preview android-simulator: warm compile: ${result.reason}; compiling with Gradle",
+        )
+        null
+      }
+      null -> null
+    }
 
   /**
    * [overlay]'s classes over [convertedJar]'s, as one jar: the runner reads test classes from a

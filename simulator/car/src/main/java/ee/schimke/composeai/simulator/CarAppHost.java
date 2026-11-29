@@ -1,0 +1,395 @@
+package ee.schimke.composeai.simulator;
+
+import android.app.Application;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.Binder;
+import android.os.IBinder;
+import android.os.IInterface;
+import android.widget.Toast;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * A car's template host, as Android Auto or Android Automotive OS's templates host drive a Car App
+ * Library app: binds the app's {@code CarAppService} by its {@code androidx.car.app.CarAppService}
+ * action and speaks its AIDL ({@code ICarApp}) in process — the handshake, {@code onAppCreate} with
+ * a host of its own ({@code ICarHost}, {@code IAppHost}), the start / resume lifecycle, then the
+ * {@code IAppManager}'s template — and hands each template to {@link Listener}.
+ *
+ * <p>Everything crosses as the library's own {@code Bundleable}s, built and read with the app's car
+ * app classes, reflectively: this class links against none of them, so it works with whatever
+ * version the app ships. The app's screen stack calls {@code invalidate()} on the host when it
+ * changes, which asks for the template again.
+ *
+ * <p>Not simulated: the navigation and map surfaces ({@code setSurfaceCallback}), location, the
+ * microphone, alerts, and a host validator that checks the host's signature (the host's package is
+ * {@link #HOST_PACKAGE}, which an allow-list of known hosts rejects).
+ */
+final class CarAppHost {
+
+  interface Listener {
+    /** The app's current template ({@code androidx.car.app.model.Template}), or [error]. */
+    void template(Object template, String error);
+  }
+
+  static final String SERVICE_ACTION = "androidx.car.app.CarAppService";
+  /** The package the handshake names as the host. */
+  static final String HOST_PACKAGE = "ee.schimke.composeai.simulator.carhost";
+
+  private static final String CAR = "androidx.car.app.";
+
+  private final Application app;
+  private final Navigator navigator;
+  private final ComponentName component;
+  private final Listener listener;
+  private Object carApp;
+  private Object appManager;
+  private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+  private final IBinder appHostBinder = new Binder();
+  private final IBinder carHostBinder = new Binder();
+
+  CarAppHost(Application app, Navigator navigator, ComponentName component, Listener listener) {
+    this.app = app;
+    this.navigator = navigator;
+    this.component = component;
+    this.listener = listener;
+  }
+
+  /** The app's first {@code CarAppService}, or null when it has none. */
+  static ComponentName find(Application app) {
+    Intent intent = new Intent(SERVICE_ACTION).setPackage(app.getPackageName());
+    List<ResolveInfo> found =
+        app.getPackageManager().queryIntentServices(intent, PackageManager.GET_META_DATA);
+    if (found == null || found.isEmpty()) return null;
+    return new ComponentName(
+        found.get(0).serviceInfo.packageName, found.get(0).serviceInfo.name);
+  }
+
+  ComponentName component() {
+    return component;
+  }
+
+  /** Binds the service and creates, starts and resumes its session; then asks for a template. */
+  void start() {
+    try {
+      IBinder binder = navigator.bindForHost(new Intent(SERVICE_ACTION).setComponent(component));
+      if (binder == null) throw new IllegalStateException(component + " returned no binder");
+      carApp = asInterface("ICarApp", binder);
+      int level = latestApiLevel();
+      Object handshake =
+          load("HandshakeInfo")
+              .getConstructor(String.class, int.class)
+              .newInstance(HOST_PACKAGE, level);
+      call(carApp, "onHandshakeCompleted", bundleable(handshake), callback("handshake", null));
+      attachHosts();
+      Intent intent = new Intent(SERVICE_ACTION).setComponent(component);
+      call(
+          carApp,
+          "onAppCreate",
+          carHost(),
+          intent,
+          app.getResources().getConfiguration(),
+          callback("onAppCreate", null));
+      call(carApp, "onAppStart", callback("onAppStart", null));
+      call(carApp, "onAppResume", callback("onAppResume", null));
+      call(
+          carApp,
+          "getManager",
+          "app",
+          callback(
+              "getManager",
+              manager -> {
+                appManager = manager;
+                refresh();
+              }));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** Asks the app for its current template. */
+  void refresh() {
+    if (appManager == null) return;
+    try {
+      call(
+          appManager,
+          "getTemplate",
+          callback(
+              "getTemplate",
+              wrapper -> {
+                try {
+                  listener.template(wrapper.getClass().getMethod("getTemplate").invoke(wrapper), null);
+                } catch (ReflectiveOperationException e) {
+                  listener.template(null, describe(e));
+                }
+              }));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** The car's back button: the app's screen stack pops, or its own back callback runs. */
+  void back() {
+    if (appManager == null) return;
+    try {
+      call(appManager, "onBackPressed", callback("onBackPressed", null));
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code OnClickDelegate.sendClick}, as a tap on a row, grid item or action does. */
+  void click(Object onClickDelegate) {
+    if (onClickDelegate == null) return;
+    try {
+      onClickDelegate
+          .getClass()
+          .getMethod("sendClick", load("OnDoneCallback"))
+          .invoke(onClickDelegate, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code OnCheckedChangeDelegate.sendCheckedChange}, as a tap on a row's toggle does. */
+  void checkedChange(Object delegate, boolean checked) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendCheckedChange", boolean.class, load("OnDoneCallback"))
+          .invoke(delegate, checked, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** Stops the session and lets the service go, as leaving the car app does. */
+  void stop() {
+    if (carApp == null) return;
+    try {
+      call(carApp, "onAppPause", callback("onAppPause", null));
+      call(carApp, "onAppStop", callback("onAppStop", null));
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+      // Already gone.
+    }
+    navigator.unbindService(new Intent(SERVICE_ACTION).setComponent(component));
+    carApp = null;
+    appManager = null;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The host's side of the AIDL
+
+  /** {@code AppInfo.getLatestCarAppApiLevel()}, the level the host claims; 1 if unknown. */
+  private int latestApiLevel() {
+    int[] level = {1};
+    try {
+      call(
+          carApp,
+          "getAppInfo",
+          callback(
+              "getAppInfo",
+              info -> {
+                try {
+                  level[0] = (int) info.getClass().getMethod("getLatestCarAppApiLevel").invoke(info);
+                } catch (ReflectiveOperationException ignored) {
+                  // Level 1 is every app's floor.
+                }
+              }));
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+      // Level 1.
+    }
+    return level[0];
+  }
+
+  /** {@code ICarHost}: the {@code app} host, starting another car app, and finishing. */
+  private Object carHost() throws ClassNotFoundException {
+    Class<?> type = load("ICarHost");
+    Object host =
+        Proxy.newProxyInstance(
+            type.getClassLoader(),
+            new Class<?>[] {type},
+            (proxy, method, args) -> {
+              switch (method.getName()) {
+                case "getHost":
+                  return "app".equals(args[0]) ? appHostBinder : null;
+                case "startCarApp":
+                  navigator.startActivity((Intent) args[0], -1);
+                  return null;
+                case "finish":
+                  System.err.println("car: the app finished its session");
+                  return null;
+                case "asBinder":
+                  return carHostBinder;
+                default:
+                  return objectMethod(proxy, method, args);
+              }
+            });
+    return host;
+  }
+
+  /**
+   * {@code IAppHost}, attached to a binder so the library's {@code IAppHost.Stub.asInterface} finds
+   * it locally: {@code invalidate()} asks for the template again, a toast shows as a toast.
+   */
+  private void attachHosts() throws ReflectiveOperationException {
+    Class<?> type = load("IAppHost");
+    IInterface host =
+        (IInterface)
+            Proxy.newProxyInstance(
+                type.getClassLoader(),
+                new Class<?>[] {type},
+                (proxy, method, args) -> {
+                  switch (method.getName()) {
+                    case "invalidate":
+                      main.post(this::refresh);
+                      return null;
+                    case "showToast":
+                      Toast.makeText(app, (CharSequence) args[0], (int) args[1]).show();
+                      return null;
+                    case "setSurfaceCallback":
+                      System.err.println(
+                          "car: a surface (navigation / map) template is not simulated");
+                      return null;
+                    case "asBinder":
+                      return appHostBinder;
+                    case "openMicrophone":
+                    case "showAlert":
+                    case "dismissAlert":
+                    case "sendLocation":
+                      System.err.println("car: " + method.getName() + " is not simulated");
+                      return null;
+                    default:
+                      return objectMethod(proxy, method, args);
+                  }
+                });
+    ((Binder) appHostBinder)
+        .attachInterface(host, (String) type.getField("DESCRIPTOR").get(null));
+  }
+
+  /** An {@code IOnDoneCallback} that hands a success's value to [onSuccess] and logs a failure. */
+  private Object callback(String call, Consumer<Object> onSuccess) throws ClassNotFoundException {
+    Class<?> type = load("IOnDoneCallback");
+    IBinder binder = new Binder();
+    return Proxy.newProxyInstance(
+        type.getClassLoader(),
+        new Class<?>[] {type},
+        (proxy, method, args) -> {
+          switch (method.getName()) {
+            case "onSuccess":
+              if (onSuccess != null) onSuccess.accept(unwrap(args[0]));
+              return null;
+            case "onFailure":
+              Object failure = unwrap(args[0]);
+              String message = "car: " + call + " failed: " + describeFailure(failure);
+              System.err.println(message);
+              if (onSuccess != null) listener.template(null, message);
+              return null;
+            case "asBinder":
+              return binder;
+            default:
+              return objectMethod(proxy, method, args);
+          }
+        });
+  }
+
+  /** The public {@code OnDoneCallback} a delegate's click takes; its defaults do nothing. */
+  private Object onDone() throws ClassNotFoundException {
+    Class<?> type = load("OnDoneCallback");
+    return Proxy.newProxyInstance(
+        type.getClassLoader(),
+        new Class<?>[] {type},
+        (proxy, method, args) -> {
+          if (method.getName().equals("onFailure")) {
+            System.err.println("car: click failed: " + describeFailure(unwrap(args[0])));
+            return null;
+          }
+          return method.getDeclaringClass() == Object.class ? objectMethod(proxy, method, args) : null;
+        });
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Reflection
+
+  private Class<?> load(String simpleName) throws ClassNotFoundException {
+    ClassLoader loader = app.getClassLoader();
+    return Class.forName(CAR + simpleName, true, loader);
+  }
+
+  private Object asInterface(String aidl, IBinder binder) throws ReflectiveOperationException {
+    return load(aidl + "$Stub").getMethod("asInterface", IBinder.class).invoke(null, binder);
+  }
+
+  private Object bundleable(Object value) throws ReflectiveOperationException {
+    return load("serialization.Bundleable").getMethod("create", Object.class).invoke(null, value);
+  }
+
+  private static Object unwrap(Object bundleable) {
+    if (bundleable == null) return null;
+    try {
+      return bundleable.getClass().getMethod("get").invoke(bundleable);
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("car: cannot read a Bundleable", e);
+    }
+  }
+
+  private static String describeFailure(Object failure) {
+    if (failure == null) return "(no response)";
+    try {
+      Object type = failure.getClass().getMethod("getErrorType").invoke(failure);
+      Object stack = failure.getClass().getMethod("getStackTrace").invoke(failure);
+      return "error type " + type + "\n" + stack;
+    } catch (ReflectiveOperationException e) {
+      return String.valueOf(failure);
+    }
+  }
+
+  /** Calls [name] on [target] with [args], matching by name and arity. */
+  private static Object call(Object target, String name, Object... args)
+      throws ReflectiveOperationException {
+    for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+      for (Class<?> iface : type.getInterfaces()) {
+        for (Method method : iface.getMethods()) {
+          if (method.getName().equals(name) && method.getParameterCount() == args.length) {
+            return method.invoke(target, args);
+          }
+        }
+      }
+    }
+    for (Method method : target.getClass().getMethods()) {
+      if (method.getName().equals(name) && method.getParameterCount() == args.length) {
+        return method.invoke(target, args);
+      }
+    }
+    throw new NoSuchMethodException(target.getClass().getName() + "." + name);
+  }
+
+  private static Object objectMethod(Object proxy, Method method, Object[] args) {
+    switch (method.getName()) {
+      case "hashCode":
+        return System.identityHashCode(proxy);
+      case "equals":
+        return proxy == args[0];
+      case "toString":
+        return "CarAppHost$" + method.getDeclaringClass().getSimpleName();
+      default:
+        return null;
+    }
+  }
+
+  static String describe(Throwable e) {
+    Throwable cause = e;
+    while (cause.getCause() != null
+        && (cause instanceof java.lang.reflect.InvocationTargetException
+            || cause instanceof RuntimeException && cause.getMessage() == null)) {
+      cause = cause.getCause();
+    }
+    return cause.getClass().getSimpleName() + ": " + cause.getMessage();
+  }
+}

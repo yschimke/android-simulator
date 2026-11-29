@@ -86,7 +86,13 @@ public final class HealthConnectSim {
   private HealthConnectSim(Application app, Executor main) {
     this.app = app;
     this.main = main;
+    // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
+    baseline.apply(this::handle);
   }
+
+  /** This engine's {@code --state} section; a {@code clear} returns to it. */
+  private final ee.schimke.composeai.simulator.EngineBaseline baseline =
+      ee.schimke.composeai.simulator.EngineBaseline.take("healthConnect");
 
   public static HealthConnectSim install(Application app) {
     HealthConnectSim existing = active;
@@ -1058,6 +1064,10 @@ public final class HealthConnectSim {
    * </ul>
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    return baseline.afterClear(c, handle(c), this::handle);
+  }
+
+  private JSONObject handle(JSONObject c) throws JSONException {
     String action = c.optString("action", "").trim();
     if ("clear".equalsIgnoreCase(action)) {
       clear();

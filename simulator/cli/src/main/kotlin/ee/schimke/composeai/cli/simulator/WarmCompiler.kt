@@ -6,6 +6,13 @@ import java.io.File
 import java.io.OutputStream
 import java.io.Writer
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import org.objectweb.asm.AnnotationVisitor
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -67,6 +74,69 @@ internal class WarmCompiler(
      */
     val processed: Boolean
       get() = sources.any { file -> PROCESSOR_OUTPUTS.any { it in file.invariantSeparatorsPath } }
+
+    /**
+     * The source directories of an Android or JVM module's compilation, from where it writes: the
+     * Kotlin plugin hands such a compilation's `.kt` files to its incremental compiler apart from
+     * the arguments it prints, which list only Java sources (a multiplatform one lists them all, in
+     * its fragments). `…/<module>/build/intermediates/built_in_kotlinc/<component>/…` and
+     * `…/build/tmp/kotlin-classes/<component>` are a variant's or its `AndroidTest` component's:
+     * `src/main`, each flavor's, the build type's and the variant's (or the `androidTest…` ones);
+     * `…/build/classes/kotlin/main` is a JVM module's `src/main`.
+     */
+    val sourceRoots: List<File>
+      get() {
+        val path = outputDir.absoluteFile.invariantSeparatorsPath
+        val at = path.indexOf("/build/")
+        if (at < 0) return emptyList()
+        val module = File(path.substring(0, at))
+        val rest = path.substring(at + "/build/".length).split('/')
+        val component =
+          when {
+            rest.size > 2 && rest[0] == "intermediates" && rest[1] == "built_in_kotlinc" -> rest[2]
+            rest.size > 2 && rest[0] == "tmp" && rest[1] == "kotlin-classes" -> rest[2]
+            rest.size > 2 && rest[0] == "classes" && rest[1] == "kotlin" && rest[2] == "main" ->
+              "main"
+            else -> return emptyList()
+          }
+        val test = component.endsWith("AndroidTest")
+        val variant = component.removeSuffix("AndroidTest")
+        val words = variant.split(Regex("(?=[A-Z])")).map { it.replaceFirstChar(Char::lowercase) }
+        val sets =
+          if (variant == "main") listOf("main")
+          else {
+            val single = words.filter { it.isNotEmpty() }
+            val names = LinkedHashSet<String>()
+            if (!test) names += "main"
+            single.forEach { names += it }
+            names += variant
+            if (test)
+              listOf("androidTest") +
+                names.map { "androidTest" + it.replaceFirstChar(Char::uppercase) }
+            else names.toList()
+          }
+        return sets.flatMap { set ->
+          listOf(File(module, "src/$set/kotlin"), File(module, "src/$set/java"))
+        }
+      }
+
+    /**
+     * Whether it compiles a module's tests (`…AndroidTest`, `…UnitTest`, a JVM `test`): within a
+     * module, tests compile against the main code and never the other way.
+     */
+    val isTest: Boolean
+      get() {
+        val path = outputDir.absoluteFile.invariantSeparatorsPath
+        val at = path.indexOf("/build/")
+        if (at < 0) return false
+        return path.substring(at + "/build/".length).split('/').any {
+          it == "test" || it.endsWith("Test")
+        }
+      }
+
+    /** Whether [file] is one of this compilation's sources. */
+    fun lists(file: File): Boolean =
+      file in sources || sourceRoots.any { file.absoluteFile.startsWith(it.absoluteFile) }
   }
 
   /** What [compile] did. */
@@ -82,6 +152,13 @@ internal class WarmCompiler(
 
   /** Every source and build script, by content: what the compilations' outputs were built from. */
   private var built: Map<File, Long>? = null
+
+  /**
+   * The output directories this compiler has written since the last build. Other modules compile
+   * against jars Gradle bundled from them (`bundle…ClassesToCompileJar`), which still hold the
+   * classes as Gradle compiled them, so these go ahead of those jars on every compile.
+   */
+  private val modified = LinkedHashSet<File>()
   private var worker: Worker? = null
   private var generation = 0
 
@@ -97,6 +174,7 @@ internal class WarmCompiler(
   @Synchronized
   fun built() {
     built = scan()
+    modified.clear()
     if (worker == null && warmUp && compilations.isNotEmpty()) {
       Thread({ warmUp() }, "warm-compile-warm-up").apply { isDaemon = true }.start()
     }
@@ -109,6 +187,73 @@ internal class WarmCompiler(
   @Synchronized
   fun failed() {
     built = null
+    modified.clear()
+  }
+
+  /** What this compiler has learned, for a later process to [restore]: `--android-test` runs. */
+  @Synchronized
+  fun save(file: File) {
+    val json = buildJsonObject {
+      put(
+        "compilations",
+        JsonArray(
+          compilations.values.map { c ->
+            buildJsonObject {
+              put("outputDir", c.outputDir.path)
+              put("arguments", JsonArray(c.arguments.map(::JsonPrimitive)))
+              put("sources", JsonArray(c.sources.map { JsonPrimitive(it.path) }))
+              c.kotlinVersion?.let { put("kotlinVersion", it) }
+            }
+          },
+        ),
+      )
+      built?.let { stamps ->
+        put(
+          "built",
+          JsonObject(stamps.entries.associate { (f, crc) -> f.path to JsonPrimitive(crc) }),
+        )
+      }
+      put("modified", JsonArray(modified.map { JsonPrimitive(it.path) }))
+    }
+    file.parentFile?.mkdirs()
+    val partial = File(file.path + ".partial-${ProcessHandle.current().pid()}")
+    partial.writeText(json.toString())
+    if (!partial.renameTo(file)) {
+      file.delete()
+      partial.renameTo(file)
+    }
+  }
+
+  /** What [save] wrote; nothing is restored from a file that cannot be read. */
+  @Synchronized
+  fun restore(file: File) {
+    val json =
+      runCatching { Json.parseToJsonElement(file.readText()) as JsonObject }.getOrNull() ?: return
+    fun strings(element: Any?): List<String> =
+      (element as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    val restored =
+      (json["compilations"] as? JsonArray).orEmpty().mapNotNull { element ->
+        val c = element as? JsonObject ?: return@mapNotNull null
+        val output = (c["outputDir"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+        Compilation(
+          File(output),
+          strings(c["arguments"]),
+          strings(c["sources"]).map(::File).toSet(),
+          (c["kotlinVersion"] as? JsonPrimitive)?.contentOrNull,
+        )
+      }
+    compilations.clear()
+    restored.forEach { compilations[it.outputDir] = it }
+    built =
+      (json["built"] as? JsonObject)?.let { stamps ->
+        stamps.entries
+          .mapNotNull { (path, crc) ->
+            (crc as? JsonPrimitive)?.content?.toLongOrNull()?.let { File(path) to it }
+          }
+          .toMap()
+      }
+    modified.clear()
+    strings(json["modified"]).forEach { modified += File(it) }
   }
 
   /**
@@ -148,12 +293,12 @@ internal class WarmCompiler(
   @Synchronized
   fun compile(): Result {
     val start = System.nanoTime()
-    val before =
-      built
-        ?: return Result.Fallback(
-          if (compilations.isEmpty()) "no build has shown the compiler arguments yet"
-          else "the last build failed",
-        )
+    // Without the compilations it knows neither how to compile nor every source to watch (those
+    // a build adds outside `src/`), so even "nothing changed" is Gradle's to say.
+    if (compilations.isEmpty()) {
+      return Result.Fallback("no build has shown the compiler arguments yet")
+    }
+    val before = built ?: return Result.Fallback("the last build failed")
     val now = scan()
     val added = now.keys - before.keys
     val removed = before.keys - now.keys
@@ -173,7 +318,7 @@ internal class WarmCompiler(
     // Each changed file with every compilation that lists it (the app's, its tests').
     val byCompilation = LinkedHashMap<Compilation, MutableList<File>>()
     for (file in changed) {
-      val owners = compilations.values.filter { file in it.sources }
+      val owners = compilations.values.filter { it.lists(file) }
       if (owners.isEmpty()) {
         return Result.Fallback("no compilation seen lists ${file.relativeTo(projectDir)}")
       }
@@ -190,20 +335,18 @@ internal class WarmCompiler(
           (f.name.removePrefix("compile-").toIntOrNull() ?: 0) < generation
       }
       ?.forEach { it.deleteRecursively() }
-    // Each compilation compiles against the others' outputs as they were, so an edit spanning two
-    // (a library and its caller) could miss what the other now declares: Gradle orders those.
-    if (byCompilation.size > 1) {
-      return Result.Fallback(
-        "the edit spans ${byCompilation.size} compilations " +
-          "(${byCompilation.keys.joinToString { it.outputDir.relativeTo(projectDir).path }})",
-      )
-    }
+    // An edit spanning compilations (an app and its tests, a library and its caller) compiles in
+    // dependency order, each with the ones before it staged ahead on its class path, so a caller
+    // sees what its library now declares.
+    val ordered =
+      order(byCompilation.keys.toList())
+        ?: return Result.Fallback("the edit's compilations depend on each other in a cycle")
     // Compiled first, written only once every compilation passed its checks.
     val outputs = ArrayList<Pair<Compilation, File>>()
     // An edited file's anonymous classes it no longer has: only that file used them.
     val stale = ArrayList<File>()
-    for ((index, entry) in byCompilation.entries.withIndex()) {
-      val (compilation, files) = entry
+    for ((index, compilation) in ordered.withIndex()) {
+      val files = byCompilation.getValue(compilation)
       val version =
         compilation.kotlinVersion
           ?: return Result.Fallback("the Kotlin version of ${compilation.outputDir} is unknown")
@@ -215,7 +358,20 @@ internal class WarmCompiler(
           )
       val out = File(batch, "out-$index").apply { mkdirs() }
       val argFile = File(batch, "args-$index.txt")
-      argFile.writeText(arguments(compilation, files, out).joinToString("\n"))
+      // Staged classes of this edit first, then what earlier warm compiles wrote: both ahead of
+      // the jars Gradle bundled before them.
+      // Only those of compilations this one compiles against: an app does not see its tests'.
+      val ahead =
+        outputs
+          .filter { (earlier, _) -> reaches(compilation, earlier) }
+          .map { (earlier, staged) -> staged to earlier.outputDir } +
+          modified
+            .filter { dir ->
+              dir != compilation.outputDir &&
+                compilations.values.any { it.outputDir == dir && reaches(compilation, it) }
+            }
+            .map { it to it }
+      argFile.writeText(arguments(compilation, files, out, ahead).joinToString("\n"))
       val answer = worker.compile(argFile)
       if (answer != "EXIT OK") {
         val messages = File(argFile.path + ".out").takeIf { it.isFile }?.readLines().orEmpty()
@@ -245,42 +401,98 @@ internal class WarmCompiler(
           classes++
         }
     }
+    outputs.forEach { (compilation, _) -> modified += compilation.outputDir }
     built = now
     return Result.Compiled(changed, classes, elapsed(start))
   }
 
-  /** [compilation]'s arguments for [files] alone, into [out]. */
-  internal fun arguments(compilation: Compilation, files: List<File>, out: File): List<String> {
+  /**
+   * [compilation]'s arguments for [files] alone, into [out]. [ahead] are directories (each with the
+   * output directory whose module it belongs to) that go first on the class path, ahead of the jars
+   * Gradle bundled before they changed; one of a module the compilation already treats as a friend
+   * (its own, or an app's for its tests) is a friend path too, so `internal` reaches only as far as
+   * Gradle lets it.
+   */
+  internal fun arguments(
+    compilation: Compilation,
+    files: List<File>,
+    out: File,
+    ahead: List<Pair<File, File>> = emptyList(),
+  ): List<String> {
     val output = compilation.outputDir.path
+    val base = compilation.arguments
+    val existingFriends =
+      base
+        .filter { it.startsWith("-Xfriend-paths=") }
+        .flatMap { it.removePrefix("-Xfriend-paths=").split(',') }
+    val friendRoots =
+      (existingFriends.map(::File) + compilation.outputDir).mapNotNull(::moduleRoot).toSet()
+    val friendsAhead =
+      ahead.filter { (_, owner) -> moduleRoot(owner) in friendRoots }.map { it.first.path }
+    val first = ahead.joinToString("") { it.first.path + File.pathSeparator }
     val args = ArrayList<String>()
     var friends = false
     var i = 0
-    val base = compilation.arguments
     while (i < base.size) {
       val arg = base[i]
       when {
         arg == "-classpath" || arg == "-cp" -> {
           args += arg
           args +=
-            base.getOrNull(i + 1).orEmpty().let {
-              if (it.isEmpty()) output else "$it${File.pathSeparator}$output"
-            }
+            first +
+              base.getOrNull(i + 1).orEmpty().let {
+                if (it.isEmpty()) output else "$it${File.pathSeparator}$output"
+              }
           i += 2
           continue
         }
         arg.startsWith("-Xfriend-paths=") -> {
-          args += "$arg,$output"
+          args += (listOf(arg, output) + friendsAhead).joinToString(",")
           friends = true
         }
         else -> args += arg
       }
       i++
     }
-    if ("-classpath" !in args && "-cp" !in args) args += listOf("-classpath", output)
-    if (!friends) args += "-Xfriend-paths=$output"
+    if ("-classpath" !in args && "-cp" !in args) args += listOf("-classpath", first + output)
+    if (!friends) args += "-Xfriend-paths=" + (listOf(output) + friendsAhead).joinToString(",")
     args += listOf("-d", out.path)
     args += files.map { it.path }
     return args
+  }
+
+  /**
+   * [compilations] in an order where each comes after those whose module its class path reaches
+   * into; null for a cycle.
+   */
+  internal fun order(compilations: List<Compilation>): List<Compilation>? {
+    val remaining = compilations.toMutableList()
+    val ordered = ArrayList<Compilation>()
+    while (remaining.isNotEmpty()) {
+      val next =
+        remaining.firstOrNull { b -> remaining.none { a -> a !== b && reaches(b, a) } }
+          ?: return null
+      remaining.remove(next)
+      ordered += next
+    }
+    return ordered
+  }
+
+  /**
+   * Whether [b] compiles against [a]'s classes. Within one module, when [b] is its tests and [a] is
+   * not. Across modules, when [b]'s class path holds something built in [a]'s module (its classes
+   * jar); resource classes (`R.jar`) are each compilation's own, so they do not count.
+   */
+  internal fun reaches(b: Compilation, a: Compilation): Boolean {
+    val root = moduleRoot(a.outputDir) ?: return false
+    if (root == moduleRoot(b.outputDir)) return b.isTest && !a.isTest
+    val at = b.arguments.indexOfFirst { it == "-classpath" || it == "-cp" }
+    val classpath =
+      if (at < 0) emptyList() else b.arguments.getOrNull(at + 1).orEmpty().split(File.pathSeparator)
+    return classpath.any { entry ->
+      val path = File(entry).absoluteFile.invariantSeparatorsPath
+      path.startsWith(root) && File(path).name != "R.jar"
+    }
   }
 
   /**
@@ -340,8 +552,14 @@ internal class WarmCompiler(
         val before = Abi.of(old.readBytes(), strict)
         val after = Abi.of(file.readBytes(), strict)
         if (before.header != after.header)
-          return "${name.removeSuffix(".class")}'s declaration changed (its Kotlin signatures, " +
-            "nullability included, or its JVM class header)"
+          return "${name.removeSuffix(".class")}'s declaration changed (its JVM class header)"
+        if (!strict)
+          kotlinChange(name.removeSuffix(".class"), before, after) {
+              topLevelNames(outputDir, name)
+            }
+            ?.let {
+              return it
+            }
         if (strict && before.members != after.members) {
           val changed = (before.members - after.members) + (after.members - before.members)
           return "${name.removeSuffix(".class")}.${changed.first().substringBefore(' ')} " +
@@ -370,6 +588,63 @@ internal class WarmCompiler(
   }
 
   /**
+   * Why [after], a new compile of [name], changes what Kotlin code in other files sees of it, or
+   * null when it does not. Kotlin's view (nullability, generic arguments, `suspend`, parameter
+   * names, default arguments, an enum's entries and a sealed type's subclasses) is in its
+   * `@kotlin.Metadata`: each declaration as before or new is fine, unless new and abstract (the
+   * implementations in other files lack it) or an overload of one there was (a call in another file
+   * may now resolve to it). When either side's metadata cannot be read, any change is one.
+   */
+  private fun kotlinChange(
+    name: String,
+    before: Abi,
+    after: Abi,
+    /** The top-level declarations of the package's other files, which an overload competes with. */
+    packageNames: () -> Set<String>,
+  ): String? {
+    val old = before.kotlin
+    val new = after.kotlin
+    if (old == null || new == null) {
+      return if (before.metadata != after.metadata)
+        "$name's Kotlin declarations changed (metadata this version cannot read)"
+      else null
+    }
+    if (old.header != new.header)
+      return "$name's declaration changed (its Kotlin supertypes, type parameters, modifiers, " +
+        "enum entries or sealed subclasses)"
+    (old.members - new.members).firstOrNull()?.let {
+      return "$name.${old.names[it]} changed or was removed (its Kotlin signature: $it)"
+    }
+    val added = new.members - old.members
+    if (added.isEmpty()) return null
+    val existing = old.names.values.toMutableSet()
+    if (new.topLevel) existing += packageNames()
+    for (member in added) {
+      val memberName = new.names.getValue(member)
+      if (member in new.abstract) return "$name.$memberName is a new abstract member"
+      if (memberName in existing)
+        return "$name.$memberName is a new overload, which calls in other files may now resolve to"
+    }
+    return null
+  }
+
+  /**
+   * The names of the top-level functions, properties and type aliases of [outputDir]'s other files
+   * in [name]'s package (its file facades), as their metadata declares them.
+   */
+  private fun topLevelNames(outputDir: File, name: String): Set<String> {
+    val dir = File(outputDir, name).parentFile ?: return emptySet()
+    val own = File(outputDir, name).name
+    return dir
+      .listFiles { f -> f.isFile && f.name.endsWith(".class") && f.name != own }
+      .orEmpty()
+      .flatMap { file ->
+        Abi.of(file.readBytes()).kotlin?.takeIf { it.topLevel }?.names?.values.orEmpty()
+      }
+      .toSet()
+  }
+
+  /**
    * The classes in [outputDir] that [files] compiled to before (same package directory, same
    * `SourceFile`) and that the compile into [out] did not write again: removed or renamed.
    */
@@ -395,7 +670,16 @@ internal class WarmCompiler(
   }
 
   /** What other classes can see of one: its declaration, and the members other files can reach. */
-  internal data class Abi(val header: String, val members: Set<String>) {
+  internal data class Abi(
+    val header: String,
+    val members: Set<String>,
+    /**
+     * The `@kotlin.Metadata` values, as written (outside [strict][of], where [header] has them).
+     */
+    val metadata: String = "",
+    /** [metadata] read; null when there is none or it cannot be read. */
+    val kotlin: KotlinDeclarations? = null,
+  ) {
     companion object {
       /**
        * Members only the class's own file reaches: private ones, and the synthetic accessors and
@@ -415,6 +699,8 @@ internal class WarmCompiler(
       fun of(bytes: ByteArray, strict: Boolean = false): Abi {
         var header = ""
         val classAnnotations = StringBuilder()
+        val metadata = StringBuilder()
+        val metadataValues = HashMap<String, Any?>()
         val members = HashSet<String>()
         ClassReader(bytes)
           .accept(
@@ -434,9 +720,12 @@ internal class WarmCompiler(
               // Kotlin's own view of the declarations (nullability, variance, `suspend`, default
               // values) is in `@kotlin.Metadata`, not the JVM descriptors; bodies are not.
               override fun visitAnnotation(descriptor: String, visible: Boolean) =
-                if (strict || descriptor == KOTLIN_METADATA)
-                  annotation(classAnnotations, descriptor)
-                else null
+                when {
+                  strict -> annotation(classAnnotations, descriptor)
+                  descriptor == KOTLIN_METADATA ->
+                    MetadataValues(metadataValues, annotation(metadata, descriptor))
+                  else -> null
+                }
 
               override fun visitField(
                 access: Int,
@@ -496,7 +785,9 @@ internal class WarmCompiler(
             },
             ClassReader.SKIP_CODE or ClassReader.SKIP_DEBUG or ClassReader.SKIP_FRAMES,
           )
-        return Abi("$header$classAnnotations", members)
+        if (strict) return Abi("$header$classAnnotations", members)
+        val kotlin = if (metadataValues.isEmpty()) null else KotlinDeclarations.of(metadataValues)
+        return Abi(header, members, metadata.toString(), kotlin)
       }
 
       private const val KOTLIN_METADATA = "Lkotlin/Metadata;"
@@ -509,6 +800,31 @@ internal class WarmCompiler(
 
       private fun annotation(into: StringBuilder, descriptor: String): AnnotationVisitor =
         AnnotationText(into.append(" @$descriptor("), ")")
+    }
+  }
+
+  /**
+   * `@kotlin.Metadata`'s values by name into [values], its string arrays as lists, and on to
+   * [text].
+   */
+  private class MetadataValues(
+    private val values: MutableMap<String, Any?>,
+    private val text: AnnotationVisitor,
+  ) : AnnotationVisitor(Opcodes.ASM9, text) {
+    override fun visit(name: String?, value: Any?) {
+      if (name != null) values[name] = value
+      super.visit(name, value)
+    }
+
+    override fun visitArray(name: String?): AnnotationVisitor {
+      val items = ArrayList<Any?>()
+      if (name != null) values[name] = items
+      return object : AnnotationVisitor(Opcodes.ASM9, text.visitArray(name)) {
+        override fun visit(name: String?, value: Any?) {
+          items += value
+          super.visit(name, value)
+        }
+      }
     }
   }
 
@@ -631,6 +947,13 @@ internal class WarmCompiler(
   }
 
   companion object {
+    /** A Gradle module's `build/` directory, with a trailing slash, from a path inside it. */
+    internal fun moduleRoot(file: File): String? {
+      val path = file.absoluteFile.invariantSeparatorsPath
+      val at = path.indexOf("/build/")
+      return if (at < 0) null else path.substring(0, at + "/build/".length)
+    }
+
     /** The `SourceFile` a class was compiled from, or null. */
     internal fun sourceFile(bytes: ByteArray): String? {
       var source: String? = null
