@@ -113,7 +113,13 @@ public final class DeviceServices {
       // One of the app's own services, declared in another of its processes (android:process).
       return AppProcesses.multi() ? AppProcesses.elsewhere(serviceInfo(service)) : null;
     }
-    return pkg != null && DevicePeers.isPeer(pkg) ? pkg : null;
+    if (pkg == null || !DevicePeers.isPeer(pkg)) return null;
+    // Another app's service declared in another of its processes: that process runs it, and is
+    // called directly, so the service sees this app as its caller.
+    android.content.pm.ServiceInfo info = serviceInfo(service);
+    String process = info == null ? null : info.processName;
+    String main = info == null || info.applicationInfo == null ? null : info.applicationInfo.processName;
+    return process != null && !process.equals(pkg) && !process.equals(main) ? process : pkg;
   }
 
   /** The manifest's entry for the service [service] names or resolves to; null when none. */

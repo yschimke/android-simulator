@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Color
@@ -125,6 +126,21 @@ class MainActivity : Activity() {
             val there = remote.readLog()
             require("onCreate $packageName" in there) { there }
           }
+          // An implicit ordered broadcast: :remote's runtime receiver, not exported, is a step.
+          var orderedResult: String? = null
+          sendOrderedBroadcast(
+            Intent("com.example.multi.ORDERED"),
+            null,
+            object : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                orderedResult = resultData
+              }
+            },
+            null,
+            RESULT_OK,
+            null,
+            null,
+          )
           sendBroadcast(
             Intent("com.example.multi.SIBLING")
               .setPackage(packageName)
@@ -156,6 +172,11 @@ class MainActivity : Activity() {
                 val lines = File(filesDir, "processes.log").readLines()
                 require("RemoteReceiver $remoteName hello :remote" in lines) { "$lines" }
               }
+              expect(
+                "an ordered broadcast reaches :remote's runtime receiver",
+                orderedResult,
+                "heard in $remoteName",
+              )
               unbindService(this)
               val line = "DONE remote $passed/$total"
               Log.i(TAG, line)

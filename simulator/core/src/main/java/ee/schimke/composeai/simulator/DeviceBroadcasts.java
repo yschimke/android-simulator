@@ -74,7 +74,7 @@ public final class DeviceBroadcasts {
           JSONArray priorities = new JSONArray();
           Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
           if (intent != null && holds(Protocol.string(body, "permission"))) {
-            for (Target target : targets(intent, body.optBoolean("named"))) {
+            for (Target target : targets(intent, body.optBoolean("named"), sameApp(from))) {
               priorities.put(target.priority);
             }
           }
@@ -84,7 +84,7 @@ public final class DeviceBroadcasts {
         ORDERED_DELIVER,
         (from, body, reply) -> {
           Intent intent = Parcels.decode(Protocol.string(body, "intent"), Intent.CREATOR);
-          List<Target> targets = targets(intent, body.optBoolean("named"));
+          List<Target> targets = targets(intent, body.optBoolean("named"), sameApp(from));
           int index = body.getInt("index");
           Result in =
               new Result(
@@ -92,7 +92,7 @@ public final class DeviceBroadcasts {
                   Protocol.string(body, "data"),
                   Parcels.decode(Protocol.string(body, "extras"), Bundle.CREATOR),
                   false);
-          if (index < targets.size() && !body.optBoolean("named")) {
+          if (index < targets.size() && !body.optBoolean("named") && !sameApp(from)) {
             DeviceProviders.claim(from, intent);
           }
           Result out = index < targets.size() ? deliver(targets.get(index), intent, in, true) : in;
@@ -236,7 +236,11 @@ public final class DeviceBroadcasts {
     // but not running (--apps) has none, and since API 26 its manifest's are not woken for it.
     // A named app's receivers may be declared in its other processes (android:process), each of
     // which runs its own; an implicit broadcast reaches the running processes of every app.
-    List<String> apps = named ? addressesOf(target, intent) : DeviceBus.runningPeers();
+    List<String> apps = named ? addressesOf(target, intent) : new ArrayList<>(DeviceBus.runningPeers());
+    // ...and this app's own other running processes, whose receivers it registered there.
+    if (!named && AppProcesses.multi()) {
+      for (String sibling : AppProcesses.others()) if (DeviceBus.isRunning(sibling)) apps.add(sibling);
+    }
     String encoded = Parcels.encode(intent);
     List<Step> chain = new ArrayList<>();
     if (!named) {
@@ -286,6 +290,15 @@ public final class DeviceBroadcasts {
               else deliverFinal.run();
             });
     return true;
+  }
+
+  /**
+   * Whether [address] is another of this app's processes: its broadcast reaches the receivers
+   * this one registered {@code RECEIVER_NOT_EXPORTED}, as the app's own.
+   */
+  private static boolean sameApp(String address) {
+    Application self = app;
+    return self != null && self.getPackageName().equals(AppProcesses.packageOf(address));
   }
 
   /** The bus addresses of [pkg]'s processes whose manifest receivers [intent] names. */

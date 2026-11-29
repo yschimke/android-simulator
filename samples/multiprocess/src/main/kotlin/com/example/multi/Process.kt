@@ -95,10 +95,17 @@ class RemoteService : Service() {
     registerReceiver(
       object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+          if (isOrderedBroadcast) {
+            // An ordered one: the default process's result receiver reads where it ran.
+            resultData = "heard in ${Application.getProcessName()}"
+            return
+          }
           log(context, "sibling ${Application.getProcessName()} ${intent.getStringExtra("text")}")
         }
       },
-      android.content.IntentFilter("com.example.multi.SIBLING"),
+      android.content.IntentFilter("com.example.multi.SIBLING").apply {
+        addAction("com.example.multi.ORDERED")
+      },
       RECEIVER_NOT_EXPORTED,
     )
   }

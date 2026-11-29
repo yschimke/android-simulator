@@ -353,12 +353,14 @@ public final class PendingIntentTokens {
                   if (fillIn != null && !shadow.isImmutable()) start.fillIn(fillIn, 0);
                   if (shadow.isForegroundService()) app.startForegroundService(start);
                   else app.startService(start);
-                } else if (shadow.isBroadcast() && requiredPermission != null) {
-                  // Through the app's own sendBroadcast with the permission, which delivers it
-                  // only to the receivers, here and in the device's other apps, that hold it.
+                } else if (shadow.isBroadcast()) {
+                  // Through the app's own sendBroadcast, as the system sends it on the app's
+                  // behalf: to a receiver in another of its processes there, and with a receiver
+                  // permission only to the receivers, here and in the other apps, that hold it.
                   Intent broadcast = new Intent(shadow.getSavedIntent());
                   if (fillIn != null && !shadow.isImmutable()) broadcast.fillIn(fillIn, 0);
-                  app.sendBroadcast(broadcast, requiredPermission);
+                  if (requiredPermission != null) app.sendBroadcast(broadcast, requiredPermission);
+                  else app.sendBroadcast(broadcast);
                 } else if (navigator != null) {
                   PendingIntents.send(pending, fillIn, navigator, true);
                 } else {
