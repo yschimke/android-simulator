@@ -1084,8 +1084,16 @@ class AndroidSimulatorCommand(
             // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
             (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
             else emptyMap()) +
-            // What the device's browser is: unset, a link is handed off (a `handoff` event).
-            args.flagValue("--browser")?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
+            // What the device's browser is ([browserMode]); unset (`none`), a link is handed off
+            // (a `handoff` event).
+            browserMode(
+                args.flagValue("--browser"),
+                desktop = desktop,
+                unattended = instrumentApk != null || scenarioFile != null,
+              )
+              .takeIf { it != BROWSER_NONE }
+              ?.let { mapOf(BROWSER_PROPERTY to it) }
+              .orEmpty() +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -3301,7 +3309,7 @@ class AndroidSimulatorCommand(
                               --instrument and --android-test runs, which have no
                               control channel.
         --browser <mode>      What a link the app opens in the browser (a Custom Tab too)
-                              does. Without it, nothing opens: a handoff event reports it.
+                              does (default device, below).
                               script: the page stays open until the browser command
                               answers it with the URL the browser went to (an OAuth
                               redirect reaches the app's intent filter) or closes it.
@@ -3310,6 +3318,13 @@ class AndroidSimulatorCommand(
                               its navigation to the app's scheme (myapp://…, intent:) is
                               started on the device and the tab closes. The browser command
                               fills, clicks, evaluates and screenshots its pages.
+                              device (the default): a browser screen on the device, its
+                              page rendered by a host Chromium (COMPOSE_PREVIEW_CHROMIUM,
+                              else found on PATH); an app's scheme the page goes to comes
+                              back as an intent. Without a Chromium, links are handed off.
+                              Unattended runs (--instrument, --android-test, --scenario)
+                              and --desktop default to none.
+                              none: no browser; a link is a handoff event.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
@@ -3468,8 +3483,24 @@ class AndroidSimulatorCommand(
 /** `--browser host`: the host's Chromium, driven by the CLI ([BrowserBroker]). */
 internal const val BROWSER_HOST = "host"
 
+/** `--browser device`: a browser screen on the device, its page a host Chromium's. */
+internal const val BROWSER_DEVICE = "device"
+
+/** `--browser none`: no browser; a link is handed off (a `handoff` event) and forgotten. */
+internal const val BROWSER_NONE = "none"
+
 /** The browser modes `--browser` takes. */
-internal val BROWSER_MODES = listOf("script", BROWSER_HOST)
+internal val BROWSER_MODES = listOf(BROWSER_DEVICE, "script", BROWSER_HOST, BROWSER_NONE)
+
+/**
+ * The browser a launch runs with: [flag] (`--browser`) when given, else the device's own browser
+ * ([BROWSER_DEVICE]) for a device a person or an agent drives, as a phone has one. Unattended runs
+ * ([unattended]: `--instrument`, `--android-test`, `--scenario`) and the desktop app ([desktop],
+ * whose links the host's own browser opens) keep the handoff ([BROWSER_NONE]): a test or a scenario
+ * should not depend on a Chromium being installed, nor start one.
+ */
+internal fun browserMode(flag: String?, desktop: Boolean, unattended: Boolean): String =
+  flag ?: if (desktop || unattended) BROWSER_NONE else BROWSER_DEVICE
 
 /** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
 internal const val BROWSER_PROPERTY = "composeai.simulator.browser"

@@ -35,7 +35,7 @@ The glasses and phone were paired with Android Studio's Pairing Assistant. All e
 | Owner, profile | `com.google.android.glasses.core`, `COMPANION_DEVICE_NEARBY_DEVICE_STREAMING`, association 2 | the app, association 1 | Not simulated (harmless) |
 | Displays | two: `ProjectionDisplay` and `ProjectionDisplaySysui` (450×450, `FLAG_PRIVATE`) | one: `ProjectionDisplay` | Gap: the sysui display is documented, not simulated |
 | `ProjectionDisplay` | 450×394, 160 dpi, 30 fps, `TRUSTED`, `ALWAYS_UNLOCKED`, `TOUCH_FEEDBACK_DISABLED` | 960×720, 160 dpi | Gap → 450×394 at 160 dpi; flags documented |
-| Input devices | per display, `projection-vnt-N` (navigation touchpad) and `projection-dpad-N` (D-pad) | none | Gap, documented (see 4) |
+| Input devices | per display, `projection-vnt-N` (navigation touchpad) and `projection-dpad-N` (D-pad) | none | Gap → both, per glasses display (see 4) |
 | Sensors | accelerometer, gyroscope, magnetometer (and uncalibrated), light, temperature, game rotation vector | none | Gap, documented |
 
 `androidx.xr.projected`'s `ProjectedContext` matches the device with
@@ -162,5 +162,7 @@ forward or backward moves focus about two items, and a tap clicks the focused on
 This works on a `glimmer` launch, and on a phone launch after "Show on glasses", where the strokes
 go to the glasses' display.
 
-Not simulated: the glasses' D-pad (`projection-dpad-N`), and the window's arrow keys as touchpad
-strokes. What reaches the app on the real pair is still unverified; see Input above.
+The glasses' D-pad is `projection-dpad-N` (`KEYBOARD | DPAD`) on each glasses display: D-pad keys
+sent there come from it, after the window leaves touch mode. In the glasses display's window the
+arrow keys swipe and Enter or Space taps, as the touchpad. What reaches the app on the real pair is
+still unverified; see Input above.

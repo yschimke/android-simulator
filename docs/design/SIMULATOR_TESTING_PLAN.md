@@ -237,8 +237,8 @@ Fixtures (T2) and peers (T3) more than one app uses, in `fixtures/`:
 - a paired watch over the Data Layer;
 - "headphones": USB storage plus Bluetooth audio, and the RFCOMM channel once T4 exists;
 - a Nordic UART serial device;
-- OAuth sign-in through a Custom Tab (AppAuth): the browser modes of #105 (`--browser script`, and
-  `host` / `device` in progress), the same shape for Home Assistant, Nextcloud, Immich and others;
+- OAuth sign-in through a Custom Tab (AppAuth): the browser modes (`--browser script` and `host`,
+  #105 and #112; `device`, #113), the same shape for Home Assistant, Nextcloud, Immich and others;
 - a Home Assistant test instance (T3's service fixture).
 
 **Depends**: T2, T3. **Done when**: two apps use one fixture unchanged.
@@ -250,14 +250,48 @@ For each app (MeshCore, Cadence, Confetti, Home Assistant):
 - `android-simulator check` plus its scenarios in CI, uploading the report.
 
 App-specific scenarios:
-- **Terrazzo:** sign in → backup → restore → zero-tap, on the HA service fixture and `--browser
-  script`. This replaces `:app-container-tests`' `BackupRestoreTest`, which needs an emulator plus
-  Docker; CI has no KVM. A working driver from the #105 session can be ported onto
-  `android_simulator` once T1c's browser helper exists.
+- **Terrazzo:** sign in → backup → restore → zero-tap, on a real Home Assistant instance and
+  `--browser host` (or `script`): in progress, homeassistant-remotecompose#1827 (`simulator/`, on
+  `android_simulator`, with a reinstall control). It can replace `:app-container-tests`'
+  `BackupRestoreTest`, which needs an emulator plus Docker; CI has no KVM.
+- **Home Assistant Companion (home-assistant/android):** once T10 exists, its frontend in the
+  WebView against the same real instance: onboarding and sign-in in the WebView, the external bus
+  (`externalApp` V1) authenticating, the dashboard loading.
 - **Confetti car:** the permission, the conference map list, a detail, then "Navigate to…".
   Assert on the `car` event (`op: "startCarApp"`, `handled: "navigation"`) and the map's `desc`.
 
 **Depends**: T1, then T2–T5 as they land. **Done when**: each app's CI runs it on pull requests.
+
+### T10. WebView backed by host Chromium
+
+The simulator has no WebView: Robolectric's `WebView` loads and draws nothing, so an app whose UI
+is a web page (Home Assistant Companion's frontend, a hybrid app, an in-app sign-in or help page)
+shows a blank view. #113's device browser already drives a host Chromium tab per page over the
+DevTools protocol, paints its frames into a view and forwards touches and text; a WebView is the
+same engine inside the app's own view:
+
+- one Chromium tab per `WebView`, sized to the view's layout, painted into it, input forwarded;
+- `loadUrl` / `loadData` / `loadDataWithBaseURL`, history, `reload`, `stopLoading`;
+- `evaluateJavascript` (`Runtime.evaluate`, the callback on the main thread);
+- `addJavascriptInterface` (an injected object whose methods call back through
+  `Runtime.addBinding`). Methods returning `void` are asynchronous and map directly; a method
+  returning a value needs a synchronous round trip (for example a synchronous XHR answered through
+  `Fetch`) and comes second;
+- `WebViewClient`: `shouldOverrideUrlLoading` (the device browser's navigation interception),
+  `onPageStarted` / `onPageFinished`, errors, `shouldInterceptRequest` and
+  `file:///android_asset/` (through `Fetch`);
+- `WebChromeClient`: console messages, `alert` / `confirm` / `prompt`, title, progress;
+- `CookieManager` and `WebSettings` (user agent, JavaScript, DOM storage, zoom);
+- `hierarchy` / `tap` / `text` reach the page as they do in the device browser;
+- androidx.webkit's `WebViewFeature` reports what is supported, so an app falls back cleanly
+  (Home Assistant's V2 bridge, `addWebMessageListener`, falls back to V1).
+
+Reuse #113's `Chromium` / `ChromiumTab` / `WebSurface`, and fold the CLI's `browser/Cdp.kt` and
+core's `Cdp.java` into one client.
+
+**Depends**: #113. **Done when**: Home Assistant Companion (home-assistant/android, minimal
+flavor) loads its frontend in the simulator against a real Home Assistant instance, its external
+bus authenticates, and it is signed in, with a test that runs in CI.
 
 ## Conventions for sessions picking up an item
 
@@ -329,6 +363,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | `--headless` alone could open a window, and `--control stdio` showed one by default | fixed, #102 |
 | simulator | car: `startCarApp` did nothing, and `PlaceListMapTemplate` drew no map | fixed, #108 |
 | simulator | runtime permission grants were lost on `restart` | fixed, #108 |
+| simulator | `--browser host` could not start Chromium on GitHub's runners (unprivileged user namespaces restricted, no sandbox) | fixed, #112 |
+| simulator | `--browser host` missed a popup's first navigation (attached after it started) | fixed, #112 |
+| simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | open, T10 |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
