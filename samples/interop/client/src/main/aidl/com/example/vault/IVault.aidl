@@ -21,6 +21,15 @@ interface IVault {
     ParcelFileDescriptor openReport();
     /** Writes "written by vault" into [target], which the caller opened, and closes it. */
     void writeInto(in ParcelFileDescriptor target);
+
+    /** A pipe's read end the vault is still writing into, a chunk at a time, and then closes. */
+    ParcelFileDescriptor streamReport();
+
+    /** A pipe's write end; the vault reads the other end until it closes. */
+    ParcelFileDescriptor openSink();
+
+    /** What the vault read from openSink()'s pipe, once its writer closed; waits up to 5s. */
+    String sinkText();
     /** Registers or unregisters [callback] in a RemoteCallbackList: how many are registered. */
     int listen(IVaultCallback callback, boolean on);
 }

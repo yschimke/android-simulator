@@ -3,6 +3,8 @@
 
     <!-- A runtime permission: granted in the default process, held by :remote too (one uid). -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- The interop vault's signature permission: refused, as this app has a key of its own. -->
+    <uses-permission android:name="com.example.vault.permission.SAME_SIGNER" />
 
     <application
         android:name=".MultiApp"
@@ -44,6 +46,17 @@
                 <action android:name="com.example.multi.SIBLING" />
             </intent-filter>
         </receiver>
+
+        <!-- Exported, in :remote: another app (the interop client) binds, starts and asks them. -->
+        <service
+            android:name=".SharedService"
+            android:exported="true"
+            android:process=":remote" />
+        <provider
+            android:name=".SharedProvider"
+            android:authorities="com.example.multi.shared"
+            android:exported="true"
+            android:process=":remote" />
 
         <!-- The main process's own, for comparison. -->
         <service android:name=".LocalService" android:exported="false" />

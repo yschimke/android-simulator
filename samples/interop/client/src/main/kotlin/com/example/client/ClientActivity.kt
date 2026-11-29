@@ -195,15 +195,22 @@ class ClientActivity : ComponentActivity() {
       checkSelfPermission("com.example.vault.permission.SAME_SIGNER"),
       android.content.pm.PackageManager.PERMISSION_GRANTED,
     )
-    // A third app, which the client's <queries> does not name (the e2e run installs one).
-    expectThrows<android.content.pm.PackageManager.NameNotFoundException>(
-      "visibility: an app not in <queries> is hidden",
-    ) {
-      packageManager.getPackageInfo("com.example.multi", 0)
-    }
+    // A third app (the e2e run installs one), which the vault's manifest has no <queries> for
+    // and which has not called into it: hidden from the vault. The client sees it through its own
+    // <queries> (a provider authority of the third app's).
+    expect(
+      "visibility: an app not in <queries> is hidden (from the vault)",
+      resolver.call(NOTES, "sees", "com.example.multi", null)?.getBoolean("sees"),
+      false,
+    )
+    expect(
+      "visibility: the vault sees this app, which called into it",
+      resolver.call(NOTES, "sees", packageName, null)?.getBoolean("sees"),
+      true,
+    )
     check("visibility: installed packages") {
       val names = packageManager.getInstalledPackages(0).map { it.packageName }
-      require(VAULT in names && "com.example.multi" !in names) { "$names" }
+      require(VAULT in names) { "$names" }
       names.size
     }
     main.postDelayed(
@@ -325,6 +332,68 @@ class ClientActivity : ComponentActivity() {
             vault.writeInto(pfd)
             pfd.close()
             require(file.readText() == "written by vault") { file.readText() }
+          }
+          check("fd: a pipe written while it is read, in this app") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            val expected = (0 until 5).joinToString("") { "chunk $it\n" }
+            Thread {
+              android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                for (line in expected.lines().filter { it.isNotEmpty() }) {
+                  out.write("$line\n".toByteArray())
+                  out.flush()
+                  Thread.sleep(50)
+                }
+              }
+            }
+              .start()
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(read).use {
+                it.readBytes().decodeToString()
+              }
+            require(text == expected) { "read <$text>" }
+          }
+          check("fd: a provider's stream, written as it is read (openPipeHelper)") {
+            val text =
+              contentResolver
+                .openInputStream(Uri.parse("content://$NotesAuthorityName/stream"))!!
+                .use { it.readBytes().decodeToString() }
+            val expected = (0 until 5).joinToString("") { "chunk $it\n" }
+            require(text == expected) { "read <$text>" }
+          }
+          check("fd: a pipe's read end from the vault, written as it is read") {
+            val text =
+              android.os.ParcelFileDescriptor.AutoCloseInputStream(vault.streamReport()).use {
+                it.readBytes().decodeToString()
+              }
+            val expected = (0 until 5).joinToString("") { "part $it\n" }
+            require(text == expected) { "read <$text>" }
+          }
+          check("fd: a pipe's write end from the vault, which reads the other end") {
+            android.os.ParcelFileDescriptor.AutoCloseOutputStream(vault.openSink()).use {
+              it.write("to the vault".toByteArray())
+            }
+            val text = vault.sinkText()
+            require(text == "to the vault") { "the vault read <$text>" }
+          }
+          check("fd: a pipe's writer fails once its reader is gone") {
+            val (read, write) = android.os.ParcelFileDescriptor.createPipe()
+            read.close()
+            // More than a pipe holds: a writer that also counted as a reader would block here.
+            val failed = java.util.concurrent.CompletableFuture<Throwable?>()
+            Thread {
+              failed.complete(
+                runCatching {
+                  android.os.ParcelFileDescriptor.AutoCloseOutputStream(write).use {
+                    it.write(ByteArray(1 shl 20))
+                  }
+                }
+                  .exceptionOrNull(),
+              )
+            }
+              .apply { isDaemon = true }
+              .start()
+            val error = runCatching { failed.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+            require(error.getOrNull() is java.io.IOException) { "the writer gave $error" }
           }
           check("fd: a pipe the vault writes into") {
             val (read, write) = android.os.ParcelFileDescriptor.createPipe()
@@ -1192,6 +1261,127 @@ class ClientActivity : ComponentActivity() {
     }
 
   // ---------------------------------------------------------------------------------------------
+  // Another app's :remote process (samples/multiprocess, which the e2e run installs)
+
+  private fun remoteApp() {
+    begin()
+    val multi = "com.example.multi"
+    val remote = "$multi:remote"
+    val shared = Uri.parse("content://com.example.multi.shared")
+    check("remote app: visible through this app's <queries>") {
+      packageManager.getPackageInfo(multi, 0).packageName
+    }
+    // In :remote, or in the app's one process when the device runs each app in one (--one-process):
+    // the e2e run checks which, from these INFO lines.
+    check("remote app: its exported provider runs in its process and sees this app") {
+      val who = contentResolver.call(shared, "who", null, null)!!
+      val process = who.getString("process")
+      Log.i(TAG, "INFO remote provider process $process")
+      require(process == remote || process == multi) { "process $process" }
+      require(who.getString("callingPackage") == packageName) {
+        "callingPackage ${who.getString("callingPackage")}"
+      }
+      require(who.getInt("callingUid") == Process.myUid()) {
+        "callingUid ${who.getInt("callingUid")}"
+      }
+      require(who.getInt("uid") != Process.myUid()) { "the same uid as this app" }
+    }
+    expect(
+      "remote app: a signature permission is refused to another signer",
+      contentResolver.call(shared, "sameSigner", null, null)?.getInt("granted"),
+      android.content.pm.PackageManager.PERMISSION_DENIED,
+    )
+    bindService(
+      Intent().setComponent(ComponentName(multi, "$multi.SharedService")),
+      object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+          check("remote app: its exported service runs in its process and sees this app") {
+            val data = android.os.Parcel.obtain()
+            val reply = android.os.Parcel.obtain()
+            try {
+              binder.transact(IBinder.FIRST_CALL_TRANSACTION, data, reply, 0)
+              val process = reply.readString()
+              val uid = reply.readInt()
+              val pid = reply.readInt()
+              Log.i(TAG, "INFO remote service process $process")
+              require(process == remote || process == multi) { "process $process" }
+              require(uid == Process.myUid()) { "callingUid $uid" }
+              require(pid == Process.myPid()) { "callingPid $pid" }
+            } finally {
+              data.recycle()
+              reply.recycle()
+            }
+          }
+          // The service registered an exported runtime receiver in :remote as it started.
+          sendBroadcast(
+            Intent("com.example.multi.PACKAGE").setPackage(multi).putExtra("text", "plain"),
+          )
+          var ordered: String? = null
+          sendOrderedBroadcast(
+            Intent("com.example.multi.PACKAGE").setPackage(multi),
+            null,
+            object : android.content.BroadcastReceiver() {
+              override fun onReceive(context: Context, intent: Intent) {
+                ordered = resultData
+              }
+            },
+            null,
+            RESULT_OK,
+            null,
+            null,
+          )
+          // :remote's PendingIntents, as this app's notification's content and action.
+          val pending = contentResolver.call(shared, "pending", null, null)!!
+          val broadcast =
+            pending.getParcelable("broadcast", android.app.PendingIntent::class.java)!!
+          val start = pending.getParcelable("service", android.app.PendingIntent::class.java)!!
+          expect("remote app: its PendingIntent's creator", broadcast.creatorPackage, multi)
+          val notifications = getSystemService(android.app.NotificationManager::class.java)
+          notifications.createNotificationChannel(
+            android.app.NotificationChannel(
+              "remote",
+              "Remote app",
+              android.app.NotificationManager.IMPORTANCE_DEFAULT,
+            ),
+          )
+          notifications.notify(
+            REMOTE_NOTIFICATION,
+            android.app.Notification.Builder(this@ClientActivity, "remote")
+              .setSmallIcon(android.R.drawable.ic_dialog_info)
+              .setContentTitle("Another app's PendingIntents")
+              .setContentIntent(broadcast)
+              .addAction(
+                android.app.Notification.Action.Builder(null, "Start its service", start).build(),
+              )
+              .build(),
+          )
+          main.postDelayed(
+            {
+              check("remote app: a broadcast to its package reaches :remote's runtime receiver") {
+                val heard =
+                  contentResolver.call(shared, "heard", null, null)!!.getStringArrayList("heard")!!
+                require("package plain" in heard) { "$heard" }
+              }
+              check("remote app: ...and an ordered one, its result") {
+                require(ordered == "heard in $remote" || ordered == "heard in $multi") {
+                  "$ordered"
+                }
+              }
+              unbindService(this)
+              // The e2e run taps the notification and its action, and checks :remote heard them.
+              done("remote")
+            },
+            1500,
+          )
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {}
+      },
+      BIND_AUTO_CREATE,
+    )
+  }
+
+  // ---------------------------------------------------------------------------------------------
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -1228,6 +1418,7 @@ class ClientActivity : ComponentActivity() {
             addView(button("Storage", ::storage))
             addView(button("Pending intents", ::pendingIntents))
             addView(button("Broadcasts", ::broadcasts))
+            addView(button("Remote app", ::remoteApp))
             addView(button("Open document") { openDocument.launch(arrayOf("text/plain")) })
             addView(button("Create document") { createDocument.launch("report.txt") })
             addView(button("Open tree") { openTree.launch(null) })
@@ -1240,6 +1431,7 @@ class ClientActivity : ComponentActivity() {
 
   companion object {
     const val TAG = "Interop"
+    const val REMOTE_NOTIFICATION = 86
     const val PENDING_RESULT = 77
     const val VAULT = "com.example.vault"
     const val VAULT_BIND = "com.example.vault.action.BIND"
