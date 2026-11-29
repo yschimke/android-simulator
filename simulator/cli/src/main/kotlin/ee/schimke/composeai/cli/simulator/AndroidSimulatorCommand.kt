@@ -244,6 +244,9 @@ class AndroidSimulatorCommand(
         }
       }
     }
+    args.flagValue("--browser")?.let {
+      if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
+    }
     // The desktop app's sandbox (phase 2 of design/SIMULATOR_DESKTOP.md): the simulator JVM and the
     // APK's converter see the system's software, their own jars and caches, the shell's shared
     // directory and the app's profile, and nothing else of this machine; the app's network is the
@@ -1044,6 +1047,8 @@ class AndroidSimulatorCommand(
             // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
             (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
             else emptyMap()) +
+            // What the device's browser is: unset, a link is handed off (a `handoff` event).
+            args.flagValue("--browser")?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -3212,6 +3217,11 @@ class AndroidSimulatorCommand(
                               backup and cloud-backed restore keys need one. For
                               --instrument and --android-test runs, which have no
                               control channel.
+        --browser <mode>      What a link the app opens in the browser (a Custom Tab too)
+                              does. Without it, nothing opens: a handoff event reports it.
+                              script: the page stays open until the browser command
+                              answers it with the URL the browser went to (an OAuth
+                              redirect reaches the app's intent filter) or closes it.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
@@ -3366,3 +3376,9 @@ class AndroidSimulatorCommand(
         .trimIndent()
   }
 }
+
+/** The browser modes `--browser` takes. */
+internal val BROWSER_MODES = listOf("script")
+
+/** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
+internal const val BROWSER_PROPERTY = "composeai.simulator.browser"

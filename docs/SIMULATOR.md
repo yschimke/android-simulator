@@ -23,6 +23,7 @@ compose-preview android-simulator wf.apk --scenario scenario.jsonl            # 
 compose-preview android-simulator --adb                                       # a device adb and Android Studio see
 compose-preview android-simulator agent.apk --install app.apk --control stdio # two apps on one device
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
+compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -551,6 +552,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `jobs` | `run`? (a job id) | the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now |
 | `downloads` | | the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes |
 | `pick` | `policy`? (`ask` / `cancel`), `answer`? (a request id, or `"next"`), `files`?, `path`?, `cancel`? | the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting |
+| `browser` | `answer`? (a page id, or `"next"`), `url`?, `cancel`? | with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
@@ -842,6 +844,37 @@ handles (its own App Link) is the app's, as on a device.
 A for-result start that nothing handles at all is answered `RESULT_CANCELED` too, beside its
 `error` event: a device throws `ActivityNotFoundException`, which Robolectric does not, and the
 caller would otherwise wait for good.
+### The browser (`--browser`)
+
+Without `--browser`, a link the app opens in the browser (a `VIEW` of an `http(s)` URL only the
+browser handles, a Custom Tab among them) is a [handoff](#pickers-sharing-and-other-apps): reported,
+and the browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
+starts, since the page that would send the app its redirect never loads. `--browser <mode>` makes the
+device's browser stay:
+
+- **`script`**: the page is a request an agent answers with its outcome, without loading it. A
+  `browser` event (`op: open`, `waiting: true`) reports it: its `id`, `url`, `customTab` (whether the
+  intent carries Custom Tabs' session extra) and `intent`. `{"cmd":"browser","url":…}` answers it
+  with where the browser went last; the browser closes and starts that URL as a browser starts a link
+  it does not open itself: `VIEW`, category `BROWSABLE`, a new task, resolved through the intent
+  filters, so an OAuth redirect to the app's scheme (`rcha://auth-callback?code=…&state=…`) reaches
+  the activity that takes it, AppAuth's `RedirectUriReceiverActivity` among them. An `intent:` URL is
+  parsed as Chrome parses one, its component dropped. `{"cmd":"browser","cancel":true}` closes it with
+  nothing handed back, as backing out of the browser does. A caller that started the browser for a
+  result gets `RESULT_CANCELED` either way, which is what a browser returns. `answer` names the page,
+  else the oldest open one; the events that follow are `op: return` (with `to`) and `op: closed`.
+
+The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
+system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
+
+```
+→ {"id":1,"cmd":"tap","text":"Connect"}
+← {"event":"browser","id":1,"mode":"script","op":"open","waiting":true,"url":"http://10.0.2.2:8123/auth/authorize?redirect_uri=rcha%3A%2F%2Fauth-callback&state=…","customTab":false,…}
+→ {"id":2,"cmd":"browser","url":"rcha://auth-callback?code=6f1…&state=…"}
+← {"event":"browser","id":1,"op":"return","to":"rcha://auth-callback?code=6f1…&state=…",…}
+← {"id":2,"ok":true,"result":{"answer":"return","started":{…"activity":"net.openid.appauth.RedirectUriReceiverActivity"…},…}}
+```
+
 ### App Actions, AppSearch and App Functions
 
 **App Actions.** `assistant` lists the `<capability>` elements of the `shortcuts.xml` the app's
