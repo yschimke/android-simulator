@@ -572,8 +572,12 @@ class SimulatorMcp(
         }
       } catch (e: CancellationException) {
         simulators.remove(id, simulator)
-        withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
-        syncBridge()
+        // Inside the non-cancellable block: returning to a cancelled caller's dispatcher throws, so
+        // a refresh after it would be skipped and the bridge would still advertise the simulator.
+        withContext(NonCancellable + Dispatchers.IO) {
+          simulator.close()
+          syncBridge()
+        }
         throw e
       }
     val singlePng = if (simulator.deviceList().isEmpty()) initialShots[""] else null
