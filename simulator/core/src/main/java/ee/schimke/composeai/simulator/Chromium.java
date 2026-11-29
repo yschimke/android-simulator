@@ -96,8 +96,8 @@ final class Chromium implements AutoCloseable {
     return null;
   }
 
-  /** The command line Chromium is started with, for [profile]. */
-  static List<String> commandLine(File binary, File profile) {
+  /** The command line Chromium is started with, for [profile]; [noSandbox] without its sandbox. */
+  static List<String> commandLine(File binary, File profile, boolean noSandbox) {
     List<String> command = new ArrayList<>();
     command.add(binary.getPath());
     command.add("--headless=new");
@@ -110,32 +110,85 @@ final class Chromium implements AutoCloseable {
     command.add("--disable-background-networking");
     command.add("--hide-scrollbars");
     command.add("--mute-audio");
-    // As root (a container), Chromium's own sandbox refuses to start.
-    if ("root".equals(System.getProperty("user.name"))) command.add("--no-sandbox");
+    // Where Chromium's sandbox cannot start (sandboxUnavailable).
+    if (noSandbox) command.add("--no-sandbox");
     command.add("about:blank");
     return command;
   }
 
+  /** AppArmor's switch that keeps unprivileged processes from making user namespaces. */
+  static final String USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+  /**
+   * Whether Chromium's sandbox cannot start here: as root, which Chromium refuses with it on (a
+   * container's usual user), or where AppArmor keeps unprivileged processes from making user
+   * namespaces ({@code kernel.apparmor_restrict_unprivileged_userns}, on by default since Ubuntu
+   * 23.10 and on GitHub's runners), which a browser without the distribution's own AppArmor profile
+   * then needs. The pages are the app's own, in a throwaway profile.
+   */
+  static boolean sandboxUnavailable(String user, String usernsRestriction) {
+    return "root".equals(user)
+        || "1".equals(usernsRestriction == null ? null : usernsRestriction.trim());
+  }
+
+  private static boolean sandboxUnavailable() {
+    String restriction = null;
+    try {
+      restriction = Files.readString(new File(USERNS_RESTRICTION).toPath());
+    } catch (IOException | RuntimeException e) {
+      // Not Linux, or no AppArmor: nothing restricts it.
+    }
+    return sandboxUnavailable(System.getProperty("user.name"), restriction);
+  }
+
+  /** Starts [binary]; one that exits blaming its sandbox is started once more without it. */
   private static Chromium launch(File binary) throws Exception {
+    boolean noSandbox = sandboxUnavailable();
+    try {
+      return launch(binary, noSandbox);
+    } catch (IllegalStateException e) {
+      String message = String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT);
+      if (noSandbox || !message.contains("sandbox")) throw e;
+      return launch(binary, true);
+    }
+  }
+
+  private static Chromium launch(File binary, boolean noSandbox) throws Exception {
     File profile = Files.createTempDirectory("simulator-chromium").toFile();
-    ProcessBuilder builder = new ProcessBuilder(commandLine(binary, profile));
+    ProcessBuilder builder = new ProcessBuilder(commandLine(binary, profile, noSandbox));
     File log = new File(profile.getParentFile(), profile.getName() + ".log");
     builder.redirectErrorStream(true).redirectOutput(log);
     // The simulator JVM's library path (host natives' cairo, glib, ...) is not Chromium's, which
     // brings its own: a newer glibc's libraries there stop it loading.
     builder.environment().remove("LD_LIBRARY_PATH");
     builder.environment().remove("LD_PRELOAD");
-    Process process = builder.start();
+    Process process;
+    try {
+      process = builder.start();
+    } catch (IOException e) {
+      deleteTree(profile);
+      throw e;
+    }
     File portFile = new File(profile, "DevToolsActivePort");
     CompletableFuture<Void> never = new CompletableFuture<>();
     long waited = 0;
     while (!portFile.isFile() || Files.readAllLines(portFile.toPath()).size() < 2) {
       if (!process.isAlive()) {
+        deleteTree(profile);
         throw new IllegalStateException(
-            "Chromium " + binary + " exited (" + process.exitValue() + "); its log: " + log);
+            "Chromium "
+                + binary
+                + " exited ("
+                + process.exitValue()
+                + "): "
+                + tail(log)
+                + " (its log: "
+                + log
+                + ")");
       }
       if (waited > START_TIMEOUT_MS) {
         process.destroyForcibly();
+        deleteTree(profile);
         throw new IllegalStateException("Chromium did not open its DevTools port; its log: " + log);
       }
       try {
@@ -151,6 +204,16 @@ final class Chromium implements AutoCloseable {
     String product = version.optString("product", "Chrome/0");
     System.err.println("browser: " + product + " at " + url + " (log " + log + ")");
     return new Chromium(process, cdp, product, profile);
+  }
+
+  /** The last lines of [log], which say why Chromium exited. */
+  private static String tail(File log) {
+    try {
+      List<String> lines = Files.readAllLines(log.toPath(), StandardCharsets.UTF_8);
+      return String.join(" | ", lines.subList(Math.max(0, lines.size() - 3), lines.size()));
+    } catch (IOException | RuntimeException e) {
+      return "no log";
+    }
   }
 
   /** {@code Chrome/<major>.…} from [product], for a mobile user agent of the same version. */

@@ -58,11 +58,24 @@ public class BrowserUrlsTest {
   @Test
   public void chromiumMapsTheEmulatorsHostAlias() {
     List<String> command =
-        Chromium.commandLine(new File("/usr/bin/chromium"), new File("/tmp/profile"));
+        Chromium.commandLine(new File("/usr/bin/chromium"), new File("/tmp/profile"), false);
+    assertFalse(command.contains("--no-sandbox"));
+    assertTrue(
+        Chromium.commandLine(new File("/usr/bin/chromium"), new File("/tmp/profile"), true)
+            .contains("--no-sandbox"));
     assertTrue(command.contains("--host-resolver-rules=MAP 10.0.2.2 127.0.0.1"));
     assertTrue(command.contains("--headless=new"));
     assertTrue(command.contains("--remote-debugging-port=0"));
     assertTrue(command.contains("--user-data-dir=/tmp/profile"));
+  }
+
+  @Test
+  public void chromiumRunsWithoutItsSandboxWhereItCannotStart() {
+    assertTrue("root", Chromium.sandboxUnavailable("root", null));
+    // GitHub's Ubuntu runners: AppArmor restricts unprivileged user namespaces.
+    assertTrue("restricted", Chromium.sandboxUnavailable("runner", "1\n"));
+    assertFalse(Chromium.sandboxUnavailable("runner", "0\n"));
+    assertFalse(Chromium.sandboxUnavailable("runner", null));
   }
 
   @Test

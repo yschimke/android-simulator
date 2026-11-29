@@ -25,7 +25,7 @@ compose-preview android-simulator agent.apk --install app.apk --control stdio # 
 compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
 compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
 compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
-compose-preview android-simulator app-debug.apk --browser device --control stdio # a browser screen on the device
+compose-preview android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -893,7 +893,8 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ```
 
 **Handoffs.** An intent that only one of those system apps handles (`ACTION_CHOOSER`, `SEND`, a
-`VIEW` of an `http(s)` link, `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
+`VIEW` of an `http(s)` link where the device has no [browser](#the-browser---browser), `DIAL` /
+`VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
 (a chooser's inner one), its `text`, and each content URI it hands over (`data`, `EXTRA_STREAM`,
 its clip) read through the app's own grant and copied to `/data/local/tmp/handoff/<n>/`, with
@@ -907,11 +908,17 @@ A for-result start that nothing handles at all is answered `RESULT_CANCELED` too
 caller would otherwise wait for good.
 ### The browser (`--browser`)
 
-Without `--browser`, a link the app opens in the browser (a `VIEW` of an `http(s)` URL only the
-browser handles, a Custom Tab among them) is a [handoff](#pickers-sharing-and-other-apps): reported,
-and the browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
-starts, since the page that would send the app its redirect never loads. `--browser <mode>` makes the
-device's browser stay:
+A link the app opens in the browser (a `VIEW` of an `http(s)` URL only the browser handles, a
+Custom Tab among them) opens in the device's own browser by default, as on a phone: `--browser
+device`, below. `--browser <mode>` picks another:
+
+- **`none`**: no browser. The link is a [handoff](#pickers-sharing-and-other-apps): reported, and the
+  browser comes and goes at once. That ends an OAuth sign-in (AppAuth, a Custom Tab) before it
+  starts, since the page that would send the app its redirect never loads. It is the default of the
+  runs no one watches, `--instrument`, `--android-test` and `--scenario`, so that a test or a
+  scenario neither needs nor starts a Chromium, and of `--desktop`, whose links the host's own
+  browser opens. A host that launches simulator JVMs itself (`AppSimulatorLauncher`, the Gradle
+  managed device) sets no mode, and gets this too.
 
 - **`script`**: the page is a request an agent answers with its outcome, without loading it. A
   `browser` event (`op: open`, `waiting: true`) reports it: its `id`, `url`, `customTab` (whether the
@@ -965,7 +972,7 @@ device's browser stay:
   document does (with its `urlFragment`, which an `intent:` URL needs), for a script's `location`,
   a link and a `302 Location: myapp://…` alike, and `Page.frameRequestedNavigation` reports a
   renderer-initiated one first. Each URL is handed back once.
-- **`device`**: the device has a working default browser, as a phone does. `com.android.browser` is
+- **`device`** (the default): the device has a working default browser, as a phone does. `com.android.browser` is
   a browser activity of the simulator's, on the device's own screen: started for the link, over the
   app's task as a Custom Tab is (the app's top activity paused and stopped under it), not a
   `handoff`. Its toolbar shows the page's title and URL, and for a Custom Tab (the intent carries
@@ -1018,10 +1025,18 @@ device's browser stay:
   `url` opens one. Chromium is `-Dcomposeai.simulator.chromium` or `$COMPOSE_PREVIEW_CHROMIUM` or
   `$CHROME_PATH`, else the first of `chromium`, `chromium-browser`, `google-chrome`,
   `google-chrome-stable`, `chrome` and `chrome-headless-shell` on `PATH`,
-  `/opt/pw-browsers/chromium`, or the macOS `/Applications` builds; as root it runs with
-  `--no-sandbox`, and without the simulator JVM's `LD_LIBRARY_PATH`.
+  `/opt/pw-browsers/chromium`, or the macOS `/Applications` builds. It runs
+  without the simulator JVM's `LD_LIBRARY_PATH`.
   `-Dcomposeai.simulator.browser.trace=true` (in `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS`) prints
   every page event but frames to stderr.
+
+  Without a Chromium, or one that will not start, the first link says so once (a `browser` event
+  `op: error` and a line on stderr, naming how to install one or point `COMPOSE_PREVIEW_CHROMIUM` at
+  one) and is handed off, as with `none`, as is every link after; the `browser` command answers
+  `available: false` with the reason. Chromium runs without its sandbox as root or where AppArmor
+  keeps unprivileged processes from making user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns`, GitHub's Ubuntu runners), and is started once
+  more without it if it exits blaming the sandbox.
 
 The device's browser, `com.android.browser`, is signed with the platform key's stand-in, as the other
 system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each browser's signatures.
@@ -1034,7 +1049,7 @@ system apps are: a browser picker (AppAuth's `BrowserSelector`) reads each brows
 ← {"id":2,"ok":true,"result":{"answer":"return","started":{…"activity":"net.openid.appauth.RedirectUriReceiverActivity"…},…}}
 ```
 
-With `--browser device`, the same sign-in on the device's screen, Home Assistant's login page in
+With the default `--browser device`, the same sign-in on the device's screen, Home Assistant's login page in
 its browser:
 
 ```

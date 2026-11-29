@@ -94,7 +94,8 @@ final class ScriptBrowser {
   /** The browser mode {@code --browser} chose, or null for the default (a {@code handoff}). */
   static String mode() {
     String mode = System.getProperty(PROPERTY);
-    return mode == null || mode.isEmpty() ? null : mode;
+    // `none`, as the CLI's `--browser none`: no browser, a link is handed off.
+    return mode == null || mode.isEmpty() || mode.equals("none") ? null : mode;
   }
 
   /** Installs the script browser when {@code --browser script} asked for it; else null. */

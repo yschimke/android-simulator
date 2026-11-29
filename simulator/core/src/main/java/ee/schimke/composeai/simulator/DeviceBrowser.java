@@ -104,11 +104,50 @@ final class DeviceBrowser {
     }
   }
 
-  private boolean handle(Intent intent, int requestCode, Activity requester) {
+  /** Starts the browser's engine, or says why it cannot; {@link Chromium#shared} by default. */
+  interface Engine {
+    void start() throws Exception;
+  }
+
+  /** The engine every browser shares; a test puts one that fails here. */
+  static Engine engine = Chromium::shared;
+
+  /** Why the browser has no engine, once it failed to start one; null while it has or may. */
+  String unavailable;
+
+  boolean handle(Intent intent, int requestCode, Activity requester) {
     if (!ScriptBrowser.isBrowserLink(app, intent)) return false;
+    // No Chromium: the link is handed off, as without a browser, rather than a browser screen
+    // that can show nothing.
+    if (!engineReady()) return false;
     Intent shown = new Intent(intent).setComponent(ACTIVITY);
     navigator.startForeign(new BrowserActivity(), shown, requester, requestCode);
     return true;
+  }
+
+  /**
+   * Whether the engine runs, starting it on the first link (a second or two, once). When it cannot
+   * start, a {@code browser} event ({@code op: error}) and a line on stderr say so once, and every
+   * link after is a {@code handoff}.
+   */
+  private boolean engineReady() {
+    if (unavailable != null) return false;
+    try {
+      engine.start();
+      return true;
+    } catch (Exception | LinkageError e) {
+      unavailable = String.valueOf(e.getMessage());
+      String notice =
+          "the device's browser has no engine, so links are handed off: "
+              + unavailable
+              + ". Install Chromium or Chrome (on PATH), or set COMPOSE_PREVIEW_CHROMIUM to one;"
+              + " --browser none hands links off without trying.";
+      System.err.println("browser: " + notice);
+      JSONObject body = new JSONObject();
+      put(body, "error", notice);
+      event("error", body);
+      return false;
+    }
   }
 
   /**
@@ -138,6 +177,7 @@ final class DeviceBrowser {
       // As a person opens a link from anywhere: the browser comes up with it.
       String url = c.getString("url");
       if (!BrowserUrls.opens(url)) throw new IllegalArgumentException("not an http(s) URL: " + url);
+      if (!engineReady()) throw new IllegalStateException("no browser engine: " + unavailable);
       Intent view =
           new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
               .addCategory(Intent.CATEGORY_BROWSABLE)
@@ -147,7 +187,10 @@ final class DeviceBrowser {
     }
     JSONArray pages = new JSONArray();
     for (BrowserActivity page : open) pages.put(page.describe());
-    return new JSONObject().put("mode", DEVICE).put("pages", pages);
+    JSONObject state = new JSONObject().put("mode", DEVICE).put("pages", pages);
+    // Without an engine, links are handed off: the reply says why.
+    if (unavailable != null) state.put("available", false).put("error", unavailable);
+    return state;
   }
 
   static JSONObject put(JSONObject json, String key, Object value) {

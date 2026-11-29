@@ -82,6 +82,35 @@ public class DeviceBrowserTest {
   }
 
   @Test
+  public void withoutChromiumALinkIsHandedOffAndTheEngineIsTriedOnce() {
+    int[] tries = new int[1];
+    DeviceBrowser.Engine before = DeviceBrowser.engine;
+    DeviceBrowser.engine =
+        () -> {
+          tries[0]++;
+          throw new IllegalStateException("--browser device needs a Chromium: none found");
+        };
+    try {
+      System.setProperty(ScriptBrowser.PROPERTY, DeviceBrowser.DEVICE);
+      Protocol protocol = Protocol.create();
+      DeviceBrowser browser =
+          DeviceBrowser.installIfEnabled(app, protocol, new Navigator(app, protocol));
+      Intent link =
+          new Intent(Intent.ACTION_VIEW, Uri.parse("http://10.0.2.2:8123/auth/authorize"))
+              .addCategory(Intent.CATEGORY_BROWSABLE);
+
+      // Not taken: the next system UI (Handoffs) reports it and cancels a waiting caller.
+      assertFalse(browser.handle(link, 7, null));
+      assertTrue(browser.unavailable, browser.unavailable.contains("needs a Chromium"));
+      assertFalse(browser.handle(link, 8, null));
+      assertEquals("tried once, then handed off without trying", 1, tries[0]);
+    } finally {
+      DeviceBrowser.engine = before;
+      System.clearProperty(ScriptBrowser.PROPERTY);
+    }
+  }
+
+  @Test
   public void theBrowserActivityTakesEveryConfigurationChange() throws Exception {
     ActivityInfo info = app.getPackageManager().getActivityInfo(DeviceBrowser.ACTIVITY, 0);
     assertEquals(~0, info.configChanges);

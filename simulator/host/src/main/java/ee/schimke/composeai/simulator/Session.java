@@ -1837,7 +1837,8 @@ public final class Session {
     String mode = ScriptBrowser.mode();
     if (mode == null) {
       throw new IllegalArgumentException(
-          "no browser: links are handed off (a handoff event); start with --browser script");
+          "no browser: links are handed off (a handoff event); start with --browser device"
+              + " or script");
     }
     return new JSONObject().put("mode", mode);
   }
