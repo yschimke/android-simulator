@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -559,11 +560,21 @@ class SimulatorMcp(
       }
       put("events", events)
     }
+    // The simulator is registered from here on: a client that cancels the call during the capture
+    // never gets its id, so the simulator is unregistered and closed rather than left for the idle
+    // reaper. The capture blocks on replies, so it runs interruptibly to end on cancellation.
     val initialShots =
-      if (!simulator.exited && initialScreenshotTimeoutMs > 0L) {
-        withContext(Dispatchers.IO) { captureInitialScreenshots(simulator) }
-      } else {
-        emptyMap()
+      try {
+        if (!simulator.exited && initialScreenshotTimeoutMs > 0L) {
+          runInterruptible(Dispatchers.IO) { captureInitialScreenshots(simulator) }
+        } else {
+          emptyMap()
+        }
+      } catch (e: CancellationException) {
+        simulators.remove(id, simulator)
+        withContext(NonCancellable + Dispatchers.IO) { simulator.close() }
+        syncBridge()
+        throw e
       }
     val singlePng = if (simulator.deviceList().isEmpty()) initialShots[""] else null
     val multiShots = if (simulator.deviceList().isNotEmpty()) initialShots else emptyMap()

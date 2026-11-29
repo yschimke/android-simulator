@@ -427,6 +427,46 @@ class SimulatorMcpTest {
   }
 
   @Test
+  fun `a launch cancelled during its initial screenshots closes its simulator`() {
+    val child = AtomicReference<Process>()
+    val asked = File(tmp.root, "screenshot-asked")
+    // Ready at once, then a screenshot that is never answered: the fake waits for stdin to close.
+    val stuck =
+      """
+      echo '{"event":"ready","package":"com.example","width":540,"height":960}'
+      while IFS= read -r line; do
+        case "${'$'}line" in
+          *'"cmd":"screenshot"'*) touch '${asked.path}'; while IFS= read -r _; do :; done ;;
+        esac
+      done
+      """
+        .trimIndent()
+    val slow =
+      SimulatorMcp(
+        start = { _, _ -> ProcessBuilder("bash", "-c", stuck).start().also(child::set) },
+        readyTimeoutMs = 10_000,
+        initialScreenshotTimeoutMs = 60_000,
+        bridgeFile = null,
+      )
+    try {
+      runBlocking {
+        val call = async {
+          slow.handle(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+        }
+        while (!asked.exists()) delay(20)
+        call.cancelAndJoin()
+      }
+      assertThat(child.get().isAlive).isFalse()
+      // The launch never returned its id, so it is no longer registered.
+      val open = runBlocking { slow.handle(SimulatorMcp.OPEN, JsonObject(emptyMap()))!! }
+      assertThat(open.structuredContent!!["running"]!!.jsonPrimitive.boolean).isFalse()
+      assertThat(open.structuredContent!!["simulators"]).isNull()
+    } finally {
+      slow.shutdown()
+    }
+  }
+
+  @Test
   fun `a missing apk is refused before anything starts`() {
     val result = call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", "/no/such.apk") })
     assertThat(result.isError).isTrue()
