@@ -1628,6 +1628,10 @@ resolved sections only, and rejects either key.
 
 A state file is also a **device fixture**: what is in range or plugged in at launch is a section
 like any other, so a manual run, a [client](TESTING.md) test and a scenario start from one file.
+The repository's [`fixtures/`](../fixtures/README.md) has the ones several apps need, each usable
+unchanged on its own or through `include`: headphones (Bluetooth audio, an RFCOMM control channel
+and USB storage), a Nordic UART serial device, a paired watch, Google sign-in with the Firebase
+Auth emulator, OAuth through a Custom Tab in each browser mode, and a Home Assistant instance.
 
 ```yaml
 # fixtures/pool.yaml

@@ -1,0 +1,10 @@
+# OAuth sign-in through a Custom Tab in the device's own browser: `--browser device` shows the
+# page on the device's screen (a headless Chromium painted into it), so the test signs in with the
+# same taps and typing as on a phone. It is a driven launch's default already; this fixture asks
+# for it in the runs that default to none (--scenario, --instrument, --android-test).
+# Needs a Chromium ($COMPOSE_PREVIEW_CHROMIUM, else one on PATH or Playwright's cache).
+#   android-simulator app.apk --state fixtures/oauth/device.yaml
+schema: android-simulator-state/v1
+name: OAuth sign-in, device browser
+launch:
+  browser: device

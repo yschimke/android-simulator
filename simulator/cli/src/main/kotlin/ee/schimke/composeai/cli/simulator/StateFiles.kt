@@ -217,7 +217,8 @@ internal object StateFiles {
         is JsonPrimitive -> listOf(value.content)
         is JsonArray ->
           value.map {
-            (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+            // A YAML flow list's plain scalars (`[a.yaml, ../b.yaml]`) parse as unquoted literals.
+            (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content
               ?: throw IllegalArgumentException("--state $file: include takes paths")
           }
         else -> throw IllegalArgumentException("--state $file: include takes a path or a list")

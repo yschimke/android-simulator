@@ -52,3 +52,8 @@ jobs:
 
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
+
+      - name: Check the shared fixtures against the state schema
+        run: |
+          python3 -m pip install --user --break-system-packages jsonschema pyyaml
+          python3 -m unittest discover -s fixtures -p 'test_*.py'
