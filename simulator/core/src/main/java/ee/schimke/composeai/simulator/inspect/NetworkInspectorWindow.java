@@ -80,6 +80,9 @@ public final class NetworkInspectorWindow {
     bar.add(record);
     bar.add(clear);
     bar.add(har);
+    JButton netlog = new JButton("Save NetLog…");
+    netlog.addActionListener(e -> saveNetLog());
+    bar.add(netlog);
     pcap.addActionListener(e -> togglePcap());
     bar.add(pcap);
     bar.addSeparator();
@@ -234,6 +237,18 @@ public final class NetworkInspectorWindow {
     }
     PcapCapture.start(chooser.getSelectedFile());
     pcap.setSelected(true);
+  }
+
+  private void saveNetLog() {
+    JFileChooser chooser = new JFileChooser();
+    chooser.setSelectedFile(new File("netlog.json"));
+    if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+    try {
+      HttpInspector.writeNetLog(chooser.getSelectedFile(), HttpInspector.exchanges(), true);
+    } catch (IOException | RuntimeException ex) {
+      JOptionPane.showMessageDialog(
+          frame, String.valueOf(ex), "Save NetLog", JOptionPane.ERROR_MESSAGE);
+    }
   }
 
   private void saveHar() {

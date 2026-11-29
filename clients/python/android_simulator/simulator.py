@@ -521,6 +521,12 @@ class Simulator:
         """One exchange in full: headers and bodies (credential headers redacted unless asked)."""
         return self.cmd("http", exchange=exchange_id, redact=redact, **_device(device))
 
+    def save_netlog(self, path: str, redact: bool = True, device: str | None = None) -> str:
+        """Writes the kept exchanges and their sockets as a Chrome NetLog at [path]."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("http", netlog=path, redact=redact, **_device(device))["netlog"]
+
     def start_pcap(self, path: str, device: str | None = None) -> dict:
         """Starts a Wireshark capture (pcapng) of the app's TCP connections at [path]."""
         path = os.path.abspath(path)
