@@ -231,6 +231,67 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun aChildThatIgnoresSigtermOutlivingItsShellIsKilled() {
+    val pidFile = File(dir, "child.pid")
+    val stubborn =
+      "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); " +
+        "open('${pidFile.path}', 'w').write(str(os.getpid())); time.sleep(600)"
+    val shell = ProcessBuilder("sh", "-c", "python3 -c \"$stubborn\" & wait").start()
+    val deadline = System.currentTimeMillis() + 10_000
+    while (pidFile.length() == 0L && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    val child = ProcessHandle.of(pidFile.readText().trim().toLong()).get()
+    FixtureServices.terminate(shell.toHandle(), graceMs = 1_000)
+    assertFalse(shell.isAlive)
+    child.onExit().get(5, java.util.concurrent.TimeUnit.SECONDS)
+    assertFalse(child.isAlive)
+  }
+
+  @Test
+  fun aSetupStepStillRunningIsEndedWhenTheLaunchStops() {
+    val running = FixtureServices.Running()
+    val step = ProcessBuilder("sleep", "600").start()
+    val registered = java.util.concurrent.CountDownLatch(1)
+    val waiting = Thread {
+      running.whileRunning(step) {
+        registered.countDown()
+        step.waitFor()
+      }
+    }
+      .apply { start() }
+    assertTrue(registered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    running.close()
+    waiting.join(10_000)
+    assertFalse(step.isAlive)
+  }
+
+  @Test
+  fun aSecondStopWaitsForTheFirstToFinishStoppingTheServices() {
+    val running = FixtureServices.Running()
+    val server = ProcessBuilder("sleep", "600").start()
+    val stopped = File(dir, "slow-stop-done")
+    val spec =
+      FixtureServices.Spec(
+        name = "slow-stop",
+        command = listOf("sleep", "600"),
+        dir = dir,
+        env = emptyMap(),
+        ready = null,
+        setup = emptyList(),
+        stop = listOf("sh", "-c", "sleep 1; touch ${stopped.path}"),
+        reuse = true,
+      )
+    running.add(FixtureServices.Started(spec, server, null))
+    // The shutdown hook and a failing start() closing at once: the one that finds nothing left
+    // must still return only once the services are stopped.
+    val first = Thread { running.close() }.apply { start() }
+    Thread.sleep(200)
+    running.close()
+    assertTrue(stopped.exists())
+    assertFalse(server.isAlive)
+    first.join(10_000)
+  }
+
+  @Test
   fun aServiceThatExitsBeforeItIsReadyFailsWithItsLog() {
     val spec =
       FixtureServices.Spec(

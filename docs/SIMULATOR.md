@@ -504,8 +504,9 @@ checked change, or a selectable list's selection of its row) to the app, `back` 
 `samples/car` is a small app to try it on.
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
-where their coordinates fall relative to each other and labelled with the place's marker label (else
-the row's number), with no map tiles; its description (`map: anchor (…); 1 <title> (lat, lng); …`)
+on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
+number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
+([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
 is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
@@ -562,10 +563,10 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 
 | Command | Arguments | Does |
 | --- | --- | --- |
-| `info` | | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`) |
+| `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
 | `ping` | | uptime |
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
-| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`? | lets the app run; with `"until":"still"`, until the screen has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
+| `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
@@ -1444,6 +1445,24 @@ sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an a
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
 
+#### Map tiles
+
+Google Maps' `MapView` / `GoogleMap` (the `maps` client) and the car host's `PlaceListMapTemplate`
+are drawn by the simulator: markers, circles and polylines over a plain grid, so screenshots are the
+same on every machine, offline and in CI. `--map-tiles osm` draws OpenStreetMap's raster tiles under
+them instead (`--map-tiles https://tiles.example.com/{z}/{x}/{y}.png` another Web-Mercator tile
+server's, `--map-tiles none` the grid). The camera is the map's own: a `GoogleMap`'s target, zoom and
+bearing (its world 256·2^zoom px wide, as Google Maps' is), and for the car map a view fitted to the
+places. `MAP_TYPE_NONE` stays blank.
+
+Tiles follow [OpenStreetMap's tile usage policy](https://operations.osmfoundation.org/policies/tiles/):
+each is fetched once, two at a time, with a `User-Agent` naming the simulator, then kept on disk
+under the simulator's cache (`~/.cache/composeai/simulator/map-tiles/<server>/z/x/y.png`, shared by
+every launch on the machine) and never fetched again; a server that answers 403 or 429 is left
+alone for ten minutes. The map credits the server in its corner. Fetches go through the device's
+network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
+its square blank until it arrives and the map redraws.
+
 ### Device state
 
 Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
@@ -1521,7 +1540,9 @@ Two more keys are the launcher's, like `include` and `devices`:
   `form-factor`), a string or number its value, a list repeats it, `true` a switch, and `false`
   takes an earlier file's switch back off. The command line wins (`--browser device` beats a file's
   `browser: host`), and a later file beats an earlier one. A key that isn't a documented flag fails
-  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`.
+  the launch, as do `state` (use `include`), `control`, `scenario` and `report-dir`. For one,
+  `browser: none` keeps a client test (a driven launch, so `device` by default) from starting a
+  Chromium.
 - **`services`** are started in order before the simulator, each up (and set up) before the next,
   and stopped in reverse when it exits: `stop` runs first if given, then the process is
   terminated. `ready` is a `url` (any HTTP status below 500) or a `port` (a TCP connection), with

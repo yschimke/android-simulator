@@ -8,13 +8,15 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
+import ee.schimke.composeai.simulator.MapTiles;
 import java.util.List;
 import java.util.Locale;
 
 /**
  * Lightweight Canvas-rendered map surface attached inside a shadowed {@code MapView}.
  *
- * <p>Draws a Web-Mercator coordinate grid, polylines, circles, map pins with titles, and a camera
+ * <p>Draws raster map tiles ({@link MapTiles}, with {@code --map-tiles}) or else a Web-Mercator
+ * coordinate grid, then polylines, circles, map pins with titles, and a camera
  * coordinate/zoom badge so Compose and View screens containing {@code GoogleMap} / {@code MapView}
  * produce legible visual output in screenshots and interactive simulator sessions.
  */
@@ -114,11 +116,17 @@ final class SimulatedMapCanvasView extends View {
     bgPaint.setColor(bg);
     canvas.drawRect(0, 0, w, h, bgPaint);
 
-    // 2. Subtle grid lines.
-    gridPaint.setColor(gridColor);
-    int step = 80;
-    for (int x = step; x < w; x += step) canvas.drawLine(x, 0, x, h, gridPaint);
-    for (int y = step; y < h; y += step) canvas.drawLine(0, y, w, y, gridPaint);
+    // 2. Raster tiles with --map-tiles (not for MAP_TYPE_NONE, which has no base map), else a
+    // subtle grid.
+    MapTiles tiles = engine.mapType() == GmsMaps.MAP_TYPE_NONE ? null : MapTiles.get();
+    if (tiles != null) {
+      drawTiles(canvas, tiles, w, h);
+    } else {
+      gridPaint.setColor(gridColor);
+      int step = 80;
+      for (int x = step; x < w; x += step) canvas.drawLine(x, 0, x, h, gridPaint);
+      for (int y = step; y < h; y += step) canvas.drawLine(0, y, w, y, gridPaint);
+    }
 
     // 3. Circles.
     for (GmsMaps.CircleRecord c : engine.circlesSnapshot()) {
@@ -178,6 +186,30 @@ final class SimulatedMapCanvasView extends View {
     RectF hudRect = new RectF(12f, h - 46f, 12f + hudW + 20f, h - 12f);
     canvas.drawRoundRect(hudRect, 10f, 10f, labelBgPaint);
     canvas.drawText(hud, 22f, h - 22f, textPaint);
+    if (tiles != null) tiles.drawAttribution(canvas, w, h);
+  }
+
+  /**
+   * The tiles under the camera: the world is 256 * 2^zoom px, centred on the camera as {@link
+   * GmsMaps#latLngToScreen} places it, and turned by the camera's bearing about the view's centre.
+   */
+  private void drawTiles(Canvas canvas, MapTiles tiles, int w, int h) {
+    double worldPixels = MapTiles.TILE_SIZE * Math.pow(2.0, engine.cameraZoom());
+    double centerX = MapTiles.mercatorX(engine.cameraLng());
+    double centerY = MapTiles.mercatorY(engine.cameraLat());
+    float bearing = engine.cameraBearing();
+    canvas.save();
+    canvas.clipRect(0, 0, w, h);
+    if (bearing == 0f) {
+      tiles.drawTiles(canvas, w, h, centerX, centerY, worldPixels, invalidator);
+    } else {
+      // A square as wide as the view's diagonal covers it at any bearing.
+      int side = (int) Math.ceil(Math.hypot(w, h));
+      canvas.rotate(-bearing, w / 2f, h / 2f);
+      canvas.translate((w - side) / 2f, (h - side) / 2f);
+      tiles.drawTiles(canvas, side, side, centerX, centerY, worldPixels, invalidator);
+    }
+    canvas.restore();
   }
 
   @Override

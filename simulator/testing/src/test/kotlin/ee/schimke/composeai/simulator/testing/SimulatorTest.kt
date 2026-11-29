@@ -129,6 +129,28 @@ class SimulatorTest {
   }
 
   @Test
+  fun displayReachesEveryCommandAHelperSends() {
+    sim.tap("Settings", display = 1)
+    assertFailsWith<IllegalStateException> { sim.scrollTo("Nowhere", maxSwipes = 1, display = 1) }
+    sim.waitFor("Sign in", display = 1)
+    sim.key("DPAD_DOWN", display = 1)
+    sim.back(display = 1)
+    sim.activity(display = 1)
+    val sent = session.commands.toList()
+    assertEquals(
+      setOf("find", "tap", "wait", "info", "swipe", "key", "back"),
+      sent.map { it["cmd"]!!.jsonPrimitive.content }.toSet(),
+    )
+    assertEquals(emptyList(), sent.filter { it["display"]?.jsonPrimitive?.int != 1 })
+  }
+
+  @Test
+  fun withoutADisplayCommandsNameNone() {
+    sim.tap("Settings")
+    assertTrue(session.commands.none { "display" in it })
+  }
+
+  @Test
   fun touchpadSendsAGestureToTheGlassesDisplay() {
     sim.touchpad("swipe_forward", display = 1, settle = false)
     sim.touchpad(settle = false)

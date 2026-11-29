@@ -54,6 +54,27 @@ class ClientTest(unittest.TestCase):
         taps = self.sim.cmd("taps")["taps"]
         self.assertEqual([20, 40], [t["bounds"][1] for t in taps])
 
+    def test_display_reaches_every_command_a_helper_sends(self):
+        self.sim.tap("Settings", scroll=True, display=1)
+        self.sim.wait_for("Sign in", display=1)
+        self.sim.key("DPAD_DOWN", display=1)
+        self.sim.back(display=1)
+        self.sim.activity(display=1)
+        sent = self.sim.cmd("sent")["sent"]
+        self.assertEqual(
+            {"find", "tap", "wait", "key", "back", "info"}, {c["cmd"] for c in sent}
+        )
+        self.assertEqual([], [c for c in sent if c["display"] != 1])
+
+    def test_scroll_to_swipes_on_its_display_and_leaves_others_alone(self):
+        with self.assertRaises(SimulatorError):
+            self.sim.scroll_to("Nowhere", max_swipes=1, display=1)
+        self.sim.tap("Settings", settle=False)
+        sent = self.sim.cmd("sent")["sent"]
+        self.assertIn({"cmd": "swipe", "display": 1}, sent)
+        self.assertIn({"cmd": "info", "display": 1}, sent)
+        self.assertEqual({"cmd": "tap", "display": None}, sent[-1])
+
     def test_touchpad_sends_a_gesture_or_a_stroke(self):
         self.assertEqual(
             {"gesture": "swipe_forward", "display": 1},
