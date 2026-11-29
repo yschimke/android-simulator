@@ -124,6 +124,10 @@ include(":simulator-cli")
 
 project(":simulator-cli").projectDir = file("simulator/cli")
 
+include(":simulator-testing")
+
+project(":simulator-testing").projectDir = file("simulator/testing")
+
 // An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
