@@ -1,5 +1,5 @@
 // A standalone build, deliberately not included by the root `settings.gradle.kts`: it verifies the
-// host-natives binaries `host-natives/build.sh` produced, and runs only in `host-natives.yml`.
+// host-natives binaries `host-natives/build.sh` produced, and runs only in `host-natives-recipe.yml`.
 rootProject.name = "host-natives-verify"
 
 dependencyResolutionManagement {

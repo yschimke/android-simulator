@@ -337,7 +337,40 @@ final class WindowZoom {
     menu.add(onTop);
     JMenuBar bar = frame.getJMenuBar() == null ? new JMenuBar() : frame.getJMenuBar();
     bar.add(menu);
+    bar.add(toolsMenu());
     return bar;
+  }
+
+  /**
+   * The control channel's {@code inspector}: opens Tools → [name] ({@code network} or {@code
+   * layout}) for the person watching the window.
+   */
+  static org.json.JSONObject openTool(String name) throws Exception {
+    if (GraphicsEnvironment.isHeadless()) {
+      throw new IllegalStateException("there is no window to open it in: launched --headless");
+    }
+    Runnable open =
+        switch (name) {
+          case "network" -> ee.schimke.composeai.simulator.inspect.NetworkInspectorWindow::show;
+          case "layout" -> LayoutInspectorWindow::show;
+          default -> throw new IllegalArgumentException("open: network or layout, not " + name);
+        };
+    // Not invokeAndWait: the main thread must never wait on the event thread, which paints the
+    // display from it.
+    SwingUtilities.invokeLater(open);
+    return new Protocol.Json().put("open", name).object();
+  }
+
+  /** The developer tools: the network and layout inspectors, each a window of its own. */
+  private static JMenu toolsMenu() {
+    JMenu tools = new JMenu("Tools");
+    tools.add(
+        item(
+            "Network Inspector",
+            null,
+            ee.schimke.composeai.simulator.inspect.NetworkInspectorWindow::show));
+    tools.add(item("Layout Inspector", null, LayoutInspectorWindow::show));
+    return tools;
   }
 
   private static JMenuItem item(String label, KeyStroke key, Runnable action) {

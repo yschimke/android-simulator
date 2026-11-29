@@ -1054,6 +1054,12 @@ class AndroidSimulatorCommand(
         control = control != null || adb,
         installProviders = "--no-providers" !in args,
         showAgent = "--hide-agent" !in args,
+        inspectNetwork =
+          when {
+            "--no-inspect-network" in args -> NetworkInspection.OFF
+            "--inspect-network" in args -> NetworkInspection.RECORD
+            else -> NetworkInspection.READY
+          },
         displays = args.flagValuesAll("--display"),
         // A device with nothing started on it, or one showing or pushing a watch face, shows its
         // system UI underneath any launched activity.
@@ -2354,6 +2360,16 @@ class AndroidSimulatorCommand(
       get() = "Simulated ${device.replaceFirstChar { it.uppercase() }}"
   }
 
+  /** How the network inspector treats the app's OkHttp 5 ([Options.inspectNetwork]). */
+  enum class NetworkInspection {
+    /** OkHttp is not rewritten (`--no-inspect-network`). */
+    OFF,
+    /** Hooked, recording only once asked (the default). */
+    READY,
+    /** Hooked and recording from launch (`--inspect-network`). */
+    RECORD,
+  }
+
   /** Simulator settings that become system properties of the launched JVM. */
   data class Options(
     val sdk: Int,
@@ -2376,6 +2392,8 @@ class AndroidSimulatorCommand(
     val installProviders: Boolean,
     /** Draw the control channel's taps, swipes and commands over the window. */
     val showAgent: Boolean = true,
+    /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
+    val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** Set for each simulator of `--pair`: the hub both connect to. */
     val dataLayer: DataLayerNode? = null,
     /** A device preset ([DEVICES]) sizing the display in place of [qualifiers]. */
@@ -3109,6 +3127,11 @@ class AndroidSimulatorCommand(
       if (options.control) properties["composeai.simulator.control"] = "stdio"
       if (!options.installProviders) properties["composeai.simulator.skipProviders"] = "true"
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
+      when (options.inspectNetwork) {
+        NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
+        NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
+        NetworkInspection.READY -> {}
+      }
       if (options.launcher) properties["composeai.simulator.launcher"] = "true"
       if (options.globalStatusBar) properties["composeai.simulator.globalStatusBar"] = "true"
       if (options.noLaunch) properties["composeai.simulator.noLaunch"] = "true"
@@ -3301,6 +3324,10 @@ class AndroidSimulatorCommand(
                               display).
         --window              With --control stdio, show the window too.
         --hide-agent          Do not draw the control channel's actions over the window.
+        --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
+                              command, `http` events, the window's Tools → Network
+                              Inspector, HAR export). Without it, recording starts when asked.
+        --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
         --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.

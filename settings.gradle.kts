@@ -132,7 +132,7 @@ include(":simulator-testing")
 
 project(":simulator-testing").projectDir = file("simulator/testing")
 
-// An Android app for host-natives.yml's verify-rive job, not part of the published simulator.
+// An Android app for host-natives-rive.yml's verify-rive job, not part of the published simulator.
 include(":samples:rive")
 
 // A responsive, fold-aware app for the display and fold commands, not part of the published
@@ -144,6 +144,9 @@ include(":samples:desktop")
 
 // A watch face for the desk clock (`open`, `--desk-clock`), not part of the published simulator.
 include(":samples:watchface")
+
+// An OkHttp 5 app for the network inspector (`http`), not part of the published simulator.
+include(":samples:network")
 
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
