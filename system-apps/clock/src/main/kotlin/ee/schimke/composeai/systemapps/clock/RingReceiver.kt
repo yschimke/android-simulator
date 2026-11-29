@@ -39,7 +39,7 @@ class RingReceiver : BroadcastReceiver() {
         .build()
     context
       .getSystemService(NotificationManager::class.java)
-      ?.notify(kind.hashCode() + id, notification)
+      ?.notify(ClockStore.ringNotification(kind, id), notification)
   }
 
   companion object {
