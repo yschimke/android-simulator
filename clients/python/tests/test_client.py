@@ -42,6 +42,12 @@ class ClientTest(unittest.TestCase):
             self.sim.cmd("fail")
         self.assertFalse(self.sim.cmd("fail", check=False)["ok"])
 
+    def test_network_inspector_helpers_send_http(self):
+        self.assertTrue(self.sim.record_network()["recording"])
+        self.assertEqual(200, self.sim.exchanges()[0]["code"])
+        self.assertEqual({"id": 1, "redacted": True}, self.sim.exchange(1))
+        self.assertEqual(os.path.abspath("out/n.har"), self.sim.save_har("out/n.har"))
+
     def test_labels_resolve_to_text_then_description_then_contained_text(self):
         self.assertEqual("Sign in", self.sim.find("Sign in")[0]["text"])
         self.assertEqual("Settings", self.sim.find("Settings")[0]["desc"])

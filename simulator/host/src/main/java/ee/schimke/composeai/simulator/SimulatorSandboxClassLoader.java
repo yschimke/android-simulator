@@ -1,6 +1,8 @@
 package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.hotswap.HotSwap;
+import ee.schimke.composeai.simulator.net.OkHttpHook;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -29,6 +31,9 @@ import org.robolectric.simulator.SimulatorClassLoader;
  * reference unresolved until it runs, where the JVM's verifier loads it up front and fails the
  * whole class. The stub satisfies the verifier, and throws "Stub!" if the guarded code ever ran.
  *
+ * <p>OkHttp 5's {@code RealCall} is served with its interceptor chain routed through the network
+ * inspector ({@link OkHttpHook}); every other class, and every other OkHttp, as the APK has it.
+ *
  * <p>Ranked above the simulator's own loader by {@link Priority}.
  */
 @Priority(100)
@@ -54,6 +59,24 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
 
   @Override
   protected InputStream getClassBytesFromAlternateClassLoader(String classResName) {
+    InputStream app = appClassBytes(classResName);
+    if (app == null || !OkHttpHook.wants(classResName)) return app;
+    try (InputStream in = app) {
+      byte[] version = readAll(appClassBytes(OkHttpHook.OKHTTP_VERSION_CLASS + ".class"));
+      return new ByteArrayInputStream(OkHttpHook.rewrite(in.readAllBytes(), version));
+    } catch (IOException e) {
+      return appClassBytes(classResName);
+    }
+  }
+
+  private static byte[] readAll(InputStream in) throws IOException {
+    if (in == null) return null;
+    try (in) {
+      return in.readAllBytes();
+    }
+  }
+
+  private InputStream appClassBytes(String classResName) {
     if (runtimeUrl(classResName) != null) return null;
     // A class a hot swap delivered before the app loaded it comes from that swap, not the launch.
     File swapped = HotSwap.overlayFile(classResName);
