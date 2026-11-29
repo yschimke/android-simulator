@@ -5,6 +5,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorHost
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
+import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.serialization.json.JsonArray
@@ -47,7 +48,8 @@ public class Simulator(
 
     /**
      * Starts [apk] on a phone (or a watch, for a Wear OS [formFactor]), with [pair] on a paired
-     * watch, as `android-simulator <apk> [--pair <pair>]`.
+     * watch, as `android-simulator <apk> [--pair <pair>]`. [assetLinks] is `--asset-links`
+     * (`report`, `enforce` or `off`; null is the simulator's default, `report`).
      *
      * @throws IllegalStateException when the simulator is unavailable here
      *   ([AppSimulatorLauncher.unavailableReason]) or the app did not come up in time.
@@ -61,6 +63,7 @@ public class Simulator(
       watch: Boolean = false,
       host: AppSimulatorHost = AppSimulatorHost(),
       readyTimeoutMillis: Long = READY_TIMEOUT_MILLIS,
+      assetLinks: String? = null,
     ): Simulator {
       val first = if (watch) AppSimulatorDevice.WATCH else AppSimulatorDevice.PHONE
       val apks = buildMap {
@@ -68,7 +71,13 @@ public class Simulator(
         if (pair != null) put(AppSimulatorDevice.WATCH, pair)
       }
       return start(
-        AppSimulatorLaunch(apks = apks, network = network, launcher = launcher, sdk = sdk),
+        AppSimulatorLaunch(
+          apks = apks,
+          network = network,
+          launcher = launcher,
+          sdk = sdk,
+          properties = assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),
+        ),
         host,
         readyTimeoutMillis,
       )

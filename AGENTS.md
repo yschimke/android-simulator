@@ -35,6 +35,7 @@ from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
 ./gradlew ktfmtCheckAll check :simulator-cli:distTar
 python3 -m unittest discover -s host-natives -p 'test_*.py'
 python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
+python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jsonschema
 ```
 
 ## Releasing

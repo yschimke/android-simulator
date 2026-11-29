@@ -26,6 +26,7 @@ compose-preview android-simulator app-debug.apk --screen-lock --control stdio # 
 compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
 compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
 compose-preview android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
+compose-preview android-simulator app-debug.apk --asset-links enforce --control stdio # a restore key needs its rp.id's asset links
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -622,7 +623,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
-| `restoreCredential` | `action`? (`state` / `clear`), `package`? | Restore Credentials' restore keys, one per app, and the recent calls ([below](#backup-restore-and-restore-credentials)); `clear` deletes the app's key, as an uninstall does |
+| `restoreCredential` | `action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`) | Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network |
 | `blockstore` | `action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`? | Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares |
 | `backup` | `to`, `transport`? (`cloud` / `d2d` / `reinstall`) | the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials)) |
 | `clipboard` | `text`?, `label`?, `clear`? | the primary clip: sets it, or reads it back |
@@ -767,7 +768,8 @@ while `blockstore` `e2ee` is off. A launch has no screen lock: `--screen-lock` s
 way to give an `--instrument` or `--android-test` run one), and `{"cmd":"biometric","secure":true}`
 sets one while the app runs. A request
 without `rp.id`, `user.id` or `challenge` fails as Play services' FIDO check does. `pm clear`
-(`clearData`) deletes the app's key, as on a device.
+(`clearData`) deletes the app's key, as on a device. Each create checks the `rp.id`'s Digital Asset
+Links, reported by default ([below](#digital-asset-links---asset-links)).
 
 **Backup.** `{"cmd":"backup","to":"/tmp/set","transport":"cloud"}` writes what auto backup would take,
 read from the manifest:
@@ -811,6 +813,79 @@ restores from it. A `restart` keeps Play services' data too, as the same device 
 ← {"id":2,"ok":true,"result":{"rules":"dataExtractionRules <cloud-backup>","files":4,"included":["file:credential_vault.json",…],"excluded":[{"file":"root:no_backup/credential_vault_dek.json","why":"no_backup/ is never backed up"},…],"playServices":{"restoreCredentials":{…}}}}
 → {"id":3,"cmd":"restore","from":"/tmp/set"}
 ← {"id":3,"ok":true,"result":{"reason":"restore","startup":{"restoredFiles":4,…},…}}
+```
+
+#### Digital Asset Links (`--asset-links`)
+
+Credential Manager ties a WebAuthn credential to a domain, its `rp.id`, through that domain's
+`https://<rp.id>/.well-known/assetlinks.json`: the file must name the app's package and its signing
+certificate's SHA-256. It is required for passkeys. Whether Play services also checks it for a
+Restore Credential is not confirmed, so the simulator checks it on every `create` and, by default,
+only reports the result. `--asset-links <mode>` picks what a failed check does:
+
+| Mode | On `create` |
+| --- | --- |
+| `report` (default) | checks, records the result, creates the key whatever it is |
+| `enforce` | checks; a failed check fails the create as Play services fails a request it cannot validate: status `RESTORE_CREDENTIAL_FIDO_FAILURE` (40202), "The incoming request cannot be validated", which androidx.credentials turns into `CreateRestoreCredentialDomException` (`DataError`) |
+| `off` | no fetch and no check, as before the check existed |
+
+A statement passes when its `target` is `namespace: android_app`, its `package_name` is the app's
+package, its `sha256_cert_fingerprints` holds the APK's signing-certificate fingerprint (the
+certificate the origin `android:apk-key-hash:` is made from; compared ignoring case), and its
+`relation` holds `delegate_permission/common.get_login_creds`, the relation the Credential Manager
+guide names for sharing sign-in credentials. `delegate_permission/common.handle_all_urls` alone
+passes too: the same guide lists it beside `get_login_creds`, and the FIDO2 API's guide used it on
+its own. The result says which `relation` matched. `include` statements are not followed.
+
+**Where the file comes from.** The simulator JVM fetches it, over the app's own network, when the
+app calls `create` (on a thread of its own; the task completes when the check does). It does so
+because a phone's Play services fetches it over the phone's network: `--network offline`, the
+`network` command's `offline`, `captive` and `block` apply to it as to the app, and only the
+simulator knows the `rp.id`, when the app asks. A redirect is not followed (the guide: a 301 or 302
+fails verification), and the answer must be HTTP 200 with `Content-Type: application/json` and a
+JSON array. For offline CI, or a file not published yet, give a copy, read instead of the network
+(`source: fixture`):
+
+- `--asset-links-file yschimke.github.io=assetlinks.json` (repeatable; the CLI reads the file, so a
+  sandboxed simulator needs no access to it; a relative path is the working directory's);
+- `{"cmd":"restoreCredential","assetLinks":{"yschimke.github.io":[…statements…]}}`, at run time or as
+  a `--state` fixture's `restoreCredential` section, applied before the app starts; a `null` value
+  removes a copy;
+- in a fixture's `launch`: `assetLinks: enforce`, `assetLinksFile: yschimke.github.io=…`. The Kotlin
+  client's `Simulator.start(…, assetLinks = "enforce")` or `AppSimulatorLaunch.properties` with
+  `SimulatorJvm.PROPERTY_ASSET_LINKS` (`composeai.simulator.assetLinks`) set the mode;
+  `{"cmd":"restoreCredential","assetLinksMode":"enforce"}` changes it at run time.
+
+An invalid mode or copy from any of these (a fixture's `assetLinksMode: enfore`) fails the launch,
+naming the section, so a run asking for `enforce` never runs without it. A clear of the app's key
+while a create is still checking (`pm clear`, the app's own clear, the command's `clear`) cancels
+that create: it fails (`cancelled: the app's key was cleared during the create` in the history)
+and no key comes back, as on a phone, where `pm clear` kills the app and deletes its key.
+
+**The result** is the package's `assetLinks` in `restoreCredential`'s state (with the key, and under
+`assetLinks.last` whether or not a key was made), a history entry `op: assetLinks` just before the
+`create` entry (which keeps its shape), a `restoreCredential` event with `op: assetLinks`, and a
+`restoreCredential: asset links of …` line in the log. Under `enforce`, an app sees
+`CreateRestoreCredentialDomException: The request did not match the fido spec, failure: 40202: The
+incoming request cannot be validated`, and gets no key. The fields:
+
+| Field | |
+| --- | --- |
+| `mode` | `report`, `enforce` or `off` |
+| `checked` | a statement list was read and matched; `false` for a fetch error and `off` |
+| `ok` | passed; absent for `off` |
+| `reason` | `ok`; `package-not-listed`, `fingerprint-not-listed`, `relation-missing`; a fetch error: `dns`, `connect` (refused, or a proxy refusing the tunnel), `timeout`, `tls`, `redirect`, `http-<status>`, `content-type`, `bad-json`, `io`; `off` |
+| `detail` | the failure in words |
+| `rpId`, `package`, `url` | what was checked, and where |
+| `fingerprint` | this build's signing-certificate SHA-256, as `assetlinks.json` must list it (`AB:CD:…`, uppercase): the debug key's for a debug build, the release key's for a release one |
+| `listedFingerprints` | the package's fingerprints the file lists |
+| `relation` | the relation that passed |
+| `source` | `network` or `fixture` |
+| `httpStatus` | the network's answer, when there was one |
+
+```
+→ {"id":1,"cmd":"restoreCredential"}
+← {"id":1,"ok":true,"result":{"assetLinks":{"mode":"report","fixtures":[],"last":{…}},"packages":{"ee.schimke.harc":{"rpId":"yschimke.github.io",…,"assetLinks":{"mode":"report","checked":true,"ok":false,"reason":"fingerprint-not-listed","fingerprint":"B1:BF:FE:E0:…:A2:34:7C","listedFingerprints":["9F:…"],"source":"network",…}}},"history":[{"op":"assetLinks",…},{"op":"create","package":"ee.schimke.harc","outcome":"created (cloud)"}]}}
 ```
 
 ### Signing certificates
@@ -1631,6 +1706,10 @@ resolved sections only, and rejects either key.
 
 A state file is also a **device fixture**: what is in range or plugged in at launch is a section
 like any other, so a manual run, a [client](TESTING.md) test and a scenario start from one file.
+The repository's [`fixtures/`](../fixtures/README.md) has the ones several apps need, each usable
+unchanged on its own or through `include`: headphones (Bluetooth audio, an RFCOMM control channel
+and USB storage), a Nordic UART serial device, a paired watch, Google sign-in with the Firebase
+Auth emulator, OAuth through a Custom Tab in each browser mode, and a Home Assistant instance.
 
 ```yaml
 # fixtures/pool.yaml

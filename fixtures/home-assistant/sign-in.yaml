@@ -1,0 +1,9 @@
+# A Home Assistant test instance the app signs in to by itself: the instance (instance.yaml) and
+# the scripted browser (../oauth/script.yaml), whose peer completes HA's login page as the owner
+# (test / test). The app's own OAuth code runs: the Custom Tab, the redirect, the token exchange.
+# An app whose client_id is a page HA must fetch (IndieAuth) needs that page reachable from the
+# container; that part is the app's own.
+#   android-simulator app.apk --state fixtures/home-assistant/sign-in.yaml
+schema: android-simulator-state/v1
+name: Home Assistant, signed in through the browser
+include: [instance.yaml, ../oauth/script.yaml]

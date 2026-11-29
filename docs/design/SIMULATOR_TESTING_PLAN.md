@@ -304,6 +304,47 @@ Fixtures (T2) and peers (T3) more than one app uses, in `fixtures/`:
 - a Home Assistant test instance (T3's service fixture).
 
 **Depends**: T2, T3. **Done when**: two apps use one fixture unchanged.
+**Status**: done in this item's PR. `fixtures/` (with a README) has:
+
+- `headphones.yaml`: an "OpenSwim Pro" headset on A2DP/HFP, its `0xFEF0` RFCOMM channel played by
+  `peers/openswim_headset.py`, and the SWIM PRO drive on USB;
+- `nordic-uart.yaml`: a NUS loopback, `peers/nus_serial.py`;
+- `paired-watch.yaml`: `--data-layer agent` with the watch connected from the start, and
+  `peers/watch_node.py` logging what the app sends it;
+- `google-signin.yaml`: the device's Google account, Credential Manager on `auto`, and the
+  Firebase Auth emulator started as a service (`demo-simulator`);
+- `oauth/script.yaml`, `host.yaml`, `device.yaml`: the browser modes. In `script`,
+  `peers/oauth_browser.py` signs in to Home Assistant through its login flow API (PKCE
+  included) and declines any other server's request (`error=access_denied`);
+- `home-assistant/instance.yaml` (`ghcr.io/home-assistant/home-assistant:2026.11.1`, a minimal
+  `configuration.yaml`, onboarded by `onboard.py`) and `sign-in.yaml` (it plus `oauth/script.yaml`).
+
+`test_fixtures.py` validates each against the schema and tests the peers' protocol code;
+`SharedFixturesTest` resolves each, alone and included from another directory. Verified
+against real apps, each fixture unchanged:
+
+- **`paired-watch.yaml`, two apps:** MeshCore's debug build and Terrazzo's (`:app:assembleDebug`)
+  each see the watch connected. Each sends it its hello (`horologist_phone`,
+  `data_layer_app_helper_device_phone`), and Terrazzo its `/wear/settings` data item, logged by
+  the peer.
+- **`headphones.yaml`:** Cadence 0.1.41 shows the headset (70%) under Bluetooth controls. Switching
+  to MP3 (`0x25`) and the Vocal EQ (`0x0E`) each round-trip through the peer, with no app
+  errors. MeshCore launches with it unchanged too (the headset, the drive and the peer are
+  there), but it has no use for either.
+- **`home-assistant/sign-in.yaml`, Terrazzo 0.1.107:** the container starts, is onboarded and
+  answers. Terrazzo's AppAuth request (with PKCE) reaches the peer, and HA refuses it ("Invalid
+  redirect URI": its IndieAuth fetch of Terrazzo's `github.io` `client_id` page can't leave the
+  container), so the app gets `access_denied` through `RedirectUriReceiverActivity`. The container
+  is stopped at exit. The peer's sign-in itself, with a `client_id` on HA's own host, gets a real
+  code, which the token exchange (with the `code_verifier`) turns into tokens.
+- **`google-signin.yaml`, Confetti:** the emulator starts. Credential Manager answers Confetti's
+  Sign in with Google with the fixture's account, and `authListUsers` lists it with a
+  `google.com` provider. Confetti's own backend then rejects the emulator's token, already listed
+  in the Findings.
+
+Not verified with an app: `nordic-uart.yaml`. The peer advertises, but MeshCore's scan only
+lists its own radios, and no other app here speaks NUS. The `host` and `device` OAuth fixtures
+are only the browser flag.
 
 ### T9. Per-app adoption
 
@@ -426,6 +467,20 @@ links for Restore Credentials is not confirmed (#1595, #1636); for passkeys it d
 `report` mode (today: not listed), a test covers a listed debug fingerprint, an unlisted one and an
 offline fixture copy, and `enforce` fails `create` with the error a phone gives.
 
+**Status**: done in this item's PR. `--asset-links report|enforce|off` (default `report`), and
+`--asset-links-file host=path`; both settable from a fixture's `launch`, the Kotlin client's
+`Simulator.start(assetLinks = …)` and `SimulatorJvm.PROPERTY_ASSET_LINKS`. A fixture's
+`restoreCredential` section (`assetLinks: {<rp.id>: [statements]}`) is the offline copy. The
+simulator JVM fetches the file, over the app's own (gated) network, on a thread of its own; the
+`restoreCredential` command waits for a check in flight, so a state read after the app's call sees
+it. `get_login_creds` or `handle_all_urls` passes. `enforce` fails with Play services'
+`RESTORE_CREDENTIAL_FIDO_FAILURE` (40202), "The incoming request cannot be validated": the one
+status androidx.credentials (1.6.0) maps to a DOM error for this call,
+`CreateRestoreCredentialDomException(DataError)`. The result is in each key's state, under
+`assetLinks.last`, as a history entry `op: assetLinks` before the `create` entry (which keeps its
+shape, so tests that compare it whole still pass), and a `restoreCredential` event. Terrazzo's
+zero-tap test passes unchanged in `report`; see Findings for what it reports.
+
 ## Conventions for sessions picking up an item
 
 - **One item per PR.** Update its **Status** here in the same PR, and add **Findings** for
@@ -490,6 +545,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | MeshCore | Back on the BLE scan tab with no radio ever connected opens a "Disconnecting / Connecting… Waiting for the radio to respond" screen (`android-simulator check`'s navigation sweep) | open |
 | simulator | a command ignores arguments it doesn't know, so a fixture's `network: { type: none }` silently does nothing; the state schema catches it, the simulator doesn't | open |
 | simulator | `:simulator-testing` can't take `--state` fixtures (resolved only by the CLI) | open |
+| simulator | a YAML flow list of plain paths (`include: [instance.yaml, ../oauth/script.yaml]`, the documented form) failed with "include takes paths": its items parse as unquoted JSON literals | fixed, T8 |
+| simulator | the Data Layer (`--pair`, `--data-layer agent`) can't start an R8 release build that dropped `com.google.android.gms.wearable.Node` (Cadence 0.1.41, Terrazzo 0.1.107): `NoClassDefFoundError` before `Application.onCreate` | open |
+| simulator | `--data-layer agent` needs `--control stdio`, so `fixtures/paired-watch.yaml` can't serve a manual run, though a peer could play the watch | open |
 | simulator | no companion-device presence (`startObservingDevicePresence`) | open |
 | simulator | no RFCOMM sockets | fixed, T4 |
 | simulator | Robolectric's `createRfcommSocketToServiceRecord` returns one static socket for every device and call: after one close, no RFCOMM socket connects again | fixed, T4 |
@@ -508,6 +566,7 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | car: `startCarApp` did nothing, and `PlaceListMapTemplate` drew no map | fixed, #108 |
 | simulator | runtime permission grants were lost on `restart` | fixed, #108 |
 | simulator | `--browser host` could not start Chromium on GitHub's runners (unprivileged user namespaces restricted, no sandbox) | fixed, #112 |
+| Terrazzo | its debug build (`ee.schimke.harc`, signing-certificate SHA-256 `B1:BF:FE:E0:0C:B6:99:44:D1:5C:48:05:0B:E0:5D:2C:75:E6:9B:4D:2C:81:FC:5D:40:C8:33:91:9C:A2:34:7C`) would need listing in `yschimke.github.io/.well-known/assetlinks.json` with `get_login_creds` if Play services checks Restore Credentials as it checks passkeys; the file itself was not reachable from the T12 sandbox (`reason: connect`), and with a fixture copy that lists that fingerprint the zero-tap test passes in `enforce` too | open |
 | simulator | `--browser host` missed a popup's first navigation (attached after it started) | fixed, #112 |
 | simulator | no WebView: Robolectric's loads and draws nothing, so Home Assistant Companion's frontend is blank | open, T10 |
 | simulator | no browser on the device: a link or Custom Tab only raised a `handoff`; now `--browser device` is the default for a driven launch, falling back to the handoff without a Chromium | fixed, #113 |
@@ -515,12 +574,13 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | device browser: `resize()` held the tab lock across DevTools calls the receiver thread needed, stalling a link for 15 s | fixed, #118 |
 | simulator | a full Chromium shows an invisible external-protocol dialog for a custom-scheme navigation it follows, after which the tab takes no input; `--browser host` can hit it on a tab the device refused | fixed, T11 |
 | simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | fixed, T11 |
-| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | open, T12 |
+| simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | fixed, T12 (`--asset-links`, `report` by default) |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
 | simulator | every scenario snapshot, and every `expect` with `events.contains`, sent `watchface status`, a command a phone doesn't have | fixed, T6 |
 | simulator | `--browser host` refused `--scenario` | fixed, T6 |
 | simulator | device browser: the toolbar keeps the title the page loaded with; a later `document.title` change doesn't show | open |
 | Home Assistant (Terrazzo) | `:app` and `:terrazzo-core` need `minSdk` 35, but every Android XR emulator image (8.0.0 canary included) is API 34, so it can't be installed on the XR emulator | open |
+| Home Assistant (Terrazzo) | against `fixtures/home-assistant`, HA refuses the sign-in ("Invalid redirect URI") until its `github.io` `client_id` page is reachable from the container (T3's one test-only piece, for T9) | open |
 | Home Assistant (Terrazzo) | right after sign-in, the dashboard loads before the WebSocket connects ("Not connected — call connect() first"), on a new and a restored phone | open |
 | Confetti | the shipped phone APK has no `CarAppService` (only `automotiveApp` declares it), so a release build can't reach the car UI | open |
 | Confetti | `automotiveApp` is commented out of `settings.gradle.kts` and no longer builds (Kotlin plugin under AGP 9) | open |
