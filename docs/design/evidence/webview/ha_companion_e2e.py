@@ -124,13 +124,22 @@ def main() -> None:
             if "Close sheet" in sim.texts():
                 shot("2-notifications.png")
                 sim.tap("Close sheet")
-            # The frontend's connection is the owner's, with the token the app gave it.
-            user = sim.cmd(
-                "webview",
-                eval="(({user}) => ({name: user.name, owner: user.is_owner}))"
-                "(document.querySelector('home-assistant').hass)",
-            )
-            signed_in = json.loads(user["result"])
+            # The frontend's connection is the owner's, with the token the app gave it (its user
+            # is a placeholder until auth/current_user answers).
+            deadline = time.time() + 60
+            while True:
+                user = sim.cmd(
+                    "webview",
+                    eval="(({user, connected, states}) => ({name: user.name, owner: user.is_owner,"
+                    " connected, entities: Object.keys(states).length}))"
+                    "(document.querySelector('home-assistant').hass)",
+                )
+                signed_in = json.loads(user["result"])
+                if signed_in["owner"] is True or time.time() > deadline:
+                    break
+                time.sleep(1)
+            if signed_in["owner"] is not True:
+                shot("3-dashboard-failed.png")
             assert signed_in["owner"] is True, user
             time.sleep(2)
             shot("3-dashboard.png")
