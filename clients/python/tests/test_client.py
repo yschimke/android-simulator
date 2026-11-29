@@ -63,6 +63,10 @@ class ClientTest(unittest.TestCase):
             {"x1": 660, "y1": 148, "x2": 880, "y2": 148},
             self.sim.touchpad(x1=660, y1=148, x2=880, y2=148, settle=False),
         )
+        self.assertEqual(
+            {"gesture": "swipe_forward", "durationMs": 300},
+            self.sim.touchpad("swipe_forward", durationMs=300, settle=False),
+        )
 
     def test_tap_of_nothing_says_what_is_shown(self):
         with self.assertRaises(SimulatorError) as raised:
