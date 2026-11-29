@@ -1,0 +1,430 @@
+"""Drive `android-simulator --control stdio` from Python: commands, events and the UI helpers tests
+need, standard library only.
+
+    from android_simulator import Simulator
+
+    with Simulator(["app-debug.apk"], args=["--launcher"]) as sim:
+        sim.permissions(policy="grant")
+        sim.tap("Settings")                    # a node's text, else its description
+        sim.wait_for("Dark theme")
+        sim.screenshot("out/settings.png")
+        assert not sim.app_errors()
+
+Every command takes `device=` (`"watch"`, `"phone/<package>"`) for paired and multi-app runs.
+Events arrive on a reader thread; handlers registered with `on()` run on a thread of their own, in
+order, so a handler may answer an event with a command (a peripheral answering a GATT write).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import shlex
+import subprocess
+import sys
+import threading
+import time
+from typing import Any, Callable, Iterable
+
+Event = dict
+Predicate = Callable[[Event], bool]
+
+#: `startService` / `bindService` intents to Google Play services' own internal services, which the
+#: simulator provides at the API level rather than as services: every app using Play services sends
+#: some at startup. Reported as `error` events, they are not the app's errors.
+PLAY_SERVICES_NOISE = ("com.google.android.gms", "com.android.vending")
+
+
+class SimulatorError(RuntimeError):
+    """A command failed (`ok: false`), timed out, or the simulator exited."""
+
+
+def default_cli() -> list[str]:
+    """`$SIM_CLI` (split like a shell), else `android-simulator` on the PATH, else
+    `compose-preview android-simulator`."""
+    configured = os.environ.get("SIM_CLI")
+    if configured:
+        return shlex.split(configured)
+    for path in os.environ.get("PATH", "").split(os.pathsep):
+        if os.access(os.path.join(path, "android-simulator"), os.X_OK):
+            return ["android-simulator"]
+    return ["compose-preview", "android-simulator"]
+
+
+class Simulator:
+    """One simulator session: the CLI started with `--control stdio`, which has no window unless
+    [window] asks for one (`--window`: a person watches the test drive the app).
+
+    `apks` are the APKs as the CLI takes them (the first is the app on screen); `args` are further
+    CLI flags (`--launcher`, `--pair`, `--app`, `--network`, …). `log` is a file for the
+    simulator's stderr (the app's logcat and Robolectric's output), else it is discarded.
+    """
+
+    def __init__(
+        self,
+        apks: Iterable[str] = (),
+        *,
+        args: Iterable[str] = (),
+        cli: list[str] | None = None,
+        window: bool = False,
+        log: str | None = None,
+        env: dict[str, str] | None = None,
+        ready_timeout: float = 900,
+        verbose: bool = False,
+    ) -> None:
+        command = [*(cli or default_cli()), *apks, "--control", "stdio"]
+        if window:
+            command.append("--window")
+        command.extend(args)
+        self.verbose = verbose
+        self.ready_timeout = ready_timeout
+        self._log = open(log, "w") if log else subprocess.DEVNULL
+        self.process = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._log,
+            text=True,
+            bufsize=1,
+            env={**os.environ, **(env or {})},
+        )
+        self._lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, queue.Queue] = {}
+        self._events: list[Event] = []
+        self._cond = threading.Condition()
+        self._handlers: list[tuple[Predicate, Callable[[Event], Any]]] = []
+        self._dispatch: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, name="simulator-reader", daemon=True).start()
+        threading.Thread(target=self._run_handlers, name="simulator-events", daemon=True).start()
+
+    # -- lifecycle ---------------------------------------------------------------------------------
+
+    def __enter__(self) -> "Simulator":
+        self.wait_ready()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def wait_ready(self, devices: int | None = None, timeout: float | None = None) -> Event:
+        """Waits for `ready` from [devices] simulators (default: as many as the args start: two with
+        `--pair`); returns the last `ready` event."""
+        if devices is None:
+            devices = 2 if "--pair" in self.process.args else 1
+        deadline = time.time() + (timeout or self.ready_timeout)
+        with self._cond:
+            while True:
+                ready = [e for e in self._events if e.get("event") == "ready"]
+                if len(ready) >= devices:
+                    return ready[-1]
+                if self.process.poll() is not None:
+                    raise SimulatorError(f"the simulator exited with {self.process.returncode}")
+                left = deadline - time.time()
+                if left <= 0:
+                    raise SimulatorError("timed out waiting for the simulator to be ready")
+                self._cond.wait(min(left, 1))
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            try:
+                self.cmd("quit", timeout=10, check=False)
+            except SimulatorError:
+                pass
+        try:
+            self.process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self._dispatch.put(None)
+        for stream in (self.process.stdin, self.process.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        if self._log is not subprocess.DEVNULL:
+            self._log.close()
+
+    # -- commands ----------------------------------------------------------------------------------
+
+    def cmd(self, _command: str, *, timeout: float = 120, check: bool = True, **args: Any) -> Any:
+        """Sends `{"cmd": _command, **args}` and returns its `result` (the whole reply when
+        `check=False` and it failed). Raises `SimulatorError` on `ok: false` when `check`."""
+        with self._lock:
+            self._next_id += 1
+            ident = self._next_id
+            replies: queue.Queue = queue.Queue()
+            self._pending[ident] = replies
+            line = json.dumps({"id": ident, "cmd": _command, **args})
+            if self.verbose:
+                print("->", line[:400], file=sys.stderr)
+            if self.process.poll() is not None:
+                raise SimulatorError(f"the simulator exited with {self.process.returncode}")
+            self.process.stdin.write(line + "\n")
+            self.process.stdin.flush()
+        try:
+            reply = replies.get(timeout=timeout)
+        except queue.Empty:
+            raise SimulatorError(f"{_command}: no answer in {timeout}s") from None
+        finally:
+            self._pending.pop(ident, None)
+        if reply.get("ok"):
+            return reply.get("result", {})
+        if check:
+            raise SimulatorError(f"{_command} {args}: {reply.get('error')}")
+        return reply
+
+    # -- events ------------------------------------------------------------------------------------
+
+    @property
+    def events(self) -> list[Event]:
+        """Every event so far, in order (a copy)."""
+        with self._cond:
+            return list(self._events)
+
+    def mark(self) -> int:
+        """A position in the event list: pass it as `since` to see only later events."""
+        with self._cond:
+            return len(self._events)
+
+    def on(self, match: str | Predicate, handler: Callable[[Event], Any]) -> None:
+        """Calls [handler] for each later event [match] selects (an event name, or a predicate)."""
+        self._handlers.append((_predicate(match), handler))
+
+    def wait_event(
+        self, match: str | Predicate, *, timeout: float = 30, since: int = 0, **fields: Any
+    ) -> Event:
+        """The first event at or after [since] that [match] selects and whose [fields] equal the
+        given values: `sim.wait_event("permissions", state="answered", since=m)`."""
+        predicate = _predicate(match)
+        deadline = time.time() + timeout
+        with self._cond:
+            while True:
+                for event in self._events[since:]:
+                    if predicate(event) and all(event.get(k) == v for k, v in fields.items()):
+                        return event
+                if self.process.poll() is not None:
+                    raise SimulatorError(f"the simulator exited with {self.process.returncode}")
+                left = deadline - time.time()
+                if left <= 0:
+                    raise SimulatorError(f"no {match} event {fields or ''} in {timeout}s")
+                self._cond.wait(min(left, 1))
+
+    def app_errors(self, since: int = 0) -> list[Event]:
+        """The `error` events at or after [since] that are the app's: Play services' own service
+        intents, which every app using it sends at startup, are left out."""
+        out = []
+        for event in self.events[since:]:
+            if event.get("event") != "error":
+                continue
+            intent = event.get("intent") or {}
+            target = intent.get("package") or (intent.get("component") or "").split("/")[0]
+            if event.get("kind") in ("startService", "bindService") and target in PLAY_SERVICES_NOISE:
+                continue
+            out.append(event)
+        return out
+
+    # -- the UI ------------------------------------------------------------------------------------
+
+    def wait_still(self, ms: int = 3000, device: str | None = None) -> Any:
+        """Lets the app run until the screen stops changing (at most [ms] of simulated time)."""
+        return self.cmd("wait", until="still", ms=ms, **_device(device))
+
+    def nodes(self, device: str | None = None) -> list[dict]:
+        """Every node of the hierarchy, flattened: `text`, `desc`, `resourceId`, `bounds`, `flags`."""
+        flat: list[dict] = []
+        _walk(self.cmd("hierarchy", flat=True, **_device(device)), flat)
+        return flat
+
+    def texts(self, device: str | None = None) -> list[str]:
+        """Each node's text or description, in hierarchy order."""
+        out = []
+        for node in self.nodes(device):
+            for key in ("text", "desc"):
+                if node.get(key):
+                    out.append(node[key])
+        return out
+
+    def find(self, label: str | None = None, *, device: str | None = None, **selector: Any) -> list[dict]:
+        """Nodes matching [label] (a node's text, else its content description, else text
+        containing it) or an explicit selector (`text`, `textContains`, `desc`, `descContains`,
+        `resourceId`, `cls`, `clickable`)."""
+        for sel in _selectors(label, selector):
+            nodes = self.cmd("find", **sel, **_device(device)).get("nodes") or []
+            if nodes:
+                return nodes
+        return []
+
+    def wait_for(
+        self, label: str | None = None, *, timeout: float = 20, device: str | None = None, **selector: Any
+    ) -> list[dict]:
+        """Waits until [label] (or the selector) is on screen; raises with what is shown instead."""
+        deadline = time.time() + timeout
+        while True:
+            nodes = self.find(label, device=device, **selector)
+            if nodes:
+                return nodes
+            if time.time() > deadline:
+                shown = self.texts(device)[:40]
+                raise SimulatorError(f"{label or selector} is not shown; the screen has {shown}")
+            self.cmd("wait", ms=500, **_device(device))
+
+    def tap(
+        self,
+        label: str | None = None,
+        *,
+        index: int | None = None,
+        scroll: bool = False,
+        settle: bool = True,
+        device: str | None = None,
+        **selector: Any,
+    ) -> Any:
+        """Taps the node [label] names (text, else description, else text containing it) or the
+        selector picks. With several matches, [index] chooses (`-1` the last: a card's button after
+        its title of the same text). [scroll] swipes up until it is shown."""
+        if label is None and "x" in selector and "y" in selector:
+            reply = self.cmd("tap", x=selector["x"], y=selector["y"], **_device(device))
+        else:
+            if scroll:
+                self.scroll_to(label, device=device, **selector)
+            for sel in _selectors(label, selector):
+                nodes = self.cmd("find", **sel, **_device(device)).get("nodes") or []
+                if not nodes:
+                    continue
+                chosen = 0 if index is None else index % len(nodes)
+                reply = self.cmd("tap", index=chosen, **sel, **_device(device))
+                break
+            else:
+                shown = self.texts(device)[:40]
+                raise SimulatorError(f"nothing to tap for {label or selector}; the screen has {shown}")
+        if settle:
+            self.wait_still(device=device)
+        return reply
+
+    def scroll_to(
+        self, label: str | None = None, *, max_swipes: int = 8, device: str | None = None, **selector: Any
+    ) -> list[dict]:
+        """Swipes up (scrolling content down) until [label] is shown."""
+        for _ in range(max_swipes + 1):
+            nodes = self.find(label, device=device, **selector)
+            if nodes:
+                return nodes
+            info = self.cmd("info", **_device(device))
+            w, h = info.get("width", 540), info.get("height", 960)
+            self.cmd("swipe", x1=w // 2, y1=int(h * 0.8), x2=w // 2, y2=int(h * 0.3), **_device(device))
+            self.wait_still(1500, device=device)
+        raise SimulatorError(f"{label or selector} is not shown after {max_swipes} swipes")
+
+    def type_text(self, text: str, device: str | None = None) -> Any:
+        """Types into the focused field."""
+        return self.cmd("text", text=text, **_device(device))
+
+    def back(self, device: str | None = None) -> Any:
+        reply = self.cmd("back", **_device(device))
+        self.wait_still(2000, device=device)
+        return reply
+
+    def screenshot(self, path: str, device: str | None = None, **args: Any) -> Any:
+        """A PNG of the screen at [path] (directories made)."""
+        path = os.path.abspath(path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return self.cmd("screenshot", path=path, **args, **_device(device))
+
+    def activity(self, device: str | None = None) -> str | None:
+        """The activity on top."""
+        return self.cmd("info", **_device(device)).get("activity")
+
+    # -- system shortcuts --------------------------------------------------------------------------
+
+    def permissions(self, device: str | None = None, **args: Any) -> Any:
+        """`permissions`: `policy="grant"`, `grant=[…]`, `deny=[…]`, `answer=…`."""
+        return self.cmd("permissions", **args, **_device(device))
+
+    def notifications(self, device: str | None = None) -> list[dict]:
+        """The notifications posted and showing."""
+        return self.cmd("notifications", **_device(device)).get("notifications") or []
+
+    def wait_notification(
+        self, match: str | Predicate, *, timeout: float = 15, device: str | None = None
+    ) -> dict:
+        """The first notification whose title or text contains [match] (or that [match] selects)."""
+        predicate = match if callable(match) else (
+            lambda n: match in (n.get("title") or "") or match in (n.get("text") or "")
+        )
+        deadline = time.time() + timeout
+        while True:
+            for n in self.notifications(device):
+                if predicate(n):
+                    return n
+            if time.time() > deadline:
+                titles = [n.get("title") for n in self.notifications(device)]
+                raise SimulatorError(f"no notification {match}; showing {titles}")
+            self.cmd("wait", ms=1000, **_device(device))
+
+    # -- plumbing ----------------------------------------------------------------------------------
+
+    def _read(self) -> None:
+        for line in self.process.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if self.verbose:
+                print("<-", line[:400], file=sys.stderr)
+            if "event" in message:
+                with self._cond:
+                    self._events.append(message)
+                    self._cond.notify_all()
+                self._dispatch.put(message)
+            elif "id" in message:
+                replies = self._pending.get(message["id"])
+                if replies is not None:
+                    replies.put(message)
+        with self._cond:
+            self._cond.notify_all()
+        # Commands waiting on a reply hear that the simulator is gone.
+        for replies in list(self._pending.values()):
+            replies.put({"ok": False, "error": f"the simulator exited ({self.process.poll()})"})
+
+    def _run_handlers(self) -> None:
+        while True:
+            event = self._dispatch.get()
+            if event is None:
+                return
+            for predicate, handler in list(self._handlers):
+                try:
+                    if predicate(event):
+                        handler(event)
+                except Exception as e:  # a failing handler must not stop the others
+                    print(f"android_simulator: event handler failed: {e!r}", file=sys.stderr)
+
+
+def _predicate(match: str | Predicate) -> Predicate:
+    if callable(match):
+        return match
+    return lambda e: e.get("event") == match
+
+
+def _device(device: str | None) -> dict:
+    return {"device": device} if device else {}
+
+
+def _selectors(label: str | None, selector: dict) -> list[dict]:
+    if label is None:
+        return [selector]
+    return [{"text": label}, {"desc": label}, {"textContains": label}, {"descContains": label}]
+
+
+def _walk(node: Any, out: list[dict]) -> None:
+    if isinstance(node, dict):
+        if "bounds" in node:
+            out.append(node)
+        for value in node.values():
+            _walk(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            _walk(value, out)
