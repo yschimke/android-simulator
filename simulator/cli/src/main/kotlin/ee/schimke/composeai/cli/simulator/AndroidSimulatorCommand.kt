@@ -1037,6 +1037,10 @@ class AndroidSimulatorCommand(
             sandboxProperties +
             dwfPushCompilerProps +
             listOfNotNull(homePackage?.let { HOME_PROPERTY to it }) +
+            // A device with a screen lock: end-to-end encrypted backup, for Restore Credentials
+            // and `disableIfNoEncryptionCapabilities`, as `biometric` `secure` sets it later.
+            (if ("--screen-lock" in args) mapOf("composeai.simulator.screenLock" to "true")
+            else emptyMap()) +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
               instrumentClasses,
@@ -3131,6 +3135,11 @@ class AndroidSimulatorCommand(
                               and ATD capabilities: google_apis_playstore (default; aliases
                               playstore, play), google_apis (google, gms), google_atd,
                               aosp (default), or aosp_atd (atd).
+        --screen-lock         Start with a screen lock set (KeyguardManager.isDeviceSecure),
+                              as {"cmd":"biometric","secure":true} sets one later: cloud
+                              backup and cloud-backed restore keys need one. For
+                              --instrument and --android-test runs, which have no
+                              control channel.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
