@@ -774,16 +774,26 @@ def facts(index: dict) -> set[tuple]:
 def adds(index: dict, base: dict, head: dict) -> list[str]:
     """What an index PR whose branch holds [head], from [base] (its merge base with main), adds to
     [index] (main's): each change it makes that main lacks. A change main already has does not
-    count, nor a new hash for an archive URL main names (a rebuild of a published release, which
-    cannot be fetched at that hash). None means the PR adds nothing."""
+    count, nor a platform entry that differs from one of main's at the same archive URL only in its
+    sha256 (a rebuild of a published release, which cannot be fetched at that hash): a changed
+    `entry` or `files` there does. None means the PR adds nothing."""
     have = facts(index)
-    indexed = urls(index)
+    rehashable = {
+        (fact[4], _without_sha(fact[5])) for fact in have if fact[0] == "platform"
+    }
     out = []
     for fact in sorted(facts(head) - facts(base) - have, key=repr):
-        if fact[0] == "platform" and fact[4] in indexed:
+        if fact[0] == "platform" and (fact[4], _without_sha(fact[5])) in rehashable:
             continue
         out.append(" ".join(str(part) for part in fact[:5]))
     return out
+
+
+def _without_sha(entry_json: str) -> str:
+    """A platform entry's JSON (`facts`) without its sha256."""
+    entry = json.loads(entry_json)
+    entry.pop("sha256", None)
+    return json.dumps(entry, sort_keys=True)
 
 
 def released(index: dict, tag: str) -> str | None:
