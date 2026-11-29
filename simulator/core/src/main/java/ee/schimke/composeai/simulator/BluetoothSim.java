@@ -390,12 +390,8 @@ public final class BluetoothSim {
       case "rfcomm":
         {
           Integer socket = c.has("socket") ? c.getInt("socket") : null;
-          try {
-            int id = rfcomm.write(c.getString("address"), socket, AdvertisingData.bytes(c.get("value")));
-            return new Protocol.Json().put("socket", id).object();
-          } catch (java.io.IOException e) {
-            throw new IllegalStateException("the app closed its socket: " + e.getMessage());
-          }
+          int id = rfcomm.write(c.getString("address"), socket, AdvertisingData.bytes(c.get("value")));
+          return new Protocol.Json().put("socket", id).object();
         }
       case "rfcommClose":
         {
