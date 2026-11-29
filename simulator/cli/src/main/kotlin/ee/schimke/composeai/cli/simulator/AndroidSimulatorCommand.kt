@@ -42,6 +42,7 @@ import java.util.Collections
 import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -1772,6 +1773,8 @@ class AndroidSimulatorCommand(
     if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
       val exit =
         if (scenarioFile != null) {
+          // The topology's aliases, so a step's `device: <package>` matches its app's events.
+          val topologyAliases = AtomicReference<Map<String, String>>(emptyMap())
           ScenarioRunner.runWithPairedSession(
             scenarioFile = scenarioFile,
             reportDir = reportDir!!,
@@ -1780,6 +1783,7 @@ class AndroidSimulatorCommand(
             verbose = verbose,
             browserMode = scenarioBrowser,
             prologue = scenarioPrologue,
+            deviceAliases = { topologyAliases.get() },
           ) { input, output ->
             launchTopology(
               topology,
@@ -1789,6 +1793,7 @@ class AndroidSimulatorCommand(
               conversionOf = ::conversionOf,
               supervise = { name, conv, own, emit -> supervise(name, conv, own, emit) },
               onNames = { first -> reloadable = first },
+              onAliases = { topologyAliases.set(it) },
               onPrimary = { if (live != null && liveWatch) watch(live, it) },
               input = input,
               output = output,
@@ -2135,6 +2140,8 @@ class AndroidSimulatorCommand(
     supervise: (String, Conversion, Options, (String) -> Unit) -> SimulatorSupervisor,
     onNames: (String) -> Unit,
     onPrimary: (SimulatorSupervisor) -> Unit,
+    /** The routes' aliases (a package or device to an app's name), live as screens change. */
+    onAliases: (Map<String, String>) -> Unit = {},
     input: java.io.Reader = System.`in`.reader(Charsets.UTF_8),
     output: (String) -> Unit = PairedLaunch::emit,
     /** `--apps`: the directory whose apps are [topology]'s lazy ones, and their index. */
@@ -2147,6 +2154,7 @@ class AndroidSimulatorCommand(
         .getOrElse { fail(it.message ?: "$it") }
     onNames(names.first())
     val screens = LaunchTopology.Screens(topology, names, aliases)
+    onAliases(screens.aliases)
     val devices = LaunchTopology.devices(topology)
     val primaryDevice = topology.first().device
     val dataLayer = if (devices.size > 1) DataLayerHub().start() else null
