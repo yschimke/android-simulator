@@ -91,6 +91,7 @@ public final class Session {
   private final SystemPickers pickers;
   /** {@code --browser script}'s browser, or null without it. */
   private final ScriptBrowser scriptBrowser;
+  private final DeviceBrowser deviceBrowser;
   private final AppActions appActions;
   private final AppFunctions appFunctions;
   private final ee.schimke.composeai.simulator.firebase.FirebaseServices firebase;
@@ -261,6 +262,8 @@ public final class Session {
         });
     // --browser script: a link for the browser stays open until the `browser` command answers it.
     this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
+    // --browser device: a browser screen on the device, its page a host Chromium's.
+    this.deviceBrowser = DeviceBrowser.installIfEnabled(app, protocol, navigator);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -1830,6 +1833,7 @@ public final class Session {
   /** The {@code browser} command: the mode {@code --browser} chose, and script mode's pages. */
   private JSONObject browser(JSONObject c) throws JSONException {
     if (scriptBrowser != null) return scriptBrowser.command(c);
+    if (deviceBrowser != null) return deviceBrowser.command(c);
     String mode = ScriptBrowser.mode();
     if (mode == null) {
       throw new IllegalArgumentException(

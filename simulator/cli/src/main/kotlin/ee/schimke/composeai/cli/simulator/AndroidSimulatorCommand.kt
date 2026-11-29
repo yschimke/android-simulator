@@ -3286,6 +3286,10 @@ class AndroidSimulatorCommand(
                               its navigation to the app's scheme (myapp://…, intent:) is
                               started on the device and the tab closes. The browser command
                               fills, clicks, evaluates and screenshots its pages.
+                              device: a browser screen on the device, its page rendered
+                              by a host Chromium (COMPOSE_PREVIEW_CHROMIUM, else found on
+                              PATH); an app's scheme the page goes to comes back as an
+                              intent.
         --play-services <s>   Google Play services as availability checks report it:
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
@@ -3445,7 +3449,7 @@ class AndroidSimulatorCommand(
 internal const val BROWSER_HOST = "host"
 
 /** The browser modes `--browser` takes. */
-internal val BROWSER_MODES = listOf("script", BROWSER_HOST)
+internal val BROWSER_MODES = listOf("script", BROWSER_HOST, "device")
 
 /** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
 internal const val BROWSER_PROPERTY = "composeai.simulator.browser"
