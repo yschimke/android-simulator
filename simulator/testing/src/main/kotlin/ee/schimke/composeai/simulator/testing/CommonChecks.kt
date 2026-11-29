@@ -325,6 +325,7 @@ public class CommonChecks(
    */
   private fun deniedPermissions(): String {
     val mark = sim.mark()
+    if (!restartable()) return "${SKIP}a fresh start needs the CLI's `restart` (Simulator.startCli)"
     sim.permissions("reset" to true, "policy" to "deny")
     sim.command("restart", timeoutMillis = 300_000)
     sim.waitStill(5000)
@@ -337,11 +338,19 @@ public class CommonChecks(
 
   // -- helpers ---------------------------------------------------------------------------------
 
-  /** The app again, in a fresh simulator JVM with its data kept. */
+  /**
+   * The app again: a fresh simulator JVM with its data kept, through the CLI's `restart`; a session
+   * without the CLI (Simulator.start) launches its activity again instead.
+   */
   private fun restart() {
-    sim.command("restart", timeoutMillis = 300_000)
+    if (restartable()) sim.command("restart", timeoutMillis = 300_000) else sim.command("launch")
     sim.waitStill()
   }
+
+  /**
+   * Whether the session has `restart`: the CLI's supervisor does, a bare simulator JVM does not.
+   */
+  private fun restartable(): Boolean = sim.session is CliSession
 
   /** Each per-permission result of the `permissions` events among [events]. */
   internal fun permissionResults(events: List<JsonObject>): List<JsonObject> =
