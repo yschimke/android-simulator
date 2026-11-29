@@ -9,11 +9,15 @@ import static org.robolectric.Shadows.shadowOf;
 import android.app.Activity;
 import android.os.Looper;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import ee.schimke.composeai.chromium.Chromium;
 import android.widget.FrameLayout;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCookieManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWebSettings;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowWebView;
 import java.io.File;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -119,6 +123,73 @@ public class WebViewLifecycleTest {
           System.gc();
           return page(id) == null;
         });
+  }
+
+  /** A WebView on screen whose finished loads go to [finished]. */
+  private static WebView shown(List<String> finished) {
+    Activity activity = Robolectric.setupActivity(Activity.class);
+    FrameLayout content = new FrameLayout(activity);
+    activity.setContentView(content);
+    WebView webView = new WebView(activity);
+    webView.setWebViewClient(
+        new WebViewClient() {
+          @Override
+          public void onPageFinished(WebView view, String url) {
+            finished.add(url);
+          }
+        });
+    content.addView(webView, new FrameLayout.LayoutParams(-1, -1));
+    return webView;
+  }
+
+  private static void load(WebView webView, List<String> finished, String html) {
+    int before = finished.size();
+    webView.loadData(html, "text/html", null);
+    await("the page to load", () -> finished.size() > before);
+  }
+
+  @Test
+  public void javaScriptIsOffUntilTheAppTurnsItOn() {
+    List<String> finished = new CopyOnWriteArrayList<>();
+    WebView webView = shown(finished);
+    String page = "<title>static</title><script>document.title = 'ran'</script>";
+    load(webView, finished, page);
+    assertEquals("the page's script ran with JavaScript off", "static", webView.getTitle());
+    webView.getSettings().setJavaScriptEnabled(true);
+    load(webView, finished, page);
+    assertEquals("ran", webView.getTitle());
+    webView.destroy();
+  }
+
+  @Test
+  public void clearHistoryLeavesOnlyTheCurrentEntry() {
+    List<String> finished = new CopyOnWriteArrayList<>();
+    WebView webView = shown(finished);
+    load(webView, finished, "<title>one</title>");
+    load(webView, finished, "<title>two</title>");
+    await("canGoBack after two pages", webView::canGoBack);
+    webView.clearHistory();
+    await("canGoBack false after clearHistory", () -> !webView.canGoBack());
+    assertFalse(webView.canGoForward());
+    assertEquals(1, webView.copyBackForwardList().getSize());
+    webView.destroy();
+  }
+
+  @Test
+  public void aSessionCookieRemovedBeforeTheContextStartsNeverReachesIt() throws Exception {
+    // A cookie manager whose context has not started, as an app's before its first WebView.
+    SimulatorCookieManager cookies = new SimulatorCookieManager();
+    String site = "http://cookies.test/";
+    cookies.setCookie(site, "session=1; path=/");
+    cookies.setCookie(site, "kept=2; Max-Age=3600; path=/");
+    cookies.removeSessionCookies(null);
+    Chromium browser = WebViews.chromium();
+    WebViewTab.clearCookies(browser);
+    cookies.started(browser);
+    long now = System.currentTimeMillis() / 1000;
+    String sent = WebViewTab.cookieHeader(WebViewTab.cookies(browser), site, now);
+    assertEquals("the context's cookies for " + site, "kept=2", sent);
+    WebViewTab.clearCookies(browser);
   }
 
   /** A WebView made, loaded and let go of; its id. */

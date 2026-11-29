@@ -130,6 +130,11 @@ final class SimulatorCookieManager extends RoboCookieManager {
 
   @Override
   public void removeSessionCookie() {
+    // Before the context starts, the cookies it will be handed are also kept here: a session
+    // cookie removed now must not reach it.
+    synchronized (early) {
+      early.removeIf(cookie -> isSession(cookie[1]));
+    }
     super.removeSessionCookie();
     Chromium browser = live;
     if (browser == null) return;
@@ -161,6 +166,15 @@ final class SimulatorCookieManager extends RoboCookieManager {
   public void removeSessionCookies(ValueCallback<Boolean> callback) {
     removeSessionCookie();
     if (callback != null) main.post(() -> callback.onReceiveValue(true));
+  }
+
+  /** Whether {@code Set-Cookie} [value] has no {@code Expires} or {@code Max-Age}. */
+  static boolean isSession(String value) {
+    for (String attribute : value.split(";")) {
+      String name = attribute.trim().toLowerCase(java.util.Locale.ROOT);
+      if (name.startsWith("expires=") || name.startsWith("max-age=")) return false;
+    }
+    return true;
   }
 
   @Override

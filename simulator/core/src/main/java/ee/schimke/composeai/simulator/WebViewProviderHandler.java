@@ -252,7 +252,14 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
       case "goBack" -> go(-1);
       case "goForward" -> go(1);
       case "goBackOrForward" -> go((Integer) a[0]);
-      case "clearHistory" -> run(WebViewTab::clearHistory);
+      case "clearHistory" ->
+          run(
+              t -> {
+                t.clearHistory();
+                // No navigation follows: read the history again, which now holds only the
+                // current entry, so canGoBack and canGoForward say so.
+                afterHistory(() -> {});
+              });
       case "copyBackForwardList" -> {
         return backForwardList();
       }
@@ -482,6 +489,10 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                   WebViewTab opened =
                       WebViewTab.open(
                           chromium, new WeakClient(this), cssWidth, cssHeight, density, userAgent);
+                  // The settings as they are now, before any load the app has queued: JavaScript
+                  // is off until the app turns it on, as on a device. A change after this is
+                  // queued behind it.
+                  opened.scriptsEnabled(settings.getJavaScriptEnabled());
                   page.set(opened);
                   tab = opened;
                 } catch (RuntimeException e) {
