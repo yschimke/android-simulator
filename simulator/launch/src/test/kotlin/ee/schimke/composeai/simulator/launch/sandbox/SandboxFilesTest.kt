@@ -1,6 +1,5 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
-import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -8,12 +7,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 import org.junit.Assume.assumeTrue
 
 /**
  * The shell's handling of directories a sandboxed app can write: a link the app planted there is
- * never followed out of them, whether deleting, saving the profile, or copying a file out.
+ * never followed out of them, whether deleting or copying a file out (saving a desktop profile:
+ * `DesktopProfileLinkTest` in `:simulator-cli`).
  */
 class SandboxFilesTest {
 
@@ -42,20 +41,6 @@ class SandboxFilesTest {
     SandboxFiles.deleteTree(shared)
     assertFalse(shared.exists())
     assertEquals("secret", canary.readText())
-  }
-
-  @Test
-  fun `a profile save deletes nothing outside it through a planted link`() {
-    val profile = DesktopProfile(File(root, "profile"))
-    val first = profile.prepareSave()
-    link(File(first, "data/files/escape"), outside)
-    profile.commit(first)
-    // The next save moves the old snapshot aside and deletes it.
-    val second = profile.prepareSave()
-    File(second, "data").mkdirs()
-    profile.commit(second)
-    assertEquals("secret", canary.readText())
-    assertTrue(outside.isDirectory)
   }
 
   @Test

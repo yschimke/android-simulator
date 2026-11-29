@@ -56,7 +56,7 @@ internal class DesktopSession(
   private val copyOut: ((File, File) -> Unit)? = null,
   /** The sandboxed app's network: the shell's proxy, started with the session. */
   private val proxy:
-    ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy)? =
+    ((onBlocked: (String) -> Unit) -> ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy)? =
     null,
   /** The app's launcher icon at a few sizes, for the window and the dock; none for Java's. */
   icons: List<java.awt.Image> = emptyList(),
@@ -360,8 +360,8 @@ internal class DesktopSession(
               put(
                 host,
                 buildJsonObject {
-                  put("connections", stats.connections.get())
-                  put("refused", stats.refused.get())
+                  put("connections", stats.connections)
+                  put("refused", stats.refused)
                 },
               )
             }

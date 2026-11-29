@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.net.ServerSocket
@@ -75,7 +75,7 @@ class SandboxProxyTest {
           assertEquals("pong ping $i", input.readLine())
         }
       }
-      assertEquals(1, proxy.hosts.getValue("10.0.2.2").connections.get())
+      assertEquals(1L, proxy.hosts.getValue("10.0.2.2").connections)
     }
   }
 
@@ -124,7 +124,7 @@ class SandboxProxyTest {
           val reply = ChannelStreams.input(channel).bufferedReader().readLine()
           assertTrue(reply.startsWith("HTTP/1.1 403"), reply)
         }
-        assertEquals(1, proxy.hosts.getValue("tracker.example.net").refused.get())
+        assertEquals(1L, proxy.hosts.getValue("tracker.example.net").refused)
       }
     assertEquals(listOf("tracker.example.net"), blocked)
   }
@@ -257,5 +257,123 @@ class SandboxProxyTest {
     assertTrue(SandboxProxy.isLoopback("LOCALHOST."))
     assertTrue(!SandboxProxy.isLoopback("example.com"))
     assertTrue(!SandboxProxy.isLoopback("192.168.1.10"), "the LAN stays reachable")
+  }
+
+  @Test
+  fun `a server's proxy refuses private, link-local and metadata addresses, by number`() {
+    val blocked = CopyOnWriteArrayList<String>()
+    SandboxProxy(
+        File(dir, "n.sock"),
+        onBlocked = { blocked += it },
+        proxies = null,
+        blockPrivateNetworks = true,
+      )
+      .start()
+      .use { proxy ->
+        for (target in
+          listOf(
+            "169.254.169.254:80",
+            "10.1.2.3:443",
+            "172.16.0.1:443",
+            "192.168.1.10:443",
+            "100.64.0.1:443",
+            "[fd00::1]:443",
+            "[fe80::1]:443",
+            "[::ffff:10.0.0.1]:443",
+          )) {
+          client(proxy.socket).use { channel ->
+            ChannelStreams.output(channel).write("CONNECT $target HTTP/1.1\r\n\r\n".toByteArray())
+            val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+            assertTrue(reply.startsWith("HTTP/1.1 403"), "$target: $reply")
+          }
+        }
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write(
+              "GET http://169.254.169.254/latest/meta-data/ HTTP/1.0\r\nHost: x\r\n\r\n"
+                .toByteArray(),
+            )
+          val reply = ChannelStreams.input(channel).readBytes().decodeToString()
+          assertTrue(reply.startsWith("HTTP/1.1 403"), reply)
+        }
+      }
+    assertEquals(9, blocked.size)
+  }
+
+  @Test
+  fun `what counts as private`() {
+    fun private(address: String) = SandboxProxy.isPrivate(java.net.InetAddress.getByName(address))
+    for (address in
+      listOf(
+        "10.0.0.1",
+        "172.31.255.255",
+        "192.168.0.1",
+        "169.254.169.254",
+        "100.127.0.1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "fd12::1",
+        "fe80::1",
+      )) {
+      assertTrue(private(address), address)
+    }
+    for (address in listOf("8.8.8.8", "100.128.0.1", "172.32.0.1", "2001:4860:4860::8888")) {
+      assertTrue(!private(address), address)
+    }
+    assertTrue(SandboxProxy.isPrivateLiteral("169.254.169.254"))
+    assertTrue(
+      !SandboxProxy.isPrivateLiteral("metadata.google.internal"),
+      "names are resolved later",
+    )
+  }
+
+  @Test
+  fun `through the host's proxy, a server's proxy sends only checked addresses, and refuses unresolved names`() {
+    // The host's own proxy: records each request head, answers a tunnel, then the request in it.
+    val heads = CopyOnWriteArrayList<String>()
+    val upstream = server { s ->
+      val input = s.getInputStream()
+      val connect = SandboxProxy.readHead(input) ?: return@server
+      heads += connect.lineSequence().first()
+      s.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+      val request = SandboxProxy.readHead(input) ?: return@server
+      heads += request.lineSequence().first()
+      s.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nhello".toByteArray())
+    }
+    val selector =
+      object : java.net.ProxySelector() {
+        override fun select(uri: java.net.URI) =
+          listOf(
+            java.net.Proxy(
+              java.net.Proxy.Type.HTTP,
+              java.net.InetSocketAddress("127.0.0.1", upstream),
+            ),
+          )
+
+        override fun connectFailed(
+          uri: java.net.URI,
+          sa: java.net.SocketAddress,
+          e: java.io.IOException,
+        ) {}
+      }
+    SandboxProxy(File(dir, "h.sock"), proxies = selector, blockPrivateNetworks = true)
+      .start()
+      .use { proxy ->
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("CONNECT internal-only.invalid:443 HTTP/1.1\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).bufferedReader().readLine()
+          assertTrue(reply.startsWith("HTTP/1.1 403"), reply)
+        }
+        assertTrue(heads.isEmpty(), "an unresolved name never reaches the host's proxy: $heads")
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write("GET http://8.8.8.8/status HTTP/1.0\r\nHost: 8.8.8.8\r\n\r\n".toByteArray())
+          val reply = ChannelStreams.input(channel).readBytes().decodeToString()
+          assertTrue(reply.endsWith("hello"), reply)
+        }
+      }
+    // Plain HTTP tunnels too, to the address, and the request in the tunnel is origin-form.
+    assertEquals(listOf("CONNECT 8.8.8.8:80 HTTP/1.1", "GET /status HTTP/1.0"), heads.toList())
   }
 }

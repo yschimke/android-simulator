@@ -1277,9 +1277,18 @@
           "version": "1.77.3",
           "platforms": {
             "linux-x86_64": {
-              "url": "https://github.com/yschimke/compose-ai-tools/releases/download/host-natives-filament-1.77.3-r2/host-natives-filament-1.77.3-linux-x86_64.tar.gz",
-              "sha256": "2199f6836f01acce2b7987a82e48e7c0b4e398130acd7ea7a0aa04d31f4ac2ae",
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-filament-1.77.3-r5/host-natives-filament-1.77.3-linux-x86_64.tar.gz",
+              "sha256": "9fc9d11efd4d17e919c9229a86eb96b21e905a0f072329cd712d86f0465530f7",
               "entry": "libfilament-jni.so"
+            },
+            "macos-arm64": {
+              "url": "https://github.com/yschimke/android-simulator/releases/download/host-natives-filament-1.77.3-r5/host-natives-filament-1.77.3-macos-arm64.tar.gz",
+              "sha256": "a591c12667369050103601b99c029bf06cafc7d7a9161ea1e9f9e7ccc84a0928",
+              "entry": "libfilament-jni.dylib",
+              "files": [
+                "libEGL.dylib",
+                "libGLESv2.dylib"
+              ]
             }
           },
           "androidBuildIds": [

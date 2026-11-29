@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -22,8 +22,8 @@ import java.util.concurrent.TimeUnit
  * - It can see the metadata of the directories above each path it may read (their names, not their
  *   other entries), which resolving a path needs.
  */
-internal class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : Sandbox {
-  override val name = "seatbelt"
+public class Seatbelt(internal val binary: String = "/usr/bin/sandbox-exec") : Sandbox {
+  override val name: String = "seatbelt"
 
   override val sharesHostLoopback: Boolean
     get() = true
@@ -57,9 +57,9 @@ internal class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : 
     policy.home?.let { append("cd ${quote(it.absolutePath)} && ") }
   }
 
-  companion object {
+  public companion object {
     /** The system's software and what a JVM reads of the rest of the system, read-only. */
-    val SYSTEM_READ =
+    public val SYSTEM_READ: List<String> =
       listOf(
         "/usr",
         "/bin",
@@ -76,14 +76,15 @@ internal class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : 
       )
 
     /** Devices the JVM writes: none of them reach outside it. */
-    val DEVICE_WRITE = listOf("/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper")
+    public val DEVICE_WRITE: List<String> =
+      listOf("/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper")
 
     /**
      * The system services the JVM looks up: users and groups, notifications, logging, the trust
      * store and fonts. Not LaunchServices or the pasteboard, which open apps and reach the user's
      * clipboard.
      */
-    val MACH_SERVICES =
+    public val MACH_SERVICES: List<String> =
       listOf(
         "com.apple.system.opendirectoryd.libinfo",
         "com.apple.system.opendirectoryd.membership",
@@ -106,7 +107,7 @@ internal class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : 
      * as its real path: Seatbelt matches the real one, and `/tmp` and `/var` are links to
      * `/private`.
      */
-    fun profile(policy: SandboxPolicy): String = buildString {
+    public fun profile(policy: SandboxPolicy): String = buildString {
       appendLine("(version 1)")
       appendLine("(deny default)")
       appendLine("(allow process-fork)")
@@ -180,14 +181,14 @@ internal class Seatbelt(private val binary: String = "/usr/bin/sandbox-exec") : 
     }
 
     /** An SBPL string literal. */
-    fun string(value: String): String =
+    public fun string(value: String): String =
       "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
     /** A POSIX shell word. */
-    fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+    public fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /** Null when `sandbox-exec` runs a profile here; otherwise why not. */
-    fun probe(binary: String = "/usr/bin/sandbox-exec"): String? {
+    public fun probe(binary: String = "/usr/bin/sandbox-exec"): String? {
       val process =
         try {
           ProcessBuilder(binary, "-p", "(version 1)(allow default)", "/usr/bin/true")

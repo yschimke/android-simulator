@@ -21,17 +21,17 @@ import ee.schimke.composeai.cli.simulator.desktop.ShellWindow
 import ee.schimke.composeai.cli.simulator.desktop.StillWriter
 import ee.schimke.composeai.cli.simulator.device.DeviceHost
 import ee.schimke.composeai.cli.simulator.device.VirtualDevice
-import ee.schimke.composeai.cli.simulator.sandbox.RuntimeAssetCache
-import ee.schimke.composeai.cli.simulator.sandbox.Sandbox
-import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
-import ee.schimke.composeai.cli.simulator.sandbox.SandboxPolicy
-import ee.schimke.composeai.cli.simulator.sandbox.SandboxProxy
 import ee.schimke.composeai.io.composeAiCacheDir
 import ee.schimke.composeai.simulator.launch.ApkConversionCache
 import ee.schimke.composeai.simulator.launch.ApkConverter
 import ee.schimke.composeai.simulator.launch.DataLayerHub
 import ee.schimke.composeai.simulator.launch.FileFacts
 import ee.schimke.composeai.simulator.launch.SimulatorJvm
+import ee.schimke.composeai.simulator.launch.sandbox.RuntimeAssetCache
+import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
@@ -3285,8 +3285,8 @@ class AndroidSimulatorCommand(
     private const val WARM_UP_TIMEOUT_S = 180L
 
     /** `:simulator-host`'s `ProxyRelay.PROPERTY`. */
-    const val PROXY_SOCKET_PROPERTY = "composeai.simulator.proxySocket"
-    const val PROXY_PORT_PROPERTY = "composeai.simulator.proxyPort"
+    const val PROXY_SOCKET_PROPERTY = SimulatorJvm.PROPERTY_PROXY_SOCKET
+    const val PROXY_PORT_PROPERTY = SimulatorJvm.PROPERTY_PROXY_PORT
 
     /**
      * What `--network` takes (`NetworkModel.Mode` in `:simulator-host`, plus `airplane`), which the

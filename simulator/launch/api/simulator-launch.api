@@ -85,11 +85,14 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorHost {
 	public fun <init> ()V
 	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;)V
 	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getHome ()Ljava/io/File;
 	public final fun getJava ()Ljava/io/File;
 	public final fun getProcessBuilder ()Lkotlin/jvm/functions/Function1;
 	public final fun getRobolectricDepsDir ()Ljava/io/File;
+	public final fun getSandbox ()Lee/schimke/composeai/simulator/launch/AppSimulatorSandbox;
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
@@ -142,6 +145,40 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLauncher {
 	public static synthetic fun start$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorSession;
 	public final fun unavailableReason (Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Ljava/lang/String;
 	public static synthetic fun unavailableReason$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public abstract class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork {
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$None : ee/schimke/composeai/simulator/launch/AppSimulatorNetwork {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$None;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy : ee/schimke/composeai/simulator/launch/AppSimulatorNetwork {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun component2 ()Z
+	public final fun component3 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowHosts ()Ljava/util/Set;
+	public final fun getBlockPrivateNetworks ()Z
+	public final fun getOnRefused ()Lkotlin/jvm/functions/Function1;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/AppSimulatorSandbox {
+	public fun <init> (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork;Ljava/util/Set;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getNetwork ()Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork;
+	public final fun getRead ()Ljava/util/Set;
+	public final fun getSandbox ()Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;
+	public final fun getWorkDir ()Ljava/io/File;
+	public final fun unavailableReason ()Ljava/lang/String;
 }
 
 public abstract interface class ee/schimke/composeai/simulator/launch/AppSimulatorSession : java/lang/AutoCloseable {
@@ -217,6 +254,8 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_PROCESS Ljava/lang/String;
 	public static final field PROPERTY_PROCESSES Ljava/lang/String;
 	public static final field PROPERTY_PROCESS_DATA Ljava/lang/String;
+	public static final field PROPERTY_PROXY_PORT Ljava/lang/String;
+	public static final field PROPERTY_PROXY_SOCKET Ljava/lang/String;
 	public static final field PROPERTY_QUALIFIERS Ljava/lang/String;
 	public static final field PROPERTY_SHOW_AGENT Ljava/lang/String;
 	public static final field PROPERTY_WEBVIEW Ljava/lang/String;
@@ -227,5 +266,160 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public final fun defaultMaxHeap (Ljava/lang/Long;)Ljava/lang/String;
 	public final fun getJVM_ARGS ()Ljava/util/List;
 	public final fun getROBOLECTRIC_JVM_ARGS ()Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap : ee/schimke/composeai/simulator/launch/sandbox/Sandbox {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/Bubblewrap$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getName ()Ljava/lang/String;
+	public fun getSharesHostLoopback ()Z
+	public fun wrap (Ljava/util/List;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Bubblewrap$Companion {
+	public final fun getSYSTEM_DIRS ()Ljava/util/List;
+	public final fun getSYSTEM_ETC ()Ljava/util/List;
+	public final fun probe (Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun probe$default (Lee/schimke/composeai/simulator/launch/sandbox/Bubblewrap$Companion;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/RuntimeAssetCache {
+	public static final field ASSETS_DIR Ljava/lang/String;
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/RuntimeAssetCache$Companion;
+	public fun <init> (Ljava/io/File;)V
+	public final fun getAssets ()Ljava/io/File;
+	public final fun warm (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Ljava/io/File;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/RuntimeAssetCache$Companion {
+}
+
+public abstract interface class ee/schimke/composeai/simulator/launch/sandbox/Sandbox {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion;
+	public abstract fun getName ()Ljava/lang/String;
+	public fun getSharesHostLoopback ()Z
+	public abstract fun wrap (Ljava/util/List;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion {
+	public final fun choose (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice;
+	public static synthetic fun choose$default (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice;
+	public final fun getMODES ()Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice {
+	public fun <init> (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/lang/String;)V
+	public synthetic fun <init> (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice;Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$Companion$Choice;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSandbox ()Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;
+	public final fun getWarning ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Sandbox$DefaultImpls {
+	public static fun getSharesHostLoopback (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;)Z
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Sandbox$None : ee/schimke/composeai/simulator/launch/sandbox/Sandbox {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/sandbox/Sandbox$None;
+	public fun getName ()Ljava/lang/String;
+	public fun getSharesHostLoopback ()Z
+	public fun wrap (Ljava/util/List;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxFiles {
+	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/sandbox/SandboxFiles;
+	public final fun copyOut (Lee/schimke/composeai/simulator/launch/sandbox/Sandbox;Ljava/util/Set;Ljava/io/File;Ljava/io/File;)V
+	public final fun deleteTree (Ljava/io/File;)V
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+	public final fun component4 ()Ljava/io/File;
+	public final fun component5 ()Ljava/util/Map;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun component7 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;Ljava/util/Set;Ljava/util/Set;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;Ljava/io/File;Ljava/util/Map;Ljava/util/Map;Ljava/util/Set;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnvironment ()Ljava/util/Map;
+	public final fun getHome ()Ljava/io/File;
+	public final fun getLoopbackPorts ()Ljava/util/Set;
+	public final fun getNetwork ()Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+	public final fun getRead ()Ljava/util/Set;
+	public final fun getReadAt ()Ljava/util/Map;
+	public final fun getWrite ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+	public final fun withPathsOf (Ljava/util/List;Ljava/util/Map;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+	public static synthetic fun withPathsOf$default (Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Companion {
+	public final fun getJVM_OPTION_VARIABLES ()Ljava/util/List;
+	public final fun keepsVariable (Ljava/lang/String;)Z
+	public final fun pathsIn (Ljava/util/List;)Ljava/util/Set;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network : java/lang/Enum {
+	public static final field HOST Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+	public static final field NONE Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+	public static fun values ()[Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy$Network;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy : java/lang/AutoCloseable {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/SandboxProxy$Companion;
+	public static final field HOST_ALIAS Ljava/lang/String;
+	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;Z)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getHosts ()Ljava/util/Map;
+	public final fun getSocket ()Ljava/io/File;
+	public final fun start ()Lee/schimke/composeai/simulator/launch/sandbox/SandboxProxy;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy$Companion {
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy$HostStats {
+	public fun <init> ()V
+	public final fun getConnections ()J
+	public final fun getRefused ()J
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Seatbelt : ee/schimke/composeai/simulator/launch/sandbox/Sandbox {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/sandbox/Seatbelt$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getName ()Ljava/lang/String;
+	public fun getSharesHostLoopback ()Z
+	public fun wrap (Ljava/util/List;Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;)Ljava/util/List;
+}
+
+public final class ee/schimke/composeai/simulator/launch/sandbox/Seatbelt$Companion {
+	public final fun getDEVICE_WRITE ()Ljava/util/List;
+	public final fun getMACH_SERVICES ()Ljava/util/List;
+	public final fun getSYSTEM_READ ()Ljava/util/List;
+	public final fun probe (Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun probe$default (Lee/schimke/composeai/simulator/launch/sandbox/Seatbelt$Companion;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun profile (Lee/schimke/composeai/simulator/launch/sandbox/SandboxPolicy;)Ljava/lang/String;
+	public final fun quote (Ljava/lang/String;)Ljava/lang/String;
+	public final fun string (Ljava/lang/String;)Ljava/lang/String;
 }
 

@@ -136,7 +136,9 @@ Two more run on the host, not in the simulator JVM:
   simulator JVM takes, shared by the CLI and by hosts that launch simulators themselves: the
   converted-APK cache (`ApkConversionCache`), the converter's invocation (`ApkConverter`), the
   simulator JVM's command line (`SimulatorJvm`), the Data Layer hub that pairs two
-  (`DataLayerHub`), and `AppSimulatorLauncher`. No Tooling API, gRPC or Ktor, so a server can link
+  (`DataLayerHub`), `AppSimulatorLauncher`, and the sandbox (`sandbox/`: `Bubblewrap`,
+  `Seatbelt`, `SandboxPolicy`, the filtering `SandboxProxy`, `RuntimeAssetCache`) that `--desktop`
+  and a host's `AppSimulatorSandbox` both run in. No Tooling API, gRPC or Ktor, so a server can link
   it.
 
 **From a host process.** `AppSimulatorLauncher` starts a phone, a watch, or both paired, one
@@ -163,6 +165,37 @@ AppSimulatorLauncher.start(
     session.awaitReady(timeoutMillis = 120_000)
     session.command(AppSimulatorDevice.WATCH, buildJsonObject { put("cmd", "screenshot") })
   }
+```
+
+**Sandboxed, for APKs the host did not build.** `AppSimulatorHost(sandbox = AppSimulatorSandbox(
+Bubblewrap(), workDir, network))` runs every child JVM in the same jail as `--desktop` (**The
+sandbox**, below): each APK's converter with no network, writing only its cache entry, and each
+simulator with one directory of its own under `workDir` (its `HOME` and `java.io.tmpdir`, deleted
+without following links when the session ends) and the rest of the machine read-only or absent.
+`network` is `AppSimulatorNetwork.None` (the default) or `Proxy(allowHosts)`: the app's HTTP clients
+go through a `SandboxProxy` on a socket in its directory, which refuses the host's loopback and, by
+default here, private, link-local and shared addresses, a cloud's metadata service among them
+(`blockPrivateNetworks`, off for `--desktop`, whose user may want a backend on their LAN). `start`
+and `unavailableReason` refuse a sandbox that cannot run here rather than run unsandboxed.
+
+A sandboxed launch runs **one JVM** for now: a pair, `installs`, and an app's other processes
+(`android:process`; launch it with `oneProcess`) are refused, because those JVMs meet on the host's
+loopback (the Data Layer hub, a device's bus), which a sandbox's own network namespace cannot
+reach. Each sandboxed launch also copies Robolectric's runtime assets into its own temporary
+directory (about 165 MB, 1.2 s), which `--desktop` avoids with `RuntimeAssetCache`'s warm-up.
+
+```kotlin
+val host =
+  AppSimulatorHost(
+    sandbox =
+      AppSimulatorSandbox(
+        Bubblewrap(),
+        workDir = stateDir.resolve("jails"),
+        network = AppSimulatorNetwork.Proxy(allowHosts = setOf("api.example.com")),
+      ),
+  )
+AppSimulatorLauncher.unavailableReason(host)?.let { error(it) }
+AppSimulatorLauncher.start(AppSimulatorLaunch(apks = mapOf(AppSimulatorDevice.PHONE to apk)), host)
 ```
 
 **Bundles.** `AppSimulatorLaunch.installs` puts more apps beside a device's app, as `--install`
