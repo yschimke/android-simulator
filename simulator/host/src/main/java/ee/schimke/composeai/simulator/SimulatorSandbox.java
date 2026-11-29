@@ -71,6 +71,19 @@ import org.robolectric.util.inject.Injector;
  */
 public final class SimulatorSandbox {
 
+  /**
+   * The shadows of {@code --webview [mode]}: the framework's WebView with a provider of the
+   * simulator's, its cookies and default user agent; none for {@code none}, which keeps
+   * Robolectric's WebView, so nothing starts a Chromium.
+   */
+  static List<String> webViewShadows(String mode) {
+    if (!WebViewMode.enabled(mode)) return List.of();
+    return List.of(
+        "ee.schimke.composeai.simulator.shadows.SimulatorShadowWebView",
+        "ee.schimke.composeai.simulator.shadows.SimulatorShadowCookieManager",
+        "ee.schimke.composeai.simulator.shadows.SimulatorShadowWebSettings");
+  }
+
   static AndroidSandbox build(List<Path> extraJars, int sdkVersion) {
     JarCollection jarCollection = new JarCollection(extraJars);
     URLClassLoader classLoader =
@@ -177,13 +190,13 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseRemoteConfig.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseAnalytics.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseCrashlytics.class);
-    if (WebViews.enabled()) {
-      shadows.addShadowClasses(
-          // WebView on the host Chromium (WebViews): the framework's WebView with a provider of
-          // the simulator's, its cookies and default user agent.
-          ee.schimke.composeai.simulator.shadows.SimulatorShadowWebView.class,
-          ee.schimke.composeai.simulator.shadows.SimulatorShadowCookieManager.class,
-          ee.schimke.composeai.simulator.shadows.SimulatorShadowWebSettings.class);
+    // WebView on the host Chromium (WebViews), unless --webview none.
+    for (String shadow : webViewShadows(System.getProperty(WebViewMode.PROPERTY))) {
+      try {
+        shadows.addShadowClasses(Class.forName(shadow));
+      } catch (ClassNotFoundException e) {
+        throw new IllegalStateException(e);
+      }
     }
     if (imageProfile.supports(
         SystemImageProfile.Capability.CREDENTIAL_MANAGER_PLATFORM, apiLevel)) {

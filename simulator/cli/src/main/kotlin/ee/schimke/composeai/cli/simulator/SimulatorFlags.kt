@@ -76,6 +76,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--app",
     "--apps",
     "--browser",
+    "--webview",
     "--build-dir",
     "--complication",
     "--control",

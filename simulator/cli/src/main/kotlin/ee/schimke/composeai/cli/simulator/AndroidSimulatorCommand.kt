@@ -274,6 +274,9 @@ class AndroidSimulatorCommand(
     args.flagValue("--browser")?.let {
       if (it !in BROWSER_MODES) fail("--browser is ${BROWSER_MODES.joinToString(", ")}, not $it")
     }
+    args.flagValue("--webview")?.let {
+      if (it !in WEBVIEW_MODES) fail("--webview is ${WEBVIEW_MODES.joinToString(", ")}, not $it")
+    }
     args.flagValue("--map-tiles")?.let {
       if (!validMapTiles(it)) fail("--map-tiles is osm, none or a URL with {z}/{x}/{y}, not $it")
     }
@@ -1115,6 +1118,8 @@ class AndroidSimulatorCommand(
               .takeIf { it != BROWSER_NONE }
               ?.let { mapOf(BROWSER_PROPERTY to it) }
               .orEmpty() +
+            // What the app's WebView is ([webViewProperties]): Chromium's unless --webview none.
+            webViewProperties(args.flagValue("--webview")) +
             mapTilesProperties +
             instrumentProperties(
               projectRun?.testResourceApk ?: instrumentApk,
@@ -3368,6 +3373,12 @@ class AndroidSimulatorCommand(
                               Unattended runs (--instrument, --android-test, --scenario)
                               and --desktop default to none.
                               none: no browser; a link is a handoff event.
+        --webview <mode>      What the app's android.webkit.WebView is, whatever --browser
+                              says: chromium (the default) loads and draws its pages in a
+                              host Chromium, the device browser's (without one, a webview
+                              error event says so and the WebView stays blank); none is
+                              Robolectric's WebView, which loads nothing and starts no
+                              Chromium, for runs that must not start a browser.
         --map-tiles <src>     Raster map tiles under Google Maps' MapView / GoogleMap and
                               the car host's map templates: osm (OpenStreetMap's tile
                               server), none (default: a plain grid, the same offline and
@@ -3553,6 +3564,26 @@ internal fun browserMode(flag: String?, desktop: Boolean, unattended: Boolean): 
 
 /** The simulator's system property for `--browser` (`ScriptBrowser.PROPERTY`). */
 internal const val BROWSER_PROPERTY = "composeai.simulator.browser"
+
+/** `--webview chromium` (the default): the app's WebView is a host Chromium's page. */
+internal const val WEBVIEW_CHROMIUM = "chromium"
+
+/** `--webview none`: Robolectric's WebView, which loads nothing and starts no Chromium. */
+internal const val WEBVIEW_NONE = "none"
+
+/** The modes `--webview` takes. */
+internal val WEBVIEW_MODES = listOf(WEBVIEW_CHROMIUM, WEBVIEW_NONE)
+
+/** The simulator's system property for `--webview` (`WebViews.MODE_PROPERTY`). */
+internal const val WEBVIEW_PROPERTY = "composeai.simulator.webview"
+
+/**
+ * The property `--webview [flag]` sets: none when unset, since the simulator's default is
+ * [WEBVIEW_CHROMIUM] for every launch kind (driven, unattended, the Kotlin client's), independent
+ * of `--browser`.
+ */
+internal fun webViewProperties(flag: String?): Map<String, String> =
+  flag?.let { mapOf(WEBVIEW_PROPERTY to it) }.orEmpty()
 
 /** The simulator's system properties for `--map-tiles` (`MapTiles.PROPERTY`, `CACHE_PROPERTY`). */
 internal const val MAP_TILES_PROPERTY = "composeai.simulator.mapTiles"

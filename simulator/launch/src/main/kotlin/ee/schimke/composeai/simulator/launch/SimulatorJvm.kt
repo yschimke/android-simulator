@@ -50,6 +50,7 @@ public object SimulatorJvm {
   public const val PROPERTY_CONTROL: String = "composeai.simulator.control"
   public const val PROPERTY_NETWORK: String = "composeai.simulator.network"
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"
+  public const val PROPERTY_WEBVIEW: String = "composeai.simulator.webview"
   public const val PROPERTY_NO_LAUNCH: String = "composeai.simulator.noLaunch"
   public const val PROPERTY_SHOW_AGENT: String = "composeai.simulator.showAgent"
   public const val PROPERTY_DATALAYER_HUB: String = "composeai.simulator.datalayer.hub"

@@ -45,8 +45,6 @@ public final class WebViews {
 
   static final String WEBVIEW_PACKAGE = "com.google.android.webview";
 
-  /** {@code -Dcomposeai.simulator.webview=robolectric}: Robolectric's WebView, which does nothing. */
-  public static final String MODE_PROPERTY = "composeai.simulator.webview";
 
   private static Protocol protocol;
   private static final List<WebViewProviderHandler> open = new CopyOnWriteArrayList<>();
@@ -58,9 +56,9 @@ public final class WebViews {
 
   private WebViews() {}
 
-  /** Whether WebViews are Chromium's in this run; else Robolectric's own. */
+  /** Whether WebViews are Chromium's in this run ({@link WebViewMode}); else Robolectric's own. */
   public static boolean enabled() {
-    return !"robolectric".equals(System.getProperty(MODE_PROPERTY));
+    return WebViewMode.enabled();
   }
 
   /** The control channel the {@code webview} events go to. */
