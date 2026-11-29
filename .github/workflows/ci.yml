@@ -148,3 +148,28 @@ jobs:
           name: simulator-check-adaptive
           path: build/simulator-check
           if-no-files-found: ignore
+
+  # The reusable simulator-tests workflow (simulator-tests.yml), exercised at HEAD: the CLI built
+  # from source (`cli-path`), the action, client and report from this commit (`simulator-ref`),
+  # samples/adaptive as the app. The self-test proves a deliberately failing test's screenshot and
+  # UI tree land, in a sub-run, so this job stays green; `common-checks` runs `firstFrame` only.
+  reusable-workflow:
+    name: Reusable workflow (at HEAD)
+    uses: ./.github/workflows/simulator-tests.yml
+    with:
+      version: 0.0.0-head
+      simulator-ref: ${{ github.sha }}
+      cli-path: simulator/cli/build/install/android-simulator/bin/android-simulator
+      java-version: 17.0.21+100000002
+      sdk-packages: platform-tools platforms;android-36 platforms;android-37.1
+      build: |
+        # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+        mkdir -p "$HOME/.gradle/init.d"
+        cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+        ./gradlew :simulator-cli:installDist :samples:adaptive:assembleDebug
+      test: python3 -m unittest discover -s .github/simulator-selftest -p 'test_*.py' -v
+      common-checks: true
+      apk: samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk
+      check-args: --only firstFrame
+      artifact-name: simulator-selftest
+      timeout-minutes: 30

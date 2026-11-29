@@ -74,6 +74,11 @@ class Simulator:
 
     `browser` is the `--browser` mode (`device`, `script`, `host` or `none`); unset, the CLI's
     default for a driven launch, `device`, unless a fixture's `launch` says otherwise.
+
+    With `SIM_CAPTURE_NETWORK=1` in the environment (the reusable workflow's `capture-network`),
+    the session records the app's HTTP traffic from launch (`--inspect-network`) and captures its
+    TCP connections to a pcapng file (`--pcap`, at `pcap_path`), which a failing test's
+    `android_simulator.testing.save_failure` keeps and a passing one's `close()` deletes.
     """
 
     def __init__(
@@ -99,6 +104,13 @@ class Simulator:
         for fixture in state:
             command.extend(["--state", self._state_path(fixture)])
         command.extend(args)
+        #: The `--pcap` file while the session captures (`SIM_CAPTURE_NETWORK`), else None.
+        self.pcap_path: str | None = None
+        if os.environ.get("SIM_CAPTURE_NETWORK", "").lower() in ("1", "true", "yes"):
+            self.pcap_path = _capture_file()
+            command.extend(["--inspect-network", "--pcap", self.pcap_path])
+        #: The file the simulator's stderr goes to (`log`), else None.
+        self.log_path: str | None = os.path.abspath(log) if log else None
         self.verbose = verbose
         self.ready_timeout = ready_timeout
         self._log = open(log, "w") if log else subprocess.DEVNULL
@@ -129,6 +141,8 @@ class Simulator:
         """
         self = cls.__new__(cls)
         self.verbose = verbose
+        self.log_path = None
+        self.pcap_path = None
         self.ready_timeout = 0
         self._log = subprocess.DEVNULL
         self._state_files = []
@@ -223,7 +237,7 @@ class Simulator:
                 pass
         if self._log is not subprocess.DEVNULL:
             self._log.close()
-        for path in self._state_files:
+        for path in [*self._state_files, *([self.pcap_path] if self.pcap_path else [])]:
             try:
                 os.remove(path)
             except OSError:
@@ -641,6 +655,18 @@ class _StdioChannel:
     def ended(self) -> None:
         self.returncode = 0
         self._closed.set()
+
+
+def _capture_file() -> str:
+    """A fresh `--pcap` file under `$SIM_ARTIFACTS` (default `build/simulator/artifacts`)."""
+    directory = os.path.join(
+        os.path.abspath(os.environ.get("SIM_ARTIFACTS") or os.path.join("build", "simulator", "artifacts")),
+        "network",
+    )
+    os.makedirs(directory, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix="session-", suffix=".pcapng", dir=directory)
+    os.close(fd)
+    return path
 
 
 def _predicate(match: str | Predicate) -> Predicate:

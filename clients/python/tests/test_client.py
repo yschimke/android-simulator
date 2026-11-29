@@ -3,7 +3,9 @@ resolution and index choice, error filtering, and a GATT peripheral answering wr
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -46,9 +48,12 @@ class ClientTest(unittest.TestCase):
         self.assertTrue(self.sim.record_network()["recording"])
         self.assertEqual(200, self.sim.exchanges()[0]["code"])
         self.assertEqual({"id": 1, "redacted": True}, self.sim.exchange(1))
-        self.assertEqual(os.path.abspath("out/n.har"), self.sim.save_har("out/n.har"))
-        self.assertEqual(os.path.abspath("out/n.json"), self.sim.save_netlog("out/n.json"))
-        self.assertTrue(self.sim.start_pcap("out/n.pcapng")["capturing"])
+        out = tempfile.mkdtemp(prefix="sim-out-")
+        self.addCleanup(shutil.rmtree, out, True)
+        har, netlog = os.path.join(out, "n.har"), os.path.join(out, "n.json")
+        self.assertEqual(har, self.sim.save_har(har))
+        self.assertEqual(netlog, self.sim.save_netlog(netlog))
+        self.assertTrue(self.sim.start_pcap(os.path.join(out, "n.pcapng"))["capturing"])
         self.assertEqual({"capturing": False, "stop": True, "summary": True}, self.sim.stop_pcap(True))
 
     def test_labels_resolve_to_text_then_description_then_contained_text(self):
