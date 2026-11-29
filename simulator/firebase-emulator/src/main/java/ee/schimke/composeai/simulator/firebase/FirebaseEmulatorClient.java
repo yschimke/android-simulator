@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.firebase;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -8,6 +9,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -46,11 +53,76 @@ public final class FirebaseEmulatorClient {
               + ": "
               + response.body);
     }
+    FirebaseEmulatorConfig discovered;
     try {
-      return FirebaseEmulatorConfig.fromHubResponse(new JSONObject(response.body), hub);
+      discovered = FirebaseEmulatorConfig.fromHubResponse(new JSONObject(response.body), hub);
     } catch (JSONException e) {
       throw new IOException("invalid JSON from Firebase Emulator Hub at " + url, e);
     }
+    String project = hubProject(hub, locatorDirs());
+    if (project == null || discovered.projectId() != null) return discovered;
+    return new FirebaseEmulatorConfig(
+        project, discovered.hub(), discovered.discoverHub(), discovered.services());
+  }
+
+  /**
+   * The project a running Emulator Hub serves, from the locator file {@code firebase emulators:start}
+   * writes for it ({@code <tmpdir>/hub-<projectId>.json}, holding the hub's origins and pid): the
+   * Hub's API does not say. An emulator suite started for a demo project keeps every account and
+   * document under that project whatever project the app's requests name, so admin calls
+   * (authListUsers, firestoreGet, …) must use it rather than the app's {@code FirebaseOptions}.
+   * Null when no live locator names this hub (a remote hub, or an older firebase-tools).
+   */
+  static String hubProject(FirebaseEmulatorConfig.HostPort hub, List<Path> dirs) {
+    for (Path dir : dirs) {
+      File[] files = dir.toFile().listFiles((d, name) -> name.startsWith("hub-") && name.endsWith(".json"));
+      if (files == null) continue;
+      for (File file : files) {
+        String name = file.getName();
+        String project = name.substring("hub-".length(), name.length() - ".json".length());
+        if (project.isEmpty() || project.equals("demo-no-project")) continue;
+        try {
+          JSONObject locator = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
+          long pid = locator.optLong("pid", -1);
+          if (pid > 0 && !ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)) continue;
+          JSONArray origins = locator.optJSONArray("origins");
+          for (int i = 0; origins != null && i < origins.length(); i++) {
+            if (sameOrigin(origins.optString(i), hub)) return project;
+          }
+        } catch (IOException | JSONException e) {
+          // Unreadable or half-written: not this hub's.
+        }
+      }
+    }
+    return null;
+  }
+
+  private static boolean sameOrigin(String origin, FirebaseEmulatorConfig.HostPort hub) {
+    try {
+      java.net.URI uri = java.net.URI.create(origin);
+      return uri.getPort() == hub.port && isLocal(uri.getHost()) == isLocal(hub.host)
+          && (isLocal(hub.host) || hub.host.equalsIgnoreCase(uri.getHost()));
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
+  }
+
+  private static boolean isLocal(String host) {
+    return host != null
+        && (host.equals("127.0.0.1") || host.equalsIgnoreCase("localhost") || host.equals("::1")
+            || host.equals("[::1]") || host.equals("0.0.0.0"));
+  }
+
+  /** Where firebase-tools writes hub locators: Node's {@code os.tmpdir()}. */
+  private static List<Path> locatorDirs() {
+    List<Path> dirs = new ArrayList<>();
+    for (String dir :
+        new String[] {System.getenv("TMPDIR"), System.getProperty("java.io.tmpdir"), "/tmp"}) {
+      if (dir == null || dir.isEmpty()) continue;
+      Path path = Paths.get(dir);
+      if (!dirs.contains(path)) dirs.add(path);
+    }
+    return dirs;
   }
 
   /** Clears all documents in the Cloud Firestore Emulator for {@code projectId}. */

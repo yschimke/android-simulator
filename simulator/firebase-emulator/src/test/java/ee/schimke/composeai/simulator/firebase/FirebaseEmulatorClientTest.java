@@ -140,4 +140,33 @@ public class FirebaseEmulatorClientTest {
     assertTrue(seenRequests.contains("DELETE /emulator/v1/projects/demo-app/accounts"));
     assertTrue(seenRequests.contains("DELETE /.json?ns=demo-app-default-rtdb"));
   }
+
+  @Test
+  public void hubProjectComesFromTheLiveLocatorForThatHub() throws IOException {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("hub-locators");
+    long live = ProcessHandle.current().pid();
+    write(dir, "hub-demo-confetti.json", "{\"origins\":[\"http://127.0.0.1:4400\"],\"pid\":" + live + "}");
+    // Another hub, a stale locator for this port, and firebase-tools' no-project placeholder.
+    write(dir, "hub-other.json", "{\"origins\":[\"http://127.0.0.1:4500\"],\"pid\":" + live + "}");
+    write(dir, "hub-stale.json", "{\"origins\":[\"http://127.0.0.1:4401\"],\"pid\":2147483000}");
+    write(dir, "hub-demo-no-project.json", "{\"origins\":[\"http://127.0.0.1:4402\"],\"pid\":" + live + "}");
+    List<java.nio.file.Path> dirs = List.of(dir);
+
+    assertEquals(
+        "demo-confetti",
+        FirebaseEmulatorClient.hubProject(new FirebaseEmulatorConfig.HostPort("localhost", 4400), dirs));
+    assertEquals(
+        "other",
+        FirebaseEmulatorClient.hubProject(new FirebaseEmulatorConfig.HostPort("127.0.0.1", 4500), dirs));
+    org.junit.Assert.assertNull(
+        FirebaseEmulatorClient.hubProject(new FirebaseEmulatorConfig.HostPort("127.0.0.1", 4401), dirs));
+    org.junit.Assert.assertNull(
+        FirebaseEmulatorClient.hubProject(new FirebaseEmulatorConfig.HostPort("127.0.0.1", 4402), dirs));
+    org.junit.Assert.assertNull(
+        FirebaseEmulatorClient.hubProject(new FirebaseEmulatorConfig.HostPort("10.1.2.3", 4400), dirs));
+  }
+
+  private static void write(java.nio.file.Path dir, String name, String json) throws IOException {
+    java.nio.file.Files.writeString(dir.resolve(name), json);
+  }
 }
