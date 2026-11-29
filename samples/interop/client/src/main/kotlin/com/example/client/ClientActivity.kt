@@ -1336,6 +1336,19 @@ class ClientActivity : ComponentActivity() {
             pending.getParcelable("broadcast", android.app.PendingIntent::class.java)!!
           val start = pending.getParcelable("service", android.app.PendingIntent::class.java)!!
           expect("remote app: its PendingIntent's creator", broadcast.creatorPackage, multi)
+          // ...and as this app's alarms, an hour out: the e2e run fires them now (alarms fire).
+          val alarms = getSystemService(android.app.AlarmManager::class.java)
+          val inAnHour = System.currentTimeMillis() + 60 * 60 * 1000L
+          alarms.set(
+            android.app.AlarmManager.RTC,
+            inAnHour,
+            pending.getParcelable("alarmBroadcast", android.app.PendingIntent::class.java)!!,
+          )
+          alarms.set(
+            android.app.AlarmManager.RTC,
+            inAnHour + 1000,
+            pending.getParcelable("alarmService", android.app.PendingIntent::class.java)!!,
+          )
           val notifications = getSystemService(android.app.NotificationManager::class.java)
           notifications.createNotificationChannel(
             android.app.NotificationChannel(

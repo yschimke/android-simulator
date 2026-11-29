@@ -19,7 +19,7 @@ with `DONE <group> <passed>/<total>`:
 | Pick secret | `pick` | a result the person gives in the vault, its URI read through the grant; or `RESULT_CANCELED` |
 | Storage | `storage` | app-specific files, `MediaStore.Downloads`, the vault's picture in `MediaStore.Images` (same id, read-only to the client), the vault's download hidden from it, a move by `RELATIVE_PATH` |
 | Open document, Create document, Open tree | `open`, `create`, `tree` | the storage access framework, answered with the `pick` command |
-| Remote app | `remote` | with `samples/multiprocess` installed as a third app: its exported service and provider in its `:remote` process, the caller uid, pid and package they see, a signature permission refused to it (another signer), a broadcast and an ordered one to its package reaching `:remote`'s runtime receiver, and `:remote`'s PendingIntents as this app's notification's content and action (the e2e run taps them) |
+| Remote app | `remote` | with `samples/multiprocess` installed as a third app: its exported service and provider in its `:remote` process, the caller uid, pid and package they see, a signature permission refused to it (another signer), a broadcast and an ordered one to its package reaching `:remote`'s runtime receiver, and `:remote`'s PendingIntents as this app's notification's content and action and as its alarms (the e2e run taps and fires them) |
 
 The services group also checks file descriptors across the apps: a file each way, a pipe written
 while it is read (in the client, a provider's `openPipeHelper` stream, a pipe's read end the vault
