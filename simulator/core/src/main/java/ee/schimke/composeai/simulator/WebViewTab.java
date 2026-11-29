@@ -131,6 +131,7 @@ final class WebViewTab implements AutoCloseable {
     final byte[] loadBody;
     final String loadMimeType;
     final byte[] loadPost;
+    private final Load load;
 
     Request(
         String id,
@@ -146,10 +147,18 @@ final class WebViewTab implements AutoCloseable {
       this.redirect = redirect;
       this.resourceType = resourceType;
       this.postData = postData;
+      this.load = load;
       this.loadHeaders = load == null ? Map.of() : load.headers;
       this.loadBody = load == null ? null : load.body;
       this.loadMimeType = load == null ? null : load.mimeType;
       this.loadPost = load == null ? null : load.post;
+    }
+
+    /** This request, with [gesture] as whether a person's gesture started it. */
+    Request withGesture(boolean gesture) {
+      Resource with =
+          new Resource(resource.url, resource.method, resource.headers, resource.mainFrame, gesture);
+      return new Request(id, kind, with, redirect, resourceType, postData, load);
     }
 
     /** Goes on as the app's load asked: with its headers, and posting its body if it has one. */
@@ -502,8 +511,11 @@ final class WebViewTab implements AutoCloseable {
   static String evaluationJson(JSONObject result) {
     if (result.has("exceptionDetails")) return "null";
     JSONObject value = result.optJSONObject("result");
+    if (value != null && !value.has("value") && "-0".equals(value.optString("unserializableValue"))) {
+      return "0";
+    }
     if (value == null || !value.has("value")) {
-      // undefined, a function, a symbol: what JSON.stringify makes nothing of.
+      // undefined, a function, a symbol, NaN, Infinity, a BigInt: JSON.stringify's null (or throw).
       return "null";
     }
     StringBuilder out = new StringBuilder();
@@ -517,13 +529,11 @@ final class WebViewTab implements AutoCloseable {
       out.append("null");
     } else if (value instanceof String s) {
       quote(s, out);
-    } else if (value instanceof Double d) {
-      if (d.isNaN() || d.isInfinite()) out.append("null");
-      else if (d == Math.rint(d) && Math.abs(d) < 1e21) out.append(d.longValue());
-      else out.append(d);
-    } else if (value instanceof Float f) {
-      stringify(f.doubleValue(), out);
-    } else if (value instanceof Number || value instanceof Boolean) {
+    } else if (value instanceof Number n) {
+      // A JavaScript number is a double, however the JSON parser read it (Integer, Long,
+      // BigDecimal, BigInteger): 2 ** 60 is 1152921504606847000, as JavaScript prints it.
+      out.append(number(n.doubleValue()));
+    } else if (value instanceof Boolean) {
       out.append(value);
     } else if (value instanceof JSONArray array) {
       out.append('[');
@@ -548,6 +558,48 @@ final class WebViewTab implements AutoCloseable {
     } else {
       quote(String.valueOf(value), out);
     }
+  }
+
+  /**
+   * [d] as JavaScript's {@code Number.prototype.toString} (and so {@code JSON.stringify}) writes
+   * it: the shortest digits that round-trip, without a decimal point or exponent from 1e-6 up to
+   * 1e21, an exponent ({@code 1e+21}, {@code 1.5e-7}) outside; {@code -0} is {@code 0}, and NaN
+   * and the infinities, which JSON has not, {@code null}.
+   */
+  static String number(double d) {
+    if (Double.isNaN(d) || Double.isInfinite(d)) return "null";
+    if (d == 0) return "0";
+    // The shortest digits that read back as [d], as JavaScript chooses them (Double.toString is
+    // not that before JDK 19): the exact value rounded to 1, 2, … 17 significant digits.
+    java.math.BigDecimal exact = new java.math.BigDecimal(Math.abs(d));
+    java.math.BigDecimal shortest = exact;
+    for (int precision = 1; precision <= 17; precision++) {
+      java.math.BigDecimal rounded =
+          exact.round(new java.math.MathContext(precision, java.math.RoundingMode.HALF_EVEN));
+      if (rounded.doubleValue() == Math.abs(d)) {
+        shortest = rounded;
+        break;
+      }
+    }
+    shortest = shortest.stripTrailingZeros();
+    String digits = shortest.unscaledValue().toString();
+    int k = digits.length();
+    // The value is digits × 10^(n − k).
+    int n = k - shortest.scale();
+    StringBuilder out = new StringBuilder();
+    if (d < 0) out.append('-');
+    if (k <= n && n <= 21) {
+      out.append(digits).append("0".repeat(n - k));
+    } else if (0 < n && n <= 21) {
+      out.append(digits, 0, n).append('.').append(digits, n, k);
+    } else if (-6 < n && n <= 0) {
+      out.append("0.").append("0".repeat(-n)).append(digits);
+    } else {
+      out.append(digits.charAt(0));
+      if (k > 1) out.append('.').append(digits, 1, k);
+      out.append('e').append(n - 1 >= 0 ? "+" : "-").append(Math.abs(n - 1));
+    }
+    return out.toString();
   }
 
   private static void quote(String text, StringBuilder out) {
@@ -916,6 +968,8 @@ final class WebViewTab implements AutoCloseable {
                 main,
                 params.optBoolean("hasUserGesture")));
         if (!requestUrl.contains(BRIDGE_PATH)) client.loadResource(requestUrl);
+        Request waiting = awaitingGesture.remove(params.optString("requestId"));
+        if (waiting != null) client.request(waiting.withGesture(params.optBoolean("hasUserGesture")));
       }
       case "Network.responseReceived" -> {
         JSONObject response = params.optJSONObject("response");
@@ -1052,8 +1106,44 @@ final class WebViewTab implements AutoCloseable {
     } else {
       kind = Kind.RESOURCE;
     }
-    client.request(new Request(requestId, kind, resource, redirect, type, postData, load));
+    Request paused = new Request(requestId, kind, resource, redirect, type, postData, load);
+    if (kind != Kind.NAVIGATION) {
+      client.request(paused);
+      return;
+    }
+    // Whether a person's gesture started it is Network.requestWillBeSent's, which may come before
+    // or after this: the request goes to the client once both are known, or after a moment
+    // without it, never by waiting here.
+    String networkId = params.optString("networkId", "");
+    Resource seen = networkId.isEmpty() ? null : requests.get(networkId);
+    if (seen != null || networkId.isEmpty()) {
+      client.request(paused.withGesture(seen != null && seen.hasGesture));
+      return;
+    }
+    awaitingGesture.put(networkId, paused);
+    GESTURE_WAIT.schedule(
+        () -> {
+          Request late = awaitingGesture.remove(networkId);
+          if (late != null) client.request(late.withGesture(false));
+        },
+        GESTURE_WAIT_MS,
+        java.util.concurrent.TimeUnit.MILLISECONDS);
   }
+
+  /** How long a paused navigation waits for its {@code Network.requestWillBeSent}. */
+  private static final long GESTURE_WAIT_MS = 500;
+
+  private static final java.util.concurrent.ScheduledExecutorService GESTURE_WAIT =
+      java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+          r -> {
+            Thread thread = new Thread(r, "webview-gesture-wait");
+            thread.setDaemon(true);
+            return thread;
+          });
+
+  /** Paused navigations whose {@code Network.requestWillBeSent} has not come yet, by its id. */
+  private final Map<String, Request> awaitingGesture =
+      new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
    * The main frame's document at [finishedUrl] has loaded: its title is read first, so the page's

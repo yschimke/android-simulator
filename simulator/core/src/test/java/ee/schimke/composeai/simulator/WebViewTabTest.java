@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.chromium.Chromium;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -251,6 +252,13 @@ public class WebViewTabTest {
     assertEquals("true", tab.evaluate("true").get(5, TimeUnit.SECONDS));
     assertEquals("\"a\\\"b\"", tab.evaluate("'a\"b'").get(5, TimeUnit.SECONDS));
     assertEquals("{\"a\":[1,2]}", tab.evaluate("({a: [1, 2]})").get(5, TimeUnit.SECONDS));
+    // Numbers as JSON.stringify writes them, nested or not.
+    assertEquals("100000000000000000000", tab.evaluate("1e20").get(5, TimeUnit.SECONDS));
+    assertEquals("1e+21", tab.evaluate("1e21").get(5, TimeUnit.SECONDS));
+    assertEquals("0", tab.evaluate("-0").get(5, TimeUnit.SECONDS));
+    assertEquals(
+        "[1152921504606847000,1.5e-7]",
+        tab.evaluate("[2 ** 60, 1.5e-7]").get(5, TimeUnit.SECONDS));
   }
 
   @Test
@@ -268,12 +276,15 @@ public class WebViewTabTest {
     WebViewTab.Request navigation = recorder.navigations.poll(10, TimeUnit.SECONDS);
     assertNotNull("the tap's navigation reached the client", navigation);
     assertEquals(base + "/next", navigation.resource.url);
+    assertTrue("a tapped link's navigation has a gesture", navigation.resource.hasGesture);
     Thread.sleep(300);
     assertEquals(base + "/", tab.url());
 
     recorder.override = false;
     tab.evaluateNow("location.href = '/next'");
-    assertEquals(base + "/next", recorder.navigations.poll(10, TimeUnit.SECONDS).resource.url);
+    WebViewTab.Request scripted = recorder.navigations.poll(10, TimeUnit.SECONDS);
+    assertEquals(base + "/next", scripted.resource.url);
+    assertFalse("a script's navigation has no gesture", scripted.resource.hasGesture);
     assertEquals("started " + base + "/next", recorder.await("started"));
   }
 
