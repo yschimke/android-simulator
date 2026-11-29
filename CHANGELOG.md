@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.5.0](https://github.com/yschimke/android-simulator/compare/v0.4.0...v0.5.0) (2026-11-29)
+
+
+### Features
+
+* **simulator:** --state include and per-device sections, auth userId, named engine defaults ([#92](https://github.com/yschimke/android-simulator/issues/92)) ([e6667ff](https://github.com/yschimke/android-simulator/commit/e6667ff3fc6c60de558d9cd36e5582c96aab7ac6))
+* **simulator:** an app's other processes in JVMs of their own, and PendingIntents, file descriptors, death and visibility across apps ([#86](https://github.com/yschimke/android-simulator/issues/86)) ([f1a6436](https://github.com/yschimke/android-simulator/commit/f1a6436094e0b925eb20888a69e3b5f96ca18697))
+* **simulator:** apps on one device share a MediaStore and pass binders to each other ([#75](https://github.com/yschimke/android-simulator/issues/75)) ([8068bf7](https://github.com/yschimke/android-simulator/commit/8068bf7fc45b253ddf4ad75dd8330de9e0ca0246))
+* **simulator:** car form factor, glasses for a Glimmer app's phone half, XR features ([#87](https://github.com/yschimke/android-simulator/issues/87)) ([a522b3e](https://github.com/yschimke/android-simulator/commit/a522b3ea0451b629083ba43a3b0b099187897718))
+* **simulator:** compile a --project reload's .kt edits in a warm Kotlin compiler ([#74](https://github.com/yschimke/android-simulator/issues/74)) ([b413c80](https://github.com/yschimke/android-simulator/commit/b413c80e5483f61128e81e3caf311c400dbc3138))
+* **simulator:** configure desk-clock complications and styles, and feed them the desktop's weather, battery and time ([#73](https://github.com/yschimke/android-simulator/issues/73)) ([848b073](https://github.com/yschimke/android-simulator/commit/848b073cc6695e271154084ebd29d6eed77256a1))
+* **simulator:** preset device state with --state, and make the Play services engines' defaults overridable ([#79](https://github.com/yschimke/android-simulator/issues/79)) ([a7754b6](https://github.com/yschimke/android-simulator/commit/a7754b6d9e85928a066ccb30a3271d8c9ee7277c))
+* **simulator:** Restore Credentials, backup and restore to a new phone, Sign in with Google ([#78](https://github.com/yschimke/android-simulator/issues/78)) ([8309acd](https://github.com/yschimke/android-simulator/commit/8309acd0c55d3157227b89bf188b7ee935267f66))
+* **simulator:** run a project's androidTest suite from the class overlay (--android-test) ([#72](https://github.com/yschimke/android-simulator/issues/72)) ([e1d7bfe](https://github.com/yschimke/android-simulator/commit/e1d7bfec77dcfc2123d4a461765cd5eeff0699aa))
+* **simulator:** turn accessibility on when a test connects UiAutomation ([#88](https://github.com/yschimke/android-simulator/issues/88)) ([186e22e](https://github.com/yschimke/android-simulator/commit/186e22eb5a65d1d5ff76707777852a5176dd98f6))
+* **simulator:** warm-compile --android-test edits, across compilations in order ([#84](https://github.com/yschimke/android-simulator/issues/84)) ([7353625](https://github.com/yschimke/android-simulator/commit/7353625c7226a5c81997ba8910353475670b899d))
+* **simulator:** watch face on your desk: `open`, the desk clock, screensavers and stills ([#69](https://github.com/yschimke/android-simulator/issues/69)) ([d72fa1e](https://github.com/yschimke/android-simulator/commit/d72fa1e961c7b8797d4c32c35b9bb52f957b3a91))
+
+
+### Bug Fixes
+
+* **simulator:** --app and other value flags no longer read as the APK; productId and markerId apart from the request id ([#95](https://github.com/yschimke/android-simulator/issues/95)) ([267601d](https://github.com/yschimke/android-simulator/commit/267601d4ae1dd1a9b645cc206d31b372df7c3f23))
+* **simulator:** car host marks a selectable list's new selection itself ([#94](https://github.com/yschimke/android-simulator/issues/94)) ([7628e06](https://github.com/yschimke/android-simulator/commit/7628e06c0c5d7585968fabc3cbf55b901267c660))
+* **simulator:** car host selects rows of a selectable list ([#90](https://github.com/yschimke/android-simulator/issues/90)) ([866cd85](https://github.com/yschimke/android-simulator/commit/866cd85d5da39417e2eb184918a42dd7d5bbdbc3))
+* **simulator:** display changes re-create an activity through the app's AppComponentFactory ([#89](https://github.com/yschimke/android-simulator/issues/89)) ([c1f6220](https://github.com/yschimke/android-simulator/commit/c1f6220e3a7f793c881fdf322c441ecd3bbcb642))
+* **simulator:** Filament frames reach the Surface upright and in the right colours ([#71](https://github.com/yschimke/android-simulator/issues/71)) ([0980c4e](https://github.com/yschimke/android-simulator/commit/0980c4ed193103a3855bf13f4fc4b212727047e9))
+* **simulator:** Kable BLE connects work, and R8-merged code referencing optional libraries verifies ([#93](https://github.com/yschimke/android-simulator/issues/93)) ([32e8b9e](https://github.com/yschimke/android-simulator/commit/32e8b9ec399a289107fce7c8c3aaf7d56aa9339c))
+* **simulator:** live reload overlays a KMP module's Android target classes ([#68](https://github.com/yschimke/android-simulator/issues/68)) ([6d32e77](https://github.com/yschimke/android-simulator/commit/6d32e779987b3cff6e5e1c053a2e395b318318c0))
+* **simulator:** match a WFF face's slot defaults by id, or by position among all its slots ([#82](https://github.com/yschimke/android-simulator/issues/82)) ([620e2ae](https://github.com/yschimke/android-simulator/commit/620e2aece9f8deba4718babffe765b0009224290))
+* **simulator:** MediaStore grants across apps, service calls on binder threads ([#77](https://github.com/yschimke/android-simulator/issues/77)) ([4ef603b](https://github.com/yschimke/android-simulator/commit/4ef603bc0ba97ced0b8da0a1db12e00801f0b9fe))
+* **simulator:** run Watch Face Format faces on the desk clock: hasCode detection, the runtime from an emulator, and face-aware complication defaults ([#81](https://github.com/yschimke/android-simulator/issues/81)) ([22103dc](https://github.com/yschimke/android-simulator/commit/22103dcc01253e8f5547a7ebe6593af084cf1227))
+* **simulator:** warm compile checks inherited overloads and platform types ([#91](https://github.com/yschimke/android-simulator/issues/91)) ([5abc305](https://github.com/yschimke/android-simulator/commit/5abc305e3bbde70cf39fef1d29e95e737ff606ad))
+* **simulator:** warm compile watches sources configured outside src/ ([#76](https://github.com/yschimke/android-simulator/issues/76)) ([789c368](https://github.com/yschimke/android-simulator/commit/789c36842d6cf23159781444ef0c140a8c19b8c4))
+
+
+### Performance Improvements
+
+* **simulator:** copy unchanged classes into converted jars without recompressing ([#85](https://github.com/yschimke/android-simulator/issues/85)) ([ab61df8](https://github.com/yschimke/android-simulator/commit/ab61df89d905b211053616ead3fbb4f0e390e4b7))
+
 ## [0.4.0](https://github.com/yschimke/android-simulator/compare/v0.3.0...v0.4.0) (2026-11-28)
 
 
