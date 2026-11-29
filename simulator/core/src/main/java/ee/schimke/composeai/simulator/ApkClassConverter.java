@@ -2017,7 +2017,40 @@ public final class ApkClassConverter {
               int access, String name, String desc, String signature, String[] exceptions) {
             MethodVisitor delegate =
                 super.visitMethod(widen(access), name, desc, signature, exceptions);
+            Type returnType = Type.getReturnType(desc);
             return new MethodVisitor(Opcodes.ASM9, delegate) {
+              /**
+               * Stores and returns of a type nothing provides — an optional shared library the
+               * device lacks, such as the XR extensions R8 merged into common code — get a {@code
+               * checkcast} to that type first. Without it the computed frame holds the value as
+               * {@code Object}, and HotSpot loads the missing type while verifying the class to
+               * check the assignment, failing the whole class (every path through a merged
+               * method). ART soft-fails the method instead; the cast likewise verifies without
+               * loading and resolves only if that path runs, so only it fails, as on a device.
+               */
+              private void castToMissing(Type type) {
+                if (type.getSort() != Type.OBJECT) return;
+                String internal = type.getInternalName();
+                if (hierarchy.isMissing(internal)) {
+                  super.visitTypeInsn(Opcodes.CHECKCAST, internal);
+                }
+              }
+
+              @Override
+              public void visitFieldInsn(
+                  int opcode, String owner, String field, String descriptor) {
+                if (opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC) {
+                  castToMissing(Type.getType(descriptor));
+                }
+                super.visitFieldInsn(opcode, owner, field, descriptor);
+              }
+
+              @Override
+              public void visitInsn(int opcode) {
+                if (opcode == Opcodes.ARETURN) castToMissing(returnType);
+                super.visitInsn(opcode);
+              }
+
               @Override
               public void visitMethodInsn(
                   int opcode, String owner, String method, String descriptor, boolean itf) {
@@ -2279,6 +2312,11 @@ public final class ApkClassConverter {
           // Best-effort cleanup.
         }
       }
+    }
+
+    /** Whether nothing — the APK, its context, the platform or the JDK — provides [name]. */
+    boolean isMissing(String name) {
+      return header(name) == null;
     }
 
     boolean isInterface(String name) {

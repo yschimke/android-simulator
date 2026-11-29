@@ -1031,7 +1031,9 @@ connect` associates with one, Wi-Fi becoming the network. The app's requests:
   `WIFI_SETTINGS`, `WIFI_ADD_NETWORKS`, `BLUETOOTH_SETTINGS`, airplane mode, data usage…), reported
   as a `systemUi` event and, if started for a result, closed with `RESULT_CANCELED`.
 
-**Bluetooth.** The adapter is on unless airplane mode or `bluetooth disable` turned it off; each
+**Bluetooth.** The device declares `android.hardware.bluetooth` and `android.hardware.bluetooth_le`
+(libraries such as Kable check the feature before connecting). The adapter is on unless airplane
+mode or `bluetooth disable` turned it off; each
 change sends `ACTION_STATE_CHANGED` through `TURNING_ON` / `TURNING_OFF`, including the app's own
 `enable()`. `ACTION_REQUEST_ENABLE`, a dialog on a device, is reported as a `bluetoothRequest` event
 and answered by `bluetooth request` `policy` (`accept`, the default; `reject`; `ask`) or `answer`,

@@ -20,6 +20,7 @@ import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -40,6 +41,7 @@ import org.robolectric.shadows.ShadowBluetoothAdapter;
 import org.robolectric.shadows.ShadowBluetoothDevice;
 import org.robolectric.shadows.ShadowBluetoothGatt;
 import org.robolectric.shadows.ShadowBluetoothLeScanner;
+import org.robolectric.shadows.ShadowPackageManager;
 
 /**
  * Bluetooth as an agent stages it: the adapter on or off ({@code ACTION_STATE_CHANGED}, through
@@ -107,7 +109,15 @@ public final class BluetoothSim {
     this.navigator = navigator;
     current = this;
     BluetoothAdapter adapter = adapter();
-    if (adapter != null) lastState = adapter.getState();
+    if (adapter != null) {
+      lastState = adapter.getState();
+      // A device with an adapter declares the radio, as every phone and watch does: libraries
+      // check the feature before the adapter (Kable's connect throws "Bluetooth not supported"
+      // without FEATURE_BLUETOOTH_LE, though its scan works).
+      ShadowPackageManager packages = Shadow.extract(app.getPackageManager());
+      packages.setSystemFeature(PackageManager.FEATURE_BLUETOOTH, true);
+      packages.setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true);
+    }
     // Launched in airplane mode: Bluetooth is off, and comes back when airplane mode ends.
     onBeforeAirplane = true;
   }
