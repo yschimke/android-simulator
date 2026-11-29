@@ -75,11 +75,6 @@ public class CliSession(
   private val readyLock = Object()
   private val tail = ArrayDeque<String>()
 
-  init {
-    daemon("cli-session-out") { read() }
-    if (stderr == null) daemon("cli-session-err") { keepTail() }
-  }
-
   override val apps: List<AppSimulatorApp>
     get() =
       launched?.map { name ->
@@ -196,6 +191,12 @@ public class CliSession(
         if (!process.waitFor(10, TimeUnit.SECONDS)) process.destroyForcibly()
       }
     }
+  }
+
+  // Last of the class's initializers: the readers use all of the state above.
+  init {
+    daemon("cli-session-out") { read() }
+    if (stderr == null) daemon("cli-session-err") { keepTail() }
   }
 
   private fun deviceOf(event: JsonObject): AppSimulatorDevice {
