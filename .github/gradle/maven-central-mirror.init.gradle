@@ -1,0 +1,17 @@
+// CI only (copied into ~/.gradle/init.d by the workflows): Maven Central through Google's mirror
+// first. repo.maven.apache.org answers CI runners 429 Too Many Requests when several builds run at
+// once, which failed builds on downloads that had nothing to do with the change. The mirror is
+// Maven Central's content; what it lacks (androidx and the other google() artifacts) is a 404, and
+// Gradle moves on to the build's own repositories, mavenCentral() included.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+beforeSettings { settings ->
+  settings.pluginManagement.repositories.maven {
+    name = 'MavenCentralMirror'
+    url = mirror
+  }
+  settings.dependencyResolutionManagement.repositories.maven {
+    name = 'MavenCentralMirror'
+    url = mirror
+  }
+}
