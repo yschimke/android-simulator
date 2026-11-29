@@ -560,9 +560,19 @@ public final class Session {
       }
       JSONObject ran = run(name, command);
       if (replies != channel()) {
-        // A peer's command is a device acting, not a step of a script: it is answered now, not
-        // after the control channel's settle and waits.
-        replies.ok(id, ran);
+        // A peer's command is a device acting, not a step of a script: it isn't held by the
+        // control channel's settles and waits. Its own `wait` (or a `settleMs`) still delays its
+        // reply, on the simulator's clock, without holding the control channel either.
+        long delay =
+            name.equals("wait")
+                ? command.optLong("settleMs", command.optLong("ms", 0))
+                : command.optLong("settleMs", 0);
+        if (delay > 0) {
+          Object replyId = id;
+          wakeMain.postDelayed(() -> replies.ok(replyId, ran), delay);
+        } else {
+          replies.ok(id, ran);
+        }
         return;
       }
       JSONObject result =
