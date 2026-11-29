@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.sandbox
+package ee.schimke.composeai.simulator.launch.sandbox
 
 import java.io.File
 import java.io.IOException
@@ -20,10 +20,10 @@ import java.nio.file.attribute.BasicFileAttributes
  * - files going in are written to a directory the app can only read (the shell's inbox), never into
  *   one it can write.
  */
-internal object SandboxFiles {
+public object SandboxFiles {
 
   /** Deletes [root] and everything under it, without following symbolic links. */
-  fun deleteTree(root: File) {
+  public fun deleteTree(root: File) {
     val path = root.toPath()
     if (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return
     Files.walkFileTree(
@@ -53,7 +53,7 @@ internal object SandboxFiles {
    * the host: read by `cat` in a sandbox that sees only [readable], so a link the app made can
    * reach nothing the app could not. [target] is written whole or not at all.
    */
-  fun copyOut(sandbox: Sandbox, readable: Set<File>, source: File, target: File) {
+  public fun copyOut(sandbox: Sandbox, readable: Set<File>, source: File, target: File) {
     val command =
       sandbox.wrap(listOf("cat", "--", source.absolutePath), SandboxPolicy(read = readable))
     target.absoluteFile.parentFile?.mkdirs()

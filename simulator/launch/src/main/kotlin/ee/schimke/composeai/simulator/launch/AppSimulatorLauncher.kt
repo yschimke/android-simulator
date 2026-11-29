@@ -119,7 +119,7 @@ public data class AppSimulatorLaunch(
  * Where a host's simulators come from and how their JVMs are started. The defaults are what the
  * environment says ([AppSimulatorLauncher.HOME_ENV], [AppSimulatorLauncher.JAVA_ENV], the shared
  * cache); a server that runs untrusted APKs passes [processBuilder] to give every child JVM a clean
- * environment, a working directory, or a jail.
+ * environment or a working directory, and [sandbox] to run each in a jail.
  */
 public class AppSimulatorHost(
   /**
@@ -141,7 +141,21 @@ public class AppSimulatorHost(
    * environment, directory and any prefix to the command are the host's to set.
    */
   public val processBuilder: (List<String>) -> ProcessBuilder = { ProcessBuilder(it) },
-)
+  /**
+   * The jail every child JVM runs in, the converter's and each simulator's; null runs them as they
+   * are. [processBuilder] is given the sandboxed command line.
+   */
+  public val sandbox: AppSimulatorSandbox? = null,
+) {
+  /** The host as it was before [sandbox]: kept for binary compatibility. */
+  public constructor(
+    home: File?,
+    java: File?,
+    cacheDir: File?,
+    robolectricDepsDir: File?,
+    processBuilder: (List<String>) -> ProcessBuilder,
+  ) : this(home, java, cacheDir, robolectricDepsDir, processBuilder, null)
+}
 
 /**
  * One app of an [AppSimulatorSession]: its device and its package, and, for one of the app's
@@ -289,6 +303,7 @@ public object AppSimulatorLauncher {
   /** Why a simulator cannot start on this host, or null when it can. */
   public fun unavailableReason(host: AppSimulatorHost = AppSimulatorHost()): String? =
     resolveEnvironment(host = host).second
+      ?: host.sandbox?.unavailableReason()?.let { "the simulator's sandbox cannot run here: $it" }
 
   internal fun resolveEnvironment(
     env: (String) -> String? = System::getenv,
@@ -477,6 +492,7 @@ public object AppSimulatorLauncher {
     val provided = ApkConverter.providedJars(environment.robolectricJars)
     // The CLI's stamp exactly, so an APK either converts serves the other.
     val stamp = ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
+    val sandbox = host.sandbox
     return cache.ensure(apk, stamp) { out, previous ->
       ApkConverter.convert(
         environment.java,
@@ -486,7 +502,11 @@ public object AppSimulatorLauncher {
         environment.androidJar,
         previous,
         provided = provided,
-        processBuilder = host.processBuilder,
+        // dex2jar parses the APK, which may be hostile: in the sandbox, with no network, writing
+        // only its cache entry.
+        processBuilder =
+          if (sandbox == null) host.processBuilder
+          else { command -> host.processBuilder(sandbox.converter(command, out)) },
       )
     }
   }
@@ -505,6 +525,9 @@ public object AppSimulatorLauncher {
   ): AppSimulatorSession {
     val (environment, reason) = resolveEnvironment(host = host)
     checkNotNull(environment) { reason ?: "the simulator is unavailable" }
+    host.sandbox?.unavailableReason()?.let {
+      throw IllegalStateException("the simulator's sandbox cannot run here: $it")
+    }
     val cache = cache(host)
     val held = java.util.concurrent.CopyOnWriteArrayList<Closeable>()
     val hubs = mutableListOf<DataLayerHub>()
@@ -536,6 +559,9 @@ public object AppSimulatorLauncher {
             throw IllegalArgumentException("$it is on ${device.id} twice: one package per app")
           }
       }
+      host.sandbox
+        ?.let { sandboxedLaunchProblem(launch, bundle.size) }
+        ?.let { throw IllegalArgumentException(it) }
       val firsts =
         bundle.indices.filter { i -> bundle.indexOfFirst { it.first == bundle[i].first } == i }
       // Each device's launch app starts now; an install too, unless it waits to be needed. An app's
@@ -621,20 +647,23 @@ public object AppSimulatorLauncher {
                 data = data,
               )
             } ?: emptyMap())
+        val classes = conversion(i).classesJar
+        val jail = host.sandbox?.simulator()?.also { held += it }
         val command =
           command(
             environment = environment,
             launch = launch,
             device = device,
             apk = apk,
-            classes = conversion(i).classesJar,
+            classes = classes,
             hubPort = dataLayer?.port,
             robolectricProperties = robolectric,
-            deviceProperties = deviceProperties,
+            deviceProperties = deviceProperties + jail?.properties.orEmpty(),
           )
         check(!closed.get()) { "the session closed" }
+        val jailed = jail?.wrap(command, extraRead = setOfNotNull(robolectricMavenDir())) ?: command
         val process =
-          host.processBuilder(command).redirectError(ProcessBuilder.Redirect.PIPE).start()
+          host.processBuilder(jailed).redirectError(ProcessBuilder.Redirect.PIPE).start()
         return DeviceProcess(apps[i], process)
       }
       // Converted before any JVM starts, so a slow conversion holds up no running simulator.
@@ -683,6 +712,33 @@ public object AppSimulatorLauncher {
       host.robolectricDepsDir?.absoluteFile?.takeIf(File::isDirectory) ?: robolectricDepsDir(),
       RobolectricAndroidAll.fileName(environment.robolectricJars, sdk),
     )
+
+  /**
+   * Why [launch], of [jvms] simulator JVMs, cannot run sandboxed yet; null when it can. JVMs of one
+   * session meet on the host's loopback (the Data Layer hub, a device's bus), which a sandbox's own
+   * network namespace cannot reach. Pure, for tests.
+   */
+  internal fun sandboxedLaunchProblem(launch: AppSimulatorLaunch, jvms: Int): String? =
+    when {
+      launch.apks.size > 1 ->
+        "a sandboxed launch runs one device yet; a pair's Data Layer hub is on the host's loopback"
+      launch.installs.values.any { it.isNotEmpty() } ->
+        "a sandboxed launch runs one app yet; a device's other apps meet on the host's loopback"
+      jvms > 1 ->
+        "a sandboxed launch runs one process yet; this app declares others (android:process): " +
+          "launch it with oneProcess"
+      else -> null
+    }
+
+  /**
+   * Robolectric's own Maven repository, where its resolver finds `android-all` when no provisioned
+   * directory is named: read-only to a sandboxed simulator, which has no network to download it.
+   */
+  private fun robolectricMavenDir(): File? =
+    (System.getProperty("maven.repo.local")?.let(::File)
+        ?: File(System.getProperty("user.home") ?: ".", ".m2/repository"))
+      .resolve("org/robolectric")
+      .takeIf { it.isDirectory }
 
   /** Offline properties for [dir] when it holds [fileName]; none otherwise. Pure, for tests. */
   internal fun offlineProperties(dir: File?, fileName: String?): Map<String, String> =

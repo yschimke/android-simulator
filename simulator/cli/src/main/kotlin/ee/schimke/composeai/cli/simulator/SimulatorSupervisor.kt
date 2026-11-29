@@ -267,7 +267,7 @@ internal class SimulatorSupervisor(
         SNAPSHOT_TIMEOUT_MS,
       )
     if (backup !is Reply.Ok) {
-      ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+      ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles.deleteTree(dir)
       throw IllegalStateException("the backup failed: $backup")
     }
     // The old simulator is stopped by now: until the new one has the data, the backup set is the
@@ -291,7 +291,7 @@ internal class SimulatorSupervisor(
         restarted + ("backup" to backup.result) + ("backupSet" to JsonPrimitive(dir.path)),
       )
     }
-    ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+    ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles.deleteTree(dir)
     return JsonObject(restarted + ("backup" to backup.result))
   }
 
@@ -321,7 +321,7 @@ internal class SimulatorSupervisor(
       restoreFrom != null && orphanedData?.canonicalFile == restoreFrom.canonicalFile
     orphanedData
       ?.takeIf { it != snapshot && !retryingOrphan }
-      ?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
+      ?.let(ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles::deleteTree)
     orphanedData = null
     if (keepData && snapshot == null && old != null && old.process.isAlive) {
       val dir =
@@ -342,7 +342,7 @@ internal class SimulatorSupervisor(
         snapshot = dir
         kept = saved.result["files"] ?: JsonPrimitive(true)
       } else {
-        ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(dir)
+        ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles.deleteTree(dir)
         log(prefix("compose-preview android-simulator: could not keep the app's data: $saved"))
       }
     }
@@ -397,10 +397,10 @@ internal class SimulatorSupervisor(
         prefix("compose-preview android-simulator: the app's data was not restored: $restoreError"),
       )
     } else {
-      snapshot?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
+      snapshot?.let(ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles::deleteTree)
       // A retry from a kept restore's data succeeded: that temporary copy is done with.
       if (retryingOrphan)
-        restoreFrom?.let(ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles::deleteTree)
+        restoreFrom?.let(ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles::deleteTree)
     }
     launch = next
     val startMs = elapsed(spawnStart)
@@ -514,7 +514,7 @@ internal class SimulatorSupervisor(
   private fun Spare.retire() {
     child.retired = true
     destroyTree(child.process)
-    ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles.deleteTree(slot)
+    ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles.deleteTree(slot)
   }
 
   private fun dropSpare() {

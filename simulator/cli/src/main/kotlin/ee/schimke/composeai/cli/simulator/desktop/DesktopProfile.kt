@@ -1,6 +1,6 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
-import ee.schimke.composeai.cli.simulator.sandbox.SandboxFiles
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

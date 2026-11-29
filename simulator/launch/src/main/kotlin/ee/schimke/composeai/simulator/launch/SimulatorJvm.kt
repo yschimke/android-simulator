@@ -59,6 +59,13 @@ public object SimulatorJvm {
    * Asset Links check. Set it in [AppSimulatorLaunch.properties].
    */
   public const val PROPERTY_ASSET_LINKS: String = "composeai.simulator.assetLinks"
+  /**
+   * The Unix socket of a sandbox's filtering proxy (`SandboxProxy`), which the simulator's
+   * `ProxyRelay` makes the JVM's HTTP and HTTPS proxy.
+   */
+  public const val PROPERTY_PROXY_SOCKET: String = "composeai.simulator.proxySocket"
+  /** The loopback port that relay listens on, where a sandbox shares the host's loopback. */
+  public const val PROPERTY_PROXY_PORT: String = "composeai.simulator.proxyPort"
   public const val PROPERTY_DATALAYER_HUB: String = "composeai.simulator.datalayer.hub"
   public const val PROPERTY_DATALAYER_AGENT: String = "composeai.simulator.datalayer.agent"
   public const val PROPERTY_DATALAYER_NODE: String = "composeai.simulator.datalayer.node"
