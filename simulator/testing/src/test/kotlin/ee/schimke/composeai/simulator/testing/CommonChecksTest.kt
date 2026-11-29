@@ -152,6 +152,18 @@ class CommonChecksTest {
           .toString()
       assertEquals("null", deviceFor("installed"))
       assertEquals("\"phone/other.app\"", deviceFor("permissions"))
+      // A process of its own is named by its process name, whether or not it has spoken yet.
+      val remote =
+        ee.schimke.composeai.simulator.launch.AppSimulatorApp(
+          AppSimulatorDevice.PHONE,
+          "fake.app",
+          "fake.app:remote",
+        )
+      assertEquals(
+        "\"phone/fake.app:remote\"",
+        (session.command(remote, buildJsonObject { put("cmd", "info") }) as JsonObject)["device"]
+          .toString(),
+      )
       // Its `foreground` event put it on screen.
       assertEquals("other.app", session.onScreen(AppSimulatorDevice.PHONE).packageName)
       val deadline = System.currentTimeMillis() + 5000

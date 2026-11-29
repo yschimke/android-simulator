@@ -168,6 +168,10 @@ public class CliSession(
     require(app.device in devices) { "no app $app in this session" }
     // Apps sharing a device are `<device>/<package>` on the control channel, which names each
     // event's app so; the device's own name goes to whichever app is on its screen.
+    // An app's other process is `<device>/<process>`, which the CLI starts on demand when named.
+    app.process?.let {
+      return send(command, "${app.device.id}/$it", timeoutMillis)
+    }
     val name = "${app.device.id}/${app.packageName}"
     if (app.packageName.isEmpty() || name !in appNames)
       return command(app.device, command, timeoutMillis)
