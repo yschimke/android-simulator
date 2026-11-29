@@ -90,6 +90,16 @@ internal class SimulatorSupervisor(
 
   private class Spare(val child: Child, val launch: Launch, val slot: File)
 
+  /**
+   * Called with the simulator JVM's pid each time one becomes the session's: the first, before it
+   * can print its `ready`, and each replacement a restart, `update` or `reload` puts in its place.
+   */
+  @Volatile var onStarted: ((Long) -> Unit)? = null
+
+  /** The running simulator JVM's pid, or null when none is. */
+  val pid: Long?
+    get() = current?.process?.takeIf { it.isAlive }?.pid()
+
   private val worker = Executors.newSingleThreadExecutor { r ->
     Thread(r, "simulator-${device ?: "control"}").apply { isDaemon = true }
   }
@@ -370,6 +380,7 @@ internal class SimulatorSupervisor(
         warm.child
       } else spawn(withData, first = false)
     current = child
+    onStarted?.invoke(child.process.pid())
     val ready =
       try {
         child.ready.get(READY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -531,6 +542,8 @@ internal class SimulatorSupervisor(
     if (!control) builder.redirectInput(ProcessBuilder.Redirect.INHERIT)
     if (hideDisplay) DISPLAY_VARIABLES.forEach(builder.environment()::remove)
     val child = Child(builder.start(), first, standby)
+    // Before its output is read: the session hears of the JVM before anything it prints.
+    if (first) onStarted?.invoke(child.process.pid())
     child.pump()
     return child
   }

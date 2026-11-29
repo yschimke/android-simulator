@@ -600,7 +600,11 @@ simulator.
 Replies are `{"id":…,"ok":true,"result":{…}}` or `{"id":…,"ok":false,"error":"…"}`; an exception
 the app throws while handling a command becomes an error reply, and the simulator keeps running.
 Events arrive unasked: from the CLI, `launch` first (`apps`: each app's name on the channel, as
-`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then `ready`
+`phone`, `watch` or `phone/<package>`, so a client knows which `ready`s to wait for); then, for
+each app whose simulator JVM starts, `started` (`device`: its name, `pid`: the JVM's), again with
+the new `pid` when a `restart`, `update` or `reload` replaces it, and `exited` (`device`, `code`)
+when it ends: an app started on demand (`--apps`) or an app's other process (`phone/<process>`)
+starts only when first needed and can exit while the session goes on; then `ready`
 (once per app, with `info`), `activity` (`resumed` / `newIntent` /
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /

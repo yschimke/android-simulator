@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.testing
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorApp
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -210,6 +211,87 @@ class CommonChecksTest {
         listOf("phone" to "a.b", "phone" to "c.d", "watch" to "w.x"),
         session.apps.map { it.device.id to it.packageName },
       )
+    }
+  }
+
+  @Test
+  fun aCliSessionChargesEachAppWithItsOwnJvmAndFollowsItsStartAndExit() {
+    // As `--pair` with an on-demand app: each app's "JVM" is a child process of the CLI's, named
+    // by `started` (its pid) and `exited`.
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, subprocess, sys
+        def say(m): print(json.dumps(m), flush=True)
+        jvms = {}
+        def start(name):
+            jvms[name] = subprocess.Popen(["sleep", "60"])
+            say({"event": "started", "device": name, "pid": jvms[name].pid})
+        def end(name):
+            jvms[name].kill()
+            say({"event": "exited", "device": name, "code": jvms.pop(name).wait()})
+        say({"event": "launch", "apps": ["phone", "watch", "phone/od.app"]})
+        start("phone")
+        start("watch")
+        say({"event": "ready", "device": "phone", "package": "p.app"})
+        say({"event": "ready", "device": "watch", "package": "w.app"})
+        for line in sys.stdin:
+            c = json.loads(line)
+            if c["cmd"] == "startOnDemand": start("phone/od.app")
+            if c["cmd"] == "startRemote": start("phone/p.app:remote")
+            if c["cmd"] == "endOnDemand": end("phone/od.app")
+            say({"id": c["id"], "ok": True, "result": {}})
+            if c["cmd"] == "quit":
+                for name in list(jvms): end(name)
+                break
+        """
+          .trimIndent(),
+      )
+    CliSession(cli + listOf("--pair", "w.apk"), onEvent = { _, _ -> }).use { session ->
+      assertTrue(session.awaitReady(10_000))
+      val phone = AppSimulatorApp(AppSimulatorDevice.PHONE, "p.app")
+      val watch = AppSimulatorApp(AppSimulatorDevice.WATCH, "w.app")
+      val onDemand = AppSimulatorApp(AppSimulatorDevice.PHONE, "od.app")
+      val remote = AppSimulatorApp(AppSimulatorDevice.PHONE, "p.app", "p.app:remote")
+      fun send(cmd: String) =
+        session.command(AppSimulatorDevice.PHONE, buildJsonObject { put("cmd", cmd) })
+
+      val phonePids = session.pids(phone)
+      val watchPids = session.pids(watch)
+      assertEquals(1, phonePids.size, "$phonePids")
+      assertEquals(1, watchPids.size, "$watchPids")
+      assertTrue(phonePids.intersect(watchPids.toSet()).isEmpty(), "$phonePids $watchPids")
+      assertTrue(session.pids().containsAll(phonePids + watchPids))
+      assertTrue(session.isRunning(phone) && session.isRunning(watch))
+
+      assertEquals(false, session.isRunning(onDemand), "an on-demand app has not started")
+      assertEquals(emptyList(), session.pids(onDemand))
+      assertEquals(false, session.isRunning(remote), "a process not yet asked for")
+      send("startOnDemand")
+      assertTrue(session.isRunning(onDemand))
+      val onDemandPids = session.pids(onDemand)
+      assertEquals(1, onDemandPids.size)
+      assertTrue(onDemandPids.intersect((phonePids + watchPids).toSet()).isEmpty())
+      send("startRemote")
+      assertTrue(session.isRunning(remote))
+      assertEquals(phonePids, session.pids(phone), "the app's process is not the app's")
+      send("endOnDemand")
+      assertEquals(false, session.isRunning(onDemand), "it exited")
+      assertEquals(emptyList(), session.pids(onDemand))
+      assertTrue(session.isRunning(phone))
+    }
+  }
+
+  @Test
+  fun aCliSessionWithoutAppEventsAnswersForTheWholeSession() {
+    CliSession(fakeCli, onEvent = { _, _ -> }).use { session ->
+      assertTrue(session.awaitReady(10_000))
+      val app = AppSimulatorApp(AppSimulatorDevice.PHONE, "fake.app")
+      val lateApp = AppSimulatorApp(AppSimulatorDevice.PHONE, "fake.app", "fake.app:remote")
+      assertTrue(session.isRunning(app) && session.isRunning(lateApp))
+      assertEquals(session.pids(), session.pids(app))
     }
   }
 
