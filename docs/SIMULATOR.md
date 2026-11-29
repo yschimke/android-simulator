@@ -874,11 +874,45 @@ a device stops the app there (`ForegroundServiceDidNotStartInTimeException`). Th
 ### Pickers, sharing and other apps
 
 A device answers some intents with a system app: the documents picker, the photo picker, the
-camera, the share sheet, a browser, a dialer. Those are installed here as packages with intent
-filters and no code (`com.android.documentsui`, `com.android.providers.media.module`,
-`com.android.camera2`, `com.android.intentresolver`, `com.android.browser`, `com.android.dialer`,
-`com.android.email`), so `resolveActivity` and `queryIntentActivities` find them as on a device,
-and the simulator answers in their place.
+camera, the share sheet, a browser, a dialer, Settings. Those are installed here as stand-ins:
+packages with an activity and intent filters but no code, so `resolveActivity` and
+`queryIntentActivities` find them as on a device, and the simulator answers in their place.
+
+| Package | Intents it takes | Answered by |
+| --- | --- | --- |
+| `com.android.documentsui` | `OPEN_DOCUMENT`, `CREATE_DOCUMENT`, `GET_CONTENT`, `OPEN_DOCUMENT_TREE` | a `pick` |
+| `com.android.providers.media.module` | `PICK_IMAGES` | a `pick` |
+| `com.android.camera2` | `IMAGE_CAPTURE` (a `pick`); `VIDEO_CAPTURE`, `STILL_IMAGE_CAMERA`, `VIDEO_CAMERA` | a `pick`, else a handoff |
+| `com.android.intentresolver` | `CHOOSER`, `SEND`, `SEND_MULTIPLE` | a handoff |
+| `com.android.browser` | `VIEW` of `http(s)` | [the browser](#the-browser---browser) |
+| `com.android.dialer` | `DIAL`, `VIEW`, `CALL` of `tel:` | a handoff |
+| `com.android.email` | `SENDTO`, `VIEW` of `mailto:` | a handoff |
+| `com.android.settings` | the `Settings.ACTION_*` screens, with or without a `package:` URI (app details, notification and channel settings, battery optimisation, overlay, exact alarms, all-files access, the app's locale, location, accessibility, …) | a `systemUi` event for the radios' screens and panels and the home and default-apps screens, a handoff for the rest |
+| `com.android.deskclock` | `AlarmClock`'s `SET_ALARM`, `SHOW_ALARMS`, `DISMISS_ALARM`, `SNOOZE_ALARM`, `SET_TIMER`, `SHOW_TIMERS`, `DISMISS_TIMER` | a handoff |
+| `com.android.contacts` | `PICK` of a contact, phone, email or address list; `INSERT` / `INSERT_OR_EDIT` a contact; `VIEW` / `EDIT` / `QUICK_CONTACT` of one; `SHOW_OR_CREATE_CONTACT` of `mailto:` / `tel:` | a handoff |
+| `com.android.messaging` | `SENDTO`, `VIEW` of `sms:`, `smsto:`, `mms:`, `mmsto:` | a handoff |
+| `com.android.calendar` | `INSERT`, `EDIT`, `VIEW` of an event; `VIEW` of `content://com.android.calendar/…` | a handoff |
+| `com.android.gallery3d` | `VIEW` of `image/*`, `video/*`; `PICK` of an image or video | a handoff |
+| `com.google.android.apps.maps` | `VIEW` of `geo:`, `google.navigation:`, `google.streetview:` | a handoff |
+| `com.android.vending` | `VIEW` of `market:` | a handoff |
+
+Which are there follows the device. A watch has Settings, the clock and the first seven; a car
+Settings and the first seven; Contacts, Messages, Calendar, the gallery and Maps are a handheld's
+(phone, glasses' host, XR). Maps needs a Google image (`--image google_apis` or the default
+`google_apis_playstore`), and the Play Store `google_apis_playstore` with Play services installed,
+so an AOSP image's `geo:` and `market:` links resolve to nothing, as on an AOSP emulator, and an
+app has to cope with `ActivityNotFoundException`.
+
+A stand-in is never loaded into the app: nothing of its runs, no class of its is on the app's class
+path, and its component names name no class. A real app wins over one. An APK of the same package
+on the device (`--install`, `--apps`, or the app itself) is installed instead of the stand-in, and
+an intent that another app of the device handles goes to that app (`--install`'s shared
+manifests), so a real clock or contacts app takes its intents once it is installed.
+
+The `startActivity` command (`am start`) starts a stand-in's intent the same way, as if the app on
+screen had started it, and replies with the stand-in that took it
+(`{"systemApp":"com.android.deskclock","intent":{…}}`), rather than failing on the class it does
+not have.
 
 **Pickers.** `OPEN_DOCUMENT` and `GET_CONTENT` (androidx's `OpenDocument`, `OpenMultipleDocuments`,
 `GetContent`), `CREATE_DOCUMENT` (`CreateDocument`), `OPEN_DOCUMENT_TREE` (`OpenDocumentTree`),
@@ -910,9 +944,10 @@ through `DocumentsContract`. `takePersistableUriPermission` is kept, and
 ← {"id":2,"ok":true,"result":{"id":1,"kind":"open","answer":"RESULT_OK","uris":["content://com.android.externalstorage.documents/document/primary%3ADownload%2Finvoice.pdf"],…}}
 ```
 
-**Handoffs.** An intent that only one of those system apps handles (`ACTION_CHOOSER`, `SEND`, a
-`VIEW` of an `http(s)` link where the device has no [browser](#the-browser---browser), `DIAL` /
-`VIEW` of `tel:`, `SENDTO` `mailto:`) goes nowhere, as if the
+**Handoffs.** An intent that only one of those system apps handles and nothing else answers
+(`ACTION_CHOOSER`, `SEND`, a `VIEW` of an `http(s)` link where the device has no
+[browser](#the-browser---browser), `DIAL` / `VIEW` of `tel:`, `SENDTO` `mailto:`, a settings
+screen, an alarm, a contact, a map, …) goes nowhere, as if the
 other app had opened and been closed: a `handoff` event names the `handler` package, the intent
 (a chooser's inner one), its `text`, and each content URI it hands over (`data`, `EXTRA_STREAM`,
 its clip) read through the app's own grant and copied to `/data/local/tmp/handoff/<n>/`, with
