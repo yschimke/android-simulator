@@ -18,6 +18,11 @@ plugins {
   application
 }
 
+// `android-simulator mcp serve` reports this as its `serverInfo.version`.
+tasks.named<Jar>("jar") {
+  manifest { attributes("Implementation-Version" to project.version.toString()) }
+}
+
 application {
   applicationName = "android-simulator"
   mainClass.set("ee.schimke.composeai.cli.simulator.SimulatorMainKt")
