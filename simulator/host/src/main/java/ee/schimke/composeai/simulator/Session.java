@@ -264,6 +264,8 @@ public final class Session {
     this.scriptBrowser = ScriptBrowser.installIfEnabled(app, protocol, navigator, screen::uncovered);
     // --browser device: a browser screen on the device, its page a host Chromium's.
     this.deviceBrowser = DeviceBrowser.installIfEnabled(app, protocol, navigator);
+    // WebView on the host Chromium: its events go to the control channel.
+    if (WebViews.enabled()) WebViews.install(protocol);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -591,6 +593,7 @@ public final class Session {
       case "content":
       case "pick":
       case "browser":
+      case "webview":
       case "assistant":
       case "appfunctions":
       case "setprop":
@@ -953,6 +956,8 @@ public final class Session {
         return pickers.command(c);
       case "browser":
         return browser(c);
+      case "webview":
+        return WebViews.command(c);
       case "settings":
         return device.settings(c);
       case "display":

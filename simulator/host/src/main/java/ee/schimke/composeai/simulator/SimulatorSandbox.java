@@ -177,6 +177,14 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseRemoteConfig.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseAnalytics.class,
                 ee.schimke.composeai.simulator.shadows.firebase.ShadowFirebaseCrashlytics.class);
+    if (WebViews.enabled()) {
+      shadows.addShadowClasses(
+          // WebView on the host Chromium (WebViews): the framework's WebView with a provider of
+          // the simulator's, its cookies and default user agent.
+          ee.schimke.composeai.simulator.shadows.SimulatorShadowWebView.class,
+          ee.schimke.composeai.simulator.shadows.SimulatorShadowCookieManager.class,
+          ee.schimke.composeai.simulator.shadows.SimulatorShadowWebSettings.class);
+    }
     if (imageProfile.supports(
         SystemImageProfile.Capability.CREDENTIAL_MANAGER_PLATFORM, apiLevel)) {
       shadows.addShadowClasses(SimulatorShadowCredentialManager.class);
