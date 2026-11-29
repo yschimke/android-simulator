@@ -114,6 +114,15 @@ class OpenSwimHeadsetTest(unittest.TestCase):
         frames, rest = self.headset.split(rest + b[7:])
         self.assertEqual(([b], b""), (frames, rest))
 
+    def test_a_frame_split_at_any_byte_is_parsed_once(self):
+        request = self.request(1, 36, 2, 4, 1, 3, 4, 0x0A, 4, 4, 8)
+        stream = b"\x00" + request  # a stray byte first, as after a dropped write
+        for cut in range(1, len(stream)):
+            with self.subTest(cut=cut):
+                first, rest = self.headset.split(stream[:cut])
+                second, rest = self.headset.split(rest + stream[cut:])
+                self.assertEqual(([request], b""), (first + second, rest))
+
 
 class OAuthBrowserTest(unittest.TestCase):
     def setUp(self):

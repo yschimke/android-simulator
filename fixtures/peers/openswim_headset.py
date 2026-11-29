@@ -92,7 +92,8 @@ def split(data: bytes) -> tuple[list[bytes], bytes]:
     while True:
         start = data.find(b"\xa5\x5a")
         if start < 0:
-            return frames, b""
+            # A marker split across writes: its A5 starts the next frame.
+            return frames, b"\xa5" if data.endswith(b"\xa5") else b""
         data = data[start:]
         if len(data) < HEADER:
             return frames, data
