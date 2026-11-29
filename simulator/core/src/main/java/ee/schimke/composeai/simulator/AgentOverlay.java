@@ -98,6 +98,31 @@ final class AgentOverlay {
         });
   }
 
+  /** What the layout inspector's pick mode hears from the device window, in device pixels. */
+  interface PickListener {
+    /** The pointer is over ([x], [y]). */
+    void hover(int x, int y);
+
+    /** The person clicked at ([x], [y]): the pick is made. */
+    void picked(int x, int y);
+
+    /** Escape, or the pick was otherwise abandoned. */
+    void cancelled();
+  }
+
+  /**
+   * Starts picking with [listener], or stops with null. While picking, the glass pane takes the
+   * device window's mouse (the app gets no touches) with a crosshair, and Escape cancels; on the
+   * event thread. False when there is no window to pick in yet.
+   */
+  boolean pick(PickListener listener) {
+    if (HEADLESS) return false;
+    Glass pane = glass();
+    if (pane == null) return false;
+    pane.picking(listener);
+    return true;
+  }
+
   /** The command the agent just sent, in a strip at the bottom and in the title. */
   void status(String text) {
     if (!enabled) return;
@@ -157,6 +182,78 @@ final class AgentOverlay {
     boolean round;
     /** The layout inspector's selection, in device pixels; or null. */
     Rectangle highlight;
+
+    private PickListener picker;
+    private final java.awt.event.MouseAdapter pickMouse =
+        new java.awt.event.MouseAdapter() {
+          @Override
+          public void mouseMoved(java.awt.event.MouseEvent e) {
+            PickListener l = picker;
+            Point p = toDevice(e.getPoint());
+            if (l != null && p != null) l.hover(p.x, p.y);
+          }
+
+          @Override
+          public void mouseDragged(java.awt.event.MouseEvent e) {
+            mouseMoved(e);
+          }
+
+          @Override
+          public void mouseClicked(java.awt.event.MouseEvent e) {
+            PickListener l = picker;
+            Point p = toDevice(e.getPoint());
+            if (l == null) return;
+            picking(null);
+            if (p != null) l.picked(p.x, p.y);
+            else l.cancelled();
+          }
+        };
+    private final java.awt.KeyEventDispatcher pickKeys =
+        e -> {
+          if (picker == null || e.getKeyCode() != java.awt.event.KeyEvent.VK_ESCAPE) return false;
+          if (e.getID() == java.awt.event.KeyEvent.KEY_PRESSED) {
+            PickListener l = picker;
+            picking(null);
+            l.cancelled();
+          }
+          return true;
+        };
+
+    /**
+     * Mouse listeners on a glass pane take every mouse event from the window below, which is what
+     * picking wants and nothing else does: they are only here while picking.
+     */
+    void picking(PickListener listener) {
+      PickListener before = picker;
+      picker = listener;
+      if (listener != null && before == null) {
+        addMouseListener(pickMouse);
+        addMouseMotionListener(pickMouse);
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            .addKeyEventDispatcher(pickKeys);
+        setCursor(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.CROSSHAIR_CURSOR));
+      } else if (listener == null && before != null) {
+        removeMouseListener(pickMouse);
+        removeMouseMotionListener(pickMouse);
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            .removeKeyEventDispatcher(pickKeys);
+        setCursor(null);
+      }
+    }
+
+    /** A glass-pane point in device pixels, or null outside the display. */
+    private Point toDevice(Point glassPoint) {
+      Point onPanel = SwingUtilities.convertPoint(this, glassPoint, panel);
+      java.awt.Dimension shown = WindowZoom.shownSize(panel);
+      if (onPanel.x < 0 || onPanel.y < 0 || onPanel.x >= shown.width || onPanel.y >= shown.height) {
+        return null;
+      }
+      double scale = WindowZoom.scaleOf(panel);
+      int width = (int) Math.round(shown.width / scale);
+      int height = (int) Math.round(shown.height / scale);
+      return new Point(
+          WindowZoom.toDevice(onPanel.x, scale, width), WindowZoom.toDevice(onPanel.y, scale, height));
+    }
     private final Timer timer = new Timer(30, e -> tick());
 
     Glass(JPanel panel) {

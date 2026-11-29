@@ -279,6 +279,29 @@ final class Hierarchy {
   }
 
   /** Every node with something to say: text, a description, an id, or an action. */
+  /**
+   * The node drawn at device pixel ([x], [y]): in the top-most window that has a node there, the
+   * deepest one whose bounds hold the point, a later sibling (drawn over an earlier one) first.
+   * Null when no node covers it. [windows] is top-most last, as {@link #snapshot} returns them.
+   */
+  static Node nodeAt(List<Node> windows, int x, int y) {
+    for (int i = windows.size() - 1; i >= 0; i--) {
+      Node found = deepestAt(windows.get(i), x, y);
+      if (found != null) return found;
+    }
+    return null;
+  }
+
+  private static Node deepestAt(Node node, int x, int y) {
+    Rect b = node.bounds;
+    if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) return null;
+    for (int i = node.children.size() - 1; i >= 0; i--) {
+      Node found = deepestAt(node.children.get(i), x, y);
+      if (found != null) return found;
+    }
+    return node;
+  }
+
   static JSONArray flatten(List<Node> windows) {
     JSONArray array = new JSONArray();
     Set<Node> seen = new HashSet<>();
