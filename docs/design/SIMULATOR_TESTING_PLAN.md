@@ -271,6 +271,31 @@ a UI test that signs in through a Custom Tab asks for `device`.
 
 **Depends**: nothing. **Done when**: a Compose UI test in `samples/` attaches a USB device mid-test
 and asserts on the UI.
+**Status**: done in this item's PR. `:simulator-device` (`ee.schimke.composeai:simulator-device`,
+package `ee.schimke.simulator.device`) is a plain JVM library the test APK bundles, with
+`SimulatorDevice`: `usb`, `bluetooth`, `command(cmd, args)` and `shell(line)`.
+- **The channel**: the instrumentation runs in the simulator's JVM, so it is an in-process call.
+  `SimulatorHooks.command(json)` (core) runs a command on the main thread through `Session.run`,
+  as a `--control` line runs, and answers `{"ok", "result" | "error"}` as JSON text. The rule finds
+  it by reflection, so only strings cross between the test's classes and the simulator's, and the
+  library depends on nothing of the simulator's. `org.json` is `compileOnly`: the platform's.
+  Nothing settles after a command (`wait` and `quit` are refused); the test waits with Compose's
+  `waitUntil`. Events don't reach the test; it reads `status()`. Other options were weighed and not
+  taken: `UiAutomation.executeShellCommand` with a JSON line (needs android.jar to compile against
+  and overloads the adb shell translation), or a socket (a second protocol for one process).
+- **Isolation**: the rule detaches USB devices and removes Bluetooth devices it added after each
+  test (every test shares one simulator), unbonding what `connect` bonded first (`remove` leaves
+  a bonded device in `getBondedDevices()`), and skips off the simulator.
+- **The browser**: the mode is fixed when the simulator starts (`ScriptBrowser` / `DeviceBrowser`
+  are installed in `Session`'s constructor), so it can't change mid-run. `SimulatorDevice(browser =
+  "device")` declares what a test needs and fails it, naming `--browser device`, in a run with
+  another mode; the run passes the flag (`--instrument … --browser device`).
+- **The sample**: `samples/usb`, a Compose app listing `UsbManager.getDeviceList()` on
+  `USB_DEVICE_ATTACHED` / `DETACHED`, whose `UsbAttachTest` (2 tests) attaches mid-test and asserts
+  on the UI; it passes with `--instrument --sdk 36` and runs in CI after the unit tests.
+- **Not done**: a Gradle Managed Device taking the browser mode (the managed device is
+  compose-ai-tools' plugin, not this repo's); `--android-test` runs the same `InstrumentationRun`
+  and was not run separately.
 
 ### T8. Shared fixtures
 
@@ -555,6 +580,9 @@ Simulator gaps and app bugs found while doing this work. Fixed ones name their P
 | simulator | two Chromium launchers and DevTools clients (CLI and core) with different discovery orders | fixed, T11 |
 | simulator | Restore Credentials never read the `rp.id`'s Digital Asset Links, so an app whose `assetlinks.json` doesn't list its certificate passes here | fixed, T12 (`--asset-links`, `report` by default) |
 | simulator | car: map and navigation surfaces (`setSurfaceCallback`), `CarIcon` images, `CarHardwareManager` | open |
+| simulator | an instrumentation test had no way to run simulator commands (`UiAutomation.executeShellCommand` reached only the adb shell translation) | fixed, T7 (`SimulatorDevice`) |
+| simulator | the browser mode can't change during a run: a suite that needs `device` for one test runs all of them with it | open |
+| simulator | SIMULATOR.md names `samples/android-instrumented` as the suite CI runs through `simulatorDebugAndroidTest`; this repo has no such sample, and CI ran no instrumented suite before `samples/usb` | open |
 | simulator | every scenario snapshot, and every `expect` with `events.contains`, sent `watchface status`, a command a phone doesn't have | fixed, T6 |
 | simulator | `--browser host` refused `--scenario` | fixed, T6 |
 | simulator | device browser: the toolbar keeps the title the page loaded with; a later `document.title` change doesn't show | open |
