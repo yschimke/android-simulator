@@ -490,6 +490,9 @@ from its `ScreenManager` rather than through the library's serialization, which 
 
 ## The control channel
 
+Tests drive it through the [Python and Kotlin clients](TESTING.md), which add the UI helpers,
+event waits and device peers every app's tests need.
+
 With `--control stdio`, each line on stdin is one JSON command and each line on stdout is one JSON
 object; everything else the app and Robolectric print goes to stderr, and so does anything a native
 library writes to the simulator's stdout (Filament's logger, say). Closing stdin ends the
