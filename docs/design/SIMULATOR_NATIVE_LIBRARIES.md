@@ -258,7 +258,7 @@ versions.
   verifies every archive), adds new upstream versions and built-here versions whose native API is
   unchanged (`watch`), records new releases (`add-release`), and regenerates
   [`host-natives/ANDROIDX.md`](../../host-natives/ANDROIDX.md), the menu of AndroidX artifacts that
-  ship native libraries (`survey`). `host-natives-watch.yml` runs it weekly; `host-natives.yml`
+  ship native libraries (`survey`). `host-natives-watch.yml` runs it weekly; each `host-natives-<recipe>.yml`
   publishes a recipe when its tag is new. Both open their index changes as PRs.
 - **Compatibility.** Every released CLI reads the same file, so a new field must be optional and
   every entry keeps a plain `library`. `HostNativesProvisionTest` parses the index with the first
@@ -312,7 +312,7 @@ This section records the one library built here.
   36 it checks three cases: 1.0.1 with the library matches the framework iterator's segments, 1.0.1
   without it throws `UnsatisfiedLinkError`, and 1.1.0 needs none.
 - **The release line.** Releases follow the library's version, not this repository's:
-  `host-natives-graphics-path-1.0.1`, then `-r2` for the glibc rebuild. `host-natives.yml` builds
+  `host-natives-graphics-path-1.0.1`, then `-r2` for the glibc rebuild. `host-natives-<recipe>.yml` builds
   and verifies every recipe on each change and publishes only tags that don't exist yet. See
   [`RELEASING.md`](../RELEASING.md#the-host-natives-binaries).
 
@@ -383,7 +383,7 @@ to Canvas wherever its GPU renderer does not start, emulators included.
   the host has no EGL, `RenderContextGL` throws `RiveRenderException`, as on a device without
   OpenGL ES, so `rememberRiveWorkerOrNull` returns null instead of the simulator crashing;
   `RenderContextVulkan` always does.
-- **Verification.** `host-natives.yml`'s `verify-rive` jobs (Linux, and macOS on arm64) add the
+- **Verification.** `host-natives-rive.yml`'s `verify-rive` jobs (Linux, and macOS on arm64) add the
   fresh build to a local index and run [`samples/rive`](../../samples/rive) in the simulator
   (`simulator_smoke.py --check rive`): vector animation, embedded images and an embedded font on
   Canvas, each checked for a drawn frame, with a screenshot kept. The same embedded-image file also

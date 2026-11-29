@@ -1,0 +1,47 @@
+name: Host Natives Index
+
+# `host-natives/index.json` is what `compose-preview launch` reads at run time, from main: every
+# archive it names must download, match its sha256 and carry the library it says it does. The
+# archives are pinned by URL and sha256, so they are fetched again only when the index or its
+# tooling changes, and weekly, to catch one that has gone from its host. Building the recipes is
+# their own workflows' (host-natives-<recipe>.yml).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host-natives/index.json'
+      - 'host-natives/index.py'
+      - 'host-natives/test_index.py'
+      - '.github/workflows/host-natives-index.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'host-natives/index.json'
+      - 'host-natives/index.py'
+      - 'host-natives/test_index.py'
+      - '.github/workflows/host-natives-index.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  index:
+    name: Index
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the index tooling
+        run: python3 host-natives/test_index.py -v
+      - name: Check every build in the index
+        run: python3 host-natives/index.py check --online
