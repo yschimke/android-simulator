@@ -107,6 +107,15 @@ class HostBrowserTest {
   }
 
   @Test
+  fun `a popup that redirects at once hands its redirect to the device`() {
+    broker.onEvent(handoff("$base/popup"))
+    nextEvent("open")
+    command("op" to "click", "selector" to "#pop")
+    // The popup's first navigation is the 302: caught only if the popup waits for its listeners.
+    assertEquals("myapp://cb?via=302", startedData())
+  }
+
+  @Test
   fun `an intent link is started as the intent it encodes`() {
     broker.onEvent(handoff("$base/intent"))
     nextEvent("open")
@@ -156,6 +165,9 @@ class HostBrowserTest {
         "/button" to
           """<title>Button</title>
             <button id="go" onclick="location.href='myapp://cb?x=1'">Go</button>""",
+        "/popup" to
+          """<title>Popup</title>
+            <button id="pop" onclick="window.open('/redirect')">Sign in</button>""",
         "/intent" to
           """<title>Intent</title>
             <a href="intent://cb?y=2#Intent;scheme=myapp;package=com.example;end">open the app</a>""",
