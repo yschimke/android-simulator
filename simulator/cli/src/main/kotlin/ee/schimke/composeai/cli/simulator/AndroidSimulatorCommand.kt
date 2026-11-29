@@ -772,6 +772,10 @@ class AndroidSimulatorCommand(
           fail("--play-services takes ${PLAY_SERVICES_STATES.joinToString(" | ")}")
         }
       }
+    val state = runCatching {
+      StateFiles.merge(args.flagValuesAll("--state").map { File(it).absoluteFile })
+    }
+      .getOrElse { fail(it.message ?: "invalid --state") }
     val firebaseProject = args.flagValue("--firebase-project")
     val firebaseEmulator =
       args.flagValue("--firebase-emulator")?.let { spec ->
@@ -974,6 +978,7 @@ class AndroidSimulatorCommand(
         network = network,
         image = image,
         playServices = playServices,
+        state = state,
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
         fontScale = args.flagValue("--font-scale"),
@@ -2206,6 +2211,8 @@ class AndroidSimulatorCommand(
     val image: String? = null,
     /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
     val playServices: String? = null,
+    /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
+    val state: String? = null,
     /** Serialized `--firebase-emulator` spec passed to `:simulator-firebase-emulator`. */
     val firebaseEmulator: String? = null,
     /** Optional `--firebase-project` ID override passed to `:simulator-firebase-emulator`. */
@@ -2490,6 +2497,7 @@ class AndroidSimulatorCommand(
       gradleArguments = args.flagValuesAll("--gradle-arg"),
       stateDir = ProjectTests.stateDir(composeAiCacheDir("simulator"), project, module, variant),
       log = { System.err.println(it) },
+      warmCompile = "--no-warm-compile" !in args,
     )
   }
 
@@ -2907,6 +2915,7 @@ class AndroidSimulatorCommand(
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
+      options.state?.let { properties["composeai.simulator.state"] = it }
       options.firebaseEmulator?.let { properties["composeai.simulator.firebase.emulators"] = it }
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
@@ -3126,6 +3135,11 @@ class AndroidSimulatorCommand(
                               installed (default; SUCCESS, version 25.42.34), none
                               (SERVICE_MISSING), outdated, disabled or invalid, for an
                               app's error paths. With --pair, both devices.
+        --state <file>        Start the device in a known state: a JSON or YAML file whose
+                              keys are control commands and values their arguments
+                              (`auth: {email: ...}`, `battery: {level: 12}`). Repeat to
+                              layer files; a later one wins. Defaults apply to whatever
+                              a file leaves out. See docs/SIMULATOR.md "Device state".
         --firebase-emulator <spec>
                               Connect Firebase SDKs (Auth, Firestore, Realtime Database,
                               Storage, Functions) to a real Firebase Local Emulator Suite:

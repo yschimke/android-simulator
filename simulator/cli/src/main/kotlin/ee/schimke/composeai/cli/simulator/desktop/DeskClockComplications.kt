@@ -59,6 +59,8 @@ internal class DeskClockComplications(
   data class Option(val value: String, val label: String)
 
   @Volatile private var slots: List<Slot> = emptyList()
+  /** Every slot's id, disabled ones too, in the face's order: a WFF default's position is in it. */
+  @Volatile private var allSlotIds: List<Int> = emptyList()
   /** The menu's choices, by slot, as kept in [stateFile]. */
   private val saved: MutableMap<Int, String> = readSaved().toMutableMap()
   /** What each slot was last given, to send only changes. */
@@ -171,16 +173,28 @@ internal class DeskClockComplications(
     val defaults =
       face.complicationSources.map { "${face.packageName}/$it" } + (available - standIns)
     var next = 0
-    return slots.withIndex().associate { (i, slot) ->
+    return slots.associate { slot ->
       val c = choice(slot.id)
+      val own = wffDefault(slot.id)
       val default =
-        if (wff.isNotEmpty() && i < wff.size && wff[i] != null) {
-          wff[i]!!.takeIf { it in available } ?: NONE
-        } else {
-          defaults.getOrNull(next++) ?: NONE
-        }
+        if (own != null) own.takeIf { it in available } ?: NONE
+        else defaults.getOrNull(next++) ?: NONE
       slot.id to if (c == DEFAULT) default else c
     }
+  }
+
+  /**
+   * A WFF slot's own default ([DeskClock.Face.slotDefaults]): by its XML `slotId` where the host
+   * reports the same ids, else by its position among all the face's slots (disabled ones too): a
+   * runtime may number them its own way (Google's adds 10).
+   */
+  private fun wffDefault(slotId: Int): String? {
+    val wff = face.slotDefaults
+    if (wff.isEmpty()) return null
+    val ids = face.slotIds
+    val byId = ids.isNotEmpty() && allSlotIds.isNotEmpty() && allSlotIds.all { it in ids }
+    val index = if (byId) ids.indexOf(slotId) else allSlotIds.indexOf(slotId)
+    return wff.getOrNull(index)
   }
 
   private fun apply() {
@@ -384,9 +398,9 @@ internal class DeskClockComplications(
           put("op", "status")
         },
       ) ?: return emptyList()
-    return (status["slots"] as? JsonArray)
-      .orEmpty()
-      .mapNotNull { it as? JsonObject }
+    val all = (status["slots"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    allSlotIds = all.mapNotNull { it["id"]?.jsonPrimitive?.intOrNull }
+    return all
       .filter { it["enabled"]?.jsonPrimitive?.booleanOrNull != false }
       .mapNotNull { slot ->
         val id = slot["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null

@@ -45,12 +45,44 @@ public class SimulatorShadowUiAutomation extends ShadowUiAutomation {
   private static final List<LinkedBlockingQueue<AccessibilityEvent>> EVENT_QUEUES =
       new CopyOnWriteArrayList<>();
 
-  /** Delivers an {@link AccessibilityEvent} (e.g. a Toast notification) to active waiters. */
+  private static final java.util.Map<SimulatorShadowUiAutomation, UiAutomation.OnAccessibilityEventListener>
+      LISTENERS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  /**
+   * Delivers an {@link AccessibilityEvent} (a view's, through {@link
+   * SimulatorShadowAccessibilityManager}, or a Toast notification) to active waiters and to the
+   * listeners set with {@code setOnAccessibilityEventListener}, each a sealed copy, as a device
+   * hands a service events it can read but not change.
+   */
   public static void postAccessibilityEvent(AccessibilityEvent event) {
     if (event == null) return;
     for (LinkedBlockingQueue<AccessibilityEvent> queue : EVENT_QUEUES) {
-      queue.offer(AccessibilityEvent.obtain(event));
+      queue.offer(sealed(event));
     }
+    UiAutomation.OnAccessibilityEventListener[] listeners;
+    synchronized (LISTENERS) {
+      listeners = LISTENERS.values().toArray(new UiAutomation.OnAccessibilityEventListener[0]);
+    }
+    for (UiAutomation.OnAccessibilityEventListener listener : listeners) {
+      listener.onAccessibilityEvent(sealed(event));
+    }
+  }
+
+  private static AccessibilityEvent sealed(AccessibilityEvent event) {
+    AccessibilityEvent copy = AccessibilityEvent.obtain(event);
+    try {
+      AccessibilityEvent.class.getMethod("setSealed", boolean.class).invoke(copy, true);
+    } catch (ReflectiveOperationException e) {
+      // A platform without the hidden setter: the copy stays writable.
+    }
+    return copy;
+  }
+
+  @Implementation
+  protected void setOnAccessibilityEventListener(
+      UiAutomation.OnAccessibilityEventListener listener) {
+    if (listener == null) LISTENERS.remove(this);
+    else LISTENERS.put(this, listener);
   }
 
   @Implementation

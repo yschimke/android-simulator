@@ -108,6 +108,11 @@ public final class InstrumentationRun {
 
   private static volatile Application activeApp;
 
+  /** The app under test once {@link #start} has run: the tests are under way. */
+  public static Application testsRunning() {
+    return activeApp;
+  }
+
   /** On the main thread, once the simulator loops: declares the test activities, starts the run. */
   static void start(Application app) {
     activeApp = app;

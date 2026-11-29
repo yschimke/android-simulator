@@ -55,6 +55,7 @@ dependencies {
   implementation(libs.ktor.client.okhttp)
   implementation(libs.okhttp)
   implementation(libs.asm.commons)
+  implementation(libs.kotlin.metadata.jvm)
   implementation("org.gradle:gradle-tooling-api:9.9.2")
 
   // `launch --adb`: the emulator gRPC service Android Studio streams the display and input over.

@@ -219,6 +219,13 @@ matches and whose lookups still resolve the same way, and translates the rest. P
 `classesN.dex`, because D8 reshuffles dex files between builds. A three-class edit to Now in Android
 reconverts in 31 s instead of 115 s.
 
+A copied class keeps the bytes the previous jar stored it as, deflated, so only the classes
+translated again are compressed; the relocation pass below copies its unchanged classes the same
+way. Every entry has the same fixed time, so the same classes make the same jar. For Cadence
+(56,446 classes), a two-class edit reconverts in 7 s instead of 15 s, and relocates in 4.3 s
+instead of 12 s; a first conversion takes 84 s instead of 91 s, since dex2jar's intermediate jar
+is no longer compressed.
+
 Pruning never deletes an entry that a conversion holds (`<sha>.lock`) or a running simulator uses
 (`<sha>.inuse`, a shared lock each launch holds): after a conversion the earlier build of the same
 path is removed, the APK's other converter stamps go, and then the least recently used APKs beyond
@@ -540,6 +547,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
+| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `id`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn` and `AuthorizationClient` hand the app, and `SmsRetriever` / FIDO. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold, upright |
@@ -1015,6 +1024,41 @@ services' own dialog for it, and `PackageManager` drops or disables the package.
 sends the `PACKAGE_ADDED` / `CHANGED` / `REMOVED` broadcast a device would; an app that cached an
 earlier answer keeps it. Under `--pair` the simulated Wearable clients still answer an app that
 uses them without checking.
+
+### Device state
+
+Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
+reports a full battery, and so on, but every such default can be replaced. `--state <file>` starts
+the device in a known state; the same document works at run time with the `configure` command, so a
+[scenario](#running-an-apk-in-the-robolectric-simulator) step and a launch share one format.
+
+```yaml
+# signed-out-low-battery.yaml
+schema: android-simulator-state/v1   # optional
+name: signed-out, low battery
+auth:    { signedIn: false, fidoAvailable: false }
+battery: { level: 9, plugged: none }
+pay:     [ { readyToPay: false } ]
+```
+
+Every key but `schema`, `name` and `description` is a control command, and its value that
+command's arguments (one object, or a list applied in order), so there is nothing new to learn and
+whatever a command sets can be preset. The file is JSON or YAML (the subset scenarios use).
+`--state` repeats: files layer in order, each section's entries concatenated, so a shared
+`base.yaml` plus a per-test `low-battery.yaml` composes, and the later file wins where both set a
+field. A section for a command the device lacks (`auth` on an image without Google Play services,
+`widgets` on a watch) is reported on stderr and skipped, so one file can serve several form factors;
+a malformed document or a command that fails stops the launch, so a typo is not a silent default.
+
+The Google Play services and Play Store engines (`auth`, `ads`, `billing`, `blockstore`, `cast`,
+`gmsHome`, `gmsLocation`, `healthConnect`, `maps`, `nearby`, `pay`, `playCore`, `referrer`,
+`scanner`) read their section when they are created, before `Application.onCreate`, so the app's
+first read already sees it: owned purchases, Block Store entries and Health Connect records can be
+there from the start. Each treats its section as its baseline: its `clear` returns to it, not to
+the built-in defaults, so a section cannot itself contain a `clear` (nor, for `auth`, an `sms`).
+Every other section is applied as a command when the session starts. In a Robolectric test, call
+`LaunchState.load(json)` before the engine installs, or send the engine's `command(json)`
+afterwards; `GmsAuth.current().configure(json)` sets the account directly.
 
 ### Home screen and widgets
 
@@ -2343,6 +2387,15 @@ alone:
   fragment arguments: the other fragments' declarations come from that output. The classes go
   where Gradle's compile writes them, all but the module's `.kotlin_module`, which lists every
   file's top-level declarations and must not be replaced by one listing only these.
+- An edit spanning compilations (a library module and its caller, an app and its tests) compiles
+  them in the order their class paths reach into each other, and each later one compiles against
+  what the earlier ones just wrote, ahead of the jars Gradle last built. What the warm compiler
+  wrote since Gradle's last build stays ahead of those jars for the edits after it, and is a
+  friend path (for `internal`) only within its own module.
+- A compilation owns the files its arguments list, and the files under its source sets'
+  directories: an Android module's arguments list only its Java sources, so its `src/main`,
+  `src/<variant>` and `src/<build type>` (and `src/androidTest…` for its tests) are inferred from
+  where it writes.
 - After the build that first shows it the arguments, the compiler starts in the background and
   compiles the module's largest file once, so the first edit does not pay for a cold compiler.
 
@@ -2352,18 +2405,22 @@ Gradle compiles instead, and the reload's `build` says why:
   compile may have cleared its outputs);
 - for a file added or removed, an edit to anything but a `.kt` file (resources, Java, build
   scripts, version catalogs, and every file of `buildSrc/` and included builds) or to a file no
-  compilation seen lists, and for an edit spanning more than one compilation (a library and its
-  caller, which Gradle compiles in order);
+  compilation seen lists, and for compilations whose class paths reach into each other both ways;
 - when the compile fails, so Gradle reports the errors as they are;
-- when an edit changes what other files use: a class's declaration, including Kotlin's own view of
-  it in `@kotlin.Metadata` (nullability, variance, `suspend`, which the JVM descriptors do not
-  show); a non-private member's
-  signature, access or constant value, or a synthetic entry point such as a function's `$default`
-  (its default arguments), removed or changed; a new abstract member, which the other files'
-  implementations lack; a new enum constant, or a new class extending or implementing one of the
-  module's types (a sealed type's new subtype), which an exhaustive `when` in another file does
-  not handle; or a named class removed or renamed (a removed anonymous class, which only its file
-  used, is deleted);
+- when an edit changes what other files use: a class's declaration (its JVM header, and Kotlin's
+  own view of it: supertypes with their type arguments, type parameters, modifiers, enum entries,
+  sealed subclasses); a non-private member's signature, access or constant value, or a synthetic
+  entry point such as a function's `$default` (its default arguments), removed or changed; a
+  non-private declaration as Kotlin sees it in `@kotlin.Metadata` (nullability, generic
+  arguments, `T & Any`, `suspend`, `inline`, contracts, parameter names and which have defaults, which the JVM
+  descriptors do not show) removed or changed; a new abstract member, which the other files'
+  implementations lack; a new overload of a name the class, or for a top-level declaration the
+  package's other files in the module, already had, which a call in another file may now resolve
+  to; a new enum constant, or a new class extending or implementing one of the module's
+  types (a sealed type's new subtype), which an exhaustive `when` in another file does not
+  handle; or a named class removed or renamed (a removed anonymous class, which only its file
+  used, is deleted). Metadata from a Kotlin newer than the simulator's reader counts as changed
+  whenever it differs at all;
 - in a module an annotation processor reads (its compilation includes KSP or kapt output), when
   any declaration, private ones included, or an annotation value changes: the processor's output
   would change with it (Room's `@Query` SQL). Function bodies, which processors never see, still
@@ -2929,9 +2986,12 @@ android-simulator --project . --module app --android-test --tests com.example.Lo
 - The first run builds the app and test APKs (`assemble<Variant>`, `assemble<Variant>AndroidTest`)
   and converts both, as `--instrument` would. They are the run's base, and the fingerprint of the
   class directories they were built from is kept beside it, under `<cache>/simulator/project-tests/`.
-- Each later run compiles the app and its tests in one Gradle build
-  (`compile<Variant>JavaWithJavac`, `compile<Variant>AndroidTestJavaWithJavac`) and diffs both
-  against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
+- Each later run compiles the edit with the [warm compiler](#warm-compile), the app's modules and
+  its tests in order, and otherwise in one Gradle build (`compile<Variant>JavaWithJavac`,
+  `compile<Variant>AndroidTestJavaWithJavac`). What the warm compiler has learned (the
+  compilations' arguments, and what it compiled since Gradle last did) is kept beside the base, so
+  the next run, a process of its own, starts from it; the compiler itself starts cold in each run.
+  `--no-warm-compile` always uses Gradle. Then it diffs both against the base, as `reload` does: the app's changed classes go ahead of its converted jar (its
   relinked resources too, when they changed), and the tests' changed classes over the converted
   test APK's in one jar, which the runner reads its tests from.
 - What only packaging delivers (assets, native libraries, a class removed) rebuilds that APK, and
@@ -2953,6 +3013,16 @@ s the tests. Rebuilding both APKs and running `--instrument` took about 127 s. A
 app function changed in one edit ran from the overlays alone: a new test method, calling a new
 function, passed; changing what the function returns failed it. With nothing changed since the
 base, a run takes 12 s.
+
+With the warm compiler, the same suite's `MainActivityLaunchTest` after its base:
+
+| Edit | Compile | Run |
+| --- | --- | --- |
+| A body in `shared` and its caller's test, with Gradle | 20–42 s | 30–73 s |
+| A new test method | 4.2 s (warm) | 13.9 s |
+| A new function in `shared` and a test calling it (two compilations, in order) | 4.8 s (warm) | 14.3 s |
+| That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
+| Its return type made nullable | Gradle, 22 s | — |
 
 ### Sharding
 
@@ -3059,6 +3129,16 @@ How the pieces fit:
   they slide in. `pressBack` and `pressHome` go where the `key` command sends them: Back to the
   shade, the home screen's sheets (it cancels a widget pin request) or the app's
   `OnBackInvokedCallback`.
+- **Accessibility.** A test that connects `UiAutomation` (`getUiAutomation()`, which
+  `UiDevice.getInstance` calls) turns accessibility on, as the system server does on a device:
+  `AccessibilityManager.isEnabled()` reads true in the app from then on (touch exploration stays
+  off, as without TalkBack), and the `AccessibilityEvent`s views send (clicks, focus, scrolls,
+  window state and content changes, live regions) reach `executeAndWaitForEvent` and the listener
+  UiAutomator sets. So `clickAndWait(Until.newWindow())` returns true when the click opens a
+  window, and `scroll`, `scrollUntil` and `fling` report the end of a list, instead of timing out.
+  Google's Accessibility Test Framework runs unchanged, through Espresso's `AccessibilityChecks`,
+  Compose's `enableAccessibilityChecks()` or on UiAutomation's nodes with a screenshot for its
+  contrast checks; [`samples/accessibility`](../samples/accessibility) covers each.
 - **Which tests run.** As AndroidJUnitRunner's filters: a test whose `@SdkSuppress` (on the
   method, else the class) excludes the simulated API level and code name is left out, as is one
   marked `@RequiresDevice`.
@@ -3135,7 +3215,9 @@ Not yet:
   the device tool's text. Screenshots through
   `DeviceCapture`, and permissions granted with `GrantPermissionRule` are untried. UiAutomator
   searches only the active window (multi-window search needs `AccessibilityWindowInfo`s the
-  simulator does not provide).
+  simulator does not provide), and logs that it cannot verify its service flags, since
+  `UiAutomation.getServiceInfo()` is null. An `AccessibilityEvent`'s `getSource()` is null: it
+  needs a service's connection to the window.
 - A crash on the main thread ends the simulator, as it ends the process on a device; the run then
   reports no summary.
 - `--instrument` is not combined with `--control`, `--pair`, `--install` or `--app`; with

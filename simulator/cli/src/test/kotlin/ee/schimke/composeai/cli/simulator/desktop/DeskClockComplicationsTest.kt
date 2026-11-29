@@ -440,4 +440,66 @@ class DeskClockComplicationsTest {
     )
     c.close()
   }
+
+  private fun wffModel(xml: String, status: String): DeskClockComplications {
+    val slots = DeskClock.slots(xml)
+    return DeskClockComplications(
+      DeskClock.Face(
+        DeskClock.Kind.WFF,
+        "net.example.face",
+        slotDefaults = slots.map { it.second },
+        slotIds = slots.map { it.first ?: -1 },
+      ),
+      { command ->
+        CompletableFuture.completedFuture(
+          if (command["op"]?.jsonPrimitive?.content == "status")
+            Json.parseToJsonElement(status).jsonObject
+          else JsonObject(emptyMap()),
+        )
+      },
+      log = {},
+      weatherPlace = "51.5,-0.12",
+      weather = OpenMeteo { forecast },
+      battery = { null },
+      zone = { ZoneId.of("Europe/London") },
+      is24Hour = true,
+      fahrenheit = false,
+    )
+  }
+
+  private val weatherThenSteps =
+    """
+    <WatchFace><Scene>
+      <ComplicationSlot slotId="1"><DefaultProviderPolicy primaryProvider="com.google.android.apps.weather/x.CWComplicationService"/></ComplicationSlot>
+      <ComplicationSlot slotId="2"><DefaultProviderPolicy primaryProvider="com.fitbit/x.StepsService"/></ComplicationSlot>
+    </Scene></WatchFace>
+    """
+
+  @Test
+  fun `a disabled slot does not shift the defaults of the slots after it`() {
+    // The runtime numbers the slots its own way (here 11, 12) and the weather slot is disabled.
+    val c =
+      wffModel(
+        weatherThenSteps,
+        """{"slots":[{"id":11,"enabled":false,"supportedTypes":[3]},{"id":12,"enabled":true,"supportedTypes":[3]}]}""",
+      )
+    c.start(454)
+    eventually { c.slots().size == 1 }
+    // The steps slot keeps the face's own default: the desktop's weather is not put over it.
+    assertEquals(mapOf(12 to "none"), c.effective())
+    c.close()
+  }
+
+  @Test
+  fun `slots are matched by their xml ids where the host reports the same ids`() {
+    val c =
+      wffModel(
+        weatherThenSteps,
+        """{"slots":[{"id":2,"enabled":true,"supportedTypes":[3]},{"id":1,"enabled":true,"supportedTypes":[3]}]}""",
+      )
+    c.start(454)
+    eventually { c.slots().size == 2 }
+    assertEquals(mapOf(2 to "none", 1 to "weather"), c.effective())
+    c.close()
+  }
 }

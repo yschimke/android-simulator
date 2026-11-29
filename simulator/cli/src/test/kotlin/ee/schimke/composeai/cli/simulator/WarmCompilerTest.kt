@@ -1,7 +1,36 @@
+@file:OptIn(kotlin.contracts.ExperimentalContracts::class)
+
 package ee.schimke.composeai.cli.simulator
 
 import java.io.File
 import java.nio.file.Files
+import kotlin.metadata.ClassKind
+import kotlin.metadata.KmClass
+import kotlin.metadata.KmClassifier
+import kotlin.metadata.KmConstantValue
+import kotlin.metadata.KmContract
+import kotlin.metadata.KmEffect
+import kotlin.metadata.KmEffectExpression
+import kotlin.metadata.KmEffectType
+import kotlin.metadata.KmEnumEntry
+import kotlin.metadata.KmFunction
+import kotlin.metadata.KmPackage
+import kotlin.metadata.KmType
+import kotlin.metadata.KmTypeParameter
+import kotlin.metadata.KmValueParameter
+import kotlin.metadata.KmVariance
+import kotlin.metadata.Modality
+import kotlin.metadata.Visibility
+import kotlin.metadata.isDefinitelyNonNull
+import kotlin.metadata.isNegated
+import kotlin.metadata.isNullCheckPredicate
+import kotlin.metadata.isNullable
+import kotlin.metadata.isSuspend
+import kotlin.metadata.jvm.JvmMetadataVersion
+import kotlin.metadata.jvm.KotlinClassMetadata
+import kotlin.metadata.kind
+import kotlin.metadata.modality
+import kotlin.metadata.visibility
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -377,67 +406,217 @@ class WarmCompilerTest {
     assertNull(compiler.abiChange(out, module), "a library type's subtype")
   }
 
-  /** A class with a `@kotlin.Metadata` whose `d2` (Kotlin's declarations, as strings) is [d2]. */
-  private fun kotlinClass(name: String, vararg d2: String): ByteArray {
+  /** A class [name] whose `@kotlin.Metadata` is [metadata]'s, written as kotlinc writes it. */
+  private fun kotlinClass(name: String, metadata: KotlinClassMetadata): ByteArray {
+    val annotation = metadata.write()
     val writer = ClassWriter(0)
     writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null)
     writer.visitAnnotation("Lkotlin/Metadata;", true).apply {
-      visitArray("d2").apply {
-        d2.forEach { visit(null, it) }
+      visit("k", annotation.kind)
+      visit("mv", annotation.metadataVersion)
+      visitArray("d1").apply {
+        annotation.data1.forEach { visit(null, it) }
         visitEnd()
       }
+      visitArray("d2").apply {
+        annotation.data2.forEach { visit(null, it) }
+        visitEnd()
+      }
+      visit("xi", annotation.extraInt)
       visitEnd()
     }
-    writer
-      .visitMethod(
-        Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC,
-        "value",
-        "()Ljava/lang/String;",
-        null,
-        null,
-      )
-      .visitEnd()
     writer.visitEnd()
     return writer.toByteArray()
   }
 
+  private fun type(name: String, nullable: Boolean = false) =
+    KmType().apply {
+      classifier = KmClassifier.Class(name)
+      isNullable = nullable
+    }
+
+  private fun function(
+    name: String,
+    returns: KmType = type("kotlin/String"),
+    vararg parameters: Pair<String, KmType>,
+    configure: KmFunction.() -> Unit = {},
+  ) =
+    KmFunction(name).apply {
+      returnType = returns
+      visibility = Visibility.PUBLIC
+      parameters.forEach { (n, t) -> valueParameters += KmValueParameter(n).apply { type = t } }
+      configure()
+    }
+
+  private fun file(vararg functions: KmFunction) =
+    KotlinClassMetadata.FileFacade(
+      KmPackage().apply { this.functions += functions },
+      JvmMetadataVersion.LATEST_STABLE_SUPPORTED,
+      0,
+    )
+
+  private fun kotlinClass(
+    kind: ClassKind = ClassKind.CLASS,
+    entries: List<String> = emptyList(),
+    vararg functions: KmFunction,
+  ) =
+    KotlinClassMetadata.Class(
+      KmClass().apply {
+        name = "app/Shape"
+        this.kind = kind
+        visibility = Visibility.PUBLIC
+        modality = Modality.OPEN
+        supertypes += type("kotlin/Any")
+        entries.forEach { kmEnumEntries += KmEnumEntry(it) }
+        this.functions += functions
+      },
+      JvmMetadataVersion.LATEST_STABLE_SUPPORTED,
+      0,
+    )
+
   @Test
-  fun `a nullability change, in Kotlin's metadata, goes to Gradle`() = fixture { root ->
+  fun `Kotlin's own view of a declaration, from its metadata, counts`() = fixture { root ->
     val compiler = compiler(root)
-    fun check(old: ByteArray, new: ByteArray, name: String): String? {
-      File(root, "module").writeClass("$name.class", old)
-      File(root, "out").writeClass("$name.class", new)
+    fun check(old: KotlinClassMetadata, new: KotlinClassMetadata): String? {
+      val name = if (old is KotlinClassMetadata.Class) "app/Shape" else "app/ValueKt"
+      File(root, "module").writeClass("$name.class", kotlinClass(name, old))
+      File(root, "out").writeClass("$name.class", kotlinClass(name, new))
       return compiler.abiChange(File(root, "out"), File(root, "module")).also {
         File(root, "module").deleteRecursively()
         File(root, "out").deleteRecursively()
       }
     }
+    val value = function("value")
+    assertNull(check(file(value), file(function("value"))), "a body edit leaves it as it was")
+
     // `fun value(): String` to `fun value(): String?`: the same JVM descriptor.
-    val change =
+    val nullable =
+      assertNotNull(check(file(value), file(function("value", type("kotlin/String", true)))))
+    assertTrue("app/ValueKt.value changed" in nullable, nullable)
+    assertNotNull(
+      check(
+        file(function("value", type("kotlin/Unit"), "a" to type("kotlin/Int"))),
+        file(function("value", type("kotlin/Unit"), "b" to type("kotlin/Int"))),
+      ),
+      "a renamed parameter, which a named argument elsewhere uses",
+    )
+    assertNotNull(
+      check(file(value), file(function("value") { isSuspend = true })),
+      "now `suspend`",
+    )
+    assertNotNull(check(file(value, function("other")), file(value)), "removed")
+    // `returns(true) implies (x != null)`: callers' smart casts rest on it.
+    val checked = function("isSet", type("kotlin/Boolean"), "x" to type("kotlin/String", true))
+    val contracted =
+      function("isSet", type("kotlin/Boolean"), "x" to type("kotlin/String", true)) {
+        contract =
+          KmContract().apply {
+            effects +=
+              KmEffect(KmEffectType.RETURNS_CONSTANT, null).apply {
+                constructorArguments +=
+                  KmEffectExpression().apply { constantValue = KmConstantValue(true) }
+                conclusion =
+                  KmEffectExpression().apply {
+                    parameterIndex = 1
+                    isNegated = true
+                    isNullCheckPredicate = true
+                  }
+              }
+          }
+      }
+    assertNotNull(check(file(contracted), file(checked)), "a contract removed")
+    val nonNull =
+      KmType().apply {
+        classifier = KmClassifier.TypeParameter(0)
+        isDefinitelyNonNull = true
+      }
+    val plain = KmType().apply { classifier = KmClassifier.TypeParameter(0) }
+    fun generic(returns: KmType) =
+      function("value", returns, "x" to plain) {
+        typeParameters += KmTypeParameter("T", 0, KmVariance.INVARIANT)
+      }
+    assertNotNull(check(file(generic(nonNull)), file(generic(plain))), "`T & Any` to `T`")
+
+    // Added declarations: new tests, new helpers.
+    assertNull(check(file(value), file(value, function("other"))), "a new function")
+    val overload =
       assertNotNull(
         check(
-          kotlinClass("app/ValueKt", "value", "", "String"),
-          kotlinClass("app/ValueKt", "value", "", "String?"),
-          "app/ValueKt",
+          file(value),
+          file(value, function("value", type("kotlin/String"), "x" to type("kotlin/Int"))),
         ),
       )
-    assertTrue("nullability" in change, change)
+    assertTrue("new overload" in overload, overload)
     assertNull(
-      check(
-        kotlinClass("app/ValueKt", "value", "", "String"),
-        kotlinClass("app/ValueKt", "value", "", "String"),
-        "app/ValueKt",
-      ),
-      "a body edit leaves the metadata as it was",
+      check(file(value), file(value, function("hidden") { visibility = Visibility.PRIVATE })),
+      "a private function",
     )
     assertNull(
       check(
-        kotlinClass("app/ComposableSingletons\$HomeKt", "lambda-1"),
-        kotlinClass("app/ComposableSingletons\$HomeKt", "lambda-1", "lambda-2"),
-        "app/ComposableSingletons\$HomeKt",
+        file(value, function("hidden") { visibility = Visibility.PRIVATE }),
+        file(value, function("hidden", type("kotlin/Int")) { visibility = Visibility.PRIVATE }),
       ),
-      "a lambda added to a Compose file's singletons, which only that file uses",
+      "a private function changed",
     )
+
+    assertNull(check(kotlinClass(), kotlinClass(functions = arrayOf(value))), "a new method")
+    val abstract =
+      assertNotNull(
+        check(
+          kotlinClass(),
+          kotlinClass(functions = arrayOf(function("area") { modality = Modality.ABSTRACT })),
+        ),
+      )
+    assertTrue("new abstract member" in abstract, abstract)
+    assertNotNull(
+      check(
+        kotlinClass(ClassKind.ENUM_CLASS, listOf("CIRCLE")),
+        kotlinClass(ClassKind.ENUM_CLASS, listOf("CIRCLE", "SQUARE")),
+      ),
+      "a new enum entry, which an exhaustive `when` elsewhere lacks",
+    )
+  }
+
+  @Test
+  fun `a new top-level overload of another file's function goes to Gradle`() = fixture { root ->
+    val module = File(root, "module")
+    // `pick(Any)` in A.kt; B.kt gains `pick(String)`, which a call `pick("x")` elsewhere now takes.
+    module.writeClass(
+      "app/AKt.class",
+      kotlinClass(
+        "app/AKt",
+        file(function("pick", type("kotlin/Unit"), "x" to type("kotlin/Any"))),
+      ),
+    )
+    module.writeClass("app/BKt.class", kotlinClass("app/BKt", file(function("other"))))
+    File(root, "out")
+      .writeClass(
+        "app/BKt.class",
+        kotlinClass(
+          "app/BKt",
+          file(
+            function("other"),
+            function("pick", type("kotlin/Unit"), "x" to type("kotlin/String")),
+          ),
+        ),
+      )
+    val change = assertNotNull(compiler(root).abiChange(File(root, "out"), module))
+    assertTrue("app/BKt.pick is a new overload" in change, change)
+
+    File(root, "out")
+      .writeClass(
+        "app/BKt.class",
+        kotlinClass("app/BKt", file(function("other"), function("fresh"))),
+      )
+    assertNull(compiler(root).abiChange(File(root, "out"), module), "a name new to the package")
+  }
+
+  @Test
+  fun `a lambda added to a Compose file's singletons is the file's own`() = fixture { root ->
+    val name = "app/ComposableSingletons\$HomeKt"
+    File(root, "module").writeClass("$name.class", kotlinClass(name, file(function("a"))))
+    File(root, "out").writeClass("$name.class", kotlinClass(name, file(function("b"))))
+    assertNull(compiler(root).abiChange(File(root, "out"), File(root, "module")))
   }
 
   @Test
@@ -497,25 +676,105 @@ class WarmCompilerTest {
     )
   }
 
+  private fun compilation(output: String, classpath: List<String>, friend: String? = null) =
+    WarmCompiler.Compilation(
+      File(output),
+      listOfNotNull("-classpath", classpath.joinToString(File.pathSeparator)) +
+        listOfNotNull(friend?.let { "-Xfriend-paths=$it" }),
+      emptySet(),
+      "2.4.21",
+    )
+
   @Test
-  fun `an edit spanning two compilations goes to Gradle`() = fixture { project ->
+  fun `compilations order by what their class paths reach into`() = fixture { root ->
+    val p = root.path
+    val shared =
+      compilation("$p/shared/build/classes/kotlin/android/main", listOf("/libs/compose.jar"))
+    val app =
+      compilation(
+        "$p/app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes",
+        listOf(
+          "$p/shared/build/intermediates/compile_library_classes_jar/androidMain/classes.jar",
+          "$p/app/build/intermediates/compile_r_class_jar/debug/R.jar",
+        ),
+      )
+    val tests =
+      compilation(
+        "$p/app/build/intermediates/built_in_kotlinc/debugAndroidTest/compileDebugAndroidTestKotlin/classes",
+        listOf(
+          "$p/app/build/intermediates/compile_app_classes_jar/debug/classes.jar",
+          "$p/app/build/intermediates/compile_r_class_jar/debugAndroidTest/R.jar",
+        ),
+        friend = "$p/app/build/intermediates/compile_app_classes_jar/debug/classes.jar",
+      )
+
+    // An app's tests after the app, the app after the library its class path holds the jar of;
+    // each compilation's own R.jar is not a dependency.
+    assertEquals(
+      listOf(shared, app, tests),
+      compiler(root).order(listOf(tests, app, shared)),
+    )
+    // What each compiles against, so what goes ahead of its jars: never its tests' classes.
+    val compiler = compiler(root)
+    assertTrue(compiler.reaches(tests, app))
+    assertFalse(compiler.reaches(app, tests), "an app does not compile against its tests")
+    assertTrue(compiler.reaches(app, shared))
+    assertFalse(compiler.reaches(shared, app))
+    assertFalse(compiler.reaches(tests, shared), "not on the tests' class path")
+  }
+
+  @Test
+  fun `what changed since Gradle's jars goes ahead of them, a friend only in its own module`() =
+    fixture { root ->
+      val p = root.path
+      val appOut =
+        File("$p/app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")
+      val sharedOut = File("$p/shared/build/classes/kotlin/android/main")
+      val tests =
+        compilation(
+          "$p/app/build/intermediates/built_in_kotlinc/debugAndroidTest/compileDebugAndroidTestKotlin/classes",
+          listOf("$p/app/build/intermediates/compile_app_classes_jar/debug/classes.jar"),
+          friend = "$p/app/build/intermediates/compile_app_classes_jar/debug/classes.jar",
+        )
+      val staged = File(root, "staged")
+
+      val args =
+        compiler(root)
+          .arguments(
+            tests,
+            listOf(File("$p/app/src/androidTest/kotlin/ATest.kt")),
+            File(root, "out"),
+            ahead = listOf(staged to appOut, sharedOut to sharedOut),
+          )
+
+      val classpath = args[args.indexOf("-classpath") + 1].split(File.pathSeparator)
+      assertEquals(listOf(staged.path, sharedOut.path), classpath.take(2), "ahead of the jars")
+      val friends =
+        args.first { it.startsWith("-Xfriend-paths=") }.removePrefix("-Xfriend-paths=").split(',')
+      assertTrue(staged.path in friends, "the app's classes, as its tests' friend: $friends")
+      assertFalse(sharedOut.path in friends, "another module's internals stay out of reach")
+    }
+
+  @Test
+  fun `what it learned carries over to a later process`() = fixture { project ->
     val home = project.write("shared/src/commonMain/kotlin/Home.kt", "fun Home() {}")
-    val app = project.write("shared/src/appMain/kotlin/App.kt", "fun app() {}")
-    val warm = compiler(project)
-    warm.captured(argumentsLine(project))
-    warm.captured(
-      "w: Kotlin compiler args: -classpath /libs/a.jar -d ${project.path}/app/build/classes " +
-        "-module-name App:app ${app.path} " +
-        "-Xplugin=/cache/kotlin-scripting-compiler-embeddable-2.4.21.jar",
-    )
-    warm.built()
+    val state = File(project, "state/warm.json")
+    val first = compiler(project)
+    first.captured(argumentsLine(project))
+    first.built()
+    first.save(state)
 
+    val later = compiler(project)
+    later.restore(state)
+    assertEquals(first.compilations(), later.compilations())
+    assertEquals(
+      WarmCompiler.Result.Compiled(emptyList(), 0, 0),
+      (later.compile() as WarmCompiler.Result.Compiled).copy(ms = 0),
+      "nothing changed since the build the first process saw",
+    )
     home.writeText("fun Home() { println() }")
-    app.writeText("fun app() { println() }")
-
-    assertTrue(
-      "spans 2 compilations" in assertIs<WarmCompiler.Result.Fallback>(warm.compile()).reason,
-    )
+    val edit = assertIs<WarmCompiler.Result.Fallback>(later.compile())
+    assertTrue("no kotlin-compiler-embeddable" in edit.reason, "an edit it goes on to compile")
   }
 
   @Test
@@ -535,6 +794,45 @@ class WarmCompilerTest {
     // Seen as an edit: it goes on to compile, and finds no compiler in the (empty) Gradle cache.
     val result = assertIs<WarmCompiler.Result.Fallback>(warm.compile())
     assertTrue("no kotlin-compiler-embeddable" in result.reason, result.reason)
+  }
+
+  @Test
+  fun `an Android module's compilation owns its variant's source sets`() {
+    fun roots(output: String) =
+      WarmCompiler.Compilation(File(output), emptyList(), emptySet(), "2.4.21").sourceRoots.map {
+        it.invariantSeparatorsPath.substringAfter("/app/")
+      }
+    assertEquals(
+      listOf("src/main/kotlin", "src/main/java", "src/debug/kotlin", "src/debug/java"),
+      roots("/p/app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"),
+    )
+    assertEquals(
+      listOf(
+        "src/androidTest/kotlin",
+        "src/androidTest/java",
+        "src/androidTestDebug/kotlin",
+        "src/androidTestDebug/java",
+      ),
+      roots(
+        "/p/app/build/intermediates/built_in_kotlinc/debugAndroidTest/compileDebugAndroidTestKotlin/classes",
+      ),
+    )
+    assertTrue("src/demo/kotlin" in roots("/p/app/build/tmp/kotlin-classes/demoDebug"))
+    assertTrue("src/demoDebug/kotlin" in roots("/p/app/build/tmp/kotlin-classes/demoDebug"))
+    assertEquals(
+      listOf("src/main/kotlin", "src/main/java"),
+      roots("/p/app/build/classes/kotlin/main"),
+    )
+
+    val app =
+      WarmCompiler.Compilation(
+        File("/p/app/build/intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes"),
+        emptyList(),
+        setOf(File("/p/app/build/generated/source/buildConfig/debug/BuildConfig.java")),
+        "2.4.21",
+      )
+    assertTrue(app.lists(File("/p/app/src/main/kotlin/ee/App.kt")), "a listed root's file")
+    assertFalse(app.lists(File("/p/app/src/androidTest/kotlin/ee/AppTest.kt")), "its tests'")
   }
 
   @Test
