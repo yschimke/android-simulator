@@ -513,7 +513,9 @@ A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
 number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
 ([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
-is what `hierarchy` and `find` read. `CarContext.startCarApp` is answered as a car's host answers
+is what `hierarchy` and `find` read. As a car's host does, it shows the first 6 rows and places,
+the place list's content limit an app reads from `ConstraintManager` (the car library's default:
+the simulator's host does not answer it), and says on stderr how many it left out. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
 phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
@@ -648,7 +650,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
-| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers |
+| `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
