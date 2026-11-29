@@ -3780,6 +3780,55 @@ With the warm compiler, the same suite's `MainActivityLaunchTest` after its base
 | That function's body changed (the test failed, as it should) | 4.0 s (warm) | — |
 | Its return type made nullable | Gradle, 22 s | — |
 
+### Devices from inside the test
+
+A test plays the devices around the app with `:simulator-device`'s `SimulatorDevice` rule
+(`ee.schimke.composeai:simulator-device`, package `ee.schimke.simulator.device`), on the test APK's
+class path: `androidTestImplementation("ee.schimke.composeai:simulator-device:<version>")`.
+
+```kotlin
+@get:Rule(order = 0) val device = SimulatorDevice()
+@get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+@Test
+fun showsTheDrive() {
+  val name = device.usb.attach(vendorId = 0x0781, productId = 0x5581, product = "Ultra Fit")
+  compose.waitUntil { compose.onAllNodesWithText("Ultra Fit").fetchSemanticsNodes().isNotEmpty() }
+  device.usb.detach(name)
+}
+```
+
+- **`usb`**: `attach` (`vendorId`, `productId`, `product`, `manufacturer`, `serial`,
+  `deviceClass`, `storage` a volume label, `storageDir`, `permission`; returns the device name),
+  `detach`, `policy`, `answer`, `status`: the [`usb` command](#usb-devices-and-removable-storage).
+- **`bluetooth`**: `enable`, `disable`, `connect` (headphones, or `profiles = listOf()` for a
+  serial-port device), `advertise` (a BLE peripheral, with a `gatt` spec), `disconnect`,
+  `remove`, `battery`, `rfcomm`, `status`: the [`bluetooth` command](#network-wi-fi-and-bluetooth).
+- **`command(cmd, args)`** runs any control-channel command (`network`, `notifications`,
+  `clipboard`, …) and returns its result; **`shell(line)`** runs an adb shell line through the
+  [translation](#adb-equivalents). A command that fails throws `SimulatorCommandException` with the
+  simulator's error.
+
+The instrumentation runs in the simulator's JVM, so a command is a call into it, not a socket: the
+rule finds `SimulatorHooks.command` by reflection, which runs the command on the main thread as a
+line of `--control` runs, and answers with its result as JSON text. Nothing waits for the UI to
+settle after it (a `wait` is refused): the test waits for what it expects, with Compose's
+`waitUntil` or Espresso, on its own thread while the main thread keeps looping. Events (`usb`,
+`gatt`, `rfcomm`) are not delivered to the test; it reads state with `status()`. Every test of a
+run shares one simulator, so after each test the rule unplugs what it plugged in through `usb` and
+removes what it connected or advertised through `bluetooth`; `afterTest { … }` adds a cleanup of
+the test's own. On a device or an emulator the rule skips the test (an assumption failure).
+
+**The browser.** An `--instrument` or `--android-test` run starts with `--browser none`, where a
+link or a Custom Tab is a `handoff` and nothing opens. The mode is chosen when the simulator
+starts and does not change during a run, so a test that signs in through a Custom Tab declares
+the mode it needs, `SimulatorDevice(browser = "device")`, and the run passes it:
+`--instrument test.apk --browser device` (or `script`, `host`). In a run with another mode the
+rule fails the test, naming the flag, rather than letting the sign-in hang. `browserMode` reads
+the run's mode.
+
+[`samples/usb`](../samples/usb) attaches USB devices mid-test and asserts on the Compose UI.
+
 ### Sharding
 
 `--shards N` (Gradle: `-PcomposePreview.simulatorShards=N`) runs one suite across N simulators at

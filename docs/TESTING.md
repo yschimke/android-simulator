@@ -99,6 +99,17 @@ A failing test leaves a screenshot and the simulator's stderr tail under `build/
 `SimulatorIntegrationTest` in `:simulator-testing` runs this against a real APK:
 `./gradlew :simulator-testing:test -PsimulatorTestApk=<cadence.apk>`.
 
+## From the app's own androidTest suite
+
+The clients drive the simulator from outside the app. An `androidTest` suite run in the simulator
+(`--instrument`, `--android-test`) is inside it, and plays the devices around the app with
+`:simulator-device`'s `SimulatorDevice` rule (`ee.schimke.composeai:simulator-device`):
+`device.usb.attach(…)`, `device.bluetooth.connect(…)`, `device.command("network", …)` mid-test,
+then Compose or Espresso assertions on what the app shows. It needs nothing but the test APK's
+dependency; on a device or an emulator it skips the test.
+[SIMULATOR.md](SIMULATOR.md#devices-from-inside-the-test) has the details, and
+[`samples/usb`](../samples/usb) a suite.
+
 ## Laying out an app's simulator tests
 
 ```

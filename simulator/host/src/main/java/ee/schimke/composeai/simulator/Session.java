@@ -234,6 +234,7 @@ public final class Session {
     SimulatorHooks.setWearKeyInterceptor(WearSystemUi::intercepts);
     SimulatorHooks.setCycleNowHandler(Session::cycleNow);
     SimulatorHooks.setShellHandler(Session::shell);
+    SimulatorHooks.setCommandHandler(Session::inProcess);
     SimulatorHooks.setTouchpadHandler(Session::windowTouchpad);
     this.navigator = new Navigator(app, protocol);
     this.display = new DeviceDisplay(app, navigator);
@@ -2009,6 +2010,45 @@ public final class Session {
       return session.run(command.getString("cmd"), command).toString() + "\n";
     } catch (Throwable t) {
       return "/system/bin/sh: " + line + ": " + t.getMessage() + "\n";
+    }
+  }
+
+  /**
+   * A control-channel command from code in this process ({@link SimulatorHooks#command}): an
+   * instrumentation test's {@code SimulatorDevice} rule. It runs as a line of {@code --control}
+   * runs, a {@code shell} line translated first, but its answer is not held for a settle: the test
+   * waits for what it expects itself (Compose's {@code waitUntil}, Espresso's idling), on its own
+   * thread, while the main thread keeps looping. On the main thread.
+   */
+  static String inProcess(String json) {
+    Session session = current;
+    try {
+      if (session == null) throw new IllegalStateException("no simulator session");
+      JSONObject command = new JSONObject(json);
+      String name = command.getString("cmd");
+      if (name.equals("shell")) {
+        command = shellCommand(command);
+        name = command.getString("cmd");
+        if (name.equals("shell")) throw new IllegalArgumentException("shell inside shell");
+      }
+      switch (name) {
+        case "quit":
+        case "wait":
+          throw new IllegalArgumentException(
+              name + " is not run from a test: the test's own thread waits, and the run ends"
+                  + " with its last test");
+        default:
+          break;
+      }
+      session.overlay.status(summary(name, command));
+      JSONObject result = session.run(name, command);
+      return new JSONObject().put("ok", true).put("result", result).toString();
+    } catch (Throwable t) {
+      try {
+        return new JSONObject().put("ok", false).put("error", describe(t)).toString();
+      } catch (JSONException e) {
+        return "{\"ok\":false,\"error\":\"" + t.getClass().getName() + "\"}";
+      }
     }
   }
 
