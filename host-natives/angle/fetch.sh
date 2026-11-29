@@ -7,8 +7,7 @@
 #
 # A release holds angle-macos-arm64.tar.gz. Releases from before Intel Macs were dropped hold
 # angle-macos-universal.tar.gz instead (arm64 + x86_64), which serves arm64 just as well: fetch.sh
-# takes whichever the release's SHA256SUMS lists. While this revision's release is not out yet,
-# angle.properties' `fallback` names an earlier release of the same commit to take instead.
+# takes whichever the release's SHA256SUMS lists.
 #
 # HOST_NATIVES_ANGLE_SOURCE=1 always builds from source. The release is looked up in
 # $GITHUB_REPOSITORY (yschimke/android-simulator by default).
@@ -19,7 +18,6 @@ out="$1"
 prop() { sed -n "s/^$1=//p" "$here/angle.properties"; }
 commit="$(prop commit)"
 tag="angle-${commit:0:12}-$(prop revision)"
-fallback="$(prop fallback)"
 
 if [[ -f "$out/.angle-tag" && "$(cat "$out/.angle-tag")" == "$tag" ]]; then
   echo "host-natives: ANGLE $tag already in $out" >&2
@@ -31,13 +29,11 @@ if [[ "${HOST_NATIVES_ANGLE_SOURCE:-}" != 1 ]]; then
   trap 'rm -rf "$tmp"' EXIT
   repo="https://github.com/${GITHUB_REPOSITORY:-yschimke/android-simulator}/releases/download"
   release=""
-  for candidate in "$tag" $fallback; do
-    if curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$repo/$candidate/SHA256SUMS"; then
-      release="$candidate"
-      break
-    fi
-    echo "host-natives: no release $candidate yet" >&2
-  done
+  if curl -fsSL --retry 3 -o "$tmp/SHA256SUMS" "$repo/$tag/SHA256SUMS"; then
+    release="$tag"
+  else
+    echo "host-natives: no release $tag yet" >&2
+  fi
   if [[ -n "$release" ]]; then
     asset=""
     for name in angle-macos-arm64.tar.gz angle-macos-universal.tar.gz; do
