@@ -58,6 +58,17 @@ public class SandboxProxy(
   private val ports: Set<Int>? = null,
 ) : AutoCloseable {
 
+  /**
+   * An HTTP proxy's Unix socket every connection goes out through instead, as `CONNECT host:port`
+   * by name (plain `http://` too, tunnelled to port 80): for a host with no network or name
+   * resolution of its own, a guest VM whose one link out is this socket. Names are not resolved
+   * here, so [blockPrivateNetworks] can only refuse an address literal; that proxy refuses private
+   * and local addresses by what the names resolve to. [allow] and [ports] are checked here first.
+   * It replaces [proxies]. Set only by the constructor that takes it, so the primary constructor
+   * and its default-argument form keep their published signatures.
+   */
+  private var upstream: File? = null
+
   /** The proxy as it was before [ports]: kept for binary compatibility. */
   public constructor(
     socket: File,
@@ -67,6 +78,20 @@ public class SandboxProxy(
     proxies: ProxySelector?,
     blockPrivateNetworks: Boolean,
   ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, null)
+
+  /** A proxy whose connections all go out through [upstream]. */
+  public constructor(
+    socket: File,
+    allow: Set<String> = emptySet(),
+    hostPorts: Set<Int> = emptySet(),
+    onBlocked: (String) -> Unit = {},
+    proxies: ProxySelector? = ProxySelector.getDefault(),
+    blockPrivateNetworks: Boolean = false,
+    ports: Set<Int>? = null,
+    upstream: File?,
+  ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, ports) {
+    this.upstream = upstream
+  }
 
   /** Per host the app asked for: connections made, and refused. */
   public class HostStats {
@@ -234,7 +259,7 @@ public class SandboxProxy(
       if (connect) {
         back.start()
         runCatching { input.copyTo(remote.output) }
-        runCatching { remote.socket.shutdownOutput() }
+        runCatching { remote.shutdownOutput() }
       } else {
         // Exactly one request, its body by its own framing, and `Connection: close`: the client's
         // later bytes are never passed on, so a second request on the same connection, for a host
@@ -271,14 +296,65 @@ public class SandboxProxy(
   }
 
   /** A connection to [host]:[port], through the host's own proxy when it has one. */
-  private class Upstream(val socket: Socket, val viaProxy: Boolean) : AutoCloseable {
-    val input: InputStream = socket.getInputStream()
-    val output: OutputStream = socket.getOutputStream()
+  private class Upstream(
+    val input: InputStream,
+    val output: OutputStream,
+    val viaProxy: Boolean,
+    private val halfClose: () -> Unit,
+    private val closer: AutoCloseable,
+  ) : AutoCloseable {
+    constructor(
+      socket: Socket,
+      viaProxy: Boolean,
+    ) : this(
+      socket.getInputStream(),
+      socket.getOutputStream(),
+      viaProxy,
+      socket::shutdownOutput,
+      socket,
+    )
 
-    override fun close() = socket.close()
+    fun shutdownOutput() = halfClose()
+
+    override fun close() = closer.close()
+  }
+
+  /**
+   * A tunnel to [host]:[port] through [upstream], asked for by name: this host resolves nothing.
+   * Its refusal (`403`, a host off its own list or a private address) is a refusal here too.
+   */
+  private fun viaUpstream(upstream: File, host: String, port: Int): Upstream {
+    val channel =
+      java.nio.channels.SocketChannel.open(StandardProtocolFamily.UNIX).apply {
+        connect(UnixDomainSocketAddress.of(upstream.toPath()))
+      }
+    try {
+      val input = ChannelStreams.input(channel)
+      val output = ChannelStreams.output(channel)
+      output.write(
+        "CONNECT ${authority(host, port)} HTTP/1.1\r\nHost: ${authority(host, port)}\r\n\r\n"
+          .toByteArray(),
+      )
+      output.flush()
+      val status = readHead(input)?.lineSequence()?.firstOrNull().orEmpty()
+      if (!status.matches(Regex("HTTP/1\\.[01] 200.*"))) {
+        channel.close()
+        val code = status.split(' ').getOrNull(1)
+        throw if (code == "403") Refused("the egress proxy refused $host:$port")
+        else IOException("the egress proxy answered: $status")
+      }
+      return Upstream(input, output, false, { channel.shutdownOutput() }, channel)
+    } catch (e: IOException) {
+      runCatching { channel.close() }
+      throw e
+    }
   }
 
   private fun open(host: String, port: Int, tunnel: Boolean): Upstream {
+    // No resolution here: the upstream's host does it, and refuses what it must.
+    upstream?.let {
+      return viaUpstream(it, host, port)
+    }
     val proxy =
       proxies
         ?.select(URI(if (tunnel) "https" else "http", null, host, port, null, null, null))

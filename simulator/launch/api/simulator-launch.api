@@ -172,6 +172,8 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Pro
 	public fun <init> ()V
 	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;Z)V
 	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;)V
+	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Z
 	public final fun component3 ()Lkotlin/jvm/functions/Function1;
@@ -185,6 +187,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Pro
 	public final fun getBlockPrivateNetworks ()Z
 	public final fun getOnRefused ()Lkotlin/jvm/functions/Function1;
 	public final fun getPorts ()Ljava/util/Set;
+	public final fun getUpstream ()Ljava/io/File;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -434,6 +437,8 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy : 
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;Z)V
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;)V
 	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;Ljava/io/File;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun getHosts ()Ljava/util/Map;
 	public final fun getSocket ()Ljava/io/File;

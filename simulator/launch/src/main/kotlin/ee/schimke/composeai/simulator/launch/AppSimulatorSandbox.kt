@@ -36,6 +36,48 @@ public sealed class AppSimulatorNetwork {
     /** With an empty [allowHosts], every public host. */
     public val anyHost: Boolean = false,
   ) : AppSimulatorNetwork() {
+    /**
+     * An HTTP proxy's Unix socket that every allowed connection goes out through, as a `CONNECT
+     * host:port` by name: for a host with no network of its own (a guest VM whose only link out is
+     * this socket, bridged to its host). That proxy resolves names and is the one to refuse private
+     * and local addresses; this one still refuses every host off [allowHosts] and every port off
+     * [ports] before asking it. Null goes out directly.
+     *
+     * Set only by the constructor that takes it, and outside the primary constructor so that the
+     * primary one, its default-argument form and `copy` keep their published signatures. `copy`
+     * therefore drops it: build a network with an upstream from that constructor.
+     */
+    public var upstream: File? = null
+      private set
+
+    /** A network whose allowed connections go out through [upstream]. */
+    public constructor(
+      allowHosts: Set<String> = emptySet(),
+      blockPrivateNetworks: Boolean = true,
+      onRefused: (String) -> Unit = {},
+      ports: Set<Int> = WEB_PORTS,
+      anyHost: Boolean = false,
+      upstream: File?,
+    ) : this(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost) {
+      this.upstream = upstream
+    }
+
+    override fun equals(other: Any?): Boolean =
+      other is Proxy &&
+        allowHosts == other.allowHosts &&
+        blockPrivateNetworks == other.blockPrivateNetworks &&
+        onRefused == other.onRefused &&
+        ports == other.ports &&
+        anyHost == other.anyHost &&
+        upstream == other.upstream
+
+    override fun hashCode(): Int =
+      listOf(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost, upstream).hashCode()
+
+    override fun toString(): String =
+      "Proxy(allowHosts=$allowHosts, blockPrivateNetworks=$blockPrivateNetworks, ports=$ports, " +
+        "anyHost=$anyHost, upstream=$upstream)"
+
     init {
       require(allowHosts.isNotEmpty() || anyHost) {
         "a proxy network names the hosts it allows (or says anyHost); AppSimulatorNetwork.None " +
@@ -139,6 +181,7 @@ public class AppSimulatorSandbox(
             onBlocked = it.onRefused,
             blockPrivateNetworks = it.blockPrivateNetworks,
             ports = it.ports,
+            upstream = it.upstream,
           )
           .start()
       }

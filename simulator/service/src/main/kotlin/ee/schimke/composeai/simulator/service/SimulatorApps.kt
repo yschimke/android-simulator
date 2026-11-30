@@ -67,6 +67,14 @@ data class SimulatorAppConfig(
    * peripherals, the battery, a location fix, permissions. The `--state` format; null for none.
    */
   val fixture: JsonObject? = null,
+  /**
+   * The hosts this app may reach, exactly or as a suffix after a dot (`example.com` takes
+   * `api.example.com`), at ports 80 and 443 only, through its jail's filtering proxy. Empty (the
+   * default) leaves the app on the runner's own network, which is none where the runner has none. A
+   * runner reaches them through its egress proxy (`SIM_EGRESS_PROXY`), which has its own list: a
+   * host off that one is refused there too. Needs a [network] other than `offline`.
+   */
+  val allowHosts: List<String> = emptyList(),
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
@@ -74,6 +82,17 @@ data class SimulatorAppConfig(
     if ((description?.length ?: 0) > 500) return "description is longer than 500 characters"
     if (access !in ACCESS_LEVELS) return "access must be one of $ACCESS_LEVELS"
     if (network !in NETWORK_MODES) return "network must be one of $NETWORK_MODES"
+    if (allowHosts.size > MAX_ALLOW_HOSTS)
+      return "allowHosts lists more than $MAX_ALLOW_HOSTS hosts"
+    allowHosts
+      // The last label has a letter: `10.0.0.5` is an address, not a name.
+      .firstOrNull { !ALLOW_HOST.matches(it) || it.substringAfterLast('.').none(Char::isLetter) }
+      ?.let {
+        return "allowHosts entry '$it' is not a lower-case host name (example.com)"
+      }
+    if (allowHosts.isNotEmpty() && network == "offline") {
+      return "allowHosts needs a network other than offline: the app would think it has none"
+    }
     if (maxSessionMinutes !in 1..MAX_SESSION_MINUTES) {
       return "maxSessionMinutes must be 1..$MAX_SESSION_MINUTES"
     }
@@ -92,6 +111,11 @@ data class SimulatorAppConfig(
     val NETWORK_MODES = listOf("offline", "wifi", "cellular", "ethernet", "vpn", "captive")
 
     const val MAX_SESSION_MINUTES = 120
+
+    const val MAX_ALLOW_HOSTS = 20
+
+    /** A DNS name of two labels or more: no address literal, no wildcard, no port. */
+    val ALLOW_HOST = Regex("""[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+""")
   }
 }
 

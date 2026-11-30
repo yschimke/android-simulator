@@ -461,4 +461,128 @@ class SandboxProxyTest {
     for (address in own) assertTrue(SandboxProxy.isLocalInterface(address), "$address")
     assertTrue(!SandboxProxy.isLocalInterface(java.net.InetAddress.getByName("8.8.8.8")))
   }
+
+  /**
+   * An egress proxy on a Unix socket, as a guest's bridge to its host is: records each request
+   * line, refuses `refused.test` with 403, and otherwise tunnels to an echo that answers each line.
+   */
+  private fun egress(seen: MutableList<String>): File {
+    val path = File(dir, "egress.sock")
+    val server =
+      java.nio.channels.ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
+        bind(UnixDomainSocketAddress.of(path.toPath()))
+      }
+    thread(isDaemon = true) {
+      while (server.isOpen) {
+        val channel = runCatching { server.accept() }.getOrNull() ?: break
+        thread(isDaemon = true) {
+          channel.use {
+            val input = ChannelStreams.input(it)
+            val output = ChannelStreams.output(it)
+            val head = SandboxProxy.readHead(input) ?: return@thread
+            val line = head.lineSequence().first()
+            seen += line
+            if (line.startsWith("CONNECT refused.test")) {
+              output.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".toByteArray())
+              return@thread
+            }
+            output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+            output.flush()
+            val reader = input.bufferedReader()
+            while (true) {
+              val next = reader.readLine() ?: break
+              output.write("echo $next\n".toByteArray())
+              output.flush()
+            }
+          }
+        }
+      }
+    }
+    return path
+  }
+
+  @Test
+  fun `with an upstream, every tunnel goes through it by name, and nothing resolves here`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = egress(seen)
+    // blockPrivateNetworks resolves every name itself without an upstream; with one it must not:
+    // a guest has no DNS, and `nowhere.invalid` resolves nowhere.
+    SandboxProxy(
+        File(dir, "u.sock"),
+        allow = setOf("nowhere.invalid"),
+        proxies = null,
+        blockPrivateNetworks = true,
+        ports = setOf(443),
+        upstream = upstream,
+      )
+      .start()
+      .use { proxy ->
+        client(proxy.socket).use { channel ->
+          val out = ChannelStreams.output(channel)
+          val reader = ChannelStreams.input(channel).bufferedReader()
+          out.write("CONNECT api.nowhere.invalid:443 HTTP/1.1\r\n\r\n".toByteArray())
+          assertEquals("HTTP/1.1 200 Connection Established", reader.readLine())
+          reader.readLine()
+          out.write("hello\n".toByteArray())
+          assertEquals("echo hello", reader.readLine())
+        }
+        assertEquals(1L, proxy.hosts["api.nowhere.invalid"]?.connections)
+      }
+    assertEquals(listOf("CONNECT api.nowhere.invalid:443 HTTP/1.1"), seen.toList())
+  }
+
+  @Test
+  fun `with an upstream, the allow list and ports are still checked here first`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = egress(seen)
+    SandboxProxy(
+        File(dir, "v.sock"),
+        allow = setOf("allowed.test", "refused.test"),
+        proxies = null,
+        blockPrivateNetworks = true,
+        ports = setOf(443),
+        upstream = upstream,
+      )
+      .start()
+      .use { proxy ->
+        fun ask(target: String): String =
+          client(proxy.socket).use { channel ->
+            ChannelStreams.output(channel).write("CONNECT $target HTTP/1.1\r\n\r\n".toByteArray())
+            ChannelStreams.input(channel).bufferedReader().readLine().orEmpty()
+          }
+        assertTrue(ask("elsewhere.test:443").startsWith("HTTP/1.1 403"), "off the list")
+        assertTrue(ask("allowed.test:25").startsWith("HTTP/1.1 403"), "off the ports")
+        assertTrue(ask("10.0.0.5:443").startsWith("HTTP/1.1 403"), "a private literal")
+        assertTrue(ask("refused.test:443").startsWith("HTTP/1.1 403"), "the upstream's refusal")
+        assertEquals(1L, proxy.hosts["refused.test"]?.refused)
+      }
+    // Only the one the list allows reached the upstream.
+    assertEquals(listOf("CONNECT refused.test:443 HTTP/1.1"), seen.toList())
+  }
+
+  @Test
+  fun `with an upstream, a plain request is tunnelled to port 80 and sent in origin form`() {
+    val seen = CopyOnWriteArrayList<String>()
+    val upstream = egress(seen)
+    SandboxProxy(
+        File(dir, "w.sock"),
+        allow = setOf("allowed.test"),
+        proxies = null,
+        upstream = upstream,
+      )
+      .start()
+      .use { proxy ->
+        client(proxy.socket).use { channel ->
+          ChannelStreams.output(channel)
+            .write(
+              "GET http://allowed.test/path?q=1 HTTP/1.1\r\nHost: allowed.test\r\n\r\n"
+                .toByteArray(),
+            )
+          // The echo answers the request line, as the origin server would see it.
+          val reader = ChannelStreams.input(channel).bufferedReader()
+          assertEquals("echo GET /path?q=1 HTTP/1.1", reader.readLine())
+        }
+      }
+    assertEquals(listOf("CONNECT allowed.test:80 HTTP/1.1"), seen.toList())
+  }
 }
