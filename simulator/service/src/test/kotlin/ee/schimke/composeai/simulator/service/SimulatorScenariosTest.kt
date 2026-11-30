@@ -76,4 +76,32 @@ class SimulatorScenariosTest {
     assertTrue("includes" in e.message!!, e.message)
     assertTrue(System.nanoTime() - started < 5_000_000_000, "refused before it was walked")
   }
+
+  @Test
+  fun `a last sleep the deadline cuts short fails the run`() {
+    val transport =
+      object : ScenarioRunner.Transport {
+        override fun awaitReady(expectedDevices: Int, timeoutMs: Long) = Unit
+
+        override fun send(command: JsonObject, timeoutMs: Long) =
+          JsonObject(mapOf("ok" to JsonPrimitive(true)))
+
+        override fun events(): List<JsonObject> = emptyList()
+
+        override fun close() = Unit
+      }
+    val spec = ScenarioRunner.parseScenario("""{"steps": [{"sleep": 10000}]}""", files = false)
+    val dir = Files.createTempDirectory("scenario").toFile()
+    val deadline = System.currentTimeMillis() + 100
+    val report =
+      ScenarioRunner.execute(
+        spec,
+        dir,
+        transport,
+        remainingMillis = { deadline - System.currentTimeMillis() },
+      )
+    assertTrue(!report.passed, "${report.steps}")
+    assertTrue("out of time" in report.steps.single().error.orEmpty(), "${report.steps}")
+    dir.deleteRecursively()
+  }
 }

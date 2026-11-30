@@ -498,4 +498,34 @@ class SimulatorSessionsTest {
     assertEquals(SimulatorStage.PAUSED, s.stage)
     assertEquals(0, s.inFlight.get())
   }
+
+  @Test
+  fun `traffic while a session boots is answered, not dropped`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        responders =
+          kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"once": true, "on": {"event": "gatt"}, "send": [{"cmd": "battery", "level": 50}]}]""",
+          ) as kotlinx.serialization.json.JsonArray,
+      ),
+    )
+    val s = start()
+    val process = processOf(s)
+    assertTrue(s.stage.booting || s.stage == SimulatorStage.QUEUED, "${s.stage}")
+    process.emit(
+      SimulatorDevice.PHONE,
+      kotlinx.serialization.json.Json.parseToJsonElement("""{"event":"gatt"}""")
+        as kotlinx.serialization.json.JsonObject,
+    )
+    fun answered() =
+      runtime.commands.any {
+        it.sessionId == s.id && (it.command["cmd"] as JsonPrimitive).content == "battery"
+      }
+    repeat(200) { if (!answered()) Thread.sleep(10) }
+    assertTrue(answered(), "answered while booting")
+    boot(s)
+    assertEquals(0, s.inFlight.get())
+  }
 }

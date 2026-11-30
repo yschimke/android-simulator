@@ -330,7 +330,10 @@ object ScenarioRunner {
             ((waitEl as? JsonObject)?.let { (it["wallMs"] as? JsonPrimitive)?.longOrNull ?: 0L }
               ?: 0L)
         if (wallMs > 0L) {
-          Thread.sleep(minOf(wallMs, remainingMillis().coerceAtLeast(0)))
+          val left = remainingMillis().coerceAtLeast(0)
+          Thread.sleep(minOf(wallMs, left))
+          // A sleep the deadline cut short is a step not done, the last one included.
+          if (wallMs > left) error("the run ran out of time ${left}ms into a ${wallMs}ms sleep")
         }
 
         // Optional host wait (`wait: 250` or `wait: { ms: 250 }`).

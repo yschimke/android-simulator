@@ -614,10 +614,13 @@ class SimulatorSessions(
         try {
           while (true) {
             val firing = session.responses.poll() ?: break
-            // As a command: in flight, so the session is not paused or hibernated under it. A
-            // session no longer live (paused, its app frozen) hears no answer, as from a device
-            // that went out of reach.
-            val process = enter(session) ?: continue
+            // As a command: in flight, so the session is not paused or hibernated under it. While
+            // it boots (fixture, restored screens) its process runs and nothing pauses it, so it is
+            // answered then too. A session paused or ended (its app frozen or gone) hears nothing,
+            // as from a device that went out of reach.
+            val entered = enter(session)
+            val process =
+              entered ?: session.process?.takeIf { session.stage.booting && it.alive } ?: continue
             try {
               for (decision in firing.decisions) {
                 runCatching {
@@ -631,7 +634,7 @@ class SimulatorSessions(
                   }
               }
             } finally {
-              session.inFlight.decrementAndGet()
+              if (entered != null) session.inFlight.decrementAndGet()
               session.lastActivityMillis = clock()
             }
           }
