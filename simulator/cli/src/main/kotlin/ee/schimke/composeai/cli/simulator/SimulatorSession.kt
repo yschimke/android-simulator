@@ -120,6 +120,23 @@ internal object SimulatorSession {
 
   fun sessionsDir(): File = File(composeAiCacheDir("simulator"), "sessions")
 
+  /**
+   * [dir], made and kept the owner's alone (0700) where permissions are POSIX: it holds each
+   * session's control socket, which drives a running simulator, and its daemon log. Without this
+   * the socket's mode follows the umask, so a group-writable umask (002) would let the group
+   * connect.
+   */
+  internal fun ownerOnlyDir(dir: File): File {
+    dir.mkdirs()
+    runCatching {
+      java.nio.file.Files.setPosixFilePermissions(
+        dir.toPath(),
+        java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"),
+      )
+    }
+    return dir
+  }
+
   fun socketFile(name: String, dir: File = sessionsDir()): File = File(dir, "$name.sock")
 
   fun logFile(name: String, dir: File = sessionsDir()): File = File(dir, "$name.daemon.log")
@@ -195,7 +212,7 @@ internal object SimulatorSession {
       launchArgs += "--headless"
     }
 
-    dir.mkdirs()
+    ownerOnlyDir(dir)
     val socket = socketFile(sessionName, dir)
     if (socket.exists()) {
       val alive = runCatching { request(socket, buildJsonObject { put("op", "status") }) }.isSuccess
@@ -589,10 +606,17 @@ internal object SimulatorSession {
 
     /** Starts the simulator process and binds the Unix domain socket. */
     fun start() {
-      socketFile.parentFile?.mkdirs()
+      socketFile.parentFile?.let(::ownerOnlyDir)
       socketFile.delete()
       val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
       server.bind(UnixDomainSocketAddress.of(socketFile.toPath()))
+      // The socket itself too, should it ever live in a directory others can enter.
+      runCatching {
+        java.nio.file.Files.setPosixFilePermissions(
+          socketFile.toPath(),
+          java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"),
+        )
+      }
       serverChannel = server
 
       val proc = processStarter()
