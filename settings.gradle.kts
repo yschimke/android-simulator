@@ -124,6 +124,12 @@ include(":simulator-service")
 
 project(":simulator-service").projectDir = file("simulator/service")
 
+// render-run: preview.coo.ee's code-running render lanes, in a guest with no network card. The
+// guest half serves jailed execs over one socket; the host half (`render-run exec`) is the jailCommand.
+include(":render-run")
+
+project(":render-run").projectDir = file("simulator/render-run")
+
 include(":simulator-host")
 
 project(":simulator-host").projectDir = file("simulator/host")

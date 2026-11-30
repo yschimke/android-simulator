@@ -161,6 +161,17 @@ jobs:
           (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
           gh release upload "${TAG}" --clobber "$archive" "$archive.sha256"
 
+      # render-run (preview.coo.ee's code-running render lanes): `render-run serve` in the render
+      # guest and `render-run exec` on the host as a daemon's jailCommand, both from this archive.
+      # yschimke/preview-coo-ee's deploy/render pins it by version and the SHA-256 beside it.
+      - name: Upload render-run
+        run: |
+          set -euo pipefail
+          ./gradlew :render-run:distTar
+          archive="simulator/render-run/build/distributions/render-run-${SIMULATOR_VERSION}.tar.gz"
+          (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+          gh release upload "${TAG}" --clobber "$archive" "$archive.sha256"
+
   publish-maven:
     # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
     # for hosts that link it. Needs the repository secrets MAVEN_CENTRAL_USERNAME,
