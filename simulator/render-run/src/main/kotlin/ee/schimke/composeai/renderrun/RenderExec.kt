@@ -20,6 +20,7 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.Base64
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
@@ -87,6 +88,7 @@ class RenderExec(
       for (sha in missing) {
         sendFile(output, sha, plan.bySha.getValue(sha)) { frame -> request(input, output, frame) }
       }
+      stageManifest(plan, root) { frame -> request(input, output, frame) }
       request(
         input,
         output,
@@ -96,58 +98,6 @@ class RenderExec(
           put("workdir", root.path)
           put("cwd", cwd.absoluteFile.normalize().path)
           put("argv", buildJsonArray { command.forEach { add(it) } })
-          put(
-            "files",
-            buildJsonArray {
-              plan.files.forEach { (path, sha) ->
-                add(
-                  buildJsonObject {
-                    put("path", path)
-                    put("sha", sha)
-                  },
-                )
-              }
-            },
-          )
-          put(
-            "dirs",
-            buildJsonArray {
-              plan.dirs.forEach { (path, files) ->
-                add(
-                  buildJsonObject {
-                    put("path", path)
-                    put(
-                      "files",
-                      buildJsonArray {
-                        files.forEach { (rel, sha) ->
-                          add(
-                            buildJsonObject {
-                              put("rel", rel)
-                              put("sha", sha)
-                            },
-                          )
-                        }
-                      },
-                    )
-                  },
-                )
-              }
-            },
-          )
-          put(
-            "work",
-            buildJsonArray {
-              plan.work.forEach { (rel, sha) ->
-                add(
-                  buildJsonObject {
-                    put("rel", rel)
-                    put("sha", sha)
-                    put("x", File(root, rel).canExecute())
-                  },
-                )
-              }
-            },
-          )
         },
       )
 
@@ -241,6 +191,76 @@ class RenderExec(
     if (!arg.startsWith("@") || arg.startsWith("@@")) return null
     val file = File(arg.substring(1))
     return file.takeIf { it.isAbsolute && it.isFile && it.length() <= MAX_ARGFILE_BYTES }
+  }
+
+  /**
+   * Sends the manifest ahead of `exec` as `stage` frames of at most about [STAGE_FRAME_BYTES] each,
+   * splitting a large directory across frames, so no manifest the limits allow outgrows a frame.
+   */
+  private fun stageManifest(plan: Plan, root: File, send: (JsonObject) -> Unit) {
+    val files = mutableListOf<JsonObject>()
+    val work = mutableListOf<JsonObject>()
+    val dirs = mutableListOf<JsonObject>()
+    var bytes = 0
+    fun flush() {
+      if (files.isEmpty() && work.isEmpty() && dirs.isEmpty()) return
+      send(
+        buildJsonObject {
+          put("op", "stage")
+          put("files", JsonArray(files.toList()))
+          put("work", JsonArray(work.toList()))
+          put("dirs", JsonArray(dirs.toList()))
+        },
+      )
+      files.clear()
+      work.clear()
+      dirs.clear()
+      bytes = 0
+    }
+    fun room(entry: Int) {
+      if (bytes + entry > STAGE_FRAME_BYTES) flush()
+      bytes += entry
+    }
+    for ((path, sha) in plan.files) {
+      room(path.length + ENTRY_OVERHEAD)
+      files += buildJsonObject {
+        put("path", path)
+        put("sha", sha)
+      }
+    }
+    for ((rel, sha) in plan.work) {
+      room(rel.length + ENTRY_OVERHEAD)
+      work += buildJsonObject {
+        put("rel", rel)
+        put("sha", sha)
+        put("x", File(root, rel).canExecute())
+      }
+    }
+    for ((path, children) in plan.dirs) {
+      var part = mutableListOf<JsonObject>()
+      fun addPart() {
+        if (part.isEmpty()) return
+        dirs += buildJsonObject {
+          put("path", path)
+          put("files", JsonArray(part))
+        }
+        part = mutableListOf()
+      }
+      for ((rel, sha) in children) {
+        val entry = rel.length + ENTRY_OVERHEAD
+        if (bytes + entry > STAGE_FRAME_BYTES) {
+          addPart()
+          flush()
+        }
+        bytes += entry
+        part += buildJsonObject {
+          put("rel", rel)
+          put("sha", sha)
+        }
+      }
+      addPart()
+    }
+    flush()
   }
 
   /** The tokens of an `@argfile` argument (Java's launcher syntax), or none. */
@@ -406,6 +426,12 @@ class RenderExec(
     const val MAX_UPLOAD_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_ARGFILE_BYTES: Long = 4L * 1024 * 1024
     const val MAX_DIR_FILES: Int = 50_000
+
+    /** A `stage` frame's manifest budget, well inside [RenderWire.MAX_FRAME]. */
+    private const val STAGE_FRAME_BYTES: Int = 1024 * 1024
+
+    /** A manifest entry's JSON beyond its path: the SHA-256, the keys, the punctuation. */
+    private const val ENTRY_OVERHEAD: Int = 120
 
     /** Splits an argfile as the Java launcher does: whitespace, with quotes grouping. */
     internal fun tokenize(text: String): List<String> {

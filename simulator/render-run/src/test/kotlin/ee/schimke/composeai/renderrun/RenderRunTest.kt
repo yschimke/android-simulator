@@ -203,10 +203,11 @@ class RenderRunTest {
     assertEquals("linked", child.ask("symlink ${work.path}/requests ${target.path}"))
     File(work, "requests/escaped").mkdirs()
     File(work, "requests/escaped/input.json").writeText("{}")
-    // The sync runs before this line reaches the child; the link resolves inside the jail.
-    child.ask("cwd")
+    // The sync runs before this line reaches the child. Inside the jail the link leads nowhere, so
+    // the sync fails, and a sync that did not apply ends the session rather than go on.
+    runCatching { child.ask("cwd") }
+    assertEquals(RenderExec.FAILED, child.exit.get(60, TimeUnit.SECONDS))
     assertFalse(File(target, "escaped").exists(), "the sync followed the guest's link out")
-    assertEquals(0, child.finish(0))
   }
 
   @Test
@@ -221,6 +222,36 @@ class RenderRunTest {
     assertEquals("cwd ${work.path}", child.ask("cwd"))
     val seconds = (System.nanoTime() - started) / 1_000_000_000
     assertTrue(seconds < 30, "the session stalled for ${seconds}s behind the FIFO")
+    assertEquals(0, child.finish(0))
+  }
+
+  @Test
+  fun `a file the host replaces with a directory of the same name syncs`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    val child = Child(work)
+    assertEquals("wrote ${work.path}/renders/a.png", child.ask("write a.png"))
+    File(work, "renders/a.png").delete()
+    File(work, "renders/a.png").mkdirs()
+    File(work, "renders/a.png/inner.json").writeText("{}")
+    assertEquals("read {}", child.ask("read ${work.path}/renders/a.png/inner.json"))
+    assertEquals(0, child.finish(0))
+  }
+
+  @Test
+  fun `a manifest larger than one frame is staged in parts`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    // About 6 MB of manifest, over RenderWire.MAX_FRAME, from one directory's worth of names.
+    val name = "x".repeat(200)
+    for (i in 0 until 20_000) File(work, "classes/p${i % 50}/$name$i.class").apply {
+      parentFile.mkdirs()
+      writeText("c")
+    }
+    val child = Child(work)
+    assertEquals("read c", child.ask("read ${work.path}/classes/p7/${name}19957.class"))
     assertEquals(0, child.finish(0))
   }
 

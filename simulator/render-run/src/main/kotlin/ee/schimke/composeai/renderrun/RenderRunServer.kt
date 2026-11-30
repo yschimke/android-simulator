@@ -140,6 +140,12 @@ class RenderRunServer(
     @Volatile private var process: Process? = null
     @Volatile private var mirror: WorkdirMirror? = null
     @Volatile private var closed = false
+    /** The manifest sent ahead of `exec` in bounded `stage` frames, appended to its own. */
+    private val stagedFiles = mutableListOf<JsonObject>()
+    private val stagedWork = mutableListOf<JsonObject>()
+    private val stagedDirs = linkedMapOf<String, MutableList<JsonObject>>()
+    private var stagedEntries = 0
+
     /** Starts relaying once `exec` is answered, so no output overtakes the reply. */
     private var startRelay: (() -> Unit)? = null
 
@@ -194,7 +200,12 @@ class RenderRunServer(
           put(frame)
           ok {}
         }
+        "stage" -> {
+          stage(frame)
+          ok {}
+        }
         "exec" -> {
+          stage(frame)
           exec(frame)
           ok {}
         }
@@ -220,6 +231,23 @@ class RenderRunServer(
       }
     }
 
+    /** Appends a part of the manifest; a directory may arrive across several frames. */
+    private fun stage(frame: JsonObject) {
+      val files = frame.array("files").map { it.jsonObject }
+      val work = frame.array("work").map { it.jsonObject }
+      val dirs = frame.array("dirs").map { it.jsonObject }
+      stagedEntries += files.size + work.size + dirs.sumOf { it.array("files").size }
+      require(stagedEntries <= MAX_MANIFEST_ENTRIES) {
+        "a manifest is at most $MAX_MANIFEST_ENTRIES entries"
+      }
+      stagedFiles += files
+      stagedWork += work
+      for (dir in dirs) {
+        stagedDirs.getOrPut(dir.string("path")) { mutableListOf() } +=
+          dir.array("files").map { it.jsonObject }
+      }
+    }
+
     private fun exec(frame: JsonObject) {
       val workdir = checkedPath(frame.string("workdir"), "work directory")
       val cwd = File(frame.string("cwd")).normalize()
@@ -234,8 +262,7 @@ class RenderRunServer(
       val inputs = File(base, "in").apply { mkdirs() }
 
       // The work directory's starting files, copied: the session may write them.
-      for (entry in frame.array("work")) {
-        val e = entry.jsonObject
+      for (e in stagedWork) {
         val rel = requireNotNull(RenderWire.safeRelative(e.string("rel"))) { "bad work path" }
         val source = staged(e.string("sha"))
         val target = File(work, rel)
@@ -248,19 +275,16 @@ class RenderRunServer(
       // bound at the paths the command names.
       val readAt = linkedMapOf<File, File>()
       var n = 0
-      for (entry in frame.array("files")) {
-        val e = entry.jsonObject
+      for (e in stagedFiles) {
         val path = checkedPath(e.string("path"), "input", outside = workdir)
         val staged = File(inputs, "${n++}")
         link(staged(e.string("sha")), staged)
         readAt[path] = staged
       }
-      for (entry in frame.array("dirs")) {
-        val e = entry.jsonObject
-        val path = checkedPath(e.string("path"), "input directory", outside = workdir)
+      for ((rawPath, children) in stagedDirs) {
+        val path = checkedPath(rawPath, "input directory", outside = workdir)
         val dir = File(inputs, "${n++}").apply { mkdirs() }
-        for (child in e.array("files")) {
-          val c = child.jsonObject
+        for (c in children) {
           val rel = requireNotNull(RenderWire.safeRelative(c.string("rel"))) { "bad input path" }
           val target = File(dir, rel)
           target.parentFile.mkdirs()
@@ -414,7 +438,13 @@ class RenderRunServer(
           environment = mapOf("PATH" to "/usr/bin:/bin"),
           writeAt = mapOf(workdir to work, EXPORT_DIR to out),
         )
-      runHelper(listOf("/bin/sh", "-c", EXPORT_SCRIPT, "sh") + args, policy, "export")
+      // A transfer that did not complete ends the session rather than leave the host's copy behind
+      // a mirror that already counts it as sent: the daemon client then restarts cleanly.
+      if (!runHelper(listOf("/bin/sh", "-c", EXPORT_SCRIPT, "sh") + args, policy, "export")) {
+        out.deleteRecursively()
+        close()
+        return emptyMap()
+      }
       val exported = linkedMapOf<String, File>()
       rels.forEachIndexed { i, rel ->
         val file = File(out, "$i")
@@ -492,6 +522,14 @@ class RenderRunServer(
       val args = mutableListOf<String>()
       val written = mutableListOf<String>()
       val synced = mutableListOf<String>()
+      // Deletions first: a file the host replaced with a directory of the same name must be gone
+      // before the directory's files are written.
+      val deleted = mutableListOf<String>()
+      for (item in frame.array("deleted")) {
+        val rel = RenderWire.safeRelative(item.jsonPrimitive.content) ?: continue
+        args += listOf("d", "${workdir.path}/$rel")
+        deleted += rel
+      }
       for (entry in frame.array("files")) {
         val e = entry.jsonObject
         val rel = RenderWire.safeRelative(e.string("rel")) ?: continue
@@ -506,12 +544,6 @@ class RenderRunServer(
         args += listOf("c", inside.path, "${workdir.path}/$rel", x)
         written += rel
       }
-      val deleted = mutableListOf<String>()
-      for (item in frame.array("deleted")) {
-        val rel = RenderWire.safeRelative(item.jsonPrimitive.content) ?: continue
-        args += listOf("d", "${workdir.path}/$rel")
-        deleted += rel
-      }
       if (args.isEmpty()) return
       val policy =
         SandboxPolicy(
@@ -521,7 +553,10 @@ class RenderRunServer(
           readAt = readAt,
           writeAt = mapOf(workdir to work),
         )
-      runHelper(listOf("/bin/sh", "-c", SYNC_SCRIPT, "sh") + args, policy, "sync")
+      // As for an export: never relay the stdin that follows a sync that did not apply.
+      if (!runHelper(listOf("/bin/sh", "-c", SYNC_SCRIPT, "sh") + args, policy, "sync")) {
+        throw IOException("the host's changes did not apply")
+      }
       written.forEach(mirror::record)
       // Applied: the store may evict these again.
       for (sha in synced) if (pinned.remove(sha)) store.unpin(sha)
@@ -534,7 +569,7 @@ class RenderRunServer(
      * FIFO where a file was expected) must not stall the session with it. A helper past its time is
      * killed with everything it started, and reaped.
      */
-    private fun runHelper(command: List<String>, policy: SandboxPolicy, what: String) {
+    private fun runHelper(command: List<String>, policy: SandboxPolicy, what: String): Boolean {
       val log = File(base, "$what-${System.nanoTime()}.log")
       val helper =
         ProcessBuilder(sandbox.wrap(command, policy))
@@ -544,13 +579,15 @@ class RenderRunServer(
           .start()
       try {
         val finished = helper.waitFor(HELPER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        if (!finished || helper.exitValue() != 0) {
+        val ok = finished && helper.exitValue() == 0
+        if (!ok) {
           val tail = runCatching { log.readBytes().takeLast(2_000).toByteArray().decodeToString() }
           onLog(
             "render-run: session $id: $what ${if (finished) "failed" else "timed out"}: " +
               tail.getOrDefault(""),
           )
         }
+        return ok
       } finally {
         if (helper.isAlive) {
           helper.descendants().forEach { it.destroyForcibly() }
@@ -619,6 +656,9 @@ class RenderRunServer(
     const val DEFAULT_STORE_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
     const val MAX_INPUTS: Int = 100_000
+
+    /** Entries one session's manifest may name in all: files, directory contents, work files. */
+    const val MAX_MANIFEST_ENTRIES: Int = 500_000
 
     /** How long a sync or export helper may run before it is killed. */
     private const val HELPER_TIMEOUT_SECONDS: Long = 60
