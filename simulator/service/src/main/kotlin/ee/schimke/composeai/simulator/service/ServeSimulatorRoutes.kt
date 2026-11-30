@@ -48,6 +48,8 @@ class ServeSimulator(
   val registry: SimulatorAppRegistry,
   val sessions: SimulatorSessions,
   val embedTokens: SimulatorEmbedTokens,
+  /** Keeps apps with a [SimulatorReleaseSource] on their releases; null where nothing does. */
+  val releases: SimulatorReleaseSync? = null,
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -91,7 +93,10 @@ class ServeSimulator(
     return admitted
   }
 
-  override fun close() = sessions.close()
+  override fun close() {
+    releases?.close()
+    sessions.close()
+  }
 
   private companion object {
     const val PRUNE_INTERVAL_MILLIS = 60_000L
@@ -110,6 +115,8 @@ internal const val SIMULATOR_DISABLED = "simulator_disabled"
 @Serializable
 internal data class SimulatorStartRequestV1(
   val mode: String? = null,
+  /** One of the app's releases, by tag; absent for its newest (or its uploaded APKs). */
+  val version: String? = null,
   /** An embed's signed token ([SimulatorEmbedTokens]); absent for this server's own page. */
   val embedToken: String? = null,
   /** True when the request comes from `/simulator/embed/…`, so an anonymous embed is admitted. */
@@ -133,6 +140,8 @@ internal data class SimulatorStartedV1(
   val commandPath: String,
   val screenshotPath: String,
   val expiresAtEpochMillis: Long,
+  /** The release the session runs; absent for an uploaded APK. */
+  val version: String? = null,
 )
 
 /** What a visitor may know about an app: nothing about its files. */
@@ -144,6 +153,10 @@ internal data class SimulatorAppSummaryV1(
   val modes: List<String>,
   val packages: Map<String, String>,
   val embeddable: Boolean,
+  /** The release a session runs unless it asks for another; absent for an uploaded APK. */
+  val version: String? = null,
+  /** The releases a session can ask for, newest first; empty for an uploaded APK. */
+  val versions: List<String> = emptyList(),
 )
 
 @Serializable
@@ -289,10 +302,43 @@ internal fun Route.installSimulatorRoutes(
           "invalid config: ${it.message}",
         )
       }
+    val appId = call.parameters["appId"].orEmpty()
+    val result = withContext(Dispatchers.IO) { registry.putConfig(appId, config) }
+    if (result is SimulatorAppRegistry.Result.Ok) {
+      // Its releases arrive on their own, soon. The registry forgot those of a source it no longer
+      // names; without one it keeps running the APKs it has.
+      if (config.release != null) simulator.releases?.request(appId)
+    }
+    call.registryResult(result)
+  }
+  // Fetch the app's releases now and answer with what that did: the way to see why none arrived.
+  post("/admin/simulator/apps/{appId}/release/sync") {
+    if (call.rejectNonOperator()) return@post
+    val appId = call.parameters["appId"].orEmpty()
+    val app = withContext(Dispatchers.IO) { registry.get(appId) }
+    if (app == null) {
+      return@post call.problem(HttpStatusCode.NotFound, "simulator_app_unknown", "no such app")
+    }
+    val releases = simulator.releases
+    if (app.config.release == null || releases == null) {
+      return@post call.problem(
+        HttpStatusCode.BadRequest,
+        "simulator_release_source_missing",
+        if (releases == null) "this server fetches no releases"
+        else "$appId has no release source; set its config's release",
+      )
+    }
+    val outcome = withContext(Dispatchers.IO) { releases.sync(appId) }
+    if (!outcome.ok) {
+      return@post call.problem(
+        HttpStatusCode.BadGateway,
+        "simulator_release_sync_failed",
+        outcome.message ?: "the releases could not be fetched",
+      )
+    }
     call.registryResult(
-      withContext(Dispatchers.IO) {
-        registry.putConfig(call.parameters["appId"].orEmpty(), config)
-      },
+      withContext(Dispatchers.IO) { registry.get(appId) }
+        ?.let { SimulatorAppRegistry.Result.Ok(it) } ?: SimulatorAppRegistry.Result.NotFound,
     )
   }
   delete("/admin/simulator/apps/{appId}") {
@@ -538,7 +584,10 @@ internal fun Route.installSimulatorRoutes(
           "$appId has no APK",
         )
     when (
-      val started = withContext(Dispatchers.IO) { sessions.start(appId, mode, kind, tier, owner) }
+      val started =
+        withContext(Dispatchers.IO) {
+          sessions.start(appId, mode, kind, tier, owner, request.version)
+        }
     ) {
       is SimulatorSessions.Started.Ok -> {
         val s = started.session
@@ -558,6 +607,7 @@ internal fun Route.installSimulatorRoutes(
               commandPath = "$SIMULATOR_API/sessions/${s.id}/commands",
               screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
               expiresAtEpochMillis = s.deadlineMillis,
+              version = s.version,
             ),
           ),
         )
@@ -782,6 +832,7 @@ internal fun Route.installSimulatorRoutes(
           allowedParents = policy.origins,
           label = app.config.label ?: appId,
           modes = app.modes,
+          versions = app.versions.map { it.version },
         ),
       ),
       ContentType.Text.Html,
@@ -813,6 +864,8 @@ private fun summary(app: SimulatorAppV1) =
     modes = app.modes,
     packages = app.apks.associate { it.device to it.packageName },
     embeddable = app.config.embed.enabled,
+    version = app.apks.firstNotNullOfOrNull { it.version },
+    versions = app.versions.map { it.version },
   )
 
 /**
@@ -1035,7 +1088,7 @@ private fun endedMessage(session: SimulatorSessions.Session): String = buildJson
 }
   .toString()
 
-private fun readCapped(input: InputStream, max: Long): ByteArray? {
+internal fun readCapped(input: InputStream, max: Long): ByteArray? {
   val out = java.io.ByteArrayOutputStream()
   val buf = ByteArray(64 * 1024)
   var total = 0L

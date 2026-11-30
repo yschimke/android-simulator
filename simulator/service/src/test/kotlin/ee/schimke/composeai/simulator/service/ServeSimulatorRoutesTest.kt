@@ -47,6 +47,26 @@ class ServeSimulatorRoutesTest {
   private var port = 0
   private var signedIn: String? = null
 
+  /** acme/app's releases: each tag's `app-{tag}.apk`, a phone app whose package names the tag. */
+  private val releaseTags = mutableListOf<String>()
+  private val releaseHost =
+    object : SimulatorReleaseHost {
+      override fun releases(repository: String) =
+        if (repository != "acme/app") throw java.io.IOException("GitHub answered 404")
+        else
+          releaseTags.mapIndexed { i, tag ->
+            SimulatorRelease(
+              tag,
+              publishedAtEpochMillis = 1_000L * (i + 1),
+              prerelease = false,
+              assets = listOf(SimulatorRelease.Asset("app-$tag.apk", 1, null)),
+            )
+          }
+
+      override fun download(repository: String, tag: String, asset: String, maxBytes: Long) =
+        SimulatorFixtures.phoneApk("com.example.r" + tag.filter(Char::isDigit))
+    }
+
   @AfterTest
   fun tearDown() {
     simulator?.close()
@@ -79,6 +99,7 @@ class ServeSimulatorRoutesTest {
             onLog = {},
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
+        releases = SimulatorReleaseSync(registry, releaseHost, onLog = {}),
       )
     simulator = sim
     val engine =
@@ -273,6 +294,68 @@ class ServeSimulatorRoutesTest {
       paired.network,
       "an app has no network unless its operator gives it one",
     )
+  }
+
+  @Test
+  fun `an app fed by releases runs the newest, or the version a session asks for`() {
+    start()
+    releaseTags += listOf("v1", "v2", "v3")
+    val config =
+      """{"access":"signed-in","release":{"repository":"acme/app","phoneAsset":"app-{tag}.apk","versions":2}}"""
+    assertEquals(
+      200,
+      call("/admin/simulator/apps/demo", "PUT", config.toByteArray(), admin = true).first,
+    )
+    val (code, synced) = call("/admin/simulator/apps/demo/release/sync", "POST", admin = true)
+    assertEquals(200, code, synced)
+    assertEquals(
+      listOf("v3", "v2"),
+      json(synced)["versions"]!!.jsonArray.map { it.jsonObject["version"]!!.jsonPrimitive.content },
+    )
+    assertEquals(404, call("/admin/simulator/apps/demo/release/sync", "POST").first)
+
+    // A visitor sees the versions, and nothing of the files.
+    signedIn = "github:octocat"
+    val listed = Json.parseToJsonElement(call("$SIMULATOR_API/apps").second).jsonArray.single()
+    assertEquals("v3", listed.jsonObject["version"]!!.jsonPrimitive.content)
+    assertEquals(
+      listOf("v3", "v2"),
+      listed.jsonObject["versions"]!!.jsonArray.map { it.jsonPrimitive.content },
+    )
+    assertFalse("sha256" in listed.toString())
+    assertContains(call("/simulator/demo").second, "sim-version")
+
+    val (latestCode, latest) = startSession("phone", admin = false)
+    assertEquals(201, latestCode, latest.toString())
+    assertEquals("v3", latest["version"]!!.jsonPrimitive.content)
+    assertEquals("v3", awaitLive(latest)["version"]!!.jsonPrimitive.content)
+    val (olderCode, older) = startSession("phone", admin = false, extra = ""","version":"v2"""")
+    assertEquals(201, olderCode, older.toString())
+    assertEquals("v2", older["version"]!!.jsonPrimitive.content)
+    awaitLive(older)
+    assertEquals(
+      listOf("com.example.r3", "com.example.r2"),
+      runtime.launches.map { it.packages.getValue(SimulatorDevice.PHONE) },
+    )
+    assertEquals(2, runtime.launches.map { it.apks.getValue(SimulatorDevice.PHONE) }.toSet().size)
+
+    val (goneCode, gone) = startSession("phone", admin = false, extra = ""","version":"v1"""")
+    assertEquals(422, goneCode)
+    assertEquals("simulator_version_unknown", gone["code"]!!.jsonPrimitive.content)
+    assertEquals(422, startSession("phone", extra = ""","version":"../v2"""").first)
+
+    // A repository that cannot be read says so, and the app keeps what it has.
+    val broken = config.replace("acme/app", "acme/gone")
+    call("/admin/simulator/apps/demo", "PUT", broken.toByteArray(), admin = true)
+    val (failed, why) = call("/admin/simulator/apps/demo/release/sync", "POST", admin = true)
+    assertEquals(502, failed)
+    assertContains(why, "simulator_release_sync_failed")
+    // Without a source, its releases are forgotten and its current APK stays.
+    call("/admin/simulator/apps/demo", "PUT", "{}".toByteArray(), admin = true)
+    val after = json(call("/admin/simulator/apps/demo", admin = true).second)
+    assertEquals(0, after["versions"]!!.jsonArray.size)
+    assertEquals(1, after["apks"]!!.jsonArray.size)
+    assertEquals(400, call("/admin/simulator/apps/demo/release/sync", "POST", admin = true).first)
   }
 
   @Test
