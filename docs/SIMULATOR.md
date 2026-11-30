@@ -4737,9 +4737,11 @@ What does not, or not yet:
   fetches the index and either what each `--apk` needs or each library's newest build. Which common
   libraries are affected, and the plan for the rest:
   [`design/SIMULATOR_NATIVE_LIBRARIES.md`](design/SIMULATOR_NATIVE_LIBRARIES.md).
-- **Google Play services APIs, Maps, billing, DRM** — Play services is reported installed
-  ([above](#google-play-services)), but only the Wearable Data Layer is simulated (under `--pair`
-  or `--data-layer agent`); every other Play services API reports `API_UNAVAILABLE`. Firebase works
+- **Google Play services, DRM** — Play services is reported installed but does not run
+  ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
+  location, Maps, billing, Play Core, Cast, Nearby, Pay, ads, the scanner and more) are simulated
+  in its place, and the Wearable Data Layer under `--pair` or `--data-layer agent`; an API without
+  one reports `API_UNAVAILABLE`. Firebase works
   against the real Local Emulator Suite (`--firebase-emulator`) plus local FCM, Remote Config,
   Analytics and Crashlytics support ([above](#firebase)).
 - **GPU content.** No video or camera producer for a `TextureView`, and Java's own `GLES20` calls
@@ -4763,7 +4765,8 @@ What does not, or not yet:
   `libGLESv2.so.2` and `libGL.so.1`); on macOS, ANGLE over Metal, which the library brings.
 - **Bindings across processes.** An app's binding to its own service connects; one to another
   package's (Play services) does not.
-- **Process and task model.** One process, one task (so `am kill`, `am force-stop` and `pm clear` are partial:
+- **Process and task model.** One task. Each other process an app declares runs in a JVM of its
+  own ([above](#an-apps-other-processes)), but activities stay in the default process (so `am kill`, `am force-stop` and `pm clear` are partial:
   see [adb equivalents](#adb-equivalents)). A `NEW_TASK` start of the running root activity with
   its launcher intent brings the task forward, as on a device, so `launch` (or another app's
   "open the app") does not stack a second instance; without `--launcher`, `HOME` does nothing,
@@ -4840,7 +4843,7 @@ What does not, or not yet:
   unsupported. Activities on a removed display finish rather than move to the default display. A configuration change reaches the top activity; activities below it in the back
   stack keep the old configuration until they are next shown, and are not recreated then. The
   fold is always at the middle of the window. Location reaches the platform `LocationManager`
-  only: Play services' fused provider is absent. Time zone changes reach `java.util.TimeZone` and
+  and Play services' simulated fused provider (`gmsLocation`). Time zone changes reach `java.util.TimeZone` and
   the broadcast; the wall clock itself follows Robolectric's simulated clock and cannot be set.
 - **Wear.** The [system UI](#wear-system-ui) hosts androidx `CanvasRenderer` watch faces headless
   (a `GlesRenderer` needs EGL, which Robolectric lacks), Declarative / Watch Face Format faces (via
@@ -4881,5 +4884,5 @@ What does not, or not yet:
   do, and there is no projection from a phone app.
 - **Stack traces say `Unknown Source`** for app frames (dex2jar keeps line numbers, not the source
   file attribute).
-- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 35), fetched as
+- **SDK level.** One of Robolectric's supported levels (`--sdk`, default 36), fetched as
   `android-all-instrumented` on first use like any Robolectric run.
