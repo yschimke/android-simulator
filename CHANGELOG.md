@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/yschimke/android-simulator/compare/v0.10.0...v0.10.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **simulator:** link apps that reference a platform class no installed platform has ([#190](https://github.com/yschimke/android-simulator/issues/190)) ([cdd876d](https://github.com/yschimke/android-simulator/commit/cdd876d62fd90eb936e9f926567dd619d77bc112))
+
 ## [0.10.0](https://github.com/yschimke/android-simulator/compare/v0.9.0...v0.10.0) (2026-11-30)
 
 
