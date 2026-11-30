@@ -38,7 +38,29 @@ public data class SandboxPolicy(
    * which otherwise lets a program connect only to sockets in [write].
    */
   val sockets: Set<File> = emptySet(),
+  /**
+   * Read-write, at another path inside (key) than outside (value): a directory of the sandbox
+   * host's own, standing in for one the program was told about by a path from somewhere else (a
+   * render daemon's work directory, named by a server on another machine). Bubblewrap only.
+   */
+  val writeAt: Map<File, File> = emptyMap(),
 ) {
+  /**
+   * The pre-[writeAt] constructor, kept for binary compatibility. Its defaults are the primary
+   * constructor's, so Kotlin also keeps the old synthetic default-argument bridge.
+   */
+  @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+  public constructor(
+    read: Set<File> = emptySet(),
+    write: Set<File> = emptySet(),
+    network: Network = Network.NONE,
+    home: File? = null,
+    environment: Map<String, String> = System.getenv(),
+    readAt: Map<File, File> = emptyMap(),
+    loopbackPorts: Set<Int> = emptySet(),
+    sockets: Set<File> = emptySet(),
+  ) : this(read, write, network, home, environment, readAt, loopbackPorts, sockets, emptyMap())
+
   public enum class Network {
     /** The host's network, as unsandboxed. */
     HOST,
@@ -216,6 +238,10 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
         .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
     for ((path, writable) in mounts) {
       addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    // Before readAt, which may put a read-only file inside one of these.
+    for ((inside, source) in policy.writeAt.toSortedMap(compareBy { it.absolutePath })) {
+      addAll(listOf("--bind", source.absolutePath, inside.absolutePath))
     }
     for ((inside, source) in policy.readAt.toSortedMap(compareBy { it.absolutePath })) {
       addAll(listOf("--ro-bind-try", source.absolutePath, inside.absolutePath))
