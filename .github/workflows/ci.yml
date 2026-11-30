@@ -161,10 +161,11 @@ jobs:
           echo "SIMULATOR_E2E_DIR=$e2e" >> "$GITHUB_ENV"
 
       # The simulators run on Java 21; the runner image has one beside the build's 17.
+      # (The image's own variable, so read in the shell: it is not in the workflow's env context.)
       - name: Run SimulatorE2ETest
-        env:
-          SIMULATOR_E2E_JAVA: ${{ env.JAVA_HOME_21_X64 }}
-        run: ./gradlew :simulator-service:test --tests '*SimulatorE2ETest*'
+        run: |
+          SIMULATOR_E2E_JAVA="$JAVA_HOME_21_X64" \
+            ./gradlew :simulator-service:test --tests '*SimulatorE2ETest*'
 
       - name: Upload the frames and results
         if: always()
