@@ -29,6 +29,8 @@ public class Seatbelt(internal val binary: String = "/usr/bin/sandbox-exec") : S
     get() = true
 
   override fun wrap(command: List<String>, policy: SandboxPolicy): List<String> = buildList {
+    // A symbolic link could stand in for a writable directory too, but nothing on macOS needs one.
+    require(policy.writeAt.isEmpty()) { "Seatbelt does not support SandboxPolicy.writeAt" }
     addAll(listOf(binary, "-p", profile(policy)))
     // sandbox-exec keeps the environment: env -i starts the command with only what it may see.
     add("/usr/bin/env")

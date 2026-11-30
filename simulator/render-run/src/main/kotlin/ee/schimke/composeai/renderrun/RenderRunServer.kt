@@ -1,0 +1,508 @@
+package ee.schimke.composeai.renderrun
+
+import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
+import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+/**
+ * `render-run serve`: the half of preview.coo.ee's render lanes that runs other people's code, in a
+ * guest with no network card and no secret.
+ *
+ * A host (`render-run exec`, a render daemon's jailCommand) sends the bytes a JVM needs by SHA-256
+ * and then a command line. This side stages those bytes at the paths the command names, starts the
+ * JVM in [sandbox] (bubblewrap) with no network, the inputs read-only and only the session's work
+ * directory writable, and relays its stdio while keeping that work directory in step with the
+ * host's ([WorkdirMirror]). Every session belongs to its connection: when the host goes, so does
+ * the JVM and everything staged for it.
+ *
+ * What it refuses, whatever the host sends:
+ * - bytes that do not hash to the name they were sent under ([ContentStore]);
+ * - an input or work directory at a system path, or at the root;
+ * - a command whose first word is not `java` (it becomes this guest's own JDK);
+ * - more sessions than [maxSessions].
+ */
+class RenderRunServer(
+  private val stateDir: File,
+  private val sandbox: Sandbox,
+  /** This guest's JDK, which every session's `java` becomes. */
+  private val javaHome: File = File(System.getProperty("java.home")),
+  /**
+   * Directories the guest image provides at a host path (key) from its own copy (value), so the
+   * host never ships them: Robolectric's android-all jars, the daemon distributions.
+   */
+  private val provided: Map<File, File> = emptyMap(),
+  private val maxSessions: Int = DEFAULT_MAX_SESSIONS,
+  private val storeBytes: Long = DEFAULT_STORE_BYTES,
+  private val onLog: (String) -> Unit = System.err::println,
+) : Closeable {
+
+  private val store = ContentStore(File(stateDir, "cas"), storeBytes, MAX_INPUT_BYTES)
+  private val sessionsDir = File(stateDir, "sessions")
+  private val sessions = ConcurrentHashMap.newKeySet<Session>()
+  @Volatile private var server: ServerSocketChannel? = null
+
+  init {
+    // Nothing of a previous life is resumed.
+    sessionsDir.deleteRecursively()
+    sessionsDir.mkdirs()
+  }
+
+  /**
+   * Listens on [socket], readable and writable by this user and its group only (the host bridge is
+   * in the group), until [close].
+   */
+  fun serve(socket: File): RenderRunServer {
+    val file = socket.absoluteFile
+    file.parentFile?.mkdirs()
+    file.delete()
+    val channel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
+    try {
+      channel.bind(UnixDomainSocketAddress.of(file.toPath()))
+      runCatching {
+        Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-rw----"))
+      }
+    } catch (e: Throwable) {
+      runCatching { channel.close() }
+      throw e
+    }
+    server = channel
+    Thread(
+        {
+          while (channel.isOpen) {
+            val client = runCatching { channel.accept() }.getOrNull() ?: break
+            if (sessions.size >= maxSessions) {
+              onLog("render-run: refusing a connection: $maxSessions sessions already")
+              runCatching { client.close() }
+              continue
+            }
+            val session = Session(client)
+            sessions += session
+            Thread({ session.run() }, "render-run-session").apply {
+              isDaemon = true
+              start()
+            }
+          }
+        },
+        "render-run-accept",
+      )
+      .apply {
+        isDaemon = true
+        start()
+      }
+    onLog("render-run: listening on $file (sandbox ${sandbox.name})")
+    return this
+  }
+
+  override fun close() {
+    runCatching { server?.close() }
+    sessions.toList().forEach { it.close() }
+  }
+
+  private inner class Session(private val channel: SocketChannel) : Closeable {
+    private val id = UUID.randomUUID().toString()
+    private val input = DataInputStream(BufferedInputStream(RenderWire.input(channel)))
+    private val output = DataOutputStream(BufferedOutputStream(RenderWire.output(channel)))
+    private val base = File(sessionsDir, id)
+    private val uploads = HashMap<String, ContentStore.Upload>()
+    private val sendLock = Any()
+    @Volatile private var process: Process? = null
+    @Volatile private var mirror: WorkdirMirror? = null
+    @Volatile private var closed = false
+    /** Starts relaying once `exec` is answered, so no output overtakes the reply. */
+    private var startRelay: (() -> Unit)? = null
+
+    fun run() {
+      try {
+        // Requests, answered in order, until exec starts the stream.
+        while (process == null) {
+          val frame = RenderWire.read(input) ?: return
+          val reply =
+            try {
+              request(frame)
+            } catch (e: IllegalArgumentException) {
+              failure(e.message ?: "bad request")
+            } catch (e: IOException) {
+              failure("${e.javaClass.simpleName}: ${e.message}")
+            }
+          send(reply)
+          if (frame["op"]?.jsonPrimitive?.contentOrNull == "exec") {
+            if (reply["ok"]?.jsonPrimitive?.booleanOrNull != true) return
+            startRelay?.invoke()
+          }
+        }
+        while (true) {
+          val frame = RenderWire.read(input) ?: break
+          stream(frame)
+        }
+      } catch (e: Exception) {
+        onLog("render-run: session $id ended: ${e.javaClass.simpleName}: ${e.message}")
+      } finally {
+        close()
+      }
+    }
+
+    private fun request(frame: JsonObject): JsonObject =
+      when (val op = frame.string("op")) {
+        "hello" -> ok { put("v", RenderWire.VERSION) }
+        "have" -> {
+          val shas = frame.array("shas").map { RenderWire.requireSha(it.jsonPrimitive.content) }
+          require(shas.size <= MAX_INPUTS) { "at most $MAX_INPUTS inputs" }
+          ok {
+            put(
+              "missing",
+              buildJsonArray { shas.distinct().filterNot(store::has).forEach { add(it) } },
+            )
+          }
+        }
+        "put" -> {
+          put(frame)
+          ok {}
+        }
+        "exec" -> {
+          exec(frame)
+          ok {}
+        }
+        else -> throw IllegalArgumentException("unknown op $op")
+      }
+
+    private fun put(frame: JsonObject) {
+      val sha = RenderWire.requireSha(frame.string("sha"))
+      val upload = uploads.getOrPut(sha) { store.Upload(sha) }
+      try {
+        upload.write(Base64.getDecoder().decode(frame.string("data")))
+        if (frame["last"]?.jsonPrimitive?.booleanOrNull == true) {
+          uploads.remove(sha)
+          upload.finish()
+        }
+      } catch (e: Exception) {
+        uploads.remove(sha)
+        upload.abandon()
+        throw e
+      }
+    }
+
+    private fun exec(frame: JsonObject) {
+      val workdir = checkedPath(frame.string("workdir"), "work directory")
+      val cwd = File(frame.string("cwd")).normalize()
+      require(cwd.path == workdir.path || cwd.path.startsWith(workdir.path + "/")) {
+        "the working directory must be inside the work directory"
+      }
+      val argv = frame.array("argv").map { it.jsonPrimitive.content }
+      require(argv.isNotEmpty() && File(argv.first()).name == "java") {
+        "render-run runs java, not ${argv.firstOrNull()}"
+      }
+      val work = File(base, "work").apply { mkdirs() }
+      val inputs = File(base, "in").apply { mkdirs() }
+
+      // The work directory's starting files, copied: the session may write them.
+      for (entry in frame.array("work")) {
+        val e = entry.jsonObject
+        val rel = requireNotNull(RenderWire.safeRelative(e.string("rel"))) { "bad work path" }
+        val source = staged(e.string("sha"))
+        val target = File(work, rel)
+        target.parentFile.mkdirs()
+        source.copyTo(target, overwrite = true)
+        if (e["x"]?.jsonPrimitive?.booleanOrNull == true) target.setExecutable(true, true)
+      }
+
+      // Read-only inputs, hard-linked from the store (so evicting it cannot take them away) and
+      // bound at the paths the command names.
+      val readAt = linkedMapOf<File, File>()
+      var n = 0
+      for (entry in frame.array("files")) {
+        val e = entry.jsonObject
+        val path = checkedPath(e.string("path"), "input", outside = workdir)
+        val staged = File(inputs, "${n++}")
+        link(staged(e.string("sha")), staged)
+        readAt[path] = staged
+      }
+      for (entry in frame.array("dirs")) {
+        val e = entry.jsonObject
+        val path = checkedPath(e.string("path"), "input directory", outside = workdir)
+        val dir = File(inputs, "${n++}").apply { mkdirs() }
+        for (child in e.array("files")) {
+          val c = child.jsonObject
+          val rel = requireNotNull(RenderWire.safeRelative(c.string("rel"))) { "bad input path" }
+          val target = File(dir, rel)
+          target.parentFile.mkdirs()
+          link(staged(c.string("sha")), target)
+        }
+        readAt[path] = dir
+      }
+      require(readAt.size <= MAX_INPUTS) { "at most $MAX_INPUTS inputs" }
+      for ((hostPath, own) in provided) readAt.putIfAbsent(hostPath, own)
+
+      val command = listOf(File(javaHome, "bin/java").path) + argv.drop(1)
+      val policy =
+        SandboxPolicy(
+          read = setOf(javaHome),
+          network = SandboxPolicy.Network.NONE,
+          home = cwd,
+          environment = System.getenv(),
+          readAt = readAt,
+          writeAt = mapOf(workdir to work),
+        )
+      val mirror = WorkdirMirror(work).also { it.baseline() }
+      this.mirror = mirror
+      val started =
+        ProcessBuilder(sandbox.wrap(command, policy))
+          .redirectInput(ProcessBuilder.Redirect.PIPE)
+          .start()
+      onLog(
+        "render-run: session $id (${frame["lane"]?.jsonPrimitive?.contentOrNull ?: "?"}) started: " +
+          "${readAt.size} input(s), workdir $workdir",
+      )
+      startRelay = { relay(started) }
+      process = started
+    }
+
+    private fun relay(started: Process) {
+      Thread({ pump(started.inputStream, "out", scan = true) }, "render-run-stdout").also {
+        it.isDaemon = true
+        it.start()
+        Thread(
+            {
+              val code = started.waitFor()
+              it.join(5_000)
+              synchronized(sendLock) {
+                sendChanges()
+                send(
+                  buildJsonObject {
+                    put("t", "exit")
+                    put("code", code)
+                  },
+                )
+              }
+              runCatching { channel.close() }
+            },
+            "render-run-exit",
+          )
+          .apply {
+            isDaemon = true
+            start()
+          }
+      }
+      Thread({ pump(started.errorStream, "err", scan = false) }, "render-run-stderr").apply {
+        isDaemon = true
+        start()
+      }
+    }
+
+    /** A stored input, or an error naming the one the host did not send. */
+    private fun staged(sha: String): File {
+      val file = store.file(RenderWire.requireSha(sha))
+      require(file.isFile) { "input $sha was never sent" }
+      return file
+    }
+
+    private fun link(source: File, target: File) {
+      target.parentFile.mkdirs()
+      try {
+        Files.createLink(target.toPath(), source.toPath())
+      } catch (_: Exception) {
+        source.copyTo(target, overwrite = true)
+      }
+      target.setReadOnly()
+    }
+
+    /**
+     * Relays [stream] as `t` frames. Stdout first sends the work directory's changes, so a path the
+     * child prints after writing a file always names a file the host already has.
+     */
+    private fun pump(stream: java.io.InputStream, t: String, scan: Boolean) {
+      val buffer = ByteArray(64 * 1024)
+      try {
+        while (true) {
+          val n = stream.read(buffer)
+          if (n < 0) break
+          synchronized(sendLock) {
+            if (scan) sendChanges()
+            send(
+              buildJsonObject {
+                put("t", t)
+                put("b", Base64.getEncoder().encodeToString(buffer.copyOf(n)))
+              },
+            )
+          }
+        }
+      } catch (_: IOException) {}
+    }
+
+    private fun sendChanges() {
+      val mirror = mirror ?: return
+      for (change in mirror.changes()) {
+        when (change) {
+          is WorkdirMirror.Change.Delete ->
+            send(
+              buildJsonObject {
+                put("t", "del")
+                put("rel", change.rel)
+              },
+            )
+          is WorkdirMirror.Change.Write -> sendFile(change.rel, change.file)
+        }
+      }
+    }
+
+    private fun sendFile(rel: String, file: File) {
+      val bytes =
+        try {
+          file.inputStream()
+        } catch (_: IOException) {
+          return
+        }
+      bytes.use { stream ->
+        val chunk = ByteArray(RenderWire.CHUNK)
+        var first = true
+        while (true) {
+          val n = stream.readNBytes(chunk, 0, chunk.size)
+          val last = n < chunk.size
+          if (n > 0 || first || last) {
+            send(
+              buildJsonObject {
+                put("t", "file")
+                put("rel", rel)
+                put("data", Base64.getEncoder().encodeToString(chunk.copyOf(n)))
+                put("first", first)
+                put("last", last)
+                put("x", file.canExecute())
+              },
+            )
+          }
+          first = false
+          if (last) break
+        }
+      }
+    }
+
+    private fun stream(frame: JsonObject) {
+      val process = process ?: return
+      when (frame.string("t")) {
+        "in" -> {
+          process.outputStream.write(Base64.getDecoder().decode(frame.string("b")))
+          process.outputStream.flush()
+        }
+        "in-eof" -> runCatching { process.outputStream.close() }
+        "put" -> put(frame)
+        "sync" -> {
+          val mirror = mirror ?: return
+          for (entry in frame.array("files")) {
+            val e = entry.jsonObject
+            val source = staged(e.string("sha"))
+            mirror.apply(
+              e.string("rel"),
+              WorkdirMirror.copyIn(mirror, source),
+              executable = e["x"]?.jsonPrimitive?.booleanOrNull == true,
+            )
+          }
+          frame["deleted"]?.jsonArray?.forEach { mirror.delete(it.jsonPrimitive.content) }
+        }
+        "kill" -> close()
+      }
+    }
+
+    private fun checkedPath(raw: String, what: String, outside: File? = null): File {
+      val file = File(raw)
+      require(file.isAbsolute && file.normalize().path == raw && raw != "/") {
+        "the $what path $raw is not absolute and normal"
+      }
+      require(RESERVED.none { raw == it || raw.startsWith("$it/") }) {
+        "the $what path $raw is a system path"
+      }
+      require(raw.count { it == '/' } >= 2) { "the $what path $raw is too close to the root" }
+      if (outside != null) {
+        require(raw != outside.path && !raw.startsWith(outside.path + "/")) {
+          "the $what $raw is inside the work directory"
+        }
+      }
+      return file
+    }
+
+    private fun send(frame: JsonObject) {
+      if (!closed) runCatching { RenderWire.write(output, frame) }
+    }
+
+    override fun close() {
+      if (closed) return
+      closed = true
+      sessions.remove(this)
+      process?.let { p ->
+        p.descendants().forEach { it.destroyForcibly() }
+        p.destroyForcibly()
+        runCatching { p.waitFor(5, TimeUnit.SECONDS) }
+      }
+      uploads.values.forEach { it.abandon() }
+      runCatching { channel.close() }
+      base.deleteRecursively()
+    }
+  }
+
+  private fun ok(body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject =
+    buildJsonObject {
+      put("ok", true)
+      body()
+    }
+
+  private fun failure(message: String): JsonObject = buildJsonObject {
+    put("ok", false)
+    put("error", message.take(2_000))
+  }
+
+  companion object {
+    const val DEFAULT_MAX_SESSIONS: Int = 128
+    const val DEFAULT_STORE_BYTES: Long = 8L * 1024 * 1024 * 1024
+    const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
+    const val MAX_INPUTS: Int = 100_000
+
+    /** Paths no input or work directory may sit at: the guest's own system. */
+    val RESERVED: List<String> =
+      Bubblewrap.SYSTEM_DIRS +
+        listOf("/proc", "/dev", "/sys", "/etc", "/run", "/var/lib/render-run")
+
+    /**
+     * Why this guest must not start, or null: a variable named like a credential means it was set
+     * up wrong, and a session's JVM would be one jail away from it.
+     */
+    fun secretInEnvironment(env: Map<String, String> = System.getenv()): String? =
+      env.keys.firstOrNull { name ->
+        SECRET_NAME.containsMatchIn(name.uppercase()) && name !in ALLOWED_NAMES
+      }
+
+    private val SECRET_NAME = Regex("TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|API_?KEY")
+    private val ALLOWED_NAMES = emptySet<String>()
+  }
+}
+
+private fun JsonObject.string(name: String): String =
+  requireNotNull(this[name]?.jsonPrimitive?.contentOrNull) { "missing $name" }
+
+private fun JsonObject.array(name: String): JsonArray =
+  (this[name] as? JsonArray) ?: JsonArray(emptyList())

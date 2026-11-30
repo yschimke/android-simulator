@@ -28,6 +28,12 @@ public data class SandboxPolicy(
    */
   val readAt: Map<File, File> = emptyMap(),
   /**
+   * Read-write, at another path inside (key) than outside (value): a directory of the sandbox
+   * host's own, standing in for one the program was told about by a path from somewhere else (a
+   * render daemon's work directory, named by a server on another machine). Bubblewrap only.
+   */
+  val writeAt: Map<File, File> = emptyMap(),
+  /**
    * Loopback ports the sandboxed program listens on and connects to itself: the proxy relay's. Only
    * a sandbox that shares the host's loopback ([Sandbox.sharesHostLoopback]) needs them named.
    */
@@ -216,6 +222,10 @@ public class Bubblewrap(internal val binary: String = "bwrap") : Sandbox {
         .sortedWith(compareBy({ it.first.count { c -> c == '/' } }, { it.first }))
     for ((path, writable) in mounts) {
       addAll(listOf(if (writable) "--bind" else "--ro-bind-try", path, path))
+    }
+    // Before readAt, which may put a read-only file inside one of these.
+    for ((inside, source) in policy.writeAt.toSortedMap(compareBy { it.absolutePath })) {
+      addAll(listOf("--bind", source.absolutePath, inside.absolutePath))
     }
     for ((inside, source) in policy.readAt.toSortedMap(compareBy { it.absolutePath })) {
       addAll(listOf("--ro-bind-try", source.absolutePath, inside.absolutePath))
