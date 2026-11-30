@@ -121,6 +121,13 @@ data class SimulatorServiceConfig(
         require(allowHosts.isEmpty()) { "SIM_ALLOW_HOSTS is for SIM_NETWORK=proxy" }
       }
       val clientId = value("SIM_GITHUB_CLIENT_ID")?.takeUnless { runner }
+      // `allowlist` (the default): SIM_GITHUB_ALLOWED_USERS / _ORGS, and SIM_GITHUB_REPOSITORY is
+      // not consulted. `repository`: access to SIM_GITHUB_REPOSITORY, and the lists, when set,
+      // as well.
+      val access = value("SIM_GITHUB_ACCESS") ?: "allowlist"
+      require(access in setOf("allowlist", "repository")) {
+        "SIM_GITHUB_ACCESS is allowlist or repository, not $access"
+      }
       val github = clientId?.let {
         SimGithubAuthConfig(
           clientId = it,
@@ -139,7 +146,12 @@ data class SimulatorServiceConfig(
             },
           allowedUsers = list(value("SIM_GITHUB_ALLOWED_USERS")),
           allowedOrgs = list(value("SIM_GITHUB_ALLOWED_ORGS")),
-          repository = value("SIM_GITHUB_REPOSITORY"),
+          repository =
+            if (access == "repository")
+              requireNotNull(value("SIM_GITHUB_REPOSITORY")) {
+                "SIM_GITHUB_ACCESS=repository needs SIM_GITHUB_REPOSITORY"
+              }
+            else null,
         )
       }
       return SimulatorServiceConfig(

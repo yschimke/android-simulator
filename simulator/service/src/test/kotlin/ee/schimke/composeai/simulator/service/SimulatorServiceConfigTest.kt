@@ -125,9 +125,19 @@ class SimulatorServiceConfigTest {
       setOf("acme"),
       config(*signIn, "SIM_GITHUB_ALLOWED_ORGS" to "acme").github!!.allowedOrgs,
     )
-    val byRepo = config(*signIn, "SIM_GITHUB_REPOSITORY" to "yschimke/android-simulator").github!!
+    val repo = "SIM_GITHUB_REPOSITORY" to "yschimke/android-simulator"
+    val byRepo = config(*signIn, repo, "SIM_GITHUB_ACCESS" to "repository").github!!
     assertEquals("yschimke/android-simulator", byRepo.repository)
     assertTrue(byRepo.allowedUsers.isEmpty())
-    assertTrue("owner/name" in refused(*signIn, "SIM_GITHUB_REPOSITORY" to "not a repo"))
+    // As deployed: the repository always named, consulted only in `repository` mode.
+    val byList = config(*signIn, repo, "SIM_GITHUB_ALLOWED_USERS" to "yschimke").github!!
+    assertEquals(null, byList.repository)
+    assertTrue("every GitHub account" in refused(*signIn, repo))
+    assertTrue("SIM_GITHUB_REPOSITORY" in refused(*signIn, "SIM_GITHUB_ACCESS" to "repository"))
+    assertTrue("allowlist or repository" in refused(*signIn, "SIM_GITHUB_ACCESS" to "anyone"))
+    assertTrue(
+      "owner/name" in
+        refused(*signIn, "SIM_GITHUB_ACCESS" to "repository", "SIM_GITHUB_REPOSITORY" to "no"),
+    )
   }
 }
