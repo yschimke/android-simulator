@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -93,6 +95,26 @@ public class PlatformStubsTest {
     assertNull(PlatformStubs.synthesize("androidx/window/extensions/WindowExtensions"));
   }
 
+  @Test
+  public void onlyClassesTheCodeNamesAreReferences() throws Exception {
+    Set<String> references = new TreeSet<>();
+    PlatformStubs.collectReferences(
+        cls(
+            "test/Guarded",
+            mv -> {
+              // A probe by name, as LayoutInflater makes for `<ViewStub>`: not a reference.
+              mv.visitLdcInsn("android.widget.ViewStub");
+              mv.visitInsn(Opcodes.POP);
+              mv.visitLdcInsn("see android/widget/ViewStub for more");
+              mv.visitInsn(Opcodes.POP);
+              catching(mv, NEWER_EXCEPTION);
+            }),
+        references);
+
+    // The catch type is a class constant; `take`'s parameter is only in its descriptor.
+    assertEquals(Set.of(NEWER_EXCEPTION, NEWER_TYPE), references);
+  }
+
   /** {@code try { return 7; } catch (types e) { throw new IllegalStateException(e); }}. */
   private static void catching(MethodVisitor mv, String... types) {
     Label start = new Label();
@@ -163,6 +185,9 @@ public class PlatformStubsTest {
   /** Loads [guarded] where its platform references resolve to stand-ins, or to nothing, and runs it. */
   private static int run(byte[] guarded, boolean standIns) throws Exception {
     String name = new ClassReader(guarded).getClassName().replace('/', '.');
+    // As the simulator's loader does: a stand-in only for what the served class names.
+    Set<String> references = new TreeSet<>();
+    PlatformStubs.collectReferences(guarded, references);
     ClassLoader loader =
         new ClassLoader(PlatformStubsTest.class.getClassLoader()) {
           @Override
@@ -170,7 +195,9 @@ public class PlatformStubsTest {
             byte[] bytes =
                 wanted.equals(name)
                     ? guarded
-                    : standIns ? PlatformStubs.synthesize(wanted.replace('.', '/')) : null;
+                    : standIns && references.contains(wanted.replace('.', '/'))
+                        ? PlatformStubs.synthesize(wanted.replace('.', '/'))
+                        : null;
             if (bytes == null) throw new ClassNotFoundException(wanted);
             return defineClass(wanted, bytes, 0, bytes.length);
           }

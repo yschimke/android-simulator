@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URL;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Priority;
 import javax.inject.Named;
 import org.robolectric.internal.bytecode.ClassInstrumentor;
@@ -31,7 +33,9 @@ import org.robolectric.simulator.SimulatorClassLoader;
  * reference unresolved until it runs, where the JVM's verifier loads it up front and fails the
  * whole class. The stub satisfies the verifier, and throws "Stub!" if the guarded code ever ran.
  * A class no installed platform has either (an app built against API 37, an SDK with only {@code
- * android-36}) gets a synthesized stand-in instead ({@link PlatformStubs}).
+ * android-36}) gets a synthesized stand-in instead ({@link PlatformStubs}), if a class this loader
+ * served from the APK names it. Nothing else does: the framework itself asks for classes that do
+ * not exist ({@code LayoutInflater} tries {@code android.widget.ViewStub}) and must be told so.
  *
  * <p>OkHttp 5's {@code RealCall} is served with its interceptor chain routed through the network
  * inspector ({@link OkHttpHook}); every other class, and every other OkHttp, as the APK has it.
@@ -84,13 +88,14 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     File swapped = HotSwap.overlayFile(classResName);
     if (swapped != null) {
       try {
-        return new FileInputStream(swapped);
+        InputStream overlay = noting(new FileInputStream(swapped));
+        if (overlay != null) return overlay;
       } catch (IOException e) {
         // Gone: fall back to the launch's copy.
       }
     }
     InputStream app = super.getClassBytesFromAlternateClassLoader(classResName);
-    if (app != null) return app;
+    if (app != null) return noting(app);
     URL stub = platformStubUrl(classResName);
     if (stub != null) {
       try {
@@ -99,16 +104,32 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
         // Unreadable: as good as absent.
       }
     }
-    return synthesizedStub(classResName);
+    return synthesizedStub(classResName, appReferences);
+  }
+
+  /** The {@code android/…} classes named by the APK's classes served so far. */
+  private final Set<String> appReferences = ConcurrentHashMap.newKeySet();
+
+  /** [app], an APK class's bytes, with the platform classes it names noted on the way. */
+  private InputStream noting(InputStream app) {
+    try (app) {
+      byte[] bytes = app.readAllBytes();
+      PlatformStubs.collectReferences(bytes, appReferences);
+      return new ByteArrayInputStream(bytes);
+    } catch (IOException e) {
+      return null;
+    }
   }
 
   /**
    * A stand-in for platform class [classResName], which nothing has: the simulated SDK is asked
-   * before this loader's own sources, and the APK and {@code android.jar} have just been.
+   * before this loader's own sources, and the APK and {@code android.jar} have just been. Only
+   * for a class in [referenced], which the app's code names; any other stays missing.
    */
-  static InputStream synthesizedStub(String classResName) {
+  static InputStream synthesizedStub(String classResName, Set<String> referenced) {
     if (!classResName.endsWith(".class")) return null;
     String name = classResName.substring(0, classResName.length() - ".class".length());
+    if (!referenced.contains(name)) return null;
     byte[] stub = PlatformStubs.synthesize(name);
     if (stub == null) return null;
     System.err.println(
