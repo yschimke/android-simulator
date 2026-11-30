@@ -120,6 +120,10 @@ include(":simulator-launch")
 
 project(":simulator-launch").projectDir = file("simulator/launch")
 
+include(":simulator-scenario")
+
+project(":simulator-scenario").projectDir = file("simulator/scenario")
+
 include(":simulator-service")
 
 project(":simulator-service").projectDir = file("simulator/service")

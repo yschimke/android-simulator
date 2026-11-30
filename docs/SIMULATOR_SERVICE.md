@@ -244,8 +244,8 @@ offers "try it".
 
 ## Test devices, responders and scripts
 
-Three features let a session show more than an app on an empty device. Fixtures and responders
-are built; scripts are designed here and not built yet. All three reuse one check: every command they send
+Three features let a session show more than an app on an empty device: fixtures, responders and
+scripts. All three reuse one check: every command they send
 goes through `SimulatorControlPolicy`, at a stated tier, exactly as if a client had sent it.
 Nothing they carry is code, and nothing reaches the host.
 
@@ -326,27 +326,30 @@ command over RFCOMM, or a serial device echoing. Anything that needs real logic 
 until a jailed peer exists. A jailed peer would run in the guest beside its app, under the same
 bubblewrap profile, and is not planned.
 
-### Scripts: running a scenario against a session (designed)
+### Scripts: running a scenario against a session (built)
 
-The simulator's `--scenario` format already has steps: control commands, `tap: <label>`, `waitFor`
-a label or an event, `expect` and snapshots, with groups and includes. Its runner, `ScenarioRunner`,
-is in the CLI, which sim-run does not use.
+`POST …/sessions/{id}/scenario` (the session's secret, as for its commands) runs a scenario
+against the live session and answers with the report and the snapshots. The document is the
+simulator's `--scenario` format, JSON or YAML, and the runner is the CLI's own: `ScenarioRunner`
+moved out of the CLI into `:simulator-scenario` (`simulator/scenario/`), which both use, so a
+scenario written for `android-simulator --scenario` runs here unchanged within the limits below.
 
-The plan:
+- **Every command is the caller's** (`SimulatorScenarios`): each one the runner sends goes through
+  the same check as a client's command, at the session's tier. A viewer's scenario may tap, type,
+  wait and read; the operator's may also set device state. A command the policy doesn't name
+  (`shell`, files) fails its step, and nothing reaches the simulator.
+- **Nothing touches the host:** an `include` of a file and a `state` path are refused when the
+  document is parsed (only the document's own `groups` expand); `launch` and `matrix`, which start
+  simulators, and `peer` and `browser` steps are refused.
+- **Snapshots** are the session's own frames, written to a private temporary directory and returned
+  base64 in the reply; the report carries no paths. The simulator is never asked to write a file.
+- **Bounded:** 64 KB, 200 steps, 16 snapshots, a 10-second `sleep` a step, 5 minutes a run and
+  never past the session's lifetime, one run at a time per session.
 
-1. **Move the step interpreter into `simulator-launch`**, so the CLI and this service run one format.
-2. **Run it in sim-web,** against a live session. `POST …/sessions/{id}/scenario` with the document
-   returns a `report.json` and the snapshots, as the CLI writes them. Each step that becomes a
-   command is checked by the policy at the caller's tier:
-   - a viewer's script may only tap, type, wait and read;
-   - the operator's may also set device state.
-3. **Refuse what touches the host:** `shell`, `files`, `peer`, `pick files`, the browser's host
-   mode, `include` of a file (only the document's own `groups`), and any step the policy doesn't
-   name.
-4. **Bound a run:** its steps, its total time (within the session's lifetime) and its snapshots.
-
-This serves a "run this script" control on a session, and later a publisher's headless check of a
-published build.
+The reply is `{"report": …, "snapshots": {"<name>": "<base64 PNG>"}}`; `report` is the CLI's
+`report.json` (schema `compose-preview-scenario-report/v1`). A failed step or expectation makes
+`report.ok` false; the request still answers 200. A document the service won't run is a 400
+(`simulator_scenario_invalid`), a second run while one is going a 409.
 
 ### Paired phone and watch apps
 

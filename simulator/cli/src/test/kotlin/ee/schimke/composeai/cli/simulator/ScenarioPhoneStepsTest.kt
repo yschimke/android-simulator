@@ -1,5 +1,10 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.simulator.scenario.BROWSER_DEVICE
+import ee.schimke.composeai.simulator.scenario.BROWSER_HOST
+import ee.schimke.composeai.simulator.scenario.BROWSER_NONE
+import ee.schimke.composeai.simulator.scenario.ScenarioPhoneSteps
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest

@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File

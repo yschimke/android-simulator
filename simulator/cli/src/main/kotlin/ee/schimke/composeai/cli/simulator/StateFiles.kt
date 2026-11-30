@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -303,10 +304,5 @@ internal object StateFiles {
   }
 
   internal fun parse(text: String, json: Boolean): JsonObject =
-    if (json || text.trimStart().startsWith("{")) {
-      Json.parseToJsonElement(text) as? JsonObject
-        ?: throw IllegalArgumentException("the document must be an object")
-    } else {
-      ScenarioRunner.MiniYamlParser.parseObject(text)
-    }
+    ScenarioRunner.parseDocument(text, json)
 }

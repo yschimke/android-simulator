@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator
+package ee.schimke.composeai.simulator.scenario
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -19,7 +19,7 @@ import kotlinx.serialization.json.longOrNull
  * containing it; with several matches `index` chooses, `-1` the last (a card's button after its
  * title of the same text).
  */
-internal class ScenarioPhoneSteps(
+class ScenarioPhoneSteps(
   private val transport: ScenarioRunner.Transport,
   /** The launch's `--browser` mode: `none`, `script`, `host` or `device`. */
   private val browserMode: String,

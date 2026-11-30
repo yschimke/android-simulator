@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator
+package ee.schimke.composeai.simulator.scenario
 
 import java.awt.image.BufferedImage
 import java.io.File
@@ -40,7 +40,16 @@ import kotlinx.serialization.json.put
  * tolerance (`#RRGGBB±tol`), and pixel-level frame assertions (`frame.changedFrom`,
  * `frame.unchangedFrom`, `frame.litPixelRatio`, `frame.regionColor`), and writes `report.json`.
  */
-internal object ScenarioRunner {
+/** `--browser host`: the host's Chromium, driven by the CLI's browser broker. */
+const val BROWSER_HOST: String = "host"
+
+/** `--browser device`: a browser screen on the device, its page a host Chromium's. */
+const val BROWSER_DEVICE: String = "device"
+
+/** `--browser none`: no browser; a link is handed off (a `handoff` event) and forgotten. */
+const val BROWSER_NONE: String = "none"
+
+object ScenarioRunner {
 
   const val REPORT_SCHEMA = "compose-preview-scenario-report/v1"
   private const val DEFAULT_READY_TIMEOUT_MS = 120_000L
@@ -51,7 +60,7 @@ internal object ScenarioRunner {
     encodeDefaults = true
   }
 
-  internal interface Transport : AutoCloseable {
+  interface Transport : AutoCloseable {
     fun awaitReady(expectedDevices: Int = 1, timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS)
 
     fun send(command: JsonObject, timeoutMs: Long = DEFAULT_COMMAND_TIMEOUT_MS): JsonObject
@@ -59,7 +68,7 @@ internal object ScenarioRunner {
     fun events(): List<JsonObject>
   }
 
-  internal data class ScenarioSpec(
+  data class ScenarioSpec(
     val name: String,
     /** The steps, each `include` expanded. */
     val steps: List<JsonObject>,
@@ -71,7 +80,7 @@ internal object ScenarioRunner {
     val matrix: JsonObject? = null,
   )
 
-  internal data class SnapshotRecord(
+  data class SnapshotRecord(
     val name: String,
     val file: File,
     val sha256: String,
@@ -81,7 +90,7 @@ internal object ScenarioRunner {
     val image: BufferedImage,
   )
 
-  internal data class AssertionOutcome(
+  data class AssertionOutcome(
     val key: String,
     val passed: Boolean,
     val expected: JsonElement,
@@ -89,7 +98,7 @@ internal object ScenarioRunner {
     val detail: String? = null,
   )
 
-  internal data class StepOutcome(
+  data class StepOutcome(
     val index: Int,
     val action: String,
     val passed: Boolean,
@@ -99,7 +108,7 @@ internal object ScenarioRunner {
     val assertions: List<AssertionOutcome> = emptyList(),
   )
 
-  internal data class ScenarioReport(
+  data class ScenarioReport(
     val name: String,
     val passed: Boolean,
     val durationMs: Long,
@@ -216,7 +225,7 @@ internal object ScenarioRunner {
     return if (report.passed) 0 else 2
   }
 
-  internal fun execute(
+  fun execute(
     spec: ScenarioSpec,
     reportDir: File,
     transport: Transport,
@@ -849,7 +858,7 @@ internal object ScenarioRunner {
   }
 
   /** [actual] has each of [subset]'s fields, matched as an `expect` value is. */
-  internal fun subsetMatches(actual: JsonObject, subset: JsonObject): Boolean =
+  fun subsetMatches(actual: JsonObject, subset: JsonObject): Boolean =
     jsonSubsetMatches(actual, subset)
 
   /** A step's keys that are not its command's arguments. */
@@ -943,7 +952,7 @@ internal object ScenarioRunner {
     return true
   }
 
-  internal fun matchColorSpec(actualHex: String, spec: String): Boolean {
+  fun matchColorSpec(actualHex: String, spec: String): Boolean {
     val actualRgb = parseHexRgb(actualHex) ?: return false
     val normalized = spec.replace("+-", "±")
     val targetPart = normalized.substringBefore('±').trim()
@@ -965,7 +974,7 @@ internal object ScenarioRunner {
     return intArrayOf((rgb ushr 16) and 0xFF, (rgb ushr 8) and 0xFF, rgb and 0xFF)
   }
 
-  internal fun computeLitPixelRatio(img: BufferedImage): Double {
+  fun computeLitPixelRatio(img: BufferedImage): Double {
     val total = img.width.toLong() * img.height.toLong()
     if (total <= 0L) return 0.0
     var lit = 0L
@@ -984,7 +993,7 @@ internal object ScenarioRunner {
     return lit.toDouble() / total.toDouble()
   }
 
-  internal fun countDifferentPixels(a: BufferedImage, b: BufferedImage): Int {
+  fun countDifferentPixels(a: BufferedImage, b: BufferedImage): Int {
     if (a.width != b.width || a.height != b.height) {
       return max(a.width * a.height, b.width * b.height)
     }
@@ -1060,7 +1069,7 @@ internal object ScenarioRunner {
    * Parses a `.jsonl` (one step object per line), `.json` or `.yaml`/`.yml` scenario file into
    * [ScenarioSpec], its `include`s resolved against the file's directory.
    */
-  internal fun parseScenarioFile(file: File): ScenarioSpec {
+  fun parseScenarioFile(file: File): ScenarioSpec {
     require(file.isFile) { "no such scenario file: $file" }
     val text = file.readText()
     val dir = file.absoluteFile.parentFile
@@ -1081,7 +1090,7 @@ internal object ScenarioRunner {
    * JSON Lines: each non-blank line that is not a `#` or `//` comment is one step object, in the
    * same shape as an entry of a JSON or YAML scenario's `steps` list.
    */
-  internal fun parseJsonLines(
+  fun parseJsonLines(
     text: String,
     defaultName: String = "scenario",
     baseDir: File? = null,
@@ -1089,7 +1098,9 @@ internal object ScenarioRunner {
     val steps = parseJsonLinesSteps(text, "scenario '$defaultName'")
     return ScenarioSpec(
       name = defaultName,
-      steps = Includes().expand(steps, emptyMap(), baseDir, "scenario '$defaultName'", "<root>"),
+      steps =
+        Includes(files = true)
+          .expand(steps, emptyMap(), baseDir, "scenario '$defaultName'", "<root>"),
     )
   }
 
@@ -1119,11 +1130,16 @@ internal object ScenarioRunner {
    * `include` step names), `state` (`--state` fixtures, relative to [baseDir]), `launch` and
    * `browser` (launch flags, as a fixture's `launch`) and `matrix`.
    */
-  internal fun parseScenario(
+  fun parseScenario(
     text: String,
     jsonFormat: Boolean = text.trimStart().startsWith("{"),
     defaultName: String = "scenario",
     baseDir: File? = null,
+    /**
+     * False for a document from someone who may not read this host's files (a hosted session's
+     * caller): an `include` of a file, or a `state` path, is an error rather than read.
+     */
+    files: Boolean = true,
   ): ScenarioSpec {
     val root =
       if (jsonFormat) {
@@ -1136,19 +1152,25 @@ internal object ScenarioRunner {
     val stepsEl =
       root["steps"] as? JsonArray
         ?: throw IllegalArgumentException("$where must contain a 'steps' list")
-    val steps = Includes().expand(stepsEl, groupsOf(root, where), baseDir, where, "<root>")
+    val steps = Includes(files).expand(stepsEl, groupsOf(root, where), baseDir, where, "<root>")
     val state =
       when (val el = root["state"]) {
-        null,
-        is JsonNull -> emptyList()
-        is JsonPrimitive -> listOf(el.content)
-        is JsonArray ->
-          el.map {
-            (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
-              ?: throw IllegalArgumentException("$where: state takes paths")
+          null,
+          is JsonNull -> emptyList()
+          is JsonPrimitive -> listOf(el.content)
+          is JsonArray ->
+            el.map {
+              (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content
+                ?: throw IllegalArgumentException("$where: state takes paths")
+            }
+          else -> throw IllegalArgumentException("$where: state takes a path or a list")
+        }
+        .also {
+          require(files || it.isEmpty()) {
+            "$where: state names files, which this runner does not read"
           }
-        else -> throw IllegalArgumentException("$where: state takes a path or a list")
-      }.map { resolveAgainst(baseDir, it) }
+        }
+        .map { resolveAgainst(baseDir, it) }
     val launchEl = root["launch"]
     require(launchEl == null || launchEl is JsonObject) {
       "$where: launch must map flags to values"
@@ -1193,7 +1215,7 @@ internal object ScenarioRunner {
    * (a group of another file), or a list of them. A `device` beside it applies to each included
    * step that names none. A cycle is an error.
    */
-  private class Includes {
+  private class Includes(private val files: Boolean) {
     private val stack = ArrayDeque<String>()
 
     fun expand(
@@ -1251,6 +1273,9 @@ internal object ScenarioRunner {
         val body = groups[name] ?: throw IllegalArgumentException("$where: no group '$name'")
         return within("$scope#$name") { expand(body, groups, dir, "$where group '$name'", scope) }
       }
+      require(files) {
+        "$where: include of a file ($fileName); this runner reads only the document's own groups"
+      }
       val file = resolveAgainst(dir, fileName)
       require(file.isFile) { "$where: no such include file: $file" }
       val text = file.readText()
@@ -1266,7 +1291,7 @@ internal object ScenarioRunner {
             file.path,
           )
         } else {
-          val root = StateFiles.parse(text, json = file.extension.equals("json", ignoreCase = true))
+          val root = parseDocument(text, json = file.extension.equals("json", ignoreCase = true))
           val fileGroups = groupsOf(root, fileWhere)
           val body =
             if (groupName != null) {
@@ -1316,7 +1341,7 @@ internal object ScenarioRunner {
    * Drives a running [PairedLaunch] over piped streams, correlating replies by `"id"` while
    * buffering asynchronous `"event"` JSON objects for `events.contains` assertions.
    */
-  internal class PipedSessionTransport(
+  class PipedSessionTransport(
     private val writer: PipedWriter,
     private val outboundLines: LinkedBlockingQueue<String>,
     private val sessionExit: CompletableFuture<Int>,
@@ -1410,7 +1435,16 @@ internal object ScenarioRunner {
    * sequences, inline JSON `{...}` / `[...]`, quoted/unquoted scalars, numbers, booleans, and `#`
    * comments without pulling an external YAML library onto `:cli`'s classpath).
    */
-  internal object MiniYamlParser {
+  /** A scenario or `--state` document, JSON or the YAML subset [MiniYamlParser] reads. */
+  fun parseDocument(text: String, json: Boolean): JsonObject =
+    if (json || text.trimStart().startsWith("{")) {
+      Json.parseToJsonElement(text) as? JsonObject
+        ?: throw IllegalArgumentException("the document must be an object")
+    } else {
+      MiniYamlParser.parseObject(text)
+    }
+
+  object MiniYamlParser {
     private data class Line(val indent: Int, val text: String, val lineNumber: Int)
 
     fun parseObject(yaml: String): JsonObject {

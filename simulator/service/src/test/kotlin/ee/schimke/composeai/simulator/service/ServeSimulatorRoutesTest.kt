@@ -766,4 +766,73 @@ class ServeSimulatorRoutesTest {
   private companion object {
     const val TOKEN = "operator-token"
   }
+
+  private fun scenario(started: JsonObject, body: String): Pair<Int, JsonObject> {
+    val (code, text) =
+      call(
+        started["commandPath"]!!.jsonPrimitive.content.replace("/commands", "/scenario"),
+        "POST",
+        body.toByteArray(),
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content),
+      )
+    return code to json(text)
+  }
+
+  @Test
+  fun `a viewer's scenario taps and snapshots, and its device-state steps are refused`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:someone"
+    val (code, started) = startSession("phone", admin = false)
+    assertEquals(201, code, "$started")
+    awaitLive(started)
+    val (ok, result) =
+      scenario(
+        started,
+        """{"name": "smoke", "steps": [
+             {"cmd": "tap", "x": 10, "y": 10},
+             {"snapshot": "home"},
+             {"battery": {"level": 5}}
+           ]}""",
+      )
+    assertEquals(200, ok, "$result")
+    val report = result["report"]!!.jsonObject
+    val steps = report["steps"]!!.jsonArray.map { it.jsonObject }
+    assertEquals(listOf("true", "true", "false"), steps.map { it["ok"]!!.jsonPrimitive.content })
+    assertTrue("battery" in steps[2]["error"]!!.jsonPrimitive.content, "${steps[2]}")
+    assertEquals("false", report["ok"]!!.jsonPrimitive.content)
+    val snap = report["snapshots"]!!.jsonArray.single().jsonObject
+    assertTrue("path" !in snap, "no path of this host's: $snap")
+    assertTrue(result["snapshots"]!!.jsonObject["home"]!!.jsonPrimitive.content.isNotEmpty())
+    val sent = runtime.commands.map { (it.command["cmd"] as JsonPrimitive).content }
+    assertTrue("tap" in sent)
+    assertTrue("battery" !in sent, "a viewer's scenario sets no device state")
+    // A snapshot is the session's own frame: the simulator was never asked to write a file.
+    assertTrue(runtime.commands.none { "path" in it.command }, "${runtime.commands}")
+  }
+
+  @Test
+  fun `a scenario that would reach this host is refused before it runs`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    awaitLive(started)
+    for (bad in
+      listOf(
+        """{"steps": [{"include": "/etc/passwd"}]}""",
+        """{"state": "/srv/simulator/state.json", "steps": [{"cmd": "tap", "x": 1, "y": 1}]}""",
+        """{"steps": [{"peer": {"op": "start", "command": "sh"}}]}""",
+        """{"launch": {"network": "full"}, "steps": [{"cmd": "info"}]}""",
+        """{"steps": [{"sleep": 600000}]}""",
+      )) {
+      val (code, problem) = scenario(started, bad)
+      assertEquals(400, code, "$bad: $problem")
+      assertEquals("simulator_scenario_invalid", problem["code"]!!.jsonPrimitive.content)
+    }
+    // A command the policy does not name fails its step, and nothing reaches the simulator.
+    val (ok, result) = scenario(started, """{"steps": [{"cmd": "shell", "args": "id"}]}""")
+    assertEquals(200, ok)
+    assertEquals("false", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content)
+    assertTrue(runtime.commands.none { (it.command["cmd"] as JsonPrimitive).content == "shell" })
+  }
 }

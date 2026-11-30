@@ -27,6 +27,7 @@ application {
 
 dependencies {
   implementation(project(":simulator-launch"))
+  implementation(project(":simulator-scenario"))
   implementation(libs.composeai.common.io)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)

@@ -33,6 +33,10 @@ import ee.schimke.composeai.simulator.launch.sandbox.Sandbox
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxFiles
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxPolicy
 import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
+import ee.schimke.composeai.simulator.scenario.BROWSER_DEVICE
+import ee.schimke.composeai.simulator.scenario.BROWSER_HOST
+import ee.schimke.composeai.simulator.scenario.BROWSER_NONE
+import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
@@ -3922,15 +3926,6 @@ class AndroidSimulatorCommand(
         .trimIndent()
   }
 }
-
-/** `--browser host`: the host's Chromium, driven by the CLI ([BrowserBroker]). */
-internal const val BROWSER_HOST = "host"
-
-/** `--browser device`: a browser screen on the device, its page a host Chromium's. */
-internal const val BROWSER_DEVICE = "device"
-
-/** `--browser none`: no browser; a link is handed off (a `handoff` event) and forgotten. */
-internal const val BROWSER_NONE = "none"
 
 /** The browser modes `--browser` takes. */
 internal val BROWSER_MODES = listOf(BROWSER_DEVICE, "script", BROWSER_HOST, BROWSER_NONE)
