@@ -371,18 +371,64 @@ class RenderRunServer(
 
     private fun sendChanges() {
       val mirror = mirror ?: return
-      for (change in mirror.changes()) {
-        when (change) {
-          is WorkdirMirror.Change.Delete ->
-            send(
-              buildJsonObject {
-                put("t", "del")
-                put("rel", change.rel)
-              },
-            )
-          is WorkdirMirror.Change.Write -> sendFile(change.rel, change.file)
+      val changes = mirror.changes()
+      val writes = changes.filterIsInstance<WorkdirMirror.Change.Write>().map { it.rel }
+      val exported = export(writes)
+      try {
+        for (change in changes) {
+          when (change) {
+            is WorkdirMirror.Change.Delete ->
+              send(
+                buildJsonObject {
+                  put("t", "del")
+                  put("rel", change.rel)
+                },
+              )
+            is WorkdirMirror.Change.Write -> exported[change.rel]?.let { sendFile(change.rel, it) }
+          }
+        }
+      } finally {
+        exported.values.firstOrNull()?.parentFile?.deleteRecursively()
+      }
+    }
+
+    /**
+     * Copies the work directory's changed files [rels] out through a short-lived jail with the
+     * session's own mounts, into a directory only this process can see, and returns where each
+     * landed. Read from here directly, a directory the child swapped for a symbolic link between
+     * the scan and the read would resolve in this process's file system: render-run's store and
+     * other sessions. Inside the jail it resolves only within what the session already sees.
+     */
+    private fun export(rels: List<String>): Map<String, File> {
+      val workdir = workdir ?: return emptyMap()
+      val work = work ?: return emptyMap()
+      if (rels.isEmpty()) return emptyMap()
+      val out = File(base, "export-${System.nanoTime()}").apply { mkdirs() }
+      val args = rels.flatMapIndexed { i, rel ->
+        listOf("${workdir.path}/$rel", "${EXPORT_DIR.path}/$i")
+      }
+      val policy =
+        SandboxPolicy(
+          network = SandboxPolicy.Network.NONE,
+          home = workdir,
+          environment = mapOf("PATH" to "/usr/bin:/bin"),
+          writeAt = mapOf(workdir to work, EXPORT_DIR to out),
+        )
+      val helper =
+        ProcessBuilder(sandbox.wrap(listOf("/bin/sh", "-c", EXPORT_SCRIPT, "sh") + args, policy))
+          .redirectErrorStream(true)
+          .start()
+      helper.inputStream.readAllBytes()
+      if (!helper.waitFor(60, TimeUnit.SECONDS)) helper.destroyForcibly()
+      val exported = linkedMapOf<String, File>()
+      rels.forEachIndexed { i, rel ->
+        val file = File(out, "$i")
+        if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+          exported[rel] = file
         }
       }
+      if (exported.isEmpty()) out.deleteRecursively()
+      return exported
     }
 
     private fun sendFile(rel: String, file: File) {
@@ -450,6 +496,7 @@ class RenderRunServer(
       val readAt = linkedMapOf<File, File>()
       val args = mutableListOf<String>()
       val written = mutableListOf<String>()
+      val synced = mutableListOf<String>()
       for (entry in frame.array("files")) {
         val e = entry.jsonObject
         val rel = RenderWire.safeRelative(e.string("rel")) ?: continue
@@ -457,7 +504,9 @@ class RenderRunServer(
           continue
         }
         val inside = File(SYNC_DIR, "${readAt.size}")
-        readAt[inside] = staged(e.string("sha"))
+        val sha = e.string("sha")
+        readAt[inside] = staged(sha)
+        synced += sha
         val x = if (e["x"]?.jsonPrimitive?.booleanOrNull == true) "x" else "-"
         args += listOf("c", inside.path, "${workdir.path}/$rel", x)
         written += rel
@@ -487,6 +536,8 @@ class RenderRunServer(
         onLog("render-run: session $id: the host's changes did not apply: $output")
       }
       written.forEach(mirror::record)
+      // Applied: the store may evict these again.
+      for (sha in synced) if (pinned.remove(sha)) store.unpin(sha)
       deleted.forEach(mirror::forget)
     }
 
@@ -548,6 +599,13 @@ class RenderRunServer(
     const val DEFAULT_STORE_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
     const val MAX_INPUTS: Int = 100_000
+
+    /** Where an export's outgoing copies are written inside its jail. */
+    private val EXPORT_DIR = File("/.render-run-export")
+
+    /** The export helper's script: pairs of `<source> <target>`; a vanished source is skipped. */
+    private const val EXPORT_SCRIPT =
+      "while [ \$# -gt 1 ]; do cp -f -- \"\$1\" \"\$2\" 2>/dev/null; shift 2; done; exit 0"
 
     /** Where a sync's incoming files are bound read-only inside its jail. */
     private val SYNC_DIR = File("/.render-run-sync")
