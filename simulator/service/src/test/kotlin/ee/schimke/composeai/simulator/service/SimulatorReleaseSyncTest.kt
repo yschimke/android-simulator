@@ -1,0 +1,405 @@
+package ee.schimke.composeai.simulator.service
+
+import com.sun.net.httpserver.HttpServer
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.nio.file.Path
+import java.security.MessageDigest
+import java.time.Duration
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.io.TempDir
+
+/** An app kept on a repository's releases: which are installed, which runs, and what is refused. */
+class SimulatorReleaseSyncTest {
+  @TempDir lateinit var dir: Path
+
+  private var now = 1_000L
+  private val registry by lazy { SimulatorAppRegistry(dir.toFile(), clock = { now }, onLog = {}) }
+  private val host = FakeHost()
+  private val sync by lazy { SimulatorReleaseSync(registry, host, onLog = {}) }
+
+  @AfterTest fun tearDown() = sync.close()
+
+  private class FakeHost : SimulatorReleaseHost {
+    val releases = mutableListOf<SimulatorRelease>()
+    val files = mutableMapOf<String, ByteArray>()
+    val downloads = mutableListOf<String>()
+    var down = false
+    var onDownload: () -> Unit = {}
+
+    fun release(
+      tag: String,
+      at: Long,
+      prerelease: Boolean = false,
+      digest: Boolean = true,
+      vararg assets: Pair<String, ByteArray>,
+    ) {
+      releases.removeAll { it.tag == tag }
+      releases +=
+        SimulatorRelease(
+          tag,
+          at,
+          prerelease,
+          assets.map { (name, bytes) ->
+            files["$tag/$name"] = bytes
+            SimulatorRelease.Asset(name, bytes.size.toLong(), sha256(bytes).takeIf { digest })
+          },
+        )
+    }
+
+    override fun releases(repository: String): List<SimulatorRelease> {
+      if (down) throw IOException("GitHub answered 503")
+      return releases.toList()
+    }
+
+    override fun download(
+      repository: String,
+      tag: String,
+      asset: String,
+      maxBytes: Long,
+    ): ByteArray {
+      downloads += "$tag/$asset"
+      onDownload().also { onDownload = {} }
+      return files["$tag/$asset"] ?: throw IOException("no $asset in $tag")
+    }
+  }
+
+  private fun configure(
+    phone: String? = "app-{version}.apk",
+    watch: String? = null,
+    versions: Int = 2,
+    prereleases: Boolean = false,
+  ) {
+    assertTrue(
+      registry.putConfig(
+        "demo",
+        SimulatorAppConfig(
+          release =
+            SimulatorReleaseSource("acme/app", phone, watch, versions, prereleases = prereleases),
+        ),
+      ) is SimulatorAppRegistry.Result.Ok,
+    )
+  }
+
+  private fun phone(marker: String) = SimulatorFixtures.phoneApk("com.example.$marker")
+
+  @Test
+  fun `the newest releases are installed and the newest runs by default`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    host.release("v1.1.0", 200, assets = arrayOf("app-1.1.0.apk" to phone("two")))
+    host.release("v1.2.0", 300, assets = arrayOf("app-1.2.0.apk" to phone("three")))
+
+    val outcome = sync.sync("demo")
+    assertTrue(outcome.ok, outcome.message)
+    assertEquals(listOf("v1.2.0", "v1.1.0"), outcome.versions)
+    val app = assertNotNull(registry.get("demo"))
+    assertEquals(listOf("v1.2.0", "v1.1.0"), app.versions.map { it.version })
+    assertEquals("com.example.three", app.apks.single().packageName)
+    assertEquals("v1.2.0", app.apks.single().version)
+    assertEquals(listOf("phone"), app.modes)
+    assertContentEquals(
+      phone("two"),
+      assertNotNull(registry.apkFile("demo", SimulatorDevice.PHONE, "v1.1.0")).readBytes(),
+    )
+    assertNull(registry.apkFile("demo", SimulatorDevice.PHONE, "v1.0.0"), "past the two kept")
+
+    // Nothing new: nothing is fetched again.
+    host.downloads.clear()
+    assertTrue(sync.sync("demo").ok)
+    assertEquals(emptyList(), host.downloads)
+
+    // A new release takes over, and the oldest kept one goes.
+    host.release("v1.3.0", 400, assets = arrayOf("app-1.3.0.apk" to phone("four")))
+    assertEquals(listOf("v1.3.0", "v1.2.0"), sync.sync("demo").versions)
+    assertEquals(listOf("v1.3.0/app-1.3.0.apk"), host.downloads)
+    assertEquals("com.example.four", registry.get("demo")!!.apks.single().packageName)
+    assertNull(registry.version("demo", "v1.1.0"))
+  }
+
+  @Test
+  fun `a release counts only with every asset, published, and not a prerelease`() {
+    configure(watch = "wear-{tag}.apk", versions = 5)
+    val watch = SimulatorFixtures.watchApk("com.example.one")
+    host.release(
+      "v1.0.0",
+      100,
+      assets = arrayOf("app-1.0.0.apk" to phone("one"), "wear-v1.0.0.apk" to watch),
+    )
+    host.release("v1.1.0", 200, assets = arrayOf("app-1.1.0.apk" to phone("two")))
+    host.release(
+      "v2.0.0-rc1",
+      300,
+      prerelease = true,
+      assets = arrayOf("app-2.0.0-rc1.apk" to phone("rc"), "wear-v2.0.0-rc1.apk" to watch),
+    )
+    host.release("release/3", 400, assets = arrayOf("app-release/3.apk" to phone("odd")))
+
+    assertEquals(listOf("v1.0.0"), sync.sync("demo").versions)
+    assertEquals(listOf("phone", "watch", "paired"), registry.get("demo")!!.modes)
+
+    configure(watch = "wear-{tag}.apk", versions = 5, prereleases = true)
+    assertEquals(listOf("v2.0.0-rc1", "v1.0.0"), sync.sync("demo").versions)
+  }
+
+  @Test
+  fun `an asset that is not the APK it should be is not offered`() {
+    configure(versions = 4)
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    host.release("v1.1.0", 200, assets = arrayOf("app-1.1.0.apk" to "not an apk".toByteArray()))
+    host.release(
+      "v1.2.0",
+      300,
+      assets = arrayOf("app-1.2.0.apk" to SimulatorFixtures.watchApk()),
+    )
+    // The digest GitHub gives is of other bytes than it serves.
+    host.release("v1.3.0", 400, assets = arrayOf("app-1.3.0.apk" to phone("four")))
+    host.files["v1.3.0/app-1.3.0.apk"] = phone("swapped")
+
+    val outcome = sync.sync("demo")
+    assertTrue(outcome.ok)
+    assertEquals(listOf("v1.0.0"), outcome.versions)
+    assertContains(outcome.message.orEmpty(), "digest")
+    assertContains(outcome.message.orEmpty(), "Wear OS")
+    assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+  }
+
+  @Test
+  fun `a release with one bad asset is not offered with the other`() {
+    configure(watch = "wear-{version}.apk", versions = 3)
+    val watch = SimulatorFixtures.watchApk("com.example.one")
+    host.release(
+      "v1.0.0",
+      100,
+      assets = arrayOf("app-1.0.0.apk" to phone("one"), "wear-1.0.0.apk" to watch),
+    )
+    // The watch asset is a phone app, which only the registry can tell.
+    host.release(
+      "v1.1.0",
+      200,
+      assets = arrayOf("app-1.1.0.apk" to phone("two"), "wear-1.1.0.apk" to phone("two")),
+    )
+    // The watch asset cannot be fetched.
+    host.release(
+      "v1.2.0",
+      300,
+      assets = arrayOf("app-1.2.0.apk" to phone("three"), "wear-1.2.0.apk" to watch),
+    )
+    host.files.remove("v1.2.0/wear-1.2.0.apk")
+
+    val outcome = sync.sync("demo")
+    assertEquals(listOf("v1.0.0"), outcome.versions, outcome.message)
+    val app = registry.get("demo")!!
+    assertEquals(listOf("v1.0.0"), app.versions.map { it.version })
+    assertNull(registry.version("demo", "v1.1.0"))
+    assertNull(registry.version("demo", "v1.2.0"))
+    assertEquals(listOf("phone", "watch", "paired"), app.modes)
+
+    // With no good release at all, none is left half-installed either.
+    host.releases.removeAll { it.tag == "v1.0.0" }
+    configure(watch = "wear-{version}.apk", versions = 3)
+    assertFalse(sync.sync("demo").ok)
+    assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+  }
+
+  @Test
+  fun `a fetch that outlives its config installs nothing`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    // The operator deletes the app while its APK is on the way.
+    host.onDownload = { registry.delete("demo") }
+    assertFalse(sync.sync("demo").ok)
+    assertNull(registry.get("demo"), "the fetch does not bring the app back")
+
+    // Or points it at other files: the fetch under way is not theirs.
+    configure()
+    host.onDownload = { configure(phone = "other-{version}.apk") }
+    assertFalse(sync.sync("demo").ok)
+    assertEquals(emptyList(), registry.get("demo")!!.versions)
+    assertEquals(emptyList(), registry.get("demo")!!.apks)
+  }
+
+  @Test
+  fun `another source's releases are not kept under the same tags`() {
+    configure()
+    host.release("v1.0.0", 100, digest = false, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    // The same tag and asset name, from another repository, with no digest to tell them apart.
+    host.files["v1.0.0/app-1.0.0.apk"] = phone("other")
+    assertTrue(
+      registry.putConfig(
+        "demo",
+        SimulatorAppConfig(release = SimulatorReleaseSource("acme/other", "app-{version}.apk")),
+      ) is SimulatorAppRegistry.Result.Ok,
+    )
+    assertEquals(emptyList(), registry.get("demo")!!.versions)
+    assertTrue(sync.sync("demo").ok)
+    assertEquals("com.example.other", registry.get("demo")!!.apks.single().packageName)
+  }
+
+  @Test
+  fun `a superseded release's file outlives it briefly, for a session just handed it`() {
+    configure(versions = 1)
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    // What a starting session holds before the pool knows of it.
+    val handed = assertNotNull(registry.apkFile("demo", SimulatorDevice.PHONE))
+    host.release("v1.1.0", 200, assets = arrayOf("app-1.1.0.apk" to phone("two")))
+    assertTrue(sync.sync("demo").ok)
+    assertNull(registry.version("demo", "v1.0.0"))
+    assertTrue(handed.isFile)
+    now += SimulatorAppRegistry.PRUNE_GRACE_MILLIS
+    assertTrue(sync.sync("demo").ok)
+    assertFalse(handed.isFile, "and goes at the next fetch")
+  }
+
+  @Test
+  fun `a failed sync changes nothing`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    host.down = true
+    val outcome = sync.sync("demo")
+    assertFalse(outcome.ok)
+    assertContains(outcome.message.orEmpty(), "503")
+    assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+
+    host.down = false
+    host.releases.clear()
+    assertFalse(sync.sync("demo").ok, "no release has the asset")
+    assertEquals("v1.0.0", registry.get("demo")!!.apks.single().version)
+    assertFalse(sync.sync("absent").ok)
+  }
+
+  @Test
+  fun `a republished asset is fetched again when its digest changed`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("again")))
+    assertTrue(sync.sync("demo").ok)
+    assertEquals("com.example.again", registry.get("demo")!!.apks.single().packageName)
+  }
+
+  @Test
+  fun `a source names a repository and apk assets`() {
+    fun problem(
+      repository: String = "acme/app",
+      phone: String? = "app.apk",
+      watch: String? = null,
+      versions: Int = 3,
+    ) =
+      SimulatorAppConfig(release = SimulatorReleaseSource(repository, phone, watch, versions))
+        .problem()
+    assertNull(problem())
+    assertNull(problem(phone = "app-{version}.apk", watch = "wear-{tag}.apk"))
+    assertNotNull(problem(repository = "https://github.com/acme/app"))
+    assertNotNull(problem(repository = "acme"))
+    assertNotNull(problem(phone = null))
+    assertNotNull(problem(phone = "../app.apk"))
+    assertNotNull(problem(phone = "app.aab"))
+    assertNotNull(problem(phone = "app-{sha}.apk"))
+    assertNotNull(problem(versions = 0))
+    assertNotNull(problem(versions = 11))
+    assertEquals("app-1.2.3.apk", SimulatorReleaseSource.assetName("app-{version}.apk", "v1.2.3"))
+    assertEquals("app-v1.2.3.apk", SimulatorReleaseSource.assetName("app-{tag}.apk", "v1.2.3"))
+  }
+
+  @Test
+  fun `GitHub's releases are read, and a download follows only GitHub's redirects`() {
+    val apk = phone("one")
+    var redirect = "/storage/app-1.0.0.apk"
+    val github =
+      HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/repos/acme/many/releases") { ex ->
+          // A hundred drafts fill the first page; the release is on the second.
+          val draft = """{"tag_name":"d","draft":true,"published_at":null,"assets":[]}"""
+          val body =
+            when (ex.requestURI.query) {
+              "per_page=100&page=1" -> List(100) { draft }.joinToString(",", "[", "]")
+              "per_page=100&page=2" ->
+                """[{"tag_name":"v2.0.0","draft":false,"prerelease":false,
+                     "published_at":"2026-01-02T03:04:05Z","assets":[]}]"""
+              else -> "[]"
+            }.toByteArray()
+          ex.sendResponseHeaders(200, body.size.toLong())
+          ex.responseBody.use { it.write(body) }
+        }
+        createContext("/repos/acme/app/releases") { ex ->
+          val body =
+            """[
+              {"tag_name":"v1.0.0","draft":false,"prerelease":false,
+               "published_at":"2026-01-02T03:04:05Z",
+               "assets":[{"name":"app-1.0.0.apk","size":${apk.size},
+                          "digest":"sha256:${sha256(apk)}"},{"name":"notes.txt","size":3}]},
+              {"tag_name":"v1.1.0","draft":true,"prerelease":false,"published_at":null,"assets":[]}
+            ]"""
+              .toByteArray()
+          ex.sendResponseHeaders(200, body.size.toLong())
+          ex.responseBody.use { it.write(body) }
+        }
+        createContext("/acme/app/releases/download/v1.0.0/app-1.0.0.apk") { ex ->
+          ex.responseHeaders.add("Location", redirect)
+          ex.sendResponseHeaders(302, -1)
+          ex.close()
+        }
+        createContext("/acme/app/releases/download/v1.0.0/slow.apk") { ex ->
+          // Headers at once, then a body that never finishes in time.
+          ex.sendResponseHeaders(200, apk.size.toLong())
+          ex.responseBody.write(apk, 0, 8)
+          ex.responseBody.flush()
+          runCatching {
+            Thread.sleep(5_000)
+            ex.responseBody.use { it.write(apk, 8, apk.size - 8) }
+          }
+        }
+        createContext("/storage/app-1.0.0.apk") { ex ->
+          ex.sendResponseHeaders(200, apk.size.toLong())
+          ex.responseBody.use { it.write(apk) }
+        }
+        start()
+      }
+    try {
+      val base = "http://127.0.0.1:${github.address.port}"
+      val releases = GithubReleaseHost(api = base, web = base)
+      val release = releases.releases("acme/app").single()
+      assertEquals("v1.0.0", release.tag)
+      assertEquals(1767323045000, release.publishedAtEpochMillis)
+      assertEquals(sha256(apk), release.assets.first().sha256)
+      assertNull(release.assets.last().sha256)
+      assertContentEquals(apk, releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20))
+      assertFailsWith<IOException> { releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 8) }
+      assertFailsWith<IOException> { releases.download("acme/app", "v9", "app-9.apk", 1 shl 20) }
+      redirect = "http://example.com/app.apk"
+      val refused =
+        assertFailsWith<IOException> {
+          releases.download("acme/app", "v1.0.0", "app-1.0.0.apk", 1 shl 20)
+        }
+      assertContains(refused.message.orEmpty(), "leaves GitHub")
+      assertFailsWith<IOException> { releases.releases("acme/other") }
+      assertEquals(listOf("v2.0.0"), releases.releases("acme/many").map { it.tag })
+      val impatient = GithubReleaseHost(base, base, downloadTimeout = Duration.ofMillis(300))
+      val started = System.nanoTime()
+      val stalled =
+        assertFailsWith<IOException> {
+          impatient.download("acme/app", "v1.0.0", "slow.apk", 1 shl 20)
+        }
+      assertContains(stalled.message.orEmpty(), "took longer")
+      assertTrue(System.nanoTime() - started < 3_000_000_000, "the stalled body is given up on")
+    } finally {
+      github.stop(0)
+    }
+  }
+}
+
+private fun sha256(bytes: ByteArray): String =
+  MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

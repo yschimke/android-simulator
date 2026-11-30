@@ -47,6 +47,11 @@ data class SimulatorServiceConfig(
   val trustForwarded: Boolean,
   /** GitHub sign-in, for apps whose access is `signed-in`; null admits only the operator. */
   val github: SimGithubAuthConfig?,
+  /**
+   * `SIM_RELEASE_REFRESH_MINUTES`: how often apps with a release source are brought up to their
+   * repository's releases. 0 fetches at start, when a config changes and when the operator asks.
+   */
+  val releaseRefreshMinutes: Long = DEFAULT_RELEASE_REFRESH_MINUTES,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -56,6 +61,7 @@ data class SimulatorServiceConfig(
 
   companion object {
     const val MIN_ADMIN_TOKEN_CHARS = 32
+    const val DEFAULT_RELEASE_REFRESH_MINUTES = 30L
 
     /** What `sim-run` must never be given: every secret the web service holds. */
     val RUNNER_FORBIDDEN: List<String> =
@@ -186,6 +192,9 @@ data class SimulatorServiceConfig(
           },
         trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
         github = github,
+        releaseRefreshMinutes =
+          int("SIM_RELEASE_REFRESH_MINUTES", 0..24 * 60)?.toLong()
+            ?: DEFAULT_RELEASE_REFRESH_MINUTES,
       )
     }
 

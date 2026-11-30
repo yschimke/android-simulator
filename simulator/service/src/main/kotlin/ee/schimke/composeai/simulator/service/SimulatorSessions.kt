@@ -132,6 +132,8 @@ class SimulatorSessions(
     internal val launch: SimulatorLaunch,
     /** The app's test devices and data ([SimulatorFixture]), applied on every start. */
     internal val fixture: List<SimulatorFixture.Step> = emptyList(),
+    /** The release it runs ([SimulatorReleaseSource]); null for an uploaded APK. */
+    val version: String? = null,
   ) {
     @Volatile
     var stage: SimulatorStage = SimulatorStage.QUEUED
@@ -274,20 +276,31 @@ class SimulatorSessions(
     kind: Kind,
     tier: SimulatorControlPolicy.Tier,
     ownerKey: String?,
+    /** One of the app's releases ([SimulatorAppV1.versions]); null runs its current APKs. */
+    version: String? = null,
   ): Started {
     sweep()
     val app =
       registry.get(appId) ?: return Started.Invalid(404, "simulator_app_unknown", "no app $appId")
-    if (mode.id !in app.modes) {
+    val release = version?.let { wanted ->
+      app.versions.firstOrNull { it.version == wanted }
+        ?: return Started.Invalid(
+          422,
+          "simulator_version_unknown",
+          "$appId has no version $wanted: it has ${app.versions.map { it.version }.ifEmpty { listOf("none") }}",
+        )
+    }
+    val installed = release?.apks ?: app.apks
+    if (mode.id !in (release?.modes ?: app.modes)) {
       return Started.Invalid(
         422,
         "simulator_mode_unavailable",
-        "$appId cannot run ${mode.id}: it has ${app.apks.map { it.device }.ifEmpty { listOf("no") }} APK(s)",
+        "$appId cannot run ${mode.id}: it has ${installed.map { it.device }.ifEmpty { listOf("no") }} APK(s)",
       )
     }
     val apks =
       mode.devices.associateWith {
-        registry.apkFile(appId, it)
+        registry.apkFile(appId, it, release?.version)
           ?: return Started.Invalid(422, "simulator_mode_unavailable", "$appId has no ${it.id} APK")
       }
     val fixture =
@@ -350,7 +363,7 @@ class SimulatorSessions(
                 mode = mode,
                 apks = apks,
                 packages =
-                  app.apks
+                  installed
                     .mapNotNull { a -> SimulatorDevice.of(a.device)?.let { it to a.packageName } }
                     .toMap(),
                 network = app.config.network,
@@ -358,6 +371,7 @@ class SimulatorSessions(
                 allowHosts = app.config.allowHosts.toSet(),
               ),
             fixture = fixture,
+            version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
           )
           .also {
             sessions[it.id] = it
@@ -1020,6 +1034,8 @@ data class SimulatorSessionStatusV1(
   val sessionId: String,
   val appId: String,
   val mode: String,
+  /** The release the session runs; absent for an uploaded APK. */
+  val version: String? = null,
   val devices: List<String>,
   val stage: String,
   val step: Int,
@@ -1050,6 +1066,7 @@ internal fun SimulatorSessions.Session.status(
     sessionId = id,
     appId = appId,
     mode = mode.id,
+    version = version,
     devices = devices.map { it.id },
     stage = stage.id,
     step = stage.step,

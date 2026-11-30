@@ -228,6 +228,10 @@ private constructor(
           registry = registry,
           sessions = sessions,
           embedTokens = SimulatorEmbedTokens.fromFile(config.stateDir.resolve("embed-key")),
+          releases =
+            SimulatorReleaseSync(registry, GithubReleaseHost(), onLog).also {
+              it.start(config.releaseRefreshMinutes)
+            },
         )
       return SimulatorService(config, simulator, config.github?.let(::SimGithubAuth))
     }

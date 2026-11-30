@@ -39,7 +39,8 @@ A jail escape, or a hostile app that takes `sim-run` down, lands in a process wi
 secrets, which restarts; `sim-web` sees its sessions end. Without `SIM_RUNNER_SOCKET`, one process
 does both, for development.
 
-Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `SimulatorControlPolicy.kt`
+Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `SimulatorReleases.kt`
+(apps kept on a repository's releases), `SimulatorControlPolicy.kt`
 (what a client may send), `SimulatorRuntime.kt` (the launcher and its jail), `SimulatorSessions.kt`
 (the pool: lifecycle, capacity, idle tiers, embed tokens), `ServeSimulatorRoutes.kt` (HTTP +
 socket), `ServeSimulatorPage.kt` (the viewer), `SimulatorServiceMain.kt` (the service).
@@ -74,6 +75,9 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
    the APK (a zip with a binary manifest and dex), refuses a watch app in the phone slot and the
    reverse, and warns when a pair's packages differ (the Data Layer delivers only between the same
    package, on a device and in the simulator).
+   An app may instead name a GitHub repository whose releases supply its APKs
+   ([below](#apps-from-github-releases)): then whoever can publish a release there chooses the code
+   that runs, which is the operator's decision to make per app, with the same token.
 2. **Clients send an allowlist, never the raw channel.** The simulator's own control channel writes
    and reads host files (`screenshot path`, `files`, `pick files`, `update apk`, `snapshotData`),
    runs `shell`, and exits on `quit`. `SimulatorControlPolicy` forwards a command only when it names
@@ -110,9 +114,48 @@ That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, ser
 resolving each name itself and refusing private, link-local, shared and local addresses and every
 port but 80 and 443. It holds no secret.
 
+## Apps from GitHub releases
+
+An app's config may name where its APKs come from, instead of an upload:
+
+```json
+{"label": "Terrazzo", "access": "signed-in",
+ "release": {"repository": "yschimke/homeassistant-remotecompose",
+             "phoneAsset": "harc-{version}.apk", "watchAsset": "harc-wear-{version}.apk",
+             "versions": 3}}
+```
+
+- **Assets** are named per device, with `{version}` for the tag without a leading `v` and `{tag}`
+  for the tag as it is. A release counts when it is published, is not a prerelease (unless
+  `prereleases`), has every asset named, and its tag is a plain name (letters, digits, `.`, `_`,
+  `+`, `-`).
+- **What is installed:** the newest `versions` of them (default 3, at most 10), by publication
+  date. The newest is the app's current APKs, so everything that runs an app without naming a
+  version runs it. A release that leaves the newest is forgotten, its files once no session runs
+  them.
+- **When:** `sim-web` fetches at start, every `SIM_RELEASE_REFRESH_MINUTES` (default 30; 0 for
+  never on its own), when the app's config is stored, and on `POST
+  /admin/simulator/apps/{app}/release/sync`, which answers with the app as it now is, or `502
+  simulator_release_sync_failed` and why. A failed fetch changes nothing.
+- **Checks:** each APK passes the registry's own (an APK, for the right form factor) and matches
+  the SHA-256 GitHub gives for the asset. One that does not is not offered, nor is its release. An
+  installed release is fetched again only when that digest changes.
+- **A version selector:** `GET /api/simulator/v1/apps` lists each app's `versions`, newest first,
+  and its current `version`; a start takes `"version": "<tag>"`; the page offers them beside the
+  device picker (`?version=<tag>` preselects one, on an embed too). The session's start and status
+  name the version it runs. An unknown one is `422 simulator_version_unknown`.
+- **Limits:** public repositories on github.com, read with no token, so GitHub's unauthenticated
+  rate limit applies to `sim-web`'s address: one request per app per refresh (one more for every
+  100 releases past the first hundred, up to 300). Downloads follow
+  redirects only over https to GitHub's own hosts, and are capped as an upload is. An upload to
+  such an app lasts until the next fetch. Removing `release` from the config, or naming
+  another repository or other assets, forgets the installed releases and leaves the app on the
+  APKs it has until the next fetch; a fetch under way for the old source installs nothing.
+
 ## The session protocol
 
-`POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` → `201` with `sessionId`,
+`POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` (and `"version"`, for
+an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`,
 `secret`, `socketPath`, `statusPath`, `commandPath`, `screenshotPath`. Then:
 
 - Socket `…/sessions/{id}/ws?secret=…`. Server → client: `stage` (queued with `queueAhead`,
