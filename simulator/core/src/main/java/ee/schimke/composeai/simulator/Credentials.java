@@ -1,5 +1,7 @@
 package ee.schimke.composeai.simulator;
 
+import android.credentials.ClearCredentialStateException;
+import android.credentials.ClearCredentialStateRequest;
 import android.credentials.CreateCredentialException;
 import android.credentials.CreateCredentialRequest;
 import android.credentials.CreateCredentialResponse;
@@ -137,6 +139,25 @@ public final class Credentials {
         // Fall through: nothing holds a passkey here.
       default:
         failCreate(pending, CreateCredentialException.TYPE_USER_CANCELED, "cancelled");
+    }
+  }
+
+  /**
+   * Answers {@code CredentialManager.clearCredentialState}: tells the app the active credential
+   * session state is cleared, without showing UI or hanging on Robolectric's absent service.
+   */
+  public static synchronized void clear(
+      ClearCredentialStateRequest request,
+      android.os.CancellationSignal signal,
+      Executor executor,
+      OutcomeReceiver<Void, ClearCredentialStateException> callback) {
+    if (signal != null && signal.isCanceled()) return;
+    executor.execute(() -> callback.onResult(null));
+    Protocol sink = protocol;
+    if (sink != null) {
+      sink.event(
+          "credentials",
+          new Protocol.Json().put("op", "clear").put("state", "cleared").object());
     }
   }
 

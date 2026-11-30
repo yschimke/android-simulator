@@ -290,7 +290,13 @@ public final class Session {
     SystemImageProfile imageProfile = SystemImageProfile.current();
     int apiLevel = Build.VERSION.SDK_INT;
     if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
-      if (DataLayerLink.enabled()) DataLayer.attach(protocol);
+      if (DataLayerLink.enabled()) {
+        try {
+          DataLayer.attach(protocol);
+        } catch (LinkageError e) {
+          // The app has no play-services-wearable / play-services-base.
+        }
+      }
       ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
       ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
       ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
@@ -929,7 +935,7 @@ public final class Session {
       case "split":
         return deviceApps.splitCommand(c);
       case "dataLayer":
-        {
+        try {
           if (DataLayerLink.enabled() && c.has("action")) return DataLayer.agentCurrent(c);
           if (DataLayerLink.enabled()) {
             // As if the app's android_wear_capabilities declared (or dropped) one: lets an agent
@@ -951,6 +957,9 @@ public final class Session {
                 "no data layer: launch with --pair <other.apk> or --data-layer agent");
           }
           return state;
+        } catch (LinkageError e) {
+          throw new IllegalStateException(
+              "no data layer: app does not include Play services Wearable");
         }
       case "configure":
         return configure(LaunchState.parse(c.getJSONObject("state")));

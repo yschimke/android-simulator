@@ -625,10 +625,14 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       Navigator.registerBindableServices(app);
       // The host's audio codecs (ffmpeg), in MediaCodecList before the app looks.
       HostCodecs.install();
-      // DataLayer names Play services types: an unpaired app may not have them, so it is never
-      // even loaded unless the launch is paired.
+      // DataLayer names Play services types: an unpaired app (or a bundled system app like
+      // com.android.settings on a paired device) may not have them on its classpath.
       if (DataLayerLink.enabled()) {
-        DataLayer.start(app);
+        try {
+          DataLayer.start(app);
+        } catch (LinkageError e) {
+          // The app has no play-services-wearable / play-services-base.
+        }
       } else if ((app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
           == Configuration.UI_MODE_TYPE_WATCH) {
         // A watch alone still has the Wear OS app's services; paired, DataLayer registers them.
