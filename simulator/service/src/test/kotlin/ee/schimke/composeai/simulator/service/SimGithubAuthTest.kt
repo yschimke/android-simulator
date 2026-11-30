@@ -1,0 +1,258 @@
+package ee.schimke.composeai.simulator.service
+
+import com.sun.net.httpserver.HttpServer
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import java.net.InetSocketAddress
+import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** sim.coo.ee's own GitHub sign-in, against a GitHub played by a local server. */
+class SimGithubAuthTest {
+  private var login = "octocat"
+  private val memberships = mutableMapOf<String, String>()
+
+  /** `GET /repos/{repository}`'s body for the signed-in account, or null for a 404. */
+  private var repo: String? = null
+  private val now = AtomicLong(1_000_000_000_000)
+
+  private val github: HttpServer =
+    HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+      createContext("/login/oauth/access_token") { ex ->
+        val form = ex.requestBody.readBytes().decodeToString()
+        val ok = "code=good" in form && "client_secret=shh" in form
+        val body = if (ok) """{"access_token":"t0k"}""" else """{"error":"bad_verification_code"}"""
+        ex.sendResponseHeaders(200, body.length.toLong())
+        ex.responseBody.use { it.write(body.toByteArray()) }
+      }
+      createContext("/user") { ex ->
+        val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer t0k"
+        val path = ex.requestURI.path
+        val (status, body) =
+          when {
+            !authorized -> 401 to "{}"
+            path == "/user" -> 200 to """{"login":"$login"}"""
+            path.startsWith("/user/memberships/orgs/") ->
+              memberships[path.substringAfterLast('/')]?.let { 200 to """{"state":"$it"}""" }
+                ?: (404 to "{}")
+            else -> 404 to "{}"
+          }
+        ex.sendResponseHeaders(status, body.length.toLong())
+        ex.responseBody.use { it.write(body.toByteArray()) }
+      }
+      createContext("/repos/") { ex ->
+        val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer t0k"
+        val body = repo?.takeIf { authorized && ex.requestURI.path == "/repos/acme/app" }
+        val bytes = (body ?: "{}").toByteArray()
+        ex.sendResponseHeaders(if (body != null) 200 else 404, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+      }
+      start()
+    }
+
+  @AfterTest fun tearDown() = github.stop(0)
+
+  private fun auth(
+    users: Set<String> = setOf("octocat"),
+    orgs: Set<String> = emptySet(),
+    repository: String? = null,
+  ): SimGithubAuth {
+    val base = "http://127.0.0.1:${github.address.port}"
+    return SimGithubAuth(
+      SimGithubAuthConfig(
+        clientId = "id",
+        clientSecret = "shh",
+        cookieSecret = "c".repeat(40),
+        publicUrl = "https://sim.example",
+        allowedUsers = users,
+        allowedOrgs = orgs,
+        repository = repository,
+      ),
+      githubWeb = base,
+      githubApi = base,
+      clock = now::get,
+    )
+  }
+
+  private fun ApplicationTestBuilder.install(auth: SimGithubAuth) {
+    application {
+      routing {
+        get(SimGithubAuth.START_PATH) { with(auth) { handleStart() } }
+        get(SimGithubAuth.CALLBACK_PATH) { with(auth) { handleCallback() } }
+        get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
+        post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
+      }
+    }
+  }
+
+  /** `name=value` of each cookie [response] sets. */
+  private fun cookies(response: HttpResponse): Map<String, String> =
+    response.headers.getAll(HttpHeaders.SetCookie).orEmpty().associate {
+      it.substringBefore('=') to it.substringAfter('=').substringBefore(';')
+    }
+
+  /** Signs in through the whole flow; the session cookie, or null when refused. */
+  private suspend fun ApplicationTestBuilder.signIn(
+    code: String = "good",
+    tamperState: Boolean = false,
+    back: String = "/apps/demo",
+  ): Pair<HttpResponse, String?> {
+    val noRedirects = createClient { followRedirects = false }
+    val start = noRedirects.get("${SimGithubAuth.START_PATH}?return=$back")
+    assertEquals(HttpStatusCode.Found, start.status)
+    val location = URI(start.headers[HttpHeaders.Location]!!)
+    assertTrue(location.path.endsWith("/login/oauth/authorize"), "$location")
+    assertTrue(
+      "redirect_uri=https%3A%2F%2Fsim.example%2Fauth%2Fgithub%2Fcallback" in location.rawQuery,
+    )
+    val state = location.rawQuery.split('&').first { it.startsWith("state=") }.substringAfter('=')
+    val stateCookie = cookies(start).getValue("__Host-sim_oauth_state")
+    val callback =
+      noRedirects.get(
+        "${SimGithubAuth.CALLBACK_PATH}?code=$code&state=${if (tamperState) "x$state" else state}",
+      ) {
+        header(HttpHeaders.Cookie, "__Host-sim_oauth_state=$stateCookie")
+      }
+    return callback to cookies(callback)["__Host-sim_session"]?.takeIf { it.isNotEmpty() }
+  }
+
+  private suspend fun ApplicationTestBuilder.whoami(session: String?): HttpResponse =
+    client.get(SimGithubAuth.WHOAMI_PATH) {
+      session?.let { header(HttpHeaders.Cookie, "__Host-sim_session=$it") }
+    }
+
+  @Test
+  fun `an admitted account signs in, comes back where it was, and is who it says`() =
+    testApplication {
+      install(auth(users = setOf("OctoCat")))
+      val (callback, session) = signIn()
+      assertEquals(HttpStatusCode.Found, callback.status)
+      assertEquals("/apps/demo", callback.headers[HttpHeaders.Location])
+      val setCookie = callback.headers.getAll(HttpHeaders.SetCookie)!!.first { "sim_session" in it }
+      for (attr in listOf("Secure", "HttpOnly", "SameSite=Lax", "Path=/")) {
+        assertTrue(attr in setCookie, setCookie)
+      }
+      assertFalse("Domain" in setCookie, "a __Host- cookie names no domain: $setCookie")
+      val me = whoami(session)
+      assertEquals(HttpStatusCode.OK, me.status)
+      assertTrue("\"octocat\"" in me.bodyAsText())
+    }
+
+  @Test
+  fun `an account outside the allowlist, or a code GitHub refuses, gets no session`() =
+    testApplication {
+      install(auth(users = setOf("someone-else")))
+      val (refused, none) = signIn()
+      assertEquals(HttpStatusCode.Forbidden, refused.status)
+      assertEquals(null, none)
+      val (badCode, none2) = signIn(code = "bad")
+      assertEquals(HttpStatusCode.Forbidden, badCode.status)
+      assertEquals(null, none2)
+    }
+
+  @Test
+  fun `a callback whose state is not the one this browser started with is refused`() =
+    testApplication {
+      install(auth())
+      val (callback, session) = signIn(tamperState = true)
+      assertEquals(HttpStatusCode.BadRequest, callback.status)
+      assertEquals(null, session)
+    }
+
+  @Test
+  fun `an organization's active members are admitted, pending ones are not`() = testApplication {
+    install(auth(users = emptySet(), orgs = setOf("acme")))
+    memberships["acme"] = "pending"
+    assertEquals(null, signIn().second)
+    memberships["acme"] = "active"
+    assertTrue(signIn().second != null)
+  }
+
+  @Test
+  fun `by repository, write on a public one or any grant on a private one`() = testApplication {
+    install(auth(users = emptySet(), repository = "acme/app"))
+    fun view(private: Boolean, vararg granted: String) =
+      """{"private":$private,"permissions":{""" +
+        listOf("admin", "maintain", "push", "triage", "pull").joinToString(",") {
+          "\"$it\":${it in granted}"
+        } +
+        "}}"
+    repo = null
+    assertEquals(null, signIn().second, "a repository it cannot see")
+    repo = view(private = false, "pull")
+    assertEquals(null, signIn().second, "every account reads a public repository")
+    repo = """{"private":false}"""
+    assertEquals(null, signIn().second, "no permissions block is no")
+    repo = view(private = false, "push", "pull")
+    assertTrue(signIn().second != null)
+    repo = view(private = true, "pull")
+    assertTrue(signIn().second != null)
+  }
+
+  @Test
+  fun `by allowlist and repository, an account needs both`() = testApplication {
+    install(auth(users = setOf("someone-else"), repository = "acme/app"))
+    repo = """{"private":false,"permissions":{"push":true}}"""
+    assertEquals(null, signIn().second)
+  }
+
+  @Test
+  fun `sign-in with nothing to admit by is refused, since it would admit everyone`() {
+    val failure = runCatching {
+      SimGithubAuthConfig("id", "shh", "c".repeat(40), "https://sim.example")
+    }
+      .exceptionOrNull()
+    assertTrue(failure is IllegalArgumentException, "$failure")
+  }
+
+  @Test
+  fun `a forged, altered or expired session is nobody`() = testApplication {
+    install(auth())
+    val session = signIn().second!!
+    assertEquals(HttpStatusCode.OK, whoami(session).status)
+    val (body, tag) = session.split('.')
+    // A payload claiming another login, under the old signature.
+    val forged =
+      java.util.Base64.getUrlEncoder()
+        .withoutPadding()
+        .encodeToString("""{"login":"admin","exp":99999999999}""".toByteArray())
+    for (bad in listOf("$forged.$tag", "$body.${tag.reversed()}", "garbage", "")) {
+      assertEquals(HttpStatusCode.Unauthorized, whoami(bad).status, bad)
+    }
+    now.addAndGet((SimGithubAuth.SESSION_SECONDS + 1) * 1000)
+    assertEquals(HttpStatusCode.Unauthorized, whoami(session).status)
+  }
+
+  @Test
+  fun `only a path on this host is a place to come back to`() {
+    assertEquals("/apps/demo?x=1", SimGithubAuth.localPath("/apps/demo?x=1"))
+    for (bad in
+      listOf("//evil.example/", "/\\evil.example", "https://evil.example", "/a b", null)) {
+      assertEquals("/", SimGithubAuth.localPath(bad), "$bad")
+    }
+  }
+
+  @Test
+  fun `logging out clears the session`() = testApplication {
+    install(auth())
+    val out = client.post(SimGithubAuth.LOGOUT_PATH)
+    assertEquals(HttpStatusCode.NoContent, out.status)
+    val cleared = out.headers.getAll(HttpHeaders.SetCookie)!!.first { "sim_session" in it }
+    assertTrue("Max-Age=0" in cleared, cleared)
+  }
+}

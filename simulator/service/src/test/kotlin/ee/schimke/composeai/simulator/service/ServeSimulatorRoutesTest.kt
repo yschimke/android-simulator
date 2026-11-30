@@ -1,0 +1,722 @@
+package ee.schimke.composeai.simulator.service
+
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.junit.jupiter.api.io.TempDir
+
+/**
+ * The simulator's routes over real HTTP and a real socket, against [FakeSimulatorRuntime]: who may
+ * register and start what, phone / watch / paired sessions, the command policy as a client meets
+ * it, embeds, and frames for each device of a pair.
+ */
+class ServeSimulatorRoutesTest {
+  @TempDir lateinit var dir: Path
+  private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()
+  private val runtime = FakeSimulatorRuntime()
+  private var server: EmbeddedServer<*, *>? = null
+  private var simulator: ServeSimulator? = null
+  private var port = 0
+  private var signedIn: String? = null
+
+  @AfterTest
+  fun tearDown() {
+    simulator?.close()
+    server?.stop(100, 500)
+  }
+
+  private fun start(
+    enabled: Boolean = true,
+    maxSessions: Int = 4,
+    maxQueued: Int = 8,
+    signIn: SimulatorSignIn? = null,
+  ) {
+    val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
+    val sim =
+      ServeSimulator(
+        registry = registry,
+        sessions =
+          SimulatorSessions(
+            registry,
+            runtime,
+            capacity =
+              SimulatorSessions.Capacity(
+                maxSessions = maxSessions,
+                memoryBudgetMb = 100_000,
+                maxConcurrentBoots = 4,
+                maxQueued = maxQueued,
+                maxPerOwner = 8,
+              ),
+            frameIntervalMillis = 20,
+            onLog = {},
+          ),
+        embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
+      )
+    simulator = sim
+    val engine =
+      embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+        install(WebSockets)
+        routing {
+          installSimulatorRoutes(
+            sim,
+            isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
+            signedInActor = { signedIn },
+            enabled = enabled,
+            signIn = signIn,
+          )
+        }
+      }
+    engine.start(wait = false)
+    server = engine
+    port = runBlocking { engine.engine.resolvedConnectors().first().port }
+  }
+
+  private fun url(path: String) = "http://127.0.0.1:$port$path"
+
+  private fun call(
+    path: String,
+    method: String = "GET",
+    body: ByteArray? = null,
+    admin: Boolean = false,
+    headers: Map<String, String> = emptyMap(),
+  ): Pair<Int, String> {
+    val builder = Request.Builder().url(url(path))
+    if (admin) builder.header(SIMULATOR_ADMIN_HEADER, TOKEN)
+    headers.forEach { (k, v) -> builder.header(k, v) }
+    val requestBody = body?.toRequestBody("application/octet-stream".toMediaType())
+    builder.method(
+      method,
+      requestBody ?: if (method in setOf("POST", "PUT")) ByteArray(0).toRequestBody() else null,
+    )
+    client.newCall(builder.build()).execute().use {
+      return it.code to it.body.string()
+    }
+  }
+
+  private fun response(path: String): Response =
+    client.newCall(Request.Builder().url(url(path)).build()).execute()
+
+  private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+  private fun registerPair(config: String? = null) {
+    assertEquals(
+      200,
+      call(
+          "/admin/simulator/apps/demo/apks/phone",
+          "PUT",
+          SimulatorFixtures.phoneApk(),
+          admin = true,
+        )
+        .first,
+    )
+    assertEquals(
+      200,
+      call(
+          "/admin/simulator/apps/demo/apks/watch",
+          "PUT",
+          SimulatorFixtures.watchApk(),
+          admin = true,
+        )
+        .first,
+    )
+    if (config != null) {
+      val (code, text) =
+        call("/admin/simulator/apps/demo", "PUT", config.toByteArray(), admin = true)
+      assertEquals(200, code, text)
+    }
+  }
+
+  private fun startSession(
+    mode: String,
+    admin: Boolean = true,
+    extra: String = "",
+  ): Pair<Int, JsonObject> {
+    val (code, text) =
+      call(
+        "$SIMULATOR_API/apps/demo/sessions",
+        "POST",
+        """{"mode":"$mode"$extra}""".toByteArray(),
+        admin = admin,
+      )
+    return code to json(text)
+  }
+
+  private fun awaitLive(started: JsonObject): JsonObject {
+    val path =
+      started["statusPath"]!!.jsonPrimitive.content +
+        "?secret=" +
+        started["secret"]!!.jsonPrimitive.content
+    repeat(200) {
+      val status = json(call(path).second)
+      if (status["stage"]?.jsonPrimitive?.content == "live") return status
+      Thread.sleep(25)
+    }
+    error("never live")
+  }
+
+  private fun command(started: JsonObject, body: String): Pair<Int, JsonObject> {
+    val (code, text) =
+      call(
+        started["commandPath"]!!.jsonPrimitive.content,
+        "POST",
+        body.toByteArray(),
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content),
+      )
+    return code to json(text)
+  }
+
+  @Test
+  fun `an app's fixture is stored through its config, and a bad one refused`() {
+    start()
+    registerPair(
+      """{"fixture":{"bluetooth":{"op":"connect","address":"00:11:22:33:44:55","name":"Buds"},
+          "devices":{"watch":{"battery":{"level":15}}}}}""",
+    )
+    val app = json(call("/admin/simulator/apps/demo", admin = true).second)
+    val fixture = app["config"]!!.jsonObject["fixture"]!!.jsonObject
+    assertEquals("Buds", fixture["bluetooth"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+    val (code, text) =
+      call(
+        "/admin/simulator/apps/demo",
+        "PUT",
+        """{"fixture":{"tap":{"x":1,"y":1}}}""".toByteArray(),
+        admin = true,
+      )
+    // Refused as any invalid config is, with the fixture's reason.
+    assertEquals(400, code, text)
+    assertTrue("not a fixture command" in text, text)
+  }
+
+  @Test
+  fun `the registry is the operator's alone`() {
+    start()
+    assertEquals(404, call("/admin/simulator/apps").first)
+    assertEquals(
+      404,
+      call("/admin/simulator/apps/demo/apks/phone", "PUT", SimulatorFixtures.phoneApk()).first,
+    )
+    registerPair()
+    val app = json(call("/admin/simulator/apps/demo", admin = true).second)
+    assertEquals(
+      listOf("phone", "watch", "paired"),
+      app["modes"]!!.jsonArray.map { it.jsonPrimitive.content },
+    )
+    assertEquals(
+      400,
+      call(
+          "/admin/simulator/apps/demo/apks/phone",
+          "PUT",
+          SimulatorFixtures.watchApk(),
+          admin = true,
+        )
+        .first,
+    )
+    // A visitor is not told the app exists.
+    assertEquals("[]", call("$SIMULATOR_API/apps").second)
+    assertEquals(404, startSession("phone", admin = false).first)
+  }
+
+  @Test
+  fun `phone, watch and paired sessions each boot their devices`() {
+    start()
+    registerPair()
+    for ((mode, devices) in
+      listOf(
+        "phone" to listOf("phone"),
+        "watch" to listOf("watch"),
+        "paired" to listOf("phone", "watch"),
+      )) {
+      val (code, started) = startSession(mode)
+      assertEquals(201, code, started.toString())
+      assertEquals(devices, started["devices"]!!.jsonArray.map { it.jsonPrimitive.content })
+      val live = awaitLive(started)
+      assertEquals(devices.toSet(), live["displays"]!!.jsonObject.keys)
+      if ("watch" in devices) {
+        assertEquals(
+          JsonPrimitive(true),
+          live["displays"]!!.jsonObject["watch"]!!.jsonObject["round"],
+        )
+      }
+    }
+    val paired = runtime.launches.single { it.mode == SimulatorMode.PAIRED }
+    assertEquals(setOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH), paired.apks.keys)
+    assertEquals(
+      "offline",
+      paired.network,
+      "an app has no network unless its operator gives it one",
+    )
+  }
+
+  @Test
+  fun `commands go through the policy and to the device they name`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("paired")
+    awaitLive(started)
+    val (ok, reply) =
+      command(started, """{"cmd":"rotary","device":"watch","delta":-1,"path":"/etc/x"}""")
+    assertEquals(200, ok, reply.toString())
+    val sent = runtime.commands.last()
+    assertEquals(SimulatorDevice.WATCH, sent.device)
+    assertEquals(json("""{"cmd":"rotary","delta":-1.0}"""), sent.command)
+    assertEquals(422, command(started, """{"cmd":"shell","command":"id"}""").first)
+    assertEquals(422, command(started, """{"cmd":"rotary","device":"phone","delta":1}""").first)
+    // Operator tier: app state commands too; results never carry host paths.
+    val (infoCode, info) = command(started, """{"cmd":"info","device":"watch"}""")
+    assertEquals(200, infoCode)
+    assertTrue("apk" !in info["result"]!!.jsonObject, info.toString())
+    assertEquals(
+      200,
+      command(started, """{"cmd":"permissions","grant":["android.permission.CAMERA"]}""").first,
+    )
+  }
+
+  @Test
+  fun `a session is reached only with its secret`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    val path = started["statusPath"]!!.jsonPrimitive.content
+    assertEquals(404, call(path).first)
+    assertEquals(404, call("$path?secret=wrong").first)
+    assertEquals(200, call("$path?secret=${started["secret"]!!.jsonPrimitive.content}").first)
+    assertEquals(404, call(path, "DELETE").first)
+  }
+
+  @Test
+  fun `signed in visitors get viewer access to apps that allow it`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    assertEquals(401, startSession("phone", admin = false).first, "signed out: told to sign in")
+    signedIn = "someone"
+    val (code, started) = startSession("phone", admin = false)
+    assertEquals(201, code)
+    assertEquals("viewer", started["tier"]!!.jsonPrimitive.content)
+    awaitLive(started)
+    assertEquals(422, command(started, """{"cmd":"permissions","grant":["x"]}""").first)
+    assertEquals(200, command(started, """{"cmd":"tap","x":5,"y":5}""").first)
+    assertEquals(
+      listOf("demo"),
+      Json.parseToJsonElement(call("$SIMULATOR_API/apps").second).jsonArray.map {
+        it.jsonObject["appId"]!!.jsonPrimitive.content
+      },
+    )
+  }
+
+  @Test
+  fun `the index offers sign-in, then links the apps a signed-in visitor may run`() {
+    start(signIn = SimulatorSignIn("/auth/github/start", "/auth/github/logout"))
+    registerPair("""{"access":"signed-in","label":"Demo <app>","description":"A & B"}""")
+
+    val signedOut = call("/").second
+    assertContains(signedOut, """href="/auth/github/start?return=%2F"""")
+    assertContains(signedOut, "Sign in to see the apps you can run.")
+    assertFalse(signedOut.contains("/simulator/demo"), "signed out: no app is listed")
+    val viewer = call("/simulator/demo").second
+    assertContains(
+      viewer,
+      "\"signIn\":\"/auth/github/start\"",
+      message = "a refused start links here",
+    )
+    assertContains(viewer, """<a class="muted" href="/">All apps</a>""")
+
+    signedIn = "github:someone"
+    val page = call("/").second
+    assertContains(page, "Signed in as someone")
+    assertContains(page, """<a href="/simulator/demo"><strong>Demo &lt;app&gt;</strong></a>""")
+    assertContains(page, "phone · watch · paired")
+    assertContains(page, "<p>A &amp; B</p>")
+    assertContains(page, """fetch("/auth/github/logout?return=%2F"""")
+    assertFalse(page.contains("Sign in with GitHub"))
+  }
+
+  @Test
+  fun `the index lists no operator-only app to a signed-in visitor, and every app to the operator`() {
+    start()
+    registerPair()
+    signedIn = "github:someone"
+    val page = call("/").second
+    assertContains(page, "There are no apps you can run yet.")
+    assertFalse(page.contains("/simulator/demo"))
+    assertFalse(page.contains("sim-signout"), "no sign-in configured: no sign-out button")
+    assertContains(call("/", admin = true).second, """href="/simulator/demo"""")
+  }
+
+  @Test
+  fun `the index says when the simulator is off`() {
+    start(enabled = false)
+    assertContains(call("/").second, "This server does not run the simulator.")
+  }
+
+  @Test
+  fun `a full host queues new sessions, and a full queue refuses them`() {
+    start(maxSessions = 1, maxQueued = 1)
+    registerPair()
+    val (_, first) = startSession("phone")
+    awaitLive(first)
+    val (code, second) = startSession("watch")
+    assertEquals(201, code)
+    val status =
+      json(
+        call(
+            second["statusPath"]!!.jsonPrimitive.content +
+              "?secret=" +
+              second["secret"]!!.jsonPrimitive.content,
+          )
+          .second,
+      )
+    assertEquals("queued", status["stage"]!!.jsonPrimitive.content)
+    assertEquals(0, status["queueAhead"]!!.jsonPrimitive.content.toInt())
+    assertEquals(429, startSession("paired").first)
+    val capacity = json(call("/admin/simulator/capacity", admin = true).second)
+    assertEquals(1, capacity["queued"]!!.jsonPrimitive.content.toInt())
+    // The first ending lets the second boot.
+    call(
+      first["statusPath"]!!.jsonPrimitive.content,
+      "DELETE",
+      headers = mapOf(SIMULATOR_SECRET_HEADER to first["secret"]!!.jsonPrimitive.content),
+    )
+    awaitLive(second)
+  }
+
+  @Test
+  fun `the feature flag gates starts`() {
+    start(enabled = false)
+    registerPair()
+    assertEquals(503, startSession("phone").first)
+    assertEquals(
+      false,
+      json(call("$SIMULATOR_API/status").second)["enabled"]!!.jsonPrimitive.content.toBoolean(),
+    )
+  }
+
+  @Test
+  fun `embeds need the app's consent, its origins and a token`() {
+    start()
+    registerPair()
+    assertEquals(404, response("/simulator/embed/demo").use { it.code }, "not embeddable")
+    assertEquals(409, call("/admin/simulator/apps/demo/embed-tokens", "POST", admin = true).first)
+    registerPair(
+      """{"embed":{"enabled":true,"origins":["https://docs.example.com"],"maxConcurrentSessions":1}}""",
+    )
+    response("/simulator/embed/demo").use {
+      assertEquals(200, it.code)
+      val csp = assertNotNull(it.header("Content-Security-Policy"))
+      assertTrue("frame-ancestors https://docs.example.com" in csp, csp)
+      assertTrue(it.body.string().contains("\"parents\":[\"https://docs.example.com\"]"))
+    }
+    assertEquals(
+      404,
+      startSession("phone", admin = false, extra = ""","embed":true""").first,
+      "no token",
+    )
+    assertEquals(
+      404,
+      startSession("phone", admin = false, extra = ""","embedToken":"forged.token"""").first,
+    )
+    val minted =
+      json(
+        call(
+            "/admin/simulator/apps/demo/embed-tokens",
+            "POST",
+            """{"ttlSeconds":600}""".toByteArray(),
+            admin = true,
+          )
+          .second,
+      )
+    val token = minted["token"]!!.jsonPrimitive.content
+    assertTrue(
+      minted["embedPath"]!!.jsonPrimitive.content.startsWith("/simulator/embed/demo?token="),
+    )
+    val (code, started) = startSession("watch", admin = false, extra = ""","embedToken":"$token"""")
+    assertEquals(201, code, started.toString())
+    assertEquals("viewer", started["tier"]!!.jsonPrimitive.content)
+    assertEquals(
+      429,
+      startSession("phone", admin = false, extra = ""","embedToken":"$token"""").first,
+      "one embedded session at a time",
+    )
+  }
+
+  @Test
+  fun `anonymous embeds start without a token`() {
+    start()
+    registerPair(
+      """{"embed":{"enabled":true,"anonymous":true,"origins":["https://docs.example.com"]}}""",
+    )
+    assertEquals(201, startSession("phone", admin = false, extra = ""","embed":true""").first)
+  }
+
+  @Test
+  fun `the socket streams stages, the lane and frames for both paired devices`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("paired")
+    val messages = LinkedBlockingQueue<JsonObject>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            messages += json(text)
+          }
+        },
+      )
+    try {
+      val seen = mutableListOf<JsonObject>()
+      fun next(type: String, device: String? = null): JsonObject {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (System.currentTimeMillis() < deadline) {
+          val m = messages.poll(100, TimeUnit.MILLISECONDS) ?: continue
+          seen += m
+          if (
+            m["type"]!!.jsonPrimitive.content == type &&
+              (device == null || m["device"]?.jsonPrimitive?.content == device)
+          )
+            return m
+        }
+        error("no $type ${device.orEmpty()} in ${seen.map { it["type"] }}")
+      }
+      val lane = next("lane")
+      assertEquals(
+        listOf("phone", "watch"),
+        lane["devices"]!!.jsonArray.map { it.jsonObject["device"]!!.jsonPrimitive.content },
+      )
+      assertTrue(
+        "permissions" in lane["commands"]!!.jsonArray.map { it.jsonPrimitive.content },
+        "operator lane",
+      )
+      next("frame", "phone")
+      next("frame", "watch")
+      assertTrue(seen.any { it["type"]!!.jsonPrimitive.content == "stage" })
+
+      // A command over the socket, with an id, is answered; one the policy refuses says why.
+      socket.send("""{"type":"command","id":7,"cmd":"key","device":"watch","key":"stem_primary"}""")
+      val result = next("result")
+      assertEquals(7, result["id"]!!.jsonPrimitive.content.toInt())
+      assertEquals(
+        json("""{"cmd":"key","key":"STEM_PRIMARY"}"""),
+        runtime.commands.last { it.command["cmd"] == JsonPrimitive("key") }.command,
+      )
+      socket.send("""{"type":"command","cmd":"quit"}""")
+      assertEquals("false", next("result")["ok"]!!.jsonPrimitive.content)
+
+      // Events reach the viewer filtered and tagged with their device.
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.WATCH,
+          json("""{"event":"activity","state":"resumed","activity":"w.Main","apk":"/srv/x"}"""),
+        )
+      val event = next("event")
+      assertEquals("watch", event["device"]!!.jsonPrimitive.content)
+      assertTrue("apk" !in event["event"]!!.jsonObject)
+
+      // Ending the session tells the socket.
+      call(
+        started["statusPath"]!!.jsonPrimitive.content,
+        "DELETE",
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content),
+      )
+      next("ended")
+      assertTrue(runtime.processes.last().closed)
+    } finally {
+      socket.cancel()
+    }
+  }
+
+  @Test
+  fun `every simulator JVM starts on a clean environment in the state dir`() {
+    val root = dir.toFile()
+    val sdk = File(root, "sdk/platforms/android-36").apply { mkdirs() }.parentFile.parentFile
+    val runtime =
+      LauncherSimulatorRuntime(
+        home = { File(root, "android-simulator") },
+        androidSdk = { sdk },
+        javaHome = File("/jdk"),
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+      )
+    val env = runtime.environment(sdk)
+    assertEquals(
+      setOf("PATH", "HOME", "LANG", "TZ", "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT"),
+      env.keys,
+      "nothing of the server's environment, which holds operator secrets",
+    )
+    assertEquals("/jdk/bin:/usr/local/bin:/usr/bin:/bin", env["PATH"])
+    assertTrue(
+      "JAVA_TOOL_OPTIONS" !in env,
+      "the jail sets user.home itself, not an option variable",
+    )
+    val host = runtime.host(File(root, "android-simulator"))
+    assertEquals(File(root, "state/converted"), host.cacheDir)
+    assertEquals(File("/jdk"), host.java)
+    val builder = host.processBuilder(listOf("/jdk/bin/java", "-version"))
+    assertEquals(listOf("/jdk/bin/java", "-version"), builder.command(), "no jail prefix")
+    assertEquals(File(root, "state"), builder.directory())
+    assertEquals(env, builder.environment().toMap())
+  }
+
+  @Test
+  fun `a sandboxed runtime hands the launcher its jail, which wraps every child JVM itself`() {
+    val root = dir.toFile()
+    val sandbox =
+      ee.schimke.composeai.simulator.launch.AppSimulatorSandbox(
+        ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap(),
+        File(root, "state/jails"),
+      )
+    val runtime =
+      LauncherSimulatorRuntime(
+        home = { File(root, "android-simulator") },
+        androidSdk = { null },
+        javaHome = File("/jdk"),
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+        sandbox = sandbox,
+      )
+    val host = runtime.host(File(root, "android-simulator"))
+    assertTrue(host.sandbox === sandbox)
+    // The launcher wraps the command in the jail before this builder sees it: no prefix here.
+    val builder = host.processBuilder(listOf("bwrap", "--", "/jdk/bin/java"))
+    assertEquals(listOf("bwrap", "--", "/jdk/bin/java"), builder.command())
+  }
+
+  @Test
+  fun `the simulator home is the setting, the environment's, or the image's`() {
+    assertEquals(
+      File("/opt/sim"),
+      LauncherSimulatorRuntime.locateHome(
+        env = { if (it == "ANDROID_SIMULATOR_HOME") "/opt/sim" else null },
+        sysProp = { null },
+      ),
+    )
+    assertEquals(
+      File("/x/android-simulator"),
+      LauncherSimulatorRuntime.locateHome(
+        env = {
+          if (it == "COMPOSE_PREVIEW_SIMULATOR") "/x/android-simulator/bin/android-simulator"
+          else null
+        },
+        sysProp = { null },
+      ),
+    )
+    assertEquals(
+      File("/p"),
+      LauncherSimulatorRuntime.locateHome(
+        env = { "/ignored" },
+        sysProp = { if (it == "composeai.serve.simulatorHome") "/p" else null },
+      ),
+    )
+  }
+
+  @Test
+  fun `a server without the simulator says why`() {
+    val root = dir.toFile()
+    val missing =
+      LauncherSimulatorRuntime(
+        home = { null },
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+      )
+    val unavailable = missing.availability() as SimulatorRuntime.Availability.Unavailable
+    assertEquals(SimulatorRuntime.UNAVAILABLE_SIMULATOR, unavailable.code)
+    val empty = File(root, "empty-home").apply { mkdirs() }
+    val sdk = File(root, "sdk2/platforms").apply { mkdirs() }.parentFile
+    val jdk = File(root, "jdk21").apply { mkdirs() }
+    File(jdk, "release").writeText("JAVA_VERSION=\"21.0.2\"\n")
+    File(jdk, "bin").mkdirs()
+    File(jdk, "bin/java").apply {
+      writeText("#!/bin/sh\n")
+      setExecutable(true)
+    }
+    val incomplete =
+      LauncherSimulatorRuntime(
+        home = { empty },
+        androidSdk = { sdk },
+        javaHome = jdk,
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+      )
+    val reason = incomplete.availability() as SimulatorRuntime.Availability.Unavailable
+    assertEquals(SimulatorRuntime.UNAVAILABLE_SIMULATOR, reason.code)
+    assertTrue("lib-simulator" in reason.reason, reason.reason)
+  }
+
+  @Test
+  fun `the embed rate limit forgets addresses that have gone quiet`() {
+    var now = 1_000_000L
+    val registry = SimulatorAppRegistry(File(dir.toFile(), "apps-rate"), onLog = {})
+    val sim =
+      ServeSimulator(
+        registry = registry,
+        sessions = SimulatorSessions(registry, runtime, onLog = {}),
+        embedTokens = SimulatorEmbedTokens(ByteArray(32)),
+        embedStartsPerWindow = 2,
+        embedWindowMillis = 600_000,
+        clock = { now },
+      )
+    try {
+      assertTrue(sim.admitEmbedStart("a"))
+      assertTrue(sim.admitEmbedStart("a"))
+      assertTrue(!sim.admitEmbedStart("a"), "two per window")
+      repeat(5_000) { sim.admitEmbedStart("visitor-$it") }
+      assertEquals(5_001, sim.trackedAddresses)
+      now += 600_001
+      assertTrue(sim.admitEmbedStart("a"), "a new window")
+      assertEquals(1, sim.trackedAddresses, "every quiet address is dropped")
+    } finally {
+      sim.close()
+    }
+  }
+
+  @Test
+  fun `embed tokens are bound to their app and expire`() {
+    var now = 1_000_000L
+    val tokens = SimulatorEmbedTokens("x".repeat(32).toByteArray(), clock = { now })
+    val token = tokens.mint("demo", ttlSeconds = 120)
+    assertTrue(tokens.verify(token, "demo"))
+    assertTrue(!tokens.verify(token, "other"))
+    assertTrue(!tokens.verify(token.dropLast(2) + "AA", "demo"))
+    assertTrue(
+      !SimulatorEmbedTokens("y".repeat(32).toByteArray(), clock = { now }).verify(token, "demo"),
+    )
+    now += 121_000
+    assertTrue(!tokens.verify(token, "demo"))
+  }
+
+  private companion object {
+    const val TOKEN = "operator-token"
+  }
+}

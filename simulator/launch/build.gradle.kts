@@ -1,6 +1,8 @@
 // What launching a simulator JVM takes, shared by `android-simulator` (`:simulator-cli`) and hosts
-// that launch simulators themselves through `AppSimulatorLauncher` (the preview server's simulator
-// sessions): the converted-APK cache, the converter's invocation, the simulator JVM's command line,
+// that launch simulators themselves through `AppSimulatorLauncher` (`:simulator-service`, the
+// hosted
+// simulator): the converted-APK cache, the converter's invocation, the simulator JVM's command
+// line,
 // and the Wearable Data Layer hub that pairs two.
 //
 // Kept apart from `:simulator-cli` because that module carries the Gradle Tooling API, gRPC and

@@ -1,0 +1,220 @@
+package ee.schimke.composeai.simulator.service
+
+import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
+import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
+import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
+import ee.schimke.composeai.simulator.launch.RobolectricAndroidAll
+import ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import kotlin.system.exitProcess
+
+/**
+ * `simulator-service`: the Robolectric simulator on its own (`sim.coo.ee`), apart from the preview
+ * server. Configured by [SimulatorServiceConfig]; refuses to start rather than run apps less
+ * contained than it was told to.
+ */
+fun main(args: Array<String>) {
+  // For an image build: the android-all jar this distribution's Robolectric needs, to bake in.
+  if (args.firstOrNull() == "--android-all-name") {
+    val home =
+      args.getOrNull(1)?.let { java.io.File(it) }
+        ?: LauncherSimulatorRuntime.locateHome()
+        ?: run {
+          System.err.println("simulator-service: no android-simulator distribution")
+          exitProcess(2)
+        }
+    val jars = home.resolve("lib-robolectric").listFiles { f -> f.name.endsWith(".jar") }.orEmpty()
+    val sdk = args.getOrNull(2)?.toIntOrNull() ?: AppSimulatorLaunch.DEFAULT_SDK
+    val name = RobolectricAndroidAll.fileName(jars.toList(), sdk)
+    if (name == null) {
+      System.err.println("simulator-service: no Robolectric in $home/lib-robolectric")
+      exitProcess(1)
+    }
+    println(name)
+    return
+  }
+  // sim-run: the half that runs app code, with no secret, serving sim-web on SIM_RUNNER_SOCKET.
+  if (args.firstOrNull() == "runner") {
+    val config =
+      try {
+        SimulatorServiceConfig.fromEnv(runner = true)
+      } catch (e: IllegalArgumentException) {
+        System.err.println("simulator-service runner: ${e.message}")
+        exitProcess(2)
+      }
+    val runner =
+      try {
+        SimulatorRunner(
+            SimulatorService.localRuntime(config),
+            apkStore = config.stateDir.resolve("runner-apks"),
+          )
+          .serve(requireNotNull(config.runnerSocket))
+      } catch (e: IllegalStateException) {
+        System.err.println("simulator-service runner: ${e.message}")
+        exitProcess(1)
+      }
+    Runtime.getRuntime().addShutdownHook(Thread { runner.close() })
+    Thread.currentThread().join()
+    return
+  }
+  val config =
+    try {
+      SimulatorServiceConfig.fromEnv()
+    } catch (e: IllegalArgumentException) {
+      System.err.println("simulator-service: ${e.message}")
+      exitProcess(2)
+    }
+  val service =
+    try {
+      SimulatorService.start(config)
+    } catch (e: IllegalStateException) {
+      System.err.println("simulator-service: ${e.message}")
+      exitProcess(1)
+    }
+  Runtime.getRuntime().addShutdownHook(Thread { service.close() })
+  embeddedServer(CIO, port = config.port, host = config.host) { service.install(this) }
+    .start(wait = true)
+}
+
+/** The service's parts, built from a [SimulatorServiceConfig], and the routes that serve them. */
+class SimulatorService
+private constructor(
+  private val config: SimulatorServiceConfig,
+  val simulator: ServeSimulator,
+  private val githubAuth: SimGithubAuth?,
+) : AutoCloseable {
+
+  fun install(application: Application) {
+    application.install(WebSockets) {
+      // A command is at most MAX_COMMAND_BYTES; nothing a viewer sends is larger.
+      maxFrameSize = 8L * 1024 * 1024
+    }
+    // A request a browser sends on the strength of the session cookie alone is accepted only from a
+    // page this service served, and a body it posts only as the JSON a page's own fetch labels:
+    // every *.coo.ee page is same-site, so SameSite=Lax alone lets a sibling host start sessions as
+    // the visitor. Machine clients (a header credential, or no Origin and no Sec-Fetch-Site) are
+    // unaffected.
+    application.intercept(ApplicationCallPipeline.Plugins) {
+      if (refusesBrowserRequest(call)) {
+        call.respondText(
+          "refused: a signed-in request from another page",
+          ContentType.Text.Plain,
+          HttpStatusCode.Forbidden,
+        )
+        finish()
+      }
+    }
+    application.routing {
+      get("/healthz") { call.respondText("ok", ContentType.Text.Plain) }
+      githubAuth?.let { auth ->
+        get(SimGithubAuth.START_PATH) { with(auth) { handleStart() } }
+        get(SimGithubAuth.CALLBACK_PATH) { with(auth) { handleCallback() } }
+        get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
+        post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
+      }
+      installSimulatorRoutes(
+        simulator,
+        isOperator = { call ->
+          tokensMatch(config.adminToken, call.request.headers[SIMULATOR_ADMIN_HEADER])
+        },
+        // A signed-in GitHub account, named as the preview server named it; none without sign-in.
+        signedInActor = { call -> githubAuth?.currentSignedInLogin(call)?.let { "github:$it" } },
+        clientAddress = { call -> clientAddress(call, config.trustForwarded) },
+        signIn =
+          githubAuth?.let { SimulatorSignIn(SimGithubAuth.START_PATH, SimGithubAuth.LOGOUT_PATH) },
+      )
+    }
+  }
+
+  override fun close() = simulator.close()
+
+  companion object {
+    /**
+     * Builds the service from [config]. Throws [IllegalStateException] when the sandbox it was told
+     * to use cannot run here: the service does not start unjailed by accident.
+     */
+    /**
+     * The launcher this process runs simulators with, in the jail it was told to use. Throws
+     * [IllegalStateException] when that jail cannot run here: nothing starts unjailed by accident.
+     */
+    fun localRuntime(
+      config: SimulatorServiceConfig,
+      onLog: (String) -> Unit = System.err::println,
+    ): LauncherSimulatorRuntime {
+      val state = config.stateDir.resolve("state")
+      val sandbox =
+        if (!config.sandboxed) null
+        else
+          AppSimulatorSandbox(
+            Bubblewrap(),
+            workDir = state.resolve("jails"),
+            network =
+              config.allowHosts?.let { AppSimulatorNetwork.Proxy(allowHosts = it) }
+                ?: AppSimulatorNetwork.None,
+          )
+      sandbox?.unavailableReason()?.let {
+        throw IllegalStateException(
+          "the sandbox cannot run here ($it); refusing to run apps without it",
+        )
+      }
+      if (sandbox == null) {
+        onLog("simulator-service: WARNING: apps run UNSANDBOXED (SIM_SANDBOX=none)")
+      }
+      return LauncherSimulatorRuntime(
+        home = { config.simulatorHome ?: LauncherSimulatorRuntime.locateHome() },
+        stateDir = state,
+        appsDir = config.stateDir.resolve("runner-apks"),
+        sandbox = sandbox,
+        robolectricDepsDir = config.robolectricDepsDir,
+        maxHeap = config.maxHeap,
+      )
+    }
+
+    fun start(
+      config: SimulatorServiceConfig,
+      onLog: (String) -> Unit = System.err::println,
+    ): SimulatorService {
+      val apps = config.stateDir.resolve("apps")
+      // With a runner, simulators run in sim-run, as another user: this process never starts one.
+      val runtime: SimulatorRuntime =
+        config.runnerSocket?.let { RemoteSimulatorRuntime(it, onLog) } ?: localRuntime(config)
+      val registry = SimulatorAppRegistry(apps)
+      val sessions =
+        SimulatorSessions(
+          registry,
+          runtime,
+          capacity =
+            SimulatorSessions.Capacity(
+              maxSessions = config.maxSessions ?: SimulatorSessions.DEFAULT_MAX_SESSIONS,
+              memoryBudgetMb = config.memoryBudgetMb ?: SimulatorSessions.defaultMemoryBudgetMb(),
+            ),
+        )
+      onLog(
+        "simulator-service: $config, ${sessions.capacity}; " +
+          when (val a = runtime.availability()) {
+            SimulatorRuntime.Availability.Ready -> "runtime ready"
+            is SimulatorRuntime.Availability.Unavailable -> "runtime unavailable: ${a.reason}"
+          },
+      )
+      val simulator =
+        ServeSimulator(
+          registry = registry,
+          sessions = sessions,
+          embedTokens = SimulatorEmbedTokens.fromFile(config.stateDir.resolve("embed-key")),
+        )
+      return SimulatorService(config, simulator, config.github?.let(::SimGithubAuth))
+    }
+  }
+}

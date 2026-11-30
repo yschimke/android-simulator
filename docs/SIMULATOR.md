@@ -150,8 +150,8 @@ the unasked events with their device, `awaitReady`, the JVMs' pids, and `pause` 
 `lib-simulator/`, `lib-dex2jar/` and Robolectric (`lib-robolectric/`, else `lib-daemon-android/`),
 each overridable with the CLI's `-Dcomposeai.cli.lib<Name>Dir`. It converts through the same cache
 and stamp as the CLI, so a conversion either makes serves the other. What it leaves out: host
-natives, live reload, the adb device and scenarios. The preview server's simulator sessions are its
-first user. Measured on this repository's own distribution: a phone 508 MB, a watch 515 MB, a
+natives, live reload, the adb device and scenarios. The hosted simulator service, `simulator-service`
+([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md), sim.coo.ee), is its first user. Measured on this repository's own distribution: a phone 508 MB, a watch 515 MB, a
 paired pair 1058 MB, each one JVM per device.
 
 ```kotlin
