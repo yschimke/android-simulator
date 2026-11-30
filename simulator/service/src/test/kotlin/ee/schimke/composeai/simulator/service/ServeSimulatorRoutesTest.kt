@@ -858,4 +858,29 @@ class ServeSimulatorRoutesTest {
     assertEquals(200, ok, "$result")
     assertTrue("secret.example" !in result.toString(), "$result")
   }
+
+  @Test
+  fun `a busy scenario still sees new events once its buffer is full`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    awaitLive(started)
+    val process = runtime.processes.last()
+    val emitter = Thread {
+      Thread.sleep(100)
+      repeat(2_100) { process.emit(SimulatorDevice.PHONE, json("""{"event":"tick","n":$it}""")) }
+      Thread.sleep(1_200)
+      process.emit(SimulatorDevice.PHONE, json("""{"event":"done"}"""))
+    }
+    emitter.start()
+    val (ok, result) =
+      scenario(
+        started,
+        """{"steps": [{"sleep": 1000},
+                      {"waitFor": {"event": "done", "new": true, "timeoutMs": 5000}}]}""",
+      )
+    emitter.join()
+    assertEquals(200, ok, "$result")
+    assertEquals("true", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content, "$result")
+  }
 }

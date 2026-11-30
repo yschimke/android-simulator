@@ -38,6 +38,9 @@ internal object SimulatorScenarios {
   const val MAX_RUN_MILLIS = 5 * 60_000L
   private const val MAX_EVENTS = 2_000
 
+  /** Where an event too old to keep was, in a run's event list. */
+  private val EVICTED = JsonObject(mapOf("event" to JsonPrimitive("evicted")))
+
   /** Steps that drive something beside the simulator: a host process, or the host's browser. */
   private val REFUSED_STEPS = setOf("peer", "browser")
 
@@ -134,6 +137,8 @@ internal object SimulatorScenarios {
     private val clock: () -> Long,
   ) : ScenarioRunner.Transport {
     private val events = ArrayDeque<JsonObject>()
+    /** Events dropped from the front of [events], to keep it at [MAX_EVENTS]. */
+    private var evicted = 0
     private var shots = 0
     // What the session's socket would show its tier, and nothing more: a viewer's scenario could
     // otherwise print an event it may not see into an expectation's `actual`.
@@ -142,7 +147,10 @@ internal object SimulatorScenarios {
         ?.let { shown ->
           synchronized(events) {
             events.addLast(JsonObject(shown + ("device" to JsonPrimitive(device.id))))
-            while (events.size > MAX_EVENTS) events.removeFirst()
+            while (events.size > MAX_EVENTS) {
+              events.removeFirst()
+              evicted++
+            }
           }
         }
     }
@@ -211,7 +219,12 @@ internal object SimulatorScenarios {
       )
     }
 
-    override fun events(): List<JsonObject> = synchronized(events) { events.toList() }
+    /**
+     * Every event since the run began, by position: the runner keeps `events().size` as a cursor
+     * and takes what is past it as new, so an evicted event keeps its place, as [EVICTED].
+     */
+    override fun events(): List<JsonObject> =
+      synchronized(events) { List(evicted) { EVICTED } + events }
 
     override fun close() {
       session.listeners -= listener
