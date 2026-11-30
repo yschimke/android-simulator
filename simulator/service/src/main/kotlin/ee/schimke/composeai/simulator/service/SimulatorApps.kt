@@ -192,6 +192,13 @@ data class SimulatorReleaseSource(
   val versions: Int = 3,
   val prereleases: Boolean = false,
 ) {
+  /** Whether [other] names the same files: releases installed from one are the other's too. */
+  fun sameFiles(other: SimulatorReleaseSource?): Boolean =
+    other != null &&
+      repository == other.repository &&
+      phoneAsset == other.phoneAsset &&
+      watchAsset == other.watchAsset
+
   /** The asset each device's APK is, by device. */
   fun assets(): Map<SimulatorDevice, String> =
     listOfNotNull(
@@ -356,15 +363,26 @@ class SimulatorAppRegistry(
     }
   }
 
-  /** Forget every release of [appId] but [keep]; their files go once no session runs them. */
-  fun retainVersions(appId: String, keep: Set<String>) {
-    if (!isAppId(appId)) return
-    synchronized(lock) {
+  /**
+   * Finish a fetch of [source]'s releases: forget every release of [appId] but [keep] (their files
+   * go once no session runs them) and make [current] what it runs by default. Refused, changing
+   * nothing, when the app is gone or no longer names [source]'s files: a fetch that outlived the
+   * config it started from.
+   */
+  fun publishVersions(
+    appId: String,
+    source: SimulatorReleaseSource,
+    keep: Set<String>,
+    current: String,
+  ): Result {
+    if (!isAppId(appId)) return Result.NotFound
+    return synchronized(lock) {
+      if (!source.sameFiles(read(appId)?.config?.release)) return Result.NotFound
       versionsDir(appId)
         .listFiles { f -> f.isDirectory && f.name !in keep }
         .orEmpty()
         .forEach { it.deleteRecursively() }
-      prune(appId)
+      selectVersion(appId, current)
     }
   }
 
@@ -376,10 +394,17 @@ class SimulatorAppRegistry(
     }
     return synchronized(lock) {
       val dir = appDir(appId).apply { mkdirs() }
+      // Releases installed from another repository or under other asset names are not this
+      // source's, whatever their tags: forget them. The app keeps the APKs it runs now.
+      val before = read(appId)?.config?.release
+      if (before != null && !before.sameFiles(config.release)) {
+        versionsDir(appId).deleteRecursively()
+      }
       writeAtomically(
         File(dir, CONFIG_FILE),
         JSON.encodeToString(SimulatorAppConfig.serializer(), config),
       )
+      prune(appId)
       Result.Ok(read(appId)!!)
     }
   }
@@ -391,7 +416,8 @@ class SimulatorAppRegistry(
    * manifest, so a mismatch would boot the wrong device.
    *
    * With [version], the APK is that release's ([SimulatorReleaseSource]) and the app's current APKs
-   * are untouched until [selectVersion].
+   * are untouched until [selectVersion]. With [source] too, it is installed only while the app
+   * still names that source's files, and never creates the app.
    */
   fun installApk(
     appId: String,
@@ -399,11 +425,13 @@ class SimulatorAppRegistry(
     bytes: ByteArray,
     version: String? = null,
     publishedAtEpochMillis: Long? = null,
+    source: SimulatorReleaseSource? = null,
   ): Result {
     if (!isAppId(appId)) return Result.Invalid(APP_ID_RULE)
     if (version != null && !isVersion(version)) return Result.Invalid(VERSION_RULE)
     if (bytes.isEmpty()) return Result.Invalid("request body is empty; expected an APK")
     return synchronized(lock) {
+      if (source != null && !source.sameFiles(read(appId)?.config?.release)) return Result.NotFound
       val dir = appDir(appId).apply { mkdirs() }
       val blobs = File(dir, APK_DIR).apply { mkdirs() }
       val temp = Files.createTempFile(blobs.toPath(), ".upload-", ".apk.tmp").toFile()

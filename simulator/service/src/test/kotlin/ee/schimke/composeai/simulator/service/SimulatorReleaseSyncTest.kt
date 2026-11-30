@@ -32,6 +32,7 @@ class SimulatorReleaseSyncTest {
     val files = mutableMapOf<String, ByteArray>()
     val downloads = mutableListOf<String>()
     var down = false
+    var onDownload: () -> Unit = {}
 
     fun release(
       tag: String,
@@ -65,6 +66,7 @@ class SimulatorReleaseSyncTest {
       maxBytes: Long,
     ): ByteArray {
       downloads += "$tag/$asset"
+      onDownload().also { onDownload = {} }
       return files["$tag/$asset"] ?: throw IOException("no $asset in $tag")
     }
   }
@@ -205,6 +207,41 @@ class SimulatorReleaseSyncTest {
     configure(watch = "wear-{version}.apk", versions = 3)
     assertFalse(sync.sync("demo").ok)
     assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+  }
+
+  @Test
+  fun `a fetch that outlives its config installs nothing`() {
+    configure()
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    // The operator deletes the app while its APK is on the way.
+    host.onDownload = { registry.delete("demo") }
+    assertFalse(sync.sync("demo").ok)
+    assertNull(registry.get("demo"), "the fetch does not bring the app back")
+
+    // Or points it at other files: the fetch under way is not theirs.
+    configure()
+    host.onDownload = { configure(phone = "other-{version}.apk") }
+    assertFalse(sync.sync("demo").ok)
+    assertEquals(emptyList(), registry.get("demo")!!.versions)
+    assertEquals(emptyList(), registry.get("demo")!!.apks)
+  }
+
+  @Test
+  fun `another source's releases are not kept under the same tags`() {
+    configure()
+    host.release("v1.0.0", 100, digest = false, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    // The same tag and asset name, from another repository, with no digest to tell them apart.
+    host.files["v1.0.0/app-1.0.0.apk"] = phone("other")
+    assertTrue(
+      registry.putConfig(
+        "demo",
+        SimulatorAppConfig(release = SimulatorReleaseSource("acme/other", "app-{version}.apk")),
+      ) is SimulatorAppRegistry.Result.Ok,
+    )
+    assertEquals(emptyList(), registry.get("demo")!!.versions)
+    assertTrue(sync.sync("demo").ok)
+    assertEquals("com.example.other", registry.get("demo")!!.apks.single().packageName)
   }
 
   @Test

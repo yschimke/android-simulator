@@ -274,8 +274,12 @@ class SimulatorReleaseSync(
     // A release that could not be installed is not offered half-installed; one that was offered
     // and is no longer among the newest goes, its files once no session runs them.
     if (installed.isEmpty()) return Outcome(ok = false, message = problems.joinToString("; "))
-    registry.retainVersions(appId, installed.toSet())
-    registry.selectVersion(appId, installed.first())
+    if (
+      registry.publishVersions(appId, source, installed.toSet(), installed.first())
+        !is SimulatorAppRegistry.Result.Ok
+    ) {
+      return Outcome(ok = false, message = "$appId's release source changed during the fetch")
+    }
     return Outcome(
       ok = true,
       versions = installed,
@@ -326,11 +330,12 @@ class SimulatorReleaseSync(
               bytes,
               version = release.tag,
               publishedAtEpochMillis = release.publishedAtEpochMillis,
+              source = source,
             )
         ) {
           is SimulatorAppRegistry.Result.Ok -> null
           is SimulatorAppRegistry.Result.Invalid -> "$name: ${result.reason}"
-          SimulatorAppRegistry.Result.NotFound -> "no app $appId"
+          SimulatorAppRegistry.Result.NotFound -> "$appId's release source changed during the fetch"
         }
       if (problem != null) {
         registry.removeVersion(appId, release.tag)

@@ -147,8 +147,9 @@ An app's config may name where its APKs come from, instead of an upload:
 - **Limits:** public repositories on github.com, read with no token, so GitHub's unauthenticated
   rate limit applies to `sim-web`'s address: one request per app per refresh. Downloads follow
   redirects only over https to GitHub's own hosts, and are capped as an upload is. An upload to
-  such an app lasts until the next fetch. Removing `release` from the config forgets the releases
-  and leaves the app on the APKs it has.
+  such an app lasts until the next fetch. Removing `release` from the config, or naming
+  another repository or other assets, forgets the installed releases and leaves the app on the
+  APKs it has until the next fetch; a fetch under way for the old source installs nothing.
 
 ## The session protocol
 

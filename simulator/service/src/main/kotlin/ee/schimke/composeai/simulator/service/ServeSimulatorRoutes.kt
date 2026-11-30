@@ -302,10 +302,9 @@ internal fun Route.installSimulatorRoutes(
     val appId = call.parameters["appId"].orEmpty()
     val result = withContext(Dispatchers.IO) { registry.putConfig(appId, config) }
     if (result is SimulatorAppRegistry.Result.Ok) {
-      // Its releases arrive on their own, soon; without a source, the ones it had are forgotten
-      // and it keeps running the APKs it has.
+      // Its releases arrive on their own, soon. The registry forgot those of a source it no longer
+      // names; without one it keeps running the APKs it has.
       if (config.release != null) simulator.releases?.request(appId)
-      else withContext(Dispatchers.IO) { registry.retainVersions(appId, emptySet()) }
     }
     call.registryResult(result)
   }
