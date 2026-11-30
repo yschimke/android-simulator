@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/yschimke/android-simulator/compare/v0.10.1...v0.11.0) (2026-11-30)
+
+
+### Features
+
+* **simulator-service:** let an app reach its own hosts through an egress proxy ([#192](https://github.com/yschimke/android-simulator/issues/192)) ([afcac09](https://github.com/yschimke/android-simulator/commit/afcac098123d215fc5ae2bae9246f3cd475942c9))
+
 ## [0.10.1](https://github.com/yschimke/android-simulator/compare/v0.10.0...v0.10.1) (2026-11-30)
 
 
