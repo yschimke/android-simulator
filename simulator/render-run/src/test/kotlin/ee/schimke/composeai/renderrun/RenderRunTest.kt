@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
@@ -188,6 +189,24 @@ class RenderRunTest {
         .run()
     assertEquals(RenderExec.FAILED, code)
     assertTrue("runs java" in stderr.toString(), stderr.toString())
+  }
+
+  @Test
+  fun `a symbolic link the guest plants cannot carry the host's files out of its directory`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    // Where the guest server keeps every session's inputs: outside any jail, but writable by the
+    // server itself, which is what a sync applied outside the jail would follow a link into.
+    val target = File(temp, "state")
+    val child = Child(work)
+    assertEquals("linked", child.ask("symlink ${work.path}/requests ${target.path}"))
+    File(work, "requests/escaped").mkdirs()
+    File(work, "requests/escaped/input.json").writeText("{}")
+    // The sync runs before this line reaches the child; the link resolves inside the jail.
+    child.ask("cwd")
+    assertFalse(File(target, "escaped").exists(), "the sync followed the guest's link out")
+    assertEquals(0, child.finish(0))
   }
 
   @Test

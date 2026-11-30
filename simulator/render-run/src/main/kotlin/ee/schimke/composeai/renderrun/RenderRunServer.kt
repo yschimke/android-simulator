@@ -27,7 +27,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -132,6 +131,11 @@ class RenderRunServer(
     private val output = DataOutputStream(BufferedOutputStream(RenderWire.output(channel)))
     private val base = File(sessionsDir, id)
     private val uploads = HashMap<String, ContentStore.Upload>()
+    /** Inputs pinned in the store for this session ([ContentStore.pinIfPresent]). */
+    private val pinned = mutableListOf<String>()
+    /** The work directory's path as the host and the jail know it, and where it really is here. */
+    private var workdir: File? = null
+    private var work: File? = null
     private val sendLock = Any()
     @Volatile private var process: Process? = null
     @Volatile private var mirror: WorkdirMirror? = null
@@ -178,7 +182,11 @@ class RenderRunServer(
           ok {
             put(
               "missing",
-              buildJsonArray { shas.distinct().filterNot(store::has).forEach { add(it) } },
+              buildJsonArray {
+                for (sha in shas.distinct()) {
+                  if (store.pinIfPresent(sha)) pinned += sha else add(sha)
+                }
+              },
             )
           }
         }
@@ -200,6 +208,9 @@ class RenderRunServer(
         upload.write(Base64.getDecoder().decode(frame.string("data")))
         if (frame["last"]?.jsonPrimitive?.booleanOrNull == true) {
           uploads.remove(sha)
+          // Pinned before it lands, so the eviction finish() runs cannot take it.
+          store.pin(sha)
+          pinned += sha
           upload.finish()
         }
       } catch (e: Exception) {
@@ -270,6 +281,10 @@ class RenderRunServer(
           readAt = readAt,
           writeAt = mapOf(workdir to work),
         )
+      // Staged by hard links now; the store may evict what this session held.
+      releasePins()
+      this.workdir = workdir
+      this.work = work
       val mirror = WorkdirMirror(work).also { it.baseline() }
       this.mirror = mirror
       val started =
@@ -371,9 +386,16 @@ class RenderRunServer(
     }
 
     private fun sendFile(rel: String, file: File) {
+      // Not through a symbolic link the child swapped in after the scan: O_NOFOLLOW.
       val bytes =
         try {
-          file.inputStream()
+          java.nio.channels.Channels.newInputStream(
+            Files.newByteChannel(
+              file.toPath(),
+              java.nio.file.StandardOpenOption.READ,
+              java.nio.file.LinkOption.NOFOLLOW_LINKS,
+            ),
+          )
         } catch (_: IOException) {
           return
         }
@@ -410,21 +432,67 @@ class RenderRunServer(
         }
         "in-eof" -> runCatching { process.outputStream.close() }
         "put" -> put(frame)
-        "sync" -> {
-          val mirror = mirror ?: return
-          for (entry in frame.array("files")) {
-            val e = entry.jsonObject
-            val source = staged(e.string("sha"))
-            mirror.apply(
-              e.string("rel"),
-              WorkdirMirror.copyIn(mirror, source),
-              executable = e["x"]?.jsonPrimitive?.booleanOrNull == true,
-            )
-          }
-          frame["deleted"]?.jsonArray?.forEach { mirror.delete(it.jsonPrimitive.content) }
-        }
+        "sync" -> sync(frame)
         "kill" -> close()
       }
+    }
+
+    /**
+     * Applies the host's changes to the work directory from inside a jail with the session's own
+     * mounts, never from here. The child can put symbolic links in its work directory, and a write
+     * from this process would follow them out of it, into the content store or another session's
+     * files; inside the jail a link can only reach what the session already can.
+     */
+    private fun sync(frame: JsonObject) {
+      val mirror = mirror ?: return
+      val workdir = workdir ?: return
+      val work = work ?: return
+      val readAt = linkedMapOf<File, File>()
+      val args = mutableListOf<String>()
+      val written = mutableListOf<String>()
+      for (entry in frame.array("files")) {
+        val e = entry.jsonObject
+        val rel = RenderWire.safeRelative(e.string("rel")) ?: continue
+        if (rel == WorkdirMirror.INCOMING_DIR || rel.startsWith(WorkdirMirror.INCOMING_DIR + "/")) {
+          continue
+        }
+        val inside = File(SYNC_DIR, "${readAt.size}")
+        readAt[inside] = staged(e.string("sha"))
+        val x = if (e["x"]?.jsonPrimitive?.booleanOrNull == true) "x" else "-"
+        args += listOf("c", inside.path, "${workdir.path}/$rel", x)
+        written += rel
+      }
+      val deleted = mutableListOf<String>()
+      for (item in frame.array("deleted")) {
+        val rel = RenderWire.safeRelative(item.jsonPrimitive.content) ?: continue
+        args += listOf("d", "${workdir.path}/$rel")
+        deleted += rel
+      }
+      if (args.isEmpty()) return
+      val policy =
+        SandboxPolicy(
+          network = SandboxPolicy.Network.NONE,
+          home = workdir,
+          environment = mapOf("PATH" to "/usr/bin:/bin"),
+          readAt = readAt,
+          writeAt = mapOf(workdir to work),
+        )
+      val helper =
+        ProcessBuilder(sandbox.wrap(listOf("/bin/sh", "-c", SYNC_SCRIPT, "sh") + args, policy))
+          .redirectErrorStream(true)
+          .start()
+      val output = helper.inputStream.bufferedReader().readText().take(2_000)
+      if (!helper.waitFor(60, TimeUnit.SECONDS) || helper.exitValue() != 0) {
+        helper.destroyForcibly()
+        onLog("render-run: session $id: the host's changes did not apply: $output")
+      }
+      written.forEach(mirror::record)
+      deleted.forEach(mirror::forget)
+    }
+
+    private fun releasePins() {
+      pinned.forEach(store::unpin)
+      pinned.clear()
     }
 
     private fun checkedPath(raw: String, what: String, outside: File? = null): File {
@@ -458,6 +526,7 @@ class RenderRunServer(
         runCatching { p.waitFor(5, TimeUnit.SECONDS) }
       }
       uploads.values.forEach { it.abandon() }
+      releasePins()
       runCatching { channel.close() }
       base.deleteRecursively()
     }
@@ -479,6 +548,22 @@ class RenderRunServer(
     const val DEFAULT_STORE_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
     const val MAX_INPUTS: Int = 100_000
+
+    /** Where a sync's incoming files are bound read-only inside its jail. */
+    private val SYNC_DIR = File("/.render-run-sync")
+
+    /**
+     * The sync helper's script: `c <source> <target> <x|->` copies, `d <target>` deletes, each
+     * resolved in the jail's view only.
+     */
+    private const val SYNC_SCRIPT =
+      "while [ \$# -gt 0 ]; do " +
+        "case \"\$1\" in " +
+        "c) mkdir -p \"\$(dirname \"\$3\")\" && cp -f \"\$2\" \"\$3\" || exit 1; " +
+        "if [ \"\$4\" = x ]; then chmod u+x \"\$3\"; fi; shift 4 ;; " +
+        "d) rm -f \"\$2\"; shift 2 ;; " +
+        "*) exit 2 ;; " +
+        "esac; done"
 
     /** Paths no input or work directory may sit at: the guest's own system. */
     val RESERVED: List<String> =

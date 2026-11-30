@@ -58,6 +58,37 @@ class WorkdirMirrorTest {
   }
 
   @Test
+  fun `a symbolic link part way down the path is refused, not followed`() {
+    val outside = File(temp, "outside").apply { mkdirs() }
+    Files.createSymbolicLink(File(root, "requests").toPath(), outside.toPath())
+    val mirror = WorkdirMirror(root).also { it.baseline() }
+    assertFalse(mirror.apply("requests/new/input.json", incoming(mirror, "{}")))
+    assertFalse(File(outside, "new").exists())
+  }
+
+  @Test
+  fun `a pinned input survives eviction until it is unpinned`() {
+    val store = ContentStore(File(temp, "cas"), maxBytes = 8, maxEntryBytes = 1 shl 20)
+    fun put(text: String): String {
+      val bytes = text.toByteArray()
+      val sha =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {
+          "%02x".format(it)
+        }
+      store.pin(sha)
+      store.Upload(sha).apply { write(bytes) }.finish()
+      return sha
+    }
+    val first = put("first-input")
+    val second = put("second-input")
+    assertTrue(store.has(first) && store.has(second), "pinned inputs were evicted")
+    store.unpin(first)
+    store.unpin(second)
+    store.evict()
+    assertFalse(store.has(first) && store.has(second))
+  }
+
+  @Test
   fun `the content store keeps bytes only under their own hash`() {
     val store = ContentStore(File(temp, "cas"), maxBytes = 1 shl 20, maxEntryBytes = 1 shl 20)
     val good = "hello".toByteArray()

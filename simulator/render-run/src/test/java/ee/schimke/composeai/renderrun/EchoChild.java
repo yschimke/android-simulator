@@ -56,6 +56,12 @@ public final class EchoChild {
         case "cwd":
           System.out.println("cwd " + new File(".").getCanonicalPath());
           break;
+        case "symlink": {
+          String[] ends = arg.split(" ", 2);
+          Files.createSymbolicLink(new File(ends[0]).toPath(), new File(ends[1]).toPath());
+          System.out.println("linked");
+          break;
+        }
         case "die":
           System.err.println("dying: " + arg);
           System.err.flush();

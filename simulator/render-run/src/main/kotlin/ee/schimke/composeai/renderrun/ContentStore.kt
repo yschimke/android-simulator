@@ -25,7 +25,35 @@ internal class ContentStore(
 
   fun file(sha: String): File = File(root, RenderWire.requireSha(sha))
 
-  fun has(sha: String): Boolean = file(sha).isFile.also { if (it) touch(sha) }
+  /**
+   * Inputs a session was told it has (or finished sending) and has not staged yet: never evicted,
+   * or its `exec` would find them gone. Counted, since sessions share inputs.
+   */
+  private val pins = HashMap<String, Int>()
+
+  /** Whether [sha] is stored, pinning it if so: evicting it between here and `exec` is refused. */
+  @Synchronized
+  fun pinIfPresent(sha: String): Boolean =
+    file(sha).isFile.also { present ->
+      if (present) {
+        touch(sha)
+        pin(sha)
+      }
+    }
+
+  @Synchronized
+  fun pin(sha: String) {
+    pins[sha] = (pins[sha] ?: 0) + 1
+  }
+
+  @Synchronized
+  fun unpin(sha: String) {
+    val n = (pins[sha] ?: return) - 1
+    if (n <= 0) pins.remove(sha) else pins[sha] = n
+  }
+
+  /** Whether [sha] is stored, without pinning it. */
+  fun has(sha: String): Boolean = file(sha).isFile
 
   private fun touch(sha: String) {
     runCatching { file(sha).setLastModified(System.currentTimeMillis()) }
@@ -64,9 +92,11 @@ internal class ContentStore(
     }
   }
 
-  /** Drops least recently used entries until the store is under [maxBytes]. */
+  /**
+   * Drops least recently used entries no session has pinned until the store is under [maxBytes].
+   */
   @Synchronized
-  fun evict(keep: Set<String> = emptySet()) {
+  fun evict(keep: Set<String> = pins.keys.toSet()) {
     val entries = root.listFiles { f -> !f.name.startsWith(".") }?.toMutableList() ?: return
     var total = entries.sumOf { it.length() }
     if (total <= maxBytes) return

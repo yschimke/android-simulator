@@ -128,9 +128,32 @@ internal class WorkdirMirror(
   private fun resolve(rel: String): File? {
     val safe = RenderWire.safeRelative(rel) ?: return null
     if (safe == INCOMING_DIR || safe.startsWith("$INCOMING_DIR/")) return null
-    val target = File(root, safe)
-    if (Files.isSymbolicLink(target.toPath())) return null
-    return target
+    // No symbolic link anywhere on the way, not only at the end: a link to a directory would
+    // carry mkdirs and the move out of the root.
+    var at = root
+    for (segment in safe.split('/')) {
+      at = File(at, segment)
+      if (Files.isSymbolicLink(at.toPath())) return null
+    }
+    return at
+  }
+
+  /** Records [rel] as in step after another process wrote it (so it is not sent back). */
+  @Synchronized
+  fun record(rel: String) {
+    val safe = RenderWire.safeRelative(rel) ?: return
+    val attributes =
+      runCatching {
+        Files.readAttributes(File(root, safe).toPath(), BasicFileAttributes::class.java, NOFOLLOW)
+      }
+        .getOrNull() ?: return
+    if (attributes.isRegularFile) known[safe] = stamp(attributes)
+  }
+
+  /** Forgets [rel] after another process removed it. */
+  @Synchronized
+  fun forget(rel: String) {
+    known.remove(rel)
   }
 
   /** Whether [dir] really is under [root], with no symbolic link on the way. */
