@@ -9,8 +9,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.gms.wearable.Wearable
 
-/** Sends "hi <n>" to every connected node on each tap. */
+/**
+ * Counts its taps, and sends "hi <n>" to every connected node on each. The count shows at once;
+ * "sent to <nodes>" once the node list answers, which without a paired watch it never does.
+ */
 class MainActivity : Activity() {
+  private var taps = 0
   private var sent = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,6 +30,8 @@ class MainActivity : Activity() {
       Button(this).apply {
         text = "Tap me"
         setOnClickListener {
+          taps++
+          status.text = "Phone: $taps taps"
           Wearable.getNodeClient(this@MainActivity).connectedNodes.addOnSuccessListener { nodes ->
             for (node in nodes) {
               Wearable.getMessageClient(this@MainActivity)

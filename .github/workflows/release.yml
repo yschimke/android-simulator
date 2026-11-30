@@ -239,6 +239,25 @@ jobs:
       - name: Publish the draft GitHub release
         run: gh release edit "${{ needs.release-please.outputs.publish_tag }}" --draft=false --latest
 
+      # Tells yschimke/preview-coo-ee's track-simulator-service.yml that this release's
+      # simulator-service is out, so its pin pull request opens now rather than on its next hourly
+      # run. Needs PREVIEW_COO_EE_DISPATCH_TOKEN (a fine-grained token on that repository alone, with
+      # Contents: read and write, which repository dispatches require); without it, the schedule
+      # still finds the release.
+      - name: Tell preview-coo-ee the simulator service is released
+        env:
+          DISPATCH_TOKEN: ${{ secrets.PREVIEW_COO_EE_DISPATCH_TOKEN }}
+          TAG: ${{ needs.release-please.outputs.publish_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "::notice::PREVIEW_COO_EE_DISPATCH_TOKEN is not set; preview-coo-ee's hourly run will pin ${TAG}"
+            exit 0
+          fi
+          GH_TOKEN="$DISPATCH_TOKEN" gh api repos/yschimke/preview-coo-ee/dispatches \
+            -f event_type=simulator-service-released \
+            -f "client_payload[version]=${TAG#v}"
+
   arch-packages:
     # android-simulator-bin for the pacman repository (and the AUR when AUR_PUBLISH is 'true'),
     # from the published release's tarball: arch-packages.yml.

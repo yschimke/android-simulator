@@ -103,6 +103,80 @@ jobs:
           python3 -m pip install --user --break-system-packages jsonschema pyyaml
           python3 -m unittest discover -s fixtures -p 'test_*.py'
 
+  # The hosted service (`simulator-service`, sim.coo.ee) against real simulators: SimulatorE2ETest
+  # boots a phone, a watch and a paired pair from this commit's distribution through the service's
+  # session pool, drives them, and pauses, hibernates and wakes each. The APKs are
+  # samples/datalayer's pair, in all four roles the test names.
+  simulator-service-e2e:
+    name: Simulator service end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Build the simulator and the Data Layer pair
+        run: |
+          ./gradlew :simulator-cli:installDist \
+            :samples:datalayer-phone:assembleDebug :samples:datalayer-watch:assembleDebug
+
+      - name: Lay out the end-to-end directory
+        run: |
+          set -euo pipefail
+          e2e="$RUNNER_TEMP/simulator-e2e"
+          mkdir -p "$e2e"
+          ln -s "$PWD/simulator/cli/build/install/android-simulator" "$e2e/android-simulator"
+          phone=samples/datalayer/phone/build/outputs/apk/debug/datalayer-phone-debug.apk
+          watch=samples/datalayer/watch/build/outputs/apk/debug/datalayer-watch-debug.apk
+          cp "$phone" "$e2e/phone.apk"; cp "$phone" "$e2e/pairphone.apk"
+          cp "$watch" "$e2e/watch.apk"; cp "$watch" "$e2e/pairwatch.apk"
+          echo "SIMULATOR_E2E_DIR=$e2e" >> "$GITHUB_ENV"
+
+      # The simulators run on Java 21; the runner image has one beside the build's 17.
+      - name: Run SimulatorE2ETest
+        env:
+          SIMULATOR_E2E_JAVA: ${{ env.JAVA_HOME_21_X64 }}
+        run: ./gradlew :simulator-service:test --tests '*SimulatorE2ETest*'
+
+      - name: Upload the frames and results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-service-e2e
+          path: |
+            ${{ env.SIMULATOR_E2E_DIR }}/*.png
+            ${{ env.SIMULATOR_E2E_DIR }}/e2e-results.json
+            simulator/service/build/reports/tests/test
+          if-no-files-found: ignore
+
   # `android-simulator check` (plan T5): the common checks on a sample app, with no configuration.
   # Apart from Build & Test, so a check that finds something doesn't block the build's own result.
   common-checks:
