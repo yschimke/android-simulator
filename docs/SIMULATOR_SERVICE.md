@@ -145,7 +145,8 @@ An app's config may name where its APKs come from, instead of an upload:
   device picker (`?version=<tag>` preselects one, on an embed too). The session's start and status
   name the version it runs. An unknown one is `422 simulator_version_unknown`.
 - **Limits:** public repositories on github.com, read with no token, so GitHub's unauthenticated
-  rate limit applies to `sim-web`'s address: one request per app per refresh. Downloads follow
+  rate limit applies to `sim-web`'s address: one request per app per refresh (one more for every
+  100 releases past the first hundred, up to 300). Downloads follow
   redirects only over https to GitHub's own hosts, and are capped as an upload is. An upload to
   such an app lasts until the next fetch. Removing `release` from the config, or naming
   another repository or other assets, forgets the installed releases and leaves the app on the

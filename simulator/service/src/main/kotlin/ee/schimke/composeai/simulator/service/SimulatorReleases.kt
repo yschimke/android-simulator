@@ -59,9 +59,21 @@ class GithubReleaseHost(
       .followRedirects(HttpClient.Redirect.NEVER)
       .build()
 
+  /** Every page, up to [MAX_PAGES] of them: the releases wanted may not be the first listed. */
   override fun releases(repository: String): List<SimulatorRelease> {
+    val all = mutableListOf<SimulatorRelease>()
+    for (page in 1..MAX_PAGES) {
+      val (count, releases) = page(repository, page)
+      all += releases
+      if (count < PAGE) break
+    }
+    return all
+  }
+
+  /** One page: how many releases it listed, and those of them that are published. */
+  private fun page(repository: String, page: Int): Pair<Int, List<SimulatorRelease>> {
     val request =
-      HttpRequest.newBuilder(URI("$api/repos/$repository/releases?per_page=$PAGE"))
+      HttpRequest.newBuilder(URI("$api/repos/$repository/releases?per_page=$PAGE&page=$page"))
         .timeout(Duration.ofSeconds(20))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", USER_AGENT)
@@ -75,27 +87,28 @@ class GithubReleaseHost(
       Json.parseToJsonElement(response.body()).jsonArray
     }
       .getOrElse { throw IOException("GitHub's answer for $repository's releases is not a list") }
-    return list.mapNotNull { element ->
-      val release = element as? JsonObject ?: return@mapNotNull null
-      if (release.boolean("draft")) return@mapNotNull null
-      val published =
-        release.string("published_at")?.let { runCatching { Instant.parse(it) }.getOrNull() }
-          ?: return@mapNotNull null
-      SimulatorRelease(
-        tag = release.string("tag_name") ?: return@mapNotNull null,
-        publishedAtEpochMillis = published.toEpochMilli(),
-        prerelease = release.boolean("prerelease"),
-        assets =
-          (release["assets"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { a ->
-            val asset = a as? JsonObject ?: return@mapNotNull null
-            SimulatorRelease.Asset(
-              name = asset.string("name") ?: return@mapNotNull null,
-              sizeBytes = (asset["size"] as? JsonPrimitive)?.longOrNull ?: -1,
-              sha256 = asset.string("digest")?.removePrefix("sha256:")?.takeIf(SHA256::matches),
-            )
-          },
-      )
-    }
+    return list.size to
+      list.mapNotNull { element ->
+        val release = element as? JsonObject ?: return@mapNotNull null
+        if (release.boolean("draft")) return@mapNotNull null
+        val published =
+          release.string("published_at")?.let { runCatching { Instant.parse(it) }.getOrNull() }
+            ?: return@mapNotNull null
+        SimulatorRelease(
+          tag = release.string("tag_name") ?: return@mapNotNull null,
+          publishedAtEpochMillis = published.toEpochMilli(),
+          prerelease = release.boolean("prerelease"),
+          assets =
+            (release["assets"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { a ->
+              val asset = a as? JsonObject ?: return@mapNotNull null
+              SimulatorRelease.Asset(
+                name = asset.string("name") ?: return@mapNotNull null,
+                sizeBytes = (asset["size"] as? JsonPrimitive)?.longOrNull ?: -1,
+                sha256 = asset.string("digest")?.removePrefix("sha256:")?.takeIf(SHA256::matches),
+              )
+            },
+        )
+      }
   }
 
   override fun download(repository: String, tag: String, asset: String, maxBytes: Long): ByteArray {
@@ -158,7 +171,8 @@ class GithubReleaseHost(
     }
 
   private companion object {
-    const val PAGE = 30
+    const val PAGE = 100
+    const val MAX_PAGES = 3
     const val MAX_REDIRECTS = 5
     const val USER_AGENT = "android-simulator-service"
     val SHA256 = Regex("[0-9a-f]{64}")

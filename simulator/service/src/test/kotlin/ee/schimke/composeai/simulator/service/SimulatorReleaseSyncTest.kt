@@ -21,7 +21,8 @@ import org.junit.jupiter.api.io.TempDir
 class SimulatorReleaseSyncTest {
   @TempDir lateinit var dir: Path
 
-  private val registry by lazy { SimulatorAppRegistry(dir.toFile(), clock = { 1_000 }, onLog = {}) }
+  private var now = 1_000L
+  private val registry by lazy { SimulatorAppRegistry(dir.toFile(), clock = { now }, onLog = {}) }
   private val host = FakeHost()
   private val sync by lazy { SimulatorReleaseSync(registry, host, onLog = {}) }
 
@@ -245,6 +246,22 @@ class SimulatorReleaseSyncTest {
   }
 
   @Test
+  fun `a superseded release's file outlives it briefly, for a session just handed it`() {
+    configure(versions = 1)
+    host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
+    assertTrue(sync.sync("demo").ok)
+    // What a starting session holds before the pool knows of it.
+    val handed = assertNotNull(registry.apkFile("demo", SimulatorDevice.PHONE))
+    host.release("v1.1.0", 200, assets = arrayOf("app-1.1.0.apk" to phone("two")))
+    assertTrue(sync.sync("demo").ok)
+    assertNull(registry.version("demo", "v1.0.0"))
+    assertTrue(handed.isFile)
+    now += SimulatorAppRegistry.PRUNE_GRACE_MILLIS
+    assertTrue(sync.sync("demo").ok)
+    assertFalse(handed.isFile, "and goes at the next fetch")
+  }
+
+  @Test
   fun `a failed sync changes nothing`() {
     configure()
     host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))
@@ -302,6 +319,20 @@ class SimulatorReleaseSyncTest {
     var redirect = "/storage/app-1.0.0.apk"
     val github =
       HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+        createContext("/repos/acme/many/releases") { ex ->
+          // A hundred drafts fill the first page; the release is on the second.
+          val draft = """{"tag_name":"d","draft":true,"published_at":null,"assets":[]}"""
+          val body =
+            when (ex.requestURI.query) {
+              "per_page=100&page=1" -> List(100) { draft }.joinToString(",", "[", "]")
+              "per_page=100&page=2" ->
+                """[{"tag_name":"v2.0.0","draft":false,"prerelease":false,
+                     "published_at":"2026-01-02T03:04:05Z","assets":[]}]"""
+              else -> "[]"
+            }.toByteArray()
+          ex.sendResponseHeaders(200, body.size.toLong())
+          ex.responseBody.use { it.write(body) }
+        }
         createContext("/repos/acme/app/releases") { ex ->
           val body =
             """[
@@ -344,6 +375,7 @@ class SimulatorReleaseSyncTest {
         }
       assertContains(refused.message.orEmpty(), "leaves GitHub")
       assertFailsWith<IOException> { releases.releases("acme/other") }
+      assertEquals(listOf("v2.0.0"), releases.releases("acme/many").map { it.tag })
     } finally {
       github.stop(0)
     }

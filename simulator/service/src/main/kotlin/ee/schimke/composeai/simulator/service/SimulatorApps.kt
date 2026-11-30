@@ -349,7 +349,7 @@ class SimulatorAppRegistry(
             JSON.encodeToString(SimulatorApkV1.serializer(), apk),
           )
       }
-      prune(appId)
+      prune(appId, graceMillis = PRUNE_GRACE_MILLIS)
       Result.Ok(read(appId) ?: return Result.NotFound)
     }
   }
@@ -359,7 +359,7 @@ class SimulatorAppRegistry(
     if (!isAppId(appId) || !isVersion(version)) return
     synchronized(lock) {
       File(versionsDir(appId), version).deleteRecursively()
-      prune(appId)
+      prune(appId, graceMillis = PRUNE_GRACE_MILLIS)
     }
   }
 
@@ -404,7 +404,7 @@ class SimulatorAppRegistry(
         File(dir, CONFIG_FILE),
         JSON.encodeToString(SimulatorAppConfig.serializer(), config),
       )
-      prune(appId)
+      prune(appId, graceMillis = PRUNE_GRACE_MILLIS)
       Result.Ok(read(appId)!!)
     }
   }
@@ -506,6 +506,7 @@ class SimulatorAppRegistry(
     return synchronized(lock) {
       val app = read(appId) ?: return Result.NotFound
       appDir(appId).deleteRecursively()
+      unreferencedSince.keys.removeAll { it.startsWith("$appId/") }
       onLog("serve: simulator app $appId deleted")
       Result.Ok(app)
     }
@@ -594,13 +595,30 @@ class SimulatorAppRegistry(
         readVersions(appId).flatMap { v -> v.apks.map { it.sha256 } })
       .toSet()
 
-  /** Drop the APK files nothing names, no open session runs, and [keep] does not hold on to. */
-  private fun prune(appId: String, keep: Set<String> = emptySet()) {
+  /** When each APK file nothing names was first seen so, by `appId/sha256`. */
+  private val unreferencedSince = HashMap<String, Long>()
+
+  /**
+   * Drop the APK files nothing names, no open session runs, and [keep] does not hold on to. With
+   * [graceMillis], only once they have been so for that long: where releases replace one another
+   * with no upload to say when, a session being started on a file that has just been superseded
+   * still finds it. Such a file goes at the app's next fetch or upload.
+   */
+  private fun prune(appId: String, keep: Set<String> = emptySet(), graceMillis: Long = 0) {
     @Suppress("NAME_SHADOWING") val keep = keep + referencedShas(appId) + inUseShas(appId)
+    val now = clock()
     File(appDir(appId), APK_DIR)
-      .listFiles { f -> f.name.endsWith(".apk") && f.name.removeSuffix(".apk") !in keep }
+      .listFiles { f -> f.name.endsWith(".apk") }
       .orEmpty()
-      .forEach { it.delete() }
+      .forEach { file ->
+        val key = "$appId/${file.name.removeSuffix(".apk")}"
+        if (file.name.removeSuffix(".apk") in keep) {
+          unreferencedSince.remove(key)
+        } else if (now - unreferencedSince.getOrPut(key) { now } >= graceMillis) {
+          file.delete()
+          unreferencedSince.remove(key)
+        }
+      }
   }
 
   private fun appDir(appId: String) = File(root, appId)
@@ -619,6 +637,9 @@ class SimulatorAppRegistry(
     private const val CONFIG_FILE = "config.json"
     private const val APK_DIR = "apks"
     private const val VERSIONS_DIR = "versions"
+
+    /** How long a superseded APK file stays, for a session that was just handed it. */
+    const val PRUNE_GRACE_MILLIS = 60_000L
     private const val VERSION_FILE = "version.json"
     private val VERSION = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
     const val VERSION_RULE =
