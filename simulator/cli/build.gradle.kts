@@ -105,6 +105,9 @@ dependencies {
   add("simulatorRobolectric", libs.androidx.test.ext.junit)
   add("simulatorRobolectric", libs.androidx.test.espresso.core)
 
+  // Silence SLF4J's "No SLF4J providers were found" warning on every CLI startup.
+  runtimeOnly("org.slf4j:slf4j-nop:2.0.17")
+
   constraints {
     implementation("org.slf4j:slf4j-api") {
       version { strictly("2.0.17") }

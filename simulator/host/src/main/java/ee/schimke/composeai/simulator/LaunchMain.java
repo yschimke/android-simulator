@@ -31,6 +31,11 @@ public final class LaunchMain {
       System.setOut(System.err);
     }
     System.setProperty("robolectric.useContextStartActivity", "true");
+    // Size and position non-fullscreen windows (dialogs, popups) by their measured size and
+    // LayoutParams.gravity rather than Robolectric's legacy full-display frame pinned to (0, 0).
+    if (System.getProperty("robolectric.windowManager.useRequestedSize") == null) {
+      System.setProperty("robolectric.windowManager.useRequestedSize", "true");
+    }
     // Android's BouncyCastle provider natively reads legacy BKS v1 trust stores (res/raw/*.bks);
     // desktop bcprov disables them unless this property is set before the provider initializes.
     if (System.getProperty("org.bouncycastle.bks.enable_v1") == null) {

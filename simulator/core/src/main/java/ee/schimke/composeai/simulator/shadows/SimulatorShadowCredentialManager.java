@@ -2,6 +2,8 @@ package ee.schimke.composeai.simulator.shadows;
 
 import ee.schimke.composeai.simulator.Credentials;
 import android.content.Context;
+import android.credentials.ClearCredentialStateException;
+import android.credentials.ClearCredentialStateRequest;
 import android.credentials.CreateCredentialException;
 import android.credentials.CreateCredentialRequest;
 import android.credentials.CreateCredentialResponse;
@@ -42,5 +44,14 @@ public class SimulatorShadowCredentialManager {
       Executor executor,
       OutcomeReceiver<CreateCredentialResponse, CreateCredentialException> callback) {
     Credentials.create(request, cancellationSignal, executor, callback);
+  }
+
+  @Implementation
+  protected void clearCredentialState(
+      ClearCredentialStateRequest request,
+      CancellationSignal cancellationSignal,
+      Executor executor,
+      OutcomeReceiver<Void, ClearCredentialStateException> callback) {
+    Credentials.clear(request, cancellationSignal, executor, callback);
   }
 }

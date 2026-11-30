@@ -6,6 +6,7 @@ import android.app.Application;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.Rect;
@@ -659,6 +660,12 @@ public final class Displays {
         // Under the lowest window that shows it, as the wallpaper window sits under a launcher's.
         wallpaper = true;
         Wallpaper.draw(root.view.getContext(), canvas, size.x, size.y);
+      }
+      if (root.has(WindowManager.LayoutParams.FLAG_DIM_BEHIND)) {
+        float dim = Math.max(0f, Math.min(1f, root.params.dimAmount));
+        if (dim > 0f) {
+          canvas.drawColor(Color.argb(Math.round(dim * 255f), 0, 0, 0));
+        }
       }
       Bitmap window =
           Bitmap.createBitmap(root.view.getWidth(), root.view.getHeight(), Bitmap.Config.ARGB_8888);

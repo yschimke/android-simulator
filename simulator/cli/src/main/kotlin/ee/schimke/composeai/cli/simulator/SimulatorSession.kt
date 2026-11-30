@@ -497,6 +497,16 @@ internal object SimulatorSession {
 
     val fields = linkedMapOf<String, JsonElement>("cmd" to JsonPrimitive(first))
     if (device != null) fields["device"] = JsonPrimitive(device)
+    val arrayKeys = ARRAY_KEYS_BY_CMD[first].orEmpty()
+    fun putField(key: String, value: JsonElement) {
+      if (key in arrayKeys) {
+        val incoming = if (value is JsonArray) value.toList() else listOf(value)
+        val existing = (fields[key] as? JsonArray)?.toList().orEmpty()
+        fields[key] = JsonArray(existing + incoming)
+      } else {
+        fields[key] = value
+      }
+    }
     var j = 1
     while (j < rest.size) {
       val token = rest[j]
@@ -507,15 +517,15 @@ internal object SimulatorSession {
           if (eq > 0) {
             val key = body.substring(0, eq)
             val raw = body.substring(eq + 1)
-            fields[key] = parseValue(key, raw)
+            putField(key, parseValue(key, raw))
             j++
           } else {
             val next = rest.getOrNull(j + 1)
             if (next != null && !next.startsWith("--")) {
-              fields[body] = parseValue(body, next)
+              putField(body, parseValue(body, next))
               j += 2
             } else {
-              fields[body] = JsonPrimitive(true)
+              putField(body, JsonPrimitive(true))
               j++
             }
           }
@@ -524,7 +534,7 @@ internal object SimulatorSession {
           val eq = token.indexOf('=')
           val key = token.substring(0, eq)
           val raw = token.substring(eq + 1)
-          fields[key] = parseValue(key, raw)
+          putField(key, parseValue(key, raw))
           j++
         }
         else -> {
@@ -534,6 +544,18 @@ internal object SimulatorSession {
     }
     return ParsedCmdArgs(session, timeoutMs, JsonObject(fields))
   }
+
+  private val ARRAY_KEYS_BY_CMD: Map<String, Set<String>> =
+    mapOf("permissions" to setOf("grant", "deny"))
+
+  internal fun defaultDeviceName(formFactor: String?): String =
+    when (formFactor) {
+      "wear" -> "watch"
+      "glimmer" -> "glasses"
+      "car" -> "car"
+      "xr" -> "xr"
+      else -> "phone"
+    }
 
   private fun parseValue(key: String, raw: String): JsonElement {
     if (key in STRING_KEYS) return JsonPrimitive(raw)
@@ -719,7 +741,9 @@ internal object SimulatorSession {
             }
           }
           "ready" -> {
-            val device = obj["device"]?.jsonPrimitive?.contentOrNull ?: "phone"
+            val device =
+              obj["device"]?.jsonPrimitive?.contentOrNull
+                ?: defaultDeviceName(obj["formFactor"]?.jsonPrimitive?.contentOrNull)
             readyByDevice[device] = obj
             val allReady =
               if (expectedApps.isNotEmpty()) expectedApps.all { it in readyByDevice } else true

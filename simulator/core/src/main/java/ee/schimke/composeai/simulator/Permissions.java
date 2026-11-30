@@ -383,8 +383,8 @@ final class Permissions {
       }
       policy = p;
     }
-    answer(c.optJSONArray("grant"), true);
-    answer(c.optJSONArray("deny"), false);
+    answer(permissionList(c, "grant"), true);
+    answer(permissionList(c, "deny"), false);
     if (c.has("answer")) answerRequest(c);
     if (!policy.equals("ask")) {
       // Requests held under `ask` are answered by the policy that replaced it.
@@ -448,6 +448,15 @@ final class Permissions {
     policy = "grant";
     model().reset();
     sync();
+  }
+
+  private static JSONArray permissionList(JSONObject c, String key) throws JSONException {
+    if (!c.has(key) || c.isNull(key)) return null;
+    Object value = c.get(key);
+    if (value instanceof JSONArray) return (JSONArray) value;
+    if (value instanceof String) return new JSONArray().put(value);
+    throw new IllegalArgumentException(
+        key + " must be a permission name or array of names, not " + value);
   }
 
   private void answer(JSONArray names, boolean granted) throws JSONException {

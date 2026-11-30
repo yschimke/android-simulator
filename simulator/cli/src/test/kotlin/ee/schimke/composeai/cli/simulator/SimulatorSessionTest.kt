@@ -291,4 +291,95 @@ class SimulatorSessionTest {
       dir.deleteRecursively()
     }
   }
+
+  @Test
+  fun coercesScalarAndRepeatedPermissionsFlagsToArrays() {
+    val single =
+      SimulatorSession.parseCmdCliArgs(
+        listOf("permissions", "--grant", "android.permission.POST_NOTIFICATIONS"),
+      )
+    assertEquals(
+      listOf("android.permission.POST_NOTIFICATIONS"),
+      single.command["grant"]?.jsonArray?.map { it.jsonPrimitive.content },
+    )
+
+    val repeated =
+      SimulatorSession.parseCmdCliArgs(
+        listOf(
+          "permissions",
+          "--grant",
+          "android.permission.CAMERA",
+          "--grant=android.permission.RECORD_AUDIO",
+          "--deny",
+          "android.permission.POST_NOTIFICATIONS",
+        ),
+      )
+    assertEquals(
+      listOf("android.permission.CAMERA", "android.permission.RECORD_AUDIO"),
+      repeated.command["grant"]?.jsonArray?.map { it.jsonPrimitive.content },
+    )
+    assertEquals(
+      listOf("android.permission.POST_NOTIFICATIONS"),
+      repeated.command["deny"]?.jsonArray?.map { it.jsonPrimitive.content },
+    )
+
+    val jsonArray =
+      SimulatorSession.parseCmdCliArgs(
+        listOf("permissions", "--grant", """["android.permission.CAMERA"]"""),
+      )
+    assertEquals(
+      listOf("android.permission.CAMERA"),
+      jsonArray.command["grant"]?.jsonArray?.map { it.jsonPrimitive.content },
+    )
+  }
+
+  @Test
+  fun standaloneWearSessionReportsWatchDeviceName() {
+    val dir = Files.createTempDirectory("sim-session-wear-test").toFile()
+    val socket = File(dir, "wear.sock")
+    val script =
+      File(dir, "fake_wear.py").apply {
+        writeText(
+          """
+          import json, sys
+          sys.stdout.write(json.dumps({"event": "ready", "formFactor": "wear", "activity": "WearActivity"}) + "\n")
+          sys.stdout.flush()
+          for _ in sys.stdin:
+              pass
+          """
+            .trimIndent(),
+        )
+      }
+    val daemon =
+      SimulatorSession.Daemon("wear-test", socket) {
+        ProcessBuilder("python3", "-u", script.absolutePath).start()
+      }
+    try {
+      daemon.start()
+      val ready =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "waitReady")
+            put("timeoutMs", 10_000L)
+          },
+        )
+      assertEquals(true, ready["ok"]?.jsonPrimitive?.boolean)
+      assertEquals(listOf("watch"), ready["apps"]?.jsonArray?.map { it.jsonPrimitive.content })
+      assertEquals(
+        "wear",
+        ready["ready"]
+          ?.jsonObject
+          ?.get("watch")
+          ?.jsonObject
+          ?.get("formFactor")
+          ?.jsonPrimitive
+          ?.content,
+      )
+      SimulatorSession.request(socket, buildJsonObject { put("op", "stop") })
+    } finally {
+      daemon.close()
+      dir.deleteRecursively()
+    }
+  }
 }
