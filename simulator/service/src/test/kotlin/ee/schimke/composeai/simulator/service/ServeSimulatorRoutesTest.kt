@@ -751,7 +751,11 @@ class ServeSimulatorRoutesTest {
     val token = tokens.mint("demo", ttlSeconds = 120)
     assertTrue(tokens.verify(token, "demo"))
     assertTrue(!tokens.verify(token, "other"))
-    assertTrue(!tokens.verify(token.dropLast(2) + "AA", "demo"))
+    // One character of the signature changed: its first, whose six bits all count (the last
+    // carries bits the decoder drops, and may already be what a fixed tamper writes).
+    val sig = token.substringAfter('.')
+    val tampered = "${token.substringBefore('.')}.${if (sig[0] == 'A') 'B' else 'A'}${sig.drop(1)}"
+    assertTrue(!tokens.verify(tampered, "demo"))
     assertTrue(
       !SimulatorEmbedTokens("y".repeat(32).toByteArray(), clock = { now }).verify(token, "demo"),
     )

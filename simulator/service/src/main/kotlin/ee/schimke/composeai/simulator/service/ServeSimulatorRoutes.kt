@@ -179,8 +179,11 @@ private val SIM_JSON = Json {
   explicitNulls = false
 }
 
-/** An app's config, its fixture's [SimulatorFixture.MAX_BYTES] and room for the rest. */
-private const val MAX_CONFIG_BYTES = 2 * SimulatorFixture.MAX_BYTES
+/**
+ * An app's config: its fixture's [SimulatorFixture.MAX_BYTES], its responders'
+ * [SimulatorResponders.MAX_BYTES], and room for the rest.
+ */
+private const val MAX_CONFIG_BYTES = 2 * SimulatorFixture.MAX_BYTES + SimulatorResponders.MAX_BYTES
 private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
 
 /**

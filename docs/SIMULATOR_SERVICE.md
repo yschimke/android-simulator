@@ -244,8 +244,8 @@ offers "try it".
 
 ## Test devices, responders and scripts
 
-Three features let a session show more than an app on an empty device. Fixtures are built. The
-other two are designed here and not built yet. All three reuse one check: every command they send
+Three features let a session show more than an app on an empty device. Fixtures and responders
+are built; scripts are designed here and not built yet. All three reuse one check: every command they send
 goes through `SimulatorControlPolicy`, at a stated tier, exactly as if a client had sent it.
 Nothing they carry is code, and nothing reaches the host.
 
@@ -290,12 +290,12 @@ here:
   rather than starting with a silently different device.
 - **Limits:** 64 steps and 64 KB.
 
-### Responders: scripted answers from a test device (designed)
+### Responders: scripted answers from a test device (built)
 
 A fixture puts a device in range, but something must play it. On the CLI that is the agent, or a
 **peer**: an arbitrary process given the device's events. A peer is code the publisher chose, so
-the service doesn't run one. Instead, `config.responders` is a list of declarative rules that
-sim-web evaluates against the session's events:
+the service doesn't run one. Instead, `config.responders` (`SimulatorResponders`) is a list of
+declarative rules that sim-web evaluates against the session's events:
 
 ```json
 {"on": {"event": "gatt", "op": "write", "address": "C0:FF:EE:00:00:01", "characteristic": "2A39",
@@ -305,14 +305,20 @@ sim-web evaluates against the session's events:
  "delayMs": 200}
 ```
 
-- **`on`** matches an event's fields exactly. The allowed fields are `event`, `op`, `address`,
-  `characteristic`, `socket`, and `value` as bytes, with a prefix match allowed.
-- **`send`** is fixture-style steps, checked the same way when stored.
-- **`delayMs`** is bounded.
+- **`on`** matches an event's fields exactly. `event` is required and is `gatt` or `rfcomm`; the
+  other fields are `op`, `address`, `characteristic` (a GATT event's UUID), `uuid` (an RFCOMM
+  socket's service), and `value` or `valuePrefix` as bytes in any form a command takes (hex,
+  `{text}`, `{base64}`, 0–255s). UUIDs match in short or 128-bit form.
+- **`device`**, optional, limits a rule to one device's events. Its sends go to the device the
+  event came from.
+- **`send`** is 1–8 fixture-style steps (`{"cmd": "bluetooth", …}`, fixture commands only, no
+  `device`), checked by the policy at operator level when stored and again when a session starts.
+- **`delayMs`** is 0–10000. Sends run off the event thread, one firing at a time and in order per
+  session; a failed send is logged and the rest go on.
 - **Limits:**
-  - at most 32 rules;
-  - at most 8 sends per match;
-  - a rate limit per session, so two rules can't feed each other forever;
+  - at most 32 rules and 32 KB;
+  - a session's rules fire at most 50 times per 10 seconds, so two rules can't feed each other
+    forever; matches over the limit are dropped;
   - no state beyond an optional `once`.
 
 That covers a heart-rate monitor answering a control-point write, headphones answering an HFP AT

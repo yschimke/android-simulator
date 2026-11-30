@@ -435,4 +435,35 @@ class SimulatorSessionsTest {
     assertTrue("\"battery\" on phone" in s.failureReason!!, s.failureReason)
     assertTrue("/srv/simulator" !in s.failureReason!!, s.failureReason)
   }
+
+  @Test
+  fun `an app's responders answer its Bluetooth traffic, in order and off the event thread`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        responders =
+          kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"on": {"event": "gatt", "op": "write", "characteristic": "2A39"},
+                 "send": [{"cmd": "battery", "level": 50}, {"cmd": "battery", "level": 51}]}]""",
+          ) as kotlinx.serialization.json.JsonArray,
+      ),
+    )
+    val s = start()
+    boot(s)
+    val write =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"event":"gatt","op":"write","uuid":"2a39","value":"01"}""",
+      ) as kotlinx.serialization.json.JsonObject
+    processOf(s).emit(SimulatorDevice.PHONE, write)
+    processOf(s).emit(SimulatorDevice.PHONE, write)
+    fun levels() =
+      runtime.commands
+        .filter {
+          it.sessionId == s.id && (it.command["cmd"] as JsonPrimitive).content == "battery"
+        }
+        .map { (it.command["level"] as JsonPrimitive).content }
+    repeat(200) { if (levels().size < 4) Thread.sleep(10) }
+    assertEquals(listOf("50", "51", "50", "51"), levels())
+  }
 }
