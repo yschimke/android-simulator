@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/yschimke/android-simulator/compare/v0.9.0...v0.10.0) (2026-11-30)
+
+
+### Features
+
+* **simulator-service:** move the hosted simulator service here, with its own GitHub sign-in ([#189](https://github.com/yschimke/android-simulator/issues/189)) ([29f7f18](https://github.com/yschimke/android-simulator/commit/29f7f188260667e30c12f771f3fd14c56b9d7b8e))
+
+
+### Bug Fixes
+
+* **cli:** forward distribution JVM properties in session daemon, expose reload device in MCP, and update docs ([#185](https://github.com/yschimke/android-simulator/issues/185)) ([5265428](https://github.com/yschimke/android-simulator/commit/52654284305fa9dbc1f9237ba8e330334b64c3fe))
+* **cli:** keep the session daemon's sockets the owner's alone, whatever the umask ([#187](https://github.com/yschimke/android-simulator/issues/187)) ([339fa61](https://github.com/yschimke/android-simulator/commit/339fa61269d40afd5b0b058ede5ac5605c268d31))
+
 ## [0.9.0](https://github.com/yschimke/android-simulator/compare/v0.8.0...v0.9.0) (2026-11-29)
 
 
