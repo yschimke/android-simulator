@@ -65,10 +65,15 @@ internal object SimulatorSession {
   private val STRING_KEYS =
     setOf(
       "action",
+      "cls",
+      "command",
       "component",
       "contentDescription",
+      "desc",
+      "descContains",
       "device",
       "email",
+      "from",
       "id",
       "key",
       "label",
@@ -78,10 +83,40 @@ internal object SimulatorSession {
       "path",
       "query",
       "ref",
+      "resourceId",
       "text",
+      "textContains",
+      "to",
       "uri",
       "value",
     )
+
+  /**
+   * CLI distribution system properties forwarded when spawning the session daemon and simulator.
+   */
+  private val FORWARDED_SYSTEM_PROPERTIES =
+    listOf(
+      "composeai.cli.appHome",
+      "composeai.cli.launcher",
+      "composeai.cli.skikoDir",
+      "composeai.cli.libSimulatorDir",
+      "composeai.cli.libDex2jarDir",
+      "composeai.cli.libRcjvmDir",
+    )
+
+  internal fun forwardedJvmArgs(
+    includeX11Opens: Boolean,
+    properties: (String) -> String? = System::getProperty,
+    osName: String = System.getProperty("os.name").orEmpty(),
+  ): List<String> = buildList {
+    for (key in FORWARDED_SYSTEM_PROPERTIES) {
+      val value = properties(key)?.takeIf { it.isNotBlank() } ?: continue
+      add("-D$key=$value")
+    }
+    if (includeX11Opens && osName.startsWith("Linux")) {
+      add("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+    }
+  }
 
   fun sessionsDir(): File = File(composeAiCacheDir("simulator"), "sessions")
 
@@ -182,6 +217,7 @@ internal object SimulatorSession {
     val daemonCommand = buildList {
       add(javaBin)
       add("-Xmx128m")
+      addAll(forwardedJvmArgs(includeX11Opens = false))
       add("-cp")
       add(System.getProperty("java.class.path"))
       add(Daemon::class.java.name)
@@ -857,6 +893,7 @@ internal object SimulatorSession {
             .absolutePath
         val childCommand = buildList {
           add(javaBin)
+          addAll(forwardedJvmArgs(includeX11Opens = true))
           add("-cp")
           add(System.getProperty("java.class.path"))
           add("ee.schimke.composeai.cli.simulator.SimulatorMainKt")

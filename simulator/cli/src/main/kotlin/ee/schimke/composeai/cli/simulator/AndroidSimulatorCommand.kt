@@ -3605,6 +3605,9 @@ class AndroidSimulatorCommand(
       compose-preview android-simulator desktop [install|uninstall|list|run]
       compose-preview android-simulator open <app.apk> | --register | --unregister
       compose-preview android-simulator bundle <app.apk> [-o app.simapp]
+      android-simulator start [--session <name>] [<launch args...>]
+      android-simulator cmd [--session <name>] [--device <dev>] <cmd> [--key value ...]
+      android-simulator events|logs|stop|sessions [--session <name>]
       android-simulator mcp serve            the simulator_* MCP tools on stdio, for agent hosts
       android-simulator self-update [<ver>]  install the newest release over this one
 

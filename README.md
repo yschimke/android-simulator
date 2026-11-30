@@ -31,6 +31,18 @@ Code:
 claude mcp add android-simulator -- android-simulator mcp serve
 ```
 
+When driving the simulator directly from shell tools without MCP, the built-in session daemon keeps
+`--control stdio` open across commands and demultiplexes async events:
+
+```sh
+android-simulator start app-debug.apk               # or --project . --module :app --pair-module :wear
+android-simulator cmd tap --text "Settings"
+android-simulator cmd --device watch hierarchy --flat
+android-simulator events
+android-simulator logs
+android-simulator stop
+```
+
 ## Downloads
 
 Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:
