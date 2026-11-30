@@ -834,7 +834,11 @@ class ServeSimulatorRoutesTest {
     val token = tokens.mint("demo", ttlSeconds = 120)
     assertTrue(tokens.verify(token, "demo"))
     assertTrue(!tokens.verify(token, "other"))
-    assertTrue(!tokens.verify(token.dropLast(2) + "AA", "demo"))
+    // One character of the signature changed: its first, whose six bits all count (the last
+    // carries bits the decoder drops, and may already be what a fixed tamper writes).
+    val sig = token.substringAfter('.')
+    val tampered = "${token.substringBefore('.')}.${if (sig[0] == 'A') 'B' else 'A'}${sig.drop(1)}"
+    assertTrue(!tokens.verify(tampered, "demo"))
     assertTrue(
       !SimulatorEmbedTokens("y".repeat(32).toByteArray(), clock = { now }).verify(token, "demo"),
     )
@@ -844,5 +848,122 @@ class ServeSimulatorRoutesTest {
 
   private companion object {
     const val TOKEN = "operator-token"
+  }
+
+  private fun scenario(started: JsonObject, body: String): Pair<Int, JsonObject> {
+    val (code, text) =
+      call(
+        started["commandPath"]!!.jsonPrimitive.content.replace("/commands", "/scenario"),
+        "POST",
+        body.toByteArray(),
+        headers = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content),
+      )
+    return code to json(text)
+  }
+
+  @Test
+  fun `a viewer's scenario taps and snapshots, and its device-state steps are refused`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:someone"
+    val (code, started) = startSession("phone", admin = false)
+    assertEquals(201, code, "$started")
+    awaitLive(started)
+    val (ok, result) =
+      scenario(
+        started,
+        """{"name": "smoke", "steps": [
+             {"cmd": "tap", "x": 10, "y": 10},
+             {"snapshot": "home"},
+             {"battery": {"level": 5}}
+           ]}""",
+      )
+    assertEquals(200, ok, "$result")
+    val report = result["report"]!!.jsonObject
+    val steps = report["steps"]!!.jsonArray.map { it.jsonObject }
+    assertEquals(listOf("true", "true", "false"), steps.map { it["ok"]!!.jsonPrimitive.content })
+    assertTrue("battery" in steps[2]["error"]!!.jsonPrimitive.content, "${steps[2]}")
+    assertEquals("false", report["ok"]!!.jsonPrimitive.content)
+    val snap = report["snapshots"]!!.jsonArray.single().jsonObject
+    assertTrue("path" !in snap, "no path of this host's: $snap")
+    assertTrue(result["snapshots"]!!.jsonObject["home"]!!.jsonPrimitive.content.isNotEmpty())
+    val sent = runtime.commands.map { (it.command["cmd"] as JsonPrimitive).content }
+    assertTrue("tap" in sent)
+    assertTrue("battery" !in sent, "a viewer's scenario sets no device state")
+    // A snapshot is the session's own frame: the simulator was never asked to write a file.
+    assertTrue(runtime.commands.none { "path" in it.command }, "${runtime.commands}")
+  }
+
+  @Test
+  fun `a scenario that would reach this host is refused before it runs`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    awaitLive(started)
+    for (bad in
+      listOf(
+        """{"steps": [{"include": "/etc/passwd"}]}""",
+        """{"state": "/srv/simulator/state.json", "steps": [{"cmd": "tap", "x": 1, "y": 1}]}""",
+        """{"steps": [{"peer": {"op": "start", "command": "sh"}}]}""",
+        """{"launch": {"network": "full"}, "steps": [{"cmd": "info"}]}""",
+        """{"steps": [{"sleep": 600000}]}""",
+      )) {
+      val (code, problem) = scenario(started, bad)
+      assertEquals(400, code, "$bad: $problem")
+      assertEquals("simulator_scenario_invalid", problem["code"]!!.jsonPrimitive.content)
+    }
+    // A command the policy does not name fails its step, and nothing reaches the simulator.
+    val (ok, result) = scenario(started, """{"steps": [{"cmd": "shell", "args": "id"}]}""")
+    assertEquals(200, ok)
+    assertEquals("false", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content)
+    assertTrue(runtime.commands.none { (it.command["cmd"] as JsonPrimitive).content == "shell" })
+  }
+
+  @Test
+  fun `a viewer's scenario sees only the events its socket would`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:someone"
+    val (_, started) = startSession("phone", admin = false)
+    awaitLive(started)
+    val process = runtime.processes.last()
+    val emitter = Thread {
+      Thread.sleep(300)
+      process.emit(
+        SimulatorDevice.PHONE,
+        json("""{"event":"http","method":"GET","url":"https://secret.example/token?k=1"}"""),
+      )
+    }
+    emitter.start()
+    val (ok, result) =
+      scenario(started, """{"steps": [{"sleep": 1500, "expect": {"events.0": null}}]}""")
+    emitter.join()
+    assertEquals(200, ok, "$result")
+    assertTrue("secret.example" !in result.toString(), "$result")
+  }
+
+  @Test
+  fun `a busy scenario still sees new events once its buffer is full`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    awaitLive(started)
+    val process = runtime.processes.last()
+    val emitter = Thread {
+      Thread.sleep(100)
+      repeat(2_100) { process.emit(SimulatorDevice.PHONE, json("""{"event":"tick","n":$it}""")) }
+      Thread.sleep(1_200)
+      process.emit(SimulatorDevice.PHONE, json("""{"event":"done"}"""))
+    }
+    emitter.start()
+    val (ok, result) =
+      scenario(
+        started,
+        """{"steps": [{"sleep": 1000},
+                      {"waitFor": {"event": "done", "new": true, "timeoutMs": 5000}}]}""",
+      )
+    emitter.join()
+    assertEquals(200, ok, "$result")
+    assertEquals("true", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content, "$result")
   }
 }

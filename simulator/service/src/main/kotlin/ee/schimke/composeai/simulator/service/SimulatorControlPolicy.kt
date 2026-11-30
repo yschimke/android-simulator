@@ -158,11 +158,20 @@ object SimulatorControlPolicy {
   /** A coordinate in device pixels: generous, since a tablet or rotated display is wide. */
   private val COORD = Arg.Num(-1.0, 8192.0)
   private val DURATION = Arg.Whole(0, 5_000)
+  /**
+   * What finds a node, as the simulator's `find` and `tap` take it (and the scenario runner's label
+   * fallback and selectors send): whole or partial text and description, a resource id (a Compose
+   * test tag), a class, whether it is clickable, and which match.
+   */
   private val SELECTOR =
     mapOf(
       "text" to Arg.Text(200),
+      "textContains" to Arg.Text(200),
       "desc" to Arg.Text(200),
+      "descContains" to Arg.Text(200),
       "resourceId" to Arg.Text(200),
+      "cls" to Arg.Text(200),
+      "clickable" to Arg.Flag,
       "index" to Arg.Whole(0, 100),
     )
 

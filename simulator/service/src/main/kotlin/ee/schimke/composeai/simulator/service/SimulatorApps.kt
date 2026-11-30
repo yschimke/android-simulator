@@ -8,6 +8,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 /** A device of a simulator session. The ids are the CLI's own `--pair` device names. */
@@ -68,6 +69,11 @@ data class SimulatorAppConfig(
    */
   val fixture: JsonObject? = null,
   /**
+   * How those test devices answer the app ([SimulatorResponders]): rules matching its Bluetooth
+   * traffic, each sending fixture-style steps back. Null for none.
+   */
+  val responders: JsonArray? = null,
+  /**
    * The hosts this app may reach, exactly or as a suffix after a dot (`example.com` takes
    * `api.example.com`), at ports 80 and 443 only, through its jail's filtering proxy. Empty (the
    * default) leaves the app on the runner's own network, which is none where the runner has none. A
@@ -106,6 +112,9 @@ data class SimulatorAppConfig(
     }
     fixture?.let(SimulatorFixture::problem)?.let {
       return "fixture: $it"
+    }
+    responders?.let(SimulatorResponders::problem)?.let {
+      return "responders: $it"
     }
     return embed.problem()
   }

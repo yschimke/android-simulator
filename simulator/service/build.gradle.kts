@@ -27,6 +27,7 @@ application {
 
 dependencies {
   implementation(project(":simulator-launch"))
+  implementation(project(":simulator-scenario"))
   implementation(libs.composeai.common.io)
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)
@@ -41,8 +42,11 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
   useJUnitPlatform()
-  // The end-to-end test runs real simulators from a distribution named here; absent, it skips.
-  System.getenv("SIMULATOR_E2E_DIR")?.let { environment("SIMULATOR_E2E_DIR", it) }
+  // The end-to-end test runs real simulators from a distribution named here (absent, it skips), on
+  // the Java 21 named by SIMULATOR_E2E_JAVA when the build's own is older.
+  for (name in listOf("SIMULATOR_E2E_DIR", "SIMULATOR_E2E_JAVA")) {
+    System.getenv(name)?.let { environment(name, it) }
+  }
 }
 
 /**

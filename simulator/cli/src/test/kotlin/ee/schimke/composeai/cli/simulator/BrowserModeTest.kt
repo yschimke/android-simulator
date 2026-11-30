@@ -1,5 +1,7 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.simulator.scenario.BROWSER_DEVICE
+import ee.schimke.composeai.simulator.scenario.BROWSER_NONE
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

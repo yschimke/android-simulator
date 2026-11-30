@@ -192,8 +192,11 @@ private val SIM_JSON = Json {
   explicitNulls = false
 }
 
-/** An app's config, its fixture's [SimulatorFixture.MAX_BYTES] and room for the rest. */
-private const val MAX_CONFIG_BYTES = 2 * SimulatorFixture.MAX_BYTES
+/**
+ * An app's config: its fixture's [SimulatorFixture.MAX_BYTES], its responders'
+ * [SimulatorResponders.MAX_BYTES], and room for the rest.
+ */
+private const val MAX_CONFIG_BYTES = 2 * SimulatorFixture.MAX_BYTES + SimulatorResponders.MAX_BYTES
 private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
 
 /**
@@ -204,7 +207,7 @@ private const val MAX_COMMAND_BYTES = 6 * 1024 * 1024
  * |`/admin/simulator/…` (register APKs, configure, mint embed tokens, list and end sessions)|the operator token                                                                                                                     |
  * |`GET /api/simulator/v1/status`, `GET …/apps`                                             |anyone; apps listed are the ones the caller could start                                                                                |
  * |`POST …/apps/{appId}/sessions`                                                           |the operator; a signed-in account for an app whose `access` is `signed-in`; an embed with a valid token, or of an `anonymous` embed app|
- * |`…/sessions/{id}` status, commands, screenshot, socket, `DELETE`                         |the session's secret, which only its starter holds                                                                                     |
+ * |`…/sessions/{id}` status, commands, scenario, screenshot, socket, `DELETE`               |the session's secret, which only its starter holds                                                                                     |
  *
  * [isOperator] checks the admin token; [signedInActor] names the signed-in account, or null;
  * [clientAddress] keys embed rate limits; [enabled] is `features.simulator`. `GET /` lists the apps
@@ -689,6 +692,50 @@ internal fun Route.installSimulatorRoutes(
       else HttpStatusCode.UnprocessableEntity,
       reply.toString(),
     )
+  }
+  // A scenario against the session (SimulatorScenarios): one at a time each, at its tier.
+  val scenarioRuns = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+  post("$SIMULATOR_API/sessions/{sessionId}/scenario") {
+    val session =
+      call.session()
+        ?: return@post call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_session_unknown",
+          "no such session",
+        )
+    val body =
+      withContext(Dispatchers.IO) {
+        call.receiveStream().use { readCapped(it, SimulatorScenarios.MAX_BYTES.toLong()) }
+      }
+        ?: return@post call.problem(
+          HttpStatusCode.PayloadTooLarge,
+          "simulator_scenario_too_large",
+          "a scenario is at most ${SimulatorScenarios.MAX_BYTES / 1024} KB",
+        )
+    val spec =
+      try {
+        SimulatorScenarios.parse(body.decodeToString())
+      } catch (e: SimulatorScenarios.Invalid) {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_scenario_invalid",
+          e.message ?: "not a scenario",
+        )
+      }
+    if (!scenarioRuns.add(session.id)) {
+      return@post call.problem(
+        HttpStatusCode.Conflict,
+        "simulator_scenario_running",
+        "a scenario is already running in this session",
+      )
+    }
+    val result =
+      try {
+        withContext(Dispatchers.IO) { SimulatorScenarios.run(simulator, session, spec) }
+      } finally {
+        scenarioRuns.remove(session.id)
+      }
+    call.json(HttpStatusCode.OK, result.toString())
   }
   get("$SIMULATOR_API/sessions/{sessionId}/screenshot") {
     val session =

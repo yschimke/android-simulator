@@ -132,6 +132,8 @@ class SimulatorSessions(
     internal val launch: SimulatorLaunch,
     /** The app's test devices and data ([SimulatorFixture]), applied on every start. */
     internal val fixture: List<SimulatorFixture.Step> = emptyList(),
+    /** The app's test devices' answers ([SimulatorResponders]); null for none. */
+    internal val responders: SimulatorResponders.Engine? = null,
     /** The release it runs ([SimulatorReleaseSource]); null for an uploaded APK. */
     val version: String? = null,
   ) {
@@ -191,6 +193,10 @@ class SimulatorSessions(
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
     @Volatile internal var cpuSample: Pair<Long, Double>? = null
     @Volatile internal var resuming = false
+    /** Responder firings due, in order; one drain at a time sends them. */
+    internal val responses =
+      java.util.concurrent.ConcurrentLinkedQueue<SimulatorResponders.Engine.Firing>()
+    internal val draining = java.util.concurrent.atomic.AtomicBoolean(false)
 
     val devices: List<SimulatorDevice>
       get() = mode.devices
@@ -229,6 +235,11 @@ class SimulatorSessions(
   private val sweeper: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
     Thread(r, "simulator-sweep").apply { isDaemon = true }
   }
+  /** Waits out responders' `delayMs`; the sends themselves run on [starter]. */
+  private val responder: ScheduledExecutorService =
+    Executors.newSingleThreadScheduledExecutor { r ->
+      Thread(r, "simulator-respond").apply { isDaemon = true }
+    }
   private val seq = AtomicLong(0)
   /** Running average RSS per `appId/mode`, MB: what the next such session is charged up front. */
   private val estimates = ConcurrentHashMap<String, Double>()
@@ -314,6 +325,17 @@ class SimulatorSessions(
         is SimulatorFixture.Parsed.Invalid ->
           return Started.Invalid(422, "simulator_fixture_invalid", parsed.reason)
       }
+    val responders =
+      when (
+        val parsed =
+          app.config.responders?.let { SimulatorResponders.rules(it, mode.devices) }
+            ?: SimulatorResponders.Parsed.Ok(emptyList())
+      ) {
+        is SimulatorResponders.Parsed.Ok ->
+          parsed.rules.takeIf { it.isNotEmpty() }?.let { SimulatorResponders.Engine(it, clock) }
+        is SimulatorResponders.Parsed.Invalid ->
+          return Started.Invalid(422, "simulator_responders_invalid", parsed.reason)
+      }
     when (val availability = runtime.availability()) {
       is SimulatorRuntime.Availability.Unavailable ->
         return Started.Unavailable(availability.code, availability.reason)
@@ -371,6 +393,7 @@ class SimulatorSessions(
                 allowHosts = app.config.allowHosts.toSet(),
               ),
             fixture = fixture,
+            responders = responders,
             version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
           )
           .also {
@@ -576,7 +599,67 @@ class SimulatorSessions(
         session.ready += device
       }
     }
+    session.responders?.let { engine ->
+      for (firing in engine.onEvent(device, event)) {
+        // Off the event thread, after its delay, then in order with the session's other firings.
+        runCatching {
+          responder.schedule(
+            {
+              session.responses += firing
+              drainResponses(session)
+            },
+            firing.delayMs,
+            TimeUnit.MILLISECONDS,
+          )
+        }
+      }
+    }
     session.listeners.forEach { runCatching { it(device, event) } }
+  }
+
+  /**
+   * Sends [session]'s due responder firings, one at a time and in order. A failed send is logged
+   * and the rest go on: a test device that misses one answer is still the device the app expects.
+   */
+  private fun drainResponses(session: Session) {
+    if (!session.draining.compareAndSet(false, true)) return
+    runCatching {
+      starter.execute {
+        try {
+          while (true) {
+            val firing = session.responses.poll() ?: break
+            // As a command: in flight, so the session is not paused or hibernated under it. While
+            // it boots (fixture, restored screens) its process runs and nothing pauses it, so it is
+            // answered then too. A session paused or ended (its app frozen or gone) hears nothing,
+            // as from a device that went out of reach.
+            val entered = enter(session)
+            val process =
+              entered ?: session.process?.takeIf { session.stage.booting && it.alive } ?: continue
+            try {
+              for (decision in firing.decisions) {
+                runCatching {
+                  process.command(firing.device, decision.command, RESPONSE_TIMEOUT_MILLIS)
+                }
+                  .onFailure {
+                    onLog(
+                      "serve: simulator ${session.id}: responder ${firing.rule} " +
+                        "\"${decision.cmd}\" on ${firing.device.id} failed: ${it.message}",
+                    )
+                  }
+              }
+            } finally {
+              if (entered != null) session.inFlight.decrementAndGet()
+              session.lastActivityMillis = clock()
+            }
+          }
+        } finally {
+          session.draining.set(false)
+          // A firing queued while this one was finishing.
+          if (session.responses.isNotEmpty()) drainResponses(session)
+        }
+      }
+    }
+      .onFailure { session.draining.set(false) }
   }
 
   private fun setStage(session: Session, stage: SimulatorStage) {
@@ -935,6 +1018,7 @@ class SimulatorSessions(
 
   override fun close() {
     sweeper.shutdownNow()
+    responder.shutdownNow()
     sessions.keys.toList().forEach { close(it, "server stopping") }
     starter.shutdownNow()
   }
@@ -966,6 +1050,8 @@ class SimulatorSessions(
     private const val INFO_TIMEOUT_MILLIS = 30_000L
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L
     private const val COMMAND_TIMEOUT_MILLIS = 60_000L
+    /** A responder's send: an answer that takes longer is not one a device would give. */
+    private const val RESPONSE_TIMEOUT_MILLIS = 10_000L
     private const val TOUCH_TIMEOUT_MILLIS = 10_000L
     private const val SLOW_COMMAND_MILLIS = 5_000L
     private val RANDOM = SecureRandom()

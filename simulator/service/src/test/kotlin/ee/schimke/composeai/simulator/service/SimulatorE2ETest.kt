@@ -25,11 +25,13 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
  *
  * Off unless `SIMULATOR_E2E_DIR` names a directory holding `android-simulator/` (a distribution, or
  * a directory of `lib-simulator/`, `lib-dex2jar/` and `lib-robolectric/` or `lib-daemon-android/`
- * links) and the APKs `phone.apk`, `watch.apk`, `pairphone.apk`, `pairwatch.apk` (the last two
- * using the Wearable Data Layer: the phone's button messages the watch, which shows "Watch got hi
- * 1"). Needs Java 21 and an Android SDK. `SIMULATOR_E2E_HOLD=1` keeps the server up afterwards,
- * writing its URL and an operator token to `<dir>/server.json`, until `<dir>/done` exists — so a
- * browser can drive the real viewer. Results are written to `<dir>/e2e-results.json`.
+ * links) and the APKs `phone.apk`, `watch.apk`, `pairphone.apk`, `pairwatch.apk`: all four can be
+ * `samples/datalayer`'s pair (the phone's button messages every connected node, and the watch shows
+ * "Watch got hi 1"; each counts its own taps, "Phone: 1 taps" and "Watch: 1 taps"), as CI runs it
+ * (`ci.yml`, "Simulator service end to end"). Needs Java 21 and an Android SDK.
+ * `SIMULATOR_E2E_HOLD=1` keeps the server up afterwards, writing its URL and an operator token to
+ * `<dir>/server.json`, until `<dir>/done` exists — so a browser can drive the real viewer. Results
+ * are written to `<dir>/e2e-results.json`.
  */
 class SimulatorE2ETest {
   private val dir = System.getenv("SIMULATOR_E2E_DIR")?.let(::File)
@@ -164,12 +166,11 @@ class SimulatorE2ETest {
             }
           }
         } else {
-          // The first tap can land before the app's first layout pass; the counter leaving zero is
-          // the proof that input reaches the app.
-          val label = if (mode == SimulatorMode.WATCH) "Watch" else "Phone"
-          await(15_000, { "no tap reached the $label app" }) {
-            val zero = run(pool, s, """{"cmd":"find","text":"$label: 0 taps"}""") as JsonObject
-            if ((zero["nodes"] as JsonArray).isEmpty()) true
+          // The first tap can land before the app's first layout pass; the app counting it is the
+          // proof that input reaches it ("Phone: 1 taps", "Watch: 1 taps").
+          val device = s.devices.single().id
+          await(15_000, { "no tap reached the $device app: ${texts(pool, s, device)}" }) {
+            if (texts(pool, s, device).any { it.endsWith(" taps") }) true
             else {
               run(pool, s, """{"cmd":"tap","text":"TAP ME"}""")
               false
