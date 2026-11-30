@@ -2476,8 +2476,8 @@ public final class ApkClassConverter {
      * also resolves to {@code java/lang/Object}: its class cannot load anyway.
      */
     String commonSuperClass(String type1, String type2) {
-      Header first = header(type1);
-      Header second = header(type2);
+      Header first = headerOrStub(type1);
+      Header second = headerOrStub(type2);
       if (first == null || second == null) return "java/lang/Object";
       if (first.isInterface || second.isInterface) return "java/lang/Object";
       Set<String> ancestors = new HashSet<>();
@@ -2490,8 +2490,23 @@ public final class ApkClassConverter {
     }
 
     private String superName(String name) {
-      Header header = header(name);
+      Header header = headerOrStub(name);
       return header == null ? null : header.superName;
+    }
+
+    /**
+     * [name]'s header, or that of the stand-in the simulator serves for a platform class nothing
+     * provides ({@link PlatformStubs}). The frames must agree with the class that will load: a
+     * handler catching a newer platform's exception together with a known one holds their common
+     * {@code Exception}, where {@code java/lang/Object} could not be thrown or read as one.
+     */
+    private Header headerOrStub(String name) {
+      Header header = header(name);
+      if (header != null || !PlatformStubs.covers(name)) return header;
+      String superclass = PlatformStubs.superclass(name);
+      return superclass == null
+          ? new Header("java/lang/Object", true)
+          : new Header(superclass, false);
     }
 
     private Header header(String name) {

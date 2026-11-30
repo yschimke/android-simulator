@@ -501,7 +501,13 @@ those packages run from the app's own copy, relocated ([below](#release-builds-a
 A platform class
 the simulated SDK lacks comes from the SDK's `android.jar` stub, the newest platform installed:
 apps reference newer platform classes behind `SDK_INT` checks, which ART leaves unresolved and the
-JVM's verifier does not.
+JVM's verifier does not. A class no installed platform has either (an app built against API 37, an
+SDK with only `android-36`) gets an empty stand-in, named on stderr: a `RuntimeException` or an
+`Error` when its name ends that way, as a `catch` needs, and otherwise an interface, which the
+verifier accepts any value for. Guarded code that did run fails at its first call into one
+(`NoSuchMethodError`), where the real stub throws "Stub!"; installing the platform the app
+compiles against gives it the real stub. `android.support`, `android.arch` and
+`android.databinding` are libraries' names, not the platform's, and stay missing.
 
 ## Form factors
 

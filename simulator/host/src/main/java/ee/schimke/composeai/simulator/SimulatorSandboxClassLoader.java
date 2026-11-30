@@ -30,6 +30,8 @@ import org.robolectric.simulator.SimulatorClassLoader;
  * Android17SocketAdapter} catches API 37's {@code InvalidEchDataException}); ART leaves such a
  * reference unresolved until it runs, where the JVM's verifier loads it up front and fails the
  * whole class. The stub satisfies the verifier, and throws "Stub!" if the guarded code ever ran.
+ * A class no installed platform has either (an app built against API 37, an SDK with only {@code
+ * android-36}) gets a synthesized stand-in instead ({@link PlatformStubs}).
  *
  * <p>OkHttp 5's {@code RealCall} is served with its interceptor chain routed through the network
  * inspector ({@link OkHttpHook}); every other class, and every other OkHttp, as the APK has it.
@@ -90,11 +92,32 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     InputStream app = super.getClassBytesFromAlternateClassLoader(classResName);
     if (app != null) return app;
     URL stub = platformStubUrl(classResName);
-    try {
-      return stub == null ? null : stub.openStream();
-    } catch (IOException e) {
-      return null;
+    if (stub != null) {
+      try {
+        return stub.openStream();
+      } catch (IOException e) {
+        // Unreadable: as good as absent.
+      }
     }
+    return synthesizedStub(classResName);
+  }
+
+  /**
+   * A stand-in for platform class [classResName], which nothing has: the simulated SDK is asked
+   * before this loader's own sources, and the APK and {@code android.jar} have just been.
+   */
+  static InputStream synthesizedStub(String classResName) {
+    if (!classResName.endsWith(".class")) return null;
+    String name = classResName.substring(0, classResName.length() - ".class".length());
+    byte[] stub = PlatformStubs.synthesize(name);
+    if (stub == null) return null;
+    System.err.println(
+        "android-simulator: "
+            + name.replace('/', '.')
+            + " is in neither the simulated SDK nor an installed platform's android.jar; the app"
+            + " is given an empty stand-in. Installing the platform the app compiles against"
+            + " gives it the real stub.");
+    return new ByteArrayInputStream(stub);
   }
 
   /** The sandbox also reads class bytes through here, where the simulator prefers the APK too. */
