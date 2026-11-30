@@ -171,6 +171,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Pro
 	public static final field Companion Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy$Companion;
 	public fun <init> ()V
 	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;Z)V
+	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;)V
 	public synthetic fun <init> (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
@@ -178,9 +179,8 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Pro
 	public final fun component3 ()Lkotlin/jvm/functions/Function1;
 	public final fun component4 ()Ljava/util/Set;
 	public final fun component5 ()Z
-	public final fun component6 ()Ljava/io/File;
-	public final fun copy (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
-	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZLjava/io/File;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public final fun copy (Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;Z)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;Ljava/util/Set;ZLkotlin/jvm/functions/Function1;Ljava/util/Set;ZILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/AppSimulatorNetwork$Proxy;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAllowHosts ()Ljava/util/Set;
 	public final fun getAnyHost ()Z
@@ -436,6 +436,7 @@ public final class ee/schimke/composeai/simulator/launch/sandbox/SandboxProxy : 
 	public static final field OTHER_HOSTS Ljava/lang/String;
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;Z)V
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;Ljava/io/File;)V
 	public synthetic fun <init> (Ljava/io/File;Ljava/util/Set;Ljava/util/Set;Lkotlin/jvm/functions/Function1;Ljava/net/ProxySelector;ZLjava/util/Set;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V

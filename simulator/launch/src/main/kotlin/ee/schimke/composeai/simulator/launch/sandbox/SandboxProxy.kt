@@ -56,16 +56,18 @@ public class SandboxProxy(
    * apps passes 80 and 443: `CONNECT mail.example.com:25` is a tunnel like any other.
    */
   private val ports: Set<Int>? = null,
+) : AutoCloseable {
+
   /**
    * An HTTP proxy's Unix socket every connection goes out through instead, as `CONNECT host:port`
    * by name (plain `http://` too, tunnelled to port 80): for a host with no network or name
    * resolution of its own, a guest VM whose one link out is this socket. Names are not resolved
    * here, so [blockPrivateNetworks] can only refuse an address literal; that proxy refuses private
    * and local addresses by what the names resolve to. [allow] and [ports] are checked here first.
-   * It replaces [proxies].
+   * It replaces [proxies]. Set only by the constructor that takes it, so the primary constructor
+   * and its default-argument form keep their published signatures.
    */
-  private val upstream: File? = null,
-) : AutoCloseable {
+  private var upstream: File? = null
 
   /** The proxy as it was before [ports]: kept for binary compatibility. */
   public constructor(
@@ -77,16 +79,19 @@ public class SandboxProxy(
     blockPrivateNetworks: Boolean,
   ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, null)
 
-  /** The proxy as it was before [upstream]: kept for binary compatibility. */
+  /** A proxy whose connections all go out through [upstream]. */
   public constructor(
     socket: File,
-    allow: Set<String>,
-    hostPorts: Set<Int>,
-    onBlocked: (String) -> Unit,
-    proxies: ProxySelector?,
-    blockPrivateNetworks: Boolean,
-    ports: Set<Int>?,
-  ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, ports, null)
+    allow: Set<String> = emptySet(),
+    hostPorts: Set<Int> = emptySet(),
+    onBlocked: (String) -> Unit = {},
+    proxies: ProxySelector? = ProxySelector.getDefault(),
+    blockPrivateNetworks: Boolean = false,
+    ports: Set<Int>? = null,
+    upstream: File?,
+  ) : this(socket, allow, hostPorts, onBlocked, proxies, blockPrivateNetworks, ports) {
+    this.upstream = upstream
+  }
 
   /** Per host the app asked for: connections made, and refused. */
   public class HostStats {
