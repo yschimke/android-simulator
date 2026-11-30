@@ -56,6 +56,11 @@ public final class EchoChild {
         case "cwd":
           System.out.println("cwd " + new File(".").getCanonicalPath());
           break;
+        case "die":
+          System.err.println("dying: " + arg);
+          System.err.flush();
+          System.exit(3);
+          break;
         case "exit":
           System.out.flush();
           System.exit(Integer.parseInt(arg));

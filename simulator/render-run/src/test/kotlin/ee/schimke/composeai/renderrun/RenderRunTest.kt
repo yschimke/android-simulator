@@ -73,6 +73,11 @@ class RenderRunTest {
       return lines.readLine() ?: error("the child closed its stdout: ${stderr.toString()}")
     }
 
+    fun sendOnly(line: String) {
+      toChild.write("$line\n".toByteArray())
+      toChild.flush()
+    }
+
     fun finish(code: Int): Int {
       toChild.write("exit $code\n".toByteArray())
       toChild.flush()
@@ -183,6 +188,49 @@ class RenderRunTest {
         .run()
     assertEquals(RenderExec.FAILED, code)
     assertTrue("runs java" in stderr.toString(), stderr.toString())
+  }
+
+  @Test
+  fun `stderr written just before the exit reaches the host`() {
+    bwrapWorks()
+    server
+    val child = Child(workdir())
+    child.ask("cwd")
+    child.sendOnly("die out of memory")
+    assertEquals(3, child.exit.get(60, TimeUnit.SECONDS))
+    assertTrue("dying: out of memory" in child.stderr.toString(), child.stderr.toString())
+  }
+
+  @Test
+  fun `an argfile outside the work directory is shipped with what it lists`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    val argfile =
+      File(temp, "opts/daemon.args").apply {
+        parentFile.mkdirs()
+        writeText("-cp \"${classesDir().path}\"\n")
+      }
+    val stdout = ByteArrayOutputStream()
+    val stderr = ByteArrayOutputStream()
+    val code =
+      RenderExec(
+          socket = socket,
+          workdir = work,
+          command =
+            listOf(
+              File(System.getProperty("java.home"), "bin/java").path,
+              "@${argfile.path}",
+              "ee.schimke.composeai.renderrun.EchoChild",
+            ),
+          cwd = work,
+          stdin = "cwd\nexit 0\n".byteInputStream(),
+          stdout = stdout,
+          stderr = PrintStream(stderr, true),
+        )
+        .run()
+    assertEquals(0, code, stderr.toString())
+    assertEquals("cwd ${work.path}", stdout.toString().trim())
   }
 
   @Test

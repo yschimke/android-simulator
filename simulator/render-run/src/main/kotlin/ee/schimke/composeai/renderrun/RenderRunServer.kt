@@ -285,36 +285,34 @@ class RenderRunServer(
     }
 
     private fun relay(started: Process) {
-      Thread({ pump(started.inputStream, "out", scan = true) }, "render-run-stdout").also {
-        it.isDaemon = true
-        it.start()
-        Thread(
-            {
-              val code = started.waitFor()
-              it.join(5_000)
-              synchronized(sendLock) {
-                sendChanges()
-                send(
-                  buildJsonObject {
-                    put("t", "exit")
-                    put("code", code)
-                  },
-                )
-              }
-              runCatching { channel.close() }
+      val stdout =
+        daemonThread("render-run-stdout") { pump(started.inputStream, "out", scan = true) }
+      val stderr =
+        daemonThread("render-run-stderr") { pump(started.errorStream, "err", scan = false) }
+      daemonThread("render-run-exit") {
+        val code = started.waitFor()
+        // Both pipes drained first: the last lines a dying JVM writes, on stdout or stderr, are
+        // the ones that explain why, and the host stops reading at the exit frame.
+        stdout.join(5_000)
+        stderr.join(5_000)
+        synchronized(sendLock) {
+          sendChanges()
+          send(
+            buildJsonObject {
+              put("t", "exit")
+              put("code", code)
             },
-            "render-run-exit",
           )
-          .apply {
-            isDaemon = true
-            start()
-          }
+        }
+        runCatching { channel.close() }
       }
-      Thread({ pump(started.errorStream, "err", scan = false) }, "render-run-stderr").apply {
+    }
+
+    private fun daemonThread(name: String, body: () -> Unit): Thread =
+      Thread(body, name).apply {
         isDaemon = true
         start()
       }
-    }
 
     /** A stored input, or an error naming the one the host did not send. */
     private fun staged(sha: String): File {

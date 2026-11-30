@@ -207,7 +207,9 @@ class RenderExec(
 
   private fun plan(root: File): Plan {
     val jdk = SandboxPolicy.jdkOf(File(command.first()))
-    val tokens = command + command.drop(1).flatMap(::argfileTokens)
+    // An `@argfile` is itself an input the JVM opens, beside the paths it lists.
+    val argfiles = command.drop(1).mapNotNull(::argfilePath).map { it.path }
+    val tokens = command + argfiles + command.drop(1).flatMap(::argfileTokens)
     val bySha = linkedMapOf<String, File>()
     var total = 0L
     fun hash(file: File): String {
@@ -234,13 +236,16 @@ class RenderExec(
     return Plan(files, dirs, work, bySha)
   }
 
-  /** The tokens of an `@argfile` argument (Java's launcher syntax), or none. */
-  private fun argfileTokens(arg: String): List<String> {
-    if (!arg.startsWith("@") || arg.startsWith("@@")) return emptyList()
+  /** The file an `@argfile` argument names (absolute, existing, not too large), or null. */
+  private fun argfilePath(arg: String): File? {
+    if (!arg.startsWith("@") || arg.startsWith("@@")) return null
     val file = File(arg.substring(1))
-    if (!file.isFile || file.length() > MAX_ARGFILE_BYTES) return emptyList()
-    return tokenize(file.readText())
+    return file.takeIf { it.isAbsolute && it.isFile && it.length() <= MAX_ARGFILE_BYTES }
   }
+
+  /** The tokens of an `@argfile` argument (Java's launcher syntax), or none. */
+  private fun argfileTokens(arg: String): List<String> =
+    argfilePath(arg)?.let { tokenize(it.readText()) }.orEmpty()
 
   /** Regular files under [dir], by relative path; symbolic links are not followed. */
   private fun regularFiles(dir: File): Map<String, File> {
