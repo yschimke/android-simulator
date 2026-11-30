@@ -62,4 +62,18 @@ class SimulatorScenariosTest {
     assertTrue("out of time" in report.steps.last().error.orEmpty(), "${report.steps}")
     dir.deleteRecursively()
   }
+
+  @Test
+  fun `groups of nothing that include each other many times over are refused too`() {
+    // No steps at all, but 2^40 includes to follow.
+    val groups =
+      (1..40).joinToString(",") {
+        """"g$it": [{"include": "g${it - 1}"}, {"include": "g${it - 1}"}]"""
+      }
+    val text = """{"groups": {"g0": [], $groups}, "steps": [{"include": "g40"}]}"""
+    val started = System.nanoTime()
+    val e = assertFailsWith<SimulatorScenarios.Invalid> { SimulatorScenarios.parse(text) }
+    assertTrue("includes" in e.message!!, e.message)
+    assertTrue(System.nanoTime() - started < 5_000_000_000, "refused before it was walked")
+  }
 }

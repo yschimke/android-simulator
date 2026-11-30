@@ -1164,6 +1164,7 @@ object ScenarioRunner {
      */
     maxSteps: Int = Int.MAX_VALUE,
   ): ScenarioSpec {
+    // maxSteps also bounds the includes followed: see Includes.
     val root =
       if (jsonFormat) {
         Json.parseToJsonElement(text).jsonObject
@@ -1242,6 +1243,11 @@ object ScenarioRunner {
   private class Includes(private val files: Boolean, private val maxSteps: Int = Int.MAX_VALUE) {
     /** Steps made so far, across every level: each final step is made once, at its deepest. */
     private var made = 0
+    /**
+     * Includes followed so far. Bounded too, by the same budget: groups of nothing that include
+     * each other many times over make no steps, but following them is still exponential work.
+     */
+    private var followed = 0
     private val stack = ArrayDeque<String>()
 
     fun expand(
@@ -1270,6 +1276,7 @@ object ScenarioRunner {
         val device = obj["device"]
         val refs = include as? JsonArray ?: JsonArray(listOf(include))
         for (ref in refs) {
+          require(++followed <= maxSteps) { "$where: follows more than $maxSteps includes" }
           val included = resolve(ref, groups, dir, where, scope)
           out +=
             if (device == null) included
