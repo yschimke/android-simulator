@@ -88,6 +88,36 @@ class SimulatorSessionTest {
   }
 
   @Test
+  fun sessionsDirectoryIsTheOwnersAlone() {
+    val parent = Files.createTempDirectory("sim-session-perms").toFile()
+    try {
+      // Made under a group- and world-writable umask's modes, then narrowed.
+      val dir = File(parent, "sessions").apply { mkdirs() }
+      Files.setPosixFilePermissions(
+        dir.toPath(),
+        java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"),
+      )
+      SimulatorSession.ownerOnlyDir(dir)
+      assertEquals(
+        "rwx------",
+        java.nio.file.attribute.PosixFilePermissions.toString(
+          Files.getPosixFilePermissions(dir.toPath()),
+        ),
+      )
+      // And a directory that does not exist yet is made that way.
+      val fresh = SimulatorSession.ownerOnlyDir(File(parent, "new/sessions"))
+      assertEquals(
+        "rwx------",
+        java.nio.file.attribute.PosixFilePermissions.toString(
+          Files.getPosixFilePermissions(fresh.toPath()),
+        ),
+      )
+    } finally {
+      parent.deleteRecursively()
+    }
+  }
+
+  @Test
   fun forwardsCliDistributionSystemPropertiesAndLinuxX11Opens() {
     val props =
       mapOf(
