@@ -21,3 +21,9 @@ dependencies {
   testImplementation(libs.junit)
   testImplementation(libs.json.org)
 }
+
+// A real Chromium's failed start says why only in its message (the log's end): CI's default short
+// format prints just the exception's type.
+tasks.withType<Test>().configureEach {
+  testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+}
