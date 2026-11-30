@@ -94,6 +94,22 @@ Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this hos
 Access to start a session, per app (`config.access`): `operator` (default) or `signed-in` (any
 signed-in account, viewer tier). Embeds are governed by `config.embed` alone (below).
 
+**An app's network.** By default an app has none: `config.network` (`offline`) is only what it is
+told, and a jail has no network of its own. `config.allowHosts` (up to 20 lower-case names, each
+taking its subdomains too, with a `network` other than `offline`) lets it reach those hosts at
+ports 80 and 443. Its jail's `SandboxProxy` refuses every other host, port and private address
+literal, then asks the runner's egress proxy (`SIM_EGRESS_PROXY`, a Unix socket) for a `CONNECT
+host:port` **by name**: a runner in a guest VM has no network card and no DNS, and its egress socket
+is its only way out, bridged over vsock to a proxy on the host. That proxy holds the operator's own
+list and refuses private and local addresses by what each name resolves to, so an app that escapes
+its jail reaches no more than that list either. TLS passes through untouched. A runner without
+`SIM_EGRESS_PROXY` leaves `allowHosts` without effect, and says so in its log.
+
+That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, serving the Unix socket
+`SIM_EGRESS_LISTEN` (made `rw-rw----`) for the hosts in `SIM_EGRESS_HOSTS`, which it requires,
+resolving each name itself and refusing private, link-local, shared and local addresses and every
+port but 80 and 443. It holds no secret.
+
 ## The session protocol
 
 `POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` → `201` with `sessionId`,

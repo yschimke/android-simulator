@@ -35,7 +35,24 @@ public sealed class AppSimulatorNetwork {
     public val ports: Set<Int> = WEB_PORTS,
     /** With an empty [allowHosts], every public host. */
     public val anyHost: Boolean = false,
+    /**
+     * An HTTP proxy's Unix socket that every allowed connection goes out through, as a `CONNECT
+     * host:port` by name: for a host with no network of its own (a guest VM whose only link out is
+     * this socket, bridged to its host). That proxy resolves names and is the one to refuse private
+     * and local addresses; this one still refuses every host off [allowHosts] and every port off
+     * [ports] before asking it. Null goes out directly.
+     */
+    public val upstream: File? = null,
   ) : AppSimulatorNetwork() {
+    /** The network as it was before [upstream]: kept for binary compatibility. */
+    public constructor(
+      allowHosts: Set<String>,
+      blockPrivateNetworks: Boolean,
+      onRefused: (String) -> Unit,
+      ports: Set<Int>,
+      anyHost: Boolean,
+    ) : this(allowHosts, blockPrivateNetworks, onRefused, ports, anyHost, null)
+
     init {
       require(allowHosts.isNotEmpty() || anyHost) {
         "a proxy network names the hosts it allows (or says anyHost); AppSimulatorNetwork.None " +
@@ -139,6 +156,7 @@ public class AppSimulatorSandbox(
             onBlocked = it.onRefused,
             blockPrivateNetworks = it.blockPrivateNetworks,
             ports = it.ports,
+            upstream = it.upstream,
           )
           .start()
       }

@@ -35,6 +35,12 @@ data class SimulatorServiceConfig(
   /** Robolectric's provisioned `android-all` directory, which a jail cannot download into. */
   val robolectricDepsDir: File?,
   /**
+   * `SIM_EGRESS_PROXY`: an HTTP proxy's Unix socket through which an app with `allowHosts` reaches
+   * those hosts. For `sim-run` in a guest with no network card, the socket its bridge to the host's
+   * egress proxy listens on. Null: `allowHosts` changes nothing.
+   */
+  val egressProxy: File? = null,
+  /**
    * Whether the service is behind a proxy it trusts to append the visitor's address to
    * `X-Forwarded-For` (the edge Caddy): per-address limits then key on the visitor, not the proxy.
    */
@@ -45,6 +51,7 @@ data class SimulatorServiceConfig(
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
+      "egress=${egressProxy ?: "none"}, " +
       "signIn=${github != null})"
 
   companion object {
@@ -172,6 +179,11 @@ data class SimulatorServiceConfig(
           },
         maxHeap = value("SIM_MAX_HEAP"),
         robolectricDepsDir = value("SIM_ROBOLECTRIC_DEPS_DIR")?.let(::File),
+        egressProxy =
+          value("SIM_EGRESS_PROXY")?.let {
+            require(it.startsWith("/")) { "SIM_EGRESS_PROXY is an absolute socket path" }
+            File(it)
+          },
         trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
         github = github,
       )

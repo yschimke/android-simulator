@@ -355,6 +355,7 @@ class SimulatorSessions(
                     .toMap(),
                 network = app.config.network,
                 launcher = app.config.launcher,
+                allowHosts = app.config.allowHosts.toSet(),
               ),
             fixture = fixture,
           )

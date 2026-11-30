@@ -237,6 +237,16 @@ class SimulatorRunner(
                 packages = packages,
                 network = string("network"),
                 launcher = frame["launcher"]?.jsonPrimitive?.contentOrNull == "true",
+                // Checked again here: sim-web is trusted, but a host list is what opens the
+                // network.
+                allowHosts =
+                  (frame["allowHosts"] as? kotlinx.serialization.json.JsonArray)
+                    ?.map { it.jsonPrimitive.content }
+                    ?.onEach {
+                      require(SimulatorAppConfig.ALLOW_HOST.matches(it)) { "allowHosts: $it" }
+                    }
+                    ?.toSet()
+                    .orEmpty(),
               ),
             ) { device, event ->
               send(

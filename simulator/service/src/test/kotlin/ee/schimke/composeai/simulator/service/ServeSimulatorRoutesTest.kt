@@ -590,6 +590,49 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `an app with allowHosts gets a jail whose proxy reaches only them, through the egress proxy`() {
+    val root = dir.toFile()
+    val sandbox =
+      ee.schimke.composeai.simulator.launch.AppSimulatorSandbox(
+        ee.schimke.composeai.simulator.launch.sandbox.Bubblewrap(),
+        File(root, "state/jails"),
+      )
+    fun runtime(egress: File?) =
+      LauncherSimulatorRuntime(
+        home = { File(root, "android-simulator") },
+        androidSdk = { null },
+        javaHome = File("/jdk"),
+        stateDir = File(root, "state"),
+        appsDir = File(root, "apps"),
+        sandbox = sandbox,
+        egress = egress,
+        onLog = {},
+      )
+    fun launch(vararg hosts: String) =
+      SimulatorLaunch(
+        sessionId = "s",
+        mode = SimulatorMode.PHONE,
+        apks = emptyMap(),
+        network = "wifi",
+        launcher = false,
+        allowHosts = hosts.toSet(),
+      )
+    val egress = File("/run/sim-egress/egress.sock")
+    assertTrue(runtime(egress).launchSandbox(launch()) === sandbox, "no hosts: the runner's jail")
+    assertTrue(
+      runtime(null).launchSandbox(launch("example.com")) === sandbox,
+      "no egress proxy: hosts change nothing",
+    )
+    val jail = assertNotNull(runtime(egress).launchSandbox(launch("example.com")))
+    val network = jail.network as ee.schimke.composeai.simulator.launch.AppSimulatorNetwork.Proxy
+    assertEquals(setOf("example.com"), network.allowHosts)
+    assertEquals(egress, network.upstream)
+    assertTrue(network.blockPrivateNetworks)
+    assertEquals(setOf(80, 443), network.ports)
+    assertTrue(jail.sandbox === sandbox.sandbox && jail.workDir == sandbox.workDir)
+  }
+
+  @Test
   fun `a sandboxed runtime hands the launcher its jail, which wraps every child JVM itself`() {
     val root = dir.toFile()
     val sandbox =

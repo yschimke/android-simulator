@@ -91,6 +91,21 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `an app's hosts are names, a few of them, and need a network`() {
+    fun config(vararg hosts: String, network: String = "wifi") =
+      registry.putConfig("demo", SimulatorAppConfig(network = network, allowHosts = hosts.toList()))
+    assertIs<Result.Ok>(config("confetti-app.dev", "sessionize.com"))
+    assertIs<Result.Invalid>(config("confetti-app.dev", network = "offline"), "offline: no network")
+    assertIs<Result.Invalid>(config("10.0.0.5"), "an address, not a name")
+    assertIs<Result.Invalid>(config("*.example.com"), "no wildcards")
+    assertIs<Result.Invalid>(config("example.com:443"), "no ports")
+    assertIs<Result.Invalid>(config("Example.com"), "lower case")
+    assertIs<Result.Invalid>(config("localhost"), "one label")
+    assertIs<Result.Invalid>(config(*Array(21) { "h$it.example.com" }), "at most 20")
+    assertIs<Result.Ok>(registry.putConfig("demo", SimulatorAppConfig()), "none is the default")
+  }
+
+  @Test
   fun `configs are validated`() {
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(access = "everyone")))
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(network = "lan")))

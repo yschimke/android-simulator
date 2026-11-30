@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
 import ee.schimke.composeai.simulator.launch.AppSimulatorHost
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
+import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import java.io.File
@@ -21,6 +22,11 @@ data class SimulatorLaunch(
   val packages: Map<SimulatorDevice, String> = emptyMap(),
   val network: String,
   val launcher: Boolean,
+  /**
+   * The registered app's `allowHosts`: the hosts its jail's proxy lets it reach through the
+   * runner's egress proxy. Empty leaves it on the runner's own network.
+   */
+  val allowHosts: Set<String> = emptySet(),
 )
 
 /** A command the simulator answered with `ok: false`, or could not answer. */
@@ -130,6 +136,12 @@ class LauncherSimulatorRuntime(
   private val robolectricDepsDir: File? = null,
   /** Each simulator JVM's `-Xmx`; null lets the launcher choose (an eighth of the machine). */
   private val maxHeap: String? = null,
+  /**
+   * An HTTP proxy's Unix socket (`SIM_EGRESS_PROXY`): an app with `allowHosts` reaches those hosts
+   * through its jail's proxy and then this one, by name. A runner with no network of its own (the
+   * guest VM) gets out only this way. Null: an app's `allowHosts` changes nothing.
+   */
+  private val egress: File? = null,
   private val onLog: (String) -> Unit = { System.err.println(it) },
 ) : SimulatorRuntime {
 
@@ -182,7 +194,7 @@ class LauncherSimulatorRuntime(
   ): SimulatorProcess {
     val homeDir = checkNotNull(home()) { "android-simulator not found" }
     stateDir.mkdirs()
-    val host = host(homeDir)
+    val host = host(homeDir, launchSandbox(launch))
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
     // The pool shows "converting" while this runs: a first conversion of a build takes up to a
     // minute; a converted one returns at once from the cache.
@@ -210,7 +222,36 @@ class LauncherSimulatorRuntime(
   /**
    * How every child JVM starts: [stateDir], a clean environment, and the jail when there is one.
    */
-  internal fun host(homeDir: File): AppSimulatorHost {
+  /**
+   * The jail for [launch]: the runner's own, or, for an app with `allowHosts` on a runner with an
+   * [egress] proxy, the same jail whose proxy reaches exactly those hosts, through it.
+   */
+  internal fun launchSandbox(launch: SimulatorLaunch): AppSimulatorSandbox? {
+    val base = sandbox ?: return null
+    if (launch.allowHosts.isEmpty()) return base
+    val upstream =
+      egress
+        ?: run {
+          onLog(
+            "serve: simulator ${launch.sessionId}: allowHosts set but no SIM_EGRESS_PROXY; " +
+              "the app keeps the runner's network",
+          )
+          return base
+        }
+    return AppSimulatorSandbox(
+      base.sandbox,
+      base.workDir,
+      AppSimulatorNetwork.Proxy(
+        allowHosts = launch.allowHosts,
+        onRefused = { onLog("serve: simulator ${launch.sessionId}: refused $it") },
+        upstream = upstream,
+      ),
+      base.read,
+      base.environment,
+    )
+  }
+
+  internal fun host(homeDir: File, sandbox: AppSimulatorSandbox? = this.sandbox): AppSimulatorHost {
     val sdk = androidSdk()
     return AppSimulatorHost(
       home = homeDir,

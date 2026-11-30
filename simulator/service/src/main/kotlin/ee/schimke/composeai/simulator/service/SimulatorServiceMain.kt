@@ -45,6 +45,20 @@ fun main(args: Array<String>) {
     println(name)
     return
   }
+  // The host's egress proxy for a runner with no network: SIM_EGRESS_LISTEN, SIM_EGRESS_HOSTS.
+  if (args.firstOrNull() == "egress") {
+    val config =
+      try {
+        SimulatorEgressConfig.fromEnv()
+      } catch (e: IllegalArgumentException) {
+        System.err.println("simulator-service egress: ${e.message}")
+        exitProcess(2)
+      }
+    val proxy = serveEgress(config)
+    Runtime.getRuntime().addShutdownHook(Thread { proxy.close() })
+    Thread.currentThread().join()
+    return
+  }
   // sim-run: the half that runs app code, with no secret, serving sim-web on SIM_RUNNER_SOCKET.
   if (args.firstOrNull() == "runner") {
     val config =
@@ -179,6 +193,7 @@ private constructor(
         sandbox = sandbox,
         robolectricDepsDir = config.robolectricDepsDir,
         maxHeap = config.maxHeap,
+        egress = config.egressProxy,
       )
     }
 
