@@ -14,8 +14,10 @@ repository, released with the simulator), not part of the preview server: a regi
 runs on the host that serves it, and the preview server holds the watch-face signing key, the OAuth
 and cookie secrets and every admin token. The service shares no process, volume, code or secret
 with it. It depends only on `:simulator-launch`, Ktor and its own GitHub sign-in (`SimGithubAuth`:
-its own GitHub App, an allowlist of accounts or organizations, a `__Host-` session cookie signed
-with its own secret; `checkSimulatorServiceBoundary` keeps the CLI and the preview server's modules
+its own GitHub App; it admits `SIM_GITHUB_ALLOWED_USERS`, active members of `SIM_GITHUB_ALLOWED_ORGS`,
+and/or accounts with access to `SIM_GITHUB_REPOSITORY` (write on a public repository, any grant on
+a private one), and refuses to start with none of them, which would admit every GitHub account; an
+account it does not admit gets no session; a `__Host-` session cookie signed with its own secret; `checkSimulatorServiceBoundary` keeps the CLI and the preview server's modules
 off its classpath), and runs every child JVM in `simulator-launch`'s
 `AppSimulatorSandbox`; it refuses to start where the jail cannot run (`SIM_SANDBOX=none` with
 `SIM_ALLOW_UNSANDBOXED=1` is the only way round it). Its settings are `SIM_*`

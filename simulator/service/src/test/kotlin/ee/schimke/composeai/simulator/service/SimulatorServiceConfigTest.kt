@@ -108,4 +108,26 @@ class SimulatorServiceConfigTest {
     assertEquals("https://sim.coo.ee", github.publicUrl)
     assertEquals(setOf("yschimke"), github.allowedUsers)
   }
+
+  private val signIn =
+    arrayOf(
+      "SIM_ADMIN_TOKEN" to token,
+      "SIM_GITHUB_CLIENT_ID" to "id",
+      "SIM_GITHUB_CLIENT_SECRET" to "secret",
+      "SIM_GITHUB_COOKIE_SECRET" to "c".repeat(40),
+      "SIM_PUBLIC_URL" to "https://sim.coo.ee",
+    )
+
+  @Test
+  fun `sign-in admits by a list or by repository access, never everyone`() {
+    assertTrue("every GitHub account" in refused(*signIn))
+    assertEquals(
+      setOf("acme"),
+      config(*signIn, "SIM_GITHUB_ALLOWED_ORGS" to "acme").github!!.allowedOrgs,
+    )
+    val byRepo = config(*signIn, "SIM_GITHUB_REPOSITORY" to "yschimke/android-simulator").github!!
+    assertEquals("yschimke/android-simulator", byRepo.repository)
+    assertTrue(byRepo.allowedUsers.isEmpty())
+    assertTrue("owner/name" in refused(*signIn, "SIM_GITHUB_REPOSITORY" to "not a repo"))
+  }
 }

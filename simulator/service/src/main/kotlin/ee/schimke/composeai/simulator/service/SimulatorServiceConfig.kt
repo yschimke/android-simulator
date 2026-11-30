@@ -139,6 +139,7 @@ data class SimulatorServiceConfig(
             },
           allowedUsers = list(value("SIM_GITHUB_ALLOWED_USERS")),
           allowedOrgs = list(value("SIM_GITHUB_ALLOWED_ORGS")),
+          repository = value("SIM_GITHUB_REPOSITORY"),
         )
       }
       return SimulatorServiceConfig(

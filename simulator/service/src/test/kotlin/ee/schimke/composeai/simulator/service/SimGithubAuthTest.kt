@@ -26,6 +26,9 @@ import kotlin.test.assertTrue
 class SimGithubAuthTest {
   private var login = "octocat"
   private val memberships = mutableMapOf<String, String>()
+
+  /** `GET /repos/{repository}`'s body for the signed-in account, or null for a 404. */
+  private var repo: String? = null
   private val now = AtomicLong(1_000_000_000_000)
 
   private val github: HttpServer =
@@ -52,12 +55,23 @@ class SimGithubAuthTest {
         ex.sendResponseHeaders(status, body.length.toLong())
         ex.responseBody.use { it.write(body.toByteArray()) }
       }
+      createContext("/repos/") { ex ->
+        val authorized = ex.requestHeaders.getFirst("Authorization") == "Bearer t0k"
+        val body = repo?.takeIf { authorized && ex.requestURI.path == "/repos/acme/app" }
+        val bytes = (body ?: "{}").toByteArray()
+        ex.sendResponseHeaders(if (body != null) 200 else 404, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+      }
       start()
     }
 
   @AfterTest fun tearDown() = github.stop(0)
 
-  private fun auth(users: Set<String> = emptySet(), orgs: Set<String> = emptySet()): SimGithubAuth {
+  private fun auth(
+    users: Set<String> = setOf("octocat"),
+    orgs: Set<String> = emptySet(),
+    repository: String? = null,
+  ): SimGithubAuth {
     val base = "http://127.0.0.1:${github.address.port}"
     return SimGithubAuth(
       SimGithubAuthConfig(
@@ -67,6 +81,7 @@ class SimGithubAuthTest {
         publicUrl = "https://sim.example",
         allowedUsers = users,
         allowedOrgs = orgs,
+        repository = repository,
       ),
       githubWeb = base,
       githubApi = base,
@@ -161,11 +176,48 @@ class SimGithubAuthTest {
 
   @Test
   fun `an organization's active members are admitted, pending ones are not`() = testApplication {
-    install(auth(orgs = setOf("acme")))
+    install(auth(users = emptySet(), orgs = setOf("acme")))
     memberships["acme"] = "pending"
     assertEquals(null, signIn().second)
     memberships["acme"] = "active"
     assertTrue(signIn().second != null)
+  }
+
+  @Test
+  fun `by repository, write on a public one or any grant on a private one`() = testApplication {
+    install(auth(users = emptySet(), repository = "acme/app"))
+    fun view(private: Boolean, vararg granted: String) =
+      """{"private":$private,"permissions":{""" +
+        listOf("admin", "maintain", "push", "triage", "pull").joinToString(",") {
+          "\"$it\":${it in granted}"
+        } +
+        "}}"
+    repo = null
+    assertEquals(null, signIn().second, "a repository it cannot see")
+    repo = view(private = false, "pull")
+    assertEquals(null, signIn().second, "every account reads a public repository")
+    repo = """{"private":false}"""
+    assertEquals(null, signIn().second, "no permissions block is no")
+    repo = view(private = false, "push", "pull")
+    assertTrue(signIn().second != null)
+    repo = view(private = true, "pull")
+    assertTrue(signIn().second != null)
+  }
+
+  @Test
+  fun `by allowlist and repository, an account needs both`() = testApplication {
+    install(auth(users = setOf("someone-else"), repository = "acme/app"))
+    repo = """{"private":false,"permissions":{"push":true}}"""
+    assertEquals(null, signIn().second)
+  }
+
+  @Test
+  fun `sign-in with nothing to admit by is refused, since it would admit everyone`() {
+    val failure = runCatching {
+      SimGithubAuthConfig("id", "shh", "c".repeat(40), "https://sim.example")
+    }
+      .exceptionOrNull()
+    assertTrue(failure is IllegalArgumentException, "$failure")
   }
 
   @Test

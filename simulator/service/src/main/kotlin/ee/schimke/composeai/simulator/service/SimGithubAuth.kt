@@ -41,10 +41,16 @@ data class SimGithubAuthConfig(
   val cookieSecret: String,
   /** `https://sim.coo.ee`: where GitHub returns to, and whether the cookies are `__Host-`. */
   val publicUrl: String,
-  /** Accounts admitted; with [allowedOrgs] empty too, every GitHub account is. */
+  /** Accounts admitted by name. */
   val allowedUsers: Set<String> = emptySet(),
-  /** Organizations whose members are admitted (asks GitHub for `read:org`). */
+  /** Organizations whose active members are admitted (asks GitHub for `read:org`). */
   val allowedOrgs: Set<String> = emptySet(),
+  /**
+   * `owner/name`: when set, an account is admitted only with access to it as well: write on a
+   * public repository (where every account can read), any grant on a private one. Asks for no
+   * repository scope; GitHub reports the account's own permissions on `GET /repos/{repository}`.
+   */
+  val repository: String? = null,
 ) {
   init {
     require(publicUrl.matches(Regex("https?://[A-Za-z0-9.-]+(:[0-9]+)?"))) {
@@ -53,22 +59,31 @@ data class SimGithubAuthConfig(
     require(cookieSecret.length >= 32) { "the cookie secret is at least 32 characters" }
     require(allowedUsers.all { it.matches(LOGIN) }) { "allowed users are GitHub logins" }
     require(allowedOrgs.all { it.matches(LOGIN) }) { "allowed orgs are GitHub organization names" }
+    require(repository == null || repository.matches(REPOSITORY)) { "the repository is owner/name" }
+    // Nothing to admit by would admit every GitHub account.
+    require(allowedUsers.isNotEmpty() || allowedOrgs.isNotEmpty() || repository != null) {
+      "sign-in admits by allowed users, allowed orgs or repository access; with none, every " +
+        "GitHub account would be admitted"
+    }
   }
 
   private companion object {
     val LOGIN = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+    val REPOSITORY = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
   }
 }
 
 /**
  * sim.coo.ee's GitHub sign-in, and nothing else: OAuth with its own GitHub App, an allowlist of
- * accounts or organizations, and a session cookie signed with its own secret. It shares no code, no
- * cookie and no secret with preview.coo.ee's sign-in, and needs none of its features (cross-host
- * handoff, agent grants, repository access).
+ * accounts or organizations and/or a repository's collaborators, and a session cookie signed with
+ * its own secret. It shares no code, no cookie and no secret with preview.coo.ee's sign-in, and
+ * needs none of its other features (cross-host handoff, agent grants). An account it does not admit
+ * gets no session at all, so every session is one that may run `signed-in` apps.
  *
  * - **The flow:** [START_PATH] sets a random state in a short-lived cookie and sends the browser to
  *   GitHub. [CALLBACK_PATH] checks the state, exchanges the code, reads `/user` (and, for
- *   [SimGithubAuthConfig.allowedOrgs], each org membership), then discards the token: none is kept.
+ *   [SimGithubAuthConfig.allowedOrgs], each org membership; for [SimGithubAuthConfig.repository],
+ *   the account's permissions on it), then discards the token: none is kept.
  * - **The session:** `login` and an expiry, HMAC-SHA256-signed with the cookie secret, in an
  *   `HttpOnly`, `SameSite=Lax` cookie. Over HTTPS its name is `__Host-`, so no sibling `*.coo.ee`
  *   host can plant one, and it is `Secure`.
@@ -204,15 +219,37 @@ class SimGithubAuth(
   private fun admitted(token: String): String? {
     val user = Json.parseToJsonElement(api(token, "/user").second) as JsonObject
     val login = (user["login"] as? JsonPrimitive)?.contentOrNull ?: return null
-    if (config.allowedUsers.isEmpty() && config.allowedOrgs.isEmpty()) return login
-    if (config.allowedUsers.any { it.equals(login, ignoreCase = true) }) return login
-    for (org in config.allowedOrgs) {
+    val listed = config.allowedUsers.isNotEmpty() || config.allowedOrgs.isNotEmpty()
+    if (listed && !listed(token, login)) return null
+    config.repository?.let { if (!hasRepositoryAccess(token, it)) return null }
+    return login
+  }
+
+  private fun listed(token: String, login: String): Boolean {
+    if (config.allowedUsers.any { it.equals(login, ignoreCase = true) }) return true
+    return config.allowedOrgs.any { org ->
       val (status, body) = api(token, "/user/memberships/orgs/$org")
-      if (status != 200) continue
-      val state = ((Json.parseToJsonElement(body) as? JsonObject)?.get("state") as? JsonPrimitive)
-      if (state?.contentOrNull == "active") return login
+      val state =
+        ((Json.parseToJsonElement(body) as? JsonObject)?.get("state") as? JsonPrimitive)?.takeIf {
+          status == 200
+        }
+      state?.contentOrNull == "active"
     }
-    return null
+  }
+
+  /**
+   * Write on a public [repository], any grant on a private one; no for anything unreadable or
+   * without a `permissions` block, the safe side.
+   */
+  private fun hasRepositoryAccess(token: String, repository: String): Boolean {
+    val (status, body) = api(token, "/repos/$repository")
+    if (status != 200) return false
+    val repo = Json.parseToJsonElement(body) as? JsonObject ?: return false
+    val permissions = repo["permissions"] as? JsonObject ?: return false
+    fun granted(name: String) = (permissions[name] as? JsonPrimitive)?.contentOrNull == "true"
+    val write = granted("admin") || granted("maintain") || granted("push")
+    val private = (repo["private"] as? JsonPrimitive)?.contentOrNull == "true"
+    return write || (private && (granted("triage") || granted("pull")))
   }
 
   private fun api(token: String, path: String): Pair<Int, String> {
