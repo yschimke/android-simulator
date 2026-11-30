@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/yschimke/android-simulator/compare/v0.11.0...v0.12.0) (2026-11-30)
+
+
+### Features
+
+* **render-run:** run render daemons in a jailed guest over one socket ([#195](https://github.com/yschimke/android-simulator/issues/195)) ([d682e1b](https://github.com/yschimke/android-simulator/commit/d682e1b3ccadb88f2724a711aa3b86df436d8199))
+* **simulator-service:** feed an app from a GitHub repository's releases, with a version selector ([#196](https://github.com/yschimke/android-simulator/issues/196)) ([4c30ebe](https://github.com/yschimke/android-simulator/commit/4c30ebebd0f6ecdfc1579a351c34ba85c97cc602))
+* **simulator-service:** responders, scenarios, and the end-to-end test in CI ([#194](https://github.com/yschimke/android-simulator/issues/194)) ([7105287](https://github.com/yschimke/android-simulator/commit/710528778e7ff200f6f06e4fbd3ae2e79ffaeb27))
+
+
+### Bug Fixes
+
+* **render-run:** replace non-file sync targets; batch have queries ([#198](https://github.com/yschimke/android-simulator/issues/198)) ([451516c](https://github.com/yschimke/android-simulator/commit/451516c11ec89d2284c7baf22e3e1c986a90a3c8))
+
 ## [0.11.0](https://github.com/yschimke/android-simulator/compare/v0.10.1...v0.11.0) (2026-11-30)
 
 
