@@ -1,0 +1,172 @@
+package ee.schimke.composeai.simulator.service
+
+import java.io.File
+
+/**
+ * What `simulator-service` runs with, read once from its environment (`SIM_*`). Secrets are read
+ * the Docker-secret way too (`NAME_FILE`, [readSecret]) so a deployment can keep them out of the
+ * process's environment, which a same-user child could otherwise read.
+ *
+ * It fails closed: no admin token, an unparseable setting, or a sandbox that cannot run here is an
+ * error at startup, never a quietly weaker service. Running apps unsandboxed takes two settings,
+ * `SIM_SANDBOX=none` and `SIM_ALLOW_UNSANDBOXED=1`, for a host whose every app its operator built.
+ */
+data class SimulatorServiceConfig(
+  /**
+   * `sim-run`'s socket: for the web service, run simulators there instead of in this process; for
+   * `simulator-service runner`, where to listen.
+   */
+  val runnerSocket: File?,
+  val host: String,
+  val port: Int,
+  /** The registry (`apps/`), the simulators' state (`state/`) and the embed key. */
+  val stateDir: File,
+  /** The operator's token, on every `/admin/simulator/…` route. */
+  val adminToken: String,
+  /** The android-simulator distribution; null finds it as the launcher does. */
+  val simulatorHome: File?,
+  /** Run every simulator JVM in bubblewrap; false only with [allowUnsandboxed]. */
+  val sandboxed: Boolean,
+  /** The apps' network: null is none at all; otherwise the jail's proxy, to these hosts. */
+  val allowHosts: Set<String>?,
+  val maxSessions: Int?,
+  val memoryBudgetMb: Long?,
+  val maxHeap: String?,
+  /** Robolectric's provisioned `android-all` directory, which a jail cannot download into. */
+  val robolectricDepsDir: File?,
+  /**
+   * Whether the service is behind a proxy it trusts to append the visitor's address to
+   * `X-Forwarded-For` (the edge Caddy): per-address limits then key on the visitor, not the proxy.
+   */
+  val trustForwarded: Boolean,
+  /** GitHub sign-in, for apps whose access is `signed-in`; null admits only the operator. */
+  val github: SimGithubAuthConfig?,
+) {
+  override fun toString(): String =
+    "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
+      "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
+      "signIn=${github != null})"
+
+  companion object {
+    const val MIN_ADMIN_TOKEN_CHARS = 32
+
+    /** What `sim-run` must never be given: every secret the web service holds. */
+    val RUNNER_FORBIDDEN: List<String> =
+      listOf("SIM_ADMIN_TOKEN", "SIM_GITHUB_CLIENT_SECRET", "SIM_GITHUB_COOKIE_SECRET")
+
+    /** Reads the configuration; throws [IllegalArgumentException] naming what is wrong. */
+    fun fromEnv(
+      env: Map<String, String> = System.getenv(),
+      defaultStateDir: () -> File = {
+        ee.schimke.composeai.io.composeAiCacheDir("simulator-service")
+      },
+      /**
+       * Read for `simulator-service runner` (`sim-run`): no admin token or sign-in, and any secret
+       * set is refused, since this is the process that runs app code.
+       */
+      runner: Boolean = false,
+    ): SimulatorServiceConfig {
+      fun value(name: String): String? = env[name]?.trim()?.takeIf { it.isNotEmpty() }
+      fun secret(name: String): String? = readSecret(name, env)
+      fun int(name: String, range: IntRange): Int? =
+        value(name)?.let {
+          val n = requireNotNull(it.toIntOrNull()) { "$name is a number, not $it" }
+          require(n in range) { "$name is ${range.first}..${range.last}, not $n" }
+          n
+        }
+
+      val runnerSocket = value("SIM_RUNNER_SOCKET")?.let(::File)
+      if (runner) {
+        requireNotNull(runnerSocket) { "simulator-service runner needs SIM_RUNNER_SOCKET" }
+        val secrets = RUNNER_FORBIDDEN.filter {
+          env.containsKey(it) || env.containsKey(it + "_FILE")
+        }
+        require(secrets.isEmpty()) {
+          "the runner runs app code and holds no secret; unset ${secrets.joinToString(", ")}"
+        }
+      }
+      val adminToken =
+        if (runner) ""
+        else
+          requireNotNull(secret("SIM_ADMIN_TOKEN")) {
+            "SIM_ADMIN_TOKEN (or SIM_ADMIN_TOKEN_FILE) is required: the operator's token"
+          }
+      require(runner || adminToken.length >= MIN_ADMIN_TOKEN_CHARS) {
+        "SIM_ADMIN_TOKEN must be at least $MIN_ADMIN_TOKEN_CHARS characters"
+      }
+      val sandbox = value("SIM_SANDBOX") ?: "bwrap"
+      require(sandbox in setOf("bwrap", "none")) { "SIM_SANDBOX is bwrap or none, not $sandbox" }
+      if (sandbox == "none") {
+        require(value("SIM_ALLOW_UNSANDBOXED") == "1") {
+          "SIM_SANDBOX=none runs every app's code as this service's user: set " +
+            "SIM_ALLOW_UNSANDBOXED=1 too, and only where the operator built every app"
+        }
+      }
+      val network = value("SIM_NETWORK") ?: "none"
+      require(network in setOf("none", "proxy")) { "SIM_NETWORK is none or proxy, not $network" }
+      val allowHosts =
+        value("SIM_ALLOW_HOSTS")
+          ?.split(',')
+          ?.map { it.trim().lowercase() }
+          ?.filter { it.isNotEmpty() }
+          ?.toSet()
+          .orEmpty()
+      if (network == "proxy") {
+        // An empty list would let the proxy reach every public host; say which, or say none.
+        require(allowHosts.isNotEmpty()) { "SIM_NETWORK=proxy needs SIM_ALLOW_HOSTS" }
+        require(allowHosts.all { HOST.matches(it) }) {
+          "SIM_ALLOW_HOSTS are host names, comma-separated"
+        }
+      } else {
+        require(allowHosts.isEmpty()) { "SIM_ALLOW_HOSTS is for SIM_NETWORK=proxy" }
+      }
+      val clientId = value("SIM_GITHUB_CLIENT_ID")?.takeUnless { runner }
+      val github = clientId?.let {
+        SimGithubAuthConfig(
+          clientId = it,
+          clientSecret =
+            requireNotNull(secret("SIM_GITHUB_CLIENT_SECRET")) {
+              "SIM_GITHUB_CLIENT_ID needs SIM_GITHUB_CLIENT_SECRET (or _FILE)"
+            },
+          cookieSecret =
+            requireNotNull(secret("SIM_GITHUB_COOKIE_SECRET")) {
+              "SIM_GITHUB_CLIENT_ID needs SIM_GITHUB_COOKIE_SECRET (or _FILE), this service's " +
+                "own: never another host's"
+            },
+          publicUrl =
+            requireNotNull(value("SIM_PUBLIC_URL")) {
+              "SIM_GITHUB_CLIENT_ID needs SIM_PUBLIC_URL, where GitHub returns to"
+            },
+          allowedUsers = list(value("SIM_GITHUB_ALLOWED_USERS")),
+          allowedOrgs = list(value("SIM_GITHUB_ALLOWED_ORGS")),
+        )
+      }
+      return SimulatorServiceConfig(
+        runnerSocket = runnerSocket,
+        host = value("SIM_HOST") ?: "0.0.0.0",
+        port = int("SIM_PORT", 1..65535) ?: 8080,
+        stateDir = value("SIM_STATE_DIR")?.let(::File) ?: defaultStateDir(),
+        adminToken = adminToken,
+        simulatorHome = value("SIM_SIMULATOR_HOME")?.let(::File),
+        sandboxed = sandbox == "bwrap",
+        allowHosts = if (network == "proxy") allowHosts else null,
+        maxSessions = int("SIM_MAX_SESSIONS", 1..99),
+        memoryBudgetMb =
+          value("SIM_MEMORY_BUDGET_MB")?.let {
+            val mb = requireNotNull(it.toLongOrNull()) { "SIM_MEMORY_BUDGET_MB is a number" }
+            require(mb >= 512) { "SIM_MEMORY_BUDGET_MB is at least 512" }
+            mb
+          },
+        maxHeap = value("SIM_MAX_HEAP"),
+        robolectricDepsDir = value("SIM_ROBOLECTRIC_DEPS_DIR")?.let(::File),
+        trustForwarded = value("SIM_TRUST_FORWARDED") == "1",
+        github = github,
+      )
+    }
+
+    private val HOST = Regex("""[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+""")
+
+    private fun list(raw: String?): Set<String> =
+      raw?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+  }
+}

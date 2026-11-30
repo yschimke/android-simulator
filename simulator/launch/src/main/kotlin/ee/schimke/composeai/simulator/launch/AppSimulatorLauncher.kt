@@ -279,9 +279,9 @@ public interface AppSimulatorSession : AutoCloseable {
 
 /**
  * Launches the Robolectric simulator on registered APKs in this process's own children — a phone, a
- * watch, or both paired — for a host that drives it (the preview server's simulator sessions)
- * rather than going through the `android-simulator` binary. One simulator JVM per device and no
- * launcher JVM: the CLI's own costs about 85 MB a session.
+ * watch, or both paired — for a host that drives it (`simulator-service`'s sessions) rather than
+ * going through the `android-simulator` binary. One simulator JVM per device and no launcher JVM:
+ * the CLI's own costs about 85 MB a session.
  *
  * What it shares with the CLI: the converted-APK cache (`<cache>/composeai/simulator/`, keyed by
  * APK content and converter, so a conversion either makes serves the other), the converter's

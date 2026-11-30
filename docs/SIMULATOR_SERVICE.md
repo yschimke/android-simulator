@@ -1,0 +1,337 @@
+# Running registered APKs in the simulator: sessions, cost, and embedding
+
+## Decision
+
+The service runs operator-registered Android apps in this Robolectric simulator and
+streams them to a browser as interactive sessions: a **phone**, a **watch**, or **both paired** over
+the simulated Wearable Data Layer. A person drives a session on this server's page
+(`/simulator/<app>`, linked from `/`, which lists the apps the visitor may run and offers sign-in),
+an agent drives it over REST, and a third-party site can **embed** it in an iframe and script it
+with `postMessage`.
+
+It is **its own service**, `simulator-service` (`:simulator-service`, `simulator/service/` in this
+repository, released with the simulator), not part of the preview server: a registered app's code
+runs on the host that serves it, and the preview server holds the watch-face signing key, the OAuth
+and cookie secrets and every admin token. The service shares no process, volume, code or secret
+with it. It depends only on `:simulator-launch`, Ktor and its own GitHub sign-in (`SimGithubAuth`:
+its own GitHub App, an allowlist of accounts or organizations, a `__Host-` session cookie signed
+with its own secret; `checkSimulatorServiceBoundary` keeps the CLI and the preview server's modules
+off its classpath), and runs every child JVM in `simulator-launch`'s
+`AppSimulatorSandbox`; it refuses to start where the jail cannot run (`SIM_SANDBOX=none` with
+`SIM_ALLOW_UNSANDBOXED=1` is the only way round it). Its settings are `SIM_*`
+(`SimulatorServiceConfig`); where it is deployed is [design/SIMULATOR_BUILD_PUBLISHING.md](design/SIMULATOR_BUILD_PUBLISHING.md#where-it-runs-one-box-a-guest-vm-on-it).
+
+It runs as **two processes**, so that what runs app code holds no secret:
+
+- **`sim-web`** (`simulator-service`, with `SIM_RUNNER_SOCKET` set): the pages, the REST API and
+  sockets, the session pool, sign-in and the admin token. It never starts a simulator, a converter
+  or a jail, and never reads an APK beyond sending its bytes.
+- **`sim-run`** (`simulator-service runner`): the launcher and its jail, the converted-APK cache,
+  and a store of the APKs `sim-web` sent it, each kept only once its SHA-256 matches the hash it
+  was sent as. It refuses to start if given `SIM_ADMIN_TOKEN` or a GitHub secret. It runs as
+  another user, and answers on one Unix socket readable only by its user and group
+  (`RemoteSimulatorRuntime` ↔ `SimulatorRunner`, length-prefixed JSON frames capped at 16 MB).
+  Every session belongs to the connection that started it and ends with it.
+
+A jail escape, or a hostile app that takes `sim-run` down, lands in a process with none of the
+secrets, which restarts; `sim-web` sees its sessions end. Without `SIM_RUNNER_SOCKET`, one process
+does both, for development.
+
+Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `SimulatorControlPolicy.kt`
+(what a client may send), `SimulatorRuntime.kt` (the launcher and its jail), `SimulatorSessions.kt`
+(the pool: lifecycle, capacity, idle tiers, embed tokens), `ServeSimulatorRoutes.kt` (HTTP +
+socket), `ServeSimulatorPage.kt` (the viewer), `SimulatorServiceMain.kt` (the service).
+
+## How the server reaches the simulator
+
+The server starts simulators itself, through `AppSimulatorLauncher` in
+[`yschimke/android-simulator`](https://github.com/yschimke/android-simulator)'s published
+`ee.schimke.composeai:simulator-launch` (`LauncherSimulatorRuntime`): one simulator JVM per device
+and no CLI JVM between them, which saved about 85 MB a session over running
+`compose-preview android-simulator --control stdio`. The launcher converts and caches each APK by
+content (the CLI's cache and stamp), runs the two JVMs of a pair over a Data Layer hub, and answers
+each device's commands by id. Its command vocabulary is the simulator's own ([SIMULATOR.md](SIMULATOR.md)
+there); none of it is restated here.
+
+It runs from an `android-simulator` distribution: `simulator.home`, else `ANDROID_SIMULATOR_HOME`,
+else the image's `/opt/android-simulator`. The image lays that out as links to its own
+`lib-simulator/`, `lib-dex2jar/` and `lib-daemon-android/`, so nothing is shipped twice and the
+simulator runs on the very jars the watch-face renderer does. Converted APKs are cached under the
+state directory, the one path a jailed converter can write.
+
+Every child JVM, the converter's and each simulator's, gets a **clean environment** (`PATH`, `HOME`,
+`LANG`, `TZ`, `JAVA_HOME`, `ANDROID_HOME`), through the launcher's `AppSimulatorHost.processBuilder`:
+the server's holds operator secrets, and the app can read its own environment.
+
+## Security model
+
+Robolectric is not a sandbox: the app's code runs in an ordinary JVM on this host. Four lines follow:
+
+1. **Only registered APKs run.** A session names an app id, never an APK. `PUT
+   /admin/simulator/apps/{app}/apks/{phone|watch}` is the operator token's alone. The registry checks
+   the APK (a zip with a binary manifest and dex), refuses a watch app in the phone slot and the
+   reverse, and warns when a pair's packages differ (the Data Layer delivers only between the same
+   package, on a device and in the simulator).
+2. **Clients send an allowlist, never the raw channel.** The simulator's own control channel writes
+   and reads host files (`screenshot path`, `files`, `pick files`, `update apk`, `snapshotData`),
+   runs `shell`, and exits on `quit`. `SimulatorControlPolicy` forwards a command only when it names
+   it for the caller's tier, with only the arguments named for it, each type- and range-checked; no
+   kept argument is a host path. Viewers (a page, an embed) get input and reading what is on screen;
+   the operator tier (the admin token, an agent testing the app) adds app and device state:
+   permissions, network, `startActivity`, notifications, logcat dumps, the Data Layer, battery,
+   location, and Bluetooth devices (peripherals with a GATT server, headphones, RFCOMM). Results and events pass through `redact`, which drops path-valued keys and any string
+   naming a host directory; viewers see only listed events and fields.
+3. **A session is a capability.** Its 32-byte secret, returned only to its starter, is required by
+   its socket and every per-session route, whatever else the route checks.
+4. **Optional jail.** `simulator.sandbox` takes the playground's profiles (`unshare`, `bwrap`,
+   `systemd`, `strict`, `custom:`) and wraps the CLI process tree in it, with the state directory the
+   one writable path (the CLI's home and conversion cache, so conversions persist). The argv and
+   environment are built and unit-checked; **a jailed simulator has not been run end to end yet** —
+   rehearse it on the deployment before relying on it.
+
+Access to start a session, per app (`config.access`): `operator` (default) or `signed-in` (any
+signed-in account, viewer tier). Embeds are governed by `config.embed` alone (below).
+
+## The session protocol
+
+`POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` → `201` with `sessionId`,
+`secret`, `socketPath`, `statusPath`, `commandPath`, `screenshotPath`. Then:
+
+- Socket `…/sessions/{id}/ws?secret=…`. Server → client: `stage` (queued with `queueAhead`,
+  starting, converting, booting, live, paused, hibernated, failed), `lane` when live (devices with
+  their display size and `round`, `launcher`, the commands this tier may send), `frame` per device
+  (`composeai-stream/1`'s frame plus `device`, only when the picture changed), `event`, `result`,
+  `ended`. Client → server: `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,
+  "device":"watch"}`; with an `id` it is answered), `visibility`, `wake`, `requestFrame`.
+- `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
+- `GET …/screenshot?device=watch`: the current PNG.
+
+The viewer streams a drag as `touch down/move/up` (moves coalesced to one per animation frame),
+turns the wheel into the watch crown (`rotary`) or a phone swipe, typing into `text` and editing keys
+into `key`, and shows Back, Home (with a launcher), Rotate (phone) and crown and side button (watch).
+
+## Cost: measured
+
+On the released CLI 2.104.0, a 4-core, 16 GB sandbox, Java 21, hand-built test apps (a phone app, a
+watch app, and a phone + watch pair using `play-services-wearable` `MessageClient`). Server path
+numbers come from `SimulatorE2ETest`, then on the CLI (the pool's own `/proc` meter,
+[`evidence/simulator/e2e-results.json`](../evidence/simulator/e2e-results.json)); the breakdown and
+concurrency rows from a harness on the CLI directly.
+
+| | Ready | RSS | Idle CPU | Paused CPU | Wake from pause | Wake from hibernation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Phone | 5.2–5.8 s | 528–610 MB | 10–15% of a core | **0** | 53 ms | 5.8 s |
+| Watch | 5.0 s | 540–590 MB | 8–10% | **0** | 39 ms | 5.6 s |
+| Paired | 7.0–8.0 s | 1.0–1.06 GB | 16–21% | **0** | 61 ms | 8.6 s |
+
+- **Where the memory is**: the CLI's own JVM ~85 MB; each simulator JVM ~455 MB for a trivial app,
+  and `--max-heap 512m` does not lower it — it is Robolectric's native and class-metadata footprint,
+  not heap. Real Compose apps add several hundred MB (the CLI's docs cite ~1 GB for Confetti).
+- **A viewer at 4 fps** costs ~10 more points of a core per device (20% phone), screenshots 30–50 ms
+  p95, ~15–25 KB PNGs for these screens.
+- **Four phones at once on 4 cores**: steady state scales linearly (each 0.2 core at 4 fps, latency
+  unchanged), but **booting together took 12.5 s each instead of 5 s**, and one first tap took
+  0.9 s. Boots, not running sessions, are what contend.
+- First conversion of an APK is a one-off per build (0.3 s here; ~40 s for a large app); cached by
+  content across sessions and restarts.
+
+So a session open in a browser but unused costs memory, never CPU, once paused; and memory is the
+resource that bounds a host.
+
+## Cost: what the pool does with it
+
+- **Boots are queued**, `maxConcurrentBoots` (half the cores) at a time; the rest wait as `queued`,
+  shown with their position.
+- **Admission is by memory**, not count: each running session is charged its measured RSS (or, before
+  the first sample, the running average for that app and mode, seeded at 900 / 800 / 1700 MB), against
+  `simulator.memoryBudgetMb` (default half the machine). `simulator.maxSessions` (default 8) is a
+  ceiling on top. An app larger than the whole budget is refused up front.
+- **Idle is tiered**:
+  1. *Live*: frames are pulled only while a page is visible, at an adaptive rate — every 100 ms for
+     2 s after input, 300 ms to 15 s, then 1 s — and deduplicated, one screenshot per device however
+     many viewers.
+  2. *Paused* (`SIGSTOP` of the tree): when no page has shown it for 10 s, or nobody has touched it
+     for 2 minutes. **0% CPU**, memory kept, back in ~50 ms on any input or when the page shows
+     again. Never while a command is running.
+  3. *Hibernated*: when memory is short for a new or waking session, the least recently used paused
+     session nobody is looking at saves each device's top activity state (`savedState`) and its
+     process ends. The next touch re-queues it, boots it (~6–9 s) and recreates the activity from that
+     state: what `rememberSaveable`, `onSaveInstanceState` and `SavedStateHandle` hold comes back;
+     `ViewModel`s and in-memory state do not, as after process death on a device.
+  4. *Ended*: no input for 10 minutes, past the app's `maxSessionMinutes`, or no viewer and no request
+     for 60 s.
+- **Fairness**: an owner holds at most two sessions (a new one replaces their oldest: a reload, a
+  second tab); an embedded app at most its `maxConcurrentSessions`; each client address six embed
+  starts per ten minutes; the queue eight.
+- **Sharing**: the conversion cache and `android-all` are shared on disk; frames are shared between
+  every viewer of a session.
+- `GET /admin/simulator/capacity` reports budget, charged memory, running / live / booting / paused /
+  hibernated / queued counts, total CPU and the per-app estimates; `GET /admin/simulator/sessions`
+  each session's RSS, CPU, pauses and hibernations.
+
+**Capacity, worked**: a 16 GB, 4-core host lending the simulator 8 GB holds about 13 trivial or 8 real
+phone sessions, or 4–7 pairs, *at once*; CPU allows ~20 actively viewed phones. With pausing and
+hibernation, many more can be *open*: the budget bounds the running ones, and an idle tab costs a
+hibernated session's bookkeeping until touched. A popular public instance should size memory for its
+concurrently *active* users and let hibernation absorb the rest, at the cost of a ~6–9 s wake.
+
+## Embedding in other pages
+
+`/simulator/embed/{app}` is the same viewer, framed by other sites under three controls:
+
+1. **The app opts in** with its exact parent origins: `config.embed = {enabled, origins:
+   ["https://docs.example.com"], anonymous, maxSessionMinutes (default 5), maxConcurrentSessions}`.
+   The page sets its own CSP with `frame-ancestors <origins>` (and `connect-src 'self'`,
+   `form-action 'none'`), so only those origins can frame it; the edge's `X-Frame-Options` skips this
+   path.
+2. **Who may start**: with `anonymous: false` (default) the embedding site's *backend* mints a
+   short-lived HMAC token with the admin token — `POST /admin/simulator/apps/{app}/embed-tokens
+   {"ttlSeconds":900}` → `{token, embedPath}` — and renders the iframe with it; the token is bound to
+   the app, expires (≤ 1 h), and leaves the iframe's address bar on load. With `anonymous: true`
+   anyone viewing an allowed page may start one, bounded by the per-app concurrency, the per-address
+   rate and the short lifetime.
+3. **Viewer tier only**: an embed never gets operator commands.
+
+The embed shows a **Run** button rather than booting on load, so a page view costs nothing until
+someone asks. Its parent may script it, from its listed origin only:
+
+```js
+const sim = document.querySelector('iframe');   // src: https://server/simulator/embed/demo?token=…&mode=watch
+sim.contentWindow.postMessage({target: 'compose-preview-simulator', type: 'start', mode: 'watch'}, origin);
+sim.contentWindow.postMessage({target: 'compose-preview-simulator', type: 'command', id: 1,
+                               cmd: 'tap', args: {text: 'TAP ME'}}, origin);
+window.addEventListener('message', (e) => { /* e.data.source === 'compose-preview-simulator':
+  ready, stage, lane, event, result {id, ok, result|error}, ended */ });
+```
+
+That is enough for docs that walk a reader through an app ("tap Sign in"), or a store page that
+offers "try it".
+
+![The viewer driving a phone app: taps and typed text](../evidence/simulator/viewer-phone.png)
+
+![A paired session: the phone's tap reaches the watch over the Data Layer](../evidence/simulator/viewer-paired.png)
+
+![A page on another origin embedding the watch and tapping it by postMessage](../evidence/simulator/embed-watch.png)
+
+## Findings for compose-ai-tools
+
+- A `tap` issued right after a paired boot, while the app's `getConnectedNodes()` task is still
+  pending, waited the full command timeout (60 s): the CLI's settle waits on the app's pending GMS
+  task. Waiting for the phone's Data Layer to list its peer first avoids it.
+- `find` matches whole texts only; a substring or regex selector would help agents.
+- Density: each session pays an ~85 MB CLI JVM, and each simulator JVM ~455 MB of mostly class
+  metadata. A render-host `AppSimulatorLauncher` (as `DwfSimulatorLauncher` is for watch faces) would
+  remove the former; an AppCDS archive of the simulator classpath could share much of the latter
+  between JVMs and shorten boots.
+
+## Test devices, responders and scripts
+
+Three features let a session show more than an app on an empty device. Fixtures are built. The
+other two are designed here and not built yet. All three reuse one check: every command they send
+goes through `SimulatorControlPolicy`, at a stated tier, exactly as if a client had sent it.
+Nothing they carry is code, and nothing reaches the host.
+
+### Fixtures: the devices and data a session starts with (built)
+
+An app's `fixture` (the field of the config body `PUT /admin/simulator/apps/{app}` takes) is the
+simulator's own `--state` document. Every key but `devices` is a control command, and its value is that command's arguments:
+one object, or a list applied in order. A fixture written for `android-simulator --state` works
+here:
+
+```json
+{
+  "battery": {"level": 9},
+  "bluetooth": [
+    {"op": "connect", "address": "00:11:22:33:44:55", "name": "Pixel Buds", "battery": 80},
+    {"op": "advertise", "address": "C0:FF:EE:00:00:01", "name": "HRM", "serviceUuids": ["180D"],
+     "gatt": {"services": [{"uuid": "180D", "characteristics": [
+       {"uuid": "2A37", "properties": ["read", "notify"], "value": "0048"}]}]}}
+  ],
+  "devices": {"watch": {"battery": {"level": 15}}}
+}
+```
+
+- **What it may hold:** device state only (`SimulatorFixture.COMMANDS`). That covers Bluetooth,
+  battery, location, network, permissions, notifications, the Data Layer's capabilities, time zone,
+  font scale, qualifiers and the clipboard. Input and screen-reading commands are refused.
+- **How it is checked:** each step is checked as an operator command. That adds `bluetooth` to the
+  operator tier, with:
+  - addresses, UUIDs and the `op` set checked;
+  - advertising data, manufacturer data and service data as bounded maps;
+  - a GATT spec's services, characteristics and properties;
+  - byte values as hex, `{text}`, `{base64}` or a 0–255 array, at most 512 bytes.
+
+  It is checked when stored, against both devices, and again when a session starts.
+- **Order:** the shared sections run on each device of the session, then the device's own section
+  under `devices`. A paired app's watch can carry its own headphones or battery level.
+- **When it runs:** once every device reports `ready`, before a hibernated session's screens are
+  restored and before the session goes live. A woken session gets the fixture again, since its new
+  simulator starts with none of it.
+- **If a step fails:** the session fails with `simulator_fixture_failed`, naming the step, with the
+  simulator's reason redacted. This matches `--state`, which stops a launch on a failing command
+  rather than starting with a silently different device.
+- **Limits:** 64 steps and 64 KB.
+
+### Responders: scripted answers from a test device (designed)
+
+A fixture puts a device in range, but something must play it. On the CLI that is the agent, or a
+**peer**: an arbitrary process given the device's events. A peer is code the publisher chose, so
+the service doesn't run one. Instead, `config.responders` is a list of declarative rules that
+sim-web evaluates against the session's events:
+
+```json
+{"on": {"event": "gatt", "op": "write", "address": "C0:FF:EE:00:00:01", "characteristic": "2A39",
+        "value": "01"},
+ "send": [{"cmd": "bluetooth", "op": "notify", "address": "C0:FF:EE:00:00:01",
+           "characteristic": "2A37", "value": "0050"}],
+ "delayMs": 200}
+```
+
+- **`on`** matches an event's fields exactly. The allowed fields are `event`, `op`, `address`,
+  `characteristic`, `socket`, and `value` as bytes, with a prefix match allowed.
+- **`send`** is fixture-style steps, checked the same way when stored.
+- **`delayMs`** is bounded.
+- **Limits:**
+  - at most 32 rules;
+  - at most 8 sends per match;
+  - a rate limit per session, so two rules can't feed each other forever;
+  - no state beyond an optional `once`.
+
+That covers a heart-rate monitor answering a control-point write, headphones answering an HFP AT
+command over RFCOMM, or a serial device echoing. Anything that needs real logic stays a CLI peer
+until a jailed peer exists. A jailed peer would run in the guest beside its app, under the same
+bubblewrap profile, and is not planned.
+
+### Scripts: running a scenario against a session (designed)
+
+The simulator's `--scenario` format already has steps: control commands, `tap: <label>`, `waitFor`
+a label or an event, `expect` and snapshots, with groups and includes. Its runner, `ScenarioRunner`,
+is in the CLI, which sim-run does not use.
+
+The plan:
+
+1. **Move the step interpreter into `simulator-launch`**, so the CLI and this service run one format.
+2. **Run it in sim-web,** against a live session. `POST …/sessions/{id}/scenario` with the document
+   returns a `report.json` and the snapshots, as the CLI writes them. Each step that becomes a
+   command is checked by the policy at the caller's tier:
+   - a viewer's script may only tap, type, wait and read;
+   - the operator's may also set device state.
+3. **Refuse what touches the host:** `shell`, `files`, `peer`, `pick files`, the browser's host
+   mode, `include` of a file (only the document's own `groups`), and any step the policy doesn't
+   name.
+4. **Bound a run:** its steps, its total time (within the session's lifetime) and its snapshots.
+
+This serves a "run this script" control on a session, and later a publisher's headless check of a
+published build.
+
+### Paired phone and watch apps
+
+Already supported: an app with both APKs offers the `paired` mode, which runs both simulators joined
+by the simulated Wearable Data Layer (the hubs on Unix sockets inside sim-run's jail). Both APKs must
+share a package name. A fixture's `devices` section sets each one up on its own.
+
+## Not done
+
+- Jailed runs end to end (above).
+- Hibernation keeps state in memory: a server restart ends every session.
+- Audio, camera and sensors are whatever the simulator offers; the viewer shows the screen only.

@@ -1,0 +1,294 @@
+package ee.schimke.composeai.simulator.service
+
+import java.io.File
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.io.TempDir
+
+/**
+ * `sim-web` and `sim-run` over a real Unix socket: the runner holds the simulators, the web side
+ * holds only the socket, and a session never outlives the connection that started it.
+ */
+class SimulatorRunnerTest {
+
+  @TempDir lateinit var dir: Path
+
+  private val closeables = mutableListOf<AutoCloseable>()
+
+  @AfterTest
+  fun cleanUp() {
+    closeables.reversed().forEach { runCatching { it.close() } }
+  }
+
+  private fun <T : AutoCloseable> T.closing(): T = also { closeables += it }
+
+  private val fake = FakeSimulatorRuntime(roots = listOf("/srv/sim-run"))
+
+  /** A short path: a Unix socket's is at most about 108 bytes, and @TempDir's can be long. */
+  private val socket: File by lazy {
+    Files.createTempDirectory(Path.of("/tmp"), "sr")
+      .toFile()
+      .also { it.deleteOnExit() }
+      .resolve("run.sock")
+  }
+
+  private fun runner() =
+    SimulatorRunner(fake, apkStore = dir.resolve("store").toFile(), onLog = {})
+      .serve(socket)
+      .closing()
+
+  private fun apk(name: String = "app.apk"): File =
+    dir.resolve(name).toFile().apply { writeBytes(SimulatorFixtures.phoneApk()) }
+
+  private fun launch(apk: File, id: String = "s1") =
+    SimulatorLaunch(
+      sessionId = id,
+      mode = SimulatorMode.PHONE,
+      apks = mapOf(SimulatorDevice.PHONE to apk),
+      network = "offline",
+      launcher = false,
+    )
+
+  @Test
+  fun `a session runs in the runner, with its events, commands and controls`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    assertEquals(SimulatorRuntime.Availability.Ready, web.availability())
+    assertEquals(listOf("/srv/sim-run"), web.hostRoots(), "the runner's roots, for redaction")
+    val events = LinkedBlockingQueue<Pair<SimulatorDevice, JsonObject>>()
+    val apk = apk()
+    val process = web.start(launch(apk)) { device, event -> events += device to event }
+    val (device, ready) = assertNotNull(events.poll(10, TimeUnit.SECONDS))
+    assertEquals(SimulatorDevice.PHONE, device)
+    assertEquals("ready", ready["event"]!!.jsonPrimitive.content)
+    // The runner ran it, from its own copy of the APK, verified by content.
+    val started = fake.launches.single()
+    assertEquals(
+      apk.readBytes().toList(),
+      started.apks.getValue(SimulatorDevice.PHONE).readBytes().toList(),
+    )
+    assertTrue(
+      started.apks.getValue(SimulatorDevice.PHONE).path.startsWith(dir.resolve("store").toString()),
+    )
+    val answer = process.command(SimulatorDevice.PHONE, buildJsonObject { put("cmd", "info") })
+    assertEquals("com.example.phone", answer!!.jsonObject["package"]!!.jsonPrimitive.content)
+    process.pause()
+    assertTrue(fake.processes.single().paused)
+    process.resume()
+    assertFalse(fake.processes.single().paused)
+    assertEquals(listOf("boom at /srv/simulator/state/log"), process.stderrTail())
+    assertTrue(process.alive)
+    process.close()
+    assertTrue(fake.processes.single().closed)
+    assertFalse(process.alive)
+  }
+
+  @Test
+  fun `a command the simulator refuses is refused on the web side too`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val process = web.start(launch(apk())) { _, _ -> }
+    fake.processes.single().closed = true
+    assertFailsWith<SimulatorCommandException> {
+      process.command(SimulatorDevice.PHONE, buildJsonObject { put("cmd", "info") })
+    }
+  }
+
+  @Test
+  fun `an exit in the runner ends the session on the web side`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val process = web.start(launch(apk())) { _, _ -> }
+    fake.processes.single().closed = true
+    val deadline = System.currentTimeMillis() + 10_000
+    while (process.alive && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    assertFalse(process.alive)
+  }
+
+  @Test
+  fun `sessions end when the web side's connection does`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {})
+    val process = web.start(launch(apk())) { _, _ -> }
+    web.close()
+    assertFalse(process.alive)
+    val deadline = System.currentTimeMillis() + 10_000
+    while (!fake.processes.single().closed && System.currentTimeMillis() < deadline) {
+      Thread.sleep(50)
+    }
+    assertTrue(fake.processes.single().closed, "nothing outlives the sim-web that started it")
+  }
+
+  @Test
+  fun `an APK is kept only when its bytes are the SHA-256 they were sent as`() {
+    runner()
+    // A file named for one SHA-256 that holds other bytes: the runner refuses it.
+    val liar =
+      dir.resolve("0".repeat(64) + ".apk").toFile().apply {
+        writeBytes(SimulatorFixtures.phoneApk())
+      }
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val refused = assertFailsWith<SimulatorCommandException> { web.start(launch(liar)) { _, _ -> } }
+    assertTrue("SHA-256" in refused.message!!, refused.message)
+    assertTrue(fake.launches.isEmpty())
+    assertFalse(dir.resolve("store/" + "0".repeat(64) + ".apk").toFile().exists())
+  }
+
+  @Test
+  fun `the runner refuses what is not a request it knows`() {
+    runner()
+    SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
+      channel.connect(UnixDomainSocketAddress.of(socket.toPath()))
+      val out = java.io.DataOutputStream(RunnerWire.output(channel))
+      val input = java.io.DataInputStream(RunnerWire.input(channel))
+      for ((id, body) in
+        listOf(
+          1L to
+            """{"id":1,"op":"start","session":"../x","mode":"phone","apks":{},"network":"offline"}""",
+          2L to """{"id":2,"op":"hasApk","sha":"../../etc/passwd"}""",
+          3L to """{"id":3,"op":"command","session":"nope","device":"phone","command":{}}""",
+          4L to """{"id":4,"op":"shell"}""",
+        )) {
+        val bytes = body.toByteArray()
+        out.writeInt(bytes.size)
+        out.write(bytes)
+        out.flush()
+        val reply = assertNotNull(RunnerWire.read(input))
+        assertEquals(id, reply["id"]!!.jsonPrimitive.content.toLong())
+        assertEquals("false", reply["ok"]!!.jsonPrimitive.content, body)
+      }
+      // A frame longer than the cap ends the connection, before anything is allocated for it.
+      out.writeInt(RunnerWire.MAX_FRAME + 1)
+      out.flush()
+      assertEquals(null, runCatching { RunnerWire.read(input) }.getOrNull())
+    }
+    assertTrue(fake.launches.isEmpty())
+  }
+
+  @Test
+  fun `the runner refuses to start holding a secret, and the web side needs none of the jail`() {
+    val env =
+      mapOf(
+        "SIM_RUNNER_SOCKET" to socket.path,
+        "SIM_SANDBOX" to "none",
+        "SIM_ALLOW_UNSANDBOXED" to "1",
+      )
+    val runnerConfig =
+      SimulatorServiceConfig.fromEnv(env, defaultStateDir = { dir.toFile() }, runner = true)
+    assertEquals(socket, runnerConfig.runnerSocket)
+    for (secret in SimulatorServiceConfig.RUNNER_FORBIDDEN) {
+      val refused =
+        assertFailsWith<IllegalArgumentException> {
+          SimulatorServiceConfig.fromEnv(
+            env + (secret to "x".repeat(40)),
+            defaultStateDir = { dir.toFile() },
+            runner = true,
+          )
+        }
+      assertTrue(secret in refused.message!!, refused.message)
+    }
+    // The web side, with a runner, starts without a jail or a distribution of its own.
+    val web =
+      SimulatorService.start(
+          SimulatorServiceConfig.fromEnv(
+            mapOf(
+              "SIM_ADMIN_TOKEN" to "t".repeat(SimulatorServiceConfig.MIN_ADMIN_TOKEN_CHARS),
+              "SIM_RUNNER_SOCKET" to socket.path,
+            ),
+            defaultStateDir = { dir.toFile() },
+          ),
+          onLog = {},
+        )
+        .closing()
+    assertTrue(web.simulator.sessions.runtime is RemoteSimulatorRuntime)
+  }
+
+  /** [fake], whose starts wait for [release]: a cold conversion, as long as a test needs. */
+  private inner class SlowStarts : SimulatorRuntime by fake {
+    val release = java.util.concurrent.CountDownLatch(1)
+    val entered = java.util.concurrent.CountDownLatch(1)
+
+    override fun start(
+      launch: SimulatorLaunch,
+      onEvent: (SimulatorDevice, JsonObject) -> Unit,
+    ): SimulatorProcess {
+      entered.countDown()
+      release.await(30, TimeUnit.SECONDS)
+      return fake.start(launch, onEvent)
+    }
+  }
+
+  @Test
+  fun `a start that finishes after its connection closed is ended, not left running`() {
+    val slow = SlowStarts()
+    SimulatorRunner(slow, apkStore = dir.resolve("store").toFile(), onLog = {})
+      .serve(socket)
+      .closing()
+    val web = RemoteSimulatorRuntime(socket, onLog = {})
+    val starting = Thread { runCatching { web.start(launch(apk())) { _, _ -> } } }.apply { start() }
+    assertTrue(slow.entered.await(10, TimeUnit.SECONDS))
+    web.close()
+    slow.release.countDown()
+    starting.join(10_000)
+    val deadline = System.currentTimeMillis() + 10_000
+    while (fake.processes.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+    while (!fake.processes.single().closed && System.currentTimeMillis() < deadline) Thread.sleep(
+      20,
+    )
+    assertTrue(fake.processes.single().closed, "a late start ends with its connection")
+  }
+
+  @Test
+  fun `a start that times out on the web side is cancelled in the runner`() {
+    val slow = SlowStarts()
+    SimulatorRunner(slow, apkStore = dir.resolve("store").toFile(), onLog = {})
+      .serve(socket)
+      .closing()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}, startTimeoutMillis = 300).closing()
+    assertFailsWith<SimulatorCommandException> { web.start(launch(apk())) { _, _ -> } }
+    slow.release.countDown()
+    val deadline = System.currentTimeMillis() + 10_000
+    while (fake.processes.isEmpty() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+    while (!fake.processes.single().closed && System.currentTimeMillis() < deadline) Thread.sleep(
+      20,
+    )
+    assertTrue(fake.processes.single().closed, "what the timed-out start started is ended")
+  }
+
+  @Test
+  fun `two sessions starting the same new APK at once both start`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    // Larger than a chunk, so both would be mid-upload together.
+    val big =
+      dir.resolve("big.apk").toFile().apply {
+        writeBytes(SimulatorFixtures.phoneApk() + ByteArray(3 * RunnerWire.APK_CHUNK))
+      }
+    val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+    val threads =
+      listOf("a", "b").map { id ->
+        Thread { runCatching { web.start(launch(big, id)) { _, _ -> } }.onFailure { errors += it } }
+      }
+    threads.forEach { it.start() }
+    threads.forEach { it.join(30_000) }
+    assertEquals(emptyList(), errors.map { it.message })
+    assertEquals(2, fake.launches.size)
+  }
+}

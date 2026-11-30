@@ -150,6 +150,17 @@ jobs:
           "simulator/cli/build/distributions/android-simulator-${SIMULATOR_VERSION}.tar.gz"
           scripts/install.sh
 
+      # simulator-service (sim.coo.ee): sim-web on the host and sim-run in its guest VM, both from
+      # this archive, built against this release's simulator-launch. yschimke/preview-coo-ee's
+      # deploy/sim pins it by version and the SHA-256 attached beside it.
+      - name: Upload the simulator service
+        run: |
+          set -euo pipefail
+          ./gradlew :simulator-service:distTar
+          archive="simulator/service/build/distributions/simulator-service-${SIMULATOR_VERSION}.tar.gz"
+          (cd "$(dirname "$archive")" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+          gh release upload "${TAG}" --clobber "$archive" "$archive.sha256"
+
   publish-maven:
     # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
     # for hosts that link it. Needs the repository secrets MAVEN_CENTRAL_USERNAME,

@@ -1,0 +1,438 @@
+package ee.schimke.composeai.simulator.service
+
+import ee.schimke.composeai.simulator.service.SimulatorControlPolicy.Tier
+import ee.schimke.composeai.simulator.service.SimulatorSessions.Kind
+import java.io.File
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.io.TempDir
+
+/** The pool's cost controls: boot queueing, memory admission, the idle tiers and fairness. */
+class SimulatorSessionsTest {
+  @TempDir lateinit var dir: Path
+  private val now = AtomicLong(1_000_000)
+  private val runtime = FakeSimulatorRuntime().apply { bootEvents = false }
+  private var rssMb = 500L
+  private lateinit var pool: SimulatorSessions
+  private lateinit var registry: SimulatorAppRegistry
+
+  @AfterTest fun tearDown() = pool.close()
+
+  private fun pool(capacity: SimulatorSessions.Capacity): SimulatorSessions {
+    registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk())
+    registry.installApk("demo", SimulatorDevice.WATCH, SimulatorFixtures.watchApk())
+    pool =
+      SimulatorSessions(
+        registry,
+        runtime,
+        clock = now::get,
+        capacity = capacity,
+        sweepMillis = 3_600_000,
+        meter = { ProcessMeter.Sample(rssMb, 1.0) },
+        onLog = {},
+      )
+    return pool
+  }
+
+  private fun start(owner: String? = null, mode: SimulatorMode = SimulatorMode.PHONE) =
+    assertIs<SimulatorSessions.Started.Ok>(
+        pool.start("demo", mode, Kind.PAGE, Tier.OPERATOR, owner),
+      )
+      .session
+
+  private fun awaitStage(s: SimulatorSessions.Session, stage: SimulatorStage) {
+    repeat(200) {
+      if (s.stage == stage) return
+      Thread.sleep(10)
+    }
+    error("${s.id} is ${s.stage}, never $stage")
+  }
+
+  private fun processOf(s: SimulatorSessions.Session): FakeSimulatorRuntime.Process {
+    repeat(200) {
+      runtime.processes
+        .firstOrNull { it.launch.sessionId == s.id && !it.closed }
+        ?.let {
+          return it
+        }
+      Thread.sleep(10)
+    }
+    error("no process for ${s.id}")
+  }
+
+  private fun boot(s: SimulatorSessions.Session) {
+    processOf(s).ready()
+    awaitStage(s, SimulatorStage.LIVE)
+  }
+
+  @Test
+  fun `boots wait their turn`() {
+    pool(SimulatorSessions.Capacity(maxConcurrentBoots = 1, memoryBudgetMb = 100_000))
+    val a = start("a")
+    val b = start("b")
+    awaitStage(a, SimulatorStage.STARTING)
+    assertEquals(SimulatorStage.QUEUED, b.stage)
+    assertEquals(0, pool.queuePosition(b))
+    assertTrue(b.status(now.get(), 0).label.contains("next in line"))
+    boot(a)
+    boot(b)
+    assertNull(pool.queuePosition(b))
+  }
+
+  @Test
+  fun `a hidden session pauses, and input wakes it`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    pool.attach(s)
+    pool.visibility(s, false)
+    now.addAndGet(11_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    assertTrue(processOf(s).paused, "frozen: no CPU while nobody looks")
+    // A paused session serves its last frame rather than waking for a screenshot.
+    pool.frame(s, SimulatorDevice.PHONE)
+    assertTrue(processOf(s).paused)
+    val tap =
+      SimulatorControlPolicy.check(
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"cmd":"tap","x":1,"y":1}""")
+          .jsonObject(),
+        s.devices,
+        Tier.VIEWER,
+      )
+    pool.command(s, assertIs(tap))
+    assertEquals(SimulatorStage.LIVE, s.stage)
+    assertTrue(!processOf(s).paused)
+  }
+
+  @Test
+  fun `a session is never frozen in the middle of a command`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    val release = java.util.concurrent.CountDownLatch(1)
+    runtime.answers["wait"] = JsonPrimitive("waited")
+    val slow =
+      object : SimulatorProcess by processOf(s) {
+        override fun command(
+          device: SimulatorDevice,
+          command: kotlinx.serialization.json.JsonObject,
+          timeoutMillis: Long,
+        ): kotlinx.serialization.json.JsonElement? {
+          release.await()
+          return JsonPrimitive("done")
+        }
+      }
+    s.process = slow
+    val wait =
+      assertIs<SimulatorControlPolicy.Decision.Allowed>(
+        SimulatorControlPolicy.check(
+          kotlinx.serialization.json.Json.parseToJsonElement("""{"cmd":"wait","ms":10}""")
+            .jsonObject(),
+          s.devices,
+          Tier.VIEWER,
+        ),
+      )
+    val running = Thread { pool.command(s, wait) }.apply { start() }
+    repeat(100) { if (s.inFlight.get() == 0) Thread.sleep(10) }
+    now.addAndGet(10 * 60_000 - 1)
+    pool.pause(s)
+    pool.sweep()
+    assertEquals(SimulatorStage.LIVE, s.stage, "a command is running")
+    release.countDown()
+    running.join(5_000)
+    pool.pause(s)
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+  }
+
+  @Test
+  fun `a visible session left alone pauses later, and one left long enough ends`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    pool.attach(s)
+    now.addAndGet(60_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.LIVE, s.stage, "someone may be reading it")
+    now.addAndGet(70_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    now.addAndGet(10 * 60_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+    assertTrue(runtime.processes.single().closed)
+  }
+
+  @Test
+  fun `memory is made by hibernating the least recently used paused session, and restored on wake`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 2_000, maxConcurrentBoots = 4))
+    val a = start("a")
+    boot(a)
+    now.addAndGet(1_000)
+    val b = start("b")
+    boot(b)
+    // Measured: 900 MB each, so a third does not fit beside them.
+    rssMb = 900
+    pool.sweep()
+    pool.pause(a)
+    pool.pause(b)
+    val c = start("c")
+    boot(c)
+    assertEquals(SimulatorStage.HIBERNATED, a.stage, "a was idle longest")
+    assertEquals(SimulatorStage.PAUSED, b.stage)
+    assertEquals(1, a.hibernations.get())
+
+    // Waking a: room is made from b, and a's activity comes back with its saved state.
+    pool.wake(a)
+    boot(a)
+    assertEquals(SimulatorStage.HIBERNATED, b.stage)
+    val restore =
+      runtime.commands.last {
+        it.sessionId == a.id && it.command["cmd"] == JsonPrimitive("startActivity")
+      }
+    assertEquals("c3RhdGU=", (restore.command["savedState"] as JsonPrimitive).content)
+    assertEquals(
+      "com.example.phone/com.example.phone.MainActivity",
+      (restore.command["intent"] as kotlinx.serialization.json.JsonObject)["component"]!!.let {
+        (it as JsonPrimitive).content
+      },
+    )
+  }
+
+  @Test
+  fun `one pass admits every queued session that fits, counting each once`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 2_000, maxConcurrentBoots = 2))
+    // A watch, so its measured size does not become the phone estimate b and c are charged.
+    val big = start("big", SimulatorMode.WATCH)
+    boot(big)
+    rssMb = 1_900
+    pool.sweep()
+    pool.attach(big)
+    val b = start("b")
+    val c = start("c")
+    assertEquals(SimulatorStage.QUEUED, b.stage)
+    assertEquals(SimulatorStage.QUEUED, c.stage)
+    // Freeing 1.9 GB makes room for both (900 MB each) and both boot slots: one pass admits both.
+    pool.close(big.id)
+    assertTrue(b.stage.booting, "b is ${b.stage}")
+    assertTrue(c.stage.booting, "c is ${c.stage}")
+  }
+
+  @Test
+  fun `a session closed while it hibernates stays closed and cannot be woken`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    val saving = java.util.concurrent.CountDownLatch(1)
+    val release = java.util.concurrent.CountDownLatch(1)
+    val real = processOf(s)
+    s.process =
+      object : SimulatorProcess by real {
+        override fun command(
+          device: SimulatorDevice,
+          command: kotlinx.serialization.json.JsonObject,
+          timeoutMillis: Long,
+        ): kotlinx.serialization.json.JsonElement? {
+          saving.countDown()
+          release.await()
+          return real.command(device, command, timeoutMillis)
+        }
+      }
+    pool.pause(s)
+    val hibernating = Thread { pool.hibernate(s) }.apply { start() }
+    assertTrue(saving.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    pool.close(s.id)
+    release.countDown()
+    hibernating.join(5_000)
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+    val launches = runtime.launches.size
+    pool.wake(s)
+    Thread.sleep(200)
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+    assertEquals(launches, runtime.launches.size, "a closed session never boots again")
+  }
+
+  @Test
+  fun `only a paused session nobody is using is hibernated`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    assertEquals(false, pool.hibernate(s), "live")
+    pool.attach(s)
+    pool.pause(s)
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    assertEquals(false, pool.hibernate(s), "a page shows it")
+    pool.detach(s, wasVisible = true)
+    s.inFlight.incrementAndGet()
+    assertEquals(false, pool.hibernate(s), "a command is running")
+    s.inFlight.decrementAndGet()
+    assertEquals(true, pool.hibernate(s))
+    assertEquals(SimulatorStage.HIBERNATED, s.stage)
+  }
+
+  @Test
+  fun `a candidate a viewer wakes is not hibernated, and nothing is admitted on its memory`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 2_000, maxConcurrentBoots = 4))
+    val a = start("a")
+    boot(a)
+    val b = start("b")
+    boot(b)
+    rssMb = 900
+    pool.sweep()
+    pool.pause(a)
+    pool.pause(b)
+    // A viewer opens b again just as c asks for room: only a is free to reclaim, which is enough.
+    pool.attach(b)
+    val c = start("c")
+    boot(c)
+    assertEquals(SimulatorStage.HIBERNATED, a.stage)
+    assertEquals(SimulatorStage.LIVE, b.stage)
+    // With a and b both in use, d cannot be given b's memory: it waits.
+    pool.wake(a)
+    val d = start("d")
+    assertEquals(SimulatorStage.QUEUED, d.stage)
+  }
+
+  @Test
+  fun `a session that does not fit and cannot make room waits`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 2_000, maxConcurrentBoots = 4))
+    val a = start("a")
+    boot(a)
+    val b = start("b")
+    boot(b)
+    rssMb = 900
+    pool.sweep()
+    pool.attach(a)
+    val c = start("c")
+    assertEquals(SimulatorStage.QUEUED, c.stage, "a and b are live: nothing to reclaim")
+    pool.close(b.id)
+    awaitStage(c, SimulatorStage.STARTING)
+  }
+
+  @Test
+  fun `a slow boot is not abandoned, but a live session nobody holds is`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    processOf(s)
+    now.addAndGet(5 * 60_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.STARTING, s.stage, "a cold conversion takes minutes")
+    boot(s)
+    now.addAndGet(61_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+  }
+
+  @Test
+  fun `an apk an open session will boot again survives later uploads`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    val original = s.launch.apks.getValue(SimulatorDevice.PHONE)
+    pool.pause(s)
+    pool.hibernate(s)
+    // The pool's own registry: its wiring is what keeps the file.
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.v2"))
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.v3"))
+    assertTrue(original.isFile, "the hibernated session's build is kept")
+    pool.close(s.id)
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.v4"))
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("com.example.v4"))
+    assertTrue(!original.isFile, "and pruned by the next upload once the session has ended")
+  }
+
+  @Test
+  fun `an owner's new session replaces their oldest`() {
+    pool(
+      SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxPerOwner = 1, maxConcurrentBoots = 4),
+    )
+    val first = start("someone")
+    val second = start("someone")
+    assertEquals(SimulatorStage.CLOSED, first.stage)
+    assertTrue(second.stage != SimulatorStage.CLOSED)
+    val other = start("someone-else")
+    assertTrue(other.stage != SimulatorStage.CLOSED)
+  }
+
+  @Test
+  fun `measurement replaces the estimate and is reported`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    assertEquals(900, pool.estimateMb("demo", SimulatorMode.PHONE))
+    val s = start()
+    boot(s)
+    rssMb = 610
+    pool.sweep()
+    assertEquals(610, s.rssMb)
+    assertEquals(610, pool.estimateMb("demo", SimulatorMode.PHONE))
+    assertEquals(1_700, pool.estimateMb("demo", SimulatorMode.PAIRED))
+    val capacity = pool.capacityStatus()
+    assertEquals(1, capacity.live)
+    assertEquals(610, capacity.memoryChargedMb)
+  }
+
+  @Test
+  fun `an app bigger than the whole budget is refused outright`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 1_000))
+    assertIs<SimulatorSessions.Started.Unavailable>(
+      pool.start("demo", SimulatorMode.PAIRED, Kind.PAGE, Tier.OPERATOR, "x"),
+    )
+  }
+
+  private fun kotlinx.serialization.json.JsonElement.jsonObject() =
+    this as kotlinx.serialization.json.JsonObject
+
+  @Test
+  fun `an app's fixture is applied on each device before the session goes live`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val fixture =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+          """{"battery":{"level":9},"devices":{"watch":{"bluetooth":
+             {"op":"connect","address":"00:11:22:33:44:55","name":"Buds"}}}}""",
+        )
+        .let { it as kotlinx.serialization.json.JsonObject }
+    registry.putConfig("demo", SimulatorAppConfig(fixture = fixture))
+    val s = start(mode = SimulatorMode.PAIRED)
+    boot(s)
+    val sent =
+      runtime.commands
+        .filter { it.sessionId == s.id }
+        .map {
+          "${it.device.id}/${(it.command["cmd"] as kotlinx.serialization.json.JsonPrimitive).content}"
+        }
+    val fixtureSteps = listOf("phone/battery", "watch/battery", "watch/bluetooth")
+    assertEquals(
+      fixtureSteps,
+      sent.filter { it.substringAfter('/') in setOf("battery", "bluetooth") },
+    )
+    // Before anything a viewer could send, and before the display is learnt.
+    assertEquals(fixtureSteps, sent.take(3))
+  }
+
+  @Test
+  fun `a fixture step the simulator refuses fails the session, with its reason redacted`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        fixture =
+          kotlinx.serialization.json.Json.parseToJsonElement("""{"battery":{"level":9}}""")
+            as kotlinx.serialization.json.JsonObject,
+      ),
+    )
+    runtime.failing["battery"] = "no battery at /srv/simulator/state/x"
+    val s = start()
+    processOf(s).ready()
+    awaitStage(s, SimulatorStage.FAILED)
+    assertEquals("simulator_fixture_failed", s.failureCode)
+    assertTrue("\"battery\" on phone" in s.failureReason!!, s.failureReason)
+    assertTrue("/srv/simulator" !in s.failureReason!!, s.failureReason)
+  }
+}
