@@ -682,9 +682,11 @@ class RenderRunServer(
     private const val SYNC_SCRIPT =
       "while [ \$# -gt 0 ]; do " +
         "case \"\$1\" in " +
-        // Replaces a regular file or nothing; a FIFO or device the child left there is skipped,
-        // since writing to it would block.
-        "c) if [ -e \"\$3\" ] && [ ! -f \"\$3\" ]; then shift 4; continue; fi; " +
+        // Whatever is at the target and is not a regular file (a directory the host replaced
+        // with a file, a FIFO or link the child left) is removed first: writing into a FIFO would
+        // block, and skipping would leave the mirror wrong. Removing resolves in the jail only.
+        "c) if [ -L \"\$3\" ] || { [ -e \"\$3\" ] && [ ! -f \"\$3\" ]; }; then " +
+        "rm -rf -- \"\$3\" || exit 1; fi; " +
         "mkdir -p \"\$(dirname \"\$3\")\" && cp -f \"\$2\" \"\$3\" || exit 1; " +
         "if [ \"\$4\" = x ]; then chmod u+x \"\$3\"; fi; shift 4 ;; " +
         "d) rm -f \"\$2\"; shift 2 ;; " +
