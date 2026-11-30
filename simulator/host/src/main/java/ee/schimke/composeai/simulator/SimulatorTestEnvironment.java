@@ -223,6 +223,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   static final String FINGERPRINT_PROPERTY = "composeai.simulator.fingerprint";
+  static final String MODEL_PROPERTY = "composeai.simulator.model";
 
   /**
    * {@code Build.FINGERPRINT} from {@code launch --fingerprint}. Robolectric's is {@code
@@ -267,6 +268,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   static void fingerprint() {
     String value = System.getProperty(FINGERPRINT_PROPERTY);
     if (value != null && !value.isEmpty()) ShadowBuild.setFingerprint(value);
+    String model = System.getProperty(MODEL_PROPERTY);
+    if (model != null && !model.isEmpty()) ShadowBuild.setModel(model);
   }
 
   /**

@@ -4176,6 +4176,12 @@ values `{"type":"long"|"float"|"double"|"bytes"|"string[]"|"stringList"|"intList
 compare against to skip real work in tests and previews: MeshCore's watch shows canned preview
 data, and never touches the Data Layer, unless it is set.
 
+`--model <m>` replaces Robolectric's `Build.MODEL` (`robolectric`). AndroidX's screenshot rule
+(`AndroidXScreenshotTestRule`) skips every test unless the model contains `gphone`, and names its
+goldens after it, so AndroidX screenshot suites run with `--sdk 35 --model sdk_gphone64_x86_64
+--qualifiers w411dp-h914dp-420dpi` (an API 35 emulator's model and density) to match their
+`*_emulator.png` goldens.
+
 ## Instrumentation tests
 
 A prototype: an app's `androidTest` suite runs inside the simulator, beside the app, as

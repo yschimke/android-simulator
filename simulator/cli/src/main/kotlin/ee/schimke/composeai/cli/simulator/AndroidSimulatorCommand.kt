@@ -1229,6 +1229,7 @@ class AndroidSimulatorCommand(
         // one, and Espresso actions then stopped waiting for Compose's recompositions.
         fingerprint =
           args.flagValue("--fingerprint") ?: if (instrumentApk != null) TEST_FINGERPRINT else null,
+        model = args.flagValue("--model"),
         maxHeap =
           args.flagValue("--max-heap")?.also {
             if (!Regex("[0-9]+[kKmMgG]?").matches(it)) fail("--max-heap takes a size, e.g. 2g")
@@ -2749,6 +2750,8 @@ class AndroidSimulatorCommand(
     val firebaseProject: String? = null,
     /** `Build.FINGERPRINT`, in place of Robolectric's `robolectric`. */
     val fingerprint: String? = null,
+    /** `Build.MODEL`, in place of Robolectric's `robolectric`. */
+    val model: String? = null,
     /** The simulator JVM's `-Xmx` (each one, with `--pair`); the JVM's default when null. */
     val maxHeap: String? = null,
     /**
@@ -3482,6 +3485,7 @@ class AndroidSimulatorCommand(
       options.firebaseProject?.let { properties["composeai.simulator.firebase.project"] = it }
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
       options.fingerprint?.let { properties["composeai.simulator.fingerprint"] = it }
+      options.model?.let { properties["composeai.simulator.model"] = it }
       if (options.control) properties["composeai.simulator.control"] = "stdio"
       if (!options.installProviders) properties["composeai.simulator.skipProviders"] = "true"
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
@@ -3849,6 +3853,8 @@ class AndroidSimulatorCommand(
                               of the machine's memory, 768m to 2g, for each of a pair).
         --fingerprint <f>     Build.FINGERPRINT (default Robolectric's "robolectric", which some
                               apps check to skip real work under tests; MeshCore's watch does).
+        --model <m>           Build.MODEL (default Robolectric's "robolectric"); e.g.
+                              sdk_gphone64_x86_64 for AndroidX screenshot tests' goldens.
         --sdk <n>             Android API level to simulate (default ${SimulatorRuntimeSupport.DEFAULT_SDK}).
         --jar <path>          Extra classes jar ahead of Robolectric (repeatable).
         --no-providers        Do not create the manifest's content providers at startup.
