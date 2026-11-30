@@ -5,6 +5,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Duration
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -351,6 +352,16 @@ class SimulatorReleaseSyncTest {
           ex.sendResponseHeaders(302, -1)
           ex.close()
         }
+        createContext("/acme/app/releases/download/v1.0.0/slow.apk") { ex ->
+          // Headers at once, then a body that never finishes in time.
+          ex.sendResponseHeaders(200, apk.size.toLong())
+          ex.responseBody.write(apk, 0, 8)
+          ex.responseBody.flush()
+          runCatching {
+            Thread.sleep(5_000)
+            ex.responseBody.use { it.write(apk, 8, apk.size - 8) }
+          }
+        }
         createContext("/storage/app-1.0.0.apk") { ex ->
           ex.sendResponseHeaders(200, apk.size.toLong())
           ex.responseBody.use { it.write(apk) }
@@ -376,6 +387,14 @@ class SimulatorReleaseSyncTest {
       assertContains(refused.message.orEmpty(), "leaves GitHub")
       assertFailsWith<IOException> { releases.releases("acme/other") }
       assertEquals(listOf("v2.0.0"), releases.releases("acme/many").map { it.tag })
+      val impatient = GithubReleaseHost(base, base, downloadTimeout = Duration.ofMillis(300))
+      val started = System.nanoTime()
+      val stalled =
+        assertFailsWith<IOException> {
+          impatient.download("acme/app", "v1.0.0", "slow.apk", 1 shl 20)
+        }
+      assertContains(stalled.message.orEmpty(), "took longer")
+      assertTrue(System.nanoTime() - started < 3_000_000_000, "the stalled body is given up on")
     } finally {
       github.stop(0)
     }

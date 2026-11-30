@@ -11,6 +11,7 @@ import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -52,7 +53,13 @@ interface SimulatorReleaseHost {
 class GithubReleaseHost(
   private val api: String = "https://api.github.com",
   private val web: String = "https://github.com",
+  /** How long one asset may take, headers to last byte: a stalled body does not hold a sync. */
+  private val downloadTimeout: Duration = Duration.ofMinutes(5),
 ) : SimulatorReleaseHost {
+  private val watchdog = Executors.newSingleThreadScheduledExecutor { r ->
+    Thread(r, "simulator-release-download-timeout").apply { isDaemon = true }
+  }
+
   private val http: HttpClient =
     HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(10))
@@ -116,7 +123,7 @@ class GithubReleaseHost(
     repeat(MAX_REDIRECTS + 1) {
       val request =
         HttpRequest.newBuilder(uri)
-          .timeout(Duration.ofMinutes(5))
+          .timeout(downloadTimeout)
           .header("Accept", "application/octet-stream")
           .header("User-Agent", USER_AGENT)
           .GET()
@@ -124,9 +131,32 @@ class GithubReleaseHost(
       val response = send(request, HttpResponse.BodyHandlers.ofInputStream())
       response.body().use { body ->
         when (response.statusCode()) {
-          200 ->
-            return readCapped(body, maxBytes)
+          200 -> {
+            // The request's timeout ends with the headers; closing the body ends a read of it.
+            val expired = AtomicBoolean()
+            val deadline =
+              watchdog.schedule(
+                {
+                  expired.set(true)
+                  runCatching { body.close() }
+                },
+                downloadTimeout.toMillis(),
+                TimeUnit.MILLISECONDS,
+              )
+            val bytes =
+              try {
+                readCapped(body, maxBytes)
+              } catch (e: IOException) {
+                if (expired.get()) null else throw e
+              } finally {
+                deadline.cancel(false)
+              }
+            if (expired.get()) {
+              throw IOException("$asset of $repository $tag took longer than $downloadTimeout")
+            }
+            return bytes
               ?: throw IOException("$asset of $repository $tag is larger than $maxBytes bytes")
+          }
           301,
           302,
           303,
