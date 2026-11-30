@@ -75,9 +75,17 @@ data class SimulatorAppConfig(
    * host off that one is refused there too. Needs a [network] other than `offline`.
    */
   val allowHosts: List<String> = emptyList(),
+  /**
+   * Where the app's APKs come from, instead of an upload: a GitHub repository's releases
+   * ([SimulatorReleaseSource]). Null (the default) runs only what the operator uploads.
+   */
+  val release: SimulatorReleaseSource? = null,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
+    release?.problem()?.let {
+      return "release: $it"
+    }
     if ((label?.length ?: 0) > 80) return "label is longer than 80 characters"
     if ((description?.length ?: 0) > 500) return "description is longer than 500 characters"
     if (access !in ACCESS_LEVELS) return "access must be one of $ACCESS_LEVELS"
@@ -164,6 +172,57 @@ data class SimulatorEmbedPolicy(
   }
 }
 
+/**
+ * A GitHub repository whose releases supply an app's APKs ([SimulatorReleaseSync]). The operator
+ * names the repository and the assets; from then on **whoever can publish a release there chooses
+ * the code this service runs for the app**, as the operator did with an upload.
+ *
+ * An asset name may hold `{version}` (the tag without a leading `v`) and `{tag}` (the tag as it
+ * is): `app-{version}.apk` is `app-1.2.3.apk` in release `v1.2.3`. A release counts only when it is
+ * published, has every asset named here, and, unless [prereleases], is not a prerelease. The newest
+ * is what a session runs by default; the newest [versions] can be asked for by tag.
+ */
+@Serializable
+data class SimulatorReleaseSource(
+  /** `owner/name` on github.com; public, since the service reads it with no token. */
+  val repository: String,
+  val phoneAsset: String? = null,
+  val watchAsset: String? = null,
+  /** How many of the newest releases stay installed and selectable. */
+  val versions: Int = 3,
+  val prereleases: Boolean = false,
+) {
+  /** The asset each device's APK is, by device. */
+  fun assets(): Map<SimulatorDevice, String> =
+    listOfNotNull(
+        phoneAsset?.let { SimulatorDevice.PHONE to it },
+        watchAsset?.let { SimulatorDevice.WATCH to it },
+      )
+      .toMap()
+
+  fun problem(): String? {
+    if (!REPOSITORY.matches(repository)) return "repository is owner/name on github.com"
+    if (phoneAsset == null && watchAsset == null) return "name a phoneAsset, a watchAsset or both"
+    listOfNotNull(phoneAsset, watchAsset)
+      .firstOrNull { !ASSET.matches(it) }
+      ?.let {
+        return "asset '$it' is not an .apk file name ({version} and {tag} stand for the release's)"
+      }
+    if (versions !in 1..MAX_VERSIONS) return "versions must be 1..$MAX_VERSIONS"
+    return null
+  }
+
+  companion object {
+    const val MAX_VERSIONS = 10
+    private val REPOSITORY = Regex("""[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}""")
+    private val ASSET = Regex("""([A-Za-z0-9._+-]|\{version\}|\{tag\}){1,120}\.apk""")
+
+    /** [pattern] for the release tagged [tag]. */
+    fun assetName(pattern: String, tag: String): String =
+      pattern.replace("{version}", tag.removePrefix("v")).replace("{tag}", tag)
+  }
+}
+
 /** One installed APK of an app. */
 @Serializable
 data class SimulatorApkV1(
@@ -172,6 +231,17 @@ data class SimulatorApkV1(
   val sha256: String,
   val sizeBytes: Long,
   val installedAtEpochMillis: Long,
+  /** The release this APK came from ([SimulatorReleaseSource]); null for an upload. */
+  val version: String? = null,
+)
+
+/** One release of an app kept installed, which a session can ask for by [version]. */
+@Serializable
+data class SimulatorAppVersionV1(
+  val version: String,
+  val apks: List<SimulatorApkV1>,
+  val modes: List<String>,
+  val publishedAtEpochMillis: Long? = null,
 )
 
 @Serializable
@@ -184,6 +254,11 @@ data class SimulatorAppV1(
   val modes: List<String>,
   /** What will not work as the operator may expect, e.g. a pair the Data Layer cannot join. */
   val warnings: List<String> = emptyList(),
+  /**
+   * The releases kept installed, newest first ([SimulatorReleaseSource]); empty for an app that
+   * runs uploads. [apks] are the newest's.
+   */
+  val versions: List<SimulatorAppVersionV1> = emptyList(),
 )
 
 /**
@@ -194,7 +269,9 @@ data class SimulatorAppV1(
  *
  * Layout under [root]: `<appId>/config.json`, and per device `<appId>/<device>.json` naming the
  * content-addressed `<appId>/apks/<sha256>.apk`. A replaced APK's file is kept until the next
- * replacement, so a session that started on it is not pulled out from under.
+ * replacement, so a session that started on it is not pulled out from under. An app fed by releases
+ * ([SimulatorReleaseSource]) also has `<appId>/versions/<version>/<device>.json`, one directory per
+ * release kept, naming the same content-addressed files.
  */
 class SimulatorAppRegistry(
   private val root: File,
@@ -231,14 +308,65 @@ class SimulatorAppRegistry(
   fun get(appId: String): SimulatorAppV1? =
     if (!isAppId(appId)) null else synchronized(lock) { read(appId) }
 
-  /** The APK a session of [appId] runs on [device], or null when none is installed. */
-  fun apkFile(appId: String, device: SimulatorDevice): File? =
-    if (!isAppId(appId)) null
+  /**
+   * The APK a session of [appId] runs on [device], or null when none is installed: the app's
+   * current one, or with [version] that release's.
+   */
+  fun apkFile(appId: String, device: SimulatorDevice, version: String? = null): File? =
+    if (!isAppId(appId) || (version != null && !isVersion(version))) null
     else
       synchronized(lock) {
-        val meta = readApk(appId, device) ?: return null
+        val meta = readApk(appId, device, version) ?: return null
         blob(appId, meta.sha256).takeIf { it.isFile }
       }
+
+  /** [appId]'s release [version], or null when it is not installed. */
+  fun version(appId: String, version: String): SimulatorAppVersionV1? =
+    if (!isAppId(appId) || !isVersion(version)) null
+    else synchronized(lock) { readVersion(appId, version) }
+
+  /**
+   * Make release [version] what [appId] runs by default: each device's slot names that release's
+   * APK, and a device the release has none for loses its slot.
+   */
+  fun selectVersion(appId: String, version: String): Result {
+    if (!isAppId(appId) || !isVersion(version)) return Result.NotFound
+    return synchronized(lock) {
+      val release = readVersion(appId, version) ?: return Result.NotFound
+      for (device in SimulatorDevice.entries) {
+        val apk = release.apks.firstOrNull { it.device == device.id }
+        if (apk == null) apkMeta(appId, device).delete()
+        else
+          writeAtomically(
+            apkMeta(appId, device),
+            JSON.encodeToString(SimulatorApkV1.serializer(), apk),
+          )
+      }
+      prune(appId)
+      Result.Ok(read(appId) ?: return Result.NotFound)
+    }
+  }
+
+  /** Forget release [version] of [appId]. */
+  fun removeVersion(appId: String, version: String) {
+    if (!isAppId(appId) || !isVersion(version)) return
+    synchronized(lock) {
+      File(versionsDir(appId), version).deleteRecursively()
+      prune(appId)
+    }
+  }
+
+  /** Forget every release of [appId] but [keep]; their files go once no session runs them. */
+  fun retainVersions(appId: String, keep: Set<String>) {
+    if (!isAppId(appId)) return
+    synchronized(lock) {
+      versionsDir(appId)
+        .listFiles { f -> f.isDirectory && f.name !in keep }
+        .orEmpty()
+        .forEach { it.deleteRecursively() }
+      prune(appId)
+    }
+  }
 
   /** Create the app, or replace its config; its APKs are untouched. */
   fun putConfig(appId: String, config: SimulatorAppConfig): Result {
@@ -261,9 +389,19 @@ class SimulatorAppRegistry(
    * config when it has none. A phone slot refuses a watch-only APK and the watch slot refuses one
    * that does not require `android.hardware.type.watch`: the CLI picks the form factor from the
    * manifest, so a mismatch would boot the wrong device.
+   *
+   * With [version], the APK is that release's ([SimulatorReleaseSource]) and the app's current APKs
+   * are untouched until [selectVersion].
    */
-  fun installApk(appId: String, device: SimulatorDevice, bytes: ByteArray): Result {
+  fun installApk(
+    appId: String,
+    device: SimulatorDevice,
+    bytes: ByteArray,
+    version: String? = null,
+    publishedAtEpochMillis: Long? = null,
+  ): Result {
     if (!isAppId(appId)) return Result.Invalid(APP_ID_RULE)
+    if (version != null && !isVersion(version)) return Result.Invalid(VERSION_RULE)
     if (bytes.isEmpty()) return Result.Invalid("request body is empty; expected an APK")
     return synchronized(lock) {
       val dir = appDir(appId).apply { mkdirs() }
@@ -285,7 +423,7 @@ class SimulatorAppRegistry(
           return Result.Invalid("${info.packageName} is a Wear OS app; install it as the watch app")
         }
         val sha = sha256(temp)
-        val previous = readApk(appId, device)
+        val previous = readApk(appId, device, version)
         move(temp, blob(appId, sha))
         val meta =
           SimulatorApkV1(
@@ -294,9 +432,17 @@ class SimulatorAppRegistry(
             sha256 = sha,
             sizeBytes = bytes.size.toLong(),
             installedAtEpochMillis = clock(),
+            version = version,
           )
+        if (version != null) {
+          val versionDir = File(versionsDir(appId), version).apply { mkdirs() }
+          writeAtomically(
+            File(versionDir, VERSION_FILE),
+            JSON.encodeToString(VersionInfo.serializer(), VersionInfo(publishedAtEpochMillis)),
+          )
+        }
         writeAtomically(
-          apkMeta(appId, device),
+          apkMeta(appId, device, version),
           JSON.encodeToString(SimulatorApkV1.serializer(), meta),
         )
         if (!File(dir, CONFIG_FILE).isFile) {
@@ -305,13 +451,10 @@ class SimulatorAppRegistry(
             JSON.encodeToString(SimulatorAppConfig.serializer(), SimulatorAppConfig()),
           )
         }
-        prune(
-          appId,
-          keep =
-            setOfNotNull(sha, previous?.sha256) + otherDeviceShas(appId, device) + inUseShas(appId),
-        )
+        prune(appId, keep = setOfNotNull(previous?.sha256))
         onLog(
-          "serve: simulator app $appId: installed ${device.id} APK ${info.packageName} sha256=$sha",
+          "serve: simulator app $appId: installed ${device.id} APK ${info.packageName} " +
+            "sha256=$sha${version?.let { " ($it)" }.orEmpty()}",
         )
         Result.Ok(read(appId)!!)
       } finally {
@@ -365,20 +508,48 @@ class SimulatorAppRegistry(
       appId = appId,
       config = config,
       apks = apks,
-      modes =
-        SimulatorMode.available(apks.mapNotNull { SimulatorDevice.of(it.device) }.toSet()).map {
-          it.id
-        },
+      modes = modes(apks),
+      versions = readVersions(appId),
     )
   }
 
-  private fun readApk(appId: String, device: SimulatorDevice): SimulatorApkV1? {
-    val file = apkMeta(appId, device)
+  private fun modes(apks: List<SimulatorApkV1>): List<String> =
+    SimulatorMode.available(apks.mapNotNull { SimulatorDevice.of(it.device) }.toSet()).map { it.id }
+
+  private fun readApk(
+    appId: String,
+    device: SimulatorDevice,
+    version: String? = null,
+  ): SimulatorApkV1? {
+    val file = apkMeta(appId, device, version)
     if (!file.isFile) return null
     return runCatching { JSON.decodeFromString(SimulatorApkV1.serializer(), file.readText()) }
       .getOrNull()
       ?.takeIf { blob(appId, it.sha256).isFile }
   }
+
+  private fun readVersion(appId: String, version: String): SimulatorAppVersionV1? {
+    val dir = File(versionsDir(appId), version)
+    if (!dir.isDirectory) return null
+    val apks = SimulatorDevice.entries.mapNotNull { readApk(appId, it, version) }
+    if (apks.isEmpty()) return null
+    val info = runCatching {
+      JSON.decodeFromString(VersionInfo.serializer(), File(dir, VERSION_FILE).readText())
+    }
+      .getOrNull()
+    return SimulatorAppVersionV1(version, apks, modes(apks), info?.publishedAtEpochMillis)
+  }
+
+  /** Newest first: by when each was published, then by name. */
+  private fun readVersions(appId: String): List<SimulatorAppVersionV1> =
+    versionsDir(appId)
+      .listFiles { f -> f.isDirectory && isVersion(f.name) }
+      .orEmpty()
+      .mapNotNull { readVersion(appId, it.name) }
+      .sortedWith(
+        compareByDescending<SimulatorAppVersionV1> { it.publishedAtEpochMillis ?: 0L }
+          .thenByDescending { it.version },
+      )
 
   private fun inUseShas(appId: String): Set<String> {
     val dir = File(appDir(appId), APK_DIR).absoluteFile
@@ -389,13 +560,15 @@ class SimulatorAppRegistry(
       .toSet()
   }
 
-  private fun otherDeviceShas(appId: String, device: SimulatorDevice): Set<String> =
-    SimulatorDevice.entries
-      .filter { it != device }
-      .mapNotNull { readApk(appId, it)?.sha256 }
+  /** Every APK file [appId] still names: its current ones and each kept release's. */
+  private fun referencedShas(appId: String): Set<String> =
+    (SimulatorDevice.entries.mapNotNull { readApk(appId, it)?.sha256 } +
+        readVersions(appId).flatMap { v -> v.apks.map { it.sha256 } })
       .toSet()
 
-  private fun prune(appId: String, keep: Set<String>) {
+  /** Drop the APK files nothing names, no open session runs, and [keep] does not hold on to. */
+  private fun prune(appId: String, keep: Set<String> = emptySet()) {
+    @Suppress("NAME_SHADOWING") val keep = keep + referencedShas(appId) + inUseShas(appId)
     File(appDir(appId), APK_DIR)
       .listFiles { f -> f.name.endsWith(".apk") && f.name.removeSuffix(".apk") !in keep }
       .orEmpty()
@@ -404,8 +577,12 @@ class SimulatorAppRegistry(
 
   private fun appDir(appId: String) = File(root, appId)
 
-  private fun apkMeta(appId: String, device: SimulatorDevice) =
-    File(appDir(appId), "${device.id}.json")
+  private fun versionsDir(appId: String) = File(appDir(appId), VERSIONS_DIR)
+
+  private fun apkMeta(appId: String, device: SimulatorDevice, version: String? = null) =
+    File(version?.let { File(versionsDir(appId), it) } ?: appDir(appId), "${device.id}.json")
+
+  @Serializable private data class VersionInfo(val publishedAtEpochMillis: Long? = null)
 
   private fun blob(appId: String, sha: String) = File(File(appDir(appId), APK_DIR), "$sha.apk")
 
@@ -413,6 +590,16 @@ class SimulatorAppRegistry(
     const val MAX_APK_BYTES: Long = 512L * 1024 * 1024
     private const val CONFIG_FILE = "config.json"
     private const val APK_DIR = "apks"
+    private const val VERSIONS_DIR = "versions"
+    private const val VERSION_FILE = "version.json"
+    private val VERSION = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+    const val VERSION_RULE =
+      "a version is 1-64 letters, digits, dots, dashes, underscores and pluses, starting with a " +
+        "letter or digit"
+
+    /** A release tag this registry can keep: a file name, and never `.` or `..`. */
+    fun isVersion(value: String): Boolean = VERSION.matches(value)
+
     private const val WATCH_FEATURE = "android.hardware.type.watch"
     private val APP_ID = Regex("[a-z0-9][a-z0-9-]{0,62}")
     const val APP_ID_RULE =

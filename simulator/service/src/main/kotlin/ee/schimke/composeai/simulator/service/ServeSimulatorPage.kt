@@ -48,6 +48,7 @@ internal fun simulatorViewerBody(
   <header class="bar">
     $home<strong id="sim-title">${html(label ?: appId)}</strong>
     <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
+    <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button">Run</button>
     <button id="sim-stop" type="button" hidden>End</button>
     <span id="sim-remaining" class="muted"></span>
@@ -207,24 +208,33 @@ private const val SIMULATOR_JS =
     ${'$'}('sim-mode-wrap').hidden = modes.length < 2;
   }
 
+  // The app's releases, newest first; the first is what runs when none is asked for.
+  function setVersions(versions) {
+    const sel = ${'$'}('sim-version'); const was = sel.value; sel.innerHTML = '';
+    versions.forEach((v, i) => { const o = document.createElement('option'); o.value = v; o.textContent = i ? v : v + ' (latest)'; sel.appendChild(o); });
+    const wanted = was || params.get('version'); if (wanted && versions.includes(wanted)) sel.value = wanted;
+    ${'$'}('sim-version-wrap').hidden = versions.length < 2;
+  }
+
   async function discover() {
     if (cfg.modes.length) { setModes(cfg.modes); return; }
     try {
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { ${'$'}('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); }
+      if (app) { ${'$'}('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || []); }
     } catch (_) {}
   }
 
   async function start() {
     say(''); ${'$'}('sim-start').disabled = true;
     const mode = ${'$'}('sim-mode').value || params.get('mode') || undefined;
+    const version = ${'$'}('sim-version').value || params.get('version') || undefined;
     let r;
     try {
       r = await fetch(cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions', {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, embedToken, embed: cfg.embed }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed }),
       });
     } catch (e) { ${'$'}('sim-start').disabled = false; say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
@@ -245,7 +255,7 @@ private const val SIMULATOR_JS =
       return;
     }
     session = body;
-    ${'$'}('sim-start').hidden = true; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true;
+    ${'$'}('sim-start').hidden = true; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
     ${'$'}('sim-stage').hidden = false;
     connect();
   }
@@ -414,6 +424,7 @@ private const val SIMULATOR_JS =
     ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     ${'$'}('sim-start').textContent = 'Run again'; ${'$'}('sim-stage').hidden = true;
     setModes(Array.from(${'$'}('sim-mode').options).map((o) => o.value));
+    setVersions(Array.from(${'$'}('sim-version').options).map((o) => o.value));
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });
