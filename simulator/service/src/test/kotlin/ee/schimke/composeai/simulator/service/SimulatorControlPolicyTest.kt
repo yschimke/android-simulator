@@ -179,4 +179,23 @@ class SimulatorControlPolicyTest {
       ),
     )
   }
+
+  @Test
+  fun `a find keeps every selector the scenario runner sends`() {
+    val find =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"cmd":"find","textContains":"Connect","descContains":"dev","cls":"android.widget.Button","clickable":true}""",
+      ) as kotlinx.serialization.json.JsonObject
+    val allowed =
+      assertIs<SimulatorControlPolicy.Decision.Allowed>(
+        SimulatorControlPolicy.check(
+          find,
+          SimulatorMode.PHONE.devices,
+          SimulatorControlPolicy.Tier.VIEWER,
+        ),
+      )
+    for (key in listOf("textContains", "descContains", "cls", "clickable")) {
+      assertTrue(key in allowed.command, "$key kept: ${allowed.command}")
+    }
+  }
 }
