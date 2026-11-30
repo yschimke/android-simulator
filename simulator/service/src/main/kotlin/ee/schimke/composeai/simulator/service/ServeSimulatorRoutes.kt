@@ -786,6 +786,7 @@ internal fun Route.installSimulatorRoutes(
           allowedParents = policy.origins,
           label = app.config.label ?: appId,
           modes = app.modes,
+          versions = app.versions.map { it.version },
         ),
       ),
       ContentType.Text.Html,

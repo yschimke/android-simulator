@@ -296,6 +296,9 @@ class SimulatorReleaseSync(
       registry.removeVersion(appId, release.tag)
       have = null
     }
+    // Every asset is fetched and checked before any is installed, so a release that fails part
+    // way is never offered with only some of its devices.
+    val fetched = mutableListOf<Triple<SimulatorDevice, String, ByteArray>>()
     for ((device, pattern) in assets) {
       val name = SimulatorReleaseSource.assetName(pattern, release.tag)
       val asset = release.assets.first { it.name == name }
@@ -303,23 +306,35 @@ class SimulatorReleaseSync(
       if (current != null && (asset.sha256 == null || asset.sha256 == current.sha256)) continue
       if (asset.sizeBytes > SimulatorAppRegistry.MAX_APK_BYTES) return "$name is too large"
       val bytes =
-        host.download(source.repository, release.tag, name, SimulatorAppRegistry.MAX_APK_BYTES)
+        try {
+          host.download(source.repository, release.tag, name, SimulatorAppRegistry.MAX_APK_BYTES)
+        } catch (e: IOException) {
+          return e.message ?: "$name could not be fetched"
+        }
       if (asset.sha256 != null && sha256(bytes) != asset.sha256) {
         return "$name does not match the digest GitHub gives for it"
       }
-      when (
-        val result =
-          registry.installApk(
-            appId,
-            device,
-            bytes,
-            version = release.tag,
-            publishedAtEpochMillis = release.publishedAtEpochMillis,
-          )
-      ) {
-        is SimulatorAppRegistry.Result.Ok -> Unit
-        is SimulatorAppRegistry.Result.Invalid -> return "$name: ${result.reason}"
-        SimulatorAppRegistry.Result.NotFound -> return "no app $appId"
+      fetched += Triple(device, name, bytes)
+    }
+    for ((device, name, bytes) in fetched) {
+      val problem =
+        when (
+          val result =
+            registry.installApk(
+              appId,
+              device,
+              bytes,
+              version = release.tag,
+              publishedAtEpochMillis = release.publishedAtEpochMillis,
+            )
+        ) {
+          is SimulatorAppRegistry.Result.Ok -> null
+          is SimulatorAppRegistry.Result.Invalid -> "$name: ${result.reason}"
+          SimulatorAppRegistry.Result.NotFound -> "no app $appId"
+        }
+      if (problem != null) {
+        registry.removeVersion(appId, release.tag)
+        return problem
       }
     }
     return null

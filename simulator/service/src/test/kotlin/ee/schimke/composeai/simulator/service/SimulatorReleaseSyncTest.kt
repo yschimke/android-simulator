@@ -170,6 +170,44 @@ class SimulatorReleaseSyncTest {
   }
 
   @Test
+  fun `a release with one bad asset is not offered with the other`() {
+    configure(watch = "wear-{version}.apk", versions = 3)
+    val watch = SimulatorFixtures.watchApk("com.example.one")
+    host.release(
+      "v1.0.0",
+      100,
+      assets = arrayOf("app-1.0.0.apk" to phone("one"), "wear-1.0.0.apk" to watch),
+    )
+    // The watch asset is a phone app, which only the registry can tell.
+    host.release(
+      "v1.1.0",
+      200,
+      assets = arrayOf("app-1.1.0.apk" to phone("two"), "wear-1.1.0.apk" to phone("two")),
+    )
+    // The watch asset cannot be fetched.
+    host.release(
+      "v1.2.0",
+      300,
+      assets = arrayOf("app-1.2.0.apk" to phone("three"), "wear-1.2.0.apk" to watch),
+    )
+    host.files.remove("v1.2.0/wear-1.2.0.apk")
+
+    val outcome = sync.sync("demo")
+    assertEquals(listOf("v1.0.0"), outcome.versions, outcome.message)
+    val app = registry.get("demo")!!
+    assertEquals(listOf("v1.0.0"), app.versions.map { it.version })
+    assertNull(registry.version("demo", "v1.1.0"))
+    assertNull(registry.version("demo", "v1.2.0"))
+    assertEquals(listOf("phone", "watch", "paired"), app.modes)
+
+    // With no good release at all, none is left half-installed either.
+    host.releases.removeAll { it.tag == "v1.0.0" }
+    configure(watch = "wear-{version}.apk", versions = 3)
+    assertFalse(sync.sync("demo").ok)
+    assertEquals(listOf("v1.0.0"), registry.get("demo")!!.versions.map { it.version })
+  }
+
+  @Test
   fun `a failed sync changes nothing`() {
     configure()
     host.release("v1.0.0", 100, assets = arrayOf("app-1.0.0.apk" to phone("one")))

@@ -28,6 +28,7 @@ internal fun simulatorViewerBody(
   label: String? = null,
   modes: List<String> = emptyList(),
   signInPath: String? = null,
+  versions: List<String> = emptyList(),
 ): String {
   val config = buildJsonObject {
     put("appId", appId)
@@ -35,6 +36,7 @@ internal fun simulatorViewerBody(
     put("parents", JsonArray(allowedParents.map(::JsonPrimitive)))
     label?.let { put("label", it) }
     put("modes", JsonArray(modes.map(::JsonPrimitive)))
+    put("versions", JsonArray(versions.map(::JsonPrimitive)))
     put("api", SIMULATOR_API)
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
     signInPath?.takeUnless { embed }?.let { put("signIn", it) }
@@ -217,7 +219,7 @@ private const val SIMULATOR_JS =
   }
 
   async function discover() {
-    if (cfg.modes.length) { setModes(cfg.modes); return; }
+    if (cfg.modes.length) { setModes(cfg.modes); setVersions(cfg.versions || []); return; }
     try {
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
