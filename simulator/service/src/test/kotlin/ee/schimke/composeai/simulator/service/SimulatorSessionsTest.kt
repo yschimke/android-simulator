@@ -466,4 +466,36 @@ class SimulatorSessionsTest {
     repeat(200) { if (levels().size < 4) Thread.sleep(10) }
     assertEquals(listOf("50", "51", "50", "51"), levels())
   }
+
+  @Test
+  fun `a paused session's responders send nothing, and do not wake it`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        responders =
+          kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"on": {"event": "gatt"}, "send": [{"cmd": "battery", "level": 50}]}]""",
+          ) as kotlinx.serialization.json.JsonArray,
+      ),
+    )
+    val s = start()
+    boot(s)
+    pool.pause(s)
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    processOf(s)
+      .emit(
+        SimulatorDevice.PHONE,
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"event":"gatt"}""")
+          as kotlinx.serialization.json.JsonObject,
+      )
+    Thread.sleep(300)
+    assertTrue(
+      runtime.commands.none {
+        it.sessionId == s.id && (it.command["cmd"] as JsonPrimitive).content == "battery"
+      },
+    )
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    assertEquals(0, s.inFlight.get())
+  }
 }

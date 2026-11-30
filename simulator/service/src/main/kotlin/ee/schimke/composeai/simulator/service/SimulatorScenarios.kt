@@ -48,7 +48,7 @@ internal object SimulatorScenarios {
     if (text.length > MAX_BYTES) throw Invalid("a scenario is at most ${MAX_BYTES / 1024} KB")
     val spec =
       try {
-        ScenarioRunner.parseScenario(text, files = false)
+        ScenarioRunner.parseScenario(text, files = false, maxSteps = MAX_STEPS)
       } catch (e: Exception) {
         throw Invalid(e.message ?: "not a scenario")
       }
@@ -96,6 +96,7 @@ internal object SimulatorScenarios {
             transport = transport,
             expectedDevices = session.devices.size,
             browserMode = BROWSER_NONE,
+            remainingMillis = { deadline - clock() },
           )
         }
       val json = report.toJson()
@@ -134,11 +135,16 @@ internal object SimulatorScenarios {
   ) : ScenarioRunner.Transport {
     private val events = ArrayDeque<JsonObject>()
     private var shots = 0
+    // What the session's socket would show its tier, and nothing more: a viewer's scenario could
+    // otherwise print an event it may not see into an expectation's `actual`.
     private val listener: (SimulatorDevice, JsonObject) -> Unit = { device, event ->
-      synchronized(events) {
-        events.addLast(JsonObject(event + ("device" to JsonPrimitive(device.id))))
-        while (events.size > MAX_EVENTS) events.removeFirst()
-      }
+      SimulatorControlPolicy.event(event, session.tier, simulator.sessions.runtime.hostRoots())
+        ?.let { shown ->
+          synchronized(events) {
+            events.addLast(JsonObject(shown + ("device" to JsonPrimitive(device.id))))
+            while (events.size > MAX_EVENTS) events.removeFirst()
+          }
+        }
     }
 
     init {

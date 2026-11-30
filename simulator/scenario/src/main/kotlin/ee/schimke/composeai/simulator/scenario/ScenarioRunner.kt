@@ -232,6 +232,12 @@ object ScenarioRunner {
     expectedDevices: Int = 1,
     browserMode: String = BROWSER_NONE,
     deviceAliases: () -> Map<String, String> = { emptyMap() },
+    /**
+     * How long the run has left, in ms: checked before each step, and a step's `sleep` is cut to
+     * it. Past it, the remaining steps are not run and the last outcome says so. Unbounded by
+     * default, as the CLI's own runs are.
+     */
+    remainingMillis: () -> Long = { Long.MAX_VALUE },
   ): ScenarioReport {
     reportDir.mkdirs()
     val phone = ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases)
@@ -267,6 +273,17 @@ object ScenarioRunner {
     }
 
     for ((idx, step) in spec.steps.withIndex()) {
+      if (remainingMillis() <= 0) {
+        stepOutcomes +=
+          StepOutcome(
+            index = idx + 1,
+            action = describeStepAction(step),
+            passed = false,
+            durationMs = 0,
+            error = "the run is out of time; ${spec.steps.size - idx} step(s) not run",
+          )
+        break
+      }
       val stepStart = System.nanoTime()
       val device = (step["device"] as? JsonPrimitive)?.contentOrNull
       val target = ScenarioPhoneSteps.Target(device, (step["display"] as? JsonPrimitive)?.intOrNull)
@@ -313,7 +330,7 @@ object ScenarioRunner {
             ((waitEl as? JsonObject)?.let { (it["wallMs"] as? JsonPrimitive)?.longOrNull ?: 0L }
               ?: 0L)
         if (wallMs > 0L) {
-          Thread.sleep(wallMs)
+          Thread.sleep(minOf(wallMs, remainingMillis().coerceAtLeast(0)))
         }
 
         // Optional host wait (`wait: 250` or `wait: { ms: 250 }`).
@@ -1140,6 +1157,12 @@ object ScenarioRunner {
      * caller): an `include` of a file, or a `state` path, is an error rather than read.
      */
     files: Boolean = true,
+    /**
+     * The most steps the document may expand to, groups and includes included: enforced while
+     * expanding, so a document whose groups include each other many times over fails at the budget
+     * rather than after building every step.
+     */
+    maxSteps: Int = Int.MAX_VALUE,
   ): ScenarioSpec {
     val root =
       if (jsonFormat) {
@@ -1152,7 +1175,8 @@ object ScenarioRunner {
     val stepsEl =
       root["steps"] as? JsonArray
         ?: throw IllegalArgumentException("$where must contain a 'steps' list")
-    val steps = Includes(files).expand(stepsEl, groupsOf(root, where), baseDir, where, "<root>")
+    val steps =
+      Includes(files, maxSteps).expand(stepsEl, groupsOf(root, where), baseDir, where, "<root>")
     val state =
       when (val el = root["state"]) {
           null,
@@ -1215,7 +1239,9 @@ object ScenarioRunner {
    * (a group of another file), or a list of them. A `device` beside it applies to each included
    * step that names none. A cycle is an error.
    */
-  private class Includes(private val files: Boolean) {
+  private class Includes(private val files: Boolean, private val maxSteps: Int = Int.MAX_VALUE) {
+    /** Steps made so far, across every level: each final step is made once, at its deepest. */
+    private var made = 0
     private val stack = ArrayDeque<String>()
 
     fun expand(
@@ -1232,6 +1258,7 @@ object ScenarioRunner {
             ?: throw IllegalArgumentException("$where step ${idx + 1} must be an object")
         val include = obj["include"]
         if (include == null) {
+          require(++made <= maxSteps) { "$where: expands to more than $maxSteps steps" }
           out += obj
           return@forEachIndexed
         }

@@ -835,4 +835,27 @@ class ServeSimulatorRoutesTest {
     assertEquals("false", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content)
     assertTrue(runtime.commands.none { (it.command["cmd"] as JsonPrimitive).content == "shell" })
   }
+
+  @Test
+  fun `a viewer's scenario sees only the events its socket would`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    signedIn = "github:someone"
+    val (_, started) = startSession("phone", admin = false)
+    awaitLive(started)
+    val process = runtime.processes.last()
+    val emitter = Thread {
+      Thread.sleep(300)
+      process.emit(
+        SimulatorDevice.PHONE,
+        json("""{"event":"http","method":"GET","url":"https://secret.example/token?k=1"}"""),
+      )
+    }
+    emitter.start()
+    val (ok, result) =
+      scenario(started, """{"steps": [{"sleep": 1500, "expect": {"events.0": null}}]}""")
+    emitter.join()
+    assertEquals(200, ok, "$result")
+    assertTrue("secret.example" !in result.toString(), "$result")
+  }
 }

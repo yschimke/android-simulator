@@ -614,18 +614,25 @@ class SimulatorSessions(
         try {
           while (true) {
             val firing = session.responses.poll() ?: break
-            val process = session.process
-            if (session.stage.ended || process == null) continue
-            for (decision in firing.decisions) {
-              runCatching {
-                process.command(firing.device, decision.command, RESPONSE_TIMEOUT_MILLIS)
-              }
-                .onFailure {
-                  onLog(
-                    "serve: simulator ${session.id}: responder ${firing.rule} " +
-                      "\"${decision.cmd}\" on ${firing.device.id} failed: ${it.message}",
-                  )
+            // As a command: in flight, so the session is not paused or hibernated under it. A
+            // session no longer live (paused, its app frozen) hears no answer, as from a device
+            // that went out of reach.
+            val process = enter(session) ?: continue
+            try {
+              for (decision in firing.decisions) {
+                runCatching {
+                  process.command(firing.device, decision.command, RESPONSE_TIMEOUT_MILLIS)
                 }
+                  .onFailure {
+                    onLog(
+                      "serve: simulator ${session.id}: responder ${firing.rule} " +
+                        "\"${decision.cmd}\" on ${firing.device.id} failed: ${it.message}",
+                    )
+                  }
+              }
+            } finally {
+              session.inFlight.decrementAndGet()
+              session.lastActivityMillis = clock()
             }
           }
         } finally {
