@@ -210,6 +210,21 @@ class RenderRunTest {
   }
 
   @Test
+  fun `a FIFO the guest leaves where the host writes does not stall the session`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    val child = Child(work)
+    assertEquals("fifo 0", child.ask("fifo ${work.path}/request.json"))
+    File(work, "request.json").writeText("{}")
+    val started = System.nanoTime()
+    assertEquals("cwd ${work.path}", child.ask("cwd"))
+    val seconds = (System.nanoTime() - started) / 1_000_000_000
+    assertTrue(seconds < 30, "the session stalled for ${seconds}s behind the FIFO")
+    assertEquals(0, child.finish(0))
+  }
+
+  @Test
   fun `stderr written just before the exit reaches the host`() {
     bwrapWorks()
     server

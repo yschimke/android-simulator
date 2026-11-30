@@ -62,6 +62,11 @@ public final class EchoChild {
           System.out.println("linked");
           break;
         }
+        case "fifo": {
+          Process mkfifo = new ProcessBuilder("mkfifo", arg).inheritIO().start();
+          System.out.println("fifo " + mkfifo.waitFor());
+          break;
+        }
         case "die":
           System.err.println("dying: " + arg);
           System.err.flush();

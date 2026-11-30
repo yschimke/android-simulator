@@ -414,12 +414,7 @@ class RenderRunServer(
           environment = mapOf("PATH" to "/usr/bin:/bin"),
           writeAt = mapOf(workdir to work, EXPORT_DIR to out),
         )
-      val helper =
-        ProcessBuilder(sandbox.wrap(listOf("/bin/sh", "-c", EXPORT_SCRIPT, "sh") + args, policy))
-          .redirectErrorStream(true)
-          .start()
-      helper.inputStream.readAllBytes()
-      if (!helper.waitFor(60, TimeUnit.SECONDS)) helper.destroyForcibly()
+      runHelper(listOf("/bin/sh", "-c", EXPORT_SCRIPT, "sh") + args, policy, "export")
       val exported = linkedMapOf<String, File>()
       rels.forEachIndexed { i, rel ->
         val file = File(out, "$i")
@@ -526,19 +521,44 @@ class RenderRunServer(
           readAt = readAt,
           writeAt = mapOf(workdir to work),
         )
-      val helper =
-        ProcessBuilder(sandbox.wrap(listOf("/bin/sh", "-c", SYNC_SCRIPT, "sh") + args, policy))
-          .redirectErrorStream(true)
-          .start()
-      val output = helper.inputStream.bufferedReader().readText().take(2_000)
-      if (!helper.waitFor(60, TimeUnit.SECONDS) || helper.exitValue() != 0) {
-        helper.destroyForcibly()
-        onLog("render-run: session $id: the host's changes did not apply: $output")
-      }
+      runHelper(listOf("/bin/sh", "-c", SYNC_SCRIPT, "sh") + args, policy, "sync")
       written.forEach(mirror::record)
       // Applied: the store may evict these again.
       for (sha in synced) if (pinned.remove(sha)) store.unpin(sha)
       deleted.forEach(mirror::forget)
+    }
+
+    /**
+     * Runs a sync or export helper in its jail and waits for it, at most [HELPER_TIMEOUT_SECONDS].
+     * Its output goes to a file, never a pipe read before the wait: a helper the child stalls (a
+     * FIFO where a file was expected) must not stall the session with it. A helper past its time is
+     * killed with everything it started, and reaped.
+     */
+    private fun runHelper(command: List<String>, policy: SandboxPolicy, what: String) {
+      val log = File(base, "$what-${System.nanoTime()}.log")
+      val helper =
+        ProcessBuilder(sandbox.wrap(command, policy))
+          .redirectErrorStream(true)
+          .redirectOutput(log)
+          .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+          .start()
+      try {
+        val finished = helper.waitFor(HELPER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        if (!finished || helper.exitValue() != 0) {
+          val tail = runCatching { log.readBytes().takeLast(2_000).toByteArray().decodeToString() }
+          onLog(
+            "render-run: session $id: $what ${if (finished) "failed" else "timed out"}: " +
+              tail.getOrDefault(""),
+          )
+        }
+      } finally {
+        if (helper.isAlive) {
+          helper.descendants().forEach { it.destroyForcibly() }
+          helper.destroyForcibly()
+          runCatching { helper.waitFor(5, TimeUnit.SECONDS) }
+        }
+        log.delete()
+      }
     }
 
     private fun releasePins() {
@@ -600,12 +620,17 @@ class RenderRunServer(
     const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
     const val MAX_INPUTS: Int = 100_000
 
+    /** How long a sync or export helper may run before it is killed. */
+    private const val HELPER_TIMEOUT_SECONDS: Long = 60
+
     /** Where an export's outgoing copies are written inside its jail. */
     private val EXPORT_DIR = File("/.render-run-export")
 
     /** The export helper's script: pairs of `<source> <target>`; a vanished source is skipped. */
     private const val EXPORT_SCRIPT =
-      "while [ \$# -gt 1 ]; do cp -f -- \"\$1\" \"\$2\" 2>/dev/null; shift 2; done; exit 0"
+      "while [ \$# -gt 1 ]; do " +
+        // Only a regular file: a FIFO or device the child left there would block the copy.
+        "if [ -f \"\$1\" ]; then cp -f -- \"\$1\" \"\$2\" 2>/dev/null; fi; shift 2; done; exit 0"
 
     /** Where a sync's incoming files are bound read-only inside its jail. */
     private val SYNC_DIR = File("/.render-run-sync")
@@ -617,7 +642,10 @@ class RenderRunServer(
     private const val SYNC_SCRIPT =
       "while [ \$# -gt 0 ]; do " +
         "case \"\$1\" in " +
-        "c) mkdir -p \"\$(dirname \"\$3\")\" && cp -f \"\$2\" \"\$3\" || exit 1; " +
+        // Replaces a regular file or nothing; a FIFO or device the child left there is skipped,
+        // since writing to it would block.
+        "c) if [ -e \"\$3\" ] && [ ! -f \"\$3\" ]; then shift 4; continue; fi; " +
+        "mkdir -p \"\$(dirname \"\$3\")\" && cp -f \"\$2\" \"\$3\" || exit 1; " +
         "if [ \"\$4\" = x ]; then chmod u+x \"\$3\"; fi; shift 4 ;; " +
         "d) rm -f \"\$2\"; shift 2 ;; " +
         "*) exit 2 ;; " +
