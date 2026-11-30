@@ -38,7 +38,11 @@ class RenderRunTest {
   }
 
   /** A host-side session: write a line to the child, read its answer. */
-  private inner class Child(workdir: File, extraArgs: List<String> = emptyList()) {
+  private inner class Child(
+    workdir: File,
+    extraArgs: List<String> = emptyList(),
+    haveBatch: Int? = null,
+  ) {
     private val toChild = PipedOutputStream()
     private val childStdin = PipedInputStream(toChild, 1 shl 16)
     private val fromChild = PipedInputStream(1 shl 16)
@@ -62,6 +66,7 @@ class RenderRunTest {
             stdout = childStdout,
             stderr = PrintStream(stderr, true),
           )
+          .apply { haveBatch?.let { this.haveBatch = it } }
           .run()
       } finally {
         childStdout.close()
@@ -236,6 +241,37 @@ class RenderRunTest {
     File(work, "renders/a.png").mkdirs()
     File(work, "renders/a.png/inner.json").writeText("{}")
     assertEquals("read {}", child.ask("read ${work.path}/renders/a.png/inner.json"))
+    assertEquals(0, child.finish(0))
+  }
+
+  @Test
+  fun `a directory the host replaces with a file of the same name syncs`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    File(work, "cache/entry/data.bin").apply { parentFile.mkdirs() }.writeText("old")
+    val child = Child(work)
+    assertEquals("read old", child.ask("read ${work.path}/cache/entry/data.bin"))
+    File(work, "cache/entry").deleteRecursively()
+    File(work, "cache/entry").writeText("new")
+    assertEquals("read new", child.ask("read ${work.path}/cache/entry"))
+    assertEquals(0, child.finish(0))
+  }
+
+  @Test
+  fun `inputs are queried in batches and every batch's missing files are sent`() {
+    bwrapWorks()
+    server
+    val work = workdir()
+    // 40 distinct contents in batches of 7: six queries, the last one short.
+    for (i in 0 until 40) File(work, "d${i % 4}/f$i").apply {
+      parentFile.mkdirs()
+      writeText("batched-$i")
+    }
+    val child = Child(work, haveBatch = 7)
+    for (i in listOf(0, 6, 7, 39)) {
+      assertEquals("read batched-$i", child.ask("read ${work.path}/d${i % 4}/f$i"))
+    }
     assertEquals(0, child.finish(0))
   }
 

@@ -55,6 +55,9 @@ class RenderExec(
   private val stdout: OutputStream = System.out,
   private val stderr: PrintStream = System.err,
 ) {
+  /** SHA-256s per `have` query; smaller only in tests. */
+  internal var haveBatch: Int = HAVE_BATCH
+
   /** Runs the command in the guest; returns its exit code (or [FAILED] if the guest went away). */
   fun run(): Int {
     val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
@@ -73,18 +76,21 @@ class RenderExec(
 
       val root = workdir.absoluteFile.normalize()
       val plan = plan(root)
+      // In batches, so no input set the limits allow outgrows a frame.
       val missing =
-        request(
-            input,
-            output,
-            buildJsonObject {
-              put("op", "have")
-              put("shas", buildJsonArray { plan.bySha.keys.forEach { add(it) } })
-            },
-          )["missing"]
-          ?.jsonArray
-          ?.map { it.jsonPrimitive.content }
-          .orEmpty()
+        plan.bySha.keys.chunked(haveBatch).flatMap { batch ->
+          request(
+              input,
+              output,
+              buildJsonObject {
+                put("op", "have")
+                put("shas", buildJsonArray { batch.forEach { add(it) } })
+              },
+            )["missing"]
+            ?.jsonArray
+            ?.map { it.jsonPrimitive.content }
+            .orEmpty()
+        }
       for (sha in missing) {
         sendFile(output, sha, plan.bySha.getValue(sha)) { frame -> request(input, output, frame) }
       }
@@ -426,6 +432,9 @@ class RenderExec(
     const val MAX_UPLOAD_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_ARGFILE_BYTES: Long = 4L * 1024 * 1024
     const val MAX_DIR_FILES: Int = 50_000
+
+    /** SHA-256s per `have` query: about 1.4 MB, well inside [RenderWire.MAX_FRAME]. */
+    private const val HAVE_BATCH: Int = 20_000
 
     /** A `stage` frame's manifest budget, well inside [RenderWire.MAX_FRAME]. */
     private const val STAGE_FRAME_BYTES: Int = 1024 * 1024
