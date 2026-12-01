@@ -206,12 +206,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
       super.prepare();
       return;
     }
-    if (memoryPcm == null
-        && hostSource != null
-        && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
-      memoryPcm = HostAudioDecoder.decodeFile(new File(hostSource), MAX_MEMORY_PCM_BYTES);
-      if (memoryPcm != null) hostDurationMs = memoryPcm.durationMs();
-    }
+    ensureMemoryPcmIfNoFfmpeg();
     hostPrepared = true;
   }
 
@@ -222,10 +217,20 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
       super.prepareAsync();
       return;
     }
+    ensureMemoryPcmIfNoFfmpeg();
     hostPrepared = true;
     MediaPlayer.OnPreparedListener listener = hostPreparedListener;
     if (listener != null) {
       new Handler(Looper.getMainLooper()).post(() -> listener.onPrepared(realPlayer));
+    }
+  }
+
+  private void ensureMemoryPcmIfNoFfmpeg() {
+    if (memoryPcm == null
+        && hostSource != null
+        && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
+      memoryPcm = HostAudioDecoder.decodeFile(new File(hostSource), MAX_MEMORY_PCM_BYTES);
+      if (memoryPcm != null) hostDurationMs = memoryPcm.durationMs();
     }
   }
 
