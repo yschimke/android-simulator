@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.14.0](https://github.com/yschimke/android-simulator/compare/v0.13.0...v0.14.0) (2026-12-01)
+
+
+### Features
+
+* **simulator-service:** add PR build publishing and reusable sim-publish workflow ([#210](https://github.com/yschimke/android-simulator/issues/210)) ([64bd2cb](https://github.com/yschimke/android-simulator/commit/64bd2cb30c44212521cb11ca385f0c8a8d07699a))
+* **simulator:** add and publish SimulatorPlugin SPI for GMS, Firebase, and app plugins ([#211](https://github.com/yschimke/android-simulator/issues/211)) ([068cc25](https://github.com/yschimke/android-simulator/commit/068cc258ef9be6acea6db9f00e986ed95b336b12))
+* **simulator:** add host audio playback and async audio codecs ([#220](https://github.com/yschimke/android-simulator/issues/220)) ([aa2e884](https://github.com/yschimke/android-simulator/commit/aa2e884f8d61e09d8dd503e3c9956a7e90a5e888))
+
+
+### Bug Fixes
+
+* **mcp:** honor launch event device names on paired simulator launches ([#219](https://github.com/yschimke/android-simulator/issues/219)) ([4e6ba75](https://github.com/yschimke/android-simulator/commit/4e6ba759d12069950c5103506ac27f9c5a906c67))
+* **simulator-service:** address PR build publishing review findings ([#212](https://github.com/yschimke/android-simulator/issues/212)) ([5a10fcf](https://github.com/yschimke/android-simulator/commit/5a10fcfc28265a70136a4cc43cce50d41ceb70a6))
+* **simulator:** avoid StrictMode DiskWriteViolation creating shared_prefs directory ([#224](https://github.com/yschimke/android-simulator/issues/224)) ([75ab948](https://github.com/yschimke/android-simulator/commit/75ab94845490d4e6c76e1e17c6c4124780fec027))
+* **simulator:** buffer InputStream for AudioSystem WAV decoding when ffmpeg is absent ([#228](https://github.com/yschimke/android-simulator/issues/228)) ([9df474f](https://github.com/yschimke/android-simulator/commit/9df474f67b93450a053bd68eae5e78d13c50a4a3))
+* **simulator:** text screenshots match emulator goldens ([#208](https://github.com/yschimke/android-simulator/issues/208)) ([f507924](https://github.com/yschimke/android-simulator/commit/f507924faa0c005a5f75571db9d0e99af44e7256))
+* **wearable:** complete DataLayer tasks off the main looper to avoid runBlocking deadlocks ([#223](https://github.com/yschimke/android-simulator/issues/223)) ([d38f215](https://github.com/yschimke/android-simulator/commit/d38f2151a8c6faf18496d761b32a52368d2a41bc))
+* **wearable:** keep main-looper task completion unless main thread parks ([#226](https://github.com/yschimke/android-simulator/issues/226)) ([9ccbb63](https://github.com/yschimke/android-simulator/commit/9ccbb63c9a9b41d18de8da66fca91223ff28f10a))
+* **wear:** shade bundled Remote Compose player classes out of androidx.compose.remote ([#221](https://github.com/yschimke/android-simulator/issues/221)) ([2a21838](https://github.com/yschimke/android-simulator/commit/2a218382add207acde40ecba3ba04a12420aec0f))
+* **wear:** suppress bindService start errors, report watch in launch event, and raise Wear back settleMs ([#225](https://github.com/yschimke/android-simulator/issues/225)) ([a5bd932](https://github.com/yschimke/android-simulator/commit/a5bd93291ca155e8951a2a025a45000e2bc1e8c5))
+
+
+### Performance Improvements
+
+* **simulator:** optimize web scrolling input, coalescing, and frame streaming ([#213](https://github.com/yschimke/android-simulator/issues/213)) ([ea59b2c](https://github.com/yschimke/android-simulator/commit/ea59b2c2c724962bc6142a2d0a62248fe11d7f3b))
+
 ## [0.13.0](https://github.com/yschimke/android-simulator/compare/v0.12.1...v0.13.0) (2026-12-01)
 
 
