@@ -95,4 +95,28 @@ class SimulatorLaunchTest {
       command,
     )
   }
+
+  @Test
+  fun `resolvePluginJars accepts jars and directories and rejects invalid paths`() {
+    val dir = java.nio.file.Files.createTempDirectory("sim-plugins-resolve").toFile()
+    try {
+      val b = File(dir, "b.jar").apply { writeBytes(ByteArray(0)) }
+      val a = File(dir, "a.jar").apply { writeBytes(ByteArray(0)) }
+      File(dir, "readme.txt").writeText("ignored")
+      val extra =
+        File(dir, "sub").apply { mkdirs() }.resolve("c.jar").apply { writeBytes(ByteArray(0)) }
+
+      val resolved = SimulatorJvm.resolvePluginJars(listOf(dir, extra, a))
+      assertEquals(listOf("a.jar", "b.jar", "c.jar"), resolved.map { it.name })
+
+      assertFailsWith<IllegalArgumentException> {
+        SimulatorJvm.resolvePluginJars(listOf(File(dir, "readme.txt")))
+      }
+      assertFailsWith<IllegalArgumentException> {
+        SimulatorJvm.resolvePluginJars(listOf(File(dir, "missing.jar")))
+      }
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
 }

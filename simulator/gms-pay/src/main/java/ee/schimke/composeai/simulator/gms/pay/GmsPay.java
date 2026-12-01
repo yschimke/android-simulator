@@ -50,7 +50,12 @@ public final class GmsPay {
 
   private final Application app;
   private final Executor main;
-  private volatile Navigator navigator;
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private volatile ResultDeliverer resultDeliverer;
 
   /** The card a payment returns unless the {@code pay} command or {@code --state} says otherwise. */
   public static final String DEFAULT_CARD_NETWORK = "VISA";
@@ -80,22 +85,32 @@ public final class GmsPay {
       ee.schimke.composeai.simulator.EngineBaseline.take("pay");
 
   public static GmsPay install(Application app) {
-    return install(app, null);
+    return install(app, (Navigator) null);
   }
 
   public static GmsPay install(Application app, Navigator navigator) {
-    GmsPay existing = active;
-    GmsPay engine;
-    if (existing != null && existing.app == app) {
-      engine = existing;
-    } else {
-      Handler handler = new Handler(Looper.getMainLooper());
-      engine = new GmsPay(app, handler::post);
-      active = engine;
-    }
+    GmsPay engine = installEngine(app);
     if (navigator != null) {
-      engine.navigator = navigator;
+      engine.resultDeliverer = navigator::deliverResult;
     }
+    return engine;
+  }
+
+  public static GmsPay install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    GmsPay engine = installEngine(app);
+    if (context != null) {
+      engine.resultDeliverer = context::deliverActivityResult;
+    }
+    return engine;
+  }
+
+  private static GmsPay installEngine(Application app) {
+    GmsPay existing = active;
+    if (existing != null && existing.app == app) return existing;
+    Handler handler = new Handler(Looper.getMainLooper());
+    GmsPay engine = new GmsPay(app, handler::post);
+    active = engine;
     return engine;
   }
 
@@ -307,8 +322,8 @@ public final class GmsPay {
           break;
       }
     }
-    Navigator nav = this.navigator;
-    if (nav != null && activity != null) {
+    ResultDeliverer deliverer = this.resultDeliverer;
+    if (deliverer != null && activity != null) {
       int finalResult = resultCode;
       boolean finalError = isError;
       main.execute(
@@ -317,7 +332,7 @@ public final class GmsPay {
             if (finalError) {
               data.putExtra("extra_api_error_message", "Simulated save error");
             }
-            nav.deliverResult(activity, requestCode, finalResult, data);
+            deliverer.deliver(activity, requestCode, finalResult, data);
           });
     }
   }

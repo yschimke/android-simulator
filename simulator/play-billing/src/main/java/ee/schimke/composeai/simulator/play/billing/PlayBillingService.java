@@ -245,7 +245,7 @@ public final class PlayBillingService {
 
   /** Installs the {@code IInAppBillingService} binder into {@code com.android.vending}. */
   public static PlayBillingService install(Application app) {
-    return install(app, null);
+    return install(app, (ee.schimke.composeai.simulator.Navigator) null);
   }
 
   private volatile ee.schimke.composeai.simulator.Navigator attachedNavigator;
@@ -259,46 +259,73 @@ public final class PlayBillingService {
    */
   public static PlayBillingService install(
       Application app, ee.schimke.composeai.simulator.Navigator navigator) {
-    PlayBillingService existing = active;
-    PlayBillingService service;
-    if (existing != null && existing.app == app) {
-      service = existing;
-    } else {
-      Handler handler = new Handler(Looper.getMainLooper());
-      service = new PlayBillingService(app, handler::post);
-      service.registerWithRobolectric();
-      active = service;
-    }
+    PlayBillingService service = installEngine(app);
     if (navigator != null && service.attachedNavigator != navigator) {
       service.attachedNavigator = navigator;
       navigator.addSystemUi(
-          (intent, requestCode, requester) -> {
-            if (intent == null || !ACTION_PURCHASE_FLOW.equals(intent.getAction())) return false;
-            String pkg = intent.getStringExtra("SIM_BILLING_PKG");
-            String sku = intent.getStringExtra("SIM_BILLING_SKU");
-            String type = intent.getStringExtra("SIM_BILLING_TYPE");
-            int rc =
-                sku != null
-                    ? service.executeBuy(pkg, sku, type)
-                    : intent.getIntExtra("RESPONSE_CODE", RESULT_OK);
-            if (requester != null) {
-              Intent result = new Intent().putExtra("RESPONSE_CODE", rc);
-              if (rc == RESULT_OK && sku != null) {
-                PurchaseRecord latest = service.findLatestPurchase(sku);
-                if (latest != null) {
-                  try {
-                    result.putExtra("INAPP_PURCHASE_DATA", latest.toPurchaseJson().toString());
-                    result.putExtra("INAPP_DATA_SIGNATURE", "sim-signature-" + latest.orderId);
-                  } catch (JSONException ignored) {
-                  }
-                }
-              }
-              navigator.deliverResult(requester, requestCode, android.app.Activity.RESULT_OK, result);
-            }
-            return true;
-          });
+          (intent, requestCode, requester) ->
+              service.handlePurchaseFlow(
+                  intent, requestCode, requester, navigator::deliverResult));
     }
     return service;
+  }
+
+  /**
+   * Installs the {@code IInAppBillingService} binder and registers its {@code BUY_INTENT} handler
+   * through {@code context}.
+   */
+  public static PlayBillingService install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    PlayBillingService service = installEngine(app);
+    if (context != null) {
+      context.addSystemUiHandler(
+          (intent, requestCode, requester) ->
+              service.handlePurchaseFlow(
+                  intent, requestCode, requester, context::deliverActivityResult));
+    }
+    return service;
+  }
+
+  private static PlayBillingService installEngine(Application app) {
+    PlayBillingService existing = active;
+    if (existing != null && existing.app == app) return existing;
+    Handler handler = new Handler(Looper.getMainLooper());
+    PlayBillingService service = new PlayBillingService(app, handler::post);
+    service.registerWithRobolectric();
+    active = service;
+    return service;
+  }
+
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(android.app.Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private boolean handlePurchaseFlow(
+      Intent intent, int requestCode, android.app.Activity requester, ResultDeliverer deliverer) {
+    if (intent == null || !ACTION_PURCHASE_FLOW.equals(intent.getAction())) return false;
+    String pkg = intent.getStringExtra("SIM_BILLING_PKG");
+    String sku = intent.getStringExtra("SIM_BILLING_SKU");
+    String type = intent.getStringExtra("SIM_BILLING_TYPE");
+    int rc =
+        sku != null
+            ? executeBuy(pkg, sku, type)
+            : intent.getIntExtra("RESPONSE_CODE", RESULT_OK);
+    if (requester != null) {
+      Intent result = new Intent().putExtra("RESPONSE_CODE", rc);
+      if (rc == RESULT_OK && sku != null) {
+        PurchaseRecord latest = findLatestPurchase(sku);
+        if (latest != null) {
+          try {
+            result.putExtra("INAPP_PURCHASE_DATA", latest.toPurchaseJson().toString());
+            result.putExtra("INAPP_DATA_SIGNATURE", "sim-signature-" + latest.orderId);
+          } catch (JSONException ignored) {
+          }
+        }
+      }
+      deliverer.deliver(requester, requestCode, android.app.Activity.RESULT_OK, result);
+    }
+    return true;
   }
 
   /** Installs a plain-JVM instance for unit tests (without Robolectric). */

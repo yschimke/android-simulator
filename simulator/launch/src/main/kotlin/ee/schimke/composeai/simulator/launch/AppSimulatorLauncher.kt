@@ -92,6 +92,11 @@ public data class AppSimulatorLaunch(
    * processes is also started at most [MAX_STARTS] times a session.
    */
   public val maxProcesses: Int = DEFAULT_MAX_PROCESSES,
+  /**
+   * Additional `SimulatorPlugin` jars (or directories of jars) added to the simulator JVM's
+   * classpath beside `lib-simulator/`, discovered via `ServiceLoader`.
+   */
+  public val plugins: List<File> = emptyList(),
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
@@ -715,6 +720,7 @@ public object AppSimulatorLauncher {
             jail?.properties.orEmpty() +
               (mavenDir?.let { mapOf(MAVEN_REPO_PROPERTY to mavenRepository(it).path) }
                 ?: emptyMap())
+          val pluginJars = SimulatorJvm.resolvePluginJars(launch.plugins)
           val command =
             command(
               environment = environment,
@@ -725,6 +731,7 @@ public object AppSimulatorLauncher {
               hubAddress = dataLayer?.address,
               robolectricProperties = robolectric,
               deviceProperties = deviceProperties + jailProperties,
+              pluginJars = pluginJars,
             )
           check(!closed.get()) { "the session closed" }
           // A jail reaches its hubs by their sockets, bound in, and writes the /sdcard and data
@@ -743,6 +750,7 @@ public object AppSimulatorLauncher {
                   robolectric["robolectric.dependency.dir"]?.let(::File),
                 ) +
                   environment.simulatorJars +
+                  pluginJars +
                   environment.robolectricJars +
                   // The device's other apps' APKs, whose manifests this one reads.
                   bundle.filter { it.first == device }.map { it.second },
@@ -841,6 +849,7 @@ public object AppSimulatorLauncher {
     robolectricProperties: Map<String, String>,
     physicalMemoryBytes: Long? = physicalMemoryBytes(),
     deviceProperties: Map<String, String> = emptyMap(),
+    pluginJars: List<File> = SimulatorJvm.resolvePluginJars(launch.plugins),
   ): List<String> {
     val properties =
       SimulatorJvm.baseProperties(launch.sdk, device.qualifiers, device.formFactor).apply {
@@ -856,7 +865,11 @@ public object AppSimulatorLauncher {
       }
     return SimulatorJvm.command(
       java = environment.java,
-      classpath = environment.simulatorJars + environment.robolectricJars + environment.androidJar,
+      classpath =
+        environment.simulatorJars +
+          pluginJars +
+          environment.robolectricJars +
+          environment.androidJar,
       apk = apk,
       classes = listOf(classes),
       robolectricJvmArgs = SimulatorJvm.ROBOLECTRIC_JVM_ARGS,

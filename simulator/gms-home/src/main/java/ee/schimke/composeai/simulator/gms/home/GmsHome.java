@@ -167,7 +167,7 @@ public final class GmsHome {
       ee.schimke.composeai.simulator.EngineBaseline.take("gmsHome");
 
   public static GmsHome install(Application app) {
-    return install(app, null);
+    return install(app, (Navigator) null);
   }
 
   /**
@@ -176,38 +176,59 @@ public final class GmsHome {
    * credentials delivers a synthetic activity result back to the caller.
    */
   public static GmsHome install(Application app, Navigator navigator) {
-    GmsHome existing = active;
-    GmsHome engine;
-    if (existing != null && existing.app == app) {
-      engine = existing;
-    } else {
-      Handler handler = new Handler(Looper.getMainLooper());
-      engine = new GmsHome(app, handler::post);
-      active = engine;
-    }
+    GmsHome engine = installEngine(app);
     if (navigator != null && engine.navigator != navigator) {
       engine.navigator = navigator;
       navigator.addSystemUi(
-          (intent, requestCode, requester) -> {
-            if (intent == null) return false;
-            String action = intent.getAction();
-            if (!ACTION_COMMISSION_DEVICE.equals(action)
-                && !ACTION_SHARE_DEVICE.equals(action)
-                && !ACTION_THREAD_PREFERRED_CREDENTIALS.equals(action)) {
-              return false;
-            }
-            if (requester != null) {
-              int resultCode =
-                  "canceled".equals(engine.commissionOutcome)
-                      ? Activity.RESULT_CANCELED
-                      : Activity.RESULT_OK;
-              Intent resultData = new Intent(intent);
-              navigator.deliverResult(requester, requestCode, resultCode, resultData);
-            }
-            return true;
-          });
+          (intent, requestCode, requester) ->
+              engine.handleSystemUi(intent, requestCode, requester, navigator::deliverResult));
     }
     return engine;
+  }
+
+  /** Installs {@link GmsHome} and registers its system-UI handler through {@code context}. */
+  public static GmsHome install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    GmsHome engine = installEngine(app);
+    if (context != null) {
+      context.addSystemUiHandler(
+          (intent, requestCode, requester) ->
+              engine.handleSystemUi(
+                  intent, requestCode, requester, context::deliverActivityResult));
+    }
+    return engine;
+  }
+
+  private static GmsHome installEngine(Application app) {
+    GmsHome existing = active;
+    if (existing != null && existing.app == app) return existing;
+    Handler handler = new Handler(Looper.getMainLooper());
+    GmsHome engine = new GmsHome(app, handler::post);
+    active = engine;
+    return engine;
+  }
+
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private boolean handleSystemUi(
+      Intent intent, int requestCode, Activity requester, ResultDeliverer deliverer) {
+    if (intent == null) return false;
+    String action = intent.getAction();
+    if (!ACTION_COMMISSION_DEVICE.equals(action)
+        && !ACTION_SHARE_DEVICE.equals(action)
+        && !ACTION_THREAD_PREFERRED_CREDENTIALS.equals(action)) {
+      return false;
+    }
+    if (requester != null) {
+      int resultCode =
+          "canceled".equals(commissionOutcome) ? Activity.RESULT_CANCELED : Activity.RESULT_OK;
+      Intent resultData = new Intent(intent);
+      deliverer.deliver(requester, requestCode, resultCode, resultData);
+    }
+    return true;
   }
 
   static GmsHome installForTest(Executor main) {
@@ -249,13 +270,7 @@ public final class GmsHome {
    * rather than the bare launcher/watchface navigation {@code home} command.
    */
   public static boolean isHomeControlPayload(JSONObject c) {
-    if (c == null || c.length() == 0) return false;
-    return c.has("action")
-        || c.has("commissionOutcome")
-        || c.has("deviceId")
-        || c.has("dataset")
-        || c.has("datasetHex")
-        || c.has("borderAgentId");
+    return GmsHomePlugin.isHomeControlPayload(c);
   }
 
   public String commissionOutcome() {

@@ -88,35 +88,57 @@ public final class PlayCore {
       ee.schimke.composeai.simulator.EngineBaseline.take("playCore");
 
   public static PlayCore install(Application app) {
-    return install(app, null);
+    return install(app, (Navigator) null);
   }
 
   public static PlayCore install(Application app, Navigator navigator) {
-    PlayCore existing = active;
-    PlayCore engine;
-    if (existing != null && existing.app == app) {
-      engine = existing;
-    } else {
-      Handler handler = new Handler(Looper.getMainLooper());
-      engine = new PlayCore(app, handler::post);
-      active = engine;
-    }
+    PlayCore engine = installEngine(app);
     if (navigator != null) {
       engine.navigator = navigator;
       if (engine.attachedNavigator != navigator) {
         engine.attachedNavigator = navigator;
         navigator.addSystemUi(
-            (intent, requestCode, requester) -> {
-              if (intent == null || !ACTION_UPDATE_FLOW.equals(intent.getAction())) return false;
-              int rc = intent.getIntExtra("SIM_UPDATE_RESULT", Activity.RESULT_OK);
-              if (requester != null) {
-                navigator.deliverResult(requester, requestCode, rc, new Intent());
-              }
-              return true;
-            });
+            (intent, requestCode, requester) ->
+                handleUpdateFlow(intent, requestCode, requester, navigator::deliverResult));
       }
     }
     return engine;
+  }
+
+  /** Installs {@link PlayCore} and registers its update-flow handler through {@code context}. */
+  public static PlayCore install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    PlayCore engine = installEngine(app);
+    if (context != null) {
+      context.addSystemUiHandler(
+          (intent, requestCode, requester) ->
+              handleUpdateFlow(intent, requestCode, requester, context::deliverActivityResult));
+    }
+    return engine;
+  }
+
+  private static PlayCore installEngine(Application app) {
+    PlayCore existing = active;
+    if (existing != null && existing.app == app) return existing;
+    Handler handler = new Handler(Looper.getMainLooper());
+    PlayCore engine = new PlayCore(app, handler::post);
+    active = engine;
+    return engine;
+  }
+
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private static boolean handleUpdateFlow(
+      Intent intent, int requestCode, Activity requester, ResultDeliverer deliverer) {
+    if (intent == null || !ACTION_UPDATE_FLOW.equals(intent.getAction())) return false;
+    int rc = intent.getIntExtra("SIM_UPDATE_RESULT", Activity.RESULT_OK);
+    if (requester != null) {
+      deliverer.deliver(requester, requestCode, rc, new Intent());
+    }
+    return true;
   }
 
   static PlayCore installForTest(Executor main) {

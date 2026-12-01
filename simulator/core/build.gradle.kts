@@ -47,6 +47,8 @@ val androidxStubs: SourceSet = sourceSets.create("androidxStubs")
 
 dependencies {
   compileOnly(androidxStubs.output)
+  // Public SimulatorPlugin SPI implemented by built-in and app-supplied simulator plugins.
+  api(project(":simulator-plugin-api"))
   // Finding, launching and driving the host Chromium of `--browser device` (and `--browser host`).
   api(project(":simulator-chromium"))
 

@@ -37,6 +37,7 @@ val androidJar: Provider<File> =
     }
 
 dependencies {
+  api(project(":simulator-plugin-api"))
   api(project(":simulator-firebase-emulator"))
   api(project(":simulator-firebase-messaging"))
   api(project(":simulator-firebase-telemetry"))

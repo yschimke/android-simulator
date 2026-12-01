@@ -83,6 +83,8 @@ public final class SimulatorControl implements RemoteControl {
 
   @Override
   public void disconnect(Duration timeout) {
+    Session s = session;
     session = null;
+    if (s != null) s.shutdown();
   }
 }

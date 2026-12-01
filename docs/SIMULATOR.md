@@ -4729,6 +4729,91 @@ emulation** for Firebase services that have no official emulator:
   Manager's `GetSignInWithGoogleOption`, then Firebase Auth) runs this way: its Account screen shows
   the signed-in user.
 
+## Plugins
+
+Every built-in Google Play services, Play Store, Health Connect, and Firebase module is loaded
+through the published plugin SPI, **`ee.schimke.composeai:simulator-plugin-api`**, using standard
+Java `ServiceLoader`. Apps and SDK authors can implement their own plugins against the same API to
+register Robolectric shadows, startup hooks, system-UI/intent interceptors, persistent stores, and
+custom control-channel commands.
+
+### Writing a plugin
+
+Depend on `ee.schimke.composeai:simulator-plugin-api` as `compileOnly` (the simulator provides it
+at runtime with zero Kotlin stdlib or Robolectric runtime coupling):
+
+```kotlin
+dependencies {
+  compileOnly("ee.schimke.composeai:simulator-plugin-api:<version>")
+  // Only needed if your plugin defines @Implements Robolectric shadows:
+  compileOnly("org.robolectric:annotations:4.18.1")
+  compileOnly("org.robolectric:shadowapi:4.18.1")
+}
+```
+
+Implement `ee.schimke.composeai.simulator.plugin.SimulatorPlugin`:
+
+```java
+package com.example.sim;
+
+import ee.schimke.composeai.simulator.plugin.PluginEnvironment;
+import ee.schimke.composeai.simulator.plugin.PluginSessionContext;
+import ee.schimke.composeai.simulator.plugin.SandboxContribution;
+import ee.schimke.composeai.simulator.plugin.SimulatorPlugin;
+import java.util.Set;
+import org.json.JSONObject;
+
+public final class ExampleSdkPlugin implements SimulatorPlugin {
+  @Override
+  public String id() {
+    return "example-sdk";
+  }
+
+  @Override
+  public void configureSandbox(SandboxContribution sandbox, PluginEnvironment env) {
+    sandbox.addShadow("com.example.sdk.ExampleClient", "com.example.sim.ShadowExampleClient");
+  }
+
+  @Override
+  public void onSessionStart(PluginSessionContext context) {
+    // Install engines, register SystemUi/IntentSender handlers, take --state entries, or emit events.
+  }
+
+  @Override
+  public Set<String> commandNames() {
+    return Set.of("exampleSdk");
+  }
+
+  @Override
+  public JSONObject handleCommand(String commandName, JSONObject payload) {
+    return new JSONObject().put("ok", true);
+  }
+}
+```
+
+Register the implementation class in
+`META-INF/services/ee.schimke.composeai.simulator.plugin.SimulatorPlugin`:
+
+```text
+com.example.sim.ExampleSdkPlugin
+```
+
+### Loading and managing plugins
+
+- **CLI:** pass `--plugin <jar-or-dir>` (repeatable) to `android-simulator`. Pass
+  `--disable-plugin <id>` (repeatable or comma-separated) to turn off any plugin by id.
+- **Programmatic (`simulator-launch` / `simulator-testing`):** pass `plugins = listOf(...)` on
+  `AppSimulatorLaunch` or `Simulator.start(...)`.
+- **APK-bundled:** a plugin and its `META-INF/services/…` descriptor packaged in a debug or
+  `androidTest` APK are discovered automatically without `--plugin`.
+- **Introspection:** send `{"cmd":"plugins"}` on the control channel to list all active plugins,
+  their `order`, and their `commands`.
+
+Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
+`gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
+`gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
+`play-core`, `play-install-referrer`.
+
 ## Constraints
 
 What runs: apps whose UI is Compose or Views over the framework Robolectric shadows, with their

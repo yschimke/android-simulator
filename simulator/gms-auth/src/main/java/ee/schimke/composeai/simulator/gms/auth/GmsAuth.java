@@ -182,7 +182,7 @@ public final class GmsAuth {
   }
 
   public static GmsAuth install(Application app) {
-    return install(app, null);
+    return install(app, (ee.schimke.composeai.simulator.Navigator) null);
   }
 
   /**
@@ -212,25 +212,46 @@ public final class GmsAuth {
     GmsAuth instance = installEarly(app);
     if (navigator != null) {
       navigator.addSystemUi(
-          (intent, requestCode, requester) -> {
-            if (intent == null) return false;
-            String action = intent.getAction();
-            if (!ACTION_SIGN_IN_RESULT.equals(action)
-                && !ACTION_CREDENTIAL_SAVE_RESULT.equals(action)) {
-              return false;
-            }
-            if (requester != null) {
-              boolean canceled = instance.errorCode == STATUS_CANCELED;
-              int resultCode =
-                  canceled
-                      ? android.app.Activity.RESULT_CANCELED
-                      : android.app.Activity.RESULT_OK;
-              navigator.deliverResult(requester, requestCode, resultCode, new Intent(action));
-            }
-            return true;
-          });
+          (intent, requestCode, requester) ->
+              instance.handleSystemUi(intent, requestCode, requester, navigator::deliverResult));
     }
     return instance;
+  }
+
+  /**
+   * Installs {@link GmsAuth} and registers its system-UI result handler through {@code context}.
+   */
+  public static GmsAuth install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    GmsAuth instance = installEarly(app);
+    if (context != null) {
+      context.addSystemUiHandler(
+          (intent, requestCode, requester) ->
+              instance.handleSystemUi(
+                  intent, requestCode, requester, context::deliverActivityResult));
+    }
+    return instance;
+  }
+
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(android.app.Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private boolean handleSystemUi(
+      Intent intent, int requestCode, android.app.Activity requester, ResultDeliverer deliverer) {
+    if (intent == null) return false;
+    String action = intent.getAction();
+    if (!ACTION_SIGN_IN_RESULT.equals(action) && !ACTION_CREDENTIAL_SAVE_RESULT.equals(action)) {
+      return false;
+    }
+    if (requester != null) {
+      boolean canceled = errorCode == STATUS_CANCELED;
+      int resultCode =
+          canceled ? android.app.Activity.RESULT_CANCELED : android.app.Activity.RESULT_OK;
+      deliverer.deliver(requester, requestCode, resultCode, new Intent(action));
+    }
+    return true;
   }
 
   // ---- Sign in with Google through Credential Manager ----

@@ -75,6 +75,7 @@ public class Simulator(
       browser: String? = null,
       assetLinks: String? = null,
       webview: String? = null,
+      plugins: List<File> = emptyList(),
     ): Simulator {
       require(browser == null || browser in BROWSER_MODES) {
         "browser is ${BROWSER_MODES.joinToString(", ")}, not $browser" +
@@ -93,6 +94,7 @@ public class Simulator(
           launcher = launcher,
           sdk = sdk,
           webview = webview,
+          plugins = plugins,
           properties =
             browser?.let { mapOf(BROWSER_PROPERTY to it) }.orEmpty() +
               assetLinks?.let { mapOf(SimulatorJvm.PROPERTY_ASSET_LINKS to it) }.orEmpty(),

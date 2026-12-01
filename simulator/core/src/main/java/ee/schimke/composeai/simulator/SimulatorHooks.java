@@ -47,6 +47,8 @@ public final class SimulatorHooks {
   private static volatile LongSupplier clockSource;
   private static volatile WatchStateObserver watchStateObserver;
   private static volatile java.util.function.Consumer<android.location.Location> locationObserver;
+  private static final java.util.List<java.util.function.Consumer<android.location.Location>>
+      locationObservers = new java.util.concurrent.CopyOnWriteArrayList<>();
 
   private SimulatorHooks() {}
 
@@ -55,9 +57,25 @@ public final class SimulatorHooks {
     locationObserver = observer;
   }
 
+  public static void addLocationObserver(
+      java.util.function.Consumer<android.location.Location> observer) {
+    if (observer != null && !locationObservers.contains(observer)) {
+      locationObservers.add(observer);
+    }
+  }
+
+  public static void removeLocationObserver(
+      java.util.function.Consumer<android.location.Location> observer) {
+    if (observer != null) locationObservers.remove(observer);
+  }
+
   public static void notifyLocation(android.location.Location location) {
+    if (location == null) return;
     java.util.function.Consumer<android.location.Location> obs = locationObserver;
-    if (obs != null && location != null) obs.accept(location);
+    if (obs != null) obs.accept(location);
+    for (java.util.function.Consumer<android.location.Location> listener : locationObservers) {
+      listener.accept(location);
+    }
   }
 
   public static void setBindIntentCanonicalizer(UnaryOperator<Intent> canonicalizer) {

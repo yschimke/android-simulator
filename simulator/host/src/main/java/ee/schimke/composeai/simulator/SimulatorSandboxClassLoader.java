@@ -171,6 +171,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   }
 
   static boolean runtimeFirst(String classResName) {
+    // Always resolve the simulator's own plugin SPI from the runtime classpath so an app that
+    // accidentally bundles simulator-plugin-api into its APK cannot shadow the ServiceLoader API.
+    if (classResName.startsWith("ee/schimke/composeai/simulator/plugin/")) return true;
     for (String prefix : RUNTIME_FIRST) {
       if (classResName.startsWith(prefix)) return true;
     }
