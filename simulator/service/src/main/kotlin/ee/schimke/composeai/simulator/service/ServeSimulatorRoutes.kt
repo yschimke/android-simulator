@@ -19,17 +19,16 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import java.io.InputStream
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -39,6 +38,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -767,7 +768,7 @@ internal fun Route.installSimulatorRoutes(
           "the simulator returned no screenshot",
         )
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-    call.respondBytes(Base64.getDecoder().decode(frame.pngBase64), ContentType.Image.PNG)
+    call.respondBytes(frame.bytes, ContentType.Image.PNG)
   }
 
   webSocket("$SIMULATOR_API/sessions/{sessionId}/ws") {
@@ -953,43 +954,98 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   sessions.attach(session)
   val visible = java.util.concurrent.atomic.AtomicBoolean(true)
   val wantFrame = java.util.concurrent.atomic.AtomicBoolean(true)
+  val clientBinary = java.util.concurrent.atomic.AtomicBoolean(false)
+  val clientJpeg = java.util.concurrent.atomic.AtomicBoolean(false)
+  val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
+  val frameWake = Channel<Unit>(Channel.CONFLATED)
+  val commands = SocketCommandQueue()
+  val ackLock = Any()
+  val unacked = ArrayDeque<Long>()
+  var lastFrameSentAt = 0L
   try {
     coroutineScope {
       launch { for (e in events) send(Frame.Text(e)) }
       launch {
+        while (isActive) {
+          val message = commands.take() ?: break
+          val reply = withContext(Dispatchers.IO) { runCommand(simulator, session, message) }
+          // A command without an id is fire-and-forget (a drag's moves, wheel scrolls); only
+          // failures answer.
+          if (message["id"] != null || (reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
+            send(Frame.Text(reply.toString()))
+          }
+          frameWake.trySend(Unit)
+        }
+      }
+      launch {
         var lastStage: SimulatorStage? = null
         var sentAt = 0L
         val sent = HashMap<SimulatorDevice, Long>()
+        val maxInFlight = session.devices.size.coerceAtLeast(1) + 1
         while (isActive) {
-          val now = System.currentTimeMillis()
+          val tickStart = System.currentTimeMillis()
           val stage = session.stage
           if (
-            stage != lastStage || (!stage.holdsMemory || stage.booting) && now - sentAt >= 1_000
+            stage != lastStage ||
+              (!stage.holdsMemory || stage.booting) && tickStart - sentAt >= 1_000
           ) {
-            send(Frame.Text(stageMessage(sessions, session, now)))
+            send(Frame.Text(stageMessage(sessions, session, tickStart)))
             if (stage == SimulatorStage.LIVE && lastStage != SimulatorStage.PAUSED) {
               send(Frame.Text(laneMessage(session)))
               wantFrame.set(true)
             }
             lastStage = stage
-            sentAt = now
+            sentAt = tickStart
           }
           if (stage.ended) break
           if (stage == SimulatorStage.LIVE && visible.get()) {
+            if (clientAck.get()) {
+              val stalled =
+                synchronized(ackLock) {
+                  if (unacked.size >= maxInFlight) {
+                    if (tickStart - lastFrameSentAt < FRAME_ACK_TIMEOUT_MILLIS) {
+                      true
+                    } else {
+                      unacked.clear()
+                      false
+                    }
+                  } else {
+                    false
+                  }
+                }
+              if (stalled) {
+                withTimeoutOrNull(50) { frameWake.receive() }
+                continue
+              }
+            }
             for (device in session.devices) {
+              val format =
+                if (clientJpeg.get() && sessions.isActive(session, device)) "jpeg" else "png"
               val frame =
                 withContext(Dispatchers.IO) {
-                  runCatching { sessions.frame(session, device) }.getOrNull()
+                  runCatching { sessions.frame(session, device, format = format) }.getOrNull()
                 } ?: continue
               if (wantFrame.get() || sent[device] != frame.seq) {
-                send(Frame.Text(frameMessage(frame)))
+                if (clientAck.get()) {
+                  synchronized(ackLock) {
+                    unacked.addLast(frame.seq)
+                    lastFrameSentAt = System.currentTimeMillis()
+                  }
+                }
+                if (clientBinary.get()) {
+                  send(Frame.Binary(true, binaryFramePacket(frame)))
+                } else {
+                  send(Frame.Text(frameMessage(frame)))
+                }
                 sent[device] = frame.seq
               }
             }
             wantFrame.set(false)
-            delay(sessions.frameIntervalFor(session))
+            val interval = sessions.frameIntervalFor(session)
+            val waitMs = (interval - (System.currentTimeMillis() - tickStart)).coerceAtLeast(0L)
+            if (waitMs > 0) withTimeoutOrNull(waitMs) { frameWake.receive() }
           } else {
-            delay(200)
+            withTimeoutOrNull(200) { frameWake.receive() }
           }
         }
         send(Frame.Text(endedMessage(session)))
@@ -1001,10 +1057,38 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
         val message =
           runCatching { SIM_JSON.parseToJsonElement(text).jsonObject }.getOrNull() ?: continue
         when ((message["type"] as? JsonPrimitive)?.contentOrNull) {
+          "hello" -> {
+            if ((message["binary"] as? JsonPrimitive)?.booleanOrNull == true) {
+              clientBinary.set(true)
+            }
+            if ((message["ack"] as? JsonPrimitive)?.booleanOrNull == true) {
+              clientAck.set(true)
+            }
+            val codecs = runCatching {
+              message["codecs"]?.jsonArray?.mapNotNull { it as? JsonPrimitive }
+            }
+              .getOrNull()
+              ?.mapNotNull { it.contentOrNull }
+              .orEmpty()
+            if ("jpeg" in codecs) clientJpeg.set(true)
+            frameWake.trySend(Unit)
+          }
+          "frameAck" -> {
+            val ackSeq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue
+            synchronized(ackLock) {
+              unacked.remove(ackSeq)
+              while (unacked.isNotEmpty() && unacked.first() <= ackSeq) unacked.removeFirst()
+            }
+            frameWake.trySend(Unit)
+          }
           "command" -> {
-            val reply = withContext(Dispatchers.IO) { runCommand(simulator, session, message) }
-            // A command without an id is fire-and-forget (a drag's moves); only failures answer.
-            if (message["id"] != null || (reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
+            if (!commands.enqueue(message)) {
+              val reply = buildJsonObject {
+                put("type", "result")
+                message["id"]?.let { put("id", it) }
+                put("ok", false)
+                put("error", "too many commands queued")
+              }
               send(Frame.Text(reply.toString()))
             }
           }
@@ -1012,14 +1096,24 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             val now = (message["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
             if (visible.getAndSet(now) != now) {
               withContext(Dispatchers.IO) { sessions.visibility(session, now) }
-              if (now) wantFrame.set(true)
+              if (now) {
+                wantFrame.set(true)
+                frameWake.trySend(Unit)
+              }
             }
           }
-          "wake" -> withContext(Dispatchers.IO) { sessions.wake(session) }
-          "requestFrame" -> wantFrame.set(true)
+          "wake" -> {
+            withContext(Dispatchers.IO) { sessions.wake(session) }
+            frameWake.trySend(Unit)
+          }
+          "requestFrame" -> {
+            wantFrame.set(true)
+            frameWake.trySend(Unit)
+          }
         }
       }
       // The client went away: stop the loops with it.
+      commands.close()
       coroutineContext[kotlinx.coroutines.Job]?.cancelChildren()
     }
   } catch (_: CancellationException) {
@@ -1027,8 +1121,146 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   } finally {
     session.listeners -= listener
     events.close()
+    commands.close()
+    frameWake.close()
     sessions.detach(session, wasVisible = visible.get())
   }
+}
+
+private const val FRAME_ACK_TIMEOUT_MILLIS = 800L
+
+/**
+ * Ordered per-socket command queue that never blocks the WebSocket reader and coalesces consecutive
+ * fire-and-forget pointer moves, wheel scrolls and watch crown turns while an earlier command is in
+ * flight, preventing input backlog without dropping discrete gestures or reordering.
+ */
+internal class SocketCommandQueue(private val maxSize: Int = 128) {
+  private val lock = Any()
+  private val queue = ArrayDeque<JsonObject>()
+  private val signal = Channel<Unit>(Channel.CONFLATED)
+
+  /**
+   * Appends [message] (or coalesces it into the tail). Returns `false` if the queue is at capacity
+   * with no drop-safe command to evict so the caller can send an explicit error reply.
+   */
+  fun enqueue(message: JsonObject): Boolean {
+    synchronized(lock) {
+      if (queue.isNotEmpty()) {
+        val merged = coalesce(queue.last(), message)
+        if (merged != null) {
+          queue[queue.lastIndex] = merged
+          signal.trySend(Unit)
+          return true
+        }
+      }
+      if (queue.size >= maxSize) {
+        val drop = queue.indexOfFirst { isDropSafe(it) }
+        if (drop >= 0) {
+          queue.removeAt(drop)
+        } else if (!isTouchUp(message) || queue.size >= maxSize + TOUCH_UP_HEADROOM) {
+          return false
+        }
+      }
+      queue.addLast(message)
+    }
+    signal.trySend(Unit)
+    return true
+  }
+
+  suspend fun take(): JsonObject? {
+    while (true) {
+      synchronized(lock) { if (queue.isNotEmpty()) return queue.removeFirst() }
+      signal.receiveCatching().getOrNull() ?: return null
+    }
+  }
+
+  fun close() {
+    signal.close()
+  }
+
+  internal fun snapshot(): List<JsonObject> = synchronized(lock) { queue.toList() }
+
+  private companion object {
+    const val TOUCH_UP_HEADROOM = 16
+
+    fun isDropSafe(m: JsonObject): Boolean =
+      m["id"] == null &&
+        (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
+        (m["action"] as? JsonPrimitive)?.contentOrNull == "move"
+
+    fun isTouchUp(m: JsonObject): Boolean =
+      (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
+        (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
+
+    fun coalesce(prev: JsonObject, next: JsonObject): JsonObject? {
+      if (prev["id"] != null || next["id"] != null) return null
+      val cmd = (prev["cmd"] as? JsonPrimitive)?.contentOrNull ?: return null
+      if (cmd != (next["cmd"] as? JsonPrimitive)?.contentOrNull) return null
+      if (
+        (prev["device"] as? JsonPrimitive)?.contentOrNull !=
+          (next["device"] as? JsonPrimitive)?.contentOrNull
+      ) {
+        return null
+      }
+      return when (cmd) {
+        "touch" ->
+          if (
+            (prev["action"] as? JsonPrimitive)?.contentOrNull == "move" &&
+              (next["action"] as? JsonPrimitive)?.contentOrNull == "move"
+          ) {
+            next
+          } else null
+        "scroll" -> {
+          val v1 = (prev["vscroll"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val v2 = (next["vscroll"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val h1 = (prev["hscroll"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val h2 = (next["hscroll"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val v = (v1 + v2).coerceIn(-50.0, 50.0)
+          val h = (h1 + h2).coerceIn(-50.0, 50.0)
+          JsonObject(
+            prev + next + mapOf("vscroll" to JsonPrimitive(v), "hscroll" to JsonPrimitive(h)),
+          )
+        }
+        "rotary" -> {
+          val prevCount = (prev["count"] as? JsonPrimitive)?.longOrNull ?: 1L
+          val nextCount = (next["count"] as? JsonPrimitive)?.longOrNull ?: 1L
+          val prevSettle = (prev["settleMs"] as? JsonPrimitive)?.longOrNull
+          val nextSettle = (next["settleMs"] as? JsonPrimitive)?.longOrNull
+          if (prevCount != 1L || nextCount != 1L || prevSettle != 0L || nextSettle != 0L) {
+            return null
+          }
+          val d1 = (prev["delta"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val d2 = (next["delta"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+          val d = (d1 + d2).coerceIn(-20.0, 20.0)
+          JsonObject(prev + next + ("delta" to JsonPrimitive(d)))
+        }
+        else -> null
+      }
+    }
+  }
+}
+
+/**
+ * Binary WebSocket frame packet: 2-byte big-endian UTF-8 JSON header length, followed by the header
+ * JSON (`device`, `seq`, `codec`, `widthPx`, `heightPx`), followed by the raw encoded image bytes.
+ */
+internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
+  val header = buildJsonObject {
+    put("device", frame.device.id)
+    put("seq", frame.seq)
+    put("codec", frame.codec)
+    put("widthPx", frame.widthPx)
+    put("heightPx", frame.heightPx)
+  }
+    .toString()
+    .toByteArray(Charsets.UTF_8)
+  val payload = frame.bytes
+  val out = ByteArray(2 + header.size + payload.size)
+  out[0] = ((header.size ushr 8) and 0xFF).toByte()
+  out[1] = (header.size and 0xFF).toByte()
+  System.arraycopy(header, 0, out, 2, header.size)
+  System.arraycopy(payload, 0, out, 2 + header.size, payload.size)
+  return out
 }
 
 private fun kotlinx.coroutines.Job.cancelChildren() = children.forEach { it.cancel() }
@@ -1083,7 +1315,7 @@ private fun frameMessage(frame: SimulatorSessions.Frame): String = buildJsonObje
   put("type", "frame")
   put("device", frame.device.id)
   put("seq", frame.seq)
-  put("codec", "png")
+  put("codec", frame.codec)
   put("widthPx", frame.widthPx)
   put("heightPx", frame.heightPx)
   put("dataBase64", frame.pngBase64)

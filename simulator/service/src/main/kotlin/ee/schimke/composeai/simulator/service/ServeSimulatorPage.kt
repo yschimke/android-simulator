@@ -170,13 +170,13 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .screen{position:relative;background:#000;border:10px solid #23262b;border-radius:28px;overflow:hidden;touch-action:none;user-select:none}
 .device.watch .screen{border-radius:50%;border-width:14px}
 .device:focus-visible .screen{box-shadow:0 0 0 3px var(--accent)}
-.screen img{display:block;width:100%;height:100%;-webkit-user-drag:none;pointer-events:none}
+.screen canvas,.screen img{display:block;width:100%;height:100%;-webkit-user-drag:none;pointer-events:none}
 .screen .wait{position:absolute;inset:0;display:grid;place-items:center;color:#aaa;font-size:12px}
 .screen .wait[hidden],[hidden]{display:none}
 .keys{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.keys button{padding:4px 10px}
 .name{font-size:12px;color:var(--muted);text-transform:capitalize}
 .message{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
-.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
+.devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
 .devices.asleep::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);margin-top:-28px;background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:6px 14px;font-size:13px}
 .devices{position:relative}
 .log ol{max-height:220px;overflow:auto;font:12px ui-monospace,monospace;padding-left:20px}
@@ -293,14 +293,58 @@ private const val SIMULATOR_JS =
     connect();
   }
 
+  const canBitmap = typeof createImageBitmap === 'function';
+  const utf8 = typeof TextDecoder === 'function' ? new TextDecoder() : null;
+
   function connect() {
     const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
-    ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } onMessage(m); };
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true });
+    };
+    ws.onmessage = (e) => {
+      if (e.data instanceof ArrayBuffer) { onBinaryFrame(e.data); return; }
+      let m; try { m = JSON.parse(e.data); } catch (_) { return; } onMessage(m);
+    };
     ws.onclose = () => { if (session) ended({ stage: 'closed' }); };
   }
 
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+
+  function ackFrame(seq) { if (seq != null) send({ type: 'frameAck', seq }); }
+
+  function paintFrame(s, source, w, h, seq) {
+    if (seq != null && seq < (s.drawnSeq || 0)) return;
+    if (seq != null) s.drawnSeq = seq;
+    if (s.canvas) {
+      const cw = source.width || w, ch = source.height || h;
+      if (cw && ch && (s.canvas.width !== cw || s.canvas.height !== ch)) {
+        s.canvas.width = cw; s.canvas.height = ch;
+      }
+      s.ctx.globalCompositeOperation = 'copy';
+      s.ctx.drawImage(source, 0, 0);
+    }
+    const nw = w || source.width, nh = h || source.height;
+    if (nw && nh && (s.w !== nw || s.h !== nh)) { s.w = nw; s.h = nh; size(s); }
+    s.wait.hidden = true;
+  }
+
+  function onBinaryFrame(buf) {
+    if (!utf8 || buf.byteLength < 2) return;
+    const metaLen = new DataView(buf).getUint16(0);
+    if (buf.byteLength < 2 + metaLen) return;
+    let m;
+    try { m = JSON.parse(utf8.decode(new Uint8Array(buf, 2, metaLen))); } catch (_) { return; }
+    const s = screens.get(m.device);
+    if (!s) { ackFrame(m.seq); return; }
+    const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
+    createImageBitmap(blob).then((bmp) => {
+      if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
+      bmp.close();
+      ackFrame(m.seq);
+    }, () => { ackFrame(m.seq); });
+  }
 
   function command(cmd, args, device) {
     const id = nextId++;
@@ -327,9 +371,21 @@ private const val SIMULATOR_JS =
       }
       case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
       case 'frame': {
-        const s = screens.get(m.device); if (!s) break;
-        s.img.src = 'data:image/' + m.codec + ';base64,' + m.dataBase64;
-        s.w = m.widthPx; s.h = m.heightPx; s.wait.hidden = true; size(s);
+        const s = screens.get(m.device); if (!s) { ackFrame(m.seq); break; }
+        const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
+        if (s.canvas) {
+          const i = new Image();
+          i.onload = () => { if (s.canvas.isConnected) paintFrame(s, i, m.widthPx, m.heightPx, m.seq); ackFrame(m.seq); };
+          i.onerror = () => ackFrame(m.seq);
+          i.src = url;
+        } else {
+          s.img.src = url;
+          if (m.widthPx && m.heightPx && (s.w !== m.widthPx || s.h !== m.heightPx)) {
+            s.w = m.widthPx; s.h = m.heightPx; size(s);
+          }
+          s.wait.hidden = true;
+          ackFrame(m.seq);
+        }
         break;
       }
       case 'event': {
@@ -367,9 +423,20 @@ private const val SIMULATOR_JS =
       const device = d.device;
       const wrap = document.createElement('div'); wrap.className = 'device ' + device; wrap.tabIndex = 0;
       const screen = document.createElement('div'); screen.className = 'screen';
-      const img = document.createElement('img'); img.alt = device + ' screen';
+      let canvas = null, ctx = null, img = null;
+      if (canBitmap) {
+        canvas = document.createElement('canvas');
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label', device + ' screen');
+        if (d.widthPx && d.heightPx) { canvas.width = d.widthPx; canvas.height = d.heightPx; }
+        ctx = canvas.getContext('2d');
+        screen.appendChild(canvas);
+      } else {
+        img = document.createElement('img'); img.alt = device + ' screen';
+        screen.appendChild(img);
+      }
       const wait = document.createElement('div'); wait.className = 'wait'; wait.textContent = 'Waiting for a frame…';
-      screen.append(img, wait);
+      screen.appendChild(wait);
       const keys = document.createElement('div'); keys.className = 'keys';
       const button = (text, title, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = title; b.onclick = () => { fn(); wrap.focus(); }; keys.appendChild(b); };
       button('◁', 'Back', () => command('back', {}, device));
@@ -382,50 +449,77 @@ private const val SIMULATOR_JS =
       }
       const name = document.createElement('div'); name.className = 'name'; name.textContent = device;
       wrap.append(screen, keys, name); root.appendChild(wrap);
-      const s = { device, wrap, screen, img, wait, w: d.widthPx, h: d.heightPx };
+      const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0 };
       screens.set(device, s); size(s);
-      wireInput(s);
+      wireInput(s, allowed);
     }
     const first = screens.values().next().value; if (first) first.wrap.focus();
   }
 
-  function wireInput(s) {
+  function wireInput(s, allowed) {
     const point = (e) => {
       const r = s.screen.getBoundingClientRect();
       const bw = s.screen.clientLeft, bh = s.screen.clientTop;
-      const x = (e.clientX - r.left - bw) / s.screen.clientWidth * (s.w || 1);
-      const y = (e.clientY - r.top - bh) / s.screen.clientHeight * (s.h || 1);
+      const cw = s.screen.clientWidth || 1, ch = s.screen.clientHeight || 1;
+      const w = s.w || 1, h = s.h || 1;
+      const x = Math.max(0, Math.min(w, (e.clientX - r.left - bw) / cw * w));
+      const y = Math.max(0, Math.min(h, (e.clientY - r.top - bh) / ch * h));
       return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
     };
-    let down = false, move = null, raf = 0;
+    let activePointerId = null, move = null, raf = 0;
     const flush = () => { raf = 0; if (move) { fire('touch', Object.assign({ action: 'move' }, move), s.device); move = null; } };
     s.screen.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault(); s.wrap.focus();
       // A paused or sleeping session: this touch wakes it, rather than landing on a stale frame.
       if (asleep) { send({ type: 'wake' }); return; }
-      s.screen.setPointerCapture(e.pointerId); down = true;
+      if (activePointerId !== null) return;
+      s.screen.setPointerCapture(e.pointerId); activePointerId = e.pointerId;
       fire('touch', Object.assign({ action: 'down' }, point(e)), s.device);
     });
     s.screen.addEventListener('pointermove', (e) => {
-      if (!down) return; move = point(e); if (!raf) raf = requestAnimationFrame(flush);
+      if (e.pointerId !== activePointerId) return; move = point(e); if (!raf) raf = requestAnimationFrame(flush);
     });
     const up = (e) => {
-      if (!down) return; down = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } flush();
-      fire('touch', Object.assign({ action: 'up' }, point(e)), s.device);
+      if (e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      const p = point(e);
+      if (move && (move.x !== p.x || move.y !== p.y)) flush(); else move = null;
+      fire('touch', Object.assign({ action: 'up' }, p), s.device);
       setTimeout(() => send({ type: 'requestFrame' }), 120);
     };
     s.screen.addEventListener('pointerup', up);
     s.screen.addEventListener('pointercancel', up);
-    let wheelAt = 0;
+    let wheelX = 0, wheelY = 0, wheelDx = 0, wheelDy = 0, wheelRaf = 0;
+    const flushWheel = () => {
+      wheelRaf = 0;
+      const dx = wheelDx, dy = wheelDy;
+      wheelDx = 0; wheelDy = 0;
+      if (!dx && !dy) return;
+      if (s.device === 'watch') {
+        const delta = Math.max(-20, Math.min(20, Math.round((-dy / 64) * 1000) / 1000));
+        if (delta) fire('rotary', { delta, count: 1, settleMs: 0 }, s.device);
+      } else if (allowed.has('scroll')) {
+        const vscroll = Math.max(-50, Math.min(50, Math.round((-dy / 64) * 1000) / 1000));
+        const hscroll = Math.max(-50, Math.min(50, Math.round((dx / 64) * 1000) / 1000));
+        if (vscroll || hscroll) fire('scroll', { x: wheelX, y: wheelY, vscroll, hscroll }, s.device);
+      } else {
+        const delta = dy > 0 ? -1 : 1;
+        const cx = (s.w || 0) / 2, cy = (s.h || 0) / 2, sdy = (s.h || 0) * 0.25 * delta;
+        fire('swipe', { x1: cx, y1: cy - sdy, x2: cx, y2: cy + sdy, durationMs: 150 }, s.device);
+      }
+    };
     s.screen.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const now = performance.now(); if (now - wheelAt < 60) return; wheelAt = now;
-      const delta = e.deltaY > 0 ? -1 : 1;
-      if (s.device === 'watch') fire('rotary', { delta, count: 1 }, s.device);
-      else {
-        const cx = (s.w || 0) / 2, cy = (s.h || 0) / 2, dy = (s.h || 0) * 0.25 * delta;
-        fire('swipe', { x1: cx, y1: cy - dy, x2: cx, y2: cy + dy, durationMs: 150 }, s.device);
-      }
+      if (asleep) { send({ type: 'wake' }); return; }
+      const unit = e.deltaMode === 1 ? 20 : (e.deltaMode === 2 ? 480 : 1);
+      const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit;
+      const dy = (e.shiftKey && !e.deltaX ? 0 : e.deltaY) * unit;
+      const p = point(e);
+      wheelX = p.x; wheelY = p.y;
+      wheelDx += dx; wheelDy += dy;
+      if (!wheelRaf) wheelRaf = requestAnimationFrame(flushWheel);
     }, { passive: false });
     let typed = '', typedTimer = 0;
     const flushText = () => { typedTimer = 0; if (typed) { fire('text', { text: typed }, s.device); typed = ''; } };

@@ -198,4 +198,33 @@ class SimulatorControlPolicyTest {
       assertTrue(key in allowed.command, "$key kept: ${allowed.command}")
     }
   }
+
+  @Test
+  fun `scroll is allowed for viewers with bounded deltas, and rotary allows settleMs`() {
+    val s =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"scroll","x":120.5,"y":340,"vscroll":-2.5,"hscroll":1.25,"path":"/etc"}"""),
+      )
+    assertEquals(
+      obj("""{"cmd":"scroll","x":120.5,"y":340.0,"vscroll":-2.5,"hscroll":1.25}"""),
+      s.command,
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"scroll","x":10,"y":10,"vscroll":100}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"scroll","x":10,"y":10,"hscroll":-51}"""))
+
+    val r =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"rotary","delta":-1.5,"count":1,"settleMs":0}""", watch),
+      )
+    assertEquals(
+      obj("""{"cmd":"rotary","delta":-1.5,"count":1,"settleMs":0}"""),
+      r.command,
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"rotary","delta":1,"settleMs":5000}""", watch),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"rotary","delta":1,"settleMs":-1}""", watch),
+    )
+  }
 }

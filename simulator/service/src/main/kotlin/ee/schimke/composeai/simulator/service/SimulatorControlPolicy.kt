@@ -338,6 +338,16 @@ object SimulatorControlPolicy {
             "holdMs" to DURATION,
           ),
         ),
+      "scroll" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "x" to COORD,
+            "y" to COORD,
+            "vscroll" to Arg.Num(-50.0, 50.0),
+            "hscroll" to Arg.Num(-50.0, 50.0),
+          ),
+        ),
       "key" to Spec(Tier.VIEWER, mapOf("key" to Arg.OneOrMany(KEY, 8), "longPress" to Arg.Flag)),
       "back" to Spec(Tier.VIEWER),
       "home" to Spec(Tier.VIEWER),
@@ -349,6 +359,7 @@ object SimulatorControlPolicy {
             "delta" to Arg.Num(-20.0, 20.0),
             "count" to Arg.Whole(1, 40),
             "intervalMs" to Arg.Whole(0, 200),
+            "settleMs" to Arg.Whole(0, 1_000),
           ),
           devices = setOf(SimulatorDevice.WATCH),
         ),

@@ -14,9 +14,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 
 /**
  * Where a session is. [holdsMemory] stages have a running process tree; the others cost nothing but
@@ -91,7 +93,7 @@ class SimulatorSessions(
   /** How long a session may take to its first frame: a first conversion is minutes. */
   private val bootTimeoutMillis: Long = TimeUnit.MINUTES.toMillis(10),
   /** Frames are taken at most this often per device right after input, however many sockets ask. */
-  internal val frameIntervalMillis: Long = 100,
+  internal val frameIntervalMillis: Long = 33,
   private val sweepMillis: Long = TimeUnit.SECONDS.toMillis(5),
   /** How a session's process tree is measured; Linux `/proc` by default. */
   private val meter: (List<Long>) -> ProcessMeter.Sample? = ProcessMeter::sample,
@@ -186,6 +188,10 @@ class SimulatorSessions(
     internal val visibleSockets = AtomicInteger(0)
     internal val ready = ConcurrentHashMap.newKeySet<SimulatorDevice>()
     internal val frames = ConcurrentHashMap<SimulatorDevice, Frame>()
+    internal val dirtyVersion = ConcurrentHashMap<SimulatorDevice, AtomicLong>()
+    internal val capturedDirtyVersion = ConcurrentHashMap<SimulatorDevice, Long>()
+    internal val lastChangeAt = ConcurrentHashMap<SimulatorDevice, Long>()
+    @Volatile internal var supportsJpeg: Boolean = true
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
     internal val listeners = ConcurrentHashMap.newKeySet<(SimulatorDevice, JsonObject) -> Unit>()
     internal val displays = ConcurrentHashMap<SimulatorDevice, Display>()
@@ -209,12 +215,22 @@ class SimulatorSessions(
   data class Frame(
     val device: SimulatorDevice,
     val seq: Long,
+    /**
+     * Base64-encoded image payload in [codec] format (kept named `pngBase64` for compatibility).
+     */
     val pngBase64: String,
     val widthPx: Int,
     val heightPx: Int,
     val digest: String,
     val takenAtMillis: Long,
-  )
+    val codec: String = "png",
+    /** True when [digest] came from raw pixels (supports `ifNoneMatch` on `screenshot`). */
+    val rawDigest: Boolean = false,
+  ) {
+    /** Decoded image bytes, cached once across binary WebSocket viewers and REST callers. */
+    val bytes: ByteArray by
+      lazy(LazyThreadSafetyMode.PUBLICATION) { Base64.getDecoder().decode(pngBase64) }
+  }
 
   sealed interface Started {
     data class Ok(val session: Session) : Started
@@ -889,6 +905,10 @@ class SimulatorSessions(
       runCatching { process.close() }
       session.process = null
       session.frames.clear()
+      session.dirtyVersion.clear()
+      session.capturedDirtyVersion.clear()
+      session.lastChangeAt.clear()
+      session.supportsJpeg = true
       // Closed while its state was being saved: it stays closed (close() does not wait on this
       // lock).
       if (session.stage.ended || !isOpen(session)) return true
@@ -913,7 +933,9 @@ class SimulatorSessions(
     val process =
       enter(session)
         ?: throw SimulatorCommandException("the session is ${session.stage.id}, not live")
-    val timeout = if (decision.cmd == "touch") TOUCH_TIMEOUT_MILLIS else COMMAND_TIMEOUT_MILLIS
+    val timeout =
+      if (decision.cmd == "touch" || decision.cmd == "scroll") TOUCH_TIMEOUT_MILLIS
+      else COMMAND_TIMEOUT_MILLIS
     val began = clock()
     val result =
       try {
@@ -927,22 +949,37 @@ class SimulatorSessions(
           )
         }
       }
-    if (decision.cmd != "touch") session.frames.remove(decision.device)
+    session.dirtyVersion.computeIfAbsent(decision.device) { AtomicLong() }.incrementAndGet()
     return result?.let { SimulatorControlPolicy.redact(it, runtime.hostRoots()) }
   }
 
   /**
-   * How often [session]'s frames are worth taking now: fast just after input, slower as the screen
-   * is left alone. Frames are deduplicated anyway; this is what the screenshots cost (measured: ~35
-   * ms and ~2.5% of a core per frame per second).
+   * How often [session]'s frames are worth taking now: fast during input and while pixels are still
+   * changing (e.g. a fling or scroll animation), slower once the screen settles. Unchanged frames
+   * skip compression in the simulator (`ifNoneMatch`), so idle checks cost <1 ms.
    */
   fun frameIntervalFor(session: Session): Long {
-    val since = clock() - session.lastInputMillis
+    val now = clock()
+    val sinceInput = now - session.lastInputMillis
+    val sinceChange = session.lastChangeAt.values.maxOrNull()?.let { now - it } ?: Long.MAX_VALUE
+    val sinceActive = minOf(sinceInput, sinceChange)
     return when {
-      since < 2_000 -> frameIntervalMillis
-      since < 15_000 -> frameIntervalMillis * 3
-      else -> frameIntervalMillis * 10
+      sinceActive < 1_500 -> frameIntervalMillis
+      sinceActive < 5_000 -> maxOf(frameIntervalMillis * 3, 100L)
+      sinceActive < 15_000 -> maxOf(frameIntervalMillis * 9, 300L)
+      else -> maxOf(frameIntervalMillis * 30, 1_000L)
     }
+  }
+
+  /**
+   * Whether [device] is actively moving (recent input or recent pixel change), so a streaming
+   * viewer benefits from fast JPEG frames before upgrading to a lossless PNG once still.
+   */
+  internal fun isActive(session: Session, device: SimulatorDevice): Boolean {
+    val now = clock()
+    val sinceInput = now - session.lastInputMillis
+    val sinceChange = session.lastChangeAt[device]?.let { now - it } ?: Long.MAX_VALUE
+    return minOf(sinceInput, sinceChange) < SETTLE_UPGRADE_MILLIS
   }
 
   /**
@@ -950,14 +987,20 @@ class SimulatorSessions(
    * new screenshot. One screenshot at a time per device, so ten viewers cost one. A paused session
    * is not woken for a frame: its last one stands.
    */
-  fun frame(session: Session, device: SimulatorDevice, force: Boolean = false): Frame? {
+  fun frame(
+    session: Session,
+    device: SimulatorDevice,
+    force: Boolean = false,
+    format: String = "png",
+    quality: Int = STREAM_JPEG_QUALITY,
+  ): Frame? {
     if (session.stage != SimulatorStage.LIVE && !force) return session.frames[device]
     val process =
       (if (force) session.process?.also { session.inFlight.incrementAndGet() } else enter(session))
         ?: return session.frames[device]
     try {
       if (!process.alive) return null
-      return shoot(session, process, device, force)
+      return shoot(session, process, device, force, format, quality)
     } finally {
       session.inFlight.decrementAndGet()
     }
@@ -968,30 +1011,80 @@ class SimulatorSessions(
     process: SimulatorProcess,
     device: SimulatorDevice,
     force: Boolean,
+    format: String,
+    quality: Int,
   ): Frame? {
     synchronized(session.frameLocks.getValue(device)) {
+      val startedAt = clock()
       val cached = session.frames[device]
+      val effectiveFormat = if (format == "jpeg" && session.supportsJpeg) "jpeg" else "png"
+      // Upgrade a lossy streaming JPEG to lossless PNG once the screen settles, but never
+      // downgrade an unchanged crisp PNG to JPEG when a periodic redraw briefly flips `isActive`.
+      val upgradingToPng = cached != null && cached.codec == "jpeg" && effectiveFormat == "png"
+      val dirtyVer = session.dirtyVersion[device]?.get() ?: 0L
+      val dirty = dirtyVer != (session.capturedDirtyVersion[device] ?: 0L)
       if (
-        !force && cached != null && clock() - cached.takenAtMillis < frameIntervalFor(session) / 2
+        !force &&
+          !dirty &&
+          !upgradingToPng &&
+          cached != null &&
+          startedAt - cached.takenAtMillis < frameIntervalFor(session) / 2
       ) {
         return cached
       }
+      val sendIfNoneMatch = cached != null && cached.rawDigest && !upgradingToPng
+      val req =
+        if (effectiveFormat == "png" && !sendIfNoneMatch) {
+          command("screenshot")
+        } else {
+          buildJsonObject {
+            put("cmd", "screenshot")
+            if (effectiveFormat != "png") {
+              put("format", effectiveFormat)
+              put("quality", quality)
+            }
+            if (sendIfNoneMatch) {
+              put("ifNoneMatch", cached.digest)
+            }
+          }
+        }
       val shot =
-        process.command(device, command("screenshot"), SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject
-          ?: return cached
-      val png = (shot["png"] as? JsonPrimitive)?.contentOrNull ?: return cached
-      val digest = sha256(png)
-      if (cached != null && cached.digest == digest) {
-        return cached.copy(takenAtMillis = clock()).also { session.frames[device] = it }
+        process.command(device, req, SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject ?: return cached
+      if ((shot["unchanged"] as? JsonPrimitive)?.booleanOrNull == true && cached != null) {
+        session.capturedDirtyVersion[device] = dirtyVer
+        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
       }
+      val codec = (shot["codec"] as? JsonPrimitive)?.contentOrNull ?: "png"
+      if (effectiveFormat == "jpeg" && codec != "jpeg") {
+        // Older simulator or test fake that ignores `format`: stop requesting JPEG for this
+        // session.
+        session.supportsJpeg = false
+      }
+      val data =
+        (shot["data"] as? JsonPrimitive)?.contentOrNull
+          ?: (shot["jpeg"] as? JsonPrimitive)?.contentOrNull
+          ?: (shot["png"] as? JsonPrimitive)?.contentOrNull
+          ?: return cached
+      val rawDigest = (shot["digest"] as? JsonPrimitive)?.contentOrNull
+      val digest = rawDigest ?: sha256(data)
+      if (cached != null && cached.digest == digest && (cached.codec == codec || !upgradingToPng)) {
+        session.capturedDirtyVersion[device] = dirtyVer
+        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
+      }
+      if (cached == null || cached.digest != digest) {
+        session.lastChangeAt[device] = clock()
+      }
+      session.capturedDirtyVersion[device] = dirtyVer
       return Frame(
           device = device,
           seq = seq.incrementAndGet(),
-          pngBase64 = png,
+          pngBase64 = data,
           widthPx = (shot["width"] as? JsonPrimitive)?.intOrNull ?: 0,
           heightPx = (shot["height"] as? JsonPrimitive)?.intOrNull ?: 0,
           digest = digest,
-          takenAtMillis = clock(),
+          takenAtMillis = startedAt,
+          codec = codec,
+          rawDigest = rawDigest != null,
         )
         .also { session.frames[device] = it }
     }
@@ -1173,6 +1266,9 @@ class SimulatorSessions(
     private const val RESPONSE_TIMEOUT_MILLIS = 10_000L
     private const val TOUCH_TIMEOUT_MILLIS = 10_000L
     private const val SLOW_COMMAND_MILLIS = 5_000L
+    /** How long after motion stops before upgrading a JPEG streaming frame to lossless PNG. */
+    internal const val SETTLE_UPGRADE_MILLIS = 250L
+    internal const val STREAM_JPEG_QUALITY = 82
     private val RANDOM = SecureRandom()
 
     internal fun command(name: String) = JsonObject(mapOf("cmd" to JsonPrimitive(name)))
