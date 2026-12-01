@@ -1230,6 +1230,12 @@ class AndroidSimulatorCommand(
         fingerprint =
           args.flagValue("--fingerprint") ?: if (instrumentApk != null) TEST_FINGERPRINT else null,
         model = args.flagValue("--model"),
+        screenSize =
+          args.flagValue("--screen-size")?.also {
+            if (!Regex("[1-9][0-9]*x[1-9][0-9]*").matches(it)) {
+              fail("--screen-size takes the display's pixels, e.g. 1080x2400")
+            }
+          },
         maxHeap =
           args.flagValue("--max-heap")?.also {
             if (!Regex("[0-9]+[kKmMgG]?").matches(it)) fail("--max-heap takes a size, e.g. 2g")
@@ -2752,6 +2758,8 @@ class AndroidSimulatorCommand(
     val fingerprint: String? = null,
     /** `Build.MODEL`, in place of Robolectric's `robolectric`. */
     val model: String? = null,
+    /** The default display's exact size in pixels (`WxH`), over the qualifiers' whole dp. */
+    val screenSize: String? = null,
     /** The simulator JVM's `-Xmx` (each one, with `--pair`); the JVM's default when null. */
     val maxHeap: String? = null,
     /**
@@ -3486,6 +3494,7 @@ class AndroidSimulatorCommand(
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
       options.fingerprint?.let { properties["composeai.simulator.fingerprint"] = it }
       options.model?.let { properties["composeai.simulator.model"] = it }
+      options.screenSize?.let { properties["composeai.simulator.screenSize"] = it }
       if (options.control) properties["composeai.simulator.control"] = "stdio"
       if (!options.installProviders) properties["composeai.simulator.skipProviders"] = "true"
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
@@ -3855,6 +3864,8 @@ class AndroidSimulatorCommand(
                               apps check to skip real work under tests; MeshCore's watch does).
         --model <m>           Build.MODEL (default Robolectric's "robolectric"); e.g.
                               sdk_gphone64_x86_64 for AndroidX screenshot tests' goldens.
+        --screen-size <WxH>   The display's exact pixels over --qualifiers' whole dp, e.g.
+                              1080x2400 for an API 35 emulator (411.4x914.3dp at 420dpi).
         --sdk <n>             Android API level to simulate (default ${SimulatorRuntimeSupport.DEFAULT_SDK}).
         --jar <path>          Extra classes jar ahead of Robolectric (repeatable).
         --no-providers        Do not create the manifest's content providers at startup.

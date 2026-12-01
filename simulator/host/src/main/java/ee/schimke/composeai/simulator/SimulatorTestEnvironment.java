@@ -28,6 +28,7 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowBluetoothAdapter;
 import org.robolectric.shadows.ShadowBuild;
+import org.robolectric.shadows.ShadowEnvironment;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /**
@@ -205,6 +206,58 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       dirs.add(root);
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("storage: cannot list the primary volume: " + e);
+    }
+  }
+
+  /**
+   * The shared storage is mounted, as on a device. Robolectric reports {@code MEDIA_MOUNTED} for a
+   * directory only under a root it was told is mounted, and none is by default, so {@code
+   * Environment.getExternalStorageState(File)} answered {@code null} for the app's own external
+   * directories: uiautomator 2.4 takes the first of {@code getExternalMediaDirs()} that is mounted
+   * and failed to initialise without one ("Cannot get external storage because it's not
+   * mounted"). After {@link #primaryVolume}.
+   */
+  static void externalStorageMounted(Application app) {
+    try {
+      ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_MOUNTED);
+      java.util.List<java.io.File> roots = new java.util.ArrayList<>(DeviceStorage.sharedRoots());
+      java.util.Collections.addAll(roots, app.getExternalMediaDirs());
+      java.util.Collections.addAll(roots, app.getExternalFilesDirs(null));
+      java.util.Collections.addAll(roots, app.getExternalCacheDirs());
+      for (java.io.File root : roots) {
+        if (root == null) continue;
+        root.mkdirs();
+        ShadowEnvironment.setExternalStorageState(root, android.os.Environment.MEDIA_MOUNTED);
+      }
+    } catch (RuntimeException e) {
+      System.err.println("storage: cannot mount the shared storage: " + e);
+    }
+  }
+
+  static final String SCREEN_SIZE_PROPERTY = "composeai.simulator.screenSize";
+
+  /**
+   * The default display's exact size in pixels, from {@code --screen-size WxH}. Robolectric sizes
+   * it from the qualifiers' whole dp, so a device whose pixels are not a whole number of dp (an API
+   * 35 emulator's 1080x2400 at 420dpi is 411.4x914.3dp) comes out a pixel or two short: AndroidX
+   * screenshot goldens taken on one compare 1078x2399 against 1080x2400. Before {@link
+   * #displayModes}, which reads the size.
+   */
+  static void screenSize() {
+    String value = System.getProperty(SCREEN_SIZE_PROPERTY);
+    if (value == null || value.isEmpty()) return;
+    String[] parts = value.toLowerCase(java.util.Locale.ROOT).split("x");
+    try {
+      int width = Integer.parseInt(parts[0].trim());
+      int height = Integer.parseInt(parts[1].trim());
+      org.robolectric.shadows.ShadowDisplay display =
+          Shadow.extract(org.robolectric.shadows.ShadowDisplay.getDefaultDisplay());
+      display.setWidth(width);
+      display.setHeight(height);
+      display.setRealWidth(width);
+      display.setRealHeight(height);
+    } catch (RuntimeException e) {
+      System.err.println("display: cannot set the screen size " + value + ": " + e);
     }
   }
 
@@ -566,6 +619,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // The storage service (mount): its volumes, before the app's first StorageManager.
       DeviceStorage.install(app);
       primaryVolume();
+      externalStorageMounted(app);
       // A restarted or updated simulator's data, before anything opens a file.
       // --screen-lock: before the app or a restore's backup agent asks the keyguard.
       if (Boolean.getBoolean("composeai.simulator.screenLock")) {
@@ -589,6 +643,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       formFactorFeatures(app);
       inputMethod(app);
       androidId(app);
+      screenSize();
       displayModes(app);
       userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default

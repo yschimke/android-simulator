@@ -4179,8 +4179,20 @@ data, and never touches the Data Layer, unless it is set.
 `--model <m>` replaces Robolectric's `Build.MODEL` (`robolectric`). AndroidX's screenshot rule
 (`AndroidXScreenshotTestRule`) skips every test unless the model contains `gphone`, and names its
 goldens after it, so AndroidX screenshot suites run with `--sdk 35 --model sdk_gphone64_x86_64
---qualifiers w411dp-h914dp-420dpi` (an API 35 emulator's model and density) to match their
-`*_emulator.png` goldens.
+--qualifiers w411dp-h914dp-420dpi --screen-size 1080x2400` (an API 35 emulator's model, density
+and screen) to match their `*_emulator.png` goldens.
+
+`--screen-size <WxH>` sets the default display's exact pixels. Qualifiers size it in whole dp,
+and a screen that isn't a whole number of dp comes out short: `w411dp-h914dp-420dpi` is 1078x2399,
+where the emulator's 1080x2400 is 411.4x914.3dp.
+
+The shared storage is mounted, as on a device: `Environment.getExternalStorageState()` and
+`getExternalStorageState(File)` for the shared storage and the app's own external directories
+answer `MEDIA_MOUNTED` (uiautomator 2.4 needs one of `getExternalMediaDirs()` mounted to start).
+
+The simulator provides the `android.test.mock` library's `MockContentResolver` (`<uses-library
+android:name="android.test.mock">`): it resolves only the providers `addProvider` adds and drops
+change notifications. The library's other classes are not provided yet.
 
 ## Instrumentation tests
 
