@@ -322,6 +322,7 @@ private const val SIMULATOR_JS =
       if (cw && ch && (s.canvas.width !== cw || s.canvas.height !== ch)) {
         s.canvas.width = cw; s.canvas.height = ch;
       }
+      s.ctx.globalCompositeOperation = 'copy';
       s.ctx.drawImage(source, 0, 0);
     }
     const nw = w || source.width, nh = h || source.height;
@@ -459,25 +460,33 @@ private const val SIMULATOR_JS =
     const point = (e) => {
       const r = s.screen.getBoundingClientRect();
       const bw = s.screen.clientLeft, bh = s.screen.clientTop;
-      const x = (e.clientX - r.left - bw) / s.screen.clientWidth * (s.w || 1);
-      const y = (e.clientY - r.top - bh) / s.screen.clientHeight * (s.h || 1);
+      const cw = s.screen.clientWidth || 1, ch = s.screen.clientHeight || 1;
+      const w = s.w || 1, h = s.h || 1;
+      const x = Math.max(0, Math.min(w, (e.clientX - r.left - bw) / cw * w));
+      const y = Math.max(0, Math.min(h, (e.clientY - r.top - bh) / ch * h));
       return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
     };
-    let down = false, move = null, raf = 0;
+    let activePointerId = null, move = null, raf = 0;
     const flush = () => { raf = 0; if (move) { fire('touch', Object.assign({ action: 'move' }, move), s.device); move = null; } };
     s.screen.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault(); s.wrap.focus();
       // A paused or sleeping session: this touch wakes it, rather than landing on a stale frame.
       if (asleep) { send({ type: 'wake' }); return; }
-      s.screen.setPointerCapture(e.pointerId); down = true;
+      if (activePointerId !== null) return;
+      s.screen.setPointerCapture(e.pointerId); activePointerId = e.pointerId;
       fire('touch', Object.assign({ action: 'down' }, point(e)), s.device);
     });
     s.screen.addEventListener('pointermove', (e) => {
-      if (!down) return; move = point(e); if (!raf) raf = requestAnimationFrame(flush);
+      if (e.pointerId !== activePointerId) return; move = point(e); if (!raf) raf = requestAnimationFrame(flush);
     });
     const up = (e) => {
-      if (!down) return; down = false; if (raf) { cancelAnimationFrame(raf); raf = 0; } flush();
-      fire('touch', Object.assign({ action: 'up' }, point(e)), s.device);
+      if (e.pointerId !== activePointerId) return;
+      activePointerId = null;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      const p = point(e);
+      if (move && (move.x !== p.x || move.y !== p.y)) flush(); else move = null;
+      fire('touch', Object.assign({ action: 'up' }, p), s.device);
       setTimeout(() => send({ type: 'requestFrame' }), 120);
     };
     s.screen.addEventListener('pointerup', up);

@@ -1000,10 +1000,20 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           if (stage.ended) break
           if (stage == SimulatorStage.LIVE && visible.get()) {
             if (clientAck.get()) {
-              val inFlight = synchronized(ackLock) { unacked.size }
-              if (
-                inFlight >= maxInFlight && tickStart - lastFrameSentAt < FRAME_ACK_TIMEOUT_MILLIS
-              ) {
+              val stalled =
+                synchronized(ackLock) {
+                  if (unacked.size >= maxInFlight) {
+                    if (tickStart - lastFrameSentAt < FRAME_ACK_TIMEOUT_MILLIS) {
+                      true
+                    } else {
+                      unacked.clear()
+                      false
+                    }
+                  } else {
+                    false
+                  }
+                }
+              if (stalled) {
                 withTimeoutOrNull(50) { frameWake.receive() }
                 continue
               }
@@ -1016,16 +1026,18 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
                   runCatching { sessions.frame(session, device, format = format) }.getOrNull()
                 } ?: continue
               if (wantFrame.get() || sent[device] != frame.seq) {
+                if (clientAck.get()) {
+                  synchronized(ackLock) {
+                    unacked.addLast(frame.seq)
+                    lastFrameSentAt = System.currentTimeMillis()
+                  }
+                }
                 if (clientBinary.get()) {
                   send(Frame.Binary(true, binaryFramePacket(frame)))
                 } else {
                   send(Frame.Text(frameMessage(frame)))
                 }
                 sent[device] = frame.seq
-                if (clientAck.get()) {
-                  synchronized(ackLock) { unacked.addLast(frame.seq) }
-                  lastFrameSentAt = System.currentTimeMillis()
-                }
               }
             }
             wantFrame.set(false)
@@ -1064,11 +1076,22 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           "frameAck" -> {
             val ackSeq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue
             synchronized(ackLock) {
+              unacked.remove(ackSeq)
               while (unacked.isNotEmpty() && unacked.first() <= ackSeq) unacked.removeFirst()
             }
             frameWake.trySend(Unit)
           }
-          "command" -> commands.enqueue(message)
+          "command" -> {
+            if (!commands.enqueue(message)) {
+              val reply = buildJsonObject {
+                put("type", "result")
+                message["id"]?.let { put("id", it) }
+                put("ok", false)
+                put("error", "too many commands queued")
+              }
+              send(Frame.Text(reply.toString()))
+            }
+          }
           "visibility" -> {
             val now = (message["visible"] as? JsonPrimitive)?.booleanOrNull ?: true
             if (visible.getAndSet(now) != now) {
@@ -1116,23 +1139,32 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
   private val queue = ArrayDeque<JsonObject>()
   private val signal = Channel<Unit>(Channel.CONFLATED)
 
-  fun enqueue(message: JsonObject) {
+  /**
+   * Appends [message] (or coalesces it into the tail). Returns `false` if the queue is at capacity
+   * with no drop-safe command to evict so the caller can send an explicit error reply.
+   */
+  fun enqueue(message: JsonObject): Boolean {
     synchronized(lock) {
       if (queue.isNotEmpty()) {
         val merged = coalesce(queue.last(), message)
         if (merged != null) {
           queue[queue.lastIndex] = merged
           signal.trySend(Unit)
-          return
+          return true
         }
       }
       if (queue.size >= maxSize) {
         val drop = queue.indexOfFirst { isDropSafe(it) }
-        if (drop >= 0) queue.removeAt(drop) else return
+        if (drop >= 0) {
+          queue.removeAt(drop)
+        } else if (!isTouchUp(message) || queue.size >= maxSize + TOUCH_UP_HEADROOM) {
+          return false
+        }
       }
       queue.addLast(message)
     }
     signal.trySend(Unit)
+    return true
   }
 
   suspend fun take(): JsonObject? {
@@ -1149,10 +1181,16 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
   internal fun snapshot(): List<JsonObject> = synchronized(lock) { queue.toList() }
 
   private companion object {
+    const val TOUCH_UP_HEADROOM = 16
+
     fun isDropSafe(m: JsonObject): Boolean =
       m["id"] == null &&
         (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
         (m["action"] as? JsonPrimitive)?.contentOrNull == "move"
+
+    fun isTouchUp(m: JsonObject): Boolean =
+      (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
+        (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
 
     fun coalesce(prev: JsonObject, next: JsonObject): JsonObject? {
       if (prev["id"] != null || next["id"] != null) return null

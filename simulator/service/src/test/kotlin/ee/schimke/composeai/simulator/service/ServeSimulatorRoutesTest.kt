@@ -1012,6 +1012,34 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `socket command queue reports overflow for non-coalescible commands while preserving touch up`() {
+    val queue = SocketCommandQueue(maxSize = 2)
+    assertTrue(queue.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":1,"y":1}""")))
+    assertTrue(queue.enqueue(json("""{"type":"command","id":2,"cmd":"tap","x":2,"y":2}""")))
+    // Queue is full with no drop-safe touch moves: reject explicitly rather than dropping silently.
+    assertTrue(!queue.enqueue(json("""{"type":"command","id":3,"cmd":"tap","x":3,"y":3}""")))
+    // A pointer release is still admitted into headroom so an active drag is never stranded down.
+    assertTrue(
+      queue.enqueue(json("""{"type":"command","cmd":"touch","action":"up","x":3,"y":3}""")),
+    )
+    assertEquals(3, queue.snapshot().size)
+    queue.close()
+
+    // When a drop-safe touch move is present, it is evicted to admit a discrete command.
+    val evictQueue = SocketCommandQueue(maxSize = 2)
+    assertTrue(
+      evictQueue.enqueue(json("""{"type":"command","cmd":"touch","action":"move","x":1,"y":1}""")),
+    )
+    assertTrue(evictQueue.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":2,"y":2}""")))
+    assertTrue(evictQueue.enqueue(json("""{"type":"command","id":2,"cmd":"tap","x":3,"y":3}""")))
+    assertEquals(
+      listOf("1", "2"),
+      evictQueue.snapshot().map { it["id"]!!.jsonPrimitive.content },
+    )
+    evictQueue.close()
+  }
+
+  @Test
   fun `the socket streams binary frames with frameAck and delivers native scroll commands`() {
     start()
     registerPair()

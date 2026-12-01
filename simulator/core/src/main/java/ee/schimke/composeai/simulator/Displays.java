@@ -651,34 +651,54 @@ public final class Displays {
     Bitmap screen = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888);
     List<Root> roots = roots(id, hidden());
     Collections.reverse(roots);
-    Canvas canvas = new Canvas(screen);
-    Paint paint = new Paint();
+    Canvas canvas = null;
+    Paint paint = null;
     boolean wallpaper = false;
+    boolean drawnAny = false;
     for (Root root : roots) {
       if (!root.visible()) continue;
       if (!wallpaper && id == Display.DEFAULT_DISPLAY && Wallpaper.shownBehind(root.params)) {
         // Under the lowest window that shows it, as the wallpaper window sits under a launcher's.
         wallpaper = true;
+        if (canvas == null) canvas = new Canvas(screen);
         Wallpaper.draw(root.view.getContext(), canvas, size.x, size.y);
+        drawnAny = true;
       }
       if (root.has(WindowManager.LayoutParams.FLAG_DIM_BEHIND)) {
         float dim = Math.max(0f, Math.min(1f, root.params.dimAmount));
         if (dim > 0f) {
+          if (canvas == null) canvas = new Canvas(screen);
           canvas.drawColor(Color.argb(Math.round(dim * 255f), 0, 0, 0));
+          drawnAny = true;
         }
       }
-      Bitmap window =
-          Bitmap.createBitmap(root.view.getWidth(), root.view.getHeight(), Bitmap.Config.ARGB_8888);
-      draw(window, root);
       // A SurfaceView's surface goes under its window (or over it, set on top).
       List<SimulatorShadowSurfaceView.Frame> surfaces =
           SimulatorShadowSurfaceView.frames(root.view);
+      if (!drawnAny
+          && surfaces.isEmpty()
+          && root.location.x == 0
+          && root.location.y == 0
+          && root.view.getWidth() == size.x
+          && root.view.getHeight() == size.y) {
+        // Common single-window case: draw straight into `screen`, skipping a second full-screen
+        // Bitmap allocation and software alpha-blend blit onto an empty transparent destination.
+        draw(screen, root);
+        drawnAny = true;
+        continue;
+      }
+      if (canvas == null) canvas = new Canvas(screen);
+      if (paint == null) paint = new Paint();
+      Bitmap window =
+          Bitmap.createBitmap(root.view.getWidth(), root.view.getHeight(), Bitmap.Config.ARGB_8888);
+      draw(window, root);
       SimulatorShadowSurfaceView.drawFrames(
           canvas, root.view, root.location.x, root.location.y, surfaces, false);
       canvas.drawBitmap(window, root.location.x, root.location.y, paint);
       SimulatorShadowSurfaceView.drawFrames(
           canvas, root.view, root.location.x, root.location.y, surfaces, true);
       window.recycle();
+      drawnAny = true;
     }
     return screen;
   }

@@ -188,7 +188,8 @@ class SimulatorSessions(
     internal val visibleSockets = AtomicInteger(0)
     internal val ready = ConcurrentHashMap.newKeySet<SimulatorDevice>()
     internal val frames = ConcurrentHashMap<SimulatorDevice, Frame>()
-    internal val dirtyAt = ConcurrentHashMap<SimulatorDevice, Long>()
+    internal val dirtyVersion = ConcurrentHashMap<SimulatorDevice, AtomicLong>()
+    internal val capturedDirtyVersion = ConcurrentHashMap<SimulatorDevice, Long>()
     internal val lastChangeAt = ConcurrentHashMap<SimulatorDevice, Long>()
     @Volatile internal var supportsJpeg: Boolean = true
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
@@ -904,6 +905,10 @@ class SimulatorSessions(
       runCatching { process.close() }
       session.process = null
       session.frames.clear()
+      session.dirtyVersion.clear()
+      session.capturedDirtyVersion.clear()
+      session.lastChangeAt.clear()
+      session.supportsJpeg = true
       // Closed while its state was being saved: it stays closed (close() does not wait on this
       // lock).
       if (session.stage.ended || !isOpen(session)) return true
@@ -944,7 +949,7 @@ class SimulatorSessions(
           )
         }
       }
-    session.dirtyAt[decision.device] = clock()
+    session.dirtyVersion.computeIfAbsent(decision.device) { AtomicLong() }.incrementAndGet()
     return result?.let { SimulatorControlPolicy.redact(it, runtime.hostRoots()) }
   }
 
@@ -1010,20 +1015,24 @@ class SimulatorSessions(
     quality: Int,
   ): Frame? {
     synchronized(session.frameLocks.getValue(device)) {
-      val now = clock()
+      val startedAt = clock()
       val cached = session.frames[device]
       val effectiveFormat = if (format == "jpeg" && session.supportsJpeg) "jpeg" else "png"
-      val dirty = (session.dirtyAt[device] ?: 0L) > (cached?.takenAtMillis ?: 0L)
+      // Upgrade a lossy streaming JPEG to lossless PNG once the screen settles, but never
+      // downgrade an unchanged crisp PNG to JPEG when a periodic redraw briefly flips `isActive`.
+      val upgradingToPng = cached != null && cached.codec == "jpeg" && effectiveFormat == "png"
+      val dirtyVer = session.dirtyVersion[device]?.get() ?: 0L
+      val dirty = dirtyVer != (session.capturedDirtyVersion[device] ?: 0L)
       if (
         !force &&
           !dirty &&
+          !upgradingToPng &&
           cached != null &&
-          cached.codec == effectiveFormat &&
-          now - cached.takenAtMillis < frameIntervalFor(session) / 2
+          startedAt - cached.takenAtMillis < frameIntervalFor(session) / 2
       ) {
         return cached
       }
-      val sendIfNoneMatch = cached != null && cached.rawDigest && cached.codec == effectiveFormat
+      val sendIfNoneMatch = cached != null && cached.rawDigest && !upgradingToPng
       val req =
         if (effectiveFormat == "png" && !sendIfNoneMatch) {
           command("screenshot")
@@ -1042,7 +1051,8 @@ class SimulatorSessions(
       val shot =
         process.command(device, req, SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject ?: return cached
       if ((shot["unchanged"] as? JsonPrimitive)?.booleanOrNull == true && cached != null) {
-        return cached.copy(takenAtMillis = clock()).also { session.frames[device] = it }
+        session.capturedDirtyVersion[device] = dirtyVer
+        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
       }
       val codec = (shot["codec"] as? JsonPrimitive)?.contentOrNull ?: "png"
       if (effectiveFormat == "jpeg" && codec != "jpeg") {
@@ -1057,13 +1067,14 @@ class SimulatorSessions(
           ?: return cached
       val rawDigest = (shot["digest"] as? JsonPrimitive)?.contentOrNull
       val digest = rawDigest ?: sha256(data)
-      if (cached != null && cached.digest == digest && cached.codec == codec) {
-        return cached.copy(takenAtMillis = clock()).also { session.frames[device] = it }
+      if (cached != null && cached.digest == digest && (cached.codec == codec || !upgradingToPng)) {
+        session.capturedDirtyVersion[device] = dirtyVer
+        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
       }
-      val takenAt = clock()
       if (cached == null || cached.digest != digest) {
-        session.lastChangeAt[device] = takenAt
+        session.lastChangeAt[device] = clock()
       }
+      session.capturedDirtyVersion[device] = dirtyVer
       return Frame(
           device = device,
           seq = seq.incrementAndGet(),
@@ -1071,7 +1082,7 @@ class SimulatorSessions(
           widthPx = (shot["width"] as? JsonPrimitive)?.intOrNull ?: 0,
           heightPx = (shot["height"] as? JsonPrimitive)?.intOrNull ?: 0,
           digest = digest,
-          takenAtMillis = takenAt,
+          takenAtMillis = startedAt,
           codec = codec,
           rawDigest = rawDigest != null,
         )

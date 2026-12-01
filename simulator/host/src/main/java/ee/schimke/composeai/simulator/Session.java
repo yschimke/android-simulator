@@ -35,6 +35,7 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -581,6 +582,14 @@ public final class Session {
         throw new IllegalArgumentException("a peer cannot quit the simulator");
       }
       if (name.equals("quit")) {
+        // Wait for any already-captured inline screenshot to finish encoding and flush its reply
+        // before acknowledging quit and exiting the JVM.
+        screenshotEncoder.shutdown();
+        try {
+          screenshotEncoder.awaitTermination(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
         // The reply goes out first and is flushed (the protocol stream autoflushes per line).
         protocol.ok(id, new Protocol.Json().put("quitting", true).object());
         System.exit(0);
