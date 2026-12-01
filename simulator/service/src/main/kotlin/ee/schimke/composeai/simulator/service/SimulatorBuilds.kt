@@ -542,10 +542,24 @@ class SimulatorBuildRegistry(
 
   // --- Access checks -------------------------------------------------------------------------
 
-  /** Whether [viewerLogin] (or the operator) may view [build] and start a session. */
+  /**
+   * Whether [viewerLogin] (or the operator) may open [build] directly (`/b/{id}`) and start a
+   * session. Builds with `"link"` visibility authorize anyone who already holds the 128-bit link.
+   */
   fun canView(build: SimulatorBuildRecord, viewerLogin: String?, isOperator: Boolean): Boolean {
     if (isOperator) return true
     if (build.visibility == "link") return true
+    return canList(build, viewerLogin, isOperator = false)
+  }
+
+  /**
+   * Whether [viewerLogin] (or the operator) may discover [build] in listings (`GET
+   * /api/sim/v1/builds` and `GET /`). Unlike [canView], `"link"` visibility does not allow
+   * arbitrary signed-in accounts to enumerate builds without holding the link; only the operator,
+   * the publisher, or a project publisher may list a `"link"` build.
+   */
+  fun canList(build: SimulatorBuildRecord, viewerLogin: String?, isOperator: Boolean): Boolean {
+    if (isOperator) return true
     val login = viewerLogin ?: return false
     if (build.publisher.equals(login, ignoreCase = true)) return true
     val parts = build.project.split('/', limit = 2)
@@ -553,7 +567,8 @@ class SimulatorBuildRegistry(
     val project = getProject(build.project) ?: return false
     val perm = github?.repositoryPermission(parts[0], parts[1], login) ?: return false
     return when (build.visibility) {
-      "private" -> perm.meets(project.config.publishers)
+      "private",
+      "link" -> perm.meets(project.config.publishers)
       "write" -> perm.meets("write")
       "read" -> perm.meets("read")
       else -> false

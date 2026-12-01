@@ -790,7 +790,7 @@ internal fun Route.installSimulatorRoutes(
     val visibleBuilds =
       if (enabled && simulator.builds != null && (operator || login != null)) {
         withContext(Dispatchers.IO) {
-          simulator.builds.listLiveBuilds().filter { simulator.builds.canView(it, login, operator) }
+          simulator.builds.listLiveBuilds().filter { simulator.builds.canList(it, login, operator) }
         }
       } else emptyList()
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")

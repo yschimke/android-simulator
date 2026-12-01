@@ -169,10 +169,13 @@ class GithubOidcVerifier(
       )
     }
 
-    val expectedWorkflowRef =
-      "$projectName/${project.publishWorkflow}@refs/heads/${project.defaultBranch}"
+    val expectedWorkflowSuffix = "/${project.publishWorkflow}@refs/heads/${project.defaultBranch}"
+    val expectedWorkflowRef = "$projectName$expectedWorkflowSuffix"
     val workflowRef = payloadJson.string("workflow_ref")
-    if (workflowRef != expectedWorkflowRef) {
+    if (
+      workflowRef == null ||
+        !matchesProjectWorkflowRef(workflowRef, projectName, expectedWorkflowSuffix)
+    ) {
       return Result.Rejected(
         "OIDC workflow_ref '${workflowRef ?: ""}' does not match '$expectedWorkflowRef'",
       )
@@ -181,7 +184,8 @@ class GithubOidcVerifier(
     // An absent job_workflow_ref is read as workflow_ref (whose check above stays mandatory).
     val jobWorkflowRef = payloadJson.string("job_workflow_ref") ?: workflowRef
     val jobWorkflowSha = payloadJson.string("job_workflow_sha")
-    val usesOwnWorkflow = jobWorkflowRef == expectedWorkflowRef
+    val usesOwnWorkflow =
+      matchesProjectWorkflowRef(jobWorkflowRef, projectName, expectedWorkflowSuffix)
     val usesAllowedReusable = allowedReusableWorkflowPrefixes.any { prefix ->
       jobWorkflowRef.startsWith(prefix)
     }
@@ -307,6 +311,28 @@ class GithubOidcVerifier(
       val bytes = decodeBase64Url(encoded) ?: return null
       return runCatching { Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject }
         .getOrNull()
+    }
+
+    private fun matchesProjectWorkflowRef(
+      actual: String,
+      expectedProject: String,
+      expectedSuffix: String,
+    ): Boolean {
+      if (actual.length != expectedProject.length + expectedSuffix.length) return false
+      return actual.regionMatches(
+        0,
+        expectedProject,
+        0,
+        expectedProject.length,
+        ignoreCase = true,
+      ) &&
+        actual.regionMatches(
+          expectedProject.length,
+          expectedSuffix,
+          0,
+          expectedSuffix.length,
+          ignoreCase = false,
+        )
     }
 
     private fun matchesAudience(aud: Any?, expected: String): Boolean =
