@@ -1,0 +1,1037 @@
+package ee.schimke.composeai.simulator.media;
+
+import ee.schimke.composeai.simulator.AudioMode;
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongSupplier;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.DataLine;
+import javax.sound.sampled.LineUnavailableException;
+import javax.sound.sampled.SourceDataLine;
+
+/**
+ * Host audio playback engine for the simulator.
+ *
+ * <p>Android's {@code AudioTrack} (used by ExoPlayer / Media3, synthesizers and games), {@code
+ * MediaPlayer} and {@code SoundPool} write PCM frames into {@link Track}s here. Each track:
+ *
+ * <ul>
+ *   <li>normalizes any Android linear PCM encoding (8/16/24/32-bit integer or 32-bit float) and
+ *       channel count to 16-bit signed little-endian PCM (mono or stereo);
+ *   <li>enforces real-time playback head advancement and finite-buffer backpressure (critical for
+ *       Media3's {@code DefaultAudioSink} in {@code WRITE_NON_BLOCKING} mode) using a monotonic
+ *       clock, so playback timing, seek, pause/resume and gapless transitions work faithfully even
+ *       on headless machines without audio hardware;
+ *   <li>streams PCM to a host {@link SourceDataLine} when unmuted and a host audio device is
+ *       available, applying both track gain and the simulated {@code STREAM_MUSIC} volume;
+ *   <li>tracks RMS / peak signal levels and can record the rendered PCM to a WAV file for
+ *       automated verification.
+ * </ul>
+ *
+ * <p>Pure Java with no Android framework types so its pacing, conversion and WAV capture can be
+ * unit-tested directly on the host JVM.
+ */
+public final class HostAudio {
+
+  /** Android {@code AudioFormat.ENCODING_*} constants mirrored without linking android.jar. */
+  public static final int ENCODING_PCM_16BIT = 2;
+  public static final int ENCODING_PCM_8BIT = 3;
+  public static final int ENCODING_PCM_FLOAT = 4;
+  public static final int ENCODING_PCM_24BIT_PACKED = 21;
+  public static final int ENCODING_PCM_32BIT = 22;
+
+  private static final int MAX_RECENT_TRACKS = 16;
+  private static final int SILENCE_THRESHOLD = 16; // ~ -66 dBFS on 16-bit full scale
+
+  private static final HostAudio INSTANCE = new HostAudio(System::nanoTime, true);
+
+  public static HostAudio get() {
+    return INSTANCE;
+  }
+
+  private final LongSupplier clock;
+  private final boolean allowHostAudio;
+  private final AtomicInteger nextTrackId = new AtomicInteger(1);
+  private final List<Track> activeTracks = new CopyOnWriteArrayList<>();
+  private final Deque<TrackSnapshot> recentTracks = new ArrayDeque<>();
+
+  private volatile boolean muted;
+  private volatile float streamVolumeGain = 1.0f;
+  private volatile boolean hostDeviceUnavailable;
+  private volatile String hostUnavailableReason;
+
+  private final Object recordLock = new Object();
+  private WavRecorder recorder;
+
+  HostAudio(LongSupplier clock, boolean allowHostAudio) {
+    this.clock = clock;
+    this.allowHostAudio = allowHostAudio;
+    this.muted = !allowHostAudio || AudioMode.mutedByDefault();
+    if (allowHostAudio) {
+      String recordPath = System.getProperty(AudioMode.RECORD_PROPERTY);
+      if (recordPath != null && !recordPath.isEmpty()) {
+        try {
+          startRecording(Path.of(recordPath));
+        } catch (IOException e) {
+          System.err.println("audio: cannot open recording " + recordPath + ": " + e);
+        }
+      }
+      Runtime.getRuntime()
+          .addShutdownHook(
+              new Thread(
+                  () -> {
+                    for (Track t : activeTracks) t.release();
+                    stopRecordingQuietly();
+                  },
+                  "host-audio-shutdown"));
+    }
+  }
+
+  public boolean isMuted() {
+    return muted;
+  }
+
+  public void setMuted(boolean mute) {
+    this.muted = mute;
+    for (Track t : activeTracks) {
+      t.onMuteChanged(mute);
+    }
+  }
+
+  public float streamVolumeGain() {
+    return streamVolumeGain;
+  }
+
+  /** Sets the simulated media stream volume as a linear fraction {@code 0..1}. */
+  public void setStreamVolumeGain(float gain) {
+    this.streamVolumeGain = Math.max(0f, Math.min(1f, gain));
+  }
+
+  /** Opens a WAV file to record rendered PCM audio; closes any previous recording first. */
+  public Path startRecording(Path path) throws IOException {
+    Path absolute = path.toAbsolutePath().normalize();
+    File parent = absolute.toFile().getParentFile();
+    if (parent != null) parent.mkdirs();
+    synchronized (recordLock) {
+      if (recorder != null) {
+        recorder.close();
+        recorder = null;
+      }
+      recorder = new WavRecorder(absolute);
+    }
+    return absolute;
+  }
+
+  /** Stops the active WAV recording (if any) and returns its path and byte count, or null. */
+  public RecordingResult stopRecording() throws IOException {
+    synchronized (recordLock) {
+      if (recorder == null) return null;
+      WavRecorder finished = recorder;
+      recorder = null;
+      finished.close();
+      return new RecordingResult(
+          finished.path, finished.sampleRate, finished.channels, finished.dataBytes);
+    }
+  }
+
+  private void stopRecordingQuietly() {
+    try {
+      stopRecording();
+    } catch (IOException ignored) {
+    }
+  }
+
+  public Path recordingPath() {
+    synchronized (recordLock) {
+      return recorder == null ? null : recorder.path;
+    }
+  }
+
+  private void recordPcm(byte[] pcm16, int len, int sampleRate, int channels) {
+    synchronized (recordLock) {
+      if (recorder == null || len <= 0) return;
+      try {
+        recorder.write(pcm16, 0, len, sampleRate, channels);
+      } catch (IOException e) {
+        System.err.println("audio: recording write failed: " + e);
+        try {
+          recorder.close();
+        } catch (IOException ignored) {
+        }
+        recorder = null;
+      }
+    }
+  }
+
+  /** Creates and registers a new playback track. */
+  public Track openTrack(
+      String label, int sampleRate, int channels, int encoding, int bufferSizeInFrames) {
+    int rate = sampleRate > 0 ? sampleRate : 44_100;
+    int ch = channels > 0 ? channels : 2;
+    int enc = bytesPerSample(encoding) > 0 ? encoding : ENCODING_PCM_16BIT;
+    int bufFrames = Math.max(bufferSizeInFrames, rate / 10);
+    Track track = new Track(this, nextTrackId.getAndIncrement(), label, rate, ch, enc, bufFrames);
+    activeTracks.add(track);
+    return track;
+  }
+
+  private void archiveTrack(Track track) {
+    activeTracks.remove(track);
+    TrackSnapshot snap = track.snapshot();
+    synchronized (recentTracks) {
+      recentTracks.addFirst(snap);
+      while (recentTracks.size() > MAX_RECENT_TRACKS) recentTracks.removeLast();
+    }
+  }
+
+  /** Whether any track is currently playing. */
+  public boolean isAnyPlaying() {
+    for (Track t : activeTracks) {
+      if (t.isPlaying()) return true;
+    }
+    return false;
+  }
+
+  /** Current host audio output state: {@code active}, {@code muted}, {@code unavailable}, {@code idle}. */
+  public String hostOutputState() {
+    if (muted) return "muted";
+    if (!allowHostAudio || hostDeviceUnavailable) return "unavailable";
+    for (Track t : activeTracks) {
+      if (t.hasOpenHostLine()) return "active";
+    }
+    return "idle";
+  }
+
+  public String hostUnavailableReason() {
+    return hostUnavailableReason;
+  }
+
+  /** Snapshot of all active and recent tracks for status inspection and tests. */
+  public StatusSnapshot status() {
+    List<TrackSnapshot> active = new ArrayList<>();
+    long totalWritten = 0;
+    long totalPlayed = 0;
+    long totalNonSilent = 0;
+    double maxPeak = 0;
+    double maxRms = 0;
+    boolean playing = false;
+    for (Track t : activeTracks) {
+      TrackSnapshot s = t.snapshot();
+      active.add(s);
+      playing |= s.playing;
+      totalWritten += s.framesWritten;
+      totalPlayed += s.framesPlayed;
+      totalNonSilent += s.nonSilentFrames;
+      if (s.peak > maxPeak) maxPeak = s.peak;
+      if (s.rms > maxRms) maxRms = s.rms;
+    }
+    List<TrackSnapshot> recent;
+    synchronized (recentTracks) {
+      recent = new ArrayList<>(recentTracks);
+    }
+    for (TrackSnapshot s : recent) {
+      totalWritten += s.framesWritten;
+      totalPlayed += s.framesPlayed;
+      totalNonSilent += s.nonSilentFrames;
+      if (s.peak > maxPeak) maxPeak = s.peak;
+      if (s.rms > maxRms) maxRms = s.rms;
+    }
+    return new StatusSnapshot(
+        AudioMode.current(),
+        muted,
+        hostOutputState(),
+        hostUnavailableReason,
+        streamVolumeGain,
+        playing,
+        active,
+        recent,
+        totalWritten,
+        totalPlayed,
+        totalNonSilent,
+        toDbfs(maxRms),
+        toDbfs(maxPeak),
+        recordingPath());
+  }
+
+  /** Resets recorded history; for unit tests. */
+  public void resetForTest() {
+    for (Track t : new ArrayList<>(activeTracks)) t.release();
+    synchronized (recentTracks) {
+      recentTracks.clear();
+    }
+    stopRecordingQuietly();
+  }
+
+  public static int bytesPerSample(int encoding) {
+    return switch (encoding) {
+      case ENCODING_PCM_8BIT -> 1;
+      case ENCODING_PCM_16BIT -> 2;
+      case ENCODING_PCM_24BIT_PACKED -> 3;
+      case ENCODING_PCM_FLOAT, ENCODING_PCM_32BIT -> 4;
+      default -> 0;
+    };
+  }
+
+  public static double toDbfs(double linear) {
+    if (linear <= 1e-6) return -120.0;
+    return Math.round(20.0 * Math.log10(linear) * 10.0) / 10.0;
+  }
+
+  /** Summary of a completed WAV recording. */
+  public record RecordingResult(Path path, int sampleRate, int channels, long dataBytes) {}
+
+  /** Point-in-time snapshot of one track. */
+  public record TrackSnapshot(
+      int id,
+      String label,
+      int sampleRate,
+      int channels,
+      int encoding,
+      int bufferSizeInFrames,
+      boolean playing,
+      boolean released,
+      float gain,
+      float speed,
+      long framesWritten,
+      long framesPlayed,
+      long nonSilentFrames,
+      int underruns,
+      double rms,
+      double peak) {
+
+    public Map<String, Object> toMap() {
+      Map<String, Object> m = new LinkedHashMap<>();
+      m.put("id", id);
+      m.put("label", label);
+      m.put("sampleRate", sampleRate);
+      m.put("channels", channels);
+      m.put("encoding", encoding);
+      m.put("bufferSizeInFrames", bufferSizeInFrames);
+      m.put("playing", playing);
+      m.put("released", released);
+      m.put("gain", gain);
+      m.put("speed", speed);
+      m.put("framesWritten", framesWritten);
+      m.put("framesPlayed", framesPlayed);
+      m.put("nonSilentFrames", nonSilentFrames);
+      m.put("underruns", underruns);
+      m.put("rmsDb", toDbfs(rms));
+      m.put("peakDb", toDbfs(peak));
+      return m;
+    }
+  }
+
+  /** Point-in-time snapshot of the entire audio engine. */
+  public record StatusSnapshot(
+      String mode,
+      boolean muted,
+      String hostOutput,
+      String hostUnavailableReason,
+      float streamVolumeGain,
+      boolean playing,
+      List<TrackSnapshot> activeTracks,
+      List<TrackSnapshot> recentTracks,
+      long totalFramesWritten,
+      long totalFramesPlayed,
+      long totalNonSilentFrames,
+      double rmsDb,
+      double peakDb,
+      Path recording) {}
+
+  // -----------------------------------------------------------------------------------------------
+  // Track
+
+  /** One playing or paused PCM audio stream. */
+  public static final class Track implements Closeable {
+
+    private static final byte[] STOP_SENTINEL = new byte[0];
+
+    private final HostAudio owner;
+    public final int id;
+    public final String label;
+    public final int sampleRate;
+    public final int channels;
+    public final int outputChannels;
+    public final int encoding;
+    public final int frameBytes;
+    public final int bufferSizeInFrames;
+
+    private boolean playing;
+    private boolean released;
+    private float gain = 1.0f;
+    private float playbackSpeed = 1.0f;
+
+    /** Frames accepted since creation or last flush/stop. */
+    private long framesWritten;
+    /** Cumulative frames accepted across the track's lifetime (survives flush/stop). */
+    private long lifetimeFramesWritten;
+    /** Cumulative frames played across the track's lifetime (survives flush/stop). */
+    private long lifetimeFramesPlayed;
+    /** Playback head position at {@link #playStartNanos}. */
+    private long framesAtPlayStart;
+    /** Highest playback head position accounted for in {@link #lifetimeFramesPlayed}. */
+    private long lastPlayPos;
+    /** Monotonic timestamp (ns) when playback started or last rebased. */
+    private long playStartNanos;
+    private int underruns;
+
+    /** Signal energy telemetry (post track gain, pre mute). */
+    private long nonSilentFrames;
+    private double recentRms;
+    private double maxPeak;
+
+    /** Async host speaker output pump (opened lazily when unmuted). */
+    private final LinkedBlockingQueue<byte[]> hostQueue = new LinkedBlockingQueue<>(32);
+    private volatile SourceDataLine hostLine;
+    private Thread pumpThread;
+
+    Track(
+        HostAudio owner,
+        int id,
+        String label,
+        int sampleRate,
+        int channels,
+        int encoding,
+        int bufferSizeInFrames) {
+      this.owner = owner;
+      this.id = id;
+      this.label = label == null ? "AudioTrack" : label;
+      this.sampleRate = sampleRate;
+      this.channels = channels;
+      this.outputChannels = Math.min(2, channels);
+      this.encoding = encoding;
+      this.frameBytes = channels * bytesPerSample(encoding);
+      this.bufferSizeInFrames = Math.max(1, bufferSizeInFrames);
+    }
+
+    public synchronized void play() {
+      if (released || playing) return;
+      playing = true;
+      playStartNanos = owner.clock.getAsLong();
+      if (!owner.muted) ensureHostLineLocked();
+      SourceDataLine line = hostLine;
+      if (line != null && !line.isRunning()) line.start();
+    }
+
+    public synchronized void pause() {
+      if (released || !playing) return;
+      framesAtPlayStart = framesPlayedLocked();
+      playing = false;
+      SourceDataLine line = hostLine;
+      if (line != null && line.isRunning()) line.stop();
+    }
+
+    public synchronized void stop() {
+      if (released) return;
+      // Record played frames before resetting head position.
+      if (playing) {
+        framesAtPlayStart = framesPlayedLocked();
+      }
+      playing = false;
+      framesWritten = 0;
+      framesAtPlayStart = 0;
+      lastPlayPos = 0;
+      hostQueue.clear();
+      SourceDataLine line = hostLine;
+      if (line != null) {
+        line.stop();
+        line.flush();
+      }
+    }
+
+    public synchronized void flush() {
+      if (released) return;
+      if (playing) {
+        framesPlayedLocked();
+      }
+      framesWritten = 0;
+      framesAtPlayStart = 0;
+      lastPlayPos = 0;
+      playStartNanos = owner.clock.getAsLong();
+      hostQueue.clear();
+      SourceDataLine line = hostLine;
+      if (line != null) line.flush();
+    }
+
+    public void release() {
+      SourceDataLine lineToClose;
+      Thread threadToWake;
+      synchronized (this) {
+        if (released) return;
+        if (playing) framesPlayedLocked();
+        released = true;
+        playing = false;
+        lineToClose = hostLine;
+        hostLine = null;
+        threadToWake = pumpThread;
+        pumpThread = null;
+      }
+      hostQueue.clear();
+      hostQueue.offer(STOP_SENTINEL);
+      if (threadToWake != null) threadToWake.interrupt();
+      if (lineToClose != null) {
+        try {
+          lineToClose.stop();
+          lineToClose.flush();
+          lineToClose.close();
+        } catch (RuntimeException ignored) {
+        }
+      }
+      owner.archiveTrack(this);
+    }
+
+    @Override
+    public void close() {
+      release();
+    }
+
+    public synchronized void setGain(float left, float right) {
+      float avg = (Math.max(0f, left) + Math.max(0f, right)) * 0.5f;
+      this.gain = Math.min(1.0f, avg);
+    }
+
+    public synchronized void setPlaybackSpeed(float speed) {
+      if (speed <= 0f || Float.isNaN(speed) || Float.isInfinite(speed)) return;
+      if (playing) {
+        framesAtPlayStart = framesPlayedLocked();
+        playStartNanos = owner.clock.getAsLong();
+      }
+      this.playbackSpeed = speed;
+    }
+
+    public synchronized float playbackSpeed() {
+      return playbackSpeed;
+    }
+
+    public synchronized boolean isPlaying() {
+      return playing && !released;
+    }
+
+    public synchronized boolean isReleased() {
+      return released;
+    }
+
+    public synchronized int underrunCount() {
+      if (playing) framesPlayedLocked();
+      return underruns;
+    }
+
+    public synchronized long framesPlayed() {
+      return framesPlayedLocked();
+    }
+
+    public synchronized long framesWritten() {
+      return framesWritten;
+    }
+
+    public synchronized long lifetimeFramesWritten() {
+      return lifetimeFramesWritten;
+    }
+
+    public synchronized long lifetimeFramesPlayed() {
+      if (playing) framesPlayedLocked();
+      return lifetimeFramesPlayed;
+    }
+
+    public synchronized long nonSilentFrames() {
+      return nonSilentFrames;
+    }
+
+    public synchronized boolean fillTimestamp(long[] outFrameAndNano) {
+      if (released || outFrameAndNano == null || outFrameAndNano.length < 2) return false;
+      long pos = framesPlayedLocked();
+      if (!playing && pos == 0) return false;
+      outFrameAndNano[0] = pos;
+      outFrameAndNano[1] = owner.clock.getAsLong();
+      return true;
+    }
+
+    boolean hasOpenHostLine() {
+      SourceDataLine line = hostLine;
+      return line != null && line.isOpen();
+    }
+
+    void onMuteChanged(boolean mute) {
+      SourceDataLine lineToFlush = null;
+      synchronized (this) {
+        if (released) return;
+        if (mute) {
+          hostQueue.clear();
+          lineToFlush = hostLine;
+        } else if (playing) {
+          ensureHostLineLocked();
+          SourceDataLine line = hostLine;
+          if (line != null && !line.isRunning()) line.start();
+        }
+      }
+      if (lineToFlush != null) {
+        try {
+          lineToFlush.flush();
+        } catch (RuntimeException ignored) {
+        }
+      }
+    }
+
+    /** Writes raw PCM bytes in this track's configured encoding. Returns bytes accepted. */
+    public int writeBytes(byte[] data, int offset, int sizeInBytes, boolean blocking) {
+      if (data == null || sizeInBytes <= 0 || offset < 0 || offset + sizeInBytes > data.length) {
+        return 0;
+      }
+      int totalFrames = sizeInBytes / frameBytes;
+      if (totalFrames <= 0) return 0;
+      int writtenFrames = 0;
+      while (writtenFrames < totalFrames) {
+        int remaining = totalFrames - writtenFrames;
+        int accept = acquireWritableFrames(remaining);
+        if (accept <= 0) {
+          if (!blocking) break;
+          if (!waitForSpace(remaining)) break;
+          continue;
+        }
+        int byteOffset = offset + writtenFrames * frameBytes;
+        int byteLen = accept * frameBytes;
+        byte[] pcm16 = convertToPcm16(data, byteOffset, byteLen);
+        submitPcm16(pcm16, accept);
+        writtenFrames += accept;
+      }
+      return writtenFrames * frameBytes;
+    }
+
+    /** Writes PCM shorts (16-bit). Returns shorts accepted. */
+    public int writeShorts(short[] data, int offset, int sizeInShorts, boolean blocking) {
+      if (data == null || sizeInShorts <= 0 || offset < 0 || offset + sizeInShorts > data.length) {
+        return 0;
+      }
+      int shortsPerFrame = Math.max(1, channels);
+      int totalFrames = sizeInShorts / shortsPerFrame;
+      if (totalFrames <= 0) return 0;
+      int writtenFrames = 0;
+      while (writtenFrames < totalFrames) {
+        int remaining = totalFrames - writtenFrames;
+        int accept = acquireWritableFrames(remaining);
+        if (accept <= 0) {
+          if (!blocking) break;
+          if (!waitForSpace(remaining)) break;
+          continue;
+        }
+        byte[] pcm16 = shortsToPcm16(data, offset + writtenFrames * shortsPerFrame, accept);
+        submitPcm16(pcm16, accept);
+        writtenFrames += accept;
+      }
+      return writtenFrames * shortsPerFrame;
+    }
+
+    /** Writes PCM floats (32-bit IEEE). Returns floats accepted. */
+    public int writeFloats(float[] data, int offset, int sizeInFloats, boolean blocking) {
+      if (data == null || sizeInFloats <= 0 || offset < 0 || offset + sizeInFloats > data.length) {
+        return 0;
+      }
+      int floatsPerFrame = Math.max(1, channels);
+      int totalFrames = sizeInFloats / floatsPerFrame;
+      if (totalFrames <= 0) return 0;
+      int writtenFrames = 0;
+      while (writtenFrames < totalFrames) {
+        int remaining = totalFrames - writtenFrames;
+        int accept = acquireWritableFrames(remaining);
+        if (accept <= 0) {
+          if (!blocking) break;
+          if (!waitForSpace(remaining)) break;
+          continue;
+        }
+        byte[] pcm16 = floatsToPcm16(data, offset + writtenFrames * floatsPerFrame, accept);
+        submitPcm16(pcm16, accept);
+        writtenFrames += accept;
+      }
+      return writtenFrames * floatsPerFrame;
+    }
+
+    /**
+     * Writes PCM bytes from {@code buffer} (starting at its current position, up to {@code
+     * sizeInBytes}), advancing {@code buffer.position()} by the bytes accepted.
+     */
+    public int writeBuffer(ByteBuffer buffer, int sizeInBytes, boolean blocking) {
+      if (buffer == null || sizeInBytes <= 0) return 0;
+      int available = Math.min(sizeInBytes, buffer.remaining());
+      int totalFrames = available / frameBytes;
+      if (totalFrames <= 0) return 0;
+      int writtenFrames = 0;
+      while (writtenFrames < totalFrames) {
+        int remaining = totalFrames - writtenFrames;
+        int accept = acquireWritableFrames(remaining);
+        if (accept <= 0) {
+          if (!blocking) break;
+          if (!waitForSpace(remaining)) break;
+          continue;
+        }
+        int byteLen = accept * frameBytes;
+        byte[] raw = new byte[byteLen];
+        buffer.get(raw);
+        byte[] pcm16 = convertToPcm16(raw, 0, byteLen);
+        submitPcm16(pcm16, accept);
+        writtenFrames += accept;
+      }
+      return writtenFrames * frameBytes;
+    }
+
+    private synchronized int acquireWritableFrames(int requestedFrames) {
+      if (released) return 0;
+      long played = framesPlayedLocked();
+      long queued = framesWritten - played;
+      // When the buffer was completely empty while playing, rebase playback start to now so
+      // newly arriving frames play smoothly from this instant instead of catching up instantly.
+      if (playing && queued == 0) {
+        framesAtPlayStart = framesWritten;
+        playStartNanos = owner.clock.getAsLong();
+      }
+      long free = bufferSizeInFrames - queued;
+      if (free <= 0) return 0;
+      return (int) Math.min(requestedFrames, free);
+    }
+
+    private boolean waitForSpace(int remainingFrames) {
+      synchronized (this) {
+        if (released || !playing) return false;
+      }
+      long sleepMs = Math.max(2L, Math.min(10L, remainingFrames * 500L / sampleRate));
+      try {
+        Thread.sleep(sleepMs);
+        return true;
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return false;
+      }
+    }
+
+    private void submitPcm16(byte[] pcm16, int frames) {
+      float trackGain;
+      boolean active;
+      synchronized (this) {
+        if (released) return;
+        trackGain = this.gain;
+        framesWritten += frames;
+        lifetimeFramesWritten += frames;
+        active = playing;
+      }
+      // Measure level & record with track gain applied (independent of host mute so headless
+      // tests and recordings capture the real decoded audio signal).
+      byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
+      owner.recordPcm(rendered, rendered.length, sampleRate, outputChannels);
+      if (active && !owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
+        synchronized (this) {
+          ensureHostLineLocked();
+        }
+        if (hostLine != null) {
+          // Drop oldest stale chunk if host line fell behind so non-blocking callers never stall.
+          while (!hostQueue.offer(rendered)) {
+            if (hostQueue.poll() == null) break;
+          }
+        }
+      }
+    }
+
+    private byte[] applyGainAndMeasure(byte[] pcm16, int frames, float trackGain) {
+      int samples = pcm16.length / 2;
+      if (samples == 0) return pcm16;
+      byte[] out = new byte[pcm16.length];
+      double sumSq = 0;
+      int peak = 0;
+      long nonSilent = 0;
+      int ch = outputChannels;
+      for (int f = 0; f < frames; f++) {
+        boolean frameNonSilent = false;
+        for (int c = 0; c < ch; c++) {
+          int idx = (f * ch + c) * 2;
+          if (idx + 1 >= pcm16.length) break;
+          short raw = (short) ((pcm16[idx] & 0xFF) | (pcm16[idx + 1] << 8));
+          int scaled = Math.round(raw * trackGain);
+          if (scaled > 32767) scaled = 32767;
+          else if (scaled < -32768) scaled = -32768;
+          out[idx] = (byte) (scaled & 0xFF);
+          out[idx + 1] = (byte) ((scaled >>> 8) & 0xFF);
+          int abs = Math.abs(scaled);
+          if (abs > peak) peak = abs;
+          if (abs > SILENCE_THRESHOLD) frameNonSilent = true;
+          double norm = scaled / 32768.0;
+          sumSq += norm * norm;
+        }
+        if (frameNonSilent) nonSilent++;
+      }
+      double rms = Math.sqrt(sumSq / samples);
+      double peakNorm = peak / 32768.0;
+      synchronized (this) {
+        nonSilentFrames += nonSilent;
+        recentRms = rms;
+        if (peakNorm > maxPeak) maxPeak = peakNorm;
+      }
+      return out;
+    }
+
+    private long framesPlayedLocked() {
+      if (!playing) return framesAtPlayStart;
+      long now = owner.clock.getAsLong();
+      long elapsedNanos = Math.max(0L, now - playStartNanos);
+      long advanced =
+          (long) (elapsedNanos * (sampleRate * (double) playbackSpeed) / 1_000_000_000.0);
+      long pos = framesAtPlayStart + advanced;
+      if (pos > framesWritten) {
+        long delta = framesWritten - lastPlayPos;
+        if (delta > 0) lifetimeFramesPlayed += delta;
+        if (framesWritten > 0 && advanced > 0) underruns++;
+        framesAtPlayStart = framesWritten;
+        lastPlayPos = framesWritten;
+        playStartNanos = now;
+        return framesWritten;
+      }
+      long delta = pos - lastPlayPos;
+      if (delta > 0) {
+        lifetimeFramesPlayed += delta;
+        lastPlayPos = pos;
+      }
+      return pos;
+    }
+
+    private void ensureHostLineLocked() {
+      if (hostLine != null || !owner.allowHostAudio || owner.hostDeviceUnavailable || owner.muted) {
+        return;
+      }
+      AudioFormat format = new AudioFormat(sampleRate, 16, outputChannels, true, false);
+      try {
+        DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
+        SourceDataLine line = (SourceDataLine) AudioSystem.getLine(info);
+        int lineBytes = Math.max(4096, (sampleRate / 10) * outputChannels * 2);
+        line.open(format, lineBytes);
+        if (playing) line.start();
+        hostLine = line;
+        Thread pump = new Thread(() -> pumpHostLine(line), "host-audio-track-" + id);
+        pump.setDaemon(true);
+        pumpThread = pump;
+        pump.start();
+      } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
+        owner.hostDeviceUnavailable = true;
+        owner.hostUnavailableReason = e.getMessage() == null ? e.toString() : e.getMessage();
+      }
+    }
+
+    private void pumpHostLine(SourceDataLine line) {
+      while (!released && hostLine == line) {
+        byte[] chunk;
+        try {
+          chunk = hostQueue.poll(100, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+          break;
+        }
+        if (chunk == null) continue;
+        if (chunk == STOP_SENTINEL || released) break;
+        if (owner.muted) continue;
+        float vol = owner.streamVolumeGain;
+        byte[] toPlay = vol >= 0.999f ? chunk : scalePcm16(chunk, vol);
+        try {
+          line.write(toPlay, 0, toPlay.length);
+        } catch (RuntimeException e) {
+          break;
+        }
+      }
+    }
+
+    private static byte[] scalePcm16(byte[] pcm16, float gain) {
+      if (gain <= 0.0001f) return new byte[pcm16.length];
+      byte[] out = new byte[pcm16.length];
+      for (int i = 0; i + 1 < pcm16.length; i += 2) {
+        short s = (short) ((pcm16[i] & 0xFF) | (pcm16[i + 1] << 8));
+        int scaled = Math.round(s * gain);
+        if (scaled > 32767) scaled = 32767;
+        else if (scaled < -32768) scaled = -32768;
+        out[i] = (byte) (scaled & 0xFF);
+        out[i + 1] = (byte) ((scaled >>> 8) & 0xFF);
+      }
+      return out;
+    }
+
+    private byte[] convertToPcm16(byte[] src, int offset, int byteLen) {
+      int frames = byteLen / frameBytes;
+      if (encoding == ENCODING_PCM_16BIT && channels == outputChannels) {
+        byte[] copy = new byte[byteLen];
+        System.arraycopy(src, offset, copy, 0, byteLen);
+        return copy;
+      }
+      byte[] out = new byte[frames * outputChannels * 2];
+      int bps = bytesPerSample(encoding);
+      ByteBuffer bb = ByteBuffer.wrap(src, offset, byteLen).order(ByteOrder.LITTLE_ENDIAN);
+      for (int f = 0; f < frames; f++) {
+        int frameStart = offset + f * frameBytes;
+        for (int c = 0; c < outputChannels; c++) {
+          int samplePos = frameStart + c * bps;
+          int s16 =
+              switch (encoding) {
+                case ENCODING_PCM_16BIT ->
+                    (short) ((src[samplePos] & 0xFF) | (src[samplePos + 1] << 8));
+                case ENCODING_PCM_8BIT -> ((src[samplePos] & 0xFF) - 128) << 8;
+                case ENCODING_PCM_24BIT_PACKED ->
+                    (short) ((src[samplePos + 1] & 0xFF) | (src[samplePos + 2] << 8));
+                case ENCODING_PCM_32BIT ->
+                    (short) ((src[samplePos + 2] & 0xFF) | (src[samplePos + 3] << 8));
+                case ENCODING_PCM_FLOAT -> {
+                  float fv = bb.getFloat(samplePos);
+                  int v = Math.round(fv * 32767f);
+                  yield Math.max(-32768, Math.min(32767, v));
+                }
+                default -> 0;
+              };
+          int dst = (f * outputChannels + c) * 2;
+          out[dst] = (byte) (s16 & 0xFF);
+          out[dst + 1] = (byte) ((s16 >>> 8) & 0xFF);
+        }
+      }
+      return out;
+    }
+
+    private byte[] shortsToPcm16(short[] src, int offset, int frames) {
+      byte[] out = new byte[frames * outputChannels * 2];
+      for (int f = 0; f < frames; f++) {
+        for (int c = 0; c < outputChannels; c++) {
+          short s = src[offset + f * channels + c];
+          int dst = (f * outputChannels + c) * 2;
+          out[dst] = (byte) (s & 0xFF);
+          out[dst + 1] = (byte) ((s >>> 8) & 0xFF);
+        }
+      }
+      return out;
+    }
+
+    private byte[] floatsToPcm16(float[] src, int offset, int frames) {
+      byte[] out = new byte[frames * outputChannels * 2];
+      for (int f = 0; f < frames; f++) {
+        for (int c = 0; c < outputChannels; c++) {
+          float fv = src[offset + f * channels + c];
+          int s = Math.max(-32768, Math.min(32767, Math.round(fv * 32767f)));
+          int dst = (f * outputChannels + c) * 2;
+          out[dst] = (byte) (s & 0xFF);
+          out[dst + 1] = (byte) ((s >>> 8) & 0xFF);
+        }
+      }
+      return out;
+    }
+
+    public synchronized TrackSnapshot snapshot() {
+      if (playing) framesPlayedLocked();
+      return new TrackSnapshot(
+          id,
+          label,
+          sampleRate,
+          channels,
+          encoding,
+          bufferSizeInFrames,
+          playing && !released,
+          released,
+          gain,
+          playbackSpeed,
+          lifetimeFramesWritten,
+          lifetimeFramesPlayed,
+          nonSilentFrames,
+          underruns,
+          recentRms,
+          maxPeak);
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // WAV recording
+
+  private static final class WavRecorder implements Closeable {
+    final Path path;
+    private final RandomAccessFile out;
+    int sampleRate;
+    int channels;
+    long dataBytes;
+    private boolean headerWritten;
+
+    WavRecorder(Path path) throws IOException {
+      this.path = path;
+      this.out = new RandomAccessFile(path.toFile(), "rw");
+      this.out.setLength(0);
+    }
+
+    void write(byte[] pcm16, int offset, int length, int rate, int ch) throws IOException {
+      if (!headerWritten) {
+        sampleRate = rate;
+        channels = ch;
+        out.write(wavHeader(rate, ch, 0));
+        headerWritten = true;
+      }
+      // If a later track has a different format, keep writing matching format only so the WAV
+      // remains valid.
+      if (rate != sampleRate || ch != channels) return;
+      out.write(pcm16, offset, length);
+      dataBytes += length;
+      patchSizes();
+    }
+
+    private void patchSizes() throws IOException {
+      long pos = out.getFilePointer();
+      int dataSize = (int) Math.min(Integer.MAX_VALUE, dataBytes);
+      int riffSize = 36 + dataSize;
+      out.seek(4);
+      writeLeInt(out, riffSize);
+      out.seek(40);
+      writeLeInt(out, dataSize);
+      out.seek(pos);
+    }
+
+    @Override
+    public void close() throws IOException {
+      try {
+        if (!headerWritten) {
+          sampleRate = 44_100;
+          channels = 2;
+          out.write(wavHeader(sampleRate, channels, 0));
+          headerWritten = true;
+        } else {
+          patchSizes();
+        }
+      } finally {
+        out.close();
+      }
+    }
+
+    private static byte[] wavHeader(int sampleRate, int channels, int dataSize) {
+      ByteBuffer b = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+      b.put((byte) 'R').put((byte) 'I').put((byte) 'F').put((byte) 'F');
+      b.putInt(36 + dataSize);
+      b.put((byte) 'W').put((byte) 'A').put((byte) 'V').put((byte) 'E');
+      b.put((byte) 'f').put((byte) 'm').put((byte) 't').put((byte) ' ');
+      b.putInt(16); // PCM fmt chunk size
+      b.putShort((short) 1); // PCM format
+      b.putShort((short) channels);
+      b.putInt(sampleRate);
+      b.putInt(sampleRate * channels * 2); // byte rate
+      b.putShort((short) (channels * 2)); // block align
+      b.putShort((short) 16); // bits per sample
+      b.put((byte) 'd').put((byte) 'a').put((byte) 't').put((byte) 'a');
+      b.putInt(dataSize);
+      return b.array();
+    }
+
+    private static void writeLeInt(RandomAccessFile f, int v) throws IOException {
+      f.write(v & 0xFF);
+      f.write((v >>> 8) & 0xFF);
+      f.write((v >>> 16) & 0xFF);
+      f.write((v >>> 24) & 0xFF);
+    }
+  }
+}

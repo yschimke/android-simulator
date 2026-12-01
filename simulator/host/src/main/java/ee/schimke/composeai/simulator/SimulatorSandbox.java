@@ -395,6 +395,50 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaExtractor"),
         ClassParameter.from(boolean.class, false));
+    // Host audio playback (AudioTrack, AudioManager, MediaPlayer, SoundPool), unless --audio none.
+    if (AudioMode.enabled()) {
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.media.AudioTrack"),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowAudioTrack"),
+          ClassParameter.from(boolean.class, false));
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.media.AudioManager"),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowAudioManager"),
+          ClassParameter.from(boolean.class, false));
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.media.MediaPlayer"),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaPlayer"),
+          ClassParameter.from(boolean.class, false));
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.media.SoundPool"),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowSoundPool"),
+          ClassParameter.from(boolean.class, false));
+      ReflectionHelpers.callInstanceMethod(
+          shadows,
+          "addShadowClass",
+          ClassParameter.from(String.class, "android.media.MediaRouter$RouteInfo"),
+          ClassParameter.from(
+              String.class,
+              SimulatorSandbox.class.getPackageName()
+                  + ".shadows.SimulatorShadowMediaRouterRouteInfo"),
+          ClassParameter.from(boolean.class, false));
+    }
     // Activity.recreate() through Navigator, as its `recreate` command does.
     ReflectionHelpers.callInstanceMethod(
         shadows,

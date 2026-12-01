@@ -291,17 +291,84 @@ final class BluetoothAudio {
     } catch (RuntimeException e) {
       // An SDK without AudioDeviceInfo callbacks: the profiles still report.
     }
+    if (profile.equals("a2dp")) {
+      updateMediaRouterBluetooth(nameForAddress(address));
+    }
   }
 
   private void removeOutputs(String address) {
     List<AudioDeviceInfo> infos = outputs.remove(address);
     if (infos == null) return;
+    boolean hadA2dp = false;
     for (AudioDeviceInfo info : infos) {
+      if (info.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) hadA2dp = true;
       try {
         audio().removeOutputDevice(info, true);
       } catch (RuntimeException e) {
         // As above.
       }
+    }
+    if (hadA2dp) {
+      String remaining = null;
+      for (Map.Entry<String, Set<String>> e : connected.entrySet()) {
+        if (e.getValue().contains("a2dp")) {
+          remaining = nameForAddress(e.getKey());
+          break;
+        }
+      }
+      updateMediaRouterBluetooth(remaining);
+    }
+  }
+
+  private String nameForAddress(String address) {
+    for (BluetoothDevice d : a2dp.getConnectedDevices()) {
+      if (address.equals(d.getAddress()) && d.getName() != null && !d.getName().isEmpty()) {
+        return d.getName();
+      }
+    }
+    return "Bluetooth Headphones";
+  }
+
+  /** Updates platform {@code MediaRouter}'s Bluetooth A2DP route so AndroidX MediaRouter sees it. */
+  private void updateMediaRouterBluetooth(String deviceName) {
+    try {
+      android.media.MediaRouter router = app.getSystemService(android.media.MediaRouter.class);
+      if (router == null) return;
+      org.robolectric.shadows.ShadowMediaRouter shadow = Shadow.extract(router);
+      if (deviceName == null) {
+        shadow.removeBluetoothRoute();
+        return;
+      }
+      // Same AudioRoutesInfo dispatch as ShadowMediaRouter.addBluetoothRoute, carrying the real
+      // connected device's name instead of Robolectric's placeholder string.
+      android.os.Parcel parcel = android.os.Parcel.obtain();
+      try {
+        android.text.TextUtils.writeToParcel(deviceName, parcel, 0);
+        parcel.setDataPosition(0);
+        Object routesInfo =
+            ReflectionHelpers.callInstanceMethod(
+                ReflectionHelpers.getStaticField(
+                    Class.forName("android.media.AudioRoutesInfo"), "CREATOR"),
+                "createFromParcel",
+                ReflectionHelpers.ClassParameter.from(android.os.Parcel.class, parcel));
+        Object sStatic =
+            ReflectionHelpers.getStaticField(android.media.MediaRouter.class, "sStatic");
+        if (sStatic != null) {
+          ReflectionHelpers.callInstanceMethod(
+              sStatic,
+              "updateAudioRoutes",
+              ReflectionHelpers.ClassParameter.from(routesInfo.getClass(), routesInfo));
+          android.media.MediaRouter.RouteInfo bt =
+              ReflectionHelpers.getField(sStatic, "mBluetoothA2dpRoute");
+          if (bt != null) {
+            router.selectRoute(android.media.MediaRouter.ROUTE_TYPE_LIVE_AUDIO, bt);
+          }
+        }
+      } finally {
+        parcel.recycle();
+      }
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      // Best effort: AudioManager output devices are already updated.
     }
   }
 

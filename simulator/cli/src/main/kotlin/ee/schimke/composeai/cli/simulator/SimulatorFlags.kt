@@ -77,6 +77,8 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--apps",
     "--asset-links",
     "--asset-links-file",
+    "--audio",
+    "--audio-record",
     "--browser",
     "--webview",
     "--build-dir",

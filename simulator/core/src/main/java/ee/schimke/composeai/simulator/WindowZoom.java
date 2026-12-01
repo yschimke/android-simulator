@@ -335,6 +335,12 @@ final class WindowZoom {
     javax.swing.JCheckBoxMenuItem onTop = new javax.swing.JCheckBoxMenuItem("Keep on Top");
     onTop.addActionListener(e -> frame.setAlwaysOnTop(onTop.isSelected()));
     menu.add(onTop);
+    javax.swing.JCheckBoxMenuItem mute =
+        new javax.swing.JCheckBoxMenuItem(
+            "Mute Sound", ee.schimke.composeai.simulator.media.HostAudio.get().isMuted());
+    mute.addActionListener(
+        e -> ee.schimke.composeai.simulator.media.HostAudio.get().setMuted(mute.isSelected()));
+    menu.add(mute);
     JMenuBar bar = frame.getJMenuBar() == null ? new JMenuBar() : frame.getJMenuBar();
     bar.add(menu);
     bar.add(toolsMenu());
