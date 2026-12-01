@@ -1630,13 +1630,21 @@ class SimulatorMcpTest {
         Thread.sleep(50)
       }
 
-      // Explicit-ID log retrieval still surfaces the crash diagnostics.
-      val logs = runBlocking {
-        crashing.handle(SimulatorMcp.LOGS, buildJsonObject { put("simulator", simId) })!!
+      // Explicit-ID log retrieval still surfaces the crash diagnostics once stderr finishes
+      // draining.
+      val logDeadline = System.currentTimeMillis() + 2_000
+      while (true) {
+        val logs = runBlocking {
+          crashing.handle(SimulatorMcp.LOGS, buildJsonObject { put("simulator", simId) })!!
+        }
+        assertThat(logs.isError).isNull()
+        val text = (logs.content.first() as ContentBlock.Text).text
+        if (text.contains("fatal crash stacktrace") || System.currentTimeMillis() > logDeadline) {
+          assertThat(text).contains("fatal crash stacktrace")
+          break
+        }
+        Thread.sleep(25)
       }
-      assertThat(logs.isError).isNull()
-      assertThat((logs.content.first() as ContentBlock.Text).text)
-        .contains("fatal crash stacktrace")
     } finally {
       crashing.shutdown()
     }

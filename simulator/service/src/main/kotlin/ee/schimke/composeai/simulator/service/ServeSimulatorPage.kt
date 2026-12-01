@@ -231,8 +231,9 @@ private const val SIMULATOR_JS =
   };
 
   let ws = null, session = null, nextId = 1, lane = null, asleep = false;
-  let audioEnabled = false, audioCtx = null, audioNextTime = 0, audioDecayTimer = 0, audioTick = 0;
+  let audioEnabled = false, audioCtx = null, audioDecayTimer = 0, audioTick = 0;
   const audioSources = new Set();
+  const audioNextTimes = new Map();
   const audioLevels = new Map();
   const pending = new Map();
   const screens = new Map();
@@ -240,7 +241,7 @@ private const val SIMULATOR_JS =
   function stopAudioNodes() {
     audioSources.forEach((src) => { try { src.stop(); } catch (_) {} });
     audioSources.clear();
-    audioNextTime = 0;
+    audioNextTimes.clear();
   }
 
   function updateAudioUi() {
@@ -293,7 +294,7 @@ private const val SIMULATOR_JS =
       if (audioCtx && audioCtx.state === 'suspended') {
         audioCtx.resume().catch(() => {});
       }
-      audioNextTime = 0;
+      audioNextTimes.clear();
       send({ type: 'audio', enabled: true });
     } else {
       stopAudioNodes();
@@ -302,7 +303,7 @@ private const val SIMULATOR_JS =
     updateAudioUi();
   }
 
-  function schedulePcm16(pcmView, sampleRate, channels) {
+  function schedulePcm16(device, pcmView, sampleRate, channels) {
     if (!audioEnabled || !audioCtx || !pcmView || pcmView.byteLength < 2) return;
     const ch = Math.max(1, Math.min(2, channels || 2));
     const rate = Math.max(8000, Math.min(192000, sampleRate || 44100));
@@ -317,19 +318,22 @@ private const val SIMULATOR_JS =
       }
     }
     const now = audioCtx.currentTime;
-    if (audioNextTime < now + 0.015) audioNextTime = now + 0.08;
-    if (audioNextTime > now + 0.45) return;
+    const key = device || 'phone';
+    let next = audioNextTimes.get(key) || 0;
+    if (next < now + 0.015) next = now + 0.08;
+    if (next > now + 0.45) return;
     const src = audioCtx.createBufferSource();
     src.buffer = buf;
     src.connect(audioCtx.destination);
     src.onended = () => audioSources.delete(src);
     audioSources.add(src);
-    src.start(audioNextTime);
-    audioNextTime += buf.duration;
+    src.start(next);
+    audioNextTimes.set(key, next + buf.duration);
   }
 
   function onAudioPacket(m, pcmView) {
-    audioLevels.set(m.device || 'phone', {
+    const dev = m.device || 'phone';
+    audioLevels.set(dev, {
       playing: !!m.playing,
       level: typeof m.level === 'number' ? m.level : 0,
       at: Date.now(),
@@ -338,7 +342,7 @@ private const val SIMULATOR_JS =
     audioDecayTimer = setTimeout(updateAudioUi, 750);
     updateAudioUi();
     if (audioEnabled && pcmView && pcmView.byteLength >= 2) {
-      schedulePcm16(pcmView, m.sampleRate, m.channels);
+      schedulePcm16(dev, pcmView, m.sampleRate, m.channels);
     }
   }
 

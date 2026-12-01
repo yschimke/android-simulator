@@ -223,19 +223,24 @@ public class HostAudioTest {
   }
 
   @Test
-  public void streamPullReturnsLiveLevelAndIncrementalPcm() {
+  public void streamPullPlaysPrebufferedPcmOnlyWhenPlayingAndMixesConcurrentTracks() {
     AtomicLong clock = new AtomicLong(1_000_000_000L);
-    // Headless/muted host audio still publishes stream chunks & live level for remote web viewers.
+    // Headless/muted host audio still streams played PCM & live level for remote web viewers.
     HostAudio audio = new HostAudio(clock::get, false);
     audio.setStreamVolumeGain(0.5f);
-    HostAudio.Track track = audio.openTrack("web", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
-    byte[] chunk1 = sinePcm16(44_100, 2, 440.0, 2_205);
-    byte[] chunk2 = sinePcm16(44_100, 2, 880.0, 2_205);
+    HostAudio.Track track1 = audio.openTrack("music", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] chunk1 = sinePcm16(44_100, 2, 440.0, 4_410); // 100 ms
 
-    track.play();
-    track.writeBytes(chunk1, 0, chunk1.length, false);
+    // Prebuffering before play() must NOT leak PCM or show playing level yet.
+    track1.writeBytes(chunk1, 0, chunk1.length, false);
+    HostAudio.StreamPull prebufPull = audio.pullStream(0, true, 65_536);
+    assertFalse(prebufPull.playing());
+    assertEquals(0.0, prebufPull.level(), 1e-6);
+    assertEquals(0, prebufPull.pcm16().length);
 
-    // Level-only pull (default muted browser): reports active level with zero PCM bytes.
+    // Start playback and advance 50 ms: muted level-only pull reports active level with 0 PCM.
+    track1.play();
+    clock.addAndGet(50_000_000L);
     HostAudio.StreamPull mutedPull = audio.pullStream(-1, false, 65_536);
     assertTrue(mutedPull.playing());
     assertTrue("live level reflects signal, was " + mutedPull.level(), mutedPull.level() > 0.3);
@@ -247,27 +252,39 @@ public class HostAudioTest {
     assertEquals(0, anchor.pcm16().length);
     assertEquals(1, anchor.seq());
 
-    // Next write streams incrementally when pulling with sinceSeq = anchor.seq().
+    // Start a second concurrent track (SFX) and advance 50 ms: both tracks must be MIXED into one
+    // 50 ms slice (2205 stereo frames = 8820 bytes), NOT concatenated into 100 ms (17640 bytes).
+    HostAudio.Track track2 = audio.openTrack("sfx", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] sfx = sinePcm16(44_100, 2, 880.0, 2_205); // 50 ms
+    track2.play();
+    track2.writeBytes(sfx, 0, sfx.length, false);
     clock.addAndGet(50_000_000L);
-    track.writeBytes(chunk2, 0, chunk2.length, false);
-    HostAudio.StreamPull pcmPull = audio.pullStream(anchor.seq(), true, 65_536);
-    assertEquals(2, pcmPull.seq());
-    assertEquals(44_100, pcmPull.sampleRate());
-    assertEquals(2, pcmPull.channels());
-    assertEquals(chunk2.length, pcmPull.pcm16().length);
 
-    // Once paused, live visual level settles immediately to 0.
-    track.pause();
-    HostAudio.StreamPull pausedPull = audio.pullStream(pcmPull.seq(), false, 65_536);
+    HostAudio.StreamPull mixedPull = audio.pullStream(anchor.seq(), true, 65_536);
+    assertEquals(2, mixedPull.seq());
+    assertEquals(44_100, mixedPull.sampleRate());
+    assertEquals(2, mixedPull.channels());
+    assertEquals("concurrent 50 ms tracks mix to 50 ms (not 100 ms)", 2_205 * 4, mixedPull.pcm16().length);
+
+    // Pause both tracks and write while paused: no PCM streams while paused, and level settles to 0.
+    track1.pause();
+    track2.pause();
+    track1.writeBytes(sfx, 0, sfx.length, false);
+    clock.addAndGet(50_000_000L);
+    HostAudio.StreamPull pausedPull = audio.pullStream(mixedPull.seq(), true, 65_536);
     assertFalse(pausedPull.playing());
     assertEquals(0.0, pausedPull.level(), 1e-6);
+    assertEquals(0, pausedPull.pcm16().length);
 
-    // Playing again without fresh writes decays level to 0 after 400 ms.
-    track.play();
+    // Flushing while paused discards buffered audio so resuming does not play it.
+    track1.flush();
+    track1.play();
     clock.addAndGet(500_000_000L);
-    HostAudio.StreamPull decayedPull = audio.pullStream(pcmPull.seq(), false, 65_536);
-    assertEquals(0.0, decayedPull.level(), 1e-6);
-    track.release();
+    HostAudio.StreamPull afterFlush = audio.pullStream(pausedPull.seq(), true, 65_536);
+    assertEquals(0, afterFlush.pcm16().length);
+    assertEquals(0.0, afterFlush.level(), 1e-6);
+    track1.release();
+    track2.release();
   }
 
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {

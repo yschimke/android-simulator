@@ -286,23 +286,108 @@ public final class HostAudio {
         recordingPath());
   }
 
-  void publishStreamChunk(byte[] renderedPcm16, int sampleRate, int channels, double chunkRms) {
-    if (renderedPcm16 == null || renderedPcm16.length == 0) return;
+  private record PlayedSlice(int sampleRate, int channels, byte[] pcm16) {}
+
+  /**
+   * Drains newly played PCM from every active track and mixes simultaneous tracks on a shared
+   * timeline into a single chunk in {@link #streamChunks}. Prebuffered or paused writes stay in
+   * each track's FIFO until playback consumes them.
+   */
+  void mixPendingAudio() {
+    List<PlayedSlice> slices = null;
+    for (Track t : activeTracks) {
+      PlayedSlice slice = t.drainPlayedStreamPcm();
+      if (slice != null && slice.pcm16.length > 0) {
+        if (slices == null) slices = new ArrayList<>(2);
+        slices.add(slice);
+      }
+    }
+    if (slices == null || slices.isEmpty()) return;
+
     float vol = streamVolumeGain;
-    byte[] scaled = vol >= 0.999f ? renderedPcm16 : Track.scalePcm16(renderedPcm16, vol);
-    double effectiveRms = chunkRms * vol;
+    int mixRate;
+    int mixChannels;
+    byte[] mixed;
+    if (slices.size() == 1) {
+      PlayedSlice only = slices.get(0);
+      mixRate = only.sampleRate;
+      mixChannels = only.channels;
+      mixed = vol >= 0.999f ? only.pcm16 : Track.scalePcm16(only.pcm16, vol);
+    } else {
+      mixRate = slices.get(0).sampleRate;
+      mixChannels = 1;
+      int maxOutFrames = 0;
+      for (PlayedSlice s : slices) {
+        if (s.channels > mixChannels) mixChannels = s.channels;
+        int srcFrames = s.pcm16.length / (s.channels * 2);
+        int outFrames =
+            s.sampleRate == mixRate
+                ? srcFrames
+                : Math.max(1, (int) Math.round((double) srcFrames * mixRate / s.sampleRate));
+        if (outFrames > maxOutFrames) maxOutFrames = outFrames;
+      }
+      if (maxOutFrames <= 0) return;
+      int[] accum = new int[maxOutFrames * mixChannels];
+      for (PlayedSlice s : slices) {
+        int srcFrames = s.pcm16.length / (s.channels * 2);
+        if (srcFrames <= 0) continue;
+        int outFrames =
+            s.sampleRate == mixRate
+                ? srcFrames
+                : Math.min(
+                    maxOutFrames,
+                    Math.max(1, (int) Math.round((double) srcFrames * mixRate / s.sampleRate)));
+        for (int f = 0; f < outFrames; f++) {
+          int sf =
+              s.sampleRate == mixRate
+                  ? f
+                  : Math.min(srcFrames - 1, (int) ((long) f * s.sampleRate / mixRate));
+          int base = sf * s.channels * 2;
+          short left = (short) ((s.pcm16[base] & 0xFF) | (s.pcm16[base + 1] << 8));
+          short right =
+              s.channels > 1
+                  ? (short) ((s.pcm16[base + 2] & 0xFF) | (s.pcm16[base + 3] << 8))
+                  : left;
+          int dst = f * mixChannels;
+          accum[dst] += left;
+          if (mixChannels > 1) accum[dst + 1] += right;
+        }
+      }
+      mixed = new byte[accum.length * 2];
+      for (int i = 0; i < accum.length; i++) {
+        int scaled = Math.round(accum[i] * vol);
+        if (scaled > 32767) scaled = 32767;
+        else if (scaled < -32768) scaled = -32768;
+        mixed[i * 2] = (byte) (scaled & 0xFF);
+        mixed[i * 2 + 1] = (byte) ((scaled >>> 8) & 0xFF);
+      }
+    }
+
+    double rms = computePcm16Rms(mixed);
     long now = clock.getAsLong();
     synchronized (streamLock) {
       streamSeq++;
-      streamChunks.addLast(new StreamChunk(streamSeq, sampleRate, channels, scaled));
+      streamChunks.addLast(new StreamChunk(streamSeq, mixRate, mixChannels, mixed));
       while (streamChunks.size() > MAX_STREAM_CHUNKS) {
         streamChunks.removeFirst();
       }
-      liveRms = effectiveRms;
+      liveRms = rms;
       lastSignalNanos = now;
-      lastSampleRate = sampleRate;
-      lastChannels = channels;
+      lastSampleRate = mixRate;
+      lastChannels = mixChannels;
     }
+  }
+
+  private static double computePcm16Rms(byte[] pcm16) {
+    int samples = pcm16.length / 2;
+    if (samples <= 0) return 0.0;
+    double sumSq = 0.0;
+    for (int i = 0; i + 1 < pcm16.length; i += 2) {
+      short s = (short) ((pcm16[i] & 0xFF) | (pcm16[i + 1] << 8));
+      double norm = s / 32768.0;
+      sumSq += norm * norm;
+    }
+    return Math.sqrt(sumSq / samples);
   }
 
   /**
@@ -312,6 +397,7 @@ public final class HostAudio {
    * tail without returning historical PCM.
    */
   public StreamPull pullStream(long sinceSeq, boolean includePcm, int maxBytes) {
+    mixPendingAudio();
     boolean playing = isAnyPlaying();
     long now = clock.getAsLong();
     synchronized (streamLock) {
@@ -500,6 +586,12 @@ public final class HostAudio {
     private volatile SourceDataLine hostLine;
     private Thread pumpThread;
 
+    /** Rendered 16-bit LE PCM waiting to be consumed by {@link HostAudio#mixPendingAudio()}. */
+    private final Deque<byte[]> streamFifo = new ArrayDeque<>();
+    private int streamFifoHeadOffset;
+    private int streamFifoBytes;
+    private long streamFramesConsumed;
+
     Track(
         HostAudio owner,
         int id,
@@ -546,6 +638,7 @@ public final class HostAudio {
       framesWritten = 0;
       framesAtPlayStart = 0;
       lastPlayPos = 0;
+      clearStreamFifoLocked();
       hostQueue.clear();
       SourceDataLine line = hostLine;
       if (line != null) {
@@ -562,6 +655,7 @@ public final class HostAudio {
       framesWritten = 0;
       framesAtPlayStart = 0;
       lastPlayPos = 0;
+      clearStreamFifoLocked();
       playStartNanos = owner.clock.getAsLong();
       hostQueue.clear();
       SourceDataLine line = hostLine;
@@ -569,6 +663,7 @@ public final class HostAudio {
     }
 
     public void release() {
+      owner.mixPendingAudio();
       SourceDataLine lineToClose;
       Thread threadToWake;
       synchronized (this) {
@@ -576,6 +671,7 @@ public final class HostAudio {
         if (playing) framesPlayedLocked();
         released = true;
         playing = false;
+        clearStreamFifoLocked();
         lineToClose = hostLine;
         hostLine = null;
         threadToWake = pumpThread;
@@ -834,12 +930,12 @@ public final class HostAudio {
       // Measure level & record with track gain applied (independent of host mute so headless
       // tests and recordings capture the real decoded audio signal).
       byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
-      double chunkRms;
-      synchronized (this) {
-        chunkRms = recentRms;
-      }
       owner.recordPcm(rendered, rendered.length, sampleRate, outputChannels);
-      owner.publishStreamChunk(rendered, sampleRate, outputChannels, chunkRms);
+      synchronized (this) {
+        if (!released) {
+          enqueueStreamFifoLocked(rendered);
+        }
+      }
       if (!owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
         if (active) {
           synchronized (this) {
@@ -854,6 +950,89 @@ public final class HostAudio {
           }
         }
       }
+    }
+
+    private void clearStreamFifoLocked() {
+      streamFifo.clear();
+      streamFifoHeadOffset = 0;
+      streamFifoBytes = 0;
+      streamFramesConsumed = 0;
+    }
+
+    private void enqueueStreamFifoLocked(byte[] rendered) {
+      if (rendered == null || rendered.length == 0) return;
+      int outFrameBytes = outputChannels * 2;
+      // Drop already-played stale audio if no remote viewer has pulled for > 0.5 s.
+      long played = framesPlayedLocked();
+      long staleFrames = played - streamFramesConsumed - (sampleRate / 2L);
+      if (staleFrames > 0) {
+        int dropBytes = (int) Math.min(streamFifoBytes, staleFrames * outFrameBytes);
+        dropBytes = (dropBytes / outFrameBytes) * outFrameBytes;
+        discardStreamFifoBytesLocked(dropBytes);
+        streamFramesConsumed += dropBytes / outFrameBytes;
+      }
+      streamFifo.addLast(rendered);
+      streamFifoBytes += rendered.length;
+      int maxBytes = Math.max(bufferSizeInFrames * 2, sampleRate * 2) * outFrameBytes;
+      if (streamFifoBytes > maxBytes) {
+        int excess = ((streamFifoBytes - maxBytes) / outFrameBytes) * outFrameBytes;
+        discardStreamFifoBytesLocked(excess);
+        streamFramesConsumed = Math.min(played, streamFramesConsumed + excess / outFrameBytes);
+      }
+    }
+
+    private void discardStreamFifoBytesLocked(int bytesToDrop) {
+      int rem = Math.min(bytesToDrop, streamFifoBytes);
+      while (rem > 0 && !streamFifo.isEmpty()) {
+        byte[] head = streamFifo.peekFirst();
+        int avail = head.length - streamFifoHeadOffset;
+        if (rem >= avail) {
+          streamFifo.removeFirst();
+          streamFifoHeadOffset = 0;
+          streamFifoBytes -= avail;
+          rem -= avail;
+        } else {
+          streamFifoHeadOffset += rem;
+          streamFifoBytes -= rem;
+          rem = 0;
+        }
+      }
+    }
+
+    synchronized PlayedSlice drainPlayedStreamPcm() {
+      if (released) return null;
+      long played = framesPlayedLocked();
+      long delta = played - streamFramesConsumed;
+      if (delta <= 0) return null;
+      int outFrameBytes = outputChannels * 2;
+      if (delta > sampleRate) {
+        long skipFrames = Math.min(delta - sampleRate, streamFifoBytes / outFrameBytes);
+        discardStreamFifoBytesLocked((int) (skipFrames * outFrameBytes));
+        delta = sampleRate;
+      }
+      int availFrames = streamFifoBytes / outFrameBytes;
+      int takeFrames = (int) Math.min(delta, availFrames);
+      // Advance consumed cursor to played head even on underrun so silence gaps don't accrue debt.
+      streamFramesConsumed = played;
+      if (takeFrames <= 0) return null;
+      int needBytes = takeFrames * outFrameBytes;
+      byte[] out = new byte[needBytes];
+      int pos = 0;
+      while (pos < needBytes && !streamFifo.isEmpty()) {
+        byte[] head = streamFifo.peekFirst();
+        int avail = head.length - streamFifoHeadOffset;
+        int copy = Math.min(avail, needBytes - pos);
+        System.arraycopy(head, streamFifoHeadOffset, out, pos, copy);
+        pos += copy;
+        streamFifoBytes -= copy;
+        if (copy == avail) {
+          streamFifo.removeFirst();
+          streamFifoHeadOffset = 0;
+        } else {
+          streamFifoHeadOffset += copy;
+        }
+      }
+      return new PlayedSlice(sampleRate, outputChannels, out);
     }
 
     private byte[] applyGainAndMeasure(byte[] pcm16, int frames, float trackGain) {
