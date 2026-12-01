@@ -80,6 +80,7 @@ public final class HostAudio {
   private final List<Track> activeTracks = new CopyOnWriteArrayList<>();
   private final Deque<TrackSnapshot> recentTracks = new ArrayDeque<>();
 
+  private final Object mixLock = new Object();
   private final Object streamLock = new Object();
   private final Deque<StreamChunk> streamChunks = new ArrayDeque<>();
   private long streamSeq;
@@ -286,7 +287,8 @@ public final class HostAudio {
         recordingPath());
   }
 
-  private record PlayedSlice(int sampleRate, int channels, byte[] pcm16) {}
+  private record PlayedSlice(
+      int sampleRate, int channels, byte[] pcm16, long startNanos, long endNanos) {}
 
   /**
    * Drains newly played PCM from every active track and mixes simultaneous tracks on a shared
@@ -294,87 +296,107 @@ public final class HostAudio {
    * each track's FIFO until playback consumes them.
    */
   void mixPendingAudio() {
-    List<PlayedSlice> slices = null;
-    for (Track t : activeTracks) {
-      PlayedSlice slice = t.drainPlayedStreamPcm();
-      if (slice != null && slice.pcm16.length > 0) {
-        if (slices == null) slices = new ArrayList<>(2);
-        slices.add(slice);
-      }
-    }
-    if (slices == null || slices.isEmpty()) return;
-
-    float vol = streamVolumeGain;
-    int mixRate;
-    int mixChannels;
-    byte[] mixed;
-    if (slices.size() == 1) {
-      PlayedSlice only = slices.get(0);
-      mixRate = only.sampleRate;
-      mixChannels = only.channels;
-      mixed = vol >= 0.999f ? only.pcm16 : Track.scalePcm16(only.pcm16, vol);
-    } else {
-      mixRate = slices.get(0).sampleRate;
-      mixChannels = 1;
-      int maxOutFrames = 0;
-      for (PlayedSlice s : slices) {
-        if (s.channels > mixChannels) mixChannels = s.channels;
-        int srcFrames = s.pcm16.length / (s.channels * 2);
-        int outFrames =
-            s.sampleRate == mixRate
-                ? srcFrames
-                : Math.max(1, (int) Math.round((double) srcFrames * mixRate / s.sampleRate));
-        if (outFrames > maxOutFrames) maxOutFrames = outFrames;
-      }
-      if (maxOutFrames <= 0) return;
-      int[] accum = new int[maxOutFrames * mixChannels];
-      for (PlayedSlice s : slices) {
-        int srcFrames = s.pcm16.length / (s.channels * 2);
-        if (srcFrames <= 0) continue;
-        int outFrames =
-            s.sampleRate == mixRate
-                ? srcFrames
-                : Math.min(
-                    maxOutFrames,
-                    Math.max(1, (int) Math.round((double) srcFrames * mixRate / s.sampleRate)));
-        for (int f = 0; f < outFrames; f++) {
-          int sf =
-              s.sampleRate == mixRate
-                  ? f
-                  : Math.min(srcFrames - 1, (int) ((long) f * s.sampleRate / mixRate));
-          int base = sf * s.channels * 2;
-          short left = (short) ((s.pcm16[base] & 0xFF) | (s.pcm16[base + 1] << 8));
-          short right =
-              s.channels > 1
-                  ? (short) ((s.pcm16[base + 2] & 0xFF) | (s.pcm16[base + 3] << 8))
-                  : left;
-          int dst = f * mixChannels;
-          accum[dst] += left;
-          if (mixChannels > 1) accum[dst + 1] += right;
+    synchronized (mixLock) {
+      List<PlayedSlice> slices = null;
+      for (Track t : activeTracks) {
+        PlayedSlice slice = t.drainPlayedStreamPcm();
+        if (slice != null && slice.pcm16.length > 0) {
+          if (slices == null) slices = new ArrayList<>(2);
+          slices.add(slice);
         }
       }
-      mixed = new byte[accum.length * 2];
-      for (int i = 0; i < accum.length; i++) {
-        int scaled = Math.round(accum[i] * vol);
-        if (scaled > 32767) scaled = 32767;
-        else if (scaled < -32768) scaled = -32768;
-        mixed[i * 2] = (byte) (scaled & 0xFF);
-        mixed[i * 2 + 1] = (byte) ((scaled >>> 8) & 0xFF);
-      }
-    }
+      if (slices == null || slices.isEmpty()) return;
 
-    double rms = computePcm16Rms(mixed);
-    long now = clock.getAsLong();
-    synchronized (streamLock) {
-      streamSeq++;
-      streamChunks.addLast(new StreamChunk(streamSeq, mixRate, mixChannels, mixed));
-      while (streamChunks.size() > MAX_STREAM_CHUNKS) {
-        streamChunks.removeFirst();
+      float vol = streamVolumeGain;
+      int mixRate;
+      int mixChannels;
+      byte[] mixed;
+      if (slices.size() == 1) {
+        PlayedSlice only = slices.get(0);
+        mixRate = only.sampleRate;
+        mixChannels = only.channels;
+        mixed = vol >= 0.999f ? only.pcm16 : Track.scalePcm16(only.pcm16, vol);
+      } else {
+        mixRate = slices.get(0).sampleRate;
+        mixChannels = 1;
+        long minStartNanos = Long.MAX_VALUE;
+        long maxEndNanos = Long.MIN_VALUE;
+        for (PlayedSlice s : slices) {
+          if (s.channels > mixChannels) mixChannels = s.channels;
+          if (s.startNanos < minStartNanos) minStartNanos = s.startNanos;
+          if (s.endNanos > maxEndNanos) maxEndNanos = s.endNanos;
+        }
+        // Bound the shared timeline span to at most 2 seconds to avoid huge silent allocations if
+        // one track was paused long before the pull.
+        long timelineStartNanos = Math.max(minStartNanos, maxEndNanos - 2_000_000_000L);
+        int[] offsets = new int[slices.size()];
+        int[] outFrameCounts = new int[slices.size()];
+        int totalOutFrames = 0;
+        for (int i = 0; i < slices.size(); i++) {
+          PlayedSlice s = slices.get(i);
+          int srcFrames = s.pcm16.length / (s.channels * 2);
+          int outFrames =
+              s.sampleRate == mixRate
+                  ? srcFrames
+                  : Math.max(1, (int) Math.round((double) srcFrames * mixRate / s.sampleRate));
+          int offsetFrames =
+              (int)
+                  Math.max(
+                      0L,
+                      Math.round((s.startNanos - timelineStartNanos) * (double) mixRate / 1e9));
+          offsets[i] = offsetFrames;
+          outFrameCounts[i] = outFrames;
+          if (offsetFrames + outFrames > totalOutFrames) {
+            totalOutFrames = offsetFrames + outFrames;
+          }
+        }
+        if (totalOutFrames <= 0) return;
+        int[] accum = new int[totalOutFrames * mixChannels];
+        for (int i = 0; i < slices.size(); i++) {
+          PlayedSlice s = slices.get(i);
+          int srcFrames = s.pcm16.length / (s.channels * 2);
+          int outFrames = outFrameCounts[i];
+          int offsetFrames = offsets[i];
+          if (srcFrames <= 0 || outFrames <= 0) continue;
+          for (int f = 0; f < outFrames; f++) {
+            int sf =
+                s.sampleRate == mixRate
+                    ? f
+                    : Math.min(srcFrames - 1, (int) ((long) f * s.sampleRate / mixRate));
+            int base = sf * s.channels * 2;
+            short left = (short) ((s.pcm16[base] & 0xFF) | (s.pcm16[base + 1] << 8));
+            short right =
+                s.channels > 1
+                    ? (short) ((s.pcm16[base + 2] & 0xFF) | (s.pcm16[base + 3] << 8))
+                    : left;
+            int dst = (offsetFrames + f) * mixChannels;
+            accum[dst] += left;
+            if (mixChannels > 1) accum[dst + 1] += right;
+          }
+        }
+        mixed = new byte[accum.length * 2];
+        for (int i = 0; i < accum.length; i++) {
+          int scaled = Math.round(accum[i] * vol);
+          if (scaled > 32767) scaled = 32767;
+          else if (scaled < -32768) scaled = -32768;
+          mixed[i * 2] = (byte) (scaled & 0xFF);
+          mixed[i * 2 + 1] = (byte) ((scaled >>> 8) & 0xFF);
+        }
       }
-      liveRms = rms;
-      lastSignalNanos = now;
-      lastSampleRate = mixRate;
-      lastChannels = mixChannels;
+
+      double rms = computePcm16Rms(mixed);
+      long now = clock.getAsLong();
+      synchronized (streamLock) {
+        streamSeq++;
+        streamChunks.addLast(new StreamChunk(streamSeq, mixRate, mixChannels, mixed));
+        while (streamChunks.size() > MAX_STREAM_CHUNKS) {
+          streamChunks.removeFirst();
+        }
+        liveRms = rms;
+        lastSignalNanos = now;
+        lastSampleRate = mixRate;
+        lastChannels = mixChannels;
+      }
     }
   }
 
@@ -591,6 +613,7 @@ public final class HostAudio {
     private int streamFifoHeadOffset;
     private int streamFifoBytes;
     private long streamFramesConsumed;
+    private long lastPlayAdvanceNanos;
 
     Track(
         HostAudio owner,
@@ -1053,7 +1076,10 @@ public final class HostAudio {
           Math.abs(speed - 1.0f) <= 1e-4f
               ? raw
               : resamplePcm16(raw, takeFrames, outputChannels, speed);
-      return new PlayedSlice(sampleRate, outputChannels, out);
+      long endNanos = lastPlayAdvanceNanos > 0 ? lastPlayAdvanceNanos : owner.clock.getAsLong();
+      int outFrames = out.length / outFrameBytes;
+      long durNanos = Math.round(outFrames * 1_000_000_000.0 / sampleRate);
+      return new PlayedSlice(sampleRate, outputChannels, out, endNanos - durNanos, endNanos);
     }
 
     private static byte[] resamplePcm16(byte[] pcm16, int srcFrames, int channels, float speed) {
@@ -1127,7 +1153,15 @@ public final class HostAudio {
       long pos = framesAtPlayStart + advanced;
       if (pos > framesWritten) {
         long delta = framesWritten - lastPlayPos;
-        if (delta > 0) lifetimeFramesPlayed += delta;
+        if (delta > 0) {
+          lifetimeFramesPlayed += delta;
+          long consumedFromStart = Math.max(0L, framesWritten - framesAtPlayStart);
+          long endAt =
+              playStartNanos
+                  + Math.round(
+                      consumedFromStart * 1_000_000_000.0 / (sampleRate * (double) playbackSpeed));
+          lastPlayAdvanceNanos = Math.min(now, endAt);
+        }
         if (framesWritten > 0 && advanced > 0) underruns++;
         framesAtPlayStart = framesWritten;
         lastPlayPos = framesWritten;
@@ -1138,6 +1172,7 @@ public final class HostAudio {
       if (delta > 0) {
         lifetimeFramesPlayed += delta;
         lastPlayPos = pos;
+        lastPlayAdvanceNanos = now;
       }
       return pos;
     }

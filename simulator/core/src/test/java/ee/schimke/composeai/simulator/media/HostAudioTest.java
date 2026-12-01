@@ -333,6 +333,43 @@ public class HostAudioTest {
     assertEquals(2_205 * 4, pull.pcm16().length);
   }
 
+  @Test
+  public void streamPullPreservesSequentialTrackOffsetsBetweenPolls() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track trackA =
+        audio.openTrack("first", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    HostAudio.Track trackB =
+        audio.openTrack("second", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] toneA = sinePcm16(44_100, 2, 440.0, 2_205); // 50 ms
+    byte[] toneB = sinePcm16(44_100, 2, 880.0, 2_205); // 50 ms
+
+    // Play track A for 50 ms and pause, then play track B for 50 ms before a single pull.
+    trackA.writeBytes(toneA, 0, toneA.length, false);
+    trackA.play();
+    clock.addAndGet(50_000_000L);
+    trackA.pause();
+
+    trackB.writeBytes(toneB, 0, toneB.length, false);
+    trackB.play();
+    clock.addAndGet(50_000_000L);
+
+    HostAudio.StreamPull pull = audio.pullStream(0, true, 65_536);
+    assertEquals(
+        "sequential 50 ms clips between pulls produce 100 ms total",
+        4_410 * 4,
+        pull.pcm16().length);
+    // First half matches track A and second half matches track B without overlapping.
+    byte[] firstHalf = new byte[toneA.length];
+    byte[] secondHalf = new byte[toneB.length];
+    System.arraycopy(pull.pcm16(), 0, firstHalf, 0, toneA.length);
+    System.arraycopy(pull.pcm16(), toneA.length, secondHalf, 0, toneB.length);
+    org.junit.Assert.assertArrayEquals(toneA, firstHalf);
+    org.junit.Assert.assertArrayEquals(toneB, secondHalf);
+    trackA.release();
+    trackB.release();
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {
