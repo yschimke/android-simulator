@@ -66,6 +66,12 @@ class RenderRunServer(
   private val store = ContentStore(File(stateDir, "cas"), storeBytes, MAX_INPUT_BYTES)
   private val sessionsDir = File(stateDir, "sessions")
   private val sessions = ConcurrentHashMap.newKeySet<Session>()
+  /**
+   * Every session's thread until it has finished, its own teardown included: a session that ends by
+   * itself (a refused sync, its process exiting) leaves [sessions] at once but is still deleting
+   * its files, and [close] waits for that.
+   */
+  private val sessionThreads = ConcurrentHashMap.newKeySet<Thread>()
   @Volatile private var server: ServerSocketChannel? = null
 
   init {
@@ -104,10 +110,21 @@ class RenderRunServer(
             }
             val session = Session(client)
             sessions += session
-            Thread({ session.run() }, "render-run-session").apply {
-              isDaemon = true
-              start()
-            }
+            Thread(
+                {
+                  try {
+                    session.run()
+                  } finally {
+                    sessionThreads -= Thread.currentThread()
+                  }
+                },
+                "render-run-session",
+              )
+              .apply {
+                isDaemon = true
+                sessionThreads += this
+                start()
+              }
           }
         },
         "render-run-accept",
@@ -120,9 +137,14 @@ class RenderRunServer(
     return this
   }
 
+  /**
+   * Stops listening and ends every session, then waits (up to [CLOSE_WAIT_MILLIS] each) for their
+   * threads, so nothing of theirs is still writing or deleting under [stateDir] once this returns.
+   */
   override fun close() {
     runCatching { server?.close() }
     sessions.toList().forEach { it.close() }
+    sessionThreads.toList().forEach { runCatching { it.join(CLOSE_WAIT_MILLIS) } }
   }
 
   private inner class Session(private val channel: SocketChannel) : Closeable {
@@ -652,6 +674,8 @@ class RenderRunServer(
   }
 
   companion object {
+    /** How long [close] waits for each session's thread to finish its teardown. */
+    private const val CLOSE_WAIT_MILLIS = 10_000L
     const val DEFAULT_MAX_SESSIONS: Int = 128
     const val DEFAULT_STORE_BYTES: Long = 8L * 1024 * 1024 * 1024
     const val MAX_INPUT_BYTES: Long = 1024L * 1024 * 1024
