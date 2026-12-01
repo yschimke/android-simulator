@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/yschimke/android-simulator/compare/v0.12.1...v0.13.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** add --model to set Build.MODEL ([#202](https://github.com/yschimke/android-simulator/issues/202)) ([c6e9cea](https://github.com/yschimke/android-simulator/commit/c6e9cea7e48341d08ea5af133b4e20e62d8a6858))
+* **simulator:** run AndroidX screenshot tests like an emulator ([#206](https://github.com/yschimke/android-simulator/issues/206)) ([01da18a](https://github.com/yschimke/android-simulator/commit/01da18ac7d04be3a158b32dc3333042f346b0cc5))
+
+
+### Bug Fixes
+
+* **render-run:** wait for sessions' teardown on close, and fail cleanly when the guest drops the connection ([#205](https://github.com/yschimke/android-simulator/issues/205)) ([8d8219b](https://github.com/yschimke/android-simulator/commit/8d8219b9e2d5187ce328fefdf0b8efb676d82afc))
+* **simulator:** exact screen size, injected-event copy, mock file URIs ([#207](https://github.com/yschimke/android-simulator/issues/207)) ([a91d7bd](https://github.com/yschimke/android-simulator/commit/a91d7bd309b7045f6f25c686539c0342bfb38abd))
+
 ## [0.12.1](https://github.com/yschimke/android-simulator/compare/v0.12.0...v0.12.1) (2026-12-01)
 
 
