@@ -484,9 +484,8 @@ private const val SIMULATOR_JS =
       if (e.pointerId !== activePointerId) return;
       activePointerId = null;
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
-      const p = point(e);
-      if (move && (move.x !== p.x || move.y !== p.y)) flush(); else move = null;
-      fire('touch', Object.assign({ action: 'up' }, p), s.device);
+      flush();
+      fire('touch', Object.assign({ action: 'up' }, point(e)), s.device);
       setTimeout(() => send({ type: 'requestFrame' }), 120);
     };
     s.screen.addEventListener('pointerup', up);
