@@ -363,10 +363,10 @@ public final class DataLayer {
   // ---------------------------------------------------------------------------------------------
   // Clients
 
-  /** Completes every task the clients hand out on the main looper; see {@link DeferredTasks}. */
-  final DeferredTasks tasks = new DeferredTasks(main::post);
+  /** Completes every task the clients hand out off the main looper; see {@link DeferredTasks}. */
+  final DeferredTasks tasks = DeferredTasks.background();
 
-  /** A task that completes with [value] on the main looper's next turn ({@link DeferredTasks}). */
+  /** A task that completes asynchronously with [value] ({@link DeferredTasks}). */
   <T> Task<T> later(T value) {
     return tasks.result(value);
   }
