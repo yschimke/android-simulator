@@ -560,7 +560,7 @@ public final class HostAudio {
     private boolean playing;
     private boolean released;
     private float gain = 1.0f;
-    private float playbackSpeed = 1.0f;
+    private volatile float playbackSpeed = 1.0f;
 
     /** Frames accepted since creation or last flush/stop. */
     private long framesWritten;
@@ -701,13 +701,18 @@ public final class HostAudio {
       this.gain = Math.min(1.0f, avg);
     }
 
-    public synchronized void setPlaybackSpeed(float speed) {
+    public void setPlaybackSpeed(float speed) {
       if (speed <= 0f || Float.isNaN(speed) || Float.isInfinite(speed)) return;
-      if (playing) {
-        framesAtPlayStart = framesPlayedLocked();
-        playStartNanos = owner.clock.getAsLong();
+      if (Math.abs(speed - playbackSpeed) > 1e-4f) {
+        owner.mixPendingAudio();
       }
-      this.playbackSpeed = speed;
+      synchronized (this) {
+        if (playing) {
+          framesAtPlayStart = framesPlayedLocked();
+          playStartNanos = owner.clock.getAsLong();
+        }
+        this.playbackSpeed = speed;
+      }
     }
 
     public synchronized float playbackSpeed() {
@@ -962,9 +967,11 @@ public final class HostAudio {
     private void enqueueStreamFifoLocked(byte[] rendered) {
       if (rendered == null || rendered.length == 0) return;
       int outFrameBytes = outputChannels * 2;
-      // Drop already-played stale audio if no remote viewer has pulled for > 0.5 s.
+      float speed = playbackSpeed;
+      // Drop already-played stale audio if no remote viewer has pulled for > 0.5 s wall time.
       long played = framesPlayedLocked();
-      long staleFrames = played - streamFramesConsumed - (sampleRate / 2L);
+      long staleWindow = Math.max(1L, Math.round(sampleRate * 0.5 * (double) speed));
+      long staleFrames = played - streamFramesConsumed - staleWindow;
       if (staleFrames > 0) {
         int dropBytes = (int) Math.min(streamFifoBytes, staleFrames * outFrameBytes);
         dropBytes = (dropBytes / outFrameBytes) * outFrameBytes;
@@ -973,7 +980,9 @@ public final class HostAudio {
       }
       streamFifo.addLast(rendered);
       streamFifoBytes += rendered.length;
-      int maxBytes = Math.max(bufferSizeInFrames * 2, sampleRate * 2) * outFrameBytes;
+      long maxFrames =
+          Math.max(bufferSizeInFrames * 2L, Math.round(sampleRate * 2.0 * Math.max(1.0, speed)));
+      int maxBytes = (int) Math.min(Integer.MAX_VALUE / 4L, maxFrames * outFrameBytes);
       if (streamFifoBytes > maxBytes) {
         int excess = ((streamFifoBytes - maxBytes) / outFrameBytes) * outFrameBytes;
         discardStreamFifoBytesLocked(excess);
@@ -1005,10 +1014,12 @@ public final class HostAudio {
       long delta = played - streamFramesConsumed;
       if (delta <= 0) return null;
       int outFrameBytes = outputChannels * 2;
-      if (delta > sampleRate) {
-        long skipFrames = Math.min(delta - sampleRate, streamFifoBytes / outFrameBytes);
+      float speed = playbackSpeed;
+      long maxSourceFrames = Math.max(sampleRate, (long) Math.ceil(sampleRate * (double) speed));
+      if (delta > maxSourceFrames) {
+        long skipFrames = Math.min(delta - maxSourceFrames, streamFifoBytes / outFrameBytes);
         discardStreamFifoBytesLocked((int) (skipFrames * outFrameBytes));
-        delta = sampleRate;
+        delta = maxSourceFrames;
       }
       int availFrames = streamFifoBytes / outFrameBytes;
       int takeFrames = (int) Math.min(delta, availFrames);
@@ -1016,13 +1027,13 @@ public final class HostAudio {
       streamFramesConsumed = played;
       if (takeFrames <= 0) return null;
       int needBytes = takeFrames * outFrameBytes;
-      byte[] out = new byte[needBytes];
+      byte[] raw = new byte[needBytes];
       int pos = 0;
       while (pos < needBytes && !streamFifo.isEmpty()) {
         byte[] head = streamFifo.peekFirst();
         int avail = head.length - streamFifoHeadOffset;
         int copy = Math.min(avail, needBytes - pos);
-        System.arraycopy(head, streamFifoHeadOffset, out, pos, copy);
+        System.arraycopy(head, streamFifoHeadOffset, raw, pos, copy);
         pos += copy;
         streamFifoBytes -= copy;
         if (copy == avail) {
@@ -1032,7 +1043,36 @@ public final class HostAudio {
           streamFifoHeadOffset += copy;
         }
       }
+      byte[] out =
+          Math.abs(speed - 1.0f) <= 1e-4f
+              ? raw
+              : resamplePcm16(raw, takeFrames, outputChannels, speed);
       return new PlayedSlice(sampleRate, outputChannels, out);
+    }
+
+    private static byte[] resamplePcm16(byte[] pcm16, int srcFrames, int channels, float speed) {
+      int outFrames = Math.max(1, (int) Math.round(srcFrames / (double) speed));
+      byte[] out = new byte[outFrames * channels * 2];
+      int maxIdx = srcFrames - 1;
+      for (int f = 0; f < outFrames; f++) {
+        double srcPos = f * (double) speed;
+        int i0 = Math.min(maxIdx, (int) srcPos);
+        int i1 = Math.min(maxIdx, i0 + 1);
+        double frac = srcPos - i0;
+        for (int ch = 0; ch < channels; ch++) {
+          int off0 = (i0 * channels + ch) * 2;
+          int off1 = (i1 * channels + ch) * 2;
+          short s0 = (short) ((pcm16[off0] & 0xFF) | (pcm16[off0 + 1] << 8));
+          short s1 = (short) ((pcm16[off1] & 0xFF) | (pcm16[off1 + 1] << 8));
+          int sample = (int) Math.round(s0 + (s1 - s0) * frac);
+          if (sample > 32767) sample = 32767;
+          else if (sample < -32768) sample = -32768;
+          int dst = (f * channels + ch) * 2;
+          out[dst] = (byte) (sample & 0xFF);
+          out[dst + 1] = (byte) ((sample >>> 8) & 0xFF);
+        }
+      }
+      return out;
     }
 
     private byte[] applyGainAndMeasure(byte[] pcm16, int frames, float trackGain) {

@@ -287,6 +287,33 @@ public class HostAudioTest {
     track2.release();
   }
 
+  @Test
+  public void streamPullResamplesByPlaybackSpeed() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track track =
+        audio.openTrack("fast", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 44_100);
+    // Write 300 ms of source audio (13,230 frames).
+    byte[] source = sinePcm16(44_100, 2, 440.0, 13_230);
+    track.writeBytes(source, 0, source.length, false);
+    track.setPlaybackSpeed(2.0f);
+    track.play();
+
+    // Advance 60 ms wall time at 2x speed: 120 ms of source frames played, resampled to 60 ms PCM.
+    clock.addAndGet(60_000_000L);
+    HostAudio.StreamPull fastPull = audio.pullStream(0, true, 65_536);
+    assertEquals(44_100, fastPull.sampleRate());
+    assertEquals(2, fastPull.channels());
+    assertEquals("60 ms wall time at 2x streams 60 ms PCM", 2_646 * 4, fastPull.pcm16().length);
+
+    // Switch to 0.5x speed and advance 60 ms wall time: 30 ms of source frames resampled to 60 ms.
+    track.setPlaybackSpeed(0.5f);
+    clock.addAndGet(60_000_000L);
+    HostAudio.StreamPull slowPull = audio.pullStream(fastPull.seq(), true, 65_536);
+    assertEquals("60 ms wall time at 0.5x streams 60 ms PCM", 2_646 * 4, slowPull.pcm16().length);
+    track.release();
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {
