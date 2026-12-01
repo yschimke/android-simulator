@@ -143,6 +143,11 @@ class RenderExec(
     } catch (e: RenderRunRefused) {
       stderr.println("render-run exec: the guest refused: ${e.message}")
       return FAILED
+    } catch (e: IOException) {
+      // The guest went away mid-session, as it does when it ends one (a sync it refused): a reset
+      // or a broken pipe rather than a clean end of stream.
+      stderr.println("render-run exec: the render guest connection failed: ${e.message}")
+      return FAILED
     } finally {
       runCatching { channel.close() }
     }
