@@ -396,8 +396,8 @@ public final class HostAudio {
     private double recentRms;
     private double maxPeak;
 
-    /** Async host speaker output pump (opened lazily when unmuted). */
-    private final LinkedBlockingQueue<byte[]> hostQueue = new LinkedBlockingQueue<>(32);
+    /** Async host speaker output pump (opened lazily when unmuted and playing). */
+    private final LinkedBlockingQueue<byte[]> hostQueue = new LinkedBlockingQueue<>(64);
     private volatile SourceDataLine hostLine;
     private Thread pumpThread;
 
@@ -718,6 +718,10 @@ public final class HostAudio {
       }
     }
 
+    int pendingHostChunks() {
+      return hostQueue.size();
+    }
+
     private void submitPcm16(byte[] pcm16, int frames) {
       float trackGain;
       boolean active;
@@ -732,11 +736,14 @@ public final class HostAudio {
       // tests and recordings capture the real decoded audio signal).
       byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
       owner.recordPcm(rendered, rendered.length, sampleRate, outputChannels);
-      if (active && !owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
-        synchronized (this) {
-          ensureHostLineLocked();
+      if (!owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
+        if (active) {
+          synchronized (this) {
+            ensureHostLineLocked();
+          }
         }
-        if (hostLine != null) {
+        // Preserve prebuffered and paused writes until play() drains them (stop()/flush() clear).
+        if (!active || hostLine != null) {
           // Drop oldest stale chunk if host line fell behind so non-blocking callers never stall.
           while (!hostQueue.offer(rendered)) {
             if (hostQueue.poll() == null) break;
@@ -825,11 +832,20 @@ public final class HostAudio {
       } catch (LineUnavailableException | IllegalArgumentException | SecurityException e) {
         owner.hostDeviceUnavailable = true;
         owner.hostUnavailableReason = e.getMessage() == null ? e.toString() : e.getMessage();
+        hostQueue.clear();
       }
     }
 
     private void pumpHostLine(SourceDataLine line) {
       while (!released && hostLine == line) {
+        if (!isPlaying()) {
+          try {
+            Thread.sleep(10);
+          } catch (InterruptedException e) {
+            break;
+          }
+          continue;
+        }
         byte[] chunk;
         try {
           chunk = hostQueue.poll(100, TimeUnit.MILLISECONDS);

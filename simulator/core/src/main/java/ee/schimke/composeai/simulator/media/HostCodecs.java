@@ -55,6 +55,8 @@ public final class HostCodecs {
 
   /** Path to the host's {@code ffmpeg} executable, or null when unavailable or disabled. */
   public static String ffmpegPath() {
+    String prop = System.getProperty(FFMPEG_PROPERTY);
+    if ("none".equalsIgnoreCase(prop)) return null;
     if (!installed) {
       String found = ffmpeg;
       if (found != null) return found;

@@ -171,6 +171,57 @@ public class HostAudioTest {
     assertTrue(HostCodec.isAdtsFrame(framed));
   }
 
+  @Test
+  public void prebufferedWritesArePreservedUntilPlayOrClear() {
+    AtomicLong clock = new AtomicLong(0);
+    HostAudio audio = new HostAudio(clock::get, true);
+    audio.setMuted(false);
+    HostAudio.Track track = audio.openTrack("prebuf", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 8820);
+    byte[] chunk = sinePcm16(44_100, 2, 440.0, 2_205);
+
+    // Writing before play() preserves PCM in the host output queue instead of dropping it.
+    assertEquals(chunk.length, track.writeBytes(chunk, 0, chunk.length, false));
+    assertEquals(1, track.pendingHostChunks());
+    assertEquals(2_205, track.framesWritten());
+
+    track.flush();
+    assertEquals(0, track.pendingHostChunks());
+
+    // Prebuffer again, then clear on stop().
+    assertEquals(chunk.length, track.writeBytes(chunk, 0, chunk.length, false));
+    assertEquals(1, track.pendingHostChunks());
+    track.stop();
+    assertEquals(0, track.pendingHostChunks());
+    track.release();
+  }
+
+  @Test
+  public void audioDecoderReadsWavFileWithoutFfmpeg() throws Exception {
+    String prev = System.getProperty("composeai.simulator.ffmpeg");
+    System.setProperty("composeai.simulator.ffmpeg", "none");
+    try {
+      Path wav = tmp.newFile("fallback.wav").toPath();
+      AtomicLong clock = new AtomicLong(0);
+      HostAudio audio = new HostAudio(clock::get, false);
+      audio.startRecording(wav);
+      HostAudio.Track track = audio.openTrack("wav", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 8820);
+      byte[] pcm = sinePcm16(44_100, 2, 440.0, 4_410);
+      track.play();
+      track.writeBytes(pcm, 0, pcm.length, false);
+      track.release();
+      audio.stopRecording();
+
+      HostAudioDecoder.DecodedPcm decoded = HostAudioDecoder.decodeFile(wav.toFile(), 1024 * 1024);
+      assertNotNull("AudioSystem WAV fallback must decode unbuffered File stream", decoded);
+      assertEquals(44_100, decoded.sampleRate());
+      assertEquals(2, decoded.channels());
+      assertEquals(pcm.length, decoded.pcm16().length);
+    } finally {
+      if (prev == null) System.clearProperty("composeai.simulator.ffmpeg");
+      else System.setProperty("composeai.simulator.ffmpeg", prev);
+    }
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {

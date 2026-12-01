@@ -38,6 +38,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   private boolean hostManaged;
   private volatile boolean hostPrepared;
   private volatile boolean hostPlaying;
+  private volatile boolean hostCompleted;
   private volatile boolean hostLooping;
   private volatile float hostLeft = 1.0f;
   private volatile float hostRight = 1.0f;
@@ -206,8 +207,10 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
       super.prepare();
       return;
     }
-    ensureMemoryPcmIfNoFfmpeg();
-    hostPrepared = true;
+    synchronized (this) {
+      ensureFallbackDecodedLocked();
+      hostPrepared = true;
+    }
   }
 
   @Implementation
@@ -217,17 +220,21 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
       super.prepareAsync();
       return;
     }
-    ensureMemoryPcmIfNoFfmpeg();
-    hostPrepared = true;
+    synchronized (this) {
+      ensureFallbackDecodedLocked();
+      hostPrepared = true;
+    }
     MediaPlayer.OnPreparedListener listener = hostPreparedListener;
     if (listener != null) {
       new Handler(Looper.getMainLooper()).post(() -> listener.onPrepared(realPlayer));
     }
   }
 
-  private void ensureMemoryPcmIfNoFfmpeg() {
+  private void ensureFallbackDecodedLocked() {
     if (memoryPcm == null
         && hostSource != null
+        && !hostSource.startsWith("http://")
+        && !hostSource.startsWith("https://")
         && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
       memoryPcm = HostAudioDecoder.decodeFile(new File(hostSource), MAX_MEMORY_PCM_BYTES);
       if (memoryPcm != null) hostDurationMs = memoryPcm.durationMs();
@@ -242,13 +249,20 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
       return;
     }
     synchronized (this) {
-      if (!hostPrepared) hostPrepared = true;
+      if (!hostPrepared) {
+        ensureFallbackDecodedLocked();
+        hostPrepared = true;
+      }
       if (hostPlaying) return;
-      hostPlaying = true;
-      if (hostTrack != null && !hostTrack.isReleased()) {
+      if (hostTrack != null && !hostTrack.isReleased() && !hostCompleted) {
+        hostPlaying = true;
         hostTrack.play();
       } else {
-        startPlaybackFromLocked(hostBasePositionMs);
+        int startPos = hostCompleted ? 0 : hostBasePositionMs;
+        stopPlaybackLocked();
+        hostBasePositionMs = startPos;
+        hostPlaying = true;
+        startPlaybackFromLocked(startPos);
       }
     }
   }
@@ -412,6 +426,8 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   }
 
   private void startPlaybackFromLocked(int startMs) {
+    ensureFallbackDecodedLocked();
+    hostCompleted = false;
     int gen = streamGen.incrementAndGet();
     HostAudioDecoder.DecodedPcm pcm = memoryPcm;
     String src = hostSource;
@@ -426,14 +442,15 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     Thread t =
         new Thread(
             () -> {
+              boolean finished = false;
               try {
                 if (pcm != null) {
-                  playMemoryPcm(pcm, startMs, track, gen);
+                  finished = playMemoryPcm(pcm, startMs, track, gen);
                 } else if (src != null) {
-                  playStream(src, startMs, track, gen);
+                  finished = playStream(src, startMs, track, gen);
                 }
               } finally {
-                onStreamEnded(track, gen);
+                onStreamEnded(track, gen, finished);
               }
             },
             "host-mediaplayer-" + track.id);
@@ -442,7 +459,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     t.start();
   }
 
-  private void playMemoryPcm(
+  private boolean playMemoryPcm(
       HostAudioDecoder.DecodedPcm pcm, int startMs, HostAudio.Track track, int gen) {
     byte[] data = pcm.pcm16();
     int frameBytes = pcm.channels() * 2;
@@ -455,95 +472,138 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     int offset = startByte;
     int chunk = Math.max(frameBytes, (pcm.sampleRate() / 20) * frameBytes);
     while (streamGen.get() == gen && !track.isReleased()) {
-      while (!hostPlaying && streamGen.get() == gen && !track.isReleased()) {
-        try {
-          Thread.sleep(20);
-        } catch (InterruptedException e) {
-          return;
-        }
-      }
-      if (streamGen.get() != gen || track.isReleased()) return;
       int len = Math.min(chunk, data.length - offset);
       if (len <= 0) {
-        if (hostLooping) {
+        if (!waitForDrain(track, gen)) return false;
+        if (hostLooping && streamGen.get() == gen && !track.isReleased()) {
           offset = 0;
           hostBasePositionMs = 0;
           track.flush();
           continue;
         }
-        break;
+        return true;
       }
-      int written = track.writeBytes(data, offset, len, true);
-      if (written <= 0) break;
-      offset += written;
+      if (!writeAllOrPause(track, data, offset, len, gen)) return false;
+      offset += len;
     }
-    waitForDrain(track, gen);
+    return false;
   }
 
-  private void playStream(String src, int startMs, HostAudio.Track track, int gen) {
+  private boolean playStream(String src, int startMs, HostAudio.Track track, int gen) {
     int seekMs = startMs;
     while (streamGen.get() == gen && !track.isReleased()) {
       Process proc;
       try {
         proc = HostAudioDecoder.startStream(src, seekMs);
       } catch (IOException e) {
-        return;
+        return false;
       }
-      if (proc == null) return;
+      if (proc == null) return false;
       synchronized (this) {
         if (streamGen.get() != gen) {
           proc.destroyForcibly();
-          return;
+          return false;
         }
         decodeProcess = proc;
       }
       byte[] buf = new byte[8192];
+      int filled = 0;
       try (InputStream in = proc.getInputStream()) {
         int n;
-        while (streamGen.get() == gen && !track.isReleased() && (n = in.read(buf)) >= 0) {
-          while (!hostPlaying && streamGen.get() == gen && !track.isReleased()) {
-            try {
-              Thread.sleep(20);
-            } catch (InterruptedException e) {
-              return;
-            }
+        while (streamGen.get() == gen
+            && !track.isReleased()
+            && (n = in.read(buf, filled, buf.length - filled)) >= 0) {
+          filled += n;
+          int aligned = (filled / track.frameBytes) * track.frameBytes;
+          if (aligned > 0) {
+            if (!writeAllOrPause(track, buf, 0, aligned, gen)) return false;
+            int carry = filled - aligned;
+            if (carry > 0) System.arraycopy(buf, aligned, buf, 0, carry);
+            filled = carry;
           }
-          if (streamGen.get() != gen || track.isReleased()) return;
-          int aligned = (n / track.frameBytes) * track.frameBytes;
-          if (aligned > 0) track.writeBytes(buf, 0, aligned, true);
         }
       } catch (IOException ignored) {
+        if (streamGen.get() != gen || track.isReleased()) return false;
       } finally {
         proc.destroyForcibly();
       }
-      waitForDrain(track, gen);
-      if (!hostLooping || streamGen.get() != gen || track.isReleased()) break;
+      if (!waitForDrain(track, gen)) return false;
+      if (!hostLooping || streamGen.get() != gen || track.isReleased()) return true;
       seekMs = 0;
       hostBasePositionMs = 0;
       track.flush();
     }
+    return false;
   }
 
-  private void waitForDrain(HostAudio.Track track, int gen) {
-    while (streamGen.get() == gen && !track.isReleased() && hostPlaying) {
-      if (track.framesPlayed() >= track.framesWritten()) break;
+  /**
+   * Writes all {@code length} bytes to {@code track}, sleeping while paused and retrying any
+   * unwritten remainder after resume so pause/resume never drops audio or skips position.
+   */
+  private boolean writeAllOrPause(
+      HostAudio.Track track, byte[] data, int offset, int length, int gen) {
+    int writtenTotal = 0;
+    while (writtenTotal < length && streamGen.get() == gen && !track.isReleased()) {
+      while (!hostPlaying && streamGen.get() == gen && !track.isReleased()) {
+        try {
+          Thread.sleep(20);
+        } catch (InterruptedException e) {
+          return false;
+        }
+      }
+      if (streamGen.get() != gen || track.isReleased()) return false;
+      int w = track.writeBytes(data, offset + writtenTotal, length - writtenTotal, true);
+      if (w > 0) {
+        writtenTotal += w;
+      } else if (hostPlaying) {
+        return false;
+      }
+    }
+    return writtenTotal >= length;
+  }
+
+  private boolean waitForDrain(HostAudio.Track track, int gen) {
+    while (streamGen.get() == gen && !track.isReleased()) {
+      if (!hostPlaying) {
+        try {
+          Thread.sleep(20);
+        } catch (InterruptedException e) {
+          return false;
+        }
+        continue;
+      }
+      if (track.framesPlayed() >= track.framesWritten()) return true;
       try {
         Thread.sleep(15);
       } catch (InterruptedException e) {
-        return;
+        return false;
       }
     }
+    return false;
   }
 
-  private void onStreamEnded(HostAudio.Track track, int gen) {
-    boolean completed = false;
+  private void onStreamEnded(HostAudio.Track track, int gen, boolean completedNaturally) {
+    boolean notifyCompletion = false;
+    HostAudio.Track toRelease = null;
     synchronized (this) {
       if (streamGen.get() == gen && hostTrack == track) {
         hostPlaying = false;
-        completed = true;
+        if (completedNaturally) {
+          hostCompleted = true;
+          notifyCompletion = true;
+        } else {
+          // Decoder failed to start or aborted without stop()/seekTo(): release track so
+          // isPlaying() does not stick at true and a later start() can retry cleanly.
+          hostCompleted = false;
+          hostTrack = null;
+          toRelease = track;
+        }
       }
     }
-    if (completed) {
+    if (toRelease != null) {
+      toRelease.release();
+    }
+    if (notifyCompletion) {
       MediaPlayer.OnCompletionListener listener = hostCompletionListener;
       if (listener != null) {
         new Handler(Looper.getMainLooper()).post(() -> listener.onCompletion(realPlayer));
@@ -554,6 +614,7 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   private void stopPlaybackLocked() {
     streamGen.incrementAndGet();
     hostPlaying = false;
+    hostCompleted = false;
     Process proc = decodeProcess;
     decodeProcess = null;
     if (proc != null) proc.destroyForcibly();
