@@ -89,4 +89,73 @@ public class DeferredTasksTest {
     assertTrue(response.getTask().isComplete());
     assertEquals(6, response.getTask().getResult()[0]);
   }
+
+  /**
+   * Regression for #215: a caller blocking the main thread (e.g. {@code runBlocking {
+   * dataClient.putDataItem(...).await() }} inside {@code TileService.onTileAddEvent}) must wake up
+   * without pumping the main looper.
+   */
+  @Test
+  public void backgroundCompletesWhileCallingThreadIsBlocked() throws InterruptedException {
+    DeferredTasks background = DeferredTasks.background();
+    TaskCompletionSource<String> source = new TaskCompletionSource<>();
+    CountDownLatch done = new CountDownLatch(1);
+    java.util.concurrent.atomic.AtomicReference<String> value =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.atomic.AtomicReference<Thread> completionThread =
+        new java.util.concurrent.atomic.AtomicReference<>();
+
+    source
+        .getTask()
+        .addOnSuccessListener(
+            Runnable::run,
+            result -> {
+              value.set(result);
+              completionThread.set(Thread.currentThread());
+              done.countDown();
+            });
+    background.succeed(source, "saved");
+
+    assertTrue("blocking wait must not deadlock", done.await(5, TimeUnit.SECONDS));
+    assertEquals("saved", value.get());
+    assertFalse(
+        "completion must run off the calling thread",
+        Thread.currentThread().equals(completionThread.get()));
+    assertEquals("datalayer-tasks", completionThread.get().getName());
+
+    CountDownLatch resultDone = new CountDownLatch(1);
+    java.util.concurrent.atomic.AtomicReference<String> resultValue =
+        new java.util.concurrent.atomic.AtomicReference<>();
+    background
+        .result("immediate")
+        .addOnSuccessListener(
+            Runnable::run,
+            result -> {
+              resultValue.set(result);
+              resultDone.countDown();
+            });
+    assertTrue("result() blocking wait must not deadlock", resultDone.await(5, TimeUnit.SECONDS));
+    assertEquals("immediate", resultValue.get());
+  }
+
+  @Test
+  public void backgroundPreservesOrderAcrossSequentialTasks() throws InterruptedException {
+    DeferredTasks background = DeferredTasks.background();
+    List<Integer> order = java.util.Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch done = new CountDownLatch(3);
+
+    for (int i = 0; i < 3; i++) {
+      background
+          .result(i)
+          .addOnSuccessListener(
+              Runnable::run,
+              v -> {
+                order.add(v);
+                done.countDown();
+              });
+    }
+
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    assertEquals(List.of(0, 1, 2), order);
+  }
 }

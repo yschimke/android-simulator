@@ -31,8 +31,8 @@ import java.util.Set;
 /**
  * The five Wearable clients {@link ee.schimke.composeai.simulator.shadows.gms.ShadowWearable} hands the app, each a subclass of Play services'
  * own abstract client (the app's copy, from its APK) answering from {@link DataLayer}, plus the
- * small value types they return. No task is complete when the app gets it: each completes on the
- * main looper ({@link DeferredTasks}), on its next turn, or for {@code sendRequest} and {@code
+ * small value types they return. No task is complete when the app gets it: each completes
+ * asynchronously off the main looper ({@link DeferredTasks}), or for {@code sendRequest} and {@code
  * sendFile} when the work is done.
  *
  * <p>Compiled against {@code gmsStubs}; nothing here may be loaded outside the sandbox.
