@@ -953,6 +953,9 @@ class AndroidSimulatorCommand(
           "--device sets the display; drop --qualifiers, or send the qualifiers command after launch",
         )
       }
+      if (args.flagValue("--screen-size") != null) {
+        fail("--device sets the display; drop --screen-size, or size it with wm size after launch")
+      }
     }
     val network = args.flagValue("--network")
     if (network != null) {
