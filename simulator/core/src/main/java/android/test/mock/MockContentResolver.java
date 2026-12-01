@@ -9,7 +9,6 @@ import android.net.Uri;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
-import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.util.ReflectionHelpers;
 
 /**
@@ -19,8 +18,8 @@ import org.robolectric.util.ReflectionHelpers;
  * so {@code new MockContentResolver()} failed with {@code InstantiationError}.
  *
  * <p>As on a device, it resolves only the providers added to it and drops change notifications.
- * Robolectric's {@code ContentResolver} shadow answers queries and opens files from its own
- * registry, so a provider added here is registered there too, under its authority.
+ * The simulator's {@code ContentResolver} shadow answers its operations from {@link #provider},
+ * not from the registry the process shares, so a mock's providers stay its own.
  */
 public class MockContentResolver extends ContentResolver {
 
@@ -37,7 +36,11 @@ public class MockContentResolver extends ContentResolver {
   /** Resolves [name] (an authority) to [provider]. */
   public void addProvider(String name, ContentProvider provider) {
     providers.put(name, provider);
-    ShadowContentResolver.registerProviderInternal(name, provider);
+  }
+
+  /** The provider added for [authority], or null. The simulator's, not the platform library's. */
+  public ContentProvider provider(String authority) {
+    return providers.get(authority);
   }
 
   // ContentResolver's hidden provider lookups, which a device's MockContentResolver overrides too.
