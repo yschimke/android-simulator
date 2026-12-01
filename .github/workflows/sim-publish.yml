@@ -1,0 +1,382 @@
+name: Publish simulator build
+
+# Reusable workflow: builds a PR's debug APK(s) and publishes an ephemeral test build to sim.coo.ee
+# (or another simulator-service host), posting or updating a sticky PR comment with a link to run
+# the app in the browser.
+#
+# Security boundary: three jobs, never running PR code beside an OIDC token:
+#   1. resolve (default branch, read-only + comment ACK): verifies maintainer permission, fixes the
+#      exact PR head SHA, and rejects fork PRs unless opted in.
+#   2. build (no id-token, no secrets, read-only Gradle cache): checks out the fixed head SHA, runs
+#      the caller's Gradle build, and uploads the APK(s) as a workflow artifact.
+#   3. publish (environment: sim-publish, id-token: write, no PR checkout, no android-simulator
+#      binary): exchanges the GitHub OIDC JWT for a single-use cpsim_ upload token, uploads the
+#      APK(s), and updates the sticky PR comment.
+#
+# See docs/design/SIMULATOR_BUILD_PUBLISHING.md.
+
+on:
+  workflow_call:
+    inputs:
+      server:
+        description: Simulator service origin (also the OIDC audience).
+        type: string
+        default: https://sim.coo.ee
+      pr:
+        description: Pull request number (required for workflow_dispatch; auto-detected for issue_comment).
+        type: string
+        default: ''
+      build:
+        description: Shell command that builds the debug APK(s), e.g. `./gradlew :app:assembleDebug`.
+        type: string
+        required: true
+      phone-apk:
+        description: Path to the built phone APK relative to the repository root.
+        type: string
+        default: ''
+      watch-apk:
+        description: Path to the built Wear OS watch APK relative to the repository root.
+        type: string
+        default: ''
+      visibility:
+        description: Build visibility (`write`, `read`, `private`, or `link`), capped by project policy.
+        type: string
+        default: write
+      environment:
+        description: GitHub Actions environment gating the publish job (matches project publishEnvironment).
+        type: string
+        default: sim-publish
+      allow-forks:
+        description: Allow publishing fork PRs (the server must also enable allowForks for the project).
+        type: boolean
+        default: false
+      java-version:
+        description: JDK version for the Gradle build.
+        type: string
+        default: '21'
+      java-distribution:
+        description: JDK distribution for actions/setup-java.
+        type: string
+        default: temurin
+      sdk-packages:
+        description: Android SDK packages to install (space- or newline-separated).
+        type: string
+        default: platform-tools platforms;android-36
+      gradle:
+        description: Set up Gradle with a read-only cache.
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Timeout in minutes for the Gradle build job.
+        type: number
+        default: 30
+
+permissions: {}
+
+jobs:
+  resolve:
+    name: Resolve PR and permissions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    outputs:
+      proceed: ${{ steps.resolve.outputs.proceed }}
+      pr: ${{ steps.resolve.outputs.pr }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+      actor: ${{ steps.resolve.outputs.actor }}
+    steps:
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          INPUT_PR: ${{ inputs.pr }}
+          ISSUE_PR: ${{ github.event.issue.pull_request != null && github.event.issue.number || '' }}
+          COMMENT_ID: ${{ github.event.comment.id || '' }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+          ALLOW_FORKS: ${{ inputs.allow-forks }}
+          PHONE_APK: ${{ inputs.phone-apk }}
+          WATCH_APK: ${{ inputs.watch-apk }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PHONE_APK" ] && [ -z "$WATCH_APK" ]; then
+            echo "::error::Provide at least one of phone-apk or watch-apk"
+            exit 1
+          fi
+
+          pr="$INPUT_PR"
+          if [ "$EVENT" = "issue_comment" ]; then
+            if [ -z "$ISSUE_PR" ]; then
+              echo "Not a pull request comment; skipping."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            first_line="$(printf '%s' "$COMMENT_BODY" | head -n 1 | tr -d '\r' | xargs || true)"
+            case "$first_line" in
+              "/sim publish"|"/sim publish "*) ;;
+              *)
+                echo "Comment does not start with /sim publish; skipping."
+                echo "proceed=false" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+            pr="$ISSUE_PR"
+          elif [ "$EVENT" != "workflow_dispatch" ]; then
+            echo "::error::Unsupported trigger '$EVENT' (only workflow_dispatch and issue_comment are allowed)"
+            exit 1
+          fi
+
+          if ! [[ "$pr" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid PR number '$pr'"
+            exit 1
+          fi
+
+          # Check live collaborator permission before burning build minutes (server re-checks via OIDC).
+          perm_json="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" 2>/dev/null || echo '{}')"
+          role="$(printf '%s' "$perm_json" | jq -r '.role_name // .permission // "none"')"
+          case "$role" in
+            admin|maintain) ;;
+            *)
+              echo "@$ACTOR has role '$role' (need maintain or admin)."
+              if [ "$EVENT" = "issue_comment" ] && [ -n "$pr" ]; then
+                gh issue comment "$pr" --body "Only repository maintainers can publish simulator builds." >/dev/null || true
+              fi
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+
+          if [ "$EVENT" = "issue_comment" ] && [ -n "$COMMENT_ID" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=rocket >/dev/null || true
+          fi
+
+          pr_json="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr")"
+          state="$(printf '%s' "$pr_json" | jq -r '.state')"
+          if [ "$state" != "open" ]; then
+            echo "::error::PR #$pr is $state; only open PRs can be published"
+            exit 1
+          fi
+          head_sha="$(printf '%s' "$pr_json" | jq -r '.head.sha')"
+          head_repo="$(printf '%s' "$pr_json" | jq -r '.head.repo.full_name // ""')"
+          if [ "$head_repo" != "$GITHUB_REPOSITORY" ] && [ "$ALLOW_FORKS" != "true" ]; then
+            echo "::error::PR #$pr is from a fork ($head_repo) and allow-forks is false"
+            exit 1
+          fi
+
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${head_sha:0:7}" >> "$GITHUB_OUTPUT"
+          echo "actor=$ACTOR" >> "$GITHUB_OUTPUT"
+          echo "Resolved PR #$pr at ${head_sha:0:7} for @$ACTOR"
+
+  build:
+    name: Build debug APK(s)
+    needs: resolve
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.head_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: ${{ inputs.java-version }}
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: ${{ inputs.sdk-packages }}
+
+      - if: ${{ inputs.gradle }}
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # Untrusted PR code must never write to the shared Gradle cache.
+          cache-read-only: true
+
+      - name: Build APK(s)
+        run: ${{ inputs.build }}
+
+      - name: Stage APK(s) for publish
+        env:
+          PHONE_APK: ${{ inputs.phone-apk }}
+          WATCH_APK: ${{ inputs.watch-apk }}
+        run: |
+          set -euo pipefail
+          rm -rf .sim-publish-out
+          mkdir -p .sim-publish-out
+          if [ -n "$PHONE_APK" ]; then
+            test -f "$PHONE_APK" || { echo "::error::phone-apk not found: $PHONE_APK"; exit 1; }
+            cp "$PHONE_APK" .sim-publish-out/phone.apk
+          fi
+          if [ -n "$WATCH_APK" ]; then
+            test -f "$WATCH_APK" || { echo "::error::watch-apk not found: $WATCH_APK"; exit 1; }
+            cp "$WATCH_APK" .sim-publish-out/watch.apk
+          fi
+          ls -lh .sim-publish-out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sim-build-apks-${{ needs.resolve.outputs.pr }}-${{ needs.resolve.outputs.short_sha }}
+          path: .sim-publish-out/*.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish to simulator
+    needs: [resolve, build]
+    if: ${{ needs.resolve.outputs.proceed == 'true' }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      id-token: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sim-build-apks-${{ needs.resolve.outputs.pr }}-${{ needs.resolve.outputs.short_sha }}
+          path: sim-build-apks
+
+      - name: Exchange OIDC token and upload build
+        id: upload
+        env:
+          SERVER: ${{ inputs.server }}
+          VISIBILITY: ${{ inputs.visibility }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
+          ACTOR: ${{ needs.resolve.outputs.actor }}
+        run: |
+          set -euo pipefail
+          server="${SERVER%/}"
+
+          # Pack phone.apk + watch.apk into a STORED zip when both are present, or upload a single APK.
+          if [ -f sim-build-apks/phone.apk ] && [ -f sim-build-apks/watch.apk ]; then
+            zip -0 -j sim-build-apks/upload.simbuild sim-build-apks/phone.apk sim-build-apks/watch.apk >/dev/null
+            payload="sim-build-apks/upload.simbuild"
+          elif [ -f sim-build-apks/phone.apk ]; then
+            payload="sim-build-apks/phone.apk"
+          elif [ -f sim-build-apks/watch.apk ]; then
+            payload="sim-build-apks/watch.apk"
+          else
+            echo "::error::No phone.apk or watch.apk found in downloaded artifact"
+            exit 1
+          fi
+
+          # Mint GitHub OIDC JWT scoped to the simulator server audience.
+          audience_enc="$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$server")"
+          oidc_json="$(curl -fsSL \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            -H "Accept: application/json; api-version=2.0" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience_enc}")"
+          oidc_jwt="$(printf '%s' "$oidc_json" | jq -r '.value')"
+          echo "::add-mask::$oidc_jwt"
+
+          # Exchange OIDC JWT for a single-use cpsim_ upload token bound to this PR + head SHA.
+          req_body="$(jq -cn --arg project "$GITHUB_REPOSITORY" --argjson pr "$PR" --arg headSha "$HEAD_SHA" \
+            '{project: $project, pr: $pr, headSha: $headSha}')"
+          token_resp="$(curl -sS -w '\n%{http_code}' -X POST \
+            -H "Authorization: Bearer $oidc_jwt" \
+            -H "Content-Type: application/json" \
+            --data "$req_body" \
+            "$server/api/sim/v1/token")"
+          token_code="$(printf '%s' "$token_resp" | tail -n 1)"
+          token_body="$(printf '%s' "$token_resp" | sed '$d')"
+          if [ "$token_code" != "200" ]; then
+            echo "::error::Token exchange failed (HTTP $token_code): $token_body"
+            exit 1
+          fi
+          upload_token="$(printf '%s' "$token_body" | jq -r '.token')"
+          echo "::add-mask::$upload_token"
+
+          # Upload the APK(s) with the single-use token.
+          vis_enc="$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$VISIBILITY")"
+          build_resp="$(curl -sS -w '\n%{http_code}' -X POST \
+            -H "Authorization: Bearer $upload_token" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@$payload" \
+            "$server/api/sim/v1/builds?visibility=${vis_enc}")"
+          build_code="$(printf '%s' "$build_resp" | tail -n 1)"
+          build_body="$(printf '%s' "$build_resp" | sed '$d')"
+          if [ "$build_code" != "201" ]; then
+            echo "::error::Build upload failed (HTTP $build_code): $build_body"
+            exit 1
+          fi
+
+          url="$(printf '%s' "$build_body" | jq -r '.url')"
+          modes="$(printf '%s' "$build_body" | jq -r '.modes | join(" + ")')"
+          bytes="$(printf '%s' "$build_body" | jq -r '.totalBytes')"
+          sha256="$(printf '%s' "$build_body" | jq -r '.sha256')"
+          visibility="$(printf '%s' "$build_body" | jq -r '.visibility')"
+          expires_at="$(printf '%s' "$build_body" | jq -r '.expiresAt')"
+          mb="$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.1f} MB")' "$bytes")"
+
+          {
+            echo "url=$url"
+            echo "modes=$modes"
+            echo "size=$mb"
+            echo "sha256_short=${sha256:0:12}"
+            echo "visibility=$visibility"
+            echo "expires_at=$expires_at"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Simulator build published"
+            echo ""
+            echo "▶ **Run on simulator:** $url"
+            echo ""
+            echo "- Commit: \`$SHORT_SHA\` (PR #$PR)"
+            echo "- Modes: $modes · $mb · sha256 \`${sha256:0:12}\`"
+            echo "- Visibility: \`$visibility\` · Expires: $expires_at"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post or update sticky PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
+          ACTOR: ${{ needs.resolve.outputs.actor }}
+          BUILD_URL: ${{ steps.upload.outputs.url }}
+          MODES: ${{ steps.upload.outputs.modes }}
+          SIZE: ${{ steps.upload.outputs.size }}
+          SHA256_SHORT: ${{ steps.upload.outputs.sha256_short }}
+          VISIBILITY: ${{ steps.upload.outputs.visibility }}
+          EXPIRES_AT: ${{ steps.upload.outputs.expires_at }}
+        run: |
+          set -euo pipefail
+          case "$VISIBILITY" in
+            write) vis_text="accounts with write access to \`$GITHUB_REPOSITORY\`" ;;
+            read) vis_text="collaborators with read access to \`$GITHUB_REPOSITORY\`" ;;
+            private) vis_text="@$ACTOR and maintainers of \`$GITHUB_REPOSITORY\`" ;;
+            link) vis_text="anyone with the link" ;;
+            *) vis_text="$VISIBILITY" ;;
+          esac
+
+          body="$(cat <<EOF
+          <!-- sim-build -->
+          **Simulator build** for \`$SHORT_SHA\` — published by @$ACTOR
+          ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`
+          Visible to: $vis_text
+          Expires: 1 hour after this PR merges or closes (at the latest $EXPIRES_AT)
+          Ask again: comment \`/sim publish\` (maintainers only)
+          EOF
+          )"
+
+          existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- sim-build -->")) | .id' | head -n 1 || true)"
+          if [ -n "$existing_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$body" >/dev/null
+            echo "Updated sticky PR comment $existing_id"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+            echo "Created sticky PR comment on PR #$PR"
+          fi

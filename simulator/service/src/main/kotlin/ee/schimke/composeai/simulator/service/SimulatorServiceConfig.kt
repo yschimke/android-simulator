@@ -52,12 +52,24 @@ data class SimulatorServiceConfig(
    * repository's releases. 0 fetches at start, when a config changes and when the operator asks.
    */
   val releaseRefreshMinutes: Long = DEFAULT_RELEASE_REFRESH_MINUTES,
+  /** `SIM_PUBLIC_URL`: public origin (`https://sim.coo.ee`), also used as the OIDC audience. */
+  val publicUrl: String? = null,
+  /** `SIM_GITHUB_APP_ID`: GitHub App ID for live repository permission & PR head SHA checks. */
+  val githubAppId: String? = null,
+  /** `SIM_GITHUB_APP_PRIVATE_KEY` (or `_FILE`): GitHub App RSA private key PEM. */
+  val githubAppPrivateKeyPem: String? = null,
+  /** `SIM_GITHUB_WEBHOOK_SECRET` (or `_FILE`): HMAC-SHA256 secret for `POST /github/webhook`. */
+  val githubWebhookSecret: String? = null,
+  /**
+   * `SIM_ALLOWED_PUBLISH_WORKFLOWS`: comma-separated allowed reusable `job_workflow_ref` prefixes.
+   */
+  val allowedPublishWorkflows: List<String> = GithubOidcVerifier.DEFAULT_REUSABLE_WORKFLOW_PREFIXES,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
       "egress=${egressProxy ?: "none"}, " +
-      "signIn=${github != null})"
+      "signIn=${github != null}, buildsApp=${githubAppId != null})"
 
   companion object {
     const val MIN_ADMIN_TOKEN_CHARS = 32
@@ -65,7 +77,13 @@ data class SimulatorServiceConfig(
 
     /** What `sim-run` must never be given: every secret the web service holds. */
     val RUNNER_FORBIDDEN: List<String> =
-      listOf("SIM_ADMIN_TOKEN", "SIM_GITHUB_CLIENT_SECRET", "SIM_GITHUB_COOKIE_SECRET")
+      listOf(
+        "SIM_ADMIN_TOKEN",
+        "SIM_GITHUB_CLIENT_SECRET",
+        "SIM_GITHUB_COOKIE_SECRET",
+        "SIM_GITHUB_APP_PRIVATE_KEY",
+        "SIM_GITHUB_WEBHOOK_SECRET",
+      )
 
     /** Reads the configuration; throws [IllegalArgumentException] naming what is wrong. */
     fun fromEnv(
@@ -167,6 +185,23 @@ data class SimulatorServiceConfig(
             else null,
         )
       }
+      val publicUrl = value("SIM_PUBLIC_URL")?.takeUnless { runner }
+      val githubAppId = value("SIM_GITHUB_APP_ID")?.takeUnless { runner }
+      val githubAppPrivateKeyPem =
+        if (runner) null
+        else
+          githubAppId?.let {
+            requireNotNull(secret("SIM_GITHUB_APP_PRIVATE_KEY")) {
+              "SIM_GITHUB_APP_ID needs SIM_GITHUB_APP_PRIVATE_KEY (or _FILE)"
+            }
+          }
+      val githubWebhookSecret = if (runner) null else secret("SIM_GITHUB_WEBHOOK_SECRET")
+      val allowedPublishWorkflows =
+        value("SIM_ALLOWED_PUBLISH_WORKFLOWS")
+          ?.split(',')
+          ?.map { it.trim() }
+          ?.filter { it.isNotEmpty() }
+          ?.takeIf { it.isNotEmpty() } ?: GithubOidcVerifier.DEFAULT_REUSABLE_WORKFLOW_PREFIXES
       return SimulatorServiceConfig(
         runnerSocket = runnerSocket,
         host = value("SIM_HOST") ?: "0.0.0.0",
@@ -195,6 +230,11 @@ data class SimulatorServiceConfig(
         releaseRefreshMinutes =
           int("SIM_RELEASE_REFRESH_MINUTES", 0..24 * 60)?.toLong()
             ?: DEFAULT_RELEASE_REFRESH_MINUTES,
+        publicUrl = publicUrl,
+        githubAppId = githubAppId,
+        githubAppPrivateKeyPem = githubAppPrivateKeyPem,
+        githubWebhookSecret = githubWebhookSecret,
+        allowedPublishWorkflows = allowedPublishWorkflows,
       )
     }
 
