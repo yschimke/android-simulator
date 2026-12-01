@@ -1230,6 +1230,12 @@ class AndroidSimulatorCommand(
         network = network,
         image = image,
         playServices = playServices,
+        disablePlugins =
+          args
+            .flagValuesAll("--disable-plugin")
+            .flatMap { it.split(",") }
+            .map(String::trim)
+            .filter(String::isNotEmpty),
         state = state,
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
@@ -1326,6 +1332,12 @@ class AndroidSimulatorCommand(
             ),
       )
     // Absolute: a sandboxed simulator starts in a directory of its own, and mounts absolute paths.
+    val pluginJars =
+      try {
+        SimulatorJvm.resolvePluginJars(args.flagValuesAll("--plugin").map(::File))
+      } catch (e: IllegalArgumentException) {
+        fail(e.message ?: "invalid --plugin path")
+      }
     val extraJars =
       args.flagValuesAll("--jar").map { File(it).absoluteFile } + listOfNotNull(instrumentClasses)
     val robolectricProperties = offline.ifEmpty {
@@ -1385,7 +1397,7 @@ class AndroidSimulatorCommand(
         }
       return simulatorCommand(
         java = java.binary,
-        classpath = simulatorJars + robolectricJars + androidJar,
+        classpath = simulatorJars + pluginJars + robolectricJars + androidJar,
         apk = launch.apk,
         classes = launch.classes + extraJars,
         options =
@@ -2747,6 +2759,8 @@ class AndroidSimulatorCommand(
     val image: String? = null,
     /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
     val playServices: String? = null,
+    /** Plugin IDs disabled via `--disable-plugin` (`composeai.simulator.disablePlugins`). */
+    val disablePlugins: List<String> = emptyList(),
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
     val state: String? = null,
     /**
@@ -3507,6 +3521,9 @@ class AndroidSimulatorCommand(
       options.network?.let { properties["composeai.simulator.network"] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
+      if (options.disablePlugins.isNotEmpty()) {
+        properties[SimulatorJvm.PROPERTY_DISABLE_PLUGINS] = options.disablePlugins.joinToString(",")
+      }
       // The shared sections and this JVM's device's: an --app device, else the form factor's.
       val stateDevice =
         options.stateDevice
@@ -3893,6 +3910,10 @@ class AndroidSimulatorCommand(
                               at 420dpi); Robolectric's WxH qualifier, as --qualifiers can give.
         --sdk <n>             Android API level to simulate (default ${SimulatorRuntimeSupport.DEFAULT_SDK}).
         --jar <path>          Extra classes jar ahead of Robolectric (repeatable).
+        --plugin <path>       SimulatorPlugin jar or directory of jars discovered via
+                              ServiceLoader (repeatable).
+        --disable-plugin <id> Disable a SimulatorPlugin by id (repeatable or comma-separated;
+                              use {"cmd":"plugins"} to list active plugin ids).
         --no-providers        Do not create the manifest's content providers at startup.
         --pair <watch.apk>    Also run a Wear OS APK in a second simulator, paired with this
                               one over a simulated Wearable Data Layer: messages, requests,

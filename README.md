@@ -76,15 +76,17 @@ own ([`docs/SIMULATOR.md`](docs/SIMULATOR.md#installing-an-app)).
 
 ## Modules
 
+- `simulator/plugin-api` — published `ServiceLoader` SPI (`ee.schimke.composeai:simulator-plugin-api`)
+  for built-in GMS/Play/Health Connect/Firebase modules and custom app plugins (`--plugin`).
 - `simulator/core` — shared Robolectric simulator core, navigation, displays, inputs, networking,
   media, permissions, notifications, background work, AppSearch, APK dex-to-jar converter.
 - `simulator/wearable` — paired phone + Wear OS Wearable Data Layer and companion shadows.
 - `simulator/mobile` — phone launcher, system UI, lock screen, AppWidget hosting.
 - `simulator/wear` — Wear OS launcher, tiles, watch faces, Watch Face Push, complications.
 - `simulator/car` — a Car App Library templates host for the car form factor.
-- `simulator/gms-auth` — Google Play services Auth & Identity simulation.
-- `simulator/firebase*` — Firebase services, emulator wiring, messaging, and telemetry hosts.
-- `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and module assembly.
+- `simulator/gms-*`, `simulator/play-*`, `simulator/health-connect`, `simulator/firebase*` — built-in
+  `SimulatorPlugin` modules for Google Play services, Play Billing/Core, Health Connect, and Firebase.
+- `simulator/host` — `LaunchMain`, control protocol, `-javaagent` hot-swap, and plugin host.
 - `simulator/cli` — `android-simulator` CLI, supervisor, pool, paired launch, live reload,
   scenario runner, virtual ADB/gRPC device, DWF runtime resolver, and `HostNativesProvision`.
 - `system-apps/` — real apps standing in for those an emulator comes with (a clock, Settings),

@@ -98,7 +98,7 @@ public final class Session {
   private final DeviceBrowser deviceBrowser;
   private final AppActions appActions;
   private final AppFunctions appFunctions;
-  private final ee.schimke.composeai.simulator.firebase.FirebaseServices firebase;
+  private final SimulatorPluginHost plugins;
   private final AgentOverlay overlay = new AgentOverlay();
   private final TimeTick timeTick = new TimeTick();
   private final Queue<String> inbox = new ConcurrentLinkedQueue<>();
@@ -289,36 +289,16 @@ public final class Session {
     // Only when paired: DataLayer needs the app's Play services classes to load at all.
     SystemImageProfile imageProfile = SystemImageProfile.current();
     int apiLevel = Build.VERSION.SDK_INT;
-    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)) {
-      if (DataLayerLink.enabled()) {
-        try {
-          DataLayer.attach(protocol);
-        } catch (LinkageError e) {
-          // The app has no play-services-wearable / play-services-base.
-        }
+    if (imageProfile.supports(SystemImageProfile.Capability.GMS, apiLevel)
+        && DataLayerLink.enabled()) {
+      try {
+        DataLayer.attach(protocol);
+      } catch (LinkageError e) {
+        // The app has no play-services-wearable / play-services-base.
       }
-      ee.schimke.composeai.simulator.gms.ads.GmsAds.install(app);
-      ee.schimke.composeai.simulator.gms.auth.GmsAuth.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.cast.GmsCast.install(app);
-      ee.schimke.composeai.simulator.gms.home.GmsHome.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.location.GmsLocation.install(app);
-      ee.schimke.composeai.simulator.gms.maps.GmsMaps.install(app);
-      ee.schimke.composeai.simulator.gms.nearby.GmsNearby.install(app);
-      ee.schimke.composeai.simulator.gms.pay.GmsPay.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.scanner.GmsScanner.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app, protocol::event);
-      ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerSim.install(app);
-      ee.schimke.composeai.simulator.gms.utilities.TrustedTimeSim.install(app);
     }
-    if (imageProfile.supports(SystemImageProfile.Capability.PLAY_STORE, apiLevel)) {
-      ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app, navigator);
-      ee.schimke.composeai.simulator.play.core.PlayCore.install(app, navigator);
-      ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.install(app);
-    }
-    if (imageProfile.supportsHealthConnect(apiLevel)) {
-      ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.install(app);
-    }
+    this.plugins = SimulatorPluginHost.current();
+    this.plugins.onSessionStart(app, navigator, protocol);
     CompanionDevices.attach(protocol);
     this.radios = new Radios(app, protocol, navigator);
     this.prompts = new SystemPrompts(app, protocol, navigator);
@@ -337,7 +317,6 @@ public final class Session {
         });
     this.background = new BackgroundWork(app, protocol, navigator);
     this.appSettings = new AppSettings(app, protocol, navigator::broadcast);
-    this.firebase = ee.schimke.composeai.simulator.firebase.FirebaseServices.forApp(app);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
     this.pickers = new SystemPickers(app, protocol, navigator, files);
     // An activity of another of the device's apps (--app): that app comes on screen and starts it.
@@ -478,6 +457,10 @@ public final class Session {
     if (session != null) session.cycle();
   }
 
+  void shutdown() {
+    plugins.onShutdown();
+  }
+
   void cycle() {
     navigator.pump();
     if (home != null) home.cycle();
@@ -485,6 +468,7 @@ public final class Session {
     radios.cycle();
     prompts.cycle();
     background.cycle();
+    plugins.onCycle();
     overlay.round(FormFactor.isRound());
     android.util.DisplayMetrics metrics = app.getResources().getDisplayMetrics();
     WindowZoom.installMain(metrics.widthPixels, metrics.heightPixels);
@@ -680,8 +664,9 @@ public final class Session {
     }
   }
 
-  private static boolean changesUi(String name) {
-    if (DeviceDisplay.changesUi(name)
+  private boolean changesUi(String name) {
+    if (plugins.changesUi(name)
+        || DeviceDisplay.changesUi(name)
         || DeviceState.changesUi(name)
         || Displays.changesUi(name)
         || ScreenPower.changesUi(name)
@@ -732,21 +717,6 @@ public final class Session {
       case "appfunctions":
       case "setprop":
       case "sysprops":
-      case "ads":
-      case "auth":
-      case "billing":
-      case "blockstore":
-      case "restoreCredential":
-      case "cast":
-      case "gmsHome":
-      case "gmsLocation":
-      case "healthConnect":
-      case "maps":
-      case "nearby":
-      case "pay":
-      case "playCore":
-      case "referrer":
-      case "scanner":
         return true;
       default:
         return false;
@@ -793,89 +763,11 @@ public final class Session {
     if (emulated == null) emulated = state.command(name, c);
     if (emulated == null) emulated = displays.command(name, c);
     if (emulated == null) emulated = screen.command(name, c);
-    if (emulated == null
-        && ("gmsHome".equals(name)
-            || ("home".equals(name)
-                && ee.schimke.composeai.simulator.gms.home.GmsHome.isHomeControlPayload(c)))
-        && ee.schimke.composeai.simulator.gms.home.GmsHome.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.home.GmsHome.current().command(c);
-    }
+    if (emulated == null) emulated = plugins.handleCommand(name, c);
     if (emulated == null && wear != null) emulated = wear.command(name, c);
     if (emulated == null && wearStatusBar != null) emulated = wearStatusBar.command(name, c);
     if (emulated == null && "whs".equals(name) && WearHealthServices.current() != null) {
       emulated = WearHealthServices.current().command(c);
-    }
-    if (emulated == null
-        && "ads".equals(name)
-        && ee.schimke.composeai.simulator.gms.ads.GmsAds.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.ads.GmsAds.current().command(c);
-    }
-    if (emulated == null
-        && "auth".equals(name)
-        && ee.schimke.composeai.simulator.gms.auth.GmsAuth.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.auth.GmsAuth.current().command(c);
-    }
-    if (emulated == null
-        && "billing".equals(name)
-        && ee.schimke.composeai.simulator.play.billing.PlayBillingService.current() != null) {
-      emulated = ee.schimke.composeai.simulator.play.billing.PlayBillingService.current().command(c);
-    }
-    if (emulated == null
-        && "blockstore".equals(name)
-        && ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.current().command(c);
-    }
-    if (emulated == null
-        && "restoreCredential".equals(name)
-        && ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
-      emulated =
-          ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current().command(c);
-    }
-    if (emulated == null
-        && "cast".equals(name)
-        && ee.schimke.composeai.simulator.gms.cast.GmsCast.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.cast.GmsCast.current().command(c);
-    }
-    if (emulated == null
-        && "gmsLocation".equals(name)
-        && ee.schimke.composeai.simulator.gms.location.GmsLocation.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.location.GmsLocation.current().command(c);
-    }
-    if (emulated == null
-        && "healthConnect".equals(name)
-        && ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current() != null) {
-      emulated = ee.schimke.composeai.simulator.healthconnect.HealthConnectSim.current().command(c);
-    }
-    if (emulated == null
-        && "maps".equals(name)
-        && ee.schimke.composeai.simulator.gms.maps.GmsMaps.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.maps.GmsMaps.current().command(c);
-    }
-    if (emulated == null
-        && "nearby".equals(name)
-        && ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.nearby.GmsNearby.current().command(c);
-    }
-    if (emulated == null
-        && "pay".equals(name)
-        && ee.schimke.composeai.simulator.gms.pay.GmsPay.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.pay.GmsPay.current().command(c);
-    }
-    if (emulated == null
-        && "playCore".equals(name)
-        && ee.schimke.composeai.simulator.play.core.PlayCore.current() != null) {
-      emulated = ee.schimke.composeai.simulator.play.core.PlayCore.current().command(c);
-    }
-    if (emulated == null
-        && "referrer".equals(name)
-        && ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current() != null) {
-      emulated =
-          ee.schimke.composeai.simulator.gms.utilities.InstallReferrerSim.current().command(c);
-    }
-    if (emulated == null
-        && "scanner".equals(name)
-        && ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current() != null) {
-      emulated = ee.schimke.composeai.simulator.gms.scanner.GmsScanner.current().command(c);
     }
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);
@@ -968,12 +860,8 @@ public final class Session {
         return PlayServicesPackages.describe();
       case "systemImage":
         return SystemImageProfile.current().describe(Build.VERSION.SDK_INT);
-      case "firebase":
-        try {
-          return firebase.handleCommand(c);
-        } catch (IOException e) {
-          throw new IllegalStateException(e.getMessage(), e);
-        }
+      case "plugins":
+        return plugins.describe();
       case "http":
         return HttpInspector.command(c);
       case "pcap":
@@ -1166,11 +1054,8 @@ public final class Session {
           app.getSystemService(NotificationManager.class).cancelAll();
           navigator.permissions.reset();
           int deleted = files.clear();
-          // Clearing an app's data deletes its restore key, as an uninstall does.
-          if (ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current() != null) {
-            ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.current()
-                .appDataCleared(app.getPackageName());
-          }
+          // Notify active plugins (for example, Restore Credentials deletes the app's restore key).
+          plugins.onClearData(app.getPackageName());
           return new Protocol.Json()
               .put("stopped", stopped)
               .put("deletedFiles", deleted)

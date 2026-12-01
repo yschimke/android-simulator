@@ -652,10 +652,6 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       CalendarProvider.install(app);
       seedSystemPackages(app);
       WearPlatformServices.install(app);
-      if (SystemImageProfile.current()
-          .supports(SystemImageProfile.Capability.PLAY_STORE, android.os.Build.VERSION.SDK_INT)) {
-        ee.schimke.composeai.simulator.play.billing.PlayBillingService.install(app);
-      }
       Navigator.registerBindableServices(app);
       // The host's audio codecs (ffmpeg), in MediaCodecList before the app looks.
       HostCodecs.install();
@@ -676,23 +672,20 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           // The app has no wear-phone-interactions.
         }
       }
-      // Play services' Block Store and Restore Credentials, with what a restart or restore carried,
-      // before a backup agent or the app's startup reads them.
-      if (SystemImageProfile.current()
-          .supports(SystemImageProfile.Capability.GMS, android.os.Build.VERSION.SDK_INT)) {
-        ee.schimke.composeai.simulator.gms.utilities.BlockStoreSim.install(app);
-        ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialSim.install(app);
-        // The device's Google account, for Sign in with Google from the app's startup.
-        ee.schimke.composeai.simulator.gms.auth.GmsAuth.installEarly(app);
-      }
+      // Early plugin initialization (Play Billing binder, Block Store, Restore Credentials,
+      // Google account state, and any app plugins) before backup restore agents and providers.
+      SimulatorPluginHost pluginHost =
+          SimulatorPluginHost.initialize(
+              SystemImageProfile.current(), android.os.Build.VERSION.SDK_INT);
+      pluginHost.onBeforeProviders(app);
       // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
       // backup manager calls it, with the keystore and the app's signatures in place.
       AppFiles.runRestoreAgent(app);
       Startup.mark(Startup.PROVIDERS);
       Providers.installBeforeOnCreate(app);
-      // Wire Firebase emulators and FCM IPC right after FirebaseInitProvider and before
-      // Application.onCreate() so useEmulator() runs before app code starts Firestore/Auth.
-      ee.schimke.composeai.simulator.firebase.FirebaseServices.installEarly(app);
+      // Post-provider, pre-Application.onCreate plugin hooks (for example, wiring Firebase
+      // emulators right after FirebaseInitProvider so useEmulator() runs before app code).
+      pluginHost.onBeforeApplicationCreate(app);
       super.callApplicationOnCreate(app);
       Startup.mark(Startup.APPLICATION);
     }

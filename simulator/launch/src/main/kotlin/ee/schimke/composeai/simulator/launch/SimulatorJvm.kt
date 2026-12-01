@@ -99,6 +99,45 @@ public object SimulatorJvm {
   /** Set for each app but a device's first: it starts in the background (`DeviceApps`). */
   public const val PROPERTY_DEVICE_BACKGROUND: String = "composeai.simulator.device.background"
 
+  /** Comma-separated `SimulatorPlugin.id()` values disabled for this simulator JVM. */
+  public const val PROPERTY_DISABLE_PLUGINS: String = "composeai.simulator.disablePlugins"
+
+  /**
+   * Resolves `--plugin` entries (`AppSimulatorLaunch.plugins`): each entry is a `.jar` file or a
+   * directory whose immediate `.jar` files are loaded in sorted order. Fails if a path is missing
+   * or is a non-jar file.
+   */
+  public fun resolvePluginJars(paths: List<File>): List<File> {
+    if (paths.isEmpty()) return emptyList()
+    val out = ArrayList<File>()
+    val seen = HashSet<File>()
+    for (raw in paths) {
+      val path = raw.absoluteFile
+      when {
+        path.isDirectory -> {
+          val jars =
+            path
+              .listFiles { f -> f.isFile && f.name.endsWith(".jar", ignoreCase = true) }
+              .orEmpty()
+              .sortedBy { it.name }
+          for (jar in jars) {
+            if (seen.add(jar.canonicalFile)) out.add(jar)
+          }
+        }
+        path.isFile -> {
+          require(path.name.endsWith(".jar", ignoreCase = true)) {
+            "simulator plugin must be a .jar file or directory of jars: ${path.path}"
+          }
+          if (seen.add(path.canonicalFile)) out.add(path)
+        }
+        else -> {
+          throw IllegalArgumentException("simulator plugin path does not exist: ${path.path}")
+        }
+      }
+    }
+    return out
+  }
+
   /**
    * The simulator's heap when the caller sets none: an eighth of the machine, between 768 MB and 2
    * GB. The JVM's own default, a quarter of the machine, lets G1 grow far past an app's live set

@@ -38,25 +38,29 @@ val androidJar: Provider<File> =
     }
 
 dependencies {
+  api(project(":simulator-plugin-api"))
   api(project(":simulator-core"))
   api(project(":simulator-wearable"))
   api(project(":simulator-mobile"))
   api(project(":simulator-wear"))
   api(project(":simulator-car"))
-  api(project(":simulator-gms-ads"))
-  api(project(":simulator-gms-auth"))
-  api(project(":simulator-gms-cast"))
-  api(project(":simulator-gms-home"))
-  api(project(":simulator-gms-location"))
-  api(project(":simulator-gms-maps"))
-  api(project(":simulator-gms-nearby"))
-  api(project(":simulator-gms-pay"))
-  api(project(":simulator-gms-scanner"))
-  api(project(":simulator-gms-utilities"))
-  api(project(":simulator-play-billing"))
-  api(project(":simulator-play-core"))
-  api(project(":simulator-health-connect"))
-  api(project(":simulator-firebase"))
+
+  // Built-in SimulatorPlugin modules discovered via ServiceLoader at run time — `:simulator-host`
+  // has zero compile-time dependency on any of them.
+  runtimeOnly(project(":simulator-gms-ads"))
+  runtimeOnly(project(":simulator-gms-auth"))
+  runtimeOnly(project(":simulator-gms-cast"))
+  runtimeOnly(project(":simulator-gms-home"))
+  runtimeOnly(project(":simulator-gms-location"))
+  runtimeOnly(project(":simulator-gms-maps"))
+  runtimeOnly(project(":simulator-gms-nearby"))
+  runtimeOnly(project(":simulator-gms-pay"))
+  runtimeOnly(project(":simulator-gms-scanner"))
+  runtimeOnly(project(":simulator-gms-utilities"))
+  runtimeOnly(project(":simulator-play-billing"))
+  runtimeOnly(project(":simulator-play-core"))
+  runtimeOnly(project(":simulator-health-connect"))
+  runtimeOnly(project(":simulator-firebase"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
     listOf(

@@ -1,0 +1,5 @@
+ee.schimke.composeai.simulator.gms.utilities.BlockStorePlugin
+ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialPlugin
+ee.schimke.composeai.simulator.gms.utilities.ProviderInstallerPlugin
+ee.schimke.composeai.simulator.gms.utilities.TrustedTimePlugin
+ee.schimke.composeai.simulator.gms.utilities.InstallReferrerPlugin

@@ -136,7 +136,12 @@ public final class GmsScanner {
 
   private final Application app;
   private final Executor main;
-  private volatile Navigator navigator;
+  @FunctionalInterface
+  private interface ResultDeliverer {
+    void deliver(Activity requester, int requestCode, int resultCode, Intent data);
+  }
+
+  private volatile ResultDeliverer resultDeliverer;
   private volatile Navigator attachedNavigator;
 
   private final Queue<BarcodeSpec> barcodeQueue = new ArrayDeque<>();
@@ -252,14 +257,9 @@ public final class GmsScanner {
   }
 
   public static GmsScanner install(Application app, Navigator navigator) {
-    GmsScanner engine = active;
-    if (engine == null || engine.app != app) {
-      Handler handler = new Handler(Looper.getMainLooper());
-      engine = new GmsScanner(app, handler::post);
-      active = engine;
-    }
+    GmsScanner engine = installEngine(app);
     if (navigator != null) {
-      engine.navigator = navigator;
+      engine.resultDeliverer = navigator::deliverResult;
       if (engine.attachedNavigator != navigator) {
         engine.attachedNavigator = navigator;
         GmsScanner finalEngine = engine;
@@ -267,6 +267,29 @@ public final class GmsScanner {
             (sender, requestCode, requester) ->
                 finalEngine.handleDocumentIntentSender(sender, requestCode, requester));
       }
+    }
+    return engine;
+  }
+
+  public static GmsScanner install(
+      Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
+    GmsScanner engine = installEngine(app);
+    if (context != null) {
+      engine.resultDeliverer = context::deliverActivityResult;
+      GmsScanner finalEngine = engine;
+      context.addIntentSenderHandler(
+          (sender, requestCode, requester) ->
+              finalEngine.handleDocumentIntentSender(sender, requestCode, requester));
+    }
+    return engine;
+  }
+
+  private static GmsScanner installEngine(Application app) {
+    GmsScanner engine = active;
+    if (engine == null || engine.app != app) {
+      Handler handler = new Handler(Looper.getMainLooper());
+      engine = new GmsScanner(app, handler::post);
+      active = engine;
     }
     return engine;
   }
@@ -503,18 +526,19 @@ public final class GmsScanner {
       IntentSender sender, int requestCode, Activity requester) {
     DocumentScanOptions options = pendingDocumentScans.remove(sender);
     if (options == null) return false;
-    Navigator nav = this.navigator;
-    if (nav == null || requester == null) return true;
+    ResultDeliverer deliverer = this.resultDeliverer;
+    if (deliverer == null || requester == null) return true;
     scanCount.incrementAndGet();
     if ("canceled".equals(documentOutcome)) {
-      main.execute(() -> nav.deliverResult(requester, requestCode, Activity.RESULT_CANCELED, new Intent()));
+      main.execute(
+          () -> deliverer.deliver(requester, requestCode, Activity.RESULT_CANCELED, new Intent()));
       return true;
     }
     int resultId = recordDocumentResult(options);
     main.execute(
         () -> {
           Intent data = new Intent().putExtra(EXTRA_SIM_DOC_SCAN_ID, resultId);
-          nav.deliverResult(requester, requestCode, Activity.RESULT_OK, data);
+          deliverer.deliver(requester, requestCode, Activity.RESULT_OK, data);
         });
     return true;
   }

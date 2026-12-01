@@ -177,8 +177,9 @@ jobs:
 
   publish-maven:
     # `ee.schimke.composeai:simulator-launch` (AppSimulatorLauncher and what it shares with the CLI)
-    # for hosts that link it. Needs the repository secrets MAVEN_CENTRAL_USERNAME,
-    # MAVEN_CENTRAL_PASSWORD, SIGNING_KEY, SIGNING_KEY_ID and SIGNING_KEY_PASSWORD.
+    # and `ee.schimke.composeai:simulator-plugin-api` (the public SimulatorPlugin SPI for apps).
+    # Needs the repository secrets MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY,
+    # SIGNING_KEY_ID and SIGNING_KEY_PASSWORD.
     needs: release-please
     if: ${{ needs.release-please.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
@@ -199,6 +200,15 @@ jobs:
         with:
           distribution: temurin
           java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
       # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
       - name: Resolve Maven Central through its mirror
@@ -222,7 +232,7 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: ./gradlew :simulator-launch:publishAndReleaseToMavenCentral --no-configuration-cache
+        run: ./gradlew :simulator-launch:publishAndReleaseToMavenCentral :simulator-plugin-api:publishAndReleaseToMavenCentral --no-configuration-cache
 
   publish-installers:
     # The CLI's deb, msi and dmg installers (jpackage, with Java 21), attached to the draft beside

@@ -868,6 +868,36 @@ class LaunchCommandTest {
   }
 
   @Test
+  fun `disablePlugins option becomes system property and plugin flags skip positional`() {
+    val cmd =
+      AndroidSimulatorCommand.simulatorCommand(
+        java = File("java"),
+        classpath = emptyList(),
+        apk = File("app.apk"),
+        classes = emptyList(),
+        options =
+          AndroidSimulatorCommand.Options(
+            sdk = 35,
+            qualifiers = AndroidSimulatorCommand.DEFAULT_QUALIFIERS,
+            fontScale = null,
+            headless = true,
+            control = true,
+            installProviders = true,
+            disablePlugins = listOf("gms-ads", "firebase"),
+          ),
+        robolectricProperties = emptyMap(),
+        robolectricJvmArgs = emptyList(),
+      )
+    assertTrue("-Dcomposeai.simulator.disablePlugins=gms-ads,firebase" in cmd)
+    assertEquals(
+      "app.apk",
+      firstSimulatorPositional(
+        listOf("--plugin", "custom.jar", "--disable-plugin", "gms-ads", "app.apk"),
+      ),
+    )
+  }
+
+  @Test
   fun `a wear launch passes the round watch display and its form factor`() {
     val command =
       AndroidSimulatorCommand.simulatorCommand(
