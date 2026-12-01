@@ -904,7 +904,8 @@ internal object SimulatorSession {
     private fun tailLogs(device: String?, tail: Int): List<String> =
       synchronized(stateLock) {
         val filtered =
-          if (device == null) logs.toList() else logs.filter { it.startsWith("[$device] ") }
+          if (device == null) logs.toList()
+          else logs.filter { it.startsWith("[$device] ") || it.startsWith("[$device/") }
         if (tail == 0 || filtered.size <= tail) filtered else filtered.takeLast(tail)
       }
 
