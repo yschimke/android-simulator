@@ -4126,8 +4126,8 @@ simulator instead of Play services, so messages, requests, data items and capabi
 between the apps and reach their listeners and manifest `WearableListenerService`s, and
 `ChannelClient` channels stream bytes between them (`openChannel`, the streams, `sendFile` /
 `receiveFile`, `ChannelCallback`s and `CHANNEL_EVENT` services). As with Play services, no task a
-client returns is complete yet: each completes asynchronously off the main looper (default listeners
-still dispatch onto the main looper via Play services' `TaskExecutors.MAIN_THREAD`). Each peer
+client returns is complete yet: each completes on a later turn of the main looper (or off-main if
+the main thread blocks waiting on it, e.g. `runBlocking { task.await() }`). Each peer
 is also a `CompanionDeviceManager` association (the [`companion`](#the-control-channel) command),
 and on the watch `RemoteActivityHelper.availabilityStatus` follows the peer's connects and
 disconnects. With

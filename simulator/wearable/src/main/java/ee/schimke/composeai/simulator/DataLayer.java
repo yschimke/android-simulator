@@ -363,10 +363,14 @@ public final class DataLayer {
   // ---------------------------------------------------------------------------------------------
   // Clients
 
-  /** Completes every task the clients hand out off the main looper; see {@link DeferredTasks}. */
-  final DeferredTasks tasks = DeferredTasks.background();
+  /**
+   * Completes every task the clients hand out on the main looper's next turn, with an off-main
+   * fallback when the main thread blocks in {@code runBlocking}; see {@link DeferredTasks}.
+   */
+  final DeferredTasks tasks =
+      DeferredTasks.onMainWithUnblock(main::post, Looper.getMainLooper().getThread());
 
-  /** A task that completes asynchronously with [value] ({@link DeferredTasks}). */
+  /** A task that completes on the main looper's next turn ({@link DeferredTasks}). */
   <T> Task<T> later(T value) {
     return tasks.result(value);
   }
