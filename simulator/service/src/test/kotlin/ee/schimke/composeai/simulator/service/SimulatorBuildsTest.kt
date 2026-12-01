@@ -156,6 +156,85 @@ class SimulatorBuildsTest {
       "job_workflow_ref",
       mapOf("job_workflow_ref" to "evil/repo/.github/workflows/sim-publish.yml@refs/heads/main"),
     )
+    checkRejected(
+      "workflow_ref",
+      mapOf(
+        "workflow_ref" to "yschimke/cadence/.github/workflows/Sim-Publish.yml@refs/heads/main",
+      ),
+    )
+    checkRejected(
+      "workflow_ref",
+      mapOf(
+        "workflow_ref" to "yschimke/cadence/.github/workflows/sim-publish.yml@refs/heads/Main",
+      ),
+    )
+  }
+
+  @Test
+  fun `oidc verifier matches repository owner and name case-insensitively in workflow_ref`() {
+    val now = 1_700_000_000_000L
+    val verifier =
+      GithubOidcVerifier(
+        expectedAudience = "https://sim.coo.ee",
+        jwksFetcher = { jwksJson("kid-1", keyPair.public as RSAPublicKey) },
+        clock = { now },
+      )
+    val reusableJwt =
+      signJwt(
+        kid = "kid-1",
+        nowSec = now / 1000L,
+        claims = {
+          put("jti", "unique-jti-mixed-case-1")
+          put("repository", "Yschimke/Confetti")
+          put("repository_id", "1216284989")
+          put("repository_owner_id", "231923")
+          put("actor", "yschimke")
+          put("event_name", "issue_comment")
+          put(
+            "workflow_ref",
+            "Yschimke/Confetti/.github/workflows/sim-publish.yml@refs/heads/main",
+          )
+          put(
+            "job_workflow_ref",
+            "yschimke/android-simulator/.github/workflows/sim-publish.yml@refs/tags/v0.14.0",
+          )
+          put("environment", "sim-publish")
+          put("runner_environment", "github-hosted")
+          put("run_attempt", "1")
+        },
+      )
+    assertIs<GithubOidcVerifier.Result.Ok>(
+      verifier.verify(reusableJwt, projectConfig, "yschimke/confetti"),
+    )
+
+    // Own-workflow publish also matches mixed-case owner/repo in job_workflow_ref.
+    val ownWorkflowJwt =
+      signJwt(
+        kid = "kid-1",
+        nowSec = now / 1000L,
+        claims = {
+          put("jti", "unique-jti-mixed-case-2")
+          put("repository", "Yschimke/Confetti")
+          put("repository_id", "1216284989")
+          put("repository_owner_id", "231923")
+          put("actor", "yschimke")
+          put("event_name", "workflow_dispatch")
+          put(
+            "workflow_ref",
+            "Yschimke/Confetti/.github/workflows/sim-publish.yml@refs/heads/main",
+          )
+          put(
+            "job_workflow_ref",
+            "Yschimke/Confetti/.github/workflows/sim-publish.yml@refs/heads/main",
+          )
+          put("environment", "sim-publish")
+          put("runner_environment", "github-hosted")
+          put("run_attempt", "1")
+        },
+      )
+    assertIs<GithubOidcVerifier.Result.Ok>(
+      verifier.verify(ownWorkflowJwt, projectConfig, "yschimke/confetti"),
+    )
   }
 
   @Test
@@ -338,6 +417,19 @@ class SimulatorBuildsTest {
     val started = Json.parseToJsonElement(startResp.bodyAsText()).jsonObject
     assertEquals("viewer", started["tier"]!!.jsonPrimitive.content)
     assertEquals("build:$buildId", started["appId"]!!.jsonPrimitive.content)
+    val sessionId = started["sessionId"]!!.jsonPrimitive.content
+    val commandPath = started["commandPath"]!!.jsonPrimitive.content
+    assertEquals("/api/simulator/v1/sessions/$sessionId/commands", commandPath)
+    val cmdResp =
+      client.post(commandPath) {
+        header(SIMULATOR_SECRET_HEADER, started["secret"]!!.jsonPrimitive.content)
+        contentType(ContentType.Application.Json)
+        setBody("""{"op":"snapshot"}""")
+      }
+    assertTrue(
+      cmdResp.status != HttpStatusCode.NotFound,
+      "expected $commandPath to match the session commands route, got ${cmdResp.status}",
+    )
 
     // 7. pull_request.closed webhook shortens expiry to closed_at + 1h.
     val closedIso = Instant.ofEpochMilli(now).toString()
@@ -382,6 +474,149 @@ class SimulatorBuildsTest {
       HttpStatusCode.Gone,
       client.get("/b/$opBuildId") { header("X-Test-User", "yschimke") }.status,
     )
+
+    simulator.close()
+  }
+
+  @Test
+  fun `link-visibility builds require link possession and are not listed to unauthorized users`(
+    @TempDir dir: File,
+  ) = testApplication {
+    val now = 1_700_000_000_000L
+    val adminToken = "b".repeat(40)
+    val fakeGithub =
+      object : SimulatorGithubClient {
+        val perms =
+          mapOf(
+            "yschimke" to RepoPermission.ADMIN,
+            "maintainer" to RepoPermission.MAINTAIN,
+            "reviewer" to RepoPermission.WRITE,
+            "reader" to RepoPermission.READ,
+            "outsider" to RepoPermission.NONE,
+          )
+
+        override fun repositoryPermission(
+          owner: String,
+          repo: String,
+          login: String,
+        ): RepoPermission? = perms[login]
+
+        override fun pullRequest(owner: String, repo: String, number: Int): PullRequestInfo =
+          PullRequestInfo(
+            number = number,
+            state = "open",
+            headSha = headSha,
+            closedAtEpochMillis = null,
+            isFork = false,
+          )
+      }
+    val registry = SimulatorAppRegistry(File(dir, "apps"))
+    val sessions = SimulatorSessions(registry, FakeSimulatorRuntime(), clock = { now })
+    val builds =
+      SimulatorBuildRegistry(File(dir, "sim-builds"), github = fakeGithub, clock = { now })
+    val simulator =
+      ServeSimulator(
+        registry = registry,
+        sessions = sessions,
+        embedTokens = SimulatorEmbedTokens.fromFile(File(dir, "embed-key")),
+        builds = builds,
+      )
+
+    application {
+      install(WebSockets)
+      routing {
+        val operator: (io.ktor.server.application.ApplicationCall) -> Boolean = { call ->
+          call.request.headers[SIMULATOR_ADMIN_HEADER] == adminToken
+        }
+        val signedIn: suspend (io.ktor.server.application.ApplicationCall) -> String? = { call ->
+          call.request.headers["X-Test-User"]
+        }
+        installSimulatorRoutes(
+          simulator = simulator,
+          isOperator = operator,
+          signedInActor = { call -> signedIn(call)?.let { "github:$it" } },
+          signIn = SimulatorSignIn("/auth/github/start", "/auth/logout"),
+        )
+        installSimulatorBuildRoutes(
+          simulator = simulator,
+          builds = builds,
+          oidcVerifier = null,
+          github = fakeGithub,
+          publicUrl = "https://sim.coo.ee",
+          webhookSecret = null,
+          isOperator = operator,
+          signedInLogin = signedIn,
+          signIn = SimulatorSignIn("/auth/github/start", "/auth/logout"),
+        )
+      }
+    }
+
+    val regResp =
+      client.put("/admin/sim/projects/yschimke/cadence") {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        contentType(ContentType.Application.Json)
+        setBody(
+          """{"repositoryId":1216284989,"ownerId":231923,"viewers":"link","allowPublicLinks":true}""",
+        )
+      }
+    assertEquals(HttpStatusCode.OK, regResp.status)
+
+    val createResp =
+      client.post(
+        "/api/sim/v1/builds?project=yschimke/cadence&pr=7&headSha=$headSha&visibility=link",
+      ) {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        setBody(SimulatorFixtures.phoneApk("ee.schimke.cadence"))
+      }
+    assertEquals(HttpStatusCode.Created, createResp.status, createResp.bodyAsText())
+    val buildId =
+      Json.parseToJsonElement(createResp.bodyAsText()).jsonObject["buildId"]!!.jsonPrimitive.content
+
+    // Direct access works by link possession (anonymous and unrelated signed-in accounts).
+    assertEquals(HttpStatusCode.OK, client.get("/b/$buildId").status)
+    assertEquals(
+      HttpStatusCode.OK,
+      client.get("/b/$buildId") { header("X-Test-User", "outsider") }.status,
+    )
+    assertEquals(
+      HttpStatusCode.Created,
+      client
+        .post("/api/sim/v1/builds/$buildId/sessions") {
+          header("X-Test-User", "outsider")
+          contentType(ContentType.Application.Json)
+          setBody("""{"mode":"phone"}""")
+        }
+        .status,
+    )
+
+    // Discovery routes (GET /api/sim/v1/builds and GET /) hide link-only builds from accounts
+    // without publisher authorization (including READ, which GitHub returns for public repos).
+    for (unauthorized in listOf("outsider", "reader", "reviewer")) {
+      val apiList = client.get("/api/sim/v1/builds") { header("X-Test-User", unauthorized) }
+      assertEquals(HttpStatusCode.OK, apiList.status)
+      assertEquals(
+        0,
+        Json.parseToJsonElement(apiList.bodyAsText()).jsonArray.size,
+        "$unauthorized must not discover link-only builds via /api/sim/v1/builds",
+      )
+      val indexHtml = client.get("/") { header("X-Test-User", unauthorized) }.bodyAsText()
+      assertTrue(
+        !indexHtml.contains(buildId),
+        "$unauthorized must not discover link-only builds via GET /",
+      )
+    }
+
+    // Maintainers/admins (project publishers) and operators can still discover the build.
+    for (authorized in listOf("maintainer", "yschimke")) {
+      val apiList = client.get("/api/sim/v1/builds") { header("X-Test-User", authorized) }
+      assertEquals(HttpStatusCode.OK, apiList.status)
+      assertEquals(1, Json.parseToJsonElement(apiList.bodyAsText()).jsonArray.size)
+      val indexHtml = client.get("/") { header("X-Test-User", authorized) }.bodyAsText()
+      assertTrue(indexHtml.contains(buildId))
+    }
+    val opList = client.get("/api/sim/v1/builds") { header(SIMULATOR_ADMIN_HEADER, adminToken) }
+    assertEquals(HttpStatusCode.OK, opList.status)
+    assertEquals(1, Json.parseToJsonElement(opList.bodyAsText()).jsonArray.size)
 
     simulator.close()
   }

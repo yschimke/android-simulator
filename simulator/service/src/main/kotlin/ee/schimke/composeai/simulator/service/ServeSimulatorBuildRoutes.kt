@@ -469,7 +469,7 @@ internal fun Route.installSimulatorBuildRoutes(
     val projectFilter = call.request.queryParameters["project"]?.trim()?.takeIf { it.isNotEmpty() }
     val visible =
       withContext(Dispatchers.IO) {
-        builds.listLiveBuilds(projectFilter).filter { builds.canView(it, login, operator) }
+        builds.listLiveBuilds(projectFilter).filter { builds.canList(it, login, operator) }
       }
     call.json(
       HttpStatusCode.OK,
@@ -622,7 +622,7 @@ internal fun Route.installSimulatorBuildRoutes(
               tier = s.tier.id,
               socketPath = "$SIMULATOR_API/sessions/${s.id}/ws",
               statusPath = "$SIMULATOR_API/sessions/${s.id}",
-              commandPath = "$SIMULATOR_API/sessions/${s.id}/command",
+              commandPath = "$SIMULATOR_API/sessions/${s.id}/commands",
               screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
               expiresAtEpochMillis = s.deadlineMillis,
               version = s.version,
