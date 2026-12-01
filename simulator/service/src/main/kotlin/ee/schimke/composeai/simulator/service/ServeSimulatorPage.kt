@@ -56,6 +56,7 @@ internal fun simulatorViewerBody(
     <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button">Run</button>
+    <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <button id="sim-stop" type="button" hidden>End</button>
     <span id="sim-remaining" class="muted"></span>
   </header>
@@ -162,6 +163,17 @@ private const val SIMULATOR_CSS =
 .bar strong{font-size:15px;margin-right:auto}
 button,select{font:inherit;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 12px;cursor:pointer}
 button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);border-color:var(--accent);color:#fff}
+.audio-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;color:var(--muted)}
+.audio-btn[hidden]{display:none}
+.audio-btn .ico{width:15px;height:15px;display:block;flex:none}
+.audio-btn .ico-on{display:none}.audio-btn.on .ico-on{display:block}.audio-btn.on .ico-off{display:none}
+.audio-btn.on{color:var(--accent);border-color:var(--accent)}
+.audio-btn.sounding:not(.on){color:var(--fg)}
+.audio-btn .eq{display:inline-flex;align-items:flex-end;gap:2px;height:12px;width:10px}
+.audio-btn .eq i{display:block;width:2px;height:2px;border-radius:1px;background:currentColor;opacity:.3;transition:height .12s ease-out,opacity .18s ease}
+.audio-btn.sounding .eq i{background:var(--accent);opacity:.72}
+.audio-btn.on.sounding .eq i{opacity:.95}
+@media (prefers-reduced-motion:reduce){.audio-btn .eq i{transition:none}}
 .muted{color:var(--muted);font-size:12px}
 .stage{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px;margin-bottom:12px}
 .stage progress{width:100%;height:8px}
@@ -219,8 +231,129 @@ private const val SIMULATOR_JS =
   };
 
   let ws = null, session = null, nextId = 1, lane = null, asleep = false;
+  let audioEnabled = false, audioCtx = null, audioDecayTimer = 0, audioTick = 0;
+  const audioSources = new Set();
+  const audioNextTimes = new Map();
+  const audioLevels = new Map();
   const pending = new Map();
   const screens = new Map();
+
+  function stopAudioNodes() {
+    audioSources.forEach((src) => { try { src.stop(); } catch (_) {} });
+    audioSources.clear();
+    audioNextTimes.clear();
+  }
+
+  function updateAudioUi() {
+    const btn = ${'$'}('sim-audio');
+    if (!btn) return;
+    const now = Date.now();
+    let maxLevel = 0, playing = false;
+    audioLevels.forEach((v, k) => {
+      if (now - v.at > 700) { audioLevels.delete(k); return; }
+      if (v.playing) playing = true;
+      if (v.level > maxLevel) maxLevel = v.level;
+    });
+    const sounding = playing && maxLevel > 0.015;
+    btn.classList.toggle('on', audioEnabled);
+    btn.classList.toggle('sounding', sounding);
+    btn.setAttribute('aria-pressed', audioEnabled ? 'true' : 'false');
+    const label = audioEnabled
+      ? 'Mute sound'
+      : (sounding ? 'Unmute sound (audio playing)' : 'Unmute sound');
+    btn.setAttribute('aria-label', label);
+    btn.title = audioEnabled
+      ? 'Sound on — click to mute'
+      : (sounding ? 'Audio playing (muted) — click to unmute' : 'Sound muted — click to unmute');
+    const bars = btn.querySelectorAll('.eq i');
+    if (bars.length === 3) {
+      if (!sounding) {
+        bars[0].style.height = '2px'; bars[1].style.height = '2px'; bars[2].style.height = '2px';
+      } else {
+        audioTick++;
+        const weights = [
+          0.62 + 0.35 * Math.sin(audioTick * 1.1),
+          0.95 + 0.15 * Math.cos(audioTick * 0.9),
+          0.55 + 0.4 * Math.sin(audioTick * 1.5 + 1.4),
+        ];
+        for (let i = 0; i < 3; i++) {
+          const h = Math.max(3, Math.min(12, Math.round(2 + maxLevel * 10 * weights[i])));
+          bars[i].style.height = h + 'px';
+        }
+      }
+    }
+  }
+
+  function toggleAudio() {
+    audioEnabled = !audioEnabled;
+    if (audioEnabled) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && !audioCtx) {
+        try { audioCtx = new AC(); } catch (_) { audioCtx = null; }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      audioNextTimes.clear();
+      send({ type: 'audio', enabled: true });
+    } else {
+      stopAudioNodes();
+      send({ type: 'audio', enabled: false });
+    }
+    updateAudioUi();
+  }
+
+  function schedulePcm16(device, pcmView, sampleRate, channels) {
+    if (!audioEnabled || !audioCtx || !pcmView || pcmView.byteLength < 2) return;
+    const ch = Math.max(1, Math.min(2, channels || 2));
+    const rate = Math.max(8000, Math.min(192000, sampleRate || 44100));
+    const frames = Math.floor(pcmView.byteLength / (ch * 2));
+    if (frames <= 0) return;
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    const buf = audioCtx.createBuffer(ch, frames, rate);
+    for (let c = 0; c < ch; c++) {
+      const dst = buf.getChannelData(c);
+      for (let f = 0; f < frames; f++) {
+        dst[f] = pcmView.getInt16((f * ch + c) * 2, true) / 32768;
+      }
+    }
+    const now = audioCtx.currentTime;
+    const key = device || 'phone';
+    let next = audioNextTimes.get(key) || 0;
+    if (next < now + 0.015) next = now + 0.08;
+    if (next > now + 0.45) return;
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioCtx.destination);
+    src.onended = () => audioSources.delete(src);
+    audioSources.add(src);
+    src.start(next);
+    audioNextTimes.set(key, next + buf.duration);
+  }
+
+  function onAudioPacket(m, pcmView) {
+    const dev = m.device || 'phone';
+    audioLevels.set(dev, {
+      playing: !!m.playing,
+      level: typeof m.level === 'number' ? m.level : 0,
+      at: Date.now(),
+    });
+    clearTimeout(audioDecayTimer);
+    audioDecayTimer = setTimeout(updateAudioUi, 750);
+    updateAudioUi();
+    if (audioEnabled && pcmView && pcmView.byteLength >= 2) {
+      schedulePcm16(dev, pcmView, m.sampleRate, m.channels);
+    }
+  }
+
+  function base64ToDataView(b64) {
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new DataView(bytes.buffer);
+    } catch (_) { return null; }
+  }
 
   const headers = () => {
     const h = { 'Content-Type': 'application/json' };
@@ -288,7 +421,8 @@ private const val SIMULATOR_JS =
       return;
     }
     session = body;
-    ${'$'}('sim-start').hidden = true; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
+    audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
+    ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
     ${'$'}('sim-stage').hidden = false;
     connect();
   }
@@ -301,7 +435,8 @@ private const val SIMULATOR_JS =
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true });
+      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true });
+      if (audioEnabled) send({ type: 'audio', enabled: true });
     };
     ws.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) { onBinaryFrame(e.data); return; }
@@ -336,6 +471,10 @@ private const val SIMULATOR_JS =
     if (buf.byteLength < 2 + metaLen) return;
     let m;
     try { m = JSON.parse(utf8.decode(new Uint8Array(buf, 2, metaLen))); } catch (_) { return; }
+    if (m.type === 'audio') {
+      onAudioPacket(m, new DataView(buf, 2 + metaLen));
+      return;
+    }
     const s = screens.get(m.device);
     if (!s) { ackFrame(m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
@@ -362,6 +501,7 @@ private const val SIMULATOR_JS =
         ${'$'}('sim-devices').classList.toggle('asleep', m.stage === 'paused' || m.stage === 'hibernated');
         ${'$'}('sim-devices').dataset.label = m.label;
         asleep = m.stage === 'paused' || m.stage === 'hibernated';
+        if (asleep) { stopAudioNodes(); audioLevels.clear(); updateAudioUi(); }
         ${'$'}('sim-stage-label').textContent = m.label;
         ${'$'}('sim-progress').value = m.step; ${'$'}('sim-progress').max = m.steps;
         ${'$'}('sim-stage-elapsed').textContent = Math.round(m.elapsedMillis / 1000) + ' s';
@@ -370,6 +510,11 @@ private const val SIMULATOR_JS =
         break;
       }
       case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'audio': {
+        const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
+        onAudioPacket(m, view);
+        break;
+      }
       case 'frame': {
         const s = screens.get(m.device); if (!s) { ackFrame(m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
@@ -546,8 +691,9 @@ private const val SIMULATOR_JS =
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); ${'$'}('sim-remaining').textContent = '';
+    audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
-    ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
+    ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     ${'$'}('sim-start').textContent = 'Run again'; ${'$'}('sim-stage').hidden = true;
     setModes(Array.from(${'$'}('sim-mode').options).map((o) => o.value));
     setVersions(Array.from(${'$'}('sim-version').options).map((o) => o.value));
@@ -563,12 +709,17 @@ private const val SIMULATOR_JS =
     ended({ stage: 'closed', reason: 'You ended the session.' });
   }
 
-  document.addEventListener('visibilitychange', () => send({ type: 'visibility', visible: !document.hidden }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { stopAudioNodes(); audioLevels.clear(); updateAudioUi(); }
+    send({ type: 'visibility', visible: !document.hidden });
+  });
   // Leaving the page ends the session at once rather than after the server's reconnect grace.
   window.addEventListener('pagehide', () => {
+    stopAudioNodes();
     if (session) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
   });
   ${'$'}('sim-start').onclick = start;
+  ${'$'}('sim-audio').onclick = toggleAudio;
   ${'$'}('sim-stop').onclick = stop;
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only

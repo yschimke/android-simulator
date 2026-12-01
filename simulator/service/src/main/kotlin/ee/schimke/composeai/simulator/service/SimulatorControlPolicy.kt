@@ -407,6 +407,11 @@ object SimulatorControlPolicy {
           ),
           devices = setOf(SimulatorDevice.WATCH),
         ),
+      "audio" to
+        Spec(
+          Tier.VIEWER,
+          mapOf("volume" to Arg.Whole(0, 30), "mute" to Arg.Flag),
+        ),
       // App and device state: an operator's, or an agent's testing the app.
       "notification" to
         Spec(
@@ -585,6 +590,8 @@ object SimulatorControlPolicy {
       "entry",
       "cache",
       "command",
+      "ffmpeg",
+      "recording",
     )
 
   /**

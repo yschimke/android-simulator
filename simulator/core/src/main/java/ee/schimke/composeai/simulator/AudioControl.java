@@ -7,6 +7,7 @@ import ee.schimke.composeai.simulator.media.HostAudio;
 import ee.schimke.composeai.simulator.media.HostCodecs;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -15,7 +16,7 @@ import org.json.JSONObject;
 /**
  * The control channel's {@code audio} command: inspects playback state, signal levels (RMS/peak
  * dBFS, frames written/played, active tracks and output devices), toggles mute, adjusts media
- * volume, and starts or stops WAV recording of the simulator's rendered audio.
+ * volume, starts or stops WAV recording, and serves incremental PCM pulls for remote/web viewers.
  */
 public final class AudioControl {
 
@@ -23,6 +24,24 @@ public final class AudioControl {
 
   public static JSONObject command(Application app, JSONObject c) throws JSONException {
     HostAudio host = HostAudio.get();
+    if (c.optBoolean("pull", false)) {
+      long sinceSeq = c.optLong("sinceSeq", -1L);
+      boolean wantPcm = c.optBoolean("pcm", false);
+      int maxBytes = Math.max(4096, Math.min(262_144, c.optInt("maxBytes", 65_536)));
+      HostAudio.StreamPull pull = host.pullStream(sinceSeq, wantPcm, maxBytes);
+      Protocol.Json out =
+          new Protocol.Json()
+              .put("playing", pull.playing())
+              .put("level", Math.round(pull.level() * 1000.0) / 1000.0)
+              .put("seq", pull.seq())
+              .put("sampleRate", pull.sampleRate())
+              .put("channels", pull.channels());
+      if (pull.pcm16().length > 0) {
+        out.put("pcmBase64", Base64.getEncoder().encodeToString(pull.pcm16()));
+      }
+      return out.object();
+    }
+
     AudioManager audio = app.getSystemService(AudioManager.class);
 
     if (c.has("mute")) {

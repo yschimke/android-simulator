@@ -95,6 +95,7 @@ internal class FakeSimulatorRuntime(
   val processes = CopyOnWriteArrayList<Process>()
   /** An answer to give instead of the default, by command name. */
   val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
+  @Volatile var onAudio: ((SimulatorDevice, JsonObject) -> JsonObject?)? = null
   var bootEvents: Boolean = true
   /** Commands the simulator refuses, by name, with its message. */
   val failing = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -120,6 +121,11 @@ internal class FakeSimulatorRuntime(
       commands += Sent(launch.sessionId, device, command)
       val cmd = (command["cmd"] as JsonPrimitive).content
       failing[cmd]?.let { throw SimulatorCommandException(it) }
+      if (cmd == "audio") {
+        onAudio?.invoke(device, command)?.let {
+          return it
+        }
+      }
       answers[cmd]?.let {
         return it
       }

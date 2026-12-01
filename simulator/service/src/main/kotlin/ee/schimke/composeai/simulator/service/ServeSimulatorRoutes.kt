@@ -957,7 +957,10 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
   val clientBinary = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientJpeg = java.util.concurrent.atomic.AtomicBoolean(false)
   val clientAck = java.util.concurrent.atomic.AtomicBoolean(false)
+  val clientAudio = java.util.concurrent.atomic.AtomicBoolean(false)
+  val audioEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
   val frameWake = Channel<Unit>(Channel.CONFLATED)
+  val audioWake = Channel<Unit>(Channel.CONFLATED)
   val commands = SocketCommandQueue()
   val ackLock = Any()
   val unacked = ArrayDeque<Long>()
@@ -978,6 +981,72 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
         }
       }
       launch {
+        val audioSeq = HashMap<SimulatorDevice, Long>()
+        val lastPlaying = HashMap<SimulatorDevice, Boolean>()
+        val lastLevel = HashMap<SimulatorDevice, Double>()
+        var wasEnabled = false
+        while (isActive) {
+          val stage = session.stage
+          if (stage.ended) break
+          if (
+            clientAudio.get() &&
+              stage == SimulatorStage.LIVE &&
+              visible.get() &&
+              session.supportsAudio
+          ) {
+            val enabled = audioEnabled.get()
+            if (enabled != wasEnabled) {
+              // Anchor at the live tail when unmuting so the browser hears live audio rather than
+              // replaying stale buffered seconds.
+              audioSeq.clear()
+              wasEnabled = enabled
+            }
+            var anyPlaying = false
+            for (device in session.devices) {
+              val since = if (enabled) audioSeq[device] ?: -1L else -1L
+              val chunk =
+                withContext(Dispatchers.IO) {
+                  runCatching { sessions.audio(session, device, since, wantPcm = enabled) }
+                    .getOrNull()
+                } ?: continue
+              audioSeq[device] = chunk.seq
+              if (chunk.playing) anyPlaying = true
+              val prevPlaying = lastPlaying[device] ?: false
+              val prevLevel = lastLevel[device] ?: 0.0
+              if (enabled && chunk.pcm16.isNotEmpty()) {
+                if (clientBinary.get()) {
+                  send(Frame.Binary(true, binaryAudioPacket(chunk)))
+                } else {
+                  send(Frame.Text(audioMessage(chunk, includePcm = true)))
+                }
+                lastPlaying[device] = chunk.playing
+                lastLevel[device] = chunk.level
+              } else if (
+                chunk.playing ||
+                  chunk.playing != prevPlaying ||
+                  kotlin.math.abs(chunk.level - prevLevel) >= 0.01
+              ) {
+                send(Frame.Text(audioMessage(chunk, includePcm = false)))
+                lastPlaying[device] = chunk.playing
+                lastLevel[device] = chunk.level
+              }
+            }
+            val waitMs =
+              when {
+                enabled && anyPlaying -> AUDIO_STREAM_INTERVAL_MILLIS
+                enabled -> AUDIO_IDLE_UNMUTED_INTERVAL_MILLIS
+                anyPlaying -> AUDIO_LEVEL_INTERVAL_MILLIS
+                else -> AUDIO_IDLE_MUTED_INTERVAL_MILLIS
+              }
+            withTimeoutOrNull(waitMs) { audioWake.receive() }
+          } else {
+            wasEnabled = false
+            audioSeq.clear()
+            withTimeoutOrNull(250) { audioWake.receive() }
+          }
+        }
+      }
+      launch {
         var lastStage: SimulatorStage? = null
         var sentAt = 0L
         val sent = HashMap<SimulatorDevice, Long>()
@@ -993,6 +1062,7 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             if (stage == SimulatorStage.LIVE && lastStage != SimulatorStage.PAUSED) {
               send(Frame.Text(laneMessage(session)))
               wantFrame.set(true)
+              audioWake.trySend(Unit)
             }
             lastStage = stage
             sentAt = tickStart
@@ -1064,6 +1134,10 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             if ((message["ack"] as? JsonPrimitive)?.booleanOrNull == true) {
               clientAck.set(true)
             }
+            if ((message["audio"] as? JsonPrimitive)?.booleanOrNull == true) {
+              clientAudio.set(true)
+              audioWake.trySend(Unit)
+            }
             val codecs = runCatching {
               message["codecs"]?.jsonArray?.mapNotNull { it as? JsonPrimitive }
             }
@@ -1072,6 +1146,12 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               .orEmpty()
             if ("jpeg" in codecs) clientJpeg.set(true)
             frameWake.trySend(Unit)
+          }
+          "audio" -> {
+            val enabled = (message["enabled"] as? JsonPrimitive)?.booleanOrNull ?: continue
+            clientAudio.set(true)
+            audioEnabled.set(enabled)
+            audioWake.trySend(Unit)
           }
           "frameAck" -> {
             val ackSeq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue
@@ -1099,12 +1179,14 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               if (now) {
                 wantFrame.set(true)
                 frameWake.trySend(Unit)
+                audioWake.trySend(Unit)
               }
             }
           }
           "wake" -> {
             withContext(Dispatchers.IO) { sessions.wake(session) }
             frameWake.trySend(Unit)
+            audioWake.trySend(Unit)
           }
           "requestFrame" -> {
             wantFrame.set(true)
@@ -1123,11 +1205,16 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
     events.close()
     commands.close()
     frameWake.close()
+    audioWake.close()
     sessions.detach(session, wasVisible = visible.get())
   }
 }
 
 private const val FRAME_ACK_TIMEOUT_MILLIS = 800L
+private const val AUDIO_STREAM_INTERVAL_MILLIS = 60L
+private const val AUDIO_IDLE_UNMUTED_INTERVAL_MILLIS = 250L
+private const val AUDIO_LEVEL_INTERVAL_MILLIS = 150L
+private const val AUDIO_IDLE_MUTED_INTERVAL_MILLIS = 500L
 
 /**
  * Ordered per-socket command queue that never blocks the WebSocket reader and coalesces consecutive
@@ -1262,6 +1349,48 @@ internal fun binaryFramePacket(frame: SimulatorSessions.Frame): ByteArray {
   System.arraycopy(payload, 0, out, 2 + header.size, payload.size)
   return out
 }
+
+/**
+ * Binary WebSocket audio packet: 2-byte big-endian UTF-8 JSON header length, followed by the header
+ * JSON (`type: "audio"`, `device`, `seq`, `sampleRate`, `channels`, `playing`, `level`), followed
+ * by raw 16-bit signed little-endian interleaved PCM bytes.
+ */
+internal fun binaryAudioPacket(chunk: SimulatorSessions.AudioChunk): ByteArray {
+  val header = buildJsonObject {
+    put("type", "audio")
+    put("device", chunk.device.id)
+    put("seq", chunk.seq)
+    put("sampleRate", chunk.sampleRate)
+    put("channels", chunk.channels)
+    put("playing", chunk.playing)
+    put("level", chunk.level)
+  }
+    .toString()
+    .toByteArray(Charsets.UTF_8)
+  val payload = chunk.pcm16
+  val out = ByteArray(2 + header.size + payload.size)
+  out[0] = ((header.size ushr 8) and 0xFF).toByte()
+  out[1] = (header.size and 0xFF).toByte()
+  System.arraycopy(header, 0, out, 2, header.size)
+  System.arraycopy(payload, 0, out, 2 + header.size, payload.size)
+  return out
+}
+
+private fun audioMessage(chunk: SimulatorSessions.AudioChunk, includePcm: Boolean): String =
+  buildJsonObject {
+    put("type", "audio")
+    put("device", chunk.device.id)
+    put("seq", chunk.seq)
+    put("sampleRate", chunk.sampleRate)
+    put("channels", chunk.channels)
+    put("playing", chunk.playing)
+    put("level", chunk.level)
+    if (includePcm) {
+      val b64 = chunk.pcmBase64 ?: java.util.Base64.getEncoder().encodeToString(chunk.pcm16)
+      if (b64.isNotEmpty()) put("pcmBase64", b64)
+    }
+  }
+  .toString()
 
 private fun kotlinx.coroutines.Job.cancelChildren() = children.forEach { it.cancel() }
 

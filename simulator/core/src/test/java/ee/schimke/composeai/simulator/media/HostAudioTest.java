@@ -222,6 +222,154 @@ public class HostAudioTest {
     }
   }
 
+  @Test
+  public void streamPullPlaysPrebufferedPcmOnlyWhenPlayingAndMixesConcurrentTracks() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    // Headless/muted host audio still streams played PCM & live level for remote web viewers.
+    HostAudio audio = new HostAudio(clock::get, false);
+    audio.setStreamVolumeGain(0.5f);
+    HostAudio.Track track1 = audio.openTrack("music", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] chunk1 = sinePcm16(44_100, 2, 440.0, 4_410); // 100 ms
+
+    // Prebuffering before play() must NOT leak PCM or show playing level yet.
+    track1.writeBytes(chunk1, 0, chunk1.length, false);
+    HostAudio.StreamPull prebufPull = audio.pullStream(0, true, 65_536);
+    assertFalse(prebufPull.playing());
+    assertEquals(0.0, prebufPull.level(), 1e-6);
+    assertEquals(0, prebufPull.pcm16().length);
+
+    // Start playback and advance 50 ms: muted level-only pull reports active level with 0 PCM.
+    track1.play();
+    clock.addAndGet(50_000_000L);
+    HostAudio.StreamPull mutedPull = audio.pullStream(-1, false, 65_536);
+    assertTrue(mutedPull.playing());
+    assertTrue("live level reflects signal, was " + mutedPull.level(), mutedPull.level() > 0.3);
+    assertEquals(0, mutedPull.pcm16().length);
+    assertEquals(1, mutedPull.seq());
+
+    // Initial unmute (sinceSeq < 0) anchors at live tail without replaying old chunks.
+    HostAudio.StreamPull anchor = audio.pullStream(-1, true, 65_536);
+    assertEquals(0, anchor.pcm16().length);
+    assertEquals(1, anchor.seq());
+
+    // Start a second concurrent track (SFX) and advance 50 ms: both tracks must be MIXED into one
+    // 50 ms slice (2205 stereo frames = 8820 bytes), NOT concatenated into 100 ms (17640 bytes).
+    HostAudio.Track track2 = audio.openTrack("sfx", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] sfx = sinePcm16(44_100, 2, 880.0, 2_205); // 50 ms
+    track2.play();
+    track2.writeBytes(sfx, 0, sfx.length, false);
+    clock.addAndGet(50_000_000L);
+
+    HostAudio.StreamPull mixedPull = audio.pullStream(anchor.seq(), true, 65_536);
+    assertEquals(2, mixedPull.seq());
+    assertEquals(44_100, mixedPull.sampleRate());
+    assertEquals(2, mixedPull.channels());
+    assertEquals("concurrent 50 ms tracks mix to 50 ms (not 100 ms)", 2_205 * 4, mixedPull.pcm16().length);
+
+    // Pause both tracks and write while paused: no PCM streams while paused, and level settles to 0.
+    track1.pause();
+    track2.pause();
+    track1.writeBytes(sfx, 0, sfx.length, false);
+    clock.addAndGet(50_000_000L);
+    HostAudio.StreamPull pausedPull = audio.pullStream(mixedPull.seq(), true, 65_536);
+    assertFalse(pausedPull.playing());
+    assertEquals(0.0, pausedPull.level(), 1e-6);
+    assertEquals(0, pausedPull.pcm16().length);
+
+    // Flushing while paused discards buffered audio so resuming does not play it.
+    track1.flush();
+    track1.play();
+    clock.addAndGet(500_000_000L);
+    HostAudio.StreamPull afterFlush = audio.pullStream(pausedPull.seq(), true, 65_536);
+    assertEquals(0, afterFlush.pcm16().length);
+    assertEquals(0.0, afterFlush.level(), 1e-6);
+    track1.release();
+    track2.release();
+  }
+
+  @Test
+  public void streamPullResamplesByPlaybackSpeed() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track track =
+        audio.openTrack("fast", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 44_100);
+    // Write 300 ms of source audio (13,230 frames).
+    byte[] source = sinePcm16(44_100, 2, 440.0, 13_230);
+    track.writeBytes(source, 0, source.length, false);
+    track.setPlaybackSpeed(2.0f);
+    track.play();
+
+    // Advance 60 ms wall time at 2x speed: 120 ms of source frames played, resampled to 60 ms PCM.
+    clock.addAndGet(60_000_000L);
+    HostAudio.StreamPull fastPull = audio.pullStream(0, true, 65_536);
+    assertEquals(44_100, fastPull.sampleRate());
+    assertEquals(2, fastPull.channels());
+    assertEquals("60 ms wall time at 2x streams 60 ms PCM", 2_646 * 4, fastPull.pcm16().length);
+
+    // Switch to 0.5x speed and advance 60 ms wall time: 30 ms of source frames resampled to 60 ms.
+    track.setPlaybackSpeed(0.5f);
+    clock.addAndGet(60_000_000L);
+    HostAudio.StreamPull slowPull = audio.pullStream(fastPull.seq(), true, 65_536);
+    assertEquals("60 ms wall time at 0.5x streams 60 ms PCM", 2_646 * 4, slowPull.pcm16().length);
+    track.release();
+  }
+
+  @Test
+  public void streamPullPreservesPlayedClipAcrossStop() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track track =
+        audio.openTrack("click", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    // Write 100 ms, play for 50 ms, then stop and release before any viewer pulls.
+    byte[] clip = sinePcm16(44_100, 2, 660.0, 4_410);
+    track.writeBytes(clip, 0, clip.length, false);
+    track.play();
+    clock.addAndGet(50_000_000L);
+    track.stop();
+    track.release();
+
+    // Viewer pulling after stop/release still receives the 50 ms that played, not the unplayed tail.
+    HostAudio.StreamPull pull = audio.pullStream(0, true, 65_536);
+    assertEquals(2_205 * 4, pull.pcm16().length);
+  }
+
+  @Test
+  public void streamPullPreservesSequentialTrackOffsetsBetweenPolls() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track trackA =
+        audio.openTrack("first", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    HostAudio.Track trackB =
+        audio.openTrack("second", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] toneA = sinePcm16(44_100, 2, 440.0, 2_205); // 50 ms
+    byte[] toneB = sinePcm16(44_100, 2, 880.0, 2_205); // 50 ms
+
+    // Play track A for 50 ms and pause, then play track B for 50 ms before a single pull.
+    trackA.writeBytes(toneA, 0, toneA.length, false);
+    trackA.play();
+    clock.addAndGet(50_000_000L);
+    trackA.pause();
+
+    trackB.writeBytes(toneB, 0, toneB.length, false);
+    trackB.play();
+    clock.addAndGet(50_000_000L);
+
+    HostAudio.StreamPull pull = audio.pullStream(0, true, 65_536);
+    assertEquals(
+        "sequential 50 ms clips between pulls produce 100 ms total",
+        4_410 * 4,
+        pull.pcm16().length);
+    // First half matches track A and second half matches track B without overlapping.
+    byte[] firstHalf = new byte[toneA.length];
+    byte[] secondHalf = new byte[toneB.length];
+    System.arraycopy(pull.pcm16(), 0, firstHalf, 0, toneA.length);
+    System.arraycopy(pull.pcm16(), toneA.length, secondHalf, 0, toneB.length);
+    org.junit.Assert.assertArrayEquals(toneA, firstHalf);
+    org.junit.Assert.assertArrayEquals(toneB, secondHalf);
+    trackA.release();
+    trackB.release();
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {
