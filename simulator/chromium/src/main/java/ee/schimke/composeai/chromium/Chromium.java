@@ -136,16 +136,25 @@ public final class Chromium implements AutoCloseable {
 
   /**
    * Starts [binary] and connects to its DevTools; headless when [headless] (always, for a {@code
-   * chrome-headless-shell}). One that exits blaming its sandbox is started once more without it.
+   * chrome-headless-shell}). One that exits before it opens DevTools is started once more: without
+   * its sandbox when it blamed the sandbox, else as before, since a start can die of a passing
+   * cause (a busy machine's GPU or shared-memory setup) and an exit leaves nothing behind. One that
+   * hangs past {@link #START_TIMEOUT_MS} is not tried again.
    */
   public static Chromium launch(File binary, boolean headless) throws Exception {
     boolean noSandbox = sandboxUnavailable();
     try {
       return launch(binary, headless, noSandbox);
-    } catch (IllegalStateException e) {
+    } catch (Exited e) {
       String message = String.valueOf(e.getMessage()).toLowerCase(Locale.ROOT);
-      if (noSandbox || !message.contains("sandbox")) throw e;
-      return launch(binary, headless, true);
+      return launch(binary, headless, noSandbox || message.contains("sandbox"));
+    }
+  }
+
+  /** Chromium exited before it opened DevTools: {@link #launch(File, boolean)} tries once more. */
+  private static final class Exited extends IllegalStateException {
+    Exited(String message) {
+      super(message);
     }
   }
 
@@ -245,7 +254,7 @@ public final class Chromium implements AutoCloseable {
         return "ws://127.0.0.1:" + lines.get(0).trim() + lines.get(1).trim();
       }
       if (!process.isAlive()) {
-        throw new IllegalStateException(
+        throw new Exited(
             "Chromium " + binary + " exited (" + process.exitValue() + "): " + tail(log));
       }
       if (System.nanoTime() > deadline) {
