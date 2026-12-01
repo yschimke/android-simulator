@@ -1,12 +1,46 @@
 name: Publish simulator build
 
-# Reusable workflow: builds a PR's debug APK(s) and publishes an ephemeral test build to sim.coo.ee
-# (or another simulator-service host), posting or updating a sticky `<!-- sim-build -->` PR comment
-# with a link to run the app in the browser and a checkbox (`- [ ] Publish simulator build`) to
-# trigger or re-run builds. Pair with `sim-publish-comment.yml` on `pull_request` (`opened`) to post
-# the initial unchecked checkbox on new same-repo PRs.
+# Reusable workflow: single import for PR simulator builds on sim.coo.ee.
+#
+#   - On `pull_request` (`opened`, same-repo): posts a sticky `<!-- sim-build -->` comment with an
+#     unchecked `- [ ] Publish simulator build (maintainers only)` checkbox (`issues: write` only).
+#   - On `issue_comment` (`edited` checkbox click, or `created` `/sim publish`) or
+#     `workflow_dispatch`: resets the checkbox, verifies maintainer permission, builds the PR's
+#     debug APK(s), publishes to sim.coo.ee via OIDC, and updates the sticky comment.
+#
+# Minimal caller (`.github/workflows/sim-publish.yml`):
+#
+#   name: Publish simulator build
+#   on:
+#     pull_request:
+#       types: [opened]
+#     issue_comment:
+#       types: [created, edited]
+#     workflow_dispatch:
+#       inputs:
+#         pr:
+#           description: Pull request number to build and publish.
+#           type: string
+#           required: true
+#   permissions: {}
+#   jobs:
+#     publish:
+#       if: >-
+#         github.event_name == 'workflow_dispatch' ||
+#         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'release-please--')) ||
+#         (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && (startsWith(github.event.comment.body, '<!-- sim-build -->') || startsWith(github.event.comment.body, '/sim publish')))
+#       permissions:
+#         contents: read
+#         id-token: write
+#         pull-requests: write
+#         issues: write
+#       uses: yschimke/android-simulator/.github/workflows/sim-publish.yml@v0.14.0
+#       with:
+#         build: ./gradlew :app:assembleDebug --stacktrace
+#         phone-apk: app/build/outputs/apk/debug/app-debug.apk
 #
 # Security boundary: never runs PR code beside an OIDC token:
+#   0. comment (pull_request opened, same-repo, issues: write only): posts the unchecked checkbox.
 #   1. resolve (default branch, read-only + sticky comment update): validates the checkbox edit (or
 #      `/sim publish` comment / `workflow_dispatch`), resets the checkbox, verifies maintainer
 #      permission, fixes the exact PR head SHA, and rejects fork PRs unless opted in.
@@ -26,7 +60,7 @@ on:
         type: string
         default: https://sim.coo.ee
       pr:
-        description: Pull request number (required for workflow_dispatch; auto-detected for issue_comment).
+        description: Pull request number (auto-detected from workflow_dispatch inputs or issue_comment).
         type: string
         default: ''
       build:
@@ -77,8 +111,67 @@ on:
 permissions: {}
 
 jobs:
+  comment:
+    name: Post simulator build checkbox
+    if: >-
+      ${{
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        !startsWith(github.head_ref, 'release-please--')
+      }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Post sticky checkbox comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+            | head -n 1 || true)"
+          if [ -n "$existing_id" ]; then
+            echo "Sticky <!-- sim-build --> comment $existing_id already exists on PR #$PR."
+            exit 0
+          fi
+
+          body="$(cat <<'EOF'
+          <!-- sim-build -->
+          **Simulator build**
+          - [ ] Publish simulator build (maintainers only)
+          EOF
+          )"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          echo "Posted sticky simulator build checkbox comment on PR #$PR."
+
   resolve:
     name: Resolve PR and permissions
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request != null &&
+          (
+            (
+              github.event.action == 'edited' &&
+              github.event.comment.user.type == 'Bot' &&
+              startsWith(github.event.comment.body, '<!-- sim-build -->') &&
+              contains(github.event.changes.body.from, '- [ ] Publish simulator build') &&
+              (
+                contains(github.event.comment.body, '- [x] Publish simulator build') ||
+                contains(github.event.comment.body, '- [X] Publish simulator build')
+              )
+            ) ||
+            (
+              github.event.action == 'created' &&
+              startsWith(github.event.comment.body, '/sim publish')
+            )
+          )
+        )
+      }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -98,7 +191,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action || '' }}
           ACTOR: ${{ github.actor }}
-          INPUT_PR: ${{ inputs.pr }}
+          INPUT_PR: ${{ inputs.pr || github.event.inputs.pr || '' }}
           ISSUE_PR: ${{ github.event.issue.pull_request != null && github.event.issue.number || '' }}
           COMMENT_ID: ${{ github.event.comment.id || '' }}
           COMMENT_USER_LOGIN: ${{ github.event.comment.user.login || '' }}
