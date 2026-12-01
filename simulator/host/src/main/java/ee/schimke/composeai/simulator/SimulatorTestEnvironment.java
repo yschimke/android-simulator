@@ -277,14 +277,18 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
    * phone-sim}, "Simulated Phone") rather than Robolectric's {@code robolectric}, so an app that
    * labels what it sends with the device it runs on tells the two apart, as Horologist's Data
    * Layer sample does with {@code Build.DEVICE}. {@code Build.FINGERPRINT} stays {@code
-   * --fingerprint}'s.
+   * --fingerprint}'s, and an explicit {@code --model} keeps {@code Build.MODEL}.
    */
   static void pairedDevice() {
     if (!DataLayerLink.enabled()) return;
     String node = System.getProperty(DataLayerLink.NODE_PROPERTY);
     String name = System.getProperty(DataLayerLink.NAME_PROPERTY);
     if (node != null && !node.isEmpty()) ShadowBuild.setDevice(node);
-    if (name != null && !name.isEmpty()) ShadowBuild.setModel(name);
+    // An explicit --model wins over the paired node's display name.
+    String model = System.getProperty(MODEL_PROPERTY);
+    if (name != null && !name.isEmpty() && (model == null || model.isEmpty())) {
+      ShadowBuild.setModel(name);
+    }
   }
 
   /** Installs the providers immediately before the application's {@code onCreate()}. */
