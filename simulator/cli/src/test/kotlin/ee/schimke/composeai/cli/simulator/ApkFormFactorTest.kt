@@ -217,6 +217,26 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `--screen-size sizes the display in pixels`() {
+    assertEquals(
+      "420dpi-1080x2400",
+      AndroidSimulatorCommand.withScreenSize("w411dp-h914dp-420dpi", "1080x2400"),
+    )
+    // Ahead of the version, where Robolectric's qualifier order puts the screen dimension.
+    assertEquals(
+      "en-port-420dpi-1080x2400-v35",
+      AndroidSimulatorCommand.withScreenSize(
+        "en-w411dp-h914dp-port-420dpi-720x1280-v35",
+        "1080x2400",
+      ),
+    )
+    assertEquals(
+      Triple(1080, 2400, 420),
+      AndroidSimulatorCommand.displayPixels("420dpi-1080x2400"),
+    )
+  }
+
+  @Test
   fun `form factors are named for the flag`() {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
     assertEquals(null, ApkFormFactor.byId("tv"))

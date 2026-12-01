@@ -4182,9 +4182,12 @@ goldens after it, so AndroidX screenshot suites run with `--sdk 35 --model sdk_g
 --qualifiers w411dp-h914dp-420dpi --screen-size 1080x2400` (an API 35 emulator's model, density
 and screen) to match their `*_emulator.png` goldens.
 
-`--screen-size <WxH>` sets the default display's exact pixels. Qualifiers size it in whole dp,
-and a screen that isn't a whole number of dp comes out short: `w411dp-h914dp-420dpi` is 1078x2399,
-where the emulator's 1080x2400 is 411.4x914.3dp.
+`--screen-size <WxH>` sizes the display in exact pixels. Qualifiers size it in whole dp, and a
+screen that isn't a whole number of dp comes out short: `w411dp-h914dp-420dpi` is 1078x2399, where
+the emulator's 1080x2400 is 411.4x914.3dp. It replaces the qualifiers' `wNdp` and `hNdp` with
+Robolectric's `WxH` pixel qualifier, which Robolectric derives the dp from, so the display, the
+window and every `Resources`' metrics agree, through configuration changes too. `--qualifiers
+420dpi-1080x2400` says the same.
 
 The shared storage is mounted, as on a device: `Environment.getExternalStorageState()` and
 `getExternalStorageState(File)` for the shared storage and the app's own external directories

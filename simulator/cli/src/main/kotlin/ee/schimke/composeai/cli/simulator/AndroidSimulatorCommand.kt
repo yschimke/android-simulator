@@ -953,6 +953,9 @@ class AndroidSimulatorCommand(
           "--device sets the display; drop --qualifiers, or send the qualifiers command after launch",
         )
       }
+      if (args.flagValue("--screen-size") != null) {
+        fail("--device sets the display; drop --screen-size, or size it with wm size after launch")
+      }
     }
     val network = args.flagValue("--network")
     if (network != null) {
@@ -1200,17 +1203,24 @@ class AndroidSimulatorCommand(
             SimulatorRuntimeSupport.MAX_SDK,
           ),
         qualifiers =
-          args.flagValue("--qualifiers")
-            ?: when {
-              deskClock && device == null ->
-                if (stillFile != null) DeskClock.qualifiers(stillSize ?: STILL_SIZE, 1.0)
-                else
-                  DeskClock.qualifiers(
-                    if ("--screensaver" in args) SCREENSAVER_SIZE else deskClockSize,
-                    DesktopLaunch.hostScale(),
-                  )
-              desktop && device == null -> DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
-              else -> formFactor.qualifiers
+          (args.flagValue("--qualifiers")
+              ?: when {
+                deskClock && device == null ->
+                  if (stillFile != null) DeskClock.qualifiers(stillSize ?: STILL_SIZE, 1.0)
+                  else
+                    DeskClock.qualifiers(
+                      if ("--screensaver" in args) SCREENSAVER_SIZE else deskClockSize,
+                      DesktopLaunch.hostScale(),
+                    )
+                desktop && device == null -> DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
+                else -> formFactor.qualifiers
+              })
+            .let { qualifiers ->
+              val size = args.flagValue("--screen-size") ?: return@let qualifiers
+              if (!Regex("[1-9][0-9]*x[1-9][0-9]*").matches(size)) {
+                fail("--screen-size takes the display's pixels, e.g. 1080x2400")
+              }
+              withScreenSize(qualifiers, size)
             },
         formFactor = formFactor.id,
         globalStatusBar = globalStatusBar,
@@ -1230,12 +1240,6 @@ class AndroidSimulatorCommand(
         fingerprint =
           args.flagValue("--fingerprint") ?: if (instrumentApk != null) TEST_FINGERPRINT else null,
         model = args.flagValue("--model"),
-        screenSize =
-          args.flagValue("--screen-size")?.also {
-            if (!Regex("[1-9][0-9]*x[1-9][0-9]*").matches(it)) {
-              fail("--screen-size takes the display's pixels, e.g. 1080x2400")
-            }
-          },
         maxHeap =
           args.flagValue("--max-heap")?.also {
             if (!Regex("[0-9]+[kKmMgG]?").matches(it)) fail("--max-heap takes a size, e.g. 2g")
@@ -2758,8 +2762,6 @@ class AndroidSimulatorCommand(
     val fingerprint: String? = null,
     /** `Build.MODEL`, in place of Robolectric's `robolectric`. */
     val model: String? = null,
-    /** The default display's exact size in pixels (`WxH`), over the qualifiers' whole dp. */
-    val screenSize: String? = null,
     /** The simulator JVM's `-Xmx` (each one, with `--pair`); the JVM's default when null. */
     val maxHeap: String? = null,
     /**
@@ -3386,6 +3388,23 @@ class AndroidSimulatorCommand(
      * (`w227dp-h227dp-round-watch-xhdpi` is 454×454 at 320 dpi); a phone's default when they name
      * no size.
      */
+    /**
+     * [qualifiers] sized by Robolectric's `WxH` pixel qualifier in place of their width and height
+     * in dp (and any `WxH` they had), which Robolectric then derives from the pixels: a screen that
+     * is not a whole number of dp keeps its exact pixels. Robolectric reads qualifiers in Android's
+     * order, where the screen dimension comes just before the version, so it goes ahead of a `vN`.
+     */
+    fun withScreenSize(qualifiers: String, size: String): String {
+      val parts =
+        qualifiers.split('-').filterNot {
+          it.isEmpty() || Regex("""[wh]\d+dp""").matches(it) || Regex("""\d+x\d+""").matches(it)
+        }
+      val version = parts.indexOfFirst { Regex("""v\d+""").matches(it) }
+      val sized = parts.toMutableList()
+      if (version >= 0) sized.add(version, size) else sized.add(size)
+      return sized.joinToString("-")
+    }
+
     fun displayPixels(qualifiers: String, device: String? = null): Triple<Int, Int, Int> {
       val parts = qualifiers.split('-')
       val launchDpi =
@@ -3399,6 +3418,12 @@ class AndroidSimulatorCommand(
         return Triple(w * dpi / 160, h * dpi / 160, dpi)
       }
       val dpi = launchDpi
+      // Robolectric's pixel qualifier (`--screen-size`), which sizes the display exactly.
+      parts
+        .firstNotNullOfOrNull { Regex("""(\d+)x(\d+)""").matchEntire(it) }
+        ?.let {
+          return Triple(it.groupValues[1].toInt(), it.groupValues[2].toInt(), dpi)
+        }
       val w =
         parts.firstNotNullOfOrNull {
           Regex("""w(\d+)dp""").matchEntire(it)?.groupValues?.get(1)?.toInt()
@@ -3494,7 +3519,6 @@ class AndroidSimulatorCommand(
       options.fontScale?.let { properties["composeai.simulator.fontScale"] = it }
       options.fingerprint?.let { properties["composeai.simulator.fingerprint"] = it }
       options.model?.let { properties["composeai.simulator.model"] = it }
-      options.screenSize?.let { properties["composeai.simulator.screenSize"] = it }
       if (options.control) properties["composeai.simulator.control"] = "stdio"
       if (!options.installProviders) properties["composeai.simulator.skipProviders"] = "true"
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
@@ -3864,8 +3888,9 @@ class AndroidSimulatorCommand(
                               apps check to skip real work under tests; MeshCore's watch does).
         --model <m>           Build.MODEL (default Robolectric's "robolectric"); e.g.
                               sdk_gphone64_x86_64 for AndroidX screenshot tests' goldens.
-        --screen-size <WxH>   The display's exact pixels over --qualifiers' whole dp, e.g.
-                              1080x2400 for an API 35 emulator (411.4x914.3dp at 420dpi).
+        --screen-size <WxH>   The display's exact pixels in place of --qualifiers' width and
+                              height in dp, e.g. 1080x2400 for an API 35 emulator (411.4x914.3dp
+                              at 420dpi); Robolectric's WxH qualifier, as --qualifiers can give.
         --sdk <n>             Android API level to simulate (default ${SimulatorRuntimeSupport.DEFAULT_SDK}).
         --jar <path>          Extra classes jar ahead of Robolectric (repeatable).
         --no-providers        Do not create the manifest's content providers at startup.

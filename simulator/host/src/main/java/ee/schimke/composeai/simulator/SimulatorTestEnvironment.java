@@ -234,46 +234,6 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     }
   }
 
-  static final String SCREEN_SIZE_PROPERTY = "composeai.simulator.screenSize";
-
-  /**
-   * The default display's exact size in pixels, from {@code --screen-size WxH}. Robolectric sizes
-   * it from the qualifiers' whole dp, so a device whose pixels are not a whole number of dp (an API
-   * 35 emulator's 1080x2400 at 420dpi is 411.4x914.3dp) comes out a pixel or two short: AndroidX
-   * screenshot goldens taken on one compare 1078x2399 against 1080x2400. The display's size reaches
-   * the resources created after it (an activity's); the application's and the system's {@code
-   * Resources}, created before, get the same {@code DisplayMetrics} size here, as tests size their
-   * captures from {@code context.resources.displayMetrics}. Before {@link #displayModes}, which
-   * reads the size.
-   */
-  static void screenSize(Application app) {
-    String value = System.getProperty(SCREEN_SIZE_PROPERTY);
-    if (value == null || value.isEmpty()) return;
-    String[] parts = value.toLowerCase(java.util.Locale.ROOT).split("x");
-    try {
-      int width = Integer.parseInt(parts[0].trim());
-      int height = Integer.parseInt(parts[1].trim());
-      org.robolectric.shadows.ShadowDisplay display =
-          Shadow.extract(org.robolectric.shadows.ShadowDisplay.getDefaultDisplay());
-      display.setWidth(width);
-      display.setHeight(height);
-      display.setRealWidth(width);
-      display.setRealHeight(height);
-      for (android.content.res.Resources resources :
-          new android.content.res.Resources[] {
-            android.content.res.Resources.getSystem(), app.getResources()
-          }) {
-        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
-        metrics.setTo(resources.getDisplayMetrics());
-        metrics.widthPixels = width;
-        metrics.heightPixels = height;
-        resources.updateConfiguration(resources.getConfiguration(), metrics);
-      }
-    } catch (RuntimeException e) {
-      System.err.println("display: cannot set the screen size " + value + ": " + e);
-    }
-  }
-
   /**
    * The device's user is running and unlocked, as {@code isUserUnlocked()} already reports.
    * Robolectric's {@code isUserUnlocked(UserHandle)} reads a per-user state it leaves unset, so
@@ -656,7 +616,6 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       formFactorFeatures(app);
       inputMethod(app);
       androidId(app);
-      screenSize(app);
       displayModes(app);
       userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default
