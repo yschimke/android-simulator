@@ -25,6 +25,7 @@ import java.util.List;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
@@ -198,6 +199,29 @@ public class SimulatorShadowContentResolver extends ShadowContentResolver {
     ContentProvider provider = mockProvider(authority);
     if (provider == null) throw new IllegalArgumentException("Unknown authority " + authority);
     return provider.applyBatch(operations);
+  }
+
+  /**
+   * File opens ({@code openFileDescriptor} and {@code openAssetFileDescriptor}, which a font load
+   * through {@code FontsContract} makes), which Robolectric doesn't shadow: they reach the
+   * provider through its {@code final} {@code acquireUnstableProvider(Uri)} and the shared
+   * registry, which never holds a mock's providers.
+   */
+  @Implementation
+  protected AssetFileDescriptor openAssetFileDescriptor(
+      Uri uri, String mode, CancellationSignal cancellationSignal) throws FileNotFoundException {
+    if (!isMock() || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+      return Shadow.directlyOn(
+          resolver,
+          ContentResolver.class,
+          "openAssetFileDescriptor",
+          ClassParameter.from(Uri.class, uri),
+          ClassParameter.from(String.class, mode),
+          ClassParameter.from(CancellationSignal.class, cancellationSignal));
+    }
+    ContentProvider provider = mockProvider(uri);
+    if (provider == null) throw new FileNotFoundException("No content provider: " + uri);
+    return provider.openAssetFile(uri, mode, cancellationSignal);
   }
 
   @Implementation

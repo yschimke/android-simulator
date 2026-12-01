@@ -1,5 +1,7 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowWindowInsets;
+
 import android.app.Application;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -143,6 +145,7 @@ final class NavigationBar {
 
   private void apply(Mode next) {
     mode = next;
+    SimulatorShadowWindowInsets.setGestureNavigation(next == Mode.GESTURE);
     if (systemUi != null) {
       try {
         ClassLoader loader = NavigationBar.class.getClassLoader();

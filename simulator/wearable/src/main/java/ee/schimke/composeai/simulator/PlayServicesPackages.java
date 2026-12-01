@@ -8,9 +8,14 @@ import android.net.Uri;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
+import android.content.pm.Signature;
+import android.util.Base64;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.shadows.ShadowContentResolver;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /**
@@ -42,11 +47,12 @@ final class PlayServicesPackages {
       return;
     }
     packages.installPackage(
-        info(
-            PlayServices.GMS_PACKAGE,
-            PlayServices.apkVersion(),
-            PlayServices.versionName(),
-            PlayServices.enabled()));
+        withFontsProvider(
+            info(
+                PlayServices.GMS_PACKAGE,
+                PlayServices.apkVersion(),
+                PlayServices.versionName(),
+                PlayServices.enabled())));
     if (SystemImageProfile.current().hasPlayStore()) {
       PackageInfo store =
           info(
@@ -126,6 +132,61 @@ final class PlayServicesPackages {
     app.enabled = on;
     app.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED;
     info.applicationInfo = app;
+    return info;
+  }
+
+  /** Play services' downloadable fonts provider, as {@code FontsContract} looks it up. */
+  static final String FONTS_AUTHORITY = "com.google.android.gms.fonts";
+
+  /**
+   * Play services' release signing certificate: the {@code com_google_android_gms_fonts_certs_prod}
+   * every app requesting downloadable fonts embeds (its {@code font_certs.xml}), which {@code
+   * FontsContract} compares against the provider package's signatures.
+   */
+  private static final String GMS_CERTIFICATE =
+          "MIIEQzCCAyugAwIBAgIJAMLgh0ZkSjCNMA0GCSqGSIb3DQEBBAUAMHQxCzAJBgNVBAYTAlVTMRMwEQYD"
+              + "VQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1Nb3VudGFpbiBWaWV3MRQwEgYDVQQKEwtHb29nbGUgSW5j"
+              + "LjEQMA4GA1UECxMHQW5kcm9pZDEQMA4GA1UEAxMHQW5kcm9pZDAeFw0wODA4MjEyMzEzMzRaFw0zNjAx"
+              + "MDcyMzEzMzRaMHQxCzAJBgNVBAYTAlVTMRMwEQYDVQQIEwpDYWxpZm9ybmlhMRYwFAYDVQQHEw1Nb3Vu"
+              + "dGFpbiBWaWV3MRQwEgYDVQQKEwtHb29nbGUgSW5jLjEQMA4GA1UECxMHQW5kcm9pZDEQMA4GA1UEAxMH"
+              + "QW5kcm9pZDCCASAwDQYJKoZIhvcNAQEBBQADggENADCCAQgCggEBAKtWLgDYO6IIrgqWbxJOKdoR8qtW"
+              + "0I9Y4sypEwPpt1TTcvZApxsdyxMJZ2JORland2qSGT2y5b+3JKkedxiLDmpHpDsz2WCbdxgxRczfey5Y"
+              + "ZnTJ4VZbH0xqWVW/8lGmPav5xVwnIiJS6HXk+BVKZF+JcWjAsb/GEuq/eFdpuzSqeYTcfi6idkyugwfY"
+              + "wXFU1+5fZKUaRKYCwkkFQVfcAs1fXA5V+++FGfvjJ/CxURaSxaBvGdGDhfXE28LWuT9ozCl5xw4Yq5OG"
+              + "azvV24mZVSoOO0yZ31j7kYvtwYK6NeADwbSxDdJEqO4k//0zOHKrUiGYXtqw/A0LFFtqoZKFjnkCAQOj"
+              + "gdkwgdYwHQYDVR0OBBYEFMd9jMIhF1Ylmn/Tgt9r45jk14alMIGmBgNVHSMEgZ4wgZuAFMd9jMIhF1Yl"
+              + "mn/Tgt9r45jk14aloXikdjB0MQswCQYDVQQGEwJVUzETMBEGA1UECBMKQ2FsaWZvcm5pYTEWMBQGA1UE"
+              + "BxMNTW91bnRhaW4gVmlldzEUMBIGA1UEChMLR29vZ2xlIEluYy4xEDAOBgNVBAsTB0FuZHJvaWQxEDAO"
+              + "BgNVBAMTB0FuZHJvaWSCCQDC4IdGZEowjTAMBgNVHRMEBTADAQH/MA0GCSqGSIb3DQEBBAUAA4IBAQBt"
+              + "0lLO74UwLDYKqs6Tm8/yzKkEu116FmH4rkaymUIE0P9KaMftGlMexFlaYjzmB2OxZyl6euNXEsQH8gjw"
+              + "yxCUKRJNexBiGcCEyj6z+a1fuHHvkiaai+KL8W1EyNmgjmyy8AW7P+LLlkR+ho5zEHatRbM/YAnqGcFh"
+              + "5iZBqpknHf1SKMXFh4dd239FJ1jWYfbMDMy3NS5CTMQ2XFI1MvcyUTdZPErjQfTbQe3aDQsQcafEQPD+"
+              + "nqActifKZ0Np0IS9L9kR/wbNvyz6ENwPiTrjV2KRkEjH78ZMcUQXg0L3BYHJ3lc69Vs5Ddf9uUGGMYld"
+              + "X3WfMBEmh/9iFBDAaTCK";
+
+  /**
+   * Play services as a device has it for downloadable fonts: the {@link #FONTS_AUTHORITY}
+   * provider, signed with {@link #GMS_CERTIFICATE}. {@code FontsContract} resolves a font
+   * request's provider through the package manager and checks its certificates before it asks
+   * the content resolver, so without them a request failed with {@code
+   * FAIL_REASON_PROVIDER_NOT_FOUND} even where a test serves the fonts from a {@code
+   * MockContentResolver} (AndroidX's {@code DownloadableTypefaceMockHelper}). The provider is
+   * {@link PlayServicesFontsProvider}, which knows no fonts: an app's own requests still fall back.
+   */
+  private static PackageInfo withFontsProvider(PackageInfo info) {
+    ProviderInfo provider = new ProviderInfo();
+    provider.authority = FONTS_AUTHORITY;
+    provider.name = PlayServicesFontsProvider.class.getName();
+    provider.packageName = info.packageName;
+    provider.exported = true;
+    provider.enabled = true;
+    provider.applicationInfo = info.applicationInfo;
+    info.providers = new ProviderInfo[] {provider};
+    // Registered as an instance, so a lookup by authority never loads it by name.
+    PlayServicesFontsProvider fonts = new PlayServicesFontsProvider();
+    fonts.attachInfo(RuntimeEnvironment.getApplication(), provider);
+    ShadowContentResolver.registerProviderInternal(FONTS_AUTHORITY, fonts);
+    info.signatures = new Signature[] {new Signature(Base64.decode(GMS_CERTIFICATE, 0))};
     return info;
   }
 
