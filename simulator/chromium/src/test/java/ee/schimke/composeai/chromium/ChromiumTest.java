@@ -209,9 +209,38 @@ public class ChromiumTest {
       assertTrue("the log's end says why: " + e.getMessage(), e.getMessage().contains("sandbox"));
     }
     List<String> lines = Files.readAllLines(calls.toPath(), StandardCharsets.UTF_8);
-    boolean sandboxed = !Chromium.sandboxUnavailable();
-    assertEquals(lines.toString(), sandboxed ? 2 : 1, lines.size());
-    assertTrue(lines.get(lines.size() - 1).contains("--no-sandbox"));
+    // Twice, and no more: the second start is without the sandbox, whatever the first was.
+    assertEquals(lines.toString(), 2, lines.size());
+    assertTrue(lines.get(1).contains("--no-sandbox"));
+    assertEquals("no profile is left behind", before, launchDirs());
+  }
+
+  @Test
+  public void aChromiumThatExitsForAnotherReasonIsStartedOnceMoreAsItWas() throws Exception {
+    assumeTrue("a POSIX shell", new File("/bin/sh").canExecute());
+    File calls = new File(root, "calls");
+    // Dies at start as a busy CI runner's Chromium can, saying nothing of its sandbox.
+    File binary = new File(root, "chromium");
+    Files.writeString(
+        binary.toPath(),
+        "#!/bin/sh\necho \"$*\" >> '"
+            + calls.getPath()
+            + "'\necho 'FATAL:platform_shared_memory_region_posix.cc Creating shared memory failed'\nexit 1\n");
+    assertTrue(binary.setExecutable(true));
+    Set<String> before = launchDirs();
+    try {
+      Chromium.launch(binary, true);
+      fail("it exits");
+    } catch (IllegalStateException e) {
+      assertTrue("the log's end says why: " + e.getMessage(), e.getMessage().contains("memory"));
+    }
+    List<String> lines = Files.readAllLines(calls.toPath(), StandardCharsets.UTF_8);
+    assertEquals(lines.toString(), 2, lines.size());
+    // As the first, but for its own fresh profile directory.
+    assertEquals(
+        "the second start is as the first",
+        lines.get(0).replaceAll("simulator-chromium\\d+", "simulator-chromium"),
+        lines.get(1).replaceAll("simulator-chromium\\d+", "simulator-chromium"));
     assertEquals("no profile is left behind", before, launchDirs());
   }
 
