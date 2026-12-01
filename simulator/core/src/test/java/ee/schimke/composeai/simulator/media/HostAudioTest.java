@@ -314,6 +314,25 @@ public class HostAudioTest {
     track.release();
   }
 
+  @Test
+  public void streamPullPreservesPlayedClipAcrossStop() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    HostAudio audio = new HostAudio(clock::get, false);
+    HostAudio.Track track =
+        audio.openTrack("click", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    // Write 100 ms, play for 50 ms, then stop and release before any viewer pulls.
+    byte[] clip = sinePcm16(44_100, 2, 660.0, 4_410);
+    track.writeBytes(clip, 0, clip.length, false);
+    track.play();
+    clock.addAndGet(50_000_000L);
+    track.stop();
+    track.release();
+
+    // Viewer pulling after stop/release still receives the 50 ms that played, not the unplayed tail.
+    HostAudio.StreamPull pull = audio.pullStream(0, true, 65_536);
+    assertEquals(2_205 * 4, pull.pcm16().length);
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {

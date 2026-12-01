@@ -628,38 +628,44 @@ public final class HostAudio {
       if (line != null && line.isRunning()) line.stop();
     }
 
-    public synchronized void stop() {
-      if (released) return;
-      // Record played frames before resetting head position.
-      if (playing) {
-        framesAtPlayStart = framesPlayedLocked();
-      }
-      playing = false;
-      framesWritten = 0;
-      framesAtPlayStart = 0;
-      lastPlayPos = 0;
-      clearStreamFifoLocked();
-      hostQueue.clear();
-      SourceDataLine line = hostLine;
-      if (line != null) {
-        line.stop();
-        line.flush();
+    public void stop() {
+      owner.mixPendingAudio();
+      synchronized (this) {
+        if (released) return;
+        // Record played frames before resetting head position.
+        if (playing) {
+          framesAtPlayStart = framesPlayedLocked();
+        }
+        playing = false;
+        framesWritten = 0;
+        framesAtPlayStart = 0;
+        lastPlayPos = 0;
+        clearStreamFifoLocked();
+        hostQueue.clear();
+        SourceDataLine line = hostLine;
+        if (line != null) {
+          line.stop();
+          line.flush();
+        }
       }
     }
 
-    public synchronized void flush() {
-      if (released) return;
-      if (playing) {
-        framesPlayedLocked();
+    public void flush() {
+      owner.mixPendingAudio();
+      synchronized (this) {
+        if (released) return;
+        if (playing) {
+          framesPlayedLocked();
+        }
+        framesWritten = 0;
+        framesAtPlayStart = 0;
+        lastPlayPos = 0;
+        clearStreamFifoLocked();
+        playStartNanos = owner.clock.getAsLong();
+        hostQueue.clear();
+        SourceDataLine line = hostLine;
+        if (line != null) line.flush();
       }
-      framesWritten = 0;
-      framesAtPlayStart = 0;
-      lastPlayPos = 0;
-      clearStreamFifoLocked();
-      playStartNanos = owner.clock.getAsLong();
-      hostQueue.clear();
-      SourceDataLine line = hostLine;
-      if (line != null) line.flush();
     }
 
     public void release() {
