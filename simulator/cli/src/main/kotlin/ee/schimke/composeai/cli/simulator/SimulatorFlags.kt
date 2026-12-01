@@ -108,6 +108,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--links",
     "--map-tiles",
     "--max-heap",
+    "--model",
     "--module",
     "--network",
     "--output",
