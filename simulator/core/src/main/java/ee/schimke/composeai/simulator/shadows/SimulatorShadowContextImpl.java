@@ -8,14 +8,18 @@ import ee.schimke.composeai.simulator.SimulatorHooks;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.StrictMode;
 import android.os.UserHandle;
+import java.io.File;
 import java.util.concurrent.Executor;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowContextImpl;
 
 /**
@@ -24,12 +28,45 @@ import org.robolectric.shadows.ShadowContextImpl;
  * registered for that exact intent, action and extras' filter included; an app's own explicit bind
  * resolves by component on a device, and Firebase Sessions binds with an action of {@code "0"}.
  * Also routes the app's explicit broadcasts to its manifest receivers ({@link
- * Navigator#appSentBroadcast}), and starts the deadline a {@code startForegroundService} sets
- * ({@link Navigator#expectForeground}).
+ * Navigator#appSentBroadcast}), starts the deadline a {@code startForegroundService} sets ({@link
+ * Navigator#expectForeground}), and ensures {@code shared_prefs/} exists before {@code
+ * getSharedPreferences} trips {@code StrictMode} {@code DiskWriteViolation} on {@code Os.mkdir}.
  * Added to the shadow map by {@link SimulatorSandbox}.
  */
 @Implements(className = "android.app.ContextImpl", isInAndroidSdk = false)
 public class SimulatorShadowContextImpl extends ShadowContextImpl {
+
+  @RealObject private Context realContextImpl;
+
+  /**
+   * Ensures {@code <dataDir>/shared_prefs} exists before {@code ContextImpl.getPreferencesDir()}
+   * creates it via {@code Os.mkdir}. AndroidX libraries such as {@code
+   * androidx.wear.tiles.DiskAccessAllowedPrefs.wrap} only relax disk reads (not disk writes)
+   * around {@code getSharedPreferences}, assuming the directory already exists; on a fresh
+   * simulator data dir that first {@code Os.mkdir} otherwise triggers {@code StrictMode} {@code
+   * DiskWriteViolation} on apps with {@code penaltyDeath()}. Restoring the caller's policy before
+   * calling {@code super} preserves real {@code DiskReadViolation} checks.
+   */
+  @Implementation
+  @Override
+  protected SharedPreferences getSharedPreferences(String name, int mode) {
+    ensureSharedPrefsDir();
+    return super.getSharedPreferences(name, mode);
+  }
+
+  private void ensureSharedPrefsDir() {
+    if (realContextImpl == null) return;
+    StrictMode.ThreadPolicy previous = StrictMode.allowThreadDiskWrites();
+    try {
+      File dataDir = realContextImpl.getDataDir();
+      if (dataDir != null) {
+        File prefsDir = new File(dataDir, "shared_prefs");
+        if (!prefsDir.isDirectory()) prefsDir.mkdirs();
+      }
+    } finally {
+      StrictMode.setThreadPolicy(previous);
+    }
+  }
 
   @Implementation
   @Override

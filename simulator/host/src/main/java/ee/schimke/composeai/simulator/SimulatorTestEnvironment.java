@@ -328,6 +328,18 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     app.getApplicationInfo().nativeLibraryDir = lib.getAbsolutePath();
   }
 
+  /**
+   * Ensures {@code <dataDir>/shared_prefs} exists before {@code Application.onCreate()} installs
+   * {@code StrictMode}; otherwise first-time {@code ContextImpl.getPreferencesDir()} calls {@code
+   * Os.mkdir} and triggers {@code DiskWriteViolation}.
+   */
+  static void sharedPrefsDir(Application app) {
+    File dataDir = app.getDataDir();
+    if (dataDir == null) return;
+    File prefsDir = new File(dataDir, "shared_prefs");
+    if (!prefsDir.isDirectory()) prefsDir.mkdirs();
+  }
+
   static void fingerprint() {
     String value = System.getProperty(FINGERPRINT_PROPERTY);
     if (value != null && !value.isEmpty()) ShadowBuild.setFingerprint(value);
@@ -642,6 +654,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // The app's default process restores its data; its other processes share that directory.
       int restored = AppProcesses.isMain() ? AppFiles.restore(app) : 0;
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
+      sharedPrefsDir(app);
       NetworkSim.connect(app);
       Permissions.grantInstallTime(app);
       // A restart's snapshot: the runtime grants the app had, as a reinstall keeps them.
