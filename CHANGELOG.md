@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/yschimke/android-simulator/compare/v0.15.0...v0.15.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **sim-publish:** grant pull-requests write permission to sticky comment jobs ([#233](https://github.com/yschimke/android-simulator/issues/233)) ([0f6f899](https://github.com/yschimke/android-simulator/commit/0f6f89976bd3f153cad2e826ab0fb1cbf9b0e124))
+
 ## [0.15.0](https://github.com/yschimke/android-simulator/compare/v0.14.0...v0.15.0) (2026-12-01)
 
 
