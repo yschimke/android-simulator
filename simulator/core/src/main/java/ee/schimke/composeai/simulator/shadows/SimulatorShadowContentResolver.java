@@ -203,7 +203,10 @@ public class SimulatorShadowContentResolver extends ShadowContentResolver {
   @Implementation
   @Override
   protected InputStream openInputStream(Uri uri) throws FileNotFoundException {
-    if (!isMock()) return super.openInputStream(uri);
+    // file: and android.resource: URIs need no provider, on a mock as anywhere else.
+    if (!isMock() || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+      return super.openInputStream(uri);
+    }
     ContentProvider provider = mockProvider(uri);
     if (provider == null) throw new FileNotFoundException("No content provider: " + uri);
     AssetFileDescriptor file = provider.openAssetFile(uri, "r");
