@@ -227,4 +227,21 @@ class SimulatorControlPolicyTest {
       check("""{"cmd":"rotary","delta":1,"settleMs":-1}""", watch),
     )
   }
+
+  @Test
+  fun `audio allows volume and mute for viewers, drops record path, and redacts host paths`() {
+    val allowed =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"audio","volume":10,"mute":false,"record":"/tmp/secret.wav"}"""),
+      )
+    assertEquals(obj("""{"cmd":"audio","volume":10,"mute":false}"""), allowed.command)
+    assertIs<Decision.Refused>(check("""{"cmd":"audio","volume":100}"""))
+
+    val redacted =
+      SimulatorControlPolicy.redact(
+        obj("""{"playing":true,"volume":10,"ffmpeg":"/usr/bin/ffmpeg","recording":"/tmp/a.wav"}"""),
+        listOf("/usr"),
+      )
+    assertEquals(obj("""{"playing":true,"volume":10}"""), redacted)
+  }
 }

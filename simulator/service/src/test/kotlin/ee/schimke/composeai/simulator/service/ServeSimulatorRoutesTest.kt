@@ -1112,4 +1112,102 @@ class ServeSimulatorRoutesTest {
       socket.cancel()
     }
   }
+
+  @Test
+  fun `the socket defaults to muted audio level updates and streams binary PCM once unmuted`() {
+    val pcmSample = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x01)
+    val pcmB64 = java.util.Base64.getEncoder().encodeToString(pcmSample)
+    var seq = 1L
+    runtime.onAudio = { _, req ->
+      val wantPcm = (req["pcm"] as? JsonPrimitive)?.content == "true"
+      val sinceSeq = (req["sinceSeq"] as? JsonPrimitive)?.content?.toLongOrNull() ?: -1L
+      val cur = ++seq
+      kotlinx.serialization.json.buildJsonObject {
+        put("playing", JsonPrimitive(true))
+        put("level", JsonPrimitive(0.65))
+        put("seq", JsonPrimitive(cur))
+        put("sampleRate", JsonPrimitive(44_100))
+        put("channels", JsonPrimitive(2))
+        if (wantPcm && sinceSeq >= 0) {
+          put("pcmBase64", JsonPrimitive(pcmB64))
+        }
+      }
+    }
+    start()
+    registerPair()
+    // Viewer page includes the default-muted sound toggle and visual 3-bar level indicator.
+    val page =
+      client
+        .newCall(Request.Builder().url("http://127.0.0.1:$port/simulator/app").build())
+        .execute()
+    val html = page.body.string()
+    assertContains(html, """id="sim-audio"""")
+    assertContains(html, """aria-pressed="false"""")
+    assertContains(html, """class="eq"""")
+
+    val (_, started) = startSession("phone")
+    val texts = LinkedBlockingQueue<JsonObject>()
+    val binaries = LinkedBlockingQueue<ByteArray>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send(
+              """{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true,"audio":true}""",
+            )
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            texts += json(text)
+          }
+
+          override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            binaries += bytes.toByteArray()
+          }
+        },
+      )
+    try {
+      // Muted by default: receives lightweight JSON audio level updates with NO PCM payload.
+      var gotMutedLevel = false
+      val levelDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < levelDeadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (m["type"]?.jsonPrimitive?.content == "audio") {
+          assertEquals("true", m["playing"]!!.jsonPrimitive.content)
+          assertEquals(0.65, m["level"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+          assertFalse("pcmBase64" in m, "muted audio updates carry no PCM")
+          gotMutedLevel = true
+          break
+        }
+      }
+      assertTrue(gotMutedLevel, "expected visual audio level update while muted")
+
+      // Unmute: server switches to binary audio packets containing raw Int16LE PCM.
+      socket.send("""{"type":"audio","enabled":true}""")
+      var gotBinaryAudio = false
+      val pcmDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < pcmDeadline) {
+        val pkt = binaries.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        val metaLen = ((pkt[0].toInt() and 0xFF) shl 8) or (pkt[1].toInt() and 0xFF)
+        val meta = json(pkt.copyOfRange(2, 2 + metaLen).decodeToString())
+        if (meta["type"]?.jsonPrimitive?.content == "audio") {
+          assertEquals("phone", meta["device"]!!.jsonPrimitive.content)
+          assertEquals(44_100, meta["sampleRate"]!!.jsonPrimitive.content.toInt())
+          assertEquals(2, meta["channels"]!!.jsonPrimitive.content.toInt())
+          val payload = pkt.copyOfRange(2 + metaLen, pkt.size)
+          assertTrue(payload.contentEquals(pcmSample), "binary audio payload matches PCM")
+          gotBinaryAudio = true
+          break
+        }
+      }
+      assertTrue(gotBinaryAudio, "expected binary audio packet after unmute")
+    } finally {
+      socket.cancel()
+    }
+  }
 }

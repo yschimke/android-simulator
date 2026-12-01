@@ -57,6 +57,9 @@ public final class HostAudio {
   public static final int ENCODING_PCM_32BIT = 22;
 
   private static final int MAX_RECENT_TRACKS = 16;
+  private static final int MAX_STREAM_CHUNKS = 64;
+  private static final long STREAM_LEVEL_DECAY_NANOS = 400_000_000L;
+  private static final byte[] EMPTY_BYTES = new byte[0];
   private static final int SILENCE_THRESHOLD = 16; // ~ -66 dBFS on 16-bit full scale
 
   private static final HostAudio INSTANCE = new HostAudio(System::nanoTime, true);
@@ -65,11 +68,25 @@ public final class HostAudio {
     return INSTANCE;
   }
 
+  private record StreamChunk(long seq, int sampleRate, int channels, byte[] pcm16) {}
+
+  /** One pull of live audio state and optional PCM bytes for remote/web viewers. */
+  public record StreamPull(
+      boolean playing, double level, long seq, int sampleRate, int channels, byte[] pcm16) {}
+
   private final LongSupplier clock;
   private final boolean allowHostAudio;
   private final AtomicInteger nextTrackId = new AtomicInteger(1);
   private final List<Track> activeTracks = new CopyOnWriteArrayList<>();
   private final Deque<TrackSnapshot> recentTracks = new ArrayDeque<>();
+
+  private final Object streamLock = new Object();
+  private final Deque<StreamChunk> streamChunks = new ArrayDeque<>();
+  private long streamSeq;
+  private double liveRms;
+  private long lastSignalNanos;
+  private int lastSampleRate = 44_100;
+  private int lastChannels = 2;
 
   private volatile boolean muted;
   private volatile float streamVolumeGain = 1.0f;
@@ -269,11 +286,93 @@ public final class HostAudio {
         recordingPath());
   }
 
+  void publishStreamChunk(byte[] renderedPcm16, int sampleRate, int channels, double chunkRms) {
+    if (renderedPcm16 == null || renderedPcm16.length == 0) return;
+    float vol = streamVolumeGain;
+    byte[] scaled = vol >= 0.999f ? renderedPcm16 : Track.scalePcm16(renderedPcm16, vol);
+    double effectiveRms = chunkRms * vol;
+    long now = clock.getAsLong();
+    synchronized (streamLock) {
+      streamSeq++;
+      streamChunks.addLast(new StreamChunk(streamSeq, sampleRate, channels, scaled));
+      while (streamChunks.size() > MAX_STREAM_CHUNKS) {
+        streamChunks.removeFirst();
+      }
+      liveRms = effectiveRms;
+      lastSignalNanos = now;
+      lastSampleRate = sampleRate;
+      lastChannels = channels;
+    }
+  }
+
+  /**
+   * Pulls live playback level and optionally concatenated 16-bit LE PCM chunks newer than {@code
+   * sinceSeq} (up to {@code maxBytes}), stopping at format changes so one pull always carries a
+   * single {@code (sampleRate, channels)} format. Passing {@code sinceSeq < 0} anchors at the live
+   * tail without returning historical PCM.
+   */
+  public StreamPull pullStream(long sinceSeq, boolean includePcm, int maxBytes) {
+    boolean playing = isAnyPlaying();
+    long now = clock.getAsLong();
+    synchronized (streamLock) {
+      double level = 0.0;
+      if (playing && (now - lastSignalNanos) <= STREAM_LEVEL_DECAY_NANOS && liveRms > 1e-6) {
+        double dbfs = 20.0 * Math.log10(liveRms);
+        double norm = (dbfs + 55.0) / 52.0; // -55 dBFS -> 0.0, -3 dBFS -> 1.0
+        level = Math.max(0.0, Math.min(1.0, norm));
+      }
+      if (!includePcm || sinceSeq < 0) {
+        return new StreamPull(
+            playing, level, streamSeq, lastSampleRate, lastChannels, EMPTY_BYTES);
+      }
+      int budget = Math.max(4096, maxBytes);
+      int rate = lastSampleRate;
+      int ch = lastChannels;
+      int total = 0;
+      long endSeq = sinceSeq;
+      List<byte[]> parts = new ArrayList<>();
+      for (StreamChunk c : streamChunks) {
+        if (c.seq <= sinceSeq) continue;
+        if (parts.isEmpty()) {
+          rate = c.sampleRate;
+          ch = c.channels;
+        } else if (c.sampleRate != rate || c.channels != ch) {
+          break;
+        }
+        if (total + c.pcm16.length > budget && !parts.isEmpty()) break;
+        parts.add(c.pcm16);
+        total += c.pcm16.length;
+        endSeq = c.seq;
+      }
+      if (parts.isEmpty()) {
+        return new StreamPull(playing, level, streamSeq, rate, ch, EMPTY_BYTES);
+      }
+      byte[] out;
+      if (parts.size() == 1) {
+        out = parts.get(0);
+      } else {
+        out = new byte[total];
+        int off = 0;
+        for (byte[] p : parts) {
+          System.arraycopy(p, 0, out, off, p.length);
+          off += p.length;
+        }
+      }
+      return new StreamPull(playing, level, endSeq, rate, ch, out);
+    }
+  }
+
   /** Resets recorded history; for unit tests. */
   public void resetForTest() {
     for (Track t : new ArrayList<>(activeTracks)) t.release();
     synchronized (recentTracks) {
       recentTracks.clear();
+    }
+    synchronized (streamLock) {
+      streamChunks.clear();
+      streamSeq = 0;
+      liveRms = 0;
+      lastSignalNanos = 0;
     }
     stopRecordingQuietly();
   }
@@ -735,7 +834,12 @@ public final class HostAudio {
       // Measure level & record with track gain applied (independent of host mute so headless
       // tests and recordings capture the real decoded audio signal).
       byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
+      double chunkRms;
+      synchronized (this) {
+        chunkRms = recentRms;
+      }
       owner.recordPcm(rendered, rendered.length, sampleRate, outputChannels);
+      owner.publishStreamChunk(rendered, sampleRate, outputChannels, chunkRms);
       if (!owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
         if (active) {
           synchronized (this) {

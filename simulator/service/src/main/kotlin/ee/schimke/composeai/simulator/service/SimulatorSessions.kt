@@ -16,8 +16,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -192,6 +194,7 @@ class SimulatorSessions(
     internal val capturedDirtyVersion = ConcurrentHashMap<SimulatorDevice, Long>()
     internal val lastChangeAt = ConcurrentHashMap<SimulatorDevice, Long>()
     @Volatile internal var supportsJpeg: Boolean = true
+    @Volatile internal var supportsAudio: Boolean = true
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
     internal val listeners = ConcurrentHashMap.newKeySet<(SimulatorDevice, JsonObject) -> Unit>()
     internal val displays = ConcurrentHashMap<SimulatorDevice, Display>()
@@ -231,6 +234,18 @@ class SimulatorSessions(
     val bytes: ByteArray by
       lazy(LazyThreadSafetyMode.PUBLICATION) { Base64.getDecoder().decode(pngBase64) }
   }
+
+  /** One pulled audio level + optional 16-bit LE PCM slice from a simulator device. */
+  data class AudioChunk(
+    val device: SimulatorDevice,
+    val playing: Boolean,
+    val level: Double,
+    val seq: Long,
+    val sampleRate: Int,
+    val channels: Int,
+    val pcm16: ByteArray,
+    val pcmBase64: String? = null,
+  )
 
   sealed interface Started {
     data class Ok(val session: Session) : Started
@@ -909,6 +924,7 @@ class SimulatorSessions(
       session.capturedDirtyVersion.clear()
       session.lastChangeAt.clear()
       session.supportsJpeg = true
+      session.supportsAudio = true
       // Closed while its state was being saved: it stays closed (close() does not wait on this
       // lock).
       if (session.stage.ended || !isOpen(session)) return true
@@ -1001,6 +1017,71 @@ class SimulatorSessions(
     try {
       if (!process.alive) return null
       return shoot(session, process, device, force, format, quality)
+    } finally {
+      session.inFlight.decrementAndGet()
+    }
+  }
+
+  /**
+   * Pulls [device]'s live audio level and (when [wantPcm] is true) newly rendered 16-bit LE PCM
+   * bytes after [sinceSeq]. Does not wake a paused session and gracefully disables itself for
+   * simulators or fakes that do not support `audio` pull.
+   */
+  fun audio(
+    session: Session,
+    device: SimulatorDevice,
+    sinceSeq: Long,
+    wantPcm: Boolean,
+  ): AudioChunk? {
+    if (session.stage != SimulatorStage.LIVE || !session.supportsAudio) return null
+    val process = enter(session) ?: return null
+    try {
+      if (!process.alive) return null
+      val req = buildJsonObject {
+        put("cmd", "audio")
+        put("pull", true)
+        put("sinceSeq", sinceSeq)
+        put("pcm", wantPcm)
+      }
+      val raw =
+        try {
+          process.command(device, req, AUDIO_PULL_TIMEOUT_MILLIS) as? JsonObject
+        } catch (e: SimulatorCommandException) {
+          val msg = e.message.orEmpty().lowercase()
+          if ("unknown" in msg || "unsupported" in msg) session.supportsAudio = false
+          return null
+        }
+          ?: run {
+            session.supportsAudio = false
+            return null
+          }
+      val seq =
+        (raw["seq"] as? JsonPrimitive)?.longOrNull
+          ?: run {
+            session.supportsAudio = false
+            return null
+          }
+      val playing = (raw["playing"] as? JsonPrimitive)?.booleanOrNull ?: false
+      val level = (raw["level"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+      val sampleRate = (raw["sampleRate"] as? JsonPrimitive)?.intOrNull ?: 44_100
+      val channels = (raw["channels"] as? JsonPrimitive)?.intOrNull ?: 2
+      val pcmBase64 = (raw["pcmBase64"] as? JsonPrimitive)?.contentOrNull
+      val pcm =
+        if (!pcmBase64.isNullOrEmpty()) {
+          runCatching { Base64.getDecoder().decode(pcmBase64) }.getOrElse { ByteArray(0) }
+        } else {
+          ByteArray(0)
+        }
+      return AudioChunk(
+        device = device,
+        playing = playing,
+        level = level.coerceIn(0.0, 1.0),
+        seq = seq,
+        sampleRate = sampleRate,
+        channels = channels,
+        pcm16 = pcm,
+        pcmBase64 = pcmBase64,
+      )
     } finally {
       session.inFlight.decrementAndGet()
     }
@@ -1261,6 +1342,7 @@ class SimulatorSessions(
     private const val BOOT_POLL_MILLIS = 100L
     private const val INFO_TIMEOUT_MILLIS = 30_000L
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L
+    private const val AUDIO_PULL_TIMEOUT_MILLIS = 2_000L
     private const val COMMAND_TIMEOUT_MILLIS = 60_000L
     /** A responder's send: an answer that takes longer is not one a device would give. */
     private const val RESPONSE_TIMEOUT_MILLIS = 10_000L

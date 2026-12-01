@@ -222,6 +222,54 @@ public class HostAudioTest {
     }
   }
 
+  @Test
+  public void streamPullReturnsLiveLevelAndIncrementalPcm() {
+    AtomicLong clock = new AtomicLong(1_000_000_000L);
+    // Headless/muted host audio still publishes stream chunks & live level for remote web viewers.
+    HostAudio audio = new HostAudio(clock::get, false);
+    audio.setStreamVolumeGain(0.5f);
+    HostAudio.Track track = audio.openTrack("web", 44_100, 2, HostAudio.ENCODING_PCM_16BIT, 17_640);
+    byte[] chunk1 = sinePcm16(44_100, 2, 440.0, 2_205);
+    byte[] chunk2 = sinePcm16(44_100, 2, 880.0, 2_205);
+
+    track.play();
+    track.writeBytes(chunk1, 0, chunk1.length, false);
+
+    // Level-only pull (default muted browser): reports active level with zero PCM bytes.
+    HostAudio.StreamPull mutedPull = audio.pullStream(-1, false, 65_536);
+    assertTrue(mutedPull.playing());
+    assertTrue("live level reflects signal, was " + mutedPull.level(), mutedPull.level() > 0.3);
+    assertEquals(0, mutedPull.pcm16().length);
+    assertEquals(1, mutedPull.seq());
+
+    // Initial unmute (sinceSeq < 0) anchors at live tail without replaying old chunks.
+    HostAudio.StreamPull anchor = audio.pullStream(-1, true, 65_536);
+    assertEquals(0, anchor.pcm16().length);
+    assertEquals(1, anchor.seq());
+
+    // Next write streams incrementally when pulling with sinceSeq = anchor.seq().
+    clock.addAndGet(50_000_000L);
+    track.writeBytes(chunk2, 0, chunk2.length, false);
+    HostAudio.StreamPull pcmPull = audio.pullStream(anchor.seq(), true, 65_536);
+    assertEquals(2, pcmPull.seq());
+    assertEquals(44_100, pcmPull.sampleRate());
+    assertEquals(2, pcmPull.channels());
+    assertEquals(chunk2.length, pcmPull.pcm16().length);
+
+    // Once paused, live visual level settles immediately to 0.
+    track.pause();
+    HostAudio.StreamPull pausedPull = audio.pullStream(pcmPull.seq(), false, 65_536);
+    assertFalse(pausedPull.playing());
+    assertEquals(0.0, pausedPull.level(), 1e-6);
+
+    // Playing again without fresh writes decays level to 0 after 400 ms.
+    track.play();
+    clock.addAndGet(500_000_000L);
+    HostAudio.StreamPull decayedPull = audio.pullStream(pcmPull.seq(), false, 65_536);
+    assertEquals(0.0, decayedPull.level(), 1e-6);
+    track.release();
+  }
+
   private static byte[] sinePcm16(int sampleRate, int channels, double freqHz, int frames) {
     ByteBuffer bb = ByteBuffer.allocate(frames * channels * 2).order(ByteOrder.LITTLE_ENDIAN);
     for (int i = 0; i < frames; i++) {
