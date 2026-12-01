@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/yschimke/android-simulator/compare/v0.14.0...v0.15.0) (2026-12-01)
+
+
+### Features
+
+* **sim-publish:** trigger PR builds from sticky comment checkbox ([#229](https://github.com/yschimke/android-simulator/issues/229)) ([f377a83](https://github.com/yschimke/android-simulator/commit/f377a83b66f30743b7b841a6c46889ddf1528ede))
+
+
+### Bug Fixes
+
+* **simulator:** always flush pending pointer move before touch up ([#230](https://github.com/yschimke/android-simulator/issues/230)) ([0b57462](https://github.com/yschimke/android-simulator/commit/0b574623330de8a15d9491f36d45db870dbc0023))
+* **simulator:** fix ffmpeg-free WAV fallback, prebuffered audio, and MediaPlayer pause/restart ([#227](https://github.com/yschimke/android-simulator/issues/227)) ([e0f71ea](https://github.com/yschimke/android-simulator/commit/e0f71ea9a46178a16456f484da1c322c60f32c54))
+
 ## [0.14.0](https://github.com/yschimke/android-simulator/compare/v0.13.0...v0.14.0) (2026-12-01)
 
 
