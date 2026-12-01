@@ -29,6 +29,8 @@ internal fun simulatorViewerBody(
   modes: List<String> = emptyList(),
   signInPath: String? = null,
   versions: List<String> = emptyList(),
+  startPath: String? = null,
+  banner: String? = null,
 ): String {
   val config = buildJsonObject {
     put("appId", appId)
@@ -39,12 +41,14 @@ internal fun simulatorViewerBody(
     put("versions", JsonArray(versions.map(::JsonPrimitive)))
     put("api", SIMULATOR_API)
     put("adminHeader", SIMULATOR_ADMIN_HEADER)
+    startPath?.let { put("startPath", it) }
     signInPath?.takeUnless { embed }?.let { put("signIn", it) }
   }
     .toString()
   // Inside <script>: never let a value close the element.
   .replace("<", "\\u003c")
   val home = if (embed) "" else """<a class="muted" href="/">All apps</a>"""
+  val bannerHtml = banner?.let { """<p class="message muted">${html(it)}</p>""" }.orEmpty()
   return """
 <main class="sim ${if (embed) "embed" else "page"}">
   <header class="bar">
@@ -55,6 +59,7 @@ internal fun simulatorViewerBody(
     <button id="sim-stop" type="button" hidden>End</button>
     <span id="sim-remaining" class="muted"></span>
   </header>
+  $bannerHtml
   <section id="sim-stage" class="stage" hidden>
     <div class="label" id="sim-stage-label">Starting</div>
     <progress id="sim-progress" max="4" value="0"></progress>
@@ -68,6 +73,17 @@ internal fun simulatorViewerBody(
 <script>$SIMULATOR_JS</script>"""
 }
 
+/** Shown on `/b/{id}` for a build whose tombstone is still kept after expiry. */
+internal fun simulatorBuildExpiredBody(build: SimulatorBuildRecord): String {
+  val expiredAt =
+    build.expiredAtEpochMillis?.let { java.time.Instant.ofEpochMilli(it).toString() } ?: "earlier"
+  return """
+<main class="sim page">
+  <header class="bar"><a class="muted" href="/">All apps</a><strong>${html(build.label())}</strong></header>
+  <p class="message">This build expired at ${html(expiredAt)} (${html(build.expiredReason ?: "expired")}). Ask a maintainer to publish again.</p>
+</main>"""
+}
+
 /**
  * The index: who is signed in and the apps they could start ([apps]; null while the simulator is
  * off), each linked to its page. Signed out, it offers [signIn] instead.
@@ -76,6 +92,7 @@ internal fun simulatorIndexBody(
   viewer: String?,
   apps: List<SimulatorAppSummaryV1>?,
   signIn: SimulatorSignIn?,
+  builds: List<SimulatorBuildRecord> = emptyList(),
 ): String {
   val account =
     when {
@@ -96,10 +113,23 @@ internal fun simulatorIndexBody(
           """<li><a href="/simulator/${html(app.appId)}"><strong>${html(app.label)}</strong></a>""" +
             """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$description</li>"""
         }
+      builds.isNotEmpty() -> ""
       viewer == null && signIn != null ->
         """<p class="message">Sign in to see the apps you can run.</p>"""
       else -> """<p class="message">There are no apps you can run yet.</p>"""
     }
+  val buildsSection =
+    if (builds.isEmpty()) ""
+    else
+      builds.joinToString(
+        separator = "",
+        prefix = """<h2>Pull request builds</h2><ul class="apps">""",
+        postfix = "</ul>",
+      ) { b ->
+        val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
+        """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
+          """<span class="muted">${html(b.modes.joinToString(" · "))} · by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
+      }
   // A JSON POST: this service refuses a form post that carries the session cookie.
   val signOut =
     if (viewer == null || signIn == null) ""
@@ -112,6 +142,7 @@ internal fun simulatorIndexBody(
 <main class="sim page">
   <header class="bar"><strong>Android simulator</strong>$account</header>
   $list
+  $buildsSection
 </main>$signOut"""
 }
 
@@ -234,7 +265,7 @@ private const val SIMULATOR_JS =
     const version = ${'$'}('sim-version').value || params.get('version') || undefined;
     let r;
     try {
-      r = await fetch(cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions', {
+      r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
         body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed }),
       });

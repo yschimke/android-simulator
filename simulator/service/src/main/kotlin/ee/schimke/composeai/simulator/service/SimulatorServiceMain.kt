@@ -108,6 +108,9 @@ private constructor(
   private val config: SimulatorServiceConfig,
   val simulator: ServeSimulator,
   private val githubAuth: SimGithubAuth?,
+  private val builds: SimulatorBuildRegistry,
+  private val oidcVerifier: GithubOidcVerifier?,
+  private val githubApp: SimulatorGithubClient?,
 ) : AutoCloseable {
 
   fun install(application: Application) {
@@ -138,16 +141,30 @@ private constructor(
         get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
         post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
       }
+      val operatorCheck: (io.ktor.server.application.ApplicationCall) -> Boolean = { call ->
+        tokensMatch(config.adminToken, call.request.headers[SIMULATOR_ADMIN_HEADER])
+      }
+      val signIn = githubAuth?.let {
+        SimulatorSignIn(SimGithubAuth.START_PATH, SimGithubAuth.LOGOUT_PATH)
+      }
       installSimulatorRoutes(
         simulator,
-        isOperator = { call ->
-          tokensMatch(config.adminToken, call.request.headers[SIMULATOR_ADMIN_HEADER])
-        },
+        isOperator = operatorCheck,
         // A signed-in GitHub account, named as the preview server named it; none without sign-in.
         signedInActor = { call -> githubAuth?.currentSignedInLogin(call)?.let { "github:$it" } },
         clientAddress = { call -> clientAddress(call, config.trustForwarded) },
-        signIn =
-          githubAuth?.let { SimulatorSignIn(SimGithubAuth.START_PATH, SimGithubAuth.LOGOUT_PATH) },
+        signIn = signIn,
+      )
+      installSimulatorBuildRoutes(
+        simulator = simulator,
+        builds = builds,
+        oidcVerifier = oidcVerifier,
+        github = githubApp,
+        publicUrl = config.publicUrl ?: config.github?.publicUrl,
+        webhookSecret = config.githubWebhookSecret,
+        isOperator = operatorCheck,
+        signedInLogin = { call -> githubAuth?.currentSignedInLogin(call) },
+        signIn = signIn,
       )
     }
   }
@@ -155,10 +172,6 @@ private constructor(
   override fun close() = simulator.close()
 
   companion object {
-    /**
-     * Builds the service from [config]. Throws [IllegalStateException] when the sandbox it was told
-     * to use cannot run here: the service does not start unjailed by accident.
-     */
     /**
      * The launcher this process runs simulators with, in the jail it was told to use. Throws
      * [IllegalStateException] when that jail cannot run here: nothing starts unjailed by accident.
@@ -216,6 +229,27 @@ private constructor(
               memoryBudgetMb = config.memoryBudgetMb ?: SimulatorSessions.defaultMemoryBudgetMb(),
             ),
         )
+      val githubApp: SimulatorGithubClient? =
+        if (config.githubAppId != null && config.githubAppPrivateKeyPem != null) {
+          GithubAppClient(config.githubAppId, config.githubAppPrivateKeyPem)
+        } else null
+      val publicUrl = config.publicUrl ?: config.github?.publicUrl
+      val oidcVerifier = publicUrl?.let { audience ->
+        GithubOidcVerifier(
+          expectedAudience = audience,
+          allowedReusableWorkflowPrefixes = config.allowedPublishWorkflows,
+        )
+      }
+      val builds =
+        SimulatorBuildRegistry(
+            root = config.stateDir.resolve("sim-builds"),
+            github = githubApp,
+            onLog = onLog,
+          )
+          .also { b ->
+            b.onBuildExpired = { id -> sessions.closeByAppId("build:$id", "build expired") }
+            b.startSweeper()
+          }
       onLog(
         "simulator-service: $config, ${sessions.capacity}; " +
           when (val a = runtime.availability()) {
@@ -232,8 +266,16 @@ private constructor(
             SimulatorReleaseSync(registry, GithubReleaseHost(), onLog).also {
               it.start(config.releaseRefreshMinutes)
             },
+          builds = builds,
         )
-      return SimulatorService(config, simulator, config.github?.let(::SimGithubAuth))
+      return SimulatorService(
+        config = config,
+        simulator = simulator,
+        githubAuth = config.github?.let(::SimGithubAuth),
+        builds = builds,
+        oidcVerifier = oidcVerifier,
+        githubApp = githubApp,
+      )
     }
   }
 }

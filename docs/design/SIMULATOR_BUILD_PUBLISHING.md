@@ -1,6 +1,6 @@
 # Publishing app builds to a simulator host
 
-**Status:** proposal. Nothing here is implemented yet.
+**Status:** Lane 1 (PR build publishing via `.github/workflows/sim-publish.yml`, OIDC token exchange, `/api/sim/v1/builds`, `/b/{id}`, project registry, and `pull_request.closed` webhook/sweep) is implemented in `simulator/service/`. Lanes 2 and 3 (local/agent `android-simulator publish` with device-code grants) are still planned.
 
 ## Decision
 

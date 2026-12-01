@@ -50,6 +50,8 @@ class ServeSimulator(
   val embedTokens: SimulatorEmbedTokens,
   /** Keeps apps with a [SimulatorReleaseSource] on their releases; null where nothing does. */
   val releases: SimulatorReleaseSync? = null,
+  /** Ephemeral PR builds registry; null when build publishing is not wired. */
+  val builds: SimulatorBuildRegistry? = null,
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -94,6 +96,7 @@ class ServeSimulator(
   }
 
   override fun close() {
+    builds?.close()
     releases?.close()
     sessions.close()
   }
@@ -782,10 +785,17 @@ internal fun Route.installSimulatorRoutes(
   get("/") {
     val operator = isOperator(call)
     val actor = if (operator) null else signedInActor(call)
+    val login = actor?.substringAfter(':')
     val apps = if (enabled) startable(operator, signedIn = actor != null).map(::summary) else null
+    val visibleBuilds =
+      if (enabled && simulator.builds != null && (operator || login != null)) {
+        withContext(Dispatchers.IO) {
+          simulator.builds.listLiveBuilds().filter { simulator.builds.canView(it, login, operator) }
+        }
+      } else emptyList()
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     call.respondText(
-      page("Android simulator", simulatorIndexBody(actor?.substringAfter(':'), apps, signIn)),
+      page("Android simulator", simulatorIndexBody(login, apps, signIn, visibleBuilds)),
       ContentType.Text.Html,
     )
   }

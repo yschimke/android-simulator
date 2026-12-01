@@ -409,6 +409,125 @@ class SimulatorSessions(
     return Started.Ok(session)
   }
 
+  /**
+   * Starts a session for an ephemeral PR build ([SimulatorBuildRecord]), sharing this pool's boot
+   * concurrency, memory budget, idle tiers, and command allowlist.
+   */
+  fun startBuild(
+    build: SimulatorBuildRecord,
+    project: SimulatorProjectConfig,
+    mode: SimulatorMode,
+    apks: Map<SimulatorDevice, File>,
+    tier: SimulatorControlPolicy.Tier,
+    ownerKey: String?,
+  ): Started {
+    sweep()
+    val appId = "build:${build.buildId}"
+    if (build.expired) {
+      return Started.Invalid(410, "sim_build_expired", "build ${build.buildId} has expired")
+    }
+    if (mode.id !in build.modes) {
+      return Started.Invalid(
+        422,
+        "simulator_mode_unavailable",
+        "$appId cannot run ${mode.id}: it has ${build.apks.map { it.device }.ifEmpty { listOf("no") }} APK(s)",
+      )
+    }
+    val fixture =
+      when (
+        val parsed =
+          project.fixture?.let { SimulatorFixture.steps(it, mode.devices) }
+            ?: SimulatorFixture.Parsed.Ok(emptyList())
+      ) {
+        is SimulatorFixture.Parsed.Ok -> parsed.steps
+        is SimulatorFixture.Parsed.Invalid ->
+          return Started.Invalid(422, "simulator_fixture_invalid", parsed.reason)
+      }
+    val responders =
+      when (
+        val parsed =
+          project.responders?.let { SimulatorResponders.rules(it, mode.devices) }
+            ?: SimulatorResponders.Parsed.Ok(emptyList())
+      ) {
+        is SimulatorResponders.Parsed.Ok ->
+          parsed.rules.takeIf { it.isNotEmpty() }?.let { SimulatorResponders.Engine(it, clock) }
+        is SimulatorResponders.Parsed.Invalid ->
+          return Started.Invalid(422, "simulator_responders_invalid", parsed.reason)
+      }
+    when (val availability = runtime.availability()) {
+      is SimulatorRuntime.Availability.Unavailable ->
+        return Started.Unavailable(availability.code, availability.reason)
+      SimulatorRuntime.Availability.Ready -> Unit
+    }
+    if (estimateMb(appId, mode) > capacity.memoryBudgetMb) {
+      return Started.Unavailable(
+        "simulator_too_large",
+        "$appId in ${mode.id} needs about ${estimateMb(appId, mode)} MB; this server lends the " +
+          "simulator ${capacity.memoryBudgetMb} MB",
+      )
+    }
+    val now = clock()
+    val deadline =
+      minOf(
+        now + TimeUnit.MINUTES.toMillis(project.maxSessionMinutes.toLong()),
+        build.expiresAtEpochMillis,
+      )
+    val replaced = mutableListOf<Session>()
+    val session =
+      synchronized(this) {
+        val open = sessions.values.filter { !it.stage.ended }
+        if (ownerKey != null) {
+          val theirs = open.filter { it.ownerKey == ownerKey }.sortedBy { it.createdAtMillis }
+          replaced += theirs.take((theirs.size - capacity.maxPerOwner + 1).coerceAtLeast(0))
+        }
+        if (queue.size >= capacity.maxQueued) {
+          return Started.Busy("${queue.size} simulator sessions are already waiting on this server")
+        }
+        Session(
+            id = token(16),
+            secret = token(32),
+            appId = appId,
+            mode = mode,
+            kind = Kind.PAGE,
+            tier = tier,
+            ownerKey = ownerKey,
+            createdAtMillis = now,
+            deadlineMillis = deadline,
+            launch =
+              SimulatorLaunch(
+                sessionId = "",
+                mode = mode,
+                apks = apks,
+                packages =
+                  build.apks
+                    .mapNotNull { a -> SimulatorDevice.of(a.device)?.let { it to a.packageName } }
+                    .toMap(),
+                network = project.network,
+                launcher = project.launcher,
+                allowHosts = project.allowHosts.toSet(),
+              ),
+            fixture = fixture,
+            responders = responders,
+            version = build.shortSha(),
+          )
+          .also {
+            sessions[it.id] = it
+            queue.addLast(it)
+          }
+      }
+    replaced.forEach { close(it.id, "replaced by its owner's new session") }
+    onLog("serve: simulator session ${session.id}: $appId ${mode.id} (build) queued")
+    pump()
+    return Started.Ok(session)
+  }
+
+  /**
+   * Closes every open session running [appId] (for example when a PR build expires or is deleted).
+   */
+  fun closeByAppId(appId: String, reason: String) {
+    sessions.values.filter { it.appId == appId && !it.stage.ended }.forEach { close(it.id, reason) }
+  }
+
   /** Where [session] is in the queue (0 = next), or null when it is not waiting. */
   fun queuePosition(session: Session): Int? =
     synchronized(this) { queue.indexOf(session).takeIf { it >= 0 } }
