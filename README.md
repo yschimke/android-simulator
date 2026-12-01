@@ -54,6 +54,7 @@ Each [release](https://github.com/yschimke/android-simulator/releases/latest) ha
 | `android-simulator-<version>-macos-arm64.dmg` | macOS on Apple silicon: `android-simulator.app` |
 | `android-simulator-<version>.tar.gz` | any supported OS with Java 21: `bin/android-simulator` |
 | `SHA256SUMS-<platform>` | each installer's checksum, for `sha256sum -c` |
+| `android-simulator-<version>.tar.gz.sha256` | the archive's checksum, for `sha256sum -c` |
 
 The simulator runs on Linux, Windows and Apple silicon Macs. Intel Macs are not supported: there is
 no installer or host native library build for them.
