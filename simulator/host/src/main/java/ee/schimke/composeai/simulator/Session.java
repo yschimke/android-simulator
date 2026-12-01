@@ -33,6 +33,8 @@ import java.util.Locale;
 import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -118,6 +120,18 @@ public final class Session {
   /** Posts to the main looper: Robolectric's loop sleeps until it has a message. */
   private final android.os.Handler wakeMain =
       new android.os.Handler(android.os.Looper.getMainLooper());
+
+  /**
+   * Encodes inline screenshots off the main thread so PNG/JPEG compression and Base64 never stall
+   * Choreographer animations or incoming scroll/touch events.
+   */
+  private final ExecutorService screenshotEncoder =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "simulator-screenshot-encode");
+            t.setDaemon(true);
+            return t;
+          });
 
   private Replies channel;
 
@@ -548,7 +562,12 @@ public final class Session {
       JSONObject command = new JSONObject(line);
       id = command.opt("id");
       String name = command.getString("cmd");
-      if (!name.equals("ping") && !name.equals("touch")) overlay.status(summary(name, command));
+      if (!name.equals("ping")
+          && !name.equals("touch")
+          && !name.equals("scroll")
+          && !name.equals("screenshot")) {
+        overlay.status(summary(name, command));
+      }
       JSONObject shell = null;
       if (name.equals("shell")) {
         // An adb shell line: run the command it translates to, and say what that was.
@@ -582,6 +601,26 @@ public final class Session {
             stillDisplay,
             null,
             System.nanoTime());
+        return;
+      }
+      if (name.equals("screenshot")
+          && replies == channel()
+          && shell == null
+          && !command.has("path")
+          && !"all".equals(command.optString("display"))
+          && command.optLong("settleMs", 0) == 0) {
+        // Capture the raw pixels synchronously on the main thread so the frame matches this exact
+        // point in the command stream, then hash and compress off the main thread.
+        ScreenshotEncoder.CapturedFrame captured = captureInlineScreenshot(command);
+        Object replyId = id;
+        screenshotEncoder.execute(
+            () -> {
+              try {
+                replies.ok(replyId, ScreenshotEncoder.encode(captured));
+              } catch (Throwable t) {
+                replies.error(replyId, describe(t));
+              }
+            });
         return;
       }
       JSONObject ran = run(name, command);
@@ -1456,21 +1495,31 @@ public final class Session {
     return SystemWork.run(() -> screenshotNow(c));
   }
 
-  private JSONObject screenshotNow(JSONObject c) throws Exception {
-    if ("all".equals(c.optString("display"))) {
-      JSONArray shots = new JSONArray();
-      JSONArray all = displays.list();
-      for (int i = 0; i < all.length(); i++) {
-        int id = all.getJSONObject(i).getInt("id");
-        JSONObject one = new JSONObject(c.toString()).put("display", id);
-        if (c.has("path") && id != android.view.Display.DEFAULT_DISPLAY) {
-          one.put("path", c.getString("path").replaceFirst("(\\.png)?$", "-display" + id + ".png"));
-        }
-        shots.put(screenshot(one).put("display", id));
-      }
-      return new Protocol.Json().put("displays", shots).object();
-    }
-    int displayId = displays.target(c);
+  private ScreenshotEncoder.CapturedFrame captureInlineScreenshot(JSONObject c) throws Exception {
+    return SystemWork.run(
+        () -> {
+          int displayId = displays.target(c);
+          Bitmap bitmap = captureBitmap(c, displayId);
+          try {
+            int width = bitmap.getWidth();
+            int height = bitmap.getHeight();
+            int[] pixels = new int[width * height];
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+            Integer rotation =
+                displayId == android.view.Display.DEFAULT_DISPLAY ? display.rotation() * 90 : null;
+            String rawFormat = c.optString("format", "png").toLowerCase(Locale.ROOT);
+            String format = "jpeg".equals(rawFormat) || "jpg".equals(rawFormat) ? "jpeg" : "png";
+            int quality = Math.max(1, Math.min(100, c.optInt("quality", 82)));
+            String ifNoneMatch = Protocol.string(c, "ifNoneMatch");
+            return new ScreenshotEncoder.CapturedFrame(
+                pixels, width, height, rotation, format, quality, ifNoneMatch);
+          } finally {
+            bitmap.recycle();
+          }
+        });
+  }
+
+  private Bitmap captureBitmap(JSONObject c, int displayId) throws Exception {
     if (displayId == android.view.Display.DEFAULT_DISPLAY
         && wear != null
         && !c.optBoolean("allowFailedWatchFace", false)) {
@@ -1491,38 +1540,66 @@ public final class Session {
       Bitmap black =
           Bitmap.createBitmap(bitmap.getWidth(), bitmap.getHeight(), Bitmap.Config.ARGB_8888);
       black.eraseColor(android.graphics.Color.BLACK);
+      bitmap.recycle();
       bitmap = black;
     }
     if (displayId == android.view.Display.DEFAULT_DISPLAY
         && !screen.dark()
         && !c.optBoolean("app", false)) {
       // A split screen's whole screen, both apps' halves, unless this app's alone is asked for.
-      bitmap = deviceApps.wholeScreen(bitmap);
+      Bitmap whole = deviceApps.wholeScreen(bitmap);
+      if (whole != bitmap) bitmap.recycle();
+      bitmap = whole;
     }
     if (displayId == android.view.Display.DEFAULT_DISPLAY
         && FormFactor.isRound()
         && !c.optBoolean("square", false)) {
-      bitmap = FormFactor.cropRound(bitmap);
+      Bitmap cropped = FormFactor.cropRound(bitmap);
+      if (cropped != bitmap) bitmap.recycle();
+      bitmap = cropped;
     }
-    Protocol.Json json =
-        new Protocol.Json().put("width", bitmap.getWidth()).put("height", bitmap.getHeight());
-    if (displayId == android.view.Display.DEFAULT_DISPLAY) {
-      json.put("rotation", display.rotation() * 90);
-    }
-    if (c.has("path")) {
-      File file = outputFile(c);
-      File parent = file.getParentFile();
-      if (parent != null) parent.mkdirs();
-      try (OutputStream out = new FileOutputStream(file)) {
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+    return bitmap;
+  }
+
+  private JSONObject screenshotNow(JSONObject c) throws Exception {
+    if ("all".equals(c.optString("display"))) {
+      JSONArray shots = new JSONArray();
+      JSONArray all = displays.list();
+      for (int i = 0; i < all.length(); i++) {
+        int id = all.getJSONObject(i).getInt("id");
+        JSONObject one = new JSONObject(c.toString()).put("display", id);
+        if (c.has("path") && id != android.view.Display.DEFAULT_DISPLAY) {
+          one.put("path", c.getString("path").replaceFirst("(\\.png)?$", "-display" + id + ".png"));
+        }
+        shots.put(screenshot(one).put("display", id));
       }
-      json.put("path", file.getPath());
-    } else {
-      ByteArrayOutputStream out = new ByteArrayOutputStream();
-      bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
-      json.put("png", Base64.getEncoder().encodeToString(out.toByteArray()));
+      return new Protocol.Json().put("displays", shots).object();
     }
-    return json.object();
+    int displayId = displays.target(c);
+    Bitmap bitmap = captureBitmap(c, displayId);
+    try {
+      Protocol.Json json =
+          new Protocol.Json().put("width", bitmap.getWidth()).put("height", bitmap.getHeight());
+      if (displayId == android.view.Display.DEFAULT_DISPLAY) {
+        json.put("rotation", display.rotation() * 90);
+      }
+      if (c.has("path")) {
+        File file = outputFile(c);
+        File parent = file.getParentFile();
+        if (parent != null) parent.mkdirs();
+        try (OutputStream out = new FileOutputStream(file)) {
+          bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+        }
+        json.put("path", file.getPath());
+      } else {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+        json.put("png", Base64.getEncoder().encodeToString(out.toByteArray()));
+      }
+      return json.object();
+    } finally {
+      bitmap.recycle();
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1764,6 +1841,9 @@ public final class Session {
    * scroll by the notches times their scroll factor.
    */
   private JSONObject scroll(JSONObject c) throws JSONException {
+    JSONObject woke = onDefaultDisplay(c) ? screen.input("scroll") : null;
+    if (woke != null) return woke;
+    int displayId = displays.target(c);
     float x = (float) c.getDouble("x");
     float y = (float) c.getDouble("y");
     float vscroll = (float) c.optDouble("vscroll", 0);
@@ -1781,7 +1861,11 @@ public final class Session {
         MotionEvent.obtain(
             now, now, MotionEvent.ACTION_SCROLL, 1, properties, coords, 0, 0, 1f, 1f, 0, 0,
             InputDevice.SOURCE_MOUSE, 0);
-    boolean handled = dispatchToFocus(event);
+    Boolean routed = Displays.dispatchScroll(event, displayId);
+    boolean handled =
+        routed != null
+            ? routed
+            : (displayId == android.view.Display.DEFAULT_DISPLAY && dispatchToFocus(event));
     event.recycle();
     return new Protocol.Json()
         .put("x", x)

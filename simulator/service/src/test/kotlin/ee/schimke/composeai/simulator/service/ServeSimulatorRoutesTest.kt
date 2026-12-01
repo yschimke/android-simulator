@@ -966,4 +966,122 @@ class ServeSimulatorRoutesTest {
     assertEquals(200, ok, "$result")
     assertEquals("true", result["report"]!!.jsonObject["ok"]!!.jsonPrimitive.content, "$result")
   }
+
+  @Test
+  fun `socket command queue coalesces pointer moves, scrolls and rotary without dropping gestures`() {
+    val queue = SocketCommandQueue()
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"down","x":10,"y":20}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"move","x":10,"y":30}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"move","x":10,"y":50}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"up","x":10,"y":50}"""))
+    queue.enqueue(
+      json("""{"type":"command","cmd":"scroll","x":100,"y":200,"vscroll":-1.5,"hscroll":0.5}"""),
+    )
+    queue.enqueue(
+      json("""{"type":"command","cmd":"scroll","x":105,"y":210,"vscroll":-2.0,"hscroll":0.25}"""),
+    )
+    queue.enqueue(
+      json(
+        """{"type":"command","cmd":"rotary","device":"watch","delta":-1.0,"count":1,"settleMs":0}""",
+      ),
+    )
+    queue.enqueue(
+      json(
+        """{"type":"command","cmd":"rotary","device":"watch","delta":-1.5,"count":1,"settleMs":0}""",
+      ),
+    )
+    // Commands with an id are never coalesced with fire-and-forget ones.
+    queue.enqueue(
+      json("""{"type":"command","id":9,"cmd":"scroll","x":1,"y":1,"vscroll":-1.0,"hscroll":0.0}"""),
+    )
+
+    val items = queue.snapshot()
+    assertEquals(6, items.size, "$items")
+    assertEquals("down", items[0]["action"]!!.jsonPrimitive.content)
+    assertEquals("move", items[1]["action"]!!.jsonPrimitive.content)
+    assertEquals(50, items[1]["y"]!!.jsonPrimitive.content.toInt())
+    assertEquals("up", items[2]["action"]!!.jsonPrimitive.content)
+    assertEquals("scroll", items[3]["cmd"]!!.jsonPrimitive.content)
+    assertEquals(105, items[3]["x"]!!.jsonPrimitive.content.toInt())
+    assertEquals(-3.5, items[3]["vscroll"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+    assertEquals(0.75, items[3]["hscroll"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+    assertEquals("rotary", items[4]["cmd"]!!.jsonPrimitive.content)
+    assertEquals(-2.5, items[4]["delta"]!!.jsonPrimitive.content.toDouble(), 1e-6)
+    assertEquals(9, items[5]["id"]!!.jsonPrimitive.content.toInt())
+    queue.close()
+  }
+
+  @Test
+  fun `the socket streams binary frames with frameAck and delivers native scroll commands`() {
+    start()
+    registerPair()
+    val (_, started) = startSession("phone")
+    val texts = LinkedBlockingQueue<JsonObject>()
+    val binaries = LinkedBlockingQueue<ByteArray>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onOpen(webSocket: WebSocket, response: Response) {
+            webSocket.send("""{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}""")
+          }
+
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            texts += json(text)
+          }
+
+          override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+            binaries += bytes.toByteArray()
+          }
+        },
+      )
+    try {
+      // Wait for lane, then request a frame after hello has taken effect and verify binary framing.
+      val deadline = System.currentTimeMillis() + 10_000
+      while (System.currentTimeMillis() < deadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (m["type"]?.jsonPrimitive?.content == "lane") {
+          assertTrue(
+            "scroll" in m["commands"]!!.jsonArray.map { it.jsonPrimitive.content },
+            "lane lists scroll",
+          )
+          break
+        }
+      }
+      socket.send("""{"type":"requestFrame"}""")
+      val packet = assertNotNull(binaries.poll(5, TimeUnit.SECONDS), "expected binary frame")
+      val metaLen = ((packet[0].toInt() and 0xFF) shl 8) or (packet[1].toInt() and 0xFF)
+      val meta = json(packet.copyOfRange(2, 2 + metaLen).decodeToString())
+      assertEquals("phone", meta["device"]!!.jsonPrimitive.content)
+      val payload = packet.copyOfRange(2 + metaLen, packet.size)
+      assertTrue(payload.contentEquals(SimulatorFixtures.PNG))
+      socket.send("""{"type":"frameAck","seq":${meta["seq"]!!.jsonPrimitive.content}}""")
+
+      // Send a native scroll command over the socket and confirm it reaches the simulator.
+      socket.send(
+        """{"type":"command","id":11,"cmd":"scroll","x":120,"y":300,"vscroll":-2.5,"hscroll":0}""",
+      )
+      var gotScrollReply = false
+      val replyDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < replyDeadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (
+          m["type"]?.jsonPrimitive?.content == "result" && m["id"]?.jsonPrimitive?.content == "11"
+        ) {
+          assertEquals("true", m["ok"]!!.jsonPrimitive.content)
+          gotScrollReply = true
+          break
+        }
+      }
+      assertTrue(gotScrollReply, "scroll reply received")
+      val sent = runtime.commands.last { (it.command["cmd"] as JsonPrimitive).content == "scroll" }
+      assertEquals(-2.5, (sent.command["vscroll"] as JsonPrimitive).content.toDouble(), 1e-6)
+    } finally {
+      socket.cancel()
+    }
+  }
 }

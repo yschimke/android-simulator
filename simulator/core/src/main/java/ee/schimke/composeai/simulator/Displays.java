@@ -845,14 +845,32 @@ public final class Displays {
             || motion.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE);
   }
 
-  private static void deliver(Root root, MotionEvent motion) {
-    motion.offsetLocation(-root.location.x, -root.location.y);
-    if (generic(motion)) {
-      root.view.dispatchGenericMotionEvent(motion);
-    } else {
-      root.view.dispatchTouchEvent(motion);
+  /**
+   * Dispatches a pointer scroll ({@code SOURCE_MOUSE}, {@code ACTION_SCROLL}) to the top-most
+   * touchable window under its position on display [id], with window-local coordinates. Returns
+   * whether the window handled it, or {@code null} when display [id] has no touchable window.
+   */
+  public static Boolean dispatchScroll(MotionEvent motion, int id) {
+    List<Root> roots = roots(id, hidden());
+    List<Root> touchable = new ArrayList<>();
+    for (Root root : roots) if (root.touchable()) touchable.add(root);
+    for (int i = 0; i < touchable.size(); i++) {
+      Root root = touchable.get(i);
+      if (i == touchable.size() - 1 || root.touchModal() || root.inside(motion)) {
+        return deliver(root, motion);
+      }
     }
+    return null;
+  }
+
+  private static boolean deliver(Root root, MotionEvent motion) {
+    motion.offsetLocation(-root.location.x, -root.location.y);
+    boolean handled =
+        generic(motion)
+            ? root.view.dispatchGenericMotionEvent(motion)
+            : root.view.dispatchTouchEvent(motion);
     motion.offsetLocation(root.location.x, root.location.y);
+    return handled;
   }
 
   /**

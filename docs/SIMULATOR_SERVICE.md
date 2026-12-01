@@ -161,15 +161,19 @@ an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`
 - Socket `…/sessions/{id}/ws?secret=…`. Server → client: `stage` (queued with `queueAhead`,
   starting, converting, booting, live, paused, hibernated, failed), `lane` when live (devices with
   their display size and `round`, `launcher`, the commands this tier may send), `frame` per device
-  (`composeai-stream/1`'s frame plus `device`, only when the picture changed), `event`, `result`,
-  `ended`. Client → server: `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,
-  "device":"watch"}`; with an `id` it is answered), `visibility`, `wake`, `requestFrame`.
+  (`composeai-stream/1`'s frame plus `device`, only when the picture changed — or binary packets
+  when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
+  (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
+  `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
+  an `id` it is answered), `visibility`, `wake`, `requestFrame`.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
 
-The viewer streams a drag as `touch down/move/up` (moves coalesced to one per animation frame),
-turns the wheel into the watch crown (`rotary`) or a phone swipe, typing into `text` and editing keys
-into `key`, and shows Back, Home (with a launcher), Rotate (phone) and crown and side button (watch).
+The viewer streams a drag as `touch down/move/up` (moves coalesced per animation frame and on the
+socket queue), turns the wheel into proportional, animation-frame-batched `scroll` events at the
+cursor on a phone or `rotary` (`settleMs: 0`) on a watch, renders binary frames onto `<canvas>`
+off the main thread with `createImageBitmap`, typing into `text` and editing keys into `key`, and
+shows Back, Home (with a launcher), Rotate (phone) and crown and side button (watch).
 
 ## Cost: measured
 
@@ -208,9 +212,11 @@ resource that bounds a host.
   `simulator.memoryBudgetMb` (default half the machine). `simulator.maxSessions` (default 8) is a
   ceiling on top. An app larger than the whole budget is refused up front.
 - **Idle is tiered**:
-  1. *Live*: frames are pulled only while a page is visible, at an adaptive rate — every 100 ms for
-     2 s after input, 300 ms to 15 s, then 1 s — and deduplicated, one screenshot per device however
-     many viewers.
+  1. *Live*: frames are pulled only while a page is visible, at an adaptive rate — every 33 ms (~30
+     fps) while input or pixels are actively changing (using JPEG while moving and upgrading to
+     lossless PNG once still), backing off to 100 ms, 300 ms, then 1 s when idle — waking
+     immediately on input, skipping unchanged frames before compression (`ifNoneMatch`), and sharing
+     one screenshot per device across all viewers.
   2. *Paused* (`SIGSTOP` of the tree): when no page has shown it for 10 s, or nobody has touched it
      for 2 minutes. **0% CPU**, memory kept, back in ~50 ms on any input or when the page shows
      again. Never while a command is running.

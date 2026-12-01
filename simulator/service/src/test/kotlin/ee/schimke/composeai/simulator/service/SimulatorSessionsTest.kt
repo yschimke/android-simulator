@@ -528,4 +528,92 @@ class SimulatorSessionsTest {
     boot(s)
     assertEquals(0, s.inFlight.get())
   }
+
+  @Test
+  fun `streaming frames skip unchanged pixels via ifNoneMatch and upgrade jpeg to png once settled`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    val real = processOf(s)
+    var screenDigest = "digest-1"
+    val screenshotRequests = mutableListOf<kotlinx.serialization.json.JsonObject>()
+    s.process =
+      object : SimulatorProcess by real {
+        override fun command(
+          device: SimulatorDevice,
+          command: kotlinx.serialization.json.JsonObject,
+          timeoutMillis: Long,
+        ): kotlinx.serialization.json.JsonElement? {
+          if ((command["cmd"] as? JsonPrimitive)?.content == "screenshot") {
+            screenshotRequests += command
+            val ifNoneMatch = (command["ifNoneMatch"] as? JsonPrimitive)?.content
+            if (ifNoneMatch == screenDigest) {
+              return kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"unchanged":true,"digest":"$screenDigest","width":540,"height":960}""",
+              )
+            }
+            val fmt = (command["format"] as? JsonPrimitive)?.content ?: "png"
+            val b64 = java.util.Base64.getEncoder().encodeToString(SimulatorFixtures.PNG)
+            return kotlinx.serialization.json.Json.parseToJsonElement(
+              """{"codec":"$fmt","data":"$b64","digest":"$screenDigest","width":540,"height":960}""",
+            )
+          }
+          return real.command(device, command, timeoutMillis)
+        }
+      }
+
+    // Active motion: requests JPEG and records rawDigest.
+    val f1 = pool.frame(s, SimulatorDevice.PHONE, format = "jpeg")!!
+    assertEquals("jpeg", f1.codec)
+    assertTrue(f1.rawDigest)
+    assertEquals("jpeg", (screenshotRequests.last()["format"] as JsonPrimitive).content)
+    assertTrue(pool.isActive(s, SimulatorDevice.PHONE))
+
+    // Unchanged frame after interval: passes ifNoneMatch and reuses seq without re-sending bytes.
+    now.addAndGet(50)
+    val f2 = pool.frame(s, SimulatorDevice.PHONE, format = "jpeg")!!
+    assertEquals(f1.seq, f2.seq)
+    assertEquals(screenDigest, (screenshotRequests.last()["ifNoneMatch"] as JsonPrimitive).content)
+
+    // Once quiet past SETTLE_UPGRADE_MILLIS, isActive turns false and PNG request omits
+    // ifNoneMatch.
+    now.addAndGet(SimulatorSessions.SETTLE_UPGRADE_MILLIS + 50)
+    assertTrue(!pool.isActive(s, SimulatorDevice.PHONE))
+    val f3 = pool.frame(s, SimulatorDevice.PHONE, format = "png")!!
+    assertEquals("png", f3.codec)
+    assertTrue(f3.seq > f1.seq)
+    assertNull(screenshotRequests.last()["ifNoneMatch"])
+
+    // Subsequent idle PNG poll passes ifNoneMatch and returns unchanged without bumping seq.
+    now.addAndGet(2_000)
+    val f4 = pool.frame(s, SimulatorDevice.PHONE, format = "png")!!
+    assertEquals(f3.seq, f4.seq)
+    assertEquals(screenDigest, (screenshotRequests.last()["ifNoneMatch"] as JsonPrimitive).content)
+
+    // When pixels change (e.g., fling animation), lastChangeAt keeps active cadence fast.
+    screenDigest = "digest-2"
+    now.addAndGet(2_000)
+    val f5 = pool.frame(s, SimulatorDevice.PHONE, format = "png")!!
+    assertTrue(f5.seq > f4.seq)
+    assertEquals(pool.frameIntervalMillis, pool.frameIntervalFor(s))
+  }
+
+  @Test
+  fun `sessions fall back to png when an older simulator ignores format jpeg`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    // Default FakeSimulatorRuntime ignores format and always returns png without codec.
+    val f1 = pool.frame(s, SimulatorDevice.PHONE, format = "jpeg")!!
+    assertEquals("png", f1.codec)
+    assertTrue(!s.supportsJpeg)
+    // Subsequent call within half-interval hits the cache instead of re-capturing.
+    val countBefore =
+      runtime.commands.count { (it.command["cmd"] as JsonPrimitive).content == "screenshot" }
+    val f2 = pool.frame(s, SimulatorDevice.PHONE, format = "jpeg")!!
+    assertEquals(f1.seq, f2.seq)
+    val countAfter =
+      runtime.commands.count { (it.command["cmd"] as JsonPrimitive).content == "screenshot" }
+    assertEquals(countBefore, countAfter)
+  }
 }
