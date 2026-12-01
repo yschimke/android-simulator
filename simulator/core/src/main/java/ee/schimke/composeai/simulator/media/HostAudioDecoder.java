@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.media;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -177,7 +178,8 @@ public final class HostAudioDecoder {
   }
 
   private static DecodedPcm decodeWithAudioSystem(InputStream raw, int maxOutputBytes) {
-    try (AudioInputStream src = AudioSystem.getAudioInputStream(raw)) {
+    InputStream buffered = raw.markSupported() ? raw : new BufferedInputStream(raw);
+    try (AudioInputStream src = AudioSystem.getAudioInputStream(buffered)) {
       AudioFormat base = src.getFormat();
       int rate = base.getSampleRate() > 0 ? Math.round(base.getSampleRate()) : DEFAULT_SAMPLE_RATE;
       int ch = Math.max(1, Math.min(2, base.getChannels() > 0 ? base.getChannels() : 2));
