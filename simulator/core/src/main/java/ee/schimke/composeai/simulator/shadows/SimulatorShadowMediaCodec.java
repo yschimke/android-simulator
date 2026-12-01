@@ -1,27 +1,39 @@
 package ee.schimke.composeai.simulator.shadows;
 
-import ee.schimke.composeai.simulator.media.HostCodec;
-import ee.schimke.composeai.simulator.media.HostCodecs;
 import android.media.MediaCodec;
 import android.media.MediaCodec.BufferInfo;
 import android.media.MediaCrypto;
 import android.media.MediaFormat;
 import android.os.IBinder;
 import android.view.Surface;
+import ee.schimke.composeai.simulator.media.HostCodec;
+import ee.schimke.composeai.simulator.media.HostCodecs;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
+import java.util.Map;
 import org.robolectric.annotation.ClassName;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowMediaCodec;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 /**
  * Robolectric's {@code MediaCodec} shadow, with the simulator's {@link HostCodecs} in it: a codec
- * created by one of their names (or by a type only they serve) runs on a {@link HostCodec};
- * every other codec is Robolectric's. Added to the shadow map by name, by {@link SimulatorSandbox}.
+ * created by one of their names (or by a type only they serve) runs on a {@link HostCodec}, in
+ * both synchronous and asynchronous ({@code setCallback}) modes; every other codec is
+ * Robolectric's. Added to the shadow map by name, by {@link SimulatorSandbox}.
  */
 @Implements(className = "android.media.MediaCodec")
 public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
 
+  private static final int EVENT_CALLBACK = 1;
+  private static final int CB_INPUT_AVAILABLE = 1;
+  private static final int CB_OUTPUT_AVAILABLE = 2;
+  private static final int CB_OUTPUT_FORMAT_CHANGE = 4;
+
+  @RealObject private MediaCodec realCodec;
   private HostCodec host;
 
   @Implementation
@@ -37,10 +49,50 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   protected void native_setCallback(MediaCodec.Callback callback) {
     if (host == null) {
       super.native_setCallback(callback);
-    } else if (callback != null) {
-      throw new IllegalStateException(
-          "The simulator's " + host.kind.name + " runs in synchronous mode only");
+      return;
     }
+    if (callback == null) {
+      host.setAsyncSink(null);
+      return;
+    }
+    host.setAsyncSink(
+        new HostCodec.AsyncSink() {
+          @Override
+          public void onInputBufferAvailable(int index) {
+            postNativeEvent(CB_INPUT_AVAILABLE, index, null);
+          }
+
+          @Override
+          public void onOutputFormatChanged(MediaFormat format) {
+            postNativeEvent(CB_OUTPUT_FORMAT_CHANGE, 0, formatMap(format));
+          }
+
+          @Override
+          public void onOutputBufferAvailable(int index, BufferInfo info) {
+            postNativeEvent(CB_OUTPUT_AVAILABLE, index, info);
+          }
+        });
+  }
+
+  private void postNativeEvent(int cbType, int index, Object obj) {
+    ReflectionHelpers.callInstanceMethod(
+        MediaCodec.class,
+        realCodec,
+        "postEventFromNative",
+        ClassParameter.from(int.class, EVENT_CALLBACK),
+        ClassParameter.from(int.class, cbType),
+        ClassParameter.from(int.class, index),
+        ClassParameter.from(Object.class, obj));
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> formatMap(MediaFormat format) {
+    try {
+      Map<String, Object> internal = ReflectionHelpers.callInstanceMethod(format, "getMap");
+      if (internal != null) return new HashMap<>(internal);
+    } catch (RuntimeException ignored) {
+    }
+    return new HashMap<>();
   }
 
   @Implementation(maxSdk = 25)
@@ -94,6 +146,11 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   @Implementation
   protected void native_stop() {
     if (host != null) host.stop();
+  }
+
+  @Implementation
+  protected void native_reset() {
+    if (host != null) host.reset();
   }
 
   @Implementation
@@ -152,6 +209,11 @@ public class SimulatorShadowMediaCodec extends ShadowMediaCodec {
   @Implementation
   @Override
   protected MediaFormat getOutputFormat() {
+    return host == null ? super.getOutputFormat() : host.outputFormat();
+  }
+
+  @Implementation
+  protected MediaFormat getOutputFormat(int index) {
     return host == null ? super.getOutputFormat() : host.outputFormat();
   }
 

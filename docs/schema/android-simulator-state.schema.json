@@ -24,6 +24,8 @@
       "description": "Command-line flags the setup needs, each key a flag without '--' (camelCase or kebab-case): a string or number is its value, a list repeats it, true is a switch and false takes an earlier file's back off. The command line wins.",
       "type": "object",
       "properties": {
+        "audio": { "enum": ["host", "mute", "none"], "description": "Sound playback mode: host plays to host speakers (windowed default), mute paces and meters silently (headless default), none keeps Robolectric's no-op audio shadows." },
+        "audioRecord": { "type": "string", "description": "Optional WAV path to record rendered PCM audio." },
         "browser": { "enum": ["device", "script", "host", "none"], "description": "Unset: the launch's default (device for a driven launch, client tests included; none for --scenario, --instrument, --android-test and the desktop app). none keeps a test from starting a Chromium." },
         "launcher": { "type": "boolean" },
         "formFactor": { "type": "string" },

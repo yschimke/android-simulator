@@ -9,9 +9,8 @@ import org.robolectric.shadows.ShadowMediaCodecList;
 
 /**
  * Audio codecs the simulator serves from the host's {@code ffmpeg}, as {@code MediaCodec}s an app
- * finds through {@code MediaCodecList}: an MP3 decoder and an AAC encoder, what transcoding audio
- * to M4A (Media3 {@code Transformer}) needs. Robolectric has no codecs of its own, so an app's
- * encode failed with "no supported encoder" ({@code ExportException}).
+ * finds through {@code MediaCodecList}: decoders for MP3, AAC, FLAC, Opus and Vorbis (for Media3 /
+ * ExoPlayer playback and transcoding) plus an AAC encoder (for Media3 {@code Transformer}).
  *
  * <p>{@code ffmpeg} comes from {@value #FFMPEG_PROPERTY} (or {@code COMPOSE_PREVIEW_FFMPEG}), else
  * {@code PATH}; {@code none} turns the codecs off. Without one, nothing is registered and media
@@ -23,6 +22,10 @@ public final class HostCodecs {
 
   public enum Kind {
     MP3_DECODER("c2.simulator.mp3.decoder", MediaFormat.MIMETYPE_AUDIO_MPEG, false, "mp3"),
+    AAC_DECODER("c2.simulator.aac.decoder", MediaFormat.MIMETYPE_AUDIO_AAC, false, "aac"),
+    FLAC_DECODER("c2.simulator.flac.decoder", MediaFormat.MIMETYPE_AUDIO_FLAC, false, "flac"),
+    OPUS_DECODER("c2.simulator.opus.decoder", MediaFormat.MIMETYPE_AUDIO_OPUS, false, "ogg"),
+    VORBIS_DECODER("c2.simulator.vorbis.decoder", MediaFormat.MIMETYPE_AUDIO_VORBIS, false, "ogg"),
     AAC_ENCODER("c2.simulator.aac.encoder", MediaFormat.MIMETYPE_AUDIO_AAC, true, null);
 
     public final String name;
@@ -50,6 +53,16 @@ public final class HostCodecs {
     for (Kind kind : Kind.values()) ShadowMediaCodecList.addCodec(info(kind));
   }
 
+  /** Path to the host's {@code ffmpeg} executable, or null when unavailable or disabled. */
+  public static String ffmpegPath() {
+    if (!installed) {
+      String found = ffmpeg;
+      if (found != null) return found;
+      return locate();
+    }
+    return ffmpeg;
+  }
+
   /** The codec [name] (or, by type, the first for [mime] and direction) names, or null. */
   public static Kind kindFor(String nameOrType, boolean nameIsType, boolean encoder) {
     if (ffmpeg == null || nameOrType == null) return null;
@@ -71,18 +84,26 @@ public final class HostCodecs {
     MediaFormat format = new MediaFormat();
     format.setString(MediaFormat.KEY_MIME, kind.mime);
     // Read by MediaCodecInfo.AudioCapabilities, as a device's codec list declares them.
-    format.setString("sample-rate-ranges", "8000,11025,12000,16000,22050,24000,32000,44100,48000");
-    format.setString("bitrate-range", "8000-320000");
-    format.setString("max-channel-count", kind.encoder ? "6" : "2");
+    format.setString(
+        "sample-rate-ranges",
+        "8000,11025,12000,16000,22050,24000,32000,44100,48000,88200,96000");
+    format.setString("bitrate-range", "8000-510000");
+    format.setString("max-channel-count", kind == Kind.MP3_DECODER ? "2" : "8");
     MediaCodecInfoBuilder.CodecCapabilitiesBuilder capabilities =
         MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder()
             .setMediaFormat(format)
             .setIsEncoder(kind.encoder);
     if (kind == Kind.AAC_ENCODER) {
-      CodecProfileLevel lc = new CodecProfileLevel();
-      lc.profile = CodecProfileLevel.AACObjectLC;
-      lc.level = 0;
-      capabilities.setProfileLevels(new CodecProfileLevel[] {lc});
+      capabilities.setProfileLevels(new CodecProfileLevel[] {profile(CodecProfileLevel.AACObjectLC)});
+    } else if (kind == Kind.AAC_DECODER) {
+      capabilities.setProfileLevels(
+          new CodecProfileLevel[] {
+            profile(CodecProfileLevel.AACObjectLC),
+            profile(CodecProfileLevel.AACObjectHE),
+            profile(CodecProfileLevel.AACObjectHE_PS),
+            profile(CodecProfileLevel.AACObjectELD),
+            profile(CodecProfileLevel.AACObjectMain),
+          });
     }
     return MediaCodecInfoBuilder.newBuilder()
         .setName(kind.name)
@@ -92,13 +113,26 @@ public final class HostCodecs {
         .build();
   }
 
+  private static CodecProfileLevel profile(int profile) {
+    CodecProfileLevel pl = new CodecProfileLevel();
+    pl.profile = profile;
+    pl.level = 0;
+    return pl;
+  }
+
   /** An AAC-LC AudioSpecificConfig for [sampleRate] and [channels], the encoder's {@code csd-0}. */
   static byte[] aacLcConfig(int sampleRate, int channels) {
-    int[] rates = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
-    int index = 4;
-    for (int i = 0; i < rates.length; i++) if (rates[i] == sampleRate) index = i;
+    int index = aacFrequencyIndex(sampleRate);
     int config = (2 << 11) | (index << 7) | ((channels & 0xf) << 3);
     return new byte[] {(byte) (config >>> 8), (byte) config};
+  }
+
+  static int aacFrequencyIndex(int sampleRate) {
+    int[] rates = {
+      96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350
+    };
+    for (int i = 0; i < rates.length; i++) if (rates[i] == sampleRate) return i;
+    return 4; // 44100 Hz
   }
 
   private static String locate() {

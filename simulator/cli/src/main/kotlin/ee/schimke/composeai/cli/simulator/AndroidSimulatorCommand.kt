@@ -361,6 +361,9 @@ class AndroidSimulatorCommand(
     args.flagValue("--webview")?.let {
       if (it !in WEBVIEW_MODES) fail("--webview is ${WEBVIEW_MODES.joinToString(", ")}, not $it")
     }
+    args.flagValue("--audio")?.let {
+      if (it !in AUDIO_MODES) fail("--audio is ${AUDIO_MODES.joinToString(", ")}, not $it")
+    }
     args.flagValue("--asset-links")?.let {
       if (it !in ASSET_LINKS_MODES) {
         fail("--asset-links is ${ASSET_LINKS_MODES.joinToString(", ")}, not $it")
@@ -1313,6 +1316,7 @@ class AndroidSimulatorCommand(
               .orEmpty() +
             // What the app's WebView is ([webViewProperties]): Chromium's unless --webview none.
             webViewProperties(args.flagValue("--webview")) +
+            audioProperties(args.flagValue("--audio"), args.flagValue("--audio-record")) +
             mapTilesProperties +
             assetLinksProperties +
             instrumentProperties(
@@ -3787,6 +3791,13 @@ class AndroidSimulatorCommand(
                               error event says so and the WebView stays blank); none is
                               Robolectric's WebView, which loads nothing and starts no
                               Chromium, for runs that must not start a browser.
+        --audio <mode>        Sound playback for AudioTrack, MediaPlayer and SoundPool:
+                              host plays to the host's speakers (the default when a window
+                              is open, falling back to real-time pacing when the host has no
+                              audio device); mute paces and meters audio silently (the
+                              default headless / --control stdio); none keeps Robolectric's
+                              no-op audio shadows.
+        --audio-record <path> Record rendered PCM audio to a WAV file at <path>.
         --asset-links <mode>  Digital Asset Links on a Restore Credential's create: the
                               rp.id's https://<rp.id>/.well-known/assetlinks.json must
                               name the app's package and its signing certificate's
@@ -4004,6 +4015,18 @@ internal const val WEBVIEW_PROPERTY = "composeai.simulator.webview"
  */
 internal fun webViewProperties(flag: String?): Map<String, String> =
   flag?.let { mapOf(WEBVIEW_PROPERTY to it) }.orEmpty()
+
+internal const val AUDIO_HOST = "host"
+internal const val AUDIO_MUTE = "mute"
+internal const val AUDIO_NONE = "none"
+internal val AUDIO_MODES = listOf(AUDIO_HOST, AUDIO_MUTE, AUDIO_NONE)
+internal const val AUDIO_PROPERTY = "composeai.simulator.audio"
+internal const val AUDIO_RECORD_PROPERTY = "composeai.simulator.audioRecord"
+
+internal fun audioProperties(mode: String?, record: String?): Map<String, String> = buildMap {
+  if (mode != null) put(AUDIO_PROPERTY, mode)
+  if (!record.isNullOrEmpty()) put(AUDIO_RECORD_PROPERTY, File(record).absolutePath)
+}
 
 /** The simulator's system properties for `--map-tiles` (`MapTiles.PROPERTY`, `CACHE_PROPERTY`). */
 internal const val MAP_TILES_PROPERTY = "composeai.simulator.mapTiles"

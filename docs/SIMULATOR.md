@@ -4591,8 +4591,9 @@ The simulator fixes that came out of it apply to every launch, not only tests:
   non-configuration instances (ViewModels) kept;
 - `InputManager.injectInputEvent` (how Espresso and `Instrumentation.sendPointerSync` inject)
   reaches the window, as `UiAutomation`'s does;
-- audio: `MediaExtractor` reads real files and an MP3 decoder and AAC encoder are in
-  `MediaCodecList` ([Audio files and codecs](#audio-files-and-codecs));
+- audio: `MediaExtractor` reads real files, audio decoders and an AAC encoder are in
+  `MediaCodecList`, and `AudioTrack` / `MediaPlayer` / `SoundPool` play through the host
+  ([Audio playback, files and codecs](#audio-playback-files-and-codecs));
 - a service bound from another thread (a `Messenger` from an app's worker, as Firebase's session
   client sends) is created on the main thread;
 - every converted class is public, as ART treats classes for reflection: HotSpot refused a public
@@ -4646,27 +4647,52 @@ Not yet:
 - `--instrument` is not combined with `--control`, `--pair`, `--install` or `--app`; with
   `--project`, `--android-test` takes its place ([below](#from-a-project)).
 
-## Audio files and codecs
+## Audio playback, files and codecs
 
-Robolectric's `MediaExtractor` knows only tracks a test registered, and it has no codecs at all, so
-an app that reads a file it downloaded, or transcodes one, failed. The simulator answers both:
+Robolectric's `MediaExtractor` knows only tracks a test registered, it has no codecs at all, and its
+`AudioTrack`, `MediaPlayer` and `SoundPool` produce no sound or real-time pacing. The simulator
+answers all three:
 
+- **Playback (`AudioTrack`, `MediaPlayer`, `SoundPool`).** PCM written to `AudioTrack` (such as from
+  Media3 / ExoPlayer's `DefaultAudioSink`), as well as real files, URIs and raw resources played
+  through `MediaPlayer` and `SoundPool`, flow through `HostAudio`:
+  - **Real-time pacing and backpressure.** `getPlaybackHeadPosition()` and `getTimestamp()` advance
+    at the track's sample rate while playing, freeze on `pause()`, and reset on `flush()` / `stop()`.
+    `WRITE_NON_BLOCKING` respects the track's buffer capacity so ExoPlayer streams smoothly in real
+    time instead of draining a whole song instantaneously.
+  - **Host speakers.** When running with a window (`--audio host`, the default windowed), PCM plays
+    to the host's speakers via `javax.sound.sampled.SourceDataLine`, scaled by both the track's gain
+    and `AudioManager.STREAM_MUSIC` volume (with a **View → Mute Sound** toggle). On machines without
+    audio hardware, or when headless (`--control stdio`, CI, `--audio mute`), playback falls back to
+    silent real-time pacing with full level metering and optional WAV capture. Pass `--audio none`
+    to keep Robolectric's no-op audio shadows.
+  - **Volume and outputs.** A built-in speaker (`TYPE_BUILTIN_SPEAKER`) is present at startup;
+    `AudioManager` volume changes adjust host playback immediately and broadcast
+    `android.media.VOLUME_CHANGED_ACTION` (so AndroidX `MediaRouter` and Horologist's
+    `SystemAudioRepository` stay in sync); `bluetooth connect` also selects the Bluetooth A2DP route
+    in `MediaRouter`.
+  - **Control channel (`audio`) and WAV capture.** `{"cmd":"audio"}` reports playback state, active
+    and recent tracks, output devices, volume, `rmsDb` / `peakDb`, `nonSilentFrames` and `hostOutput`.
+    Optional fields toggle mute (`"mute":true|false`), set media volume (`"volume":10`), or start and
+    stop WAV recording (`"record":"/path/to/out.wav"` / `"record":false`; or `--audio-record <path>`
+    at launch).
 - **`MediaExtractor`** reads a path or `file:` URI that is an MP3, WAV, or MP4 / M4A (not
   fragmented): each track's format (`mime`, sample rate, channels, `durationUs`, `csd-0` for AAC,
   width and height for video) and its samples (`readSampleData`, `advance`, `getSampleTime`,
   `getSampleFlags`, `seekTo`). Anything else falls back to Robolectric's registered tracks.
-- **Codecs.** `c2.simulator.mp3.decoder` (`audio/mpeg` to PCM) and `c2.simulator.aac.encoder`
-  (PCM to `audio/mp4a-latm`, AAC-LC) are in `MediaCodecList`, so Media3's `Transformer` (and an
-  app's own `MediaCodec`) finds them. They run in synchronous mode on the host's `ffmpeg`, one
-  process per codec instance, with real output: what the codec makes comes back as it makes it,
-  not one output per input as Robolectric's own fake codecs do. `ffmpeg` is
-  `-Dcomposeai.simulator.ffmpeg` or `COMPOSE_PREVIEW_FFMPEG` if set (`none` turns the codecs off),
-  else the first on `PATH`; without one, no codec is listed and media work fails as it did before.
-  `ffmpeg` runs on the host's own loader (`LD_LIBRARY_PATH` dropped), not the simulator JVM's.
+- **Codecs.** `c2.simulator.mp3.decoder` (`audio/mpeg`), `c2.simulator.aac.decoder`
+  (`audio/mp4a-latm`), `c2.simulator.flac.decoder` (`audio/flac`), `c2.simulator.opus.decoder`
+  (`audio/opus`), `c2.simulator.vorbis.decoder` (`audio/vorbis`), and `c2.simulator.aac.encoder`
+  (PCM to `audio/mp4a-latm`, AAC-LC) are in `MediaCodecList`, so Media3's `ExoPlayer` and
+  `Transformer` (and an app's own `MediaCodec`) find them. They run in both synchronous and
+  asynchronous (`setCallback`) modes on the host's `ffmpeg`, one process per codec instance, with
+  real output: what the codec makes comes back as it makes it, not one output per input as
+  Robolectric's own fake codecs do. `ffmpeg` is `-Dcomposeai.simulator.ffmpeg` or
+  `COMPOSE_PREVIEW_FFMPEG` if set (`none` turns the codecs off), else the first on `PATH`; without
+  one, no codec is listed and media work fails as it did before. `ffmpeg` runs on the host's own
+  loader (`LD_LIBRARY_PATH` dropped), not the simulator JVM's.
 
-Not yet: video codecs, other audio codecs (an AAC decoder, Opus, FLAC), asynchronous
-(`setCallback`) codecs, `MediaMuxer` (Media3 writes MP4 with its own muxer), and playback through
-`AudioTrack` to the host's speakers.
+Not yet: video codecs and `MediaMuxer` (Media3 writes MP4 with its own muxer).
 
 ## Firebase
 

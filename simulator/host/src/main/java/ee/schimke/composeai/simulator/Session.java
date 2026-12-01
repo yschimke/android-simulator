@@ -976,6 +976,8 @@ public final class Session {
         }
       case "http":
         return HttpInspector.command(c);
+      case "audio":
+        return AudioControl.command(app, c);
       case "pcap":
         return pcap(c);
       case "inspector":

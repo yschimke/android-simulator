@@ -74,6 +74,43 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * Every Android device has a built-in speaker output device and a media stream volume.
+   * Robolectric starts with no output devices in {@code AudioManager.getDevices(GET_DEVICES_OUTPUTS)};
+   * seeding the speaker lets media apps inspect outputs and syncs {@link
+   * ee.schimke.composeai.simulator.media.HostAudio}'s initial media volume.
+   */
+  static void audioDefaults(Application app) {
+    if (!AudioMode.enabled()) return;
+    android.media.AudioManager audio = app.getSystemService(android.media.AudioManager.class);
+    if (audio == null) return;
+    try {
+      org.robolectric.shadows.ShadowAudioManager shadow = Shadow.extract(audio);
+      android.media.AudioDeviceInfo[] existing =
+          audio.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS);
+      if (existing == null || existing.length == 0) {
+        android.media.AudioDeviceInfo speaker =
+            org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+                .setType(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+                .build();
+        shadow.addOutputDevice(speaker, false);
+      }
+      int max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+      int vol = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+      // Robolectric's ShadowAudioManager.AudioStream constructor calls setCurrentVolume(7) before
+      // setMaxVolume(max), clamping the initial volume of every stream to 0. Seed a normal device
+      // default (~67%, 10/15) so playback is audible out of the box.
+      if (vol <= 0 && max > 0) {
+        vol = Math.max(1, (max * 2) / 3);
+        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, vol, 0);
+      }
+      float gain = max <= 0 ? 1f : Math.max(0f, Math.min(1f, vol / (float) max));
+      ee.schimke.composeai.simulator.media.HostAudio.get().setStreamVolumeGain(gain);
+    } catch (RuntimeException e) {
+      System.err.println("audio: cannot initialize default audio output: " + e);
+    }
+  }
+
+  /**
    * A watch reports {@code android.hardware.type.watch}, which Robolectric leaves out whatever the
    * qualifiers say. Wear libraries branch on it: {@code RemoteActivityHelper} picks the watch's
    * path (a broadcast to the Wear OS app, no companion lookup), and apps check it to tell a watch
@@ -612,6 +649,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // Another of the app's processes: the runtime grants its default process made, one uid's.
       AppProcesses.applySharedPermissions(app);
       bluetoothOn(app);
+      audioDefaults(app);
       watchFeature(app);
       formFactorFeatures(app);
       inputMethod(app);

@@ -1,0 +1,562 @@
+package ee.schimke.composeai.simulator.shadows;
+
+import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import ee.schimke.composeai.simulator.media.HostAudio;
+import ee.schimke.composeai.simulator.media.HostAudioDecoder;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowMediaPlayer;
+
+/**
+ * Robolectric's {@code MediaPlayer} shadow extended with real audio playback through {@link
+ * HostAudio}: real files, {@code file:} / {@code http(s):} URIs and raw resources decode via {@link
+ * HostAudioDecoder} and play in real time; synthetic test {@code DataSource}s continue to use
+ * Robolectric's state machine.
+ */
+@Implements(MediaPlayer.class)
+public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
+
+  private static final int MAX_MEMORY_PCM_BYTES = 16 * 1024 * 1024;
+
+  @RealObject private MediaPlayer realPlayer;
+
+  private String hostSource;
+  private HostAudioDecoder.DecodedPcm memoryPcm;
+  private boolean hostManaged;
+  private volatile boolean hostPrepared;
+  private volatile boolean hostPlaying;
+  private volatile boolean hostLooping;
+  private volatile float hostLeft = 1.0f;
+  private volatile float hostRight = 1.0f;
+  private volatile int hostDurationMs = -1;
+  private volatile int hostBasePositionMs;
+
+  private MediaPlayer.OnPreparedListener hostPreparedListener;
+  private MediaPlayer.OnCompletionListener hostCompletionListener;
+  private MediaPlayer.OnSeekCompleteListener hostSeekListener;
+
+  private final AtomicInteger streamGen = new AtomicInteger();
+  private HostAudio.Track hostTrack;
+  private Process decodeProcess;
+  private Thread pumpThread;
+
+  @Implementation
+  protected static MediaPlayer create(Context context, int resid) {
+    return createFromResource(context, resid, null, 0);
+  }
+
+  @Implementation
+  protected static MediaPlayer create(
+      Context context, int resid, AudioAttributes audioAttributes, int audioSessionId) {
+    return createFromResource(context, resid, audioAttributes, audioSessionId);
+  }
+
+  private static MediaPlayer createFromResource(
+      Context context, int resid, AudioAttributes attrs, int sessionId) {
+    byte[] raw = readRawResource(context, resid);
+    if (raw != null) {
+      HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(raw, MAX_MEMORY_PCM_BYTES);
+      if (pcm != null) {
+        MediaPlayer mp = new MediaPlayer();
+        if (attrs != null) mp.setAudioAttributes(attrs);
+        if (sessionId > 0) mp.setAudioSessionId(sessionId);
+        SimulatorShadowMediaPlayer shadow = Shadow.extract(mp);
+        shadow.memoryPcm = pcm;
+        shadow.hostManaged = true;
+        shadow.hostDurationMs = pcm.durationMs();
+        shadow.hostPrepared = true;
+        return mp;
+      }
+    }
+    return attrs == null
+        ? ShadowMediaPlayer.create(context, resid)
+        : ShadowMediaPlayer.create(context, resid, attrs, sessionId);
+  }
+
+  private static byte[] readRawResource(Context context, int resid) {
+    if (context == null || resid == 0) return null;
+    try (InputStream in = context.getResources().openRawResource(resid)) {
+      return in.readAllBytes();
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void setDataSource(String path) throws IOException {
+    if (tryBindSource(path)) return;
+    super.setDataSource(path);
+  }
+
+  @Implementation
+  @Override
+  protected void setDataSource(String path, Map<String, String> headers) throws IOException {
+    if (tryBindSource(path)) return;
+    super.setDataSource(path, headers);
+  }
+
+  @Implementation
+  @Override
+  protected void setDataSource(Context context, Uri uri) throws IOException {
+    if (tryBindUri(context, uri)) return;
+    super.setDataSource(context, uri);
+  }
+
+  @Implementation
+  @Override
+  protected void setDataSource(Context context, Uri uri, Map<String, String> headers)
+      throws IOException {
+    if (tryBindUri(context, uri)) return;
+    super.setDataSource(context, uri, headers);
+  }
+
+  @Implementation
+  @Override
+  protected void setDataSource(AssetFileDescriptor afd) throws IOException {
+    if (afd != null) {
+      try (InputStream in = afd.createInputStream()) {
+        byte[] bytes = in.readAllBytes();
+        HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
+        if (pcm != null) {
+          stopPlaybackLocked();
+          memoryPcm = pcm;
+          hostSource = null;
+          hostManaged = true;
+          hostDurationMs = pcm.durationMs();
+          hostPrepared = false;
+          hostBasePositionMs = 0;
+          return;
+        }
+      } catch (IOException | RuntimeException ignored) {
+      }
+    }
+    super.setDataSource(afd);
+  }
+
+  private boolean tryBindUri(Context context, Uri uri) {
+    if (uri == null) return false;
+    String scheme = uri.getScheme();
+    if ("file".equals(scheme) || scheme == null) {
+      return tryBindSource(uri.getPath());
+    }
+    if ("http".equals(scheme) || "https".equals(scheme)) {
+      return tryBindSource(uri.toString());
+    }
+    if ("content".equals(scheme) || "android.resource".equals(scheme)) {
+      if (context != null) {
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+          if (in != null) {
+            byte[] bytes = in.readAllBytes();
+            HostAudioDecoder.DecodedPcm pcm =
+                HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
+            if (pcm != null) {
+              stopPlaybackLocked();
+              memoryPcm = pcm;
+              hostSource = null;
+              hostManaged = true;
+              hostDurationMs = pcm.durationMs();
+              hostPrepared = false;
+              hostBasePositionMs = 0;
+              return true;
+            }
+          }
+        } catch (IOException | RuntimeException ignored) {
+        }
+      }
+    }
+    return false;
+  }
+
+  private synchronized boolean tryBindSource(String source) {
+    if (source == null || source.isEmpty()) return false;
+    boolean isHttp = source.startsWith("http://") || source.startsWith("https://");
+    File local = isHttp ? null : new File(source);
+    if (!isHttp && (local == null || !local.isFile())) return false;
+    if (isHttp && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
+      return false;
+    }
+    stopPlaybackLocked();
+    hostSource = isHttp ? source : local.getAbsolutePath();
+    memoryPcm = null;
+    hostManaged = true;
+    hostPrepared = false;
+    hostBasePositionMs = 0;
+    hostDurationMs = local != null ? HostAudioDecoder.probeDurationMs(local) : -1;
+    return true;
+  }
+
+  @Implementation
+  @Override
+  protected void prepare() {
+    if (!hostManaged) {
+      super.prepare();
+      return;
+    }
+    if (memoryPcm == null
+        && hostSource != null
+        && ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath() == null) {
+      memoryPcm = HostAudioDecoder.decodeFile(new File(hostSource), MAX_MEMORY_PCM_BYTES);
+      if (memoryPcm != null) hostDurationMs = memoryPcm.durationMs();
+    }
+    hostPrepared = true;
+  }
+
+  @Implementation
+  @Override
+  protected void prepareAsync() {
+    if (!hostManaged) {
+      super.prepareAsync();
+      return;
+    }
+    hostPrepared = true;
+    MediaPlayer.OnPreparedListener listener = hostPreparedListener;
+    if (listener != null) {
+      new Handler(Looper.getMainLooper()).post(() -> listener.onPrepared(realPlayer));
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void start() {
+    if (!hostManaged) {
+      super.start();
+      return;
+    }
+    synchronized (this) {
+      if (!hostPrepared) hostPrepared = true;
+      if (hostPlaying) return;
+      hostPlaying = true;
+      if (hostTrack != null && !hostTrack.isReleased()) {
+        hostTrack.play();
+      } else {
+        startPlaybackFromLocked(hostBasePositionMs);
+      }
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void _pause() {
+    if (!hostManaged) {
+      super._pause();
+      return;
+    }
+    synchronized (this) {
+      if (!hostPlaying) return;
+      hostPlaying = false;
+      if (hostTrack != null) hostTrack.pause();
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void _stop() {
+    if (!hostManaged) {
+      super._stop();
+      return;
+    }
+    synchronized (this) {
+      stopPlaybackLocked();
+      hostBasePositionMs = 0;
+    }
+  }
+
+  @Implementation
+  @Override
+  protected void _reset() {
+    synchronized (this) {
+      stopPlaybackLocked();
+      hostManaged = false;
+      hostSource = null;
+      memoryPcm = null;
+      hostPrepared = false;
+      hostDurationMs = -1;
+      hostBasePositionMs = 0;
+    }
+    super._reset();
+  }
+
+  @Implementation
+  @Override
+  protected void _release() {
+    synchronized (this) {
+      stopPlaybackLocked();
+      hostManaged = false;
+      hostSource = null;
+      memoryPcm = null;
+    }
+    super._release();
+  }
+
+  @Implementation
+  @Override
+  protected void seekTo(int msec) {
+    if (!hostManaged) {
+      super.seekTo(msec);
+      return;
+    }
+    doHostSeek(msec);
+  }
+
+  @Implementation(minSdk = android.os.Build.VERSION_CODES.O)
+  @Override
+  protected void seekTo(long msec, int mode) {
+    if (!hostManaged) {
+      super.seekTo(msec, mode);
+      return;
+    }
+    doHostSeek((int) Math.max(0L, Math.min(Integer.MAX_VALUE, msec)));
+  }
+
+  private void doHostSeek(int msec) {
+    int target = Math.max(0, msec);
+    synchronized (this) {
+      boolean wasPlaying = hostPlaying;
+      stopPlaybackLocked();
+      hostBasePositionMs = target;
+      if (wasPlaying) {
+        hostPlaying = true;
+        startPlaybackFromLocked(target);
+      }
+    }
+    MediaPlayer.OnSeekCompleteListener listener = hostSeekListener;
+    if (listener != null) {
+      new Handler(Looper.getMainLooper()).post(() -> listener.onSeekComplete(realPlayer));
+    }
+  }
+
+  @Implementation
+  @Override
+  protected boolean isPlaying() {
+    return hostManaged ? hostPlaying : super.isPlaying();
+  }
+
+  @Implementation
+  @Override
+  protected int getCurrentPosition() {
+    if (!hostManaged) return super.getCurrentPosition();
+    HostAudio.Track t = hostTrack;
+    if (t == null) return hostBasePositionMs;
+    long playedMs = t.framesPlayed() * 1000L / Math.max(1, t.sampleRate);
+    return (int) (hostBasePositionMs + playedMs);
+  }
+
+  @Implementation
+  @Override
+  protected int getDuration() {
+    if (!hostManaged) return super.getDuration();
+    return hostDurationMs;
+  }
+
+  @Implementation
+  @Override
+  protected void setVolume(float left, float right) {
+    hostLeft = left;
+    hostRight = right;
+    HostAudio.Track t = hostTrack;
+    if (t != null) t.setGain(left, right);
+    super.setVolume(left, right);
+  }
+
+  @Implementation
+  @Override
+  protected void setLooping(boolean looping) {
+    hostLooping = looping;
+    super.setLooping(looping);
+  }
+
+  @Implementation
+  @Override
+  protected boolean isLooping() {
+    return hostManaged ? hostLooping : super.isLooping();
+  }
+
+  @Implementation
+  @Override
+  protected void setOnPreparedListener(MediaPlayer.OnPreparedListener listener) {
+    hostPreparedListener = listener;
+    super.setOnPreparedListener(listener);
+  }
+
+  @Implementation
+  @Override
+  protected void setOnCompletionListener(MediaPlayer.OnCompletionListener listener) {
+    hostCompletionListener = listener;
+    super.setOnCompletionListener(listener);
+  }
+
+  @Implementation
+  @Override
+  protected void setOnSeekCompleteListener(MediaPlayer.OnSeekCompleteListener listener) {
+    hostSeekListener = listener;
+    super.setOnSeekCompleteListener(listener);
+  }
+
+  private void startPlaybackFromLocked(int startMs) {
+    int gen = streamGen.incrementAndGet();
+    HostAudioDecoder.DecodedPcm pcm = memoryPcm;
+    String src = hostSource;
+    int rate = pcm != null ? pcm.sampleRate() : HostAudioDecoder.DEFAULT_SAMPLE_RATE;
+    int ch = pcm != null ? pcm.channels() : HostAudioDecoder.DEFAULT_CHANNELS;
+    HostAudio.Track track =
+        HostAudio.get().openTrack("MediaPlayer", rate, ch, HostAudio.ENCODING_PCM_16BIT, rate / 4);
+    track.setGain(hostLeft, hostRight);
+    track.play();
+    hostTrack = track;
+
+    Thread t =
+        new Thread(
+            () -> {
+              try {
+                if (pcm != null) {
+                  playMemoryPcm(pcm, startMs, track, gen);
+                } else if (src != null) {
+                  playStream(src, startMs, track, gen);
+                }
+              } finally {
+                onStreamEnded(track, gen);
+              }
+            },
+            "host-mediaplayer-" + track.id);
+    t.setDaemon(true);
+    pumpThread = t;
+    t.start();
+  }
+
+  private void playMemoryPcm(
+      HostAudioDecoder.DecodedPcm pcm, int startMs, HostAudio.Track track, int gen) {
+    byte[] data = pcm.pcm16();
+    int frameBytes = pcm.channels() * 2;
+    int startByte =
+        (int)
+            Math.min(
+                data.length,
+                ((long) startMs * pcm.sampleRate() / 1000L) * frameBytes);
+    startByte = (startByte / frameBytes) * frameBytes;
+    int offset = startByte;
+    int chunk = Math.max(frameBytes, (pcm.sampleRate() / 20) * frameBytes);
+    while (streamGen.get() == gen && !track.isReleased()) {
+      while (!hostPlaying && streamGen.get() == gen && !track.isReleased()) {
+        try {
+          Thread.sleep(20);
+        } catch (InterruptedException e) {
+          return;
+        }
+      }
+      if (streamGen.get() != gen || track.isReleased()) return;
+      int len = Math.min(chunk, data.length - offset);
+      if (len <= 0) {
+        if (hostLooping) {
+          offset = 0;
+          hostBasePositionMs = 0;
+          track.flush();
+          continue;
+        }
+        break;
+      }
+      int written = track.writeBytes(data, offset, len, true);
+      if (written <= 0) break;
+      offset += written;
+    }
+    waitForDrain(track, gen);
+  }
+
+  private void playStream(String src, int startMs, HostAudio.Track track, int gen) {
+    int seekMs = startMs;
+    while (streamGen.get() == gen && !track.isReleased()) {
+      Process proc;
+      try {
+        proc = HostAudioDecoder.startStream(src, seekMs);
+      } catch (IOException e) {
+        return;
+      }
+      if (proc == null) return;
+      synchronized (this) {
+        if (streamGen.get() != gen) {
+          proc.destroyForcibly();
+          return;
+        }
+        decodeProcess = proc;
+      }
+      byte[] buf = new byte[8192];
+      try (InputStream in = proc.getInputStream()) {
+        int n;
+        while (streamGen.get() == gen && !track.isReleased() && (n = in.read(buf)) >= 0) {
+          while (!hostPlaying && streamGen.get() == gen && !track.isReleased()) {
+            try {
+              Thread.sleep(20);
+            } catch (InterruptedException e) {
+              return;
+            }
+          }
+          if (streamGen.get() != gen || track.isReleased()) return;
+          int aligned = (n / track.frameBytes) * track.frameBytes;
+          if (aligned > 0) track.writeBytes(buf, 0, aligned, true);
+        }
+      } catch (IOException ignored) {
+      } finally {
+        proc.destroyForcibly();
+      }
+      waitForDrain(track, gen);
+      if (!hostLooping || streamGen.get() != gen || track.isReleased()) break;
+      seekMs = 0;
+      hostBasePositionMs = 0;
+      track.flush();
+    }
+  }
+
+  private void waitForDrain(HostAudio.Track track, int gen) {
+    while (streamGen.get() == gen && !track.isReleased() && hostPlaying) {
+      if (track.framesPlayed() >= track.framesWritten()) break;
+      try {
+        Thread.sleep(15);
+      } catch (InterruptedException e) {
+        return;
+      }
+    }
+  }
+
+  private void onStreamEnded(HostAudio.Track track, int gen) {
+    boolean completed = false;
+    synchronized (this) {
+      if (streamGen.get() == gen && hostTrack == track) {
+        hostPlaying = false;
+        completed = true;
+      }
+    }
+    if (completed) {
+      MediaPlayer.OnCompletionListener listener = hostCompletionListener;
+      if (listener != null) {
+        new Handler(Looper.getMainLooper()).post(() -> listener.onCompletion(realPlayer));
+      }
+    }
+  }
+
+  private void stopPlaybackLocked() {
+    streamGen.incrementAndGet();
+    hostPlaying = false;
+    Process proc = decodeProcess;
+    decodeProcess = null;
+    if (proc != null) proc.destroyForcibly();
+    Thread t = pumpThread;
+    pumpThread = null;
+    if (t != null) t.interrupt();
+    HostAudio.Track track = hostTrack;
+    hostTrack = null;
+    if (track != null) track.release();
+  }
+}
