@@ -147,8 +147,46 @@ public final class Navigator {
   private final Deque<Entry> stack = new ArrayDeque<>();
   private final Map<ComponentName, Running> services = new LinkedHashMap<>();
 
-  /** The app's binds, which Robolectric also logs as starts; see {@link #prepareBind}. */
-  private static final Set<Intent.FilterComparison> boundByApp = ConcurrentHashMap.newKeySet();
+  /**
+   * Counts of the app's {@code bindService} calls that Robolectric also appends to {@code
+   * startedServices}; see {@link #recordBind} and {@link #consumeBound}.
+   */
+  private static final Map<Intent.FilterComparison, java.util.concurrent.atomic.AtomicInteger>
+      boundByApp = new ConcurrentHashMap<>();
+
+  /**
+   * Remembers a {@code bindService} call so {@link #pump()} does not mistake Robolectric's
+   * {@code startedServices} log entry for a {@code startService} call.
+   */
+  public static void recordBind(Intent intent) {
+    if (intent == null) return;
+    Intent.FilterComparison key = new Intent.FilterComparison(new Intent(intent));
+    boundByApp.compute(
+        key,
+        (k, count) -> {
+          if (count == null) return new java.util.concurrent.atomic.AtomicInteger(1);
+          count.incrementAndGet();
+          return count;
+        });
+  }
+
+  /**
+   * Consumes one recorded bind for [intent], returning true if an outstanding {@code bindService}
+   * accounts for it (or rolling back a {@link #recordBind} when {@code bindService} returned
+   * false or threw).
+   */
+  public static boolean consumeBound(Intent intent) {
+    if (intent == null) return false;
+    Intent.FilterComparison key = new Intent.FilterComparison(intent);
+    boolean[] matched = {false};
+    boundByApp.computeIfPresent(
+        key,
+        (k, count) -> {
+          matched[0] = true;
+          return count.decrementAndGet() <= 0 ? null : count;
+        });
+    return matched[0];
+  }
 
   /** Intents for another package's services the simulator answers itself (WearCompanion). */
   private static final Set<Intent.FilterComparison> foreignBinds = ConcurrentHashMap.newKeySet();
@@ -554,7 +592,7 @@ public final class Navigator {
     }
     while ((intent = shadowApp.getNextStartedService()) != null) {
       // Robolectric logs a bindService as a start too; a bind is not a start.
-      if (boundByApp.remove(new Intent.FilterComparison(intent))) continue;
+      if (consumeBound(intent)) continue;
       try {
         startService(intent);
       } catch (RuntimeException e) {
@@ -1846,17 +1884,14 @@ public final class Navigator {
   /**
    * Registers the binder of the app service [intent] names (or resolves to) for exactly that
    * intent, from {@link SimulatorShadowContextImpl} as the app binds; a device resolves an explicit
-   * bind by its component alone. Also remembers the bind, which Robolectric logs as a start.
+   * bind by its component alone.
    */
   public static void prepareBind(Intent intent) {
     Application app = RuntimeEnvironment.getApplication();
     if (app == null) return;
     // Another package's service the simulator stands in for (WearCompanion): Robolectric answers
-    // the bind, and logs it as a start, which it is not.
-    if (foreignBinds.contains(new Intent.FilterComparison(intent))) {
-      boundByApp.add(new Intent.FilterComparison(new Intent(intent)));
-      return;
-    }
+    // the bind directly via its registered binder.
+    if (foreignBinds.contains(new Intent.FilterComparison(intent))) return;
     ComponentName component = intent.getComponent();
     if (component == null) {
       ResolveInfo resolved = app.getPackageManager().resolveService(intent, 0);
@@ -1880,7 +1915,6 @@ public final class Navigator {
     }
     ShadowApplication shadowApp = Shadow.extract(app);
     shadowApp.setComponentNameAndServiceForBindServiceForIntent(key, component, binder);
-    boundByApp.add(new Intent.FilterComparison(key));
   }
 
   /**

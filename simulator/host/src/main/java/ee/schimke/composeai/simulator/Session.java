@@ -54,7 +54,7 @@ public final class Session {
   /** Set by `android-simulator --desktop`: a desktop shell, not an agent, is the client. */
   static final String DESKTOP_PROPERTY = "composeai.simulator.desktop";
 
-  static final long DEFAULT_SETTLE_MS = 250;
+  static final long DEFAULT_SETTLE_MS = SessionSettle.DEFAULT_MS;
 
   private final Application app;
   private final UiAutomation ui;
@@ -592,7 +592,10 @@ public final class Session {
       long settle =
           name.equals("wait")
               ? command.optLong("settleMs", command.optLong("ms", 0))
-              : command.optLong("settleMs", changesUi(name) ? DEFAULT_SETTLE_MS : 0);
+              : command.optLong(
+                  "settleMs",
+                  SessionSettle.defaultMs(
+                      name, changesUi(name), FormFactor.current() == FormFactor.WEAR));
       long replyIn = busyUntil() - SystemClock.uptimeMillis() + settle;
       if (replyIn > 0) {
         Object replyId = id;

@@ -196,6 +196,22 @@ class PairedLaunchTest {
     }
   }
 
+  @Test
+  fun `standalone wear app uses watch as its primary device`() {
+    assertEquals(
+      AndroidSimulatorCommand.WATCH,
+      AndroidSimulatorCommand.primaryDevice(ApkFormFactor.WEAR),
+    )
+    assertEquals(
+      AndroidSimulatorCommand.PHONE,
+      AndroidSimulatorCommand.primaryDevice(ApkFormFactor.PHONE),
+    )
+    assertEquals(
+      """{"event":"launch","apps":["watch"]}""",
+      PairedLaunch.launchEvent(listOf(AndroidSimulatorCommand.primaryDevice(ApkFormFactor.WEAR))),
+    )
+  }
+
   private fun kotlinx.serialization.json.JsonObject.string(key: String) =
     (get(key) as? kotlinx.serialization.json.JsonPrimitive)?.content
 }

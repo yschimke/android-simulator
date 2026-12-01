@@ -40,7 +40,14 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindService(service, deferred(connection), flags);
+    Navigator.recordBind(service);
+    boolean bound = false;
+    try {
+      bound = super.bindService(service, deferred(connection), flags);
+      return bound;
+    } finally {
+      if (!bound) Navigator.consumeBound(service);
+    }
   }
 
   @Implementation(minSdk = Build.VERSION_CODES.Q)
@@ -52,7 +59,14 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindService(service, flags, executor, deferred(connection));
+    Navigator.recordBind(service);
+    boolean bound = false;
+    try {
+      bound = super.bindService(service, flags, executor, deferred(connection));
+      return bound;
+    } finally {
+      if (!bound) Navigator.consumeBound(service);
+    }
   }
 
   @Implementation
@@ -254,7 +268,14 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
     }
     service = SimulatorHooks.canonicalBindIntent(service);
     Navigator.prepareBind(service);
-    return super.bindServiceAsUser(service, deferred(connection), flags, user);
+    Navigator.recordBind(service);
+    boolean bound = false;
+    try {
+      bound = super.bindServiceAsUser(service, deferred(connection), flags, user);
+      return bound;
+    } finally {
+      if (!bound) Navigator.consumeBound(service);
+    }
   }
 
   /** The wrappers of deferred binds' connections, by the app's own, for {@code unbindService}. */

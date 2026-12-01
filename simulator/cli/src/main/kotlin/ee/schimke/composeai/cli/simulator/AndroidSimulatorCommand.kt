@@ -1817,7 +1817,7 @@ class AndroidSimulatorCommand(
 
     // The APK argument is the first app of its device: the watch's for a Wear app, else the
     // phone's. --pair adds the watch's, --install apps beside it, --app any device's.
-    val primaryDevice = if (formFactor == ApkFormFactor.WEAR) WATCH else PHONE
+    val primaryDevice = primaryDevice(formFactor)
     if (pair != null && primaryDevice == WATCH) {
       fail(
         "--pair pairs a watch with a phone app; this is a Wear app (use --app to say which is which)",
@@ -1921,7 +1921,7 @@ class AndroidSimulatorCommand(
         fail("--data-layer agent plays the paired device itself; drop --pair, --install and --app")
       }
       if (control == null) fail("--data-layer agent needs --control stdio: the agent is the peer")
-      val device = if (formFactor == ApkFormFactor.WEAR) WATCH else PHONE
+      val device = primaryDevice
       if (scenarioFile != null) {
         val exit =
           ScenarioRunner.runWithPairedSession(
@@ -2107,7 +2107,12 @@ class AndroidSimulatorCommand(
           val supervisor =
             supervise(null, conversion, options, emit = BrowserLaunch.tap(output) { browserBroker })
           scenarioSupervisor = supervisor
-          PairedLaunch(listOf(PHONE to supervisor), control = true, input = input, output = output)
+          PairedLaunch(
+              listOf(primaryDevice to supervisor),
+              control = true,
+              input = input,
+              output = output,
+            )
             .run()
         }
       browserBroker?.close()
@@ -2292,7 +2297,7 @@ class AndroidSimulatorCommand(
       session.start()
       val exit =
         PairedLaunch(
-            listOf(PHONE to supervisor),
+            listOf(primaryDevice to supervisor),
             control = agentControl != null,
             input = session.agentInput(System.`in`.reader(Charsets.UTF_8)),
           )
@@ -2328,7 +2333,8 @@ class AndroidSimulatorCommand(
       )
     browserSupervisor = supervisor
     if (live != null && liveWatch) watch(live, supervisor)
-    val exit = PairedLaunch(listOf(PHONE to supervisor), control = agentControl != null).run()
+    val exit =
+      PairedLaunch(listOf(primaryDevice to supervisor), control = agentControl != null).run()
     browserBroker?.close()
     live?.close()
     finish(exit)
@@ -3288,6 +3294,9 @@ class AndroidSimulatorCommand(
     /** The two simulators of `--pair`, as the control channel's `device` names them. */
     const val PHONE = "phone"
     const val WATCH = "watch"
+
+    internal fun primaryDevice(formFactor: ApkFormFactor): String =
+      if (formFactor == ApkFormFactor.WEAR) WATCH else PHONE
 
     /**
      * The simulator's device presets (`DisplayGeometry.PRESETS` in `:simulator-host`), which the
