@@ -1,12 +1,49 @@
 name: Publish simulator build
 
-# Reusable workflow: builds a PR's debug APK(s) and publishes an ephemeral test build to sim.coo.ee
-# (or another simulator-service host), posting or updating a sticky PR comment with a link to run
-# the app in the browser.
+# Reusable workflow: single import for PR simulator builds on sim.coo.ee.
 #
-# Security boundary: three jobs, never running PR code beside an OIDC token:
-#   1. resolve (default branch, read-only + comment ACK): verifies maintainer permission, fixes the
-#      exact PR head SHA, and rejects fork PRs unless opted in.
+#   - On `pull_request` (`opened`, same-repo): posts a sticky `<!-- sim-build -->` comment with an
+#     unchecked `- [ ] Publish simulator build (maintainers only)` checkbox (`issues: write` only).
+#   - On `issue_comment` (`edited` checkbox click, or `created` `/sim publish`) or
+#     `workflow_dispatch`: resets the checkbox, verifies maintainer permission, builds the PR's
+#     debug APK(s), publishes to sim.coo.ee via OIDC, and updates the sticky comment.
+#
+# Minimal caller (`.github/workflows/sim-publish.yml`):
+#
+#   name: Publish simulator build
+#   on:
+#     pull_request:
+#       types: [opened]
+#     issue_comment:
+#       types: [created, edited]
+#     workflow_dispatch:
+#       inputs:
+#         pr:
+#           description: Pull request number to build and publish.
+#           type: string
+#           required: true
+#   permissions: {}
+#   jobs:
+#     publish:
+#       if: >-
+#         github.event_name == 'workflow_dispatch' ||
+#         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'release-please--')) ||
+#         (github.event_name == 'issue_comment' && github.event.issue.pull_request != null && (startsWith(github.event.comment.body, '<!-- sim-build -->') || startsWith(github.event.comment.body, '/sim publish')))
+#       permissions:
+#         contents: read
+#         id-token: write
+#         pull-requests: write
+#         issues: write
+#       uses: yschimke/android-simulator/.github/workflows/sim-publish.yml@v0.14.0
+#       with:
+#         build: ./gradlew :app:assembleDebug --stacktrace
+#         phone-apk: app/build/outputs/apk/debug/app-debug.apk
+#
+# Security boundary: never runs PR code beside an OIDC token:
+#   0. comment (pull_request opened, same-repo, issues: write only): posts the unchecked checkbox.
+#   1. resolve (default branch, read-only + sticky comment update): validates the checkbox edit (or
+#      `/sim publish` comment / `workflow_dispatch`), resets the checkbox, verifies maintainer
+#      permission, fixes the exact PR head SHA, and rejects fork PRs unless opted in.
 #   2. build (no id-token, no secrets, read-only Gradle cache): checks out the fixed head SHA, runs
 #      the caller's Gradle build, and uploads the APK(s) as a workflow artifact.
 #   3. publish (environment: sim-publish, id-token: write, no PR checkout, no android-simulator
@@ -23,7 +60,7 @@ on:
         type: string
         default: https://sim.coo.ee
       pr:
-        description: Pull request number (required for workflow_dispatch; auto-detected for issue_comment).
+        description: Pull request number (auto-detected from workflow_dispatch inputs or issue_comment).
         type: string
         default: ''
       build:
@@ -74,8 +111,67 @@ on:
 permissions: {}
 
 jobs:
+  comment:
+    name: Post simulator build checkbox
+    if: >-
+      ${{
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        !startsWith(github.head_ref, 'release-please--')
+      }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Post sticky checkbox comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+            | head -n 1 || true)"
+          if [ -n "$existing_id" ]; then
+            echo "Sticky <!-- sim-build --> comment $existing_id already exists on PR #$PR."
+            exit 0
+          fi
+
+          body="$(cat <<'EOF'
+          <!-- sim-build -->
+          **Simulator build**
+          - [ ] Publish simulator build (maintainers only)
+          EOF
+          )"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          echo "Posted sticky simulator build checkbox comment on PR #$PR."
+
   resolve:
     name: Resolve PR and permissions
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event_name == 'issue_comment' &&
+          github.event.issue.pull_request != null &&
+          (
+            (
+              github.event.action == 'edited' &&
+              github.event.comment.user.type == 'Bot' &&
+              startsWith(github.event.comment.body, '<!-- sim-build -->') &&
+              contains(github.event.changes.body.from, '- [ ] Publish simulator build') &&
+              (
+                contains(github.event.comment.body, '- [x] Publish simulator build') ||
+                contains(github.event.comment.body, '- [X] Publish simulator build')
+              )
+            ) ||
+            (
+              github.event.action == 'created' &&
+              startsWith(github.event.comment.body, '/sim publish')
+            )
+          )
+        )
+      }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -87,19 +183,24 @@ jobs:
       head_sha: ${{ steps.resolve.outputs.head_sha }}
       short_sha: ${{ steps.resolve.outputs.short_sha }}
       actor: ${{ steps.resolve.outputs.actor }}
+      comment_id: ${{ steps.resolve.outputs.comment_id }}
     steps:
       - id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action || '' }}
           ACTOR: ${{ github.actor }}
-          INPUT_PR: ${{ inputs.pr }}
+          INPUT_PR: ${{ inputs.pr || github.event.inputs.pr || '' }}
           ISSUE_PR: ${{ github.event.issue.pull_request != null && github.event.issue.number || '' }}
           COMMENT_ID: ${{ github.event.comment.id || '' }}
+          COMMENT_USER_LOGIN: ${{ github.event.comment.user.login || '' }}
           COMMENT_BODY: ${{ github.event.comment.body || '' }}
+          COMMENT_BODY_FROM: ${{ github.event.changes.body.from || '' }}
           ALLOW_FORKS: ${{ inputs.allow-forks }}
           PHONE_APK: ${{ inputs.phone-apk }}
           WATCH_APK: ${{ inputs.watch-apk }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           if [ -z "$PHONE_APK" ] && [ -z "$WATCH_APK" ]; then
@@ -108,22 +209,64 @@ jobs:
           fi
 
           pr="$INPUT_PR"
+          sticky_id=""
           if [ "$EVENT" = "issue_comment" ]; then
             if [ -z "$ISSUE_PR" ]; then
               echo "Not a pull request comment; skipping."
               echo "proceed=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            first_line="$(printf '%s' "$COMMENT_BODY" | head -n 1 | tr -d '\r' | xargs || true)"
-            case "$first_line" in
-              "/sim publish"|"/sim publish "*) ;;
-              *)
-                echo "Comment does not start with /sim publish; skipping."
+            if [ "$ACTION" = "edited" ]; then
+              if [ "$COMMENT_USER_LOGIN" != "github-actions[bot]" ]; then
+                echo "Edited comment is not by github-actions[bot]; skipping."
                 echo "proceed=false" >> "$GITHUB_OUTPUT"
                 exit 0
-                ;;
-            esac
-            pr="$ISSUE_PR"
+              fi
+              checked="$(python3 - <<'PY'
+          import os
+          body = os.environ["COMMENT_BODY"]
+          prev = os.environ.get("COMMENT_BODY_FROM", "")
+          label = "Publish simulator build"
+          is_sticky = body.startswith("<!-- sim-build -->")
+          now_checked = f"- [x] {label}" in body or f"- [X] {label}" in body
+          was_unchecked = (not prev) or (f"- [ ] {label}" in prev)
+          print("true" if (is_sticky and now_checked and was_unchecked) else "false")
+          PY
+              )"
+              if [ "$checked" != "true" ]; then
+                echo "Sticky simulator build checkbox was not checked; skipping."
+                echo "proceed=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              # Reset the checkbox immediately so the trigger is idempotent and reusable.
+              unchecked_body="$(python3 - <<'PY'
+          import os
+          body = os.environ["COMMENT_BODY"]
+          label = "Publish simulator build"
+          body = body.replace(f"- [x] {label}", f"- [ ] {label}")
+          body = body.replace(f"- [X] {label}", f"- [ ] {label}")
+          print(body, end="")
+          PY
+              )"
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID" -f body="$unchecked_body" >/dev/null
+              sticky_id="$COMMENT_ID"
+              pr="$ISSUE_PR"
+            elif [ "$ACTION" = "created" ]; then
+              first_line="$(printf '%s' "$COMMENT_BODY" | head -n 1 | tr -d '\r' | xargs || true)"
+              case "$first_line" in
+                "/sim publish"|"/sim publish "*) ;;
+                *)
+                  echo "Comment does not start with /sim publish; skipping."
+                  echo "proceed=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                  ;;
+              esac
+              pr="$ISSUE_PR"
+            else
+              echo "Ignoring issue_comment action '$ACTION'; skipping."
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           elif [ "$EVENT" != "workflow_dispatch" ]; then
             echo "::error::Unsupported trigger '$EVENT' (only workflow_dispatch and issue_comment are allowed)"
             exit 1
@@ -141,7 +284,7 @@ jobs:
             admin|maintain) ;;
             *)
               echo "@$ACTOR has role '$role' (need maintain or admin)."
-              if [ "$EVENT" = "issue_comment" ] && [ -n "$pr" ]; then
+              if [ "$EVENT" = "issue_comment" ] && [ "$ACTION" = "created" ] && [ -n "$pr" ]; then
                 gh issue comment "$pr" --body "Only repository maintainers can publish simulator builds." >/dev/null || true
               fi
               echo "proceed=false" >> "$GITHUB_OUTPUT"
@@ -149,7 +292,7 @@ jobs:
               ;;
           esac
 
-          if [ "$EVENT" = "issue_comment" ] && [ -n "$COMMENT_ID" ]; then
+          if [ "$EVENT" = "issue_comment" ] && [ "$ACTION" = "created" ] && [ -n "$COMMENT_ID" ]; then
             gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content=rocket >/dev/null || true
           fi
 
@@ -166,12 +309,32 @@ jobs:
             exit 1
           fi
 
+          short_sha="${head_sha:0:7}"
+          if [ -z "$sticky_id" ]; then
+            sticky_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+              | head -n 1 || true)"
+          fi
+          building_body="$(cat <<EOF
+          <!-- sim-build -->
+          **Simulator build** — building \`$short_sha\` (requested by @$ACTOR · [workflow run]($RUN_URL))
+
+          - [ ] Publish simulator build (maintainers only)
+          EOF
+          )"
+          if [ -n "$sticky_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$sticky_id" -f body="$building_body" >/dev/null
+          else
+            sticky_id="$(gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$building_body" --jq '.id')"
+          fi
+
           echo "proceed=true" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
           echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${head_sha:0:7}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
           echo "actor=$ACTOR" >> "$GITHUB_OUTPUT"
-          echo "Resolved PR #$pr at ${head_sha:0:7} for @$ACTOR"
+          echo "comment_id=$sticky_id" >> "$GITHUB_OUTPUT"
+          echo "Resolved PR #$pr at $short_sha for @$ACTOR (comment $sticky_id)"
 
   build:
     name: Build debug APK(s)
@@ -343,6 +506,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ needs.resolve.outputs.pr }}
+          COMMENT_ID: ${{ needs.resolve.outputs.comment_id }}
           SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
           ACTOR: ${{ needs.resolve.outputs.actor }}
           BUILD_URL: ${{ steps.upload.outputs.url }}
@@ -367,16 +531,77 @@ jobs:
           ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`
           Visible to: $vis_text
           Expires: 1 hour after this PR merges or closes (at the latest $EXPIRES_AT)
-          Ask again: comment \`/sim publish\` (maintainers only)
+
+          - [ ] Publish simulator build (maintainers only)
           EOF
           )"
 
-          existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
-            --jq '.[] | select(.body | contains("<!-- sim-build -->")) | .id' | head -n 1 || true)"
+          existing_id="$COMMENT_ID"
+          if [ -z "$existing_id" ]; then
+            existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+              | head -n 1 || true)"
+          fi
           if [ -n "$existing_id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$body" >/dev/null
             echo "Updated sticky PR comment $existing_id"
           else
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
             echo "Created sticky PR comment on PR #$PR"
+          fi
+
+  report-failure:
+    name: Update sticky comment on failure
+    needs: [resolve, build, publish]
+    if: >-
+      ${{
+        always() &&
+        needs.resolve.outputs.proceed == 'true' &&
+        (
+          needs.build.result == 'failure' ||
+          needs.build.result == 'cancelled' ||
+          needs.publish.result == 'failure' ||
+          needs.publish.result == 'cancelled'
+        )
+      }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Update sticky PR comment with failure status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          COMMENT_ID: ${{ needs.resolve.outputs.comment_id }}
+          SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
+          ACTOR: ${{ needs.resolve.outputs.actor }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          outcome="failed"
+          if [ "$BUILD_RESULT" = "cancelled" ] || [ "$PUBLISH_RESULT" = "cancelled" ]; then
+            outcome="was cancelled"
+          fi
+          body="$(cat <<EOF
+          <!-- sim-build -->
+          **Simulator build** $outcome for \`$SHORT_SHA\` (requested by @$ACTOR · [workflow run]($RUN_URL))
+
+          - [ ] Publish simulator build (maintainers only)
+          EOF
+          )"
+
+          existing_id="$COMMENT_ID"
+          if [ -z "$existing_id" ]; then
+            existing_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
+              | head -n 1 || true)"
+          fi
+          if [ -n "$existing_id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$body" >/dev/null
+            echo "Updated sticky PR comment $existing_id with failure status"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+            echo "Created sticky PR comment on PR #$PR with failure status"
           fi
