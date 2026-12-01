@@ -1,6 +1,8 @@
 plugins { `kotlin-dsl` }
 
 dependencies {
+  implementation(libs.asm)
+  implementation(libs.asm.commons)
   implementation(libs.ktfmt.gradle.plugin)
   implementation(libs.maven.publish.gradle.plugin)
 }

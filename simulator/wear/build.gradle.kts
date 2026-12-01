@@ -1,6 +1,7 @@
 // Wear OS form-factor simulator surfaces and services: WearSystemUi, WearHome, WatchState,
 // SystemData, WearPlatformServices (Weather + WearHealthServices), Tiles, Watch Faces (androidx
 // and Declarative / WFF), and the staged Wear Tile / Remote Compose renderer AARs.
+import ee.schimke.composeai.buildlogic.ShadeRemoteComposeTask
 import java.util.Properties
 import java.util.zip.ZipFile
 
@@ -71,10 +72,19 @@ tasks.withType<Test>().configureEach {
   )
 }
 
-// The Wear tile renderer and Remote Compose View player for `--launcher`'s tiles and widgets
-// carousel, unpacked from AARs into jars beside `:simulator-wear`.
+// The Wear tile renderer for `--launcher`'s tiles carousel, unpacked from AARs into jars beside
+// `:simulator-wear`. Remote Compose player artifacts live in `remoteComposePlayer` below and are
+// shaded into `ee.schimke.composeai.simulator.shaded.remote.*` so they never collide with an app's
+// own `androidx.compose.remote.*` classes.
 val tileRenderer =
   configurations.create("tileRenderer") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+
+val remoteComposePlayer =
+  configurations.create("remoteComposePlayer") {
     isCanBeResolved = true
     isCanBeConsumed = false
     isTransitive = false
@@ -88,14 +98,25 @@ dependencies {
       libs.wear.protolayout.expression.pipeline,
       libs.wear.asProvider(),
       libs.vectordrawable.seekable,
-      libs.compose.remote.player.view,
-      libs.compose.remote.player.core,
       libs.customview,
     )) {
     addProvider<MinimalExternalModuleDependency, ExternalModuleDependency>("tileRenderer", aar) {
       artifact { type = "aar" }
     }
   }
+  for (aar in
+    listOf<Provider<MinimalExternalModuleDependency>>(
+      libs.compose.remote.player.view,
+      libs.compose.remote.player.core,
+    )) {
+    addProvider<MinimalExternalModuleDependency, ExternalModuleDependency>(
+      "remoteComposePlayer",
+      aar,
+    ) {
+      artifact { type = "aar" }
+    }
+  }
+  add("remoteComposePlayer", libs.compose.remote.core)
 }
 
 val R_OVERRIDES =
@@ -200,13 +221,21 @@ val tileRendererRJar =
     from(tileRendererR.output)
   }
 
+val shadeRemoteCompose =
+  tasks.register<ShadeRemoteComposeTask>("shadeRemoteCompose") {
+    artifacts.from(remoteComposePlayer)
+    fromPrefix.set("androidx/compose/remote/")
+    toPrefix.set("ee/schimke/composeai/simulator/shaded/remote/")
+    outputJar.set(layout.buildDirectory.file("remote-compose/remote-compose-player-shaded.jar"))
+  }
+
 dependencies {
   runtimeOnly(
     files(unpackTileRenderer.flatMap { it.jars }.map { dir -> dir.asFileTree.files.sorted() })
       .builtBy(unpackTileRenderer),
   )
   runtimeOnly(files(tileRendererRJar.flatMap { it.archiveFile }).builtBy(tileRendererRJar))
-  runtimeOnly(libs.compose.remote.core) { isTransitive = false }
+  runtimeOnly(files(shadeRemoteCompose.flatMap { it.outputJar }).builtBy(shadeRemoteCompose))
 }
 
 @CacheableTask
@@ -272,6 +301,9 @@ dependencies {
         unpackRobolectricTestJars.flatMap { it.jars }.map { dir -> dir.asFileTree.files.sorted() },
       )
       .builtBy(unpackRobolectricTestJars),
+  )
+  "robolectricTestRuntimeOnly"(
+    files(shadeRemoteCompose.flatMap { it.outputJar }).builtBy(shadeRemoteCompose),
   )
 }
 
