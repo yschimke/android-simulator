@@ -720,7 +720,14 @@ public final class Displays {
    */
   public static boolean inject(InputEvent event, int id) {
     if (Looper.myLooper() != Looper.getMainLooper()) {
-      new Handler(Looper.getMainLooper()).post(() -> inject(event, id));
+      // A copy, as a device's input system takes one: the caller may recycle its event as soon
+      // as this returns (Compose's test input does), and a recycled MotionEvent has no samples
+      // left, so delivering it threw IndexOutOfBoundsException on the main thread.
+      InputEvent copy =
+          event instanceof MotionEvent
+              ? MotionEvent.obtain((MotionEvent) event)
+              : event instanceof KeyEvent ? new KeyEvent((KeyEvent) event) : event;
+      new Handler(Looper.getMainLooper()).post(() -> inject(copy, id));
       return true;
     }
     if (event instanceof KeyEvent && SimulatorHooks.wearInterceptsKey((KeyEvent) event, id)) {
