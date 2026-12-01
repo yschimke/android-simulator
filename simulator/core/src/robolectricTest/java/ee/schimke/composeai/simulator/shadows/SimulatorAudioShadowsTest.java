@@ -231,6 +231,161 @@ public class SimulatorAudioShadowsTest {
   }
 
   @Test
+  public void mediaPlayerRestartsAfterCompletionAndResumesAfterPauseWithoutFfmpeg()
+      throws Exception {
+    String prev = System.getProperty("composeai.simulator.ffmpeg");
+    System.setProperty("composeai.simulator.ffmpeg", "none");
+    try {
+      File shortWav = new File(tmp.getRoot(), "short.wav");
+      int shortFrames = 44_100 / 8; // 125 ms
+      writeWavFile(shortWav, 44_100, 2, 440.0, shortFrames);
+
+      AtomicInteger completions = new AtomicInteger();
+      MediaPlayer mp = new MediaPlayer();
+      try {
+        mp.setOnCompletionListener(p -> completions.incrementAndGet());
+        mp.setDataSource(shortWav.getAbsolutePath());
+        mp.prepare();
+        mp.start();
+        awaitCondition(
+            () -> {
+              org.robolectric.shadows.ShadowLooper.idleMainLooper();
+              return completions.get() >= 1 && !mp.isPlaying();
+            },
+            5_000);
+        assertEquals("first play completed", 1, completions.get());
+        assertFalse("not playing after completion", mp.isPlaying());
+        long afterFirst = HostAudio.get().status().totalFramesWritten();
+        assertTrue("first play wrote frames", afterFirst >= shortFrames);
+
+        // Restarting after completion must recreate the pump and play from the beginning again.
+        mp.start();
+        awaitCondition(
+            () -> {
+              org.robolectric.shadows.ShadowLooper.idleMainLooper();
+              return completions.get() >= 2 && !mp.isPlaying();
+            },
+            5_000);
+        assertEquals("second play after completion also completed", 2, completions.get());
+        assertTrue(
+            "restart wrote another full pass of frames",
+            HostAudio.get().status().totalFramesWritten() >= afterFirst + shortFrames);
+      } finally {
+        mp.release();
+      }
+
+      // Pause mid-playback and resume: no buffered audio should be dropped.
+      HostAudio.get().resetForTest();
+      File medWav = new File(tmp.getRoot(), "medium.wav");
+      int medFrames = 44_100 * 3 / 5; // 600 ms (> 250 ms track buffer, so writeBytes blocks)
+      writeWavFile(medWav, 44_100, 2, 440.0, medFrames);
+      AtomicInteger medDone = new AtomicInteger();
+      MediaPlayer mp2 = new MediaPlayer();
+      try {
+        mp2.setOnCompletionListener(p -> medDone.incrementAndGet());
+        mp2.setDataSource(medWav.getAbsolutePath());
+        mp2.prepare();
+        mp2.start();
+        awaitNonSilentFrames(500, 3_000);
+        mp2.pause();
+        Thread.sleep(60);
+        assertFalse(mp2.isPlaying());
+        assertEquals("pause must not prematurely complete", 0, medDone.get());
+        mp2.start();
+        awaitCondition(
+            () -> {
+              org.robolectric.shadows.ShadowLooper.idleMainLooper();
+              return medDone.get() >= 1 && !mp2.isPlaying();
+            },
+            5_000);
+        assertEquals("resumed clip completed", 1, medDone.get());
+        assertEquals(
+            "all frames written without dropping chunks across pause",
+            medFrames,
+            HostAudio.get().status().totalFramesWritten());
+      } finally {
+        mp2.release();
+      }
+
+      // Undecodable local file with ffmpeg disabled must clear isPlaying() instead of hanging.
+      File undecodable = new File(tmp.getRoot(), "not-audio.aac");
+      java.nio.file.Files.write(undecodable.toPath(), new byte[] {1, 2, 3, 4});
+      MediaPlayer mp3 = new MediaPlayer();
+      try {
+        mp3.setDataSource(undecodable.getAbsolutePath());
+        mp3.prepare();
+        mp3.start();
+        awaitCondition(() -> !mp3.isPlaying(), 3_000);
+        assertFalse("decoder failure must clear isPlaying()", mp3.isPlaying());
+      } finally {
+        mp3.release();
+      }
+    } finally {
+      if (prev == null) System.clearProperty("composeai.simulator.ffmpeg");
+      else System.setProperty("composeai.simulator.ffmpeg", prev);
+    }
+  }
+
+  @Test
+  public void mediaPlayerStreamingRestartsAndResumesWithoutDroppingPcm() throws Exception {
+    String ffmpeg = HostCodecs.ffmpegPath();
+    Assume.assumeNotNull("ffmpeg required for streaming MediaPlayer test", ffmpeg);
+
+    File medWav = new File(tmp.getRoot(), "stream-med.wav");
+    int medFrames = 44_100 * 3 / 5; // 600 ms
+    writeWavFile(medWav, 44_100, 2, 440.0, medFrames);
+
+    AtomicInteger completions = new AtomicInteger();
+    MediaPlayer mp = new MediaPlayer();
+    try {
+      mp.setOnCompletionListener(p -> completions.incrementAndGet());
+      mp.setDataSource(medWav.getAbsolutePath());
+      mp.prepare();
+      mp.start();
+      awaitNonSilentFrames(500, 3_000);
+      mp.pause();
+      Thread.sleep(60);
+      assertFalse(mp.isPlaying());
+      mp.start();
+      awaitCondition(
+          () -> {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            return completions.get() >= 1 && !mp.isPlaying();
+          },
+          5_000);
+      assertEquals("streaming play completed after resume", 1, completions.get());
+      long firstTotal = HostAudio.get().status().totalFramesWritten();
+      assertTrue(
+          "streaming pause/resume did not drop PCM (got " + firstTotal + ")",
+          firstTotal >= medFrames - 2048);
+
+      // Restart after completion via ffmpeg stream path.
+      mp.start();
+      awaitCondition(
+          () -> {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            return completions.get() >= 2 && !mp.isPlaying();
+          },
+          5_000);
+      assertEquals("second streaming play completed", 2, completions.get());
+      assertTrue(
+          "second streaming play wrote full clip",
+          HostAudio.get().status().totalFramesWritten() >= firstTotal + medFrames - 2048);
+    } finally {
+      mp.release();
+    }
+  }
+
+  private static void awaitCondition(
+      java.util.function.BooleanSupplier cond, long timeoutMs) throws InterruptedException {
+    long deadline = System.currentTimeMillis() + timeoutMs;
+    while (System.currentTimeMillis() < deadline) {
+      if (cond.getAsBoolean()) return;
+      Thread.sleep(20);
+    }
+  }
+
+  @Test
   public void mediaRouterRouteInfoDelegatesVolumeToAudioManager() {
     Application app = RuntimeEnvironment.getApplication();
     AudioManager audio = app.getSystemService(AudioManager.class);
