@@ -175,12 +175,12 @@ final class WidgetClient {
       // The document keeps only operations the host lists and folds the rest (named values among
       // them) into constants; listing more (AndroidX's CORE_TEXT) gets a document the reader
       // refuses.
-      Class<?> core = load("androidx.compose.remote.core.CoreDocument");
-      Class<?> profiles = load("androidx.compose.remote.core.RcProfiles");
+      Class<?> core = loadRemote("core.CoreDocument");
+      Class<?> profiles = loadRemote("core.RcProfiles");
       int apiLevel = core.getField("DOCUMENT_API_LEVEL").getInt(null);
       int profile = profiles.getField("PROFILE_WEAR_WIDGETS").getInt(null);
       Object known =
-          load("androidx.compose.remote.core.Operations")
+          loadRemote("core.Operations")
               .getMethod("getOperations", int.class, int.class)
               .invoke(null, apiLevel, profile);
       // The renderer version is on the watch renderer's scale (Glance's safe fallback is 1.6.0): an
@@ -259,10 +259,10 @@ final class WidgetClient {
   private void play(byte[] document) throws ReflectiveOperationException {
     if (context == null || parent == null) return;
     try {
-      DwfWatchFaceClient.configureRemoteCoreLimits(load("androidx.compose.remote.core.Limits"));
+      DwfWatchFaceClient.configureRemoteCoreLimits(loadRemote("core.Limits"));
     } catch (ClassNotFoundException ignored) {
     }
-    Class<?> playerType = load("androidx.compose.remote.player.view.RemoteComposePlayer");
+    Class<?> playerType = loadRemote("player.view.RemoteComposePlayer");
     View view = (View) playerType.getConstructor(Context.class).newInstance(context);
     SimulatorBitmapLoader.installOnPlayer(playerType, view, SimulatorBitmapLoader.shared());
     this.document = document;
@@ -321,16 +321,16 @@ final class WidgetClient {
       }
     }
     if (context == null) return;
-    Class<?> bufferType = load("androidx.compose.remote.core.RemoteComposeBuffer");
+    Class<?> bufferType = loadRemote("core.RemoteComposeBuffer");
     Object buffer =
         bufferType
             .getMethod("fromInputStream", java.io.InputStream.class)
             .invoke(null, new java.io.ByteArrayInputStream(document));
     ArrayList<Object> ops = new ArrayList<>();
     bufferType.getMethod("inflateFromBuffer", ArrayList.class).invoke(buffer, ops);
-    Class<?> named = load("androidx.compose.remote.core.operations.NamedVariable");
+    Class<?> named = loadRemote("core.operations.NamedVariable");
     java.lang.reflect.Method register =
-        load("androidx.compose.remote.core.RemoteContext")
+        loadRemote("core.RemoteContext")
             .getMethod("loadVariableName", String.class, int.class, int.class);
     for (Object op : ops) {
       if (!named.isInstance(op)) continue;
@@ -419,5 +419,9 @@ final class WidgetClient {
 
   private Class<?> load(String name) throws ClassNotFoundException {
     return Class.forName(name, true, app.getClassLoader());
+  }
+
+  private Class<?> loadRemote(String suffix) throws ClassNotFoundException {
+    return RemoteComposeClasses.load(app.getClassLoader(), suffix);
   }
 }

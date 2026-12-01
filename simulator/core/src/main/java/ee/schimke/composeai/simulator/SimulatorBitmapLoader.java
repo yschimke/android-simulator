@@ -133,11 +133,13 @@ final class SimulatorBitmapLoader {
     }
   }
 
-  Object createRemoteBitmapLoaderProxy(ClassLoader classLoader)
-      throws ClassNotFoundException {
+  Object createRemoteBitmapLoaderProxy(ClassLoader classLoader) throws ClassNotFoundException {
     Class<?> loaderType =
-        Class.forName(
-            "androidx.compose.remote.player.core.platform.BitmapLoader", true, classLoader);
+        RemoteComposeClasses.load(classLoader, "player.core.platform.BitmapLoader");
+    return createRemoteBitmapLoaderProxy(loaderType);
+  }
+
+  private Object createRemoteBitmapLoaderProxy(Class<?> loaderType) {
     return Proxy.newProxyInstance(
         loaderType.getClassLoader(),
         new Class<?>[] {loaderType},
@@ -164,8 +166,11 @@ final class SimulatorBitmapLoader {
     try {
       ClassLoader cl = playerType.getClassLoader();
       Class<?> loaderIface =
-          Class.forName("androidx.compose.remote.player.core.platform.BitmapLoader", true, cl);
-      Object proxy = loader.createRemoteBitmapLoaderProxy(cl);
+          Class.forName(
+              RemoteComposeClasses.prefixOf(playerType) + "player.core.platform.BitmapLoader",
+              true,
+              cl);
+      Object proxy = loader.createRemoteBitmapLoaderProxy(loaderIface);
       playerType.getMethod("setBitmapLoader", loaderIface).invoke(playerView, proxy);
     } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
     }
@@ -211,7 +216,8 @@ final class SimulatorBitmapLoader {
     try {
       ClassLoader cl = playerType.getClassLoader();
       Class<?> remoteDocType =
-          Class.forName("androidx.compose.remote.player.core.RemoteDocument", true, cl);
+          Class.forName(
+              RemoteComposeClasses.prefixOf(playerType) + "player.core.RemoteDocument", true, cl);
       Object remoteDoc =
           remoteDocType.getConstructor(byte[].class).newInstance((Object) document);
       normalizeUrlBitmapDimensions(remoteDoc);

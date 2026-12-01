@@ -1353,7 +1353,7 @@ final class DwfWatchFaceClient {
     initError = null;
     try {
       configureRemoteCoreLimits();
-      Class<?> playerType = load("androidx.compose.remote.player.view.RemoteComposePlayer");
+      Class<?> playerType = loadRemote("player.view.RemoteComposePlayer");
       View view = (View) playerType.getConstructor(Context.class).newInstance(app);
       try {
         playerType
@@ -1383,7 +1383,7 @@ final class DwfWatchFaceClient {
 
   private void configureRemoteCoreLimits() {
     try {
-      configureRemoteCoreLimits(load("androidx.compose.remote.core.Limits"));
+      configureRemoteCoreLimits(loadRemote("core.Limits"));
     } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
     }
   }
@@ -1608,9 +1608,9 @@ final class DwfWatchFaceClient {
 
   private boolean setDocumentWithMutableClock(Class<?> playerType, View view) {
     try {
-      Class<?> remoteClockType = load("androidx.compose.remote.core.RemoteClock");
-      Class<?> systemClockType = load("androidx.compose.remote.core.SystemClock");
-      Class<?> remoteDocType = load("androidx.compose.remote.player.core.RemoteDocument");
+      Class<?> remoteClockType = loadRemote("core.RemoteClock");
+      Class<?> systemClockType = loadRemote("core.SystemClock");
+      Class<?> remoteDocType = loadRemote("player.core.RemoteDocument");
       Object remoteClock =
           systemClockType
               .getConstructor(Clock.class)
@@ -1652,9 +1652,9 @@ final class DwfWatchFaceClient {
             ? (List<Object>) coreDoc.getClass().getMethod("getOperations").invoke(coreDoc)
             : null;
     if (ops == null) return;
-    Class<?> named = load("androidx.compose.remote.core.operations.NamedVariable");
+    Class<?> named = loadRemote("core.operations.NamedVariable");
     Method register =
-        load("androidx.compose.remote.core.RemoteContext")
+        loadRemote("core.RemoteContext")
             .getMethod("loadVariableName", String.class, int.class, int.class);
     for (Object op : ops) {
       if (!named.isInstance(op)) continue;
@@ -2226,6 +2226,10 @@ final class DwfWatchFaceClient {
 
   private Class<?> load(String name) throws ClassNotFoundException {
     return Class.forName(name, true, app.getClassLoader());
+  }
+
+  private Class<?> loadRemote(String suffix) throws ClassNotFoundException {
+    return RemoteComposeClasses.load(app.getClassLoader(), suffix);
   }
 
   private void fail(Throwable t) {
