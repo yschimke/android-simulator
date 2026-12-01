@@ -19,6 +19,7 @@ import ee.schimke.composeai.simulator.shadows.SimulatorShadowBluetoothGatt;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCompanionDeviceManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowConnectivityManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowContentResolver;
+import ee.schimke.composeai.simulator.shadows.SimulatorShadowWindowInsets;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowContextImpl;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowCredentialManager;
 import ee.schimke.composeai.simulator.shadows.SimulatorShadowJobScheduler;
@@ -168,6 +169,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowStorageManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).
                 SimulatorShadowContentResolver.class,
+                // No contrast scrim under gesture navigation, as a device's window manager says.
+                SimulatorShadowWindowInsets.class,
                 // The device's settings, shared by its apps (DeviceSettings).
                 SimulatorShadowSettings.SimulatorShadowSystem.class,
                 SimulatorShadowSettings.SimulatorShadowSecure.class,
