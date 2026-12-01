@@ -328,7 +328,7 @@ public class ApkConversionCache(
      */
     public const val CONVERTER_CLASSES: String = "ee/schimke/composeai/simulator/ApkClassConverter"
     public val SHARED_LIBRARY_PACKAGES: List<String> =
-      listOf("com/google/android/wearable/", "com/google/wear/")
+      listOf("com/google/android/wearable/", "com/google/wear/", "android/test/mock/")
 
     /** The index the converter writes beside [jar] (`ApkClassConverter.indexOf`). */
     public fun indexOf(jar: File): File = File(jar.parentFile, "${jar.name}.index")

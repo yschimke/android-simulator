@@ -28,6 +28,7 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowBluetoothAdapter;
 import org.robolectric.shadows.ShadowBuild;
+import org.robolectric.shadows.ShadowEnvironment;
 import org.robolectric.shadows.ShadowPackageManager;
 
 /**
@@ -209,6 +210,71 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * The shared storage is mounted, as on a device. Robolectric reports {@code MEDIA_MOUNTED} for a
+   * directory only under a root it was told is mounted, and none is by default, so {@code
+   * Environment.getExternalStorageState(File)} answered {@code null} for the app's own external
+   * directories: uiautomator 2.4 takes the first of {@code getExternalMediaDirs()} that is mounted
+   * and failed to initialise without one ("Cannot get external storage because it's not
+   * mounted"). After {@link #primaryVolume}.
+   */
+  static void externalStorageMounted(Application app) {
+    try {
+      ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_MOUNTED);
+      java.util.List<java.io.File> roots = new java.util.ArrayList<>(DeviceStorage.sharedRoots());
+      java.util.Collections.addAll(roots, app.getExternalMediaDirs());
+      java.util.Collections.addAll(roots, app.getExternalFilesDirs(null));
+      java.util.Collections.addAll(roots, app.getExternalCacheDirs());
+      for (java.io.File root : roots) {
+        if (root == null) continue;
+        root.mkdirs();
+        ShadowEnvironment.setExternalStorageState(root, android.os.Environment.MEDIA_MOUNTED);
+      }
+    } catch (RuntimeException e) {
+      System.err.println("storage: cannot mount the shared storage: " + e);
+    }
+  }
+
+  static final String SCREEN_SIZE_PROPERTY = "composeai.simulator.screenSize";
+
+  /**
+   * The default display's exact size in pixels, from {@code --screen-size WxH}. Robolectric sizes
+   * it from the qualifiers' whole dp, so a device whose pixels are not a whole number of dp (an API
+   * 35 emulator's 1080x2400 at 420dpi is 411.4x914.3dp) comes out a pixel or two short: AndroidX
+   * screenshot goldens taken on one compare 1078x2399 against 1080x2400. The display's size reaches
+   * the resources created after it (an activity's); the application's and the system's {@code
+   * Resources}, created before, get the same {@code DisplayMetrics} size here, as tests size their
+   * captures from {@code context.resources.displayMetrics}. Before {@link #displayModes}, which
+   * reads the size.
+   */
+  static void screenSize(Application app) {
+    String value = System.getProperty(SCREEN_SIZE_PROPERTY);
+    if (value == null || value.isEmpty()) return;
+    String[] parts = value.toLowerCase(java.util.Locale.ROOT).split("x");
+    try {
+      int width = Integer.parseInt(parts[0].trim());
+      int height = Integer.parseInt(parts[1].trim());
+      org.robolectric.shadows.ShadowDisplay display =
+          Shadow.extract(org.robolectric.shadows.ShadowDisplay.getDefaultDisplay());
+      display.setWidth(width);
+      display.setHeight(height);
+      display.setRealWidth(width);
+      display.setRealHeight(height);
+      for (android.content.res.Resources resources :
+          new android.content.res.Resources[] {
+            android.content.res.Resources.getSystem(), app.getResources()
+          }) {
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        metrics.setTo(resources.getDisplayMetrics());
+        metrics.widthPixels = width;
+        metrics.heightPixels = height;
+        resources.updateConfiguration(resources.getConfiguration(), metrics);
+      }
+    } catch (RuntimeException e) {
+      System.err.println("display: cannot set the screen size " + value + ": " + e);
+    }
+  }
+
+  /**
    * The device's user is running and unlocked, as {@code isUserUnlocked()} already reports.
    * Robolectric's {@code isUserUnlocked(UserHandle)} reads a per-user state it leaves unset, so
    * for the same user it answers locked; Kvaesitso then loads no apps for it.
@@ -277,14 +343,18 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
    * phone-sim}, "Simulated Phone") rather than Robolectric's {@code robolectric}, so an app that
    * labels what it sends with the device it runs on tells the two apart, as Horologist's Data
    * Layer sample does with {@code Build.DEVICE}. {@code Build.FINGERPRINT} stays {@code
-   * --fingerprint}'s.
+   * --fingerprint}'s, and an explicit {@code --model} keeps {@code Build.MODEL}.
    */
   static void pairedDevice() {
     if (!DataLayerLink.enabled()) return;
     String node = System.getProperty(DataLayerLink.NODE_PROPERTY);
     String name = System.getProperty(DataLayerLink.NAME_PROPERTY);
     if (node != null && !node.isEmpty()) ShadowBuild.setDevice(node);
-    if (name != null && !name.isEmpty()) ShadowBuild.setModel(name);
+    // An explicit --model wins over the paired node's display name.
+    String model = System.getProperty(MODEL_PROPERTY);
+    if (name != null && !name.isEmpty() && (model == null || model.isEmpty())) {
+      ShadowBuild.setModel(name);
+    }
   }
 
   /** Installs the providers immediately before the application's {@code onCreate()}. */
@@ -562,6 +632,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       // The storage service (mount): its volumes, before the app's first StorageManager.
       DeviceStorage.install(app);
       primaryVolume();
+      externalStorageMounted(app);
       // A restarted or updated simulator's data, before anything opens a file.
       // --screen-lock: before the app or a restore's backup agent asks the keyguard.
       if (Boolean.getBoolean("composeai.simulator.screenLock")) {
@@ -585,6 +656,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       formFactorFeatures(app);
       inputMethod(app);
       androidId(app);
+      screenSize(app);
       displayModes(app);
       userUnlocked(app);
       // As on a device: unbindService does not call onServiceDisconnected. Robolectric's default
