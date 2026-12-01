@@ -121,6 +121,7 @@ jobs:
       }}
     runs-on: ubuntu-latest
     permissions:
+      pull-requests: write
       issues: write
     steps:
       - name: Post sticky checkbox comment
@@ -175,7 +176,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
       issues: write
     outputs:
       proceed: ${{ steps.resolve.outputs.proceed }}
@@ -566,6 +567,7 @@ jobs:
       }}
     runs-on: ubuntu-latest
     permissions:
+      pull-requests: write
       issues: write
     steps:
       - name: Update sticky PR comment with failure status
