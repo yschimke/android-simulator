@@ -1908,10 +1908,11 @@ public final class ApkClassConverter {
 
   /**
    * The packages of the Android shared libraries ({@code <uses-library>}) the simulator provides:
-   * the Wear OS library ({@code com.google.android.wearable}) and the Wear SDK ({@code wear-sdk}).
+   * the Wear OS library ({@code com.google.android.wearable}), the Wear SDK ({@code wear-sdk}) and
+   * the test library {@code android.test.mock} ({@code MockContentResolver}).
    */
   static final String[] SHARED_LIBRARY_PACKAGES = {
-    "com/google/android/wearable/", "com/google/wear/"
+    "com/google/android/wearable/", "com/google/wear/", "android/test/mock/"
   };
 
   /**
