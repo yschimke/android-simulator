@@ -293,6 +293,70 @@ class SimulatorSessionTest {
   }
 
   @Test
+  fun daemonMatchesQualifiedDeviceLogPrefixes() {
+    val dir = Files.createTempDirectory("sim-session-qualified-logs").toFile()
+    val socket = File(dir, "test.sock")
+    val script =
+      File(dir, "fake_sim.py").apply {
+        writeText(
+          """
+          import json, sys
+
+          def emit(obj):
+              sys.stdout.write(json.dumps(obj) + "\n")
+              sys.stdout.flush()
+
+          sys.stderr.write("[phone/com.example.debug] phone log\n")
+          sys.stderr.write("[phone2] other device log\n")
+          sys.stderr.write("[watch] watch log\n")
+          sys.stderr.flush()
+
+          emit({"event": "launch", "apps": ["phone/com.example.debug", "watch"]})
+          emit({"device": "phone/com.example.debug", "event": "ready", "activity": "MainActivity"})
+          emit({"device": "watch", "event": "ready", "activity": "WearActivity"})
+
+          for _ in sys.stdin:
+              pass
+          """
+            .trimIndent(),
+        )
+      }
+
+    val daemon =
+      SimulatorSession.Daemon("test", socket) {
+        ProcessBuilder("python3", "-u", script.absolutePath).start()
+      }
+    try {
+      daemon.start()
+      val ready =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "waitReady")
+            put("timeoutMs", 10_000L)
+          },
+        )
+      assertEquals(true, ready["ok"]?.jsonPrimitive?.boolean)
+
+      val phoneLogs =
+        SimulatorSession.request(
+          socket,
+          buildJsonObject {
+            put("op", "logs")
+            put("device", "phone")
+          },
+        )
+      assertEquals(
+        listOf("[phone/com.example.debug] phone log"),
+        phoneLogs["lines"]?.jsonArray?.map { it.jsonPrimitive.content },
+      )
+    } finally {
+      daemon.close()
+      dir.deleteRecursively()
+    }
+  }
+
+  @Test
   fun coercesScalarAndRepeatedPermissionsFlagsToArrays() {
     val single =
       SimulatorSession.parseCmdCliArgs(
