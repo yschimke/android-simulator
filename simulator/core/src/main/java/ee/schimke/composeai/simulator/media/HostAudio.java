@@ -953,23 +953,27 @@ public final class HostAudio {
 
     private void submitPcm16(byte[] pcm16, int frames) {
       float trackGain;
-      boolean active;
       synchronized (this) {
         if (released) return;
         trackGain = this.gain;
+      }
+      // Measure level & apply track gain before publishing so accepted frame counters and stream
+      // FIFO stay strictly atomic to concurrent pulls.
+      byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
+      boolean active;
+      synchronized (this) {
+        if (released) return;
+        long played = framesPlayedLocked();
+        if (playing && framesWritten == played) {
+          framesAtPlayStart = framesWritten;
+          playStartNanos = owner.clock.getAsLong();
+        }
         framesWritten += frames;
         lifetimeFramesWritten += frames;
+        enqueueStreamFifoLocked(rendered, played);
         active = playing;
       }
-      // Measure level & record with track gain applied (independent of host mute so headless
-      // tests and recordings capture the real decoded audio signal).
-      byte[] rendered = applyGainAndMeasure(pcm16, frames, trackGain);
       owner.recordPcm(rendered, rendered.length, sampleRate, outputChannels);
-      synchronized (this) {
-        if (!released) {
-          enqueueStreamFifoLocked(rendered);
-        }
-      }
       if (!owner.muted && owner.allowHostAudio && !owner.hostDeviceUnavailable) {
         if (active) {
           synchronized (this) {
@@ -993,12 +997,11 @@ public final class HostAudio {
       streamFramesConsumed = 0;
     }
 
-    private void enqueueStreamFifoLocked(byte[] rendered) {
+    private void enqueueStreamFifoLocked(byte[] rendered, long played) {
       if (rendered == null || rendered.length == 0) return;
       int outFrameBytes = outputChannels * 2;
       float speed = playbackSpeed;
       // Drop already-played stale audio if no remote viewer has pulled for > 0.5 s wall time.
-      long played = framesPlayedLocked();
       long staleWindow = Math.max(1L, Math.round(sampleRate * 0.5 * (double) speed));
       long staleFrames = played - streamFramesConsumed - staleWindow;
       if (staleFrames > 0) {
