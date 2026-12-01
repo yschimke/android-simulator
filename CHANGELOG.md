@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/yschimke/android-simulator/compare/v0.12.0...v0.12.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **chromium:** start a Chromium that exits at launch once more, whatever it blamed ([#200](https://github.com/yschimke/android-simulator/issues/200)) ([7c9a36b](https://github.com/yschimke/android-simulator/commit/7c9a36bdec5ba1f27bd6fa4667f4f39b2997de19))
+* **simulator:** fix clearCredentialState hang, dialog layout/dim, DataLayer LinkageError, permissions flags, and Wear naming ([#199](https://github.com/yschimke/android-simulator/issues/199)) ([f554dd3](https://github.com/yschimke/android-simulator/commit/f554dd358d69c5de07c55c59d7f1e92daf18a16a))
+
 ## [0.12.0](https://github.com/yschimke/android-simulator/compare/v0.11.0...v0.12.0) (2026-11-30)
 
 
