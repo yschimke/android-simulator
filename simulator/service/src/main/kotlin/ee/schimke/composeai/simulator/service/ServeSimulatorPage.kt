@@ -57,6 +57,14 @@ internal fun simulatorViewerBody(
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button">Run</button>
     <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    <span id="sim-tools" class="tools" hidden>
+      <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
+      <button id="sim-record" type="button" aria-pressed="false" title="Record the screen as a video">Record</button>
+      <span id="sim-display" class="display" hidden>
+        <label>Theme <select id="sim-theme"><option value="no">Light</option><option value="yes">Dark</option></select></label>
+        <label>Font <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>
+      </span>
+    </span>
     <button id="sim-stop" type="button" hidden>End</button>
     <span id="sim-remaining" class="muted"></span>
   </header>
@@ -174,6 +182,11 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .audio-btn.sounding .eq i{background:var(--accent);opacity:.72}
 .audio-btn.on.sounding .eq i{opacity:.95}
 @media (prefers-reduced-motion:reduce){.audio-btn .eq i{transition:none}}
+.tools{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools[hidden],.display[hidden]{display:none}
+.display{display:inline-flex;gap:8px;align-items:center}
+.display label{display:inline-flex;gap:4px;align-items:center;color:var(--muted);font-size:12px}
+#sim-record.on{color:#fff;background:#d93025;border-color:#d93025}
 .muted{color:var(--muted);font-size:12px}
 .stage{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px;margin-bottom:12px}
 .stage progress{width:100%;height:8px}
@@ -462,7 +475,7 @@ private const val SIMULATOR_JS =
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
+    ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-tools').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
     ${'$'}('sim-stage').hidden = false;
     connect();
   }
@@ -549,7 +562,7 @@ private const val SIMULATOR_JS =
         toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
         break;
       }
-      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); initDisplay(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
         onAudioPacket(m, view);
@@ -716,6 +729,140 @@ private const val SIMULATOR_JS =
     });
   }
 
+  // ---- screenshots, recordings and display settings ------------------------------------------
+  // All of it in this browser: a screenshot is the frame already on the canvas, at the device's own
+  // pixels, and a recording is the canvases as MediaRecorder sees them. Nothing goes to the server.
+
+  const stamp = () => new Date().toISOString().replace(/\.\d+Z${'$'}/, '').replace(/[-:]/g, '').replace('T', '-');
+  const fileStem = () => String(cfg.appId).replace(/[^A-Za-z0-9._-]+/g, '_') + '-';
+
+  function download(href, name) {
+    const a = document.createElement('a'); a.href = href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    download(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  // One PNG a device, each at its own resolution.
+  function screenshot() {
+    const when = stamp();
+    screens.forEach((s) => {
+      const name = fileStem() + (screens.size > 1 ? s.device + '-' : '') + when + '.png';
+      if (s.canvas) {
+        if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
+        s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
+      } else if (s.img && s.img.src) {
+        download(s.img.src, name);
+      }
+    });
+    log('screenshot saved');
+  }
+
+  let recorder = null, recordTimer = 0, recordRaf = 0, recordStarted = 0;
+  const RECORD_MAX_MS = 10 * 60 * 1000;
+  const RECORD_GAP = 24;
+
+  function recordType() {
+    if (typeof MediaRecorder !== 'function') return null;
+    const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    return types.find((t) => MediaRecorder.isTypeSupported(t)) || null;
+  }
+
+  // Every device side by side on one canvas, so a paired session records as one video.
+  function composeFrame(out, octx) {
+    const list = Array.from(screens.values()).filter((s) => s.canvas && s.canvas.width);
+    if (!list.length) return;
+    const h = Math.max.apply(null, list.map((s) => s.canvas.height));
+    const w = list.reduce((sum, s) => sum + s.canvas.width, 0) + RECORD_GAP * (list.length - 1);
+    // Even sizes: H.264 needs them.
+    const ew = w + (w % 2), eh = h + (h % 2);
+    if (out.width !== ew || out.height !== eh) { out.width = ew; out.height = eh; }
+    octx.fillStyle = '#000'; octx.fillRect(0, 0, ew, eh);
+    let x = 0;
+    for (const s of list) {
+      octx.drawImage(s.canvas, x, Math.round((h - s.canvas.height) / 2));
+      x += s.canvas.width + RECORD_GAP;
+    }
+  }
+
+  function startRecording() {
+    const type = recordType();
+    if (!type || !canBitmap || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+      say('This browser cannot record video.'); return;
+    }
+    const out = document.createElement('canvas');
+    const octx = out.getContext('2d');
+    composeFrame(out, octx);
+    let seen = '';
+    const loop = () => {
+      const key = Array.from(screens.values()).map((s) => s.drawnSeq || 0).join(',');
+      if (key !== seen) { seen = key; composeFrame(out, octx); }
+      recordRaf = requestAnimationFrame(loop);
+    };
+    let rec;
+    try { rec = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 8000000 }); }
+    catch (e) { say('Could not start recording: ' + e.message); return; }
+    // Each recording's own: a stopped one may still be emitting its last chunks when the next starts.
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+      if (chunks.length) saveBlob(new Blob(chunks, { type: type.split(';')[0] }), fileStem() + stamp() + '.' + ext);
+      log('recording saved');
+    };
+    rec.start(1000);
+    recorder = rec; recordStarted = Date.now();
+    loop();
+    const btn = ${'$'}('sim-record');
+    btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = 'Stop recording and save the video';
+    const tick = () => {
+      const left = Date.now() - recordStarted;
+      if (left >= RECORD_MAX_MS) { stopRecording(); return; }
+      const sec = Math.floor(left / 1000);
+      btn.textContent = '■ ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    };
+    tick(); recordTimer = setInterval(tick, 500);
+  }
+
+  function stopRecording() {
+    if (!recorder) return;
+    const rec = recorder; recorder = null;
+    cancelAnimationFrame(recordRaf); clearInterval(recordTimer);
+    try { if (rec.state !== 'inactive') rec.stop(); } catch (_) {}
+    const btn = ${'$'}('sim-record');
+    btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Record'; btn.title = 'Record the screen as a video';
+  }
+
+  // The theme and font size the device has, read once it is up; a change goes to every device.
+  async function initDisplay(m) {
+    const allowed = new Set(m.commands);
+    const wrap = ${'$'}('sim-display');
+    ${'$'}('sim-theme').parentElement.hidden = !allowed.has('uimode');
+    ${'$'}('sim-font').parentElement.hidden = !allowed.has('fontScale');
+    wrap.hidden = !allowed.has('uimode') && !allowed.has('fontScale');
+    if (wrap.hidden || !allowed.has('display')) return;
+    const r = await command('display', {}, m.devices[0] && m.devices[0].device);
+    if (!r || !r.ok || !r.result) return;
+    ${'$'}('sim-theme').value = r.result.night ? 'yes' : 'no';
+    const scale = Number(r.result.fontScale) || 1;
+    const font = ${'$'}('sim-font');
+    let best = font.options[0];
+    for (const o of font.options) if (Math.abs(Number(o.value) - scale) < Math.abs(Number(best.value) - scale)) best = o;
+    font.value = best.value;
+  }
+
+  async function displayAll(cmd, args) {
+    for (const device of screens.keys()) {
+      const r = await command(cmd, args, device);
+      if (r && !r.ok) log('error: ' + cmd + ': ' + (r.error || ''));
+    }
+    setTimeout(() => send({ type: 'requestFrame' }), 300);
+  }
+
   let timer = 0;
   function countdown(ms) {
     const until = Date.now() + ms; clearInterval(timer);
@@ -733,6 +880,7 @@ private const val SIMULATOR_JS =
     session = null; clearInterval(timer); ${'$'}('sim-remaining').textContent = '';
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;
     ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     ${'$'}('sim-start').textContent = 'Run again'; ${'$'}('sim-stage').hidden = true;
     setModes(Array.from(${'$'}('sim-mode').options).map((o) => o.value));
@@ -764,6 +912,10 @@ private const val SIMULATOR_JS =
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;
   ${'$'}('sim-stop').onclick = stop;
+  ${'$'}('sim-shot').onclick = screenshot;
+  ${'$'}('sim-record').onclick = () => (recorder ? stopRecording() : startRecording());
+  ${'$'}('sim-theme').onchange = (e) => displayAll('uimode', { night: e.target.value });
+  ${'$'}('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) });
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
   // when it is one of the app's listed origins. The server applies the viewer's command policy.

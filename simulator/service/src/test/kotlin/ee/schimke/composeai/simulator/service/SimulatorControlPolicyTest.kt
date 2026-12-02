@@ -87,6 +87,20 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a viewer changes its own display settings but not the display's size`() {
+    val night = assertIs<Decision.Allowed>(check("""{"cmd":"uimode","night":"yes"}"""))
+    assertEquals(obj("""{"cmd":"uimode","night":"yes"}"""), night.command)
+    assertIs<Decision.Refused>(check("""{"cmd":"uimode","night":"sometimes"}"""))
+    assertIs<Decision.Allowed>(check("""{"cmd":"fontScale","value":1.3}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"fontScale","value":9}"""))
+    // `display` only describes for a viewer: `wm size` / `wm density` arguments are dropped.
+    val display =
+      assertIs<Decision.Allowed>(check("""{"cmd":"display","size":"100x100","density":120}"""))
+    assertEquals(obj("""{"cmd":"display"}"""), display.command)
+    assertIs<Decision.Refused>(check("""{"cmd":"qualifiers","value":"+night"}"""))
+  }
+
+  @Test
   fun `a paired session routes by device and refuses one it does not run`() {
     val w =
       assertIs<Decision.Allowed>(check("""{"cmd":"rotary","device":"watch","delta":-1}""", paired))

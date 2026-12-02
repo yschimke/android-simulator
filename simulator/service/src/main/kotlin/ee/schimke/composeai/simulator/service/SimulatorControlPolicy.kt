@@ -369,6 +369,11 @@ object SimulatorControlPolicy {
           mapOf("value" to Arg.Text(9, setOf("0", "90", "180", "270", "portrait", "landscape"))),
           devices = setOf(SimulatorDevice.PHONE),
         ),
+      // Display settings, as a person changes them in the device's Settings: only this session's
+      // device, and nothing outside it.
+      "uimode" to Spec(Tier.VIEWER, mapOf("night" to Arg.Text(4, setOf("yes", "no", "auto")))),
+      "fontScale" to Spec(Tier.VIEWER, mapOf("value" to Arg.Num(0.5, 3.0))),
+      "display" to Spec(Tier.VIEWER),
       "launch" to Spec(Tier.VIEWER),
       // Reading what is on screen: nothing a person cannot already see.
       "info" to Spec(Tier.VIEWER),
@@ -513,7 +518,6 @@ object SimulatorControlPolicy {
         ),
       "bluetooth" to Spec(Tier.OPERATOR, BLUETOOTH),
       "timezone" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
-      "fontScale" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Num(0.5, 3.0))),
       "qualifiers" to Spec(Tier.OPERATOR, mapOf("value" to Arg.Text(64))),
       "clipboard" to Spec(Tier.OPERATOR, mapOf("text" to Arg.Text(10_000), "clear" to Arg.Flag)),
     )

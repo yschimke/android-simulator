@@ -3160,6 +3160,15 @@ The window's View menu shows the frame rate and how long a frame takes from capt
 screen. The `desktop` command answers the same, with where the window is on the screen; `size`
 (`widthDp`, `heightDp`) sizes it, `save` saves the app's data, `close` closes it.
 
+The Device menu takes a screenshot of the screen as a PNG (⌘/Ctrl+Shift+S) or copies it to the
+clipboard (⌘/Ctrl+Shift+C). It also records the screen (⌘/Ctrl+Shift+R, again to stop): as an MP4
+when `ffmpeg` with `libx264` is on the `PATH`, else as an animated GIF. **Rotate** (⌘/Ctrl+Shift+O)
+swaps the window's width and height. **Dark theme** and **Font size** change the device's display
+settings (`uimode night`, `fontScale`). Screenshots go to `~/Pictures/Android Simulator` and
+recordings to `~/Videos` (or `~/Movies`)`/Android Simulator`, each named for the app and the time.
+The `desktop` command does the same: `screenshot: true` answers the PNG's path as `screenshot`, and
+`record: true` / `false` starts and stops a recording, answering its path as `recording`.
+
 ```
 → {"id":1,"cmd":"desktop","size":{"widthDp":1000,"heightDp":640}}
 ← {"id":1,"ok":true,"result":{"framesPainted":2228,"fps":72.5,"latencyMsMedian":2.36,"latencyMsP90":3.18,"writeMs":0.107,"widthDp":412,"heightDp":732,"dpi":160,"scale":1.0,"panelX":494,"panelY":85,"profile":"…/android-simulator/apps/ee.schimke.composeai.samples.desktop","mirrors":1}}
