@@ -133,12 +133,17 @@ internal class ControlsWindow(
       }
     list.revalidate()
     list.repaint()
-    if (dialog.isVisible) dialog.pack()
+    if (dialog.isVisible) fit()
+  }
+
+  /** Packs to the panels shown, but no taller than 720: past that, the list scrolls. */
+  private fun fit() {
+    dialog.pack()
+    dialog.size = Dimension(maxOf(dialog.width, 400), minOf(maxOf(dialog.height, 200), 720))
   }
 
   private fun reveal() {
-    dialog.pack()
-    dialog.size = Dimension(maxOf(dialog.width, 400), minOf(maxOf(dialog.height, 200), 720))
+    fit()
     if (!placed) {
       // Beside the device's window, on its right.
       dialog.setLocation(owner.x + owner.width + 8, owner.y)

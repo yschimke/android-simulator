@@ -15,7 +15,8 @@ final class GmsAuthControls extends CommandControlPanel {
 
   @Override
   protected JSONObject describe() throws Exception {
-    return engine.describe();
+    // The full report: signed out, the short one leaves out the account the toggle signs back in.
+    return engine.describe(true);
   }
 
   @Override
