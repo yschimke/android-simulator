@@ -108,6 +108,48 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `a Watch Face Format face runs on the DWF runtime, over the watch's system UI`() {
+    val face =
+      BinaryManifests.apk(
+        tmp.newFile("face.apk"),
+        BinaryManifests.manifest(
+          "com.example.face",
+          extraStrings = listOf("com.google.wear.watchface.format.version"),
+        ),
+        mapOf("res/raw/watchface.xml" to ByteArray(1)),
+      )
+    val app =
+      BinaryManifests.apk(
+        tmp.newFile("app.apk"),
+        BinaryManifests.manifest("com.example.app"),
+        mapOf("classes.dex" to ByteArray(1)),
+      )
+    val runtime = tmp.newFile("DeclarativeWatchFaceRuntime.apk")
+    assertEquals(runtime, AppSimulatorLauncher.hostApk(face, runtime))
+    assertEquals(face, AppSimulatorLauncher.hostApk(face, null), "no runtime: the face as it is")
+    assertEquals(app, AppSimulatorLauncher.hostApk(app, runtime), "an app runs as itself")
+
+    val command =
+      AppSimulatorLauncher.command(
+        environment = environment,
+        launch =
+          AppSimulatorLaunch(apks = mapOf(AppSimulatorDevice.WATCH to face), dwfRuntime = runtime),
+        device = AppSimulatorDevice.WATCH,
+        apk = runtime,
+        classes = File("/cache/runtime.jar"),
+        hubAddress = null,
+        robolectricProperties = emptyMap(),
+        physicalMemoryBytes = null,
+        deviceProperties = AppSimulatorLauncher.watchFaceProperties(face, "com.example.face"),
+      )
+    val p = properties(command)
+    assertEquals(face.path, p["composeai.simulator.wffApks"])
+    assertEquals("com.example.face", p["composeai.simulator.watchface"])
+    assertEquals("true", p["composeai.simulator.launcher"], "the face is the watch's home")
+    assertEquals("true", p["composeai.simulator.noLaunch"], "the runtime has no activity to show")
+  }
+
+  @Test
   fun `webview none reaches the simulator, and the default sets nothing`() {
     fun webview(launch: AppSimulatorLaunch): String? =
       properties(

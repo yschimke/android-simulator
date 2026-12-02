@@ -41,6 +41,39 @@ internal object ApkPackage {
   /** [apk]'s package, or null when it has no manifest to read. */
   fun name(apk: File): String? = withManifest(apk, ::name)?.ifEmpty { null }
 
+  private const val WATCH_FACE_FORMAT = "com.google.wear.watchface.format.version"
+  private const val WATCH_FACE_XML = "res/raw/watchface.xml"
+  private val DEX = Regex("""classes\d*\.dex""")
+
+  /**
+   * Whether [apk] is a Watch Face Format face, as the CLI's `ApkFormFactor` reads one: it declares
+   * the format (`<property com.google.wear.watchface.format.version>`) or carries
+   * `res/raw/watchface.xml`, and has no code: no dex, or dex the platform never runs (`<application
+   * android:hasCode="false">`, as an Android Gradle plugin debug build of a face keeps a small
+   * `classes.dex`). False when it cannot be read.
+   */
+  fun isWatchFaceFormat(apk: File): Boolean = runCatching {
+    val names = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+    val manifest = withManifest(apk) { it } ?: return@runCatching false
+    (containsString(manifest, WATCH_FACE_FORMAT) || WATCH_FACE_XML in names) &&
+      (names.none { DEX.matches(it) } || !hasCode(manifest))
+  }
+    .getOrDefault(false)
+
+  /** Whether a binary manifest's string pool holds [s], in UTF-8 or UTF-16 as aapt2 writes it. */
+  private fun containsString(bytes: ByteArray, s: String): Boolean =
+    indexOf(bytes, s.toByteArray(Charsets.UTF_8)) >= 0 ||
+      indexOf(bytes, s.toByteArray(Charsets.UTF_16LE)) >= 0
+
+  private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+    if (needle.isEmpty()) return 0
+    outer@ for (i in 0..haystack.size - needle.size) {
+      for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+      return i
+    }
+    return -1
+  }
+
   /**
    * [apk]'s processes, each fully named as `Application.getProcessName()` gives it: the app's
    * default process first (the package, unless `<application android:process>` names another), then
@@ -53,14 +86,17 @@ internal object ApkPackage {
   private const val RES_XML_RESOURCE_MAP_TYPE = 0x0180
   private val COMPONENTS = setOf("activity", "activity-alias", "service", "receiver", "provider")
 
-  /** As [processes] of an APK, from its binary manifest. */
-  fun processes(bytes: ByteArray): List<String> {
+  /**
+   * Each attribute of `<manifest>`, `<application>` and the components in a binary manifest, as
+   * [visit] (element, attribute name, resource id, data type, data, string value).
+   */
+  private fun forEachAttribute(
+    bytes: ByteArray,
+    visit: (String, String?, Int, Int, Int, String?) -> Unit,
+  ) {
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     var strings: List<String> = emptyList()
     var resourceIds = IntArray(0)
-    var pkg: String? = null
-    var application: String? = null
-    val declared = mutableListOf<String>()
     var offset = buffer.getShort(2).toInt() and 0xffff
     while (offset + 8 <= bytes.size) {
       val type = buffer.getShort(offset).toInt() and 0xffff
@@ -82,8 +118,6 @@ internal object ApkPackage {
             for (i in 0 until count) {
               val at = ext + attributeStart + i * attributeSize
               val nameIndex = buffer.getInt(at + 4)
-              val attribute = strings.getOrNull(nameIndex)
-              val id = resourceIds.getOrElse(nameIndex) { 0 }
               val raw = buffer.getInt(at + 8)
               val dataType = bytes[at + 15].toInt() and 0xff
               val data = buffer.getInt(at + 16)
@@ -93,15 +127,32 @@ internal object ApkPackage {
                   dataType == TYPE_STRING -> strings.getOrNull(data)
                   else -> null
                 }
-              if (element == "manifest" && attribute == "package") pkg = text
-              if (element != "manifest" && (id == ATTR_PROCESS || attribute == "process")) {
-                if (element == "application") application = text else text?.let(declared::add)
-              }
+              visit(
+                element!!,
+                strings.getOrNull(nameIndex),
+                resourceIds.getOrElse(nameIndex) { 0 },
+                dataType,
+                data,
+                text,
+              )
             }
           }
         }
       }
       offset += size
+    }
+  }
+
+  /** As [processes] of an APK, from its binary manifest. */
+  fun processes(bytes: ByteArray): List<String> {
+    var pkg: String? = null
+    var application: String? = null
+    val declared = mutableListOf<String>()
+    forEachAttribute(bytes) { element, attribute, id, _, _, text ->
+      if (element == "manifest" && attribute == "package") pkg = text
+      if (element != "manifest" && (id == ATTR_PROCESS || attribute == "process")) {
+        if (element == "application") application = text else text?.let(declared::add)
+      }
     }
     val name = pkg ?: return emptyList()
     fun full(process: String?): String? =
@@ -111,6 +162,20 @@ internal object ApkPackage {
         else -> process
       }
     return (listOf(full(application) ?: name) + declared.mapNotNull(::full)).distinct()
+  }
+
+  private const val ATTR_HAS_CODE = 0x0101000c
+  private const val TYPE_INT_BOOLEAN = 0x12
+
+  /** `<application android:hasCode>`: false for a resource-only APK, whose dex is never run. */
+  fun hasCode(bytes: ByteArray): Boolean {
+    var hasCode = true
+    forEachAttribute(bytes) { element, attribute, id, dataType, data, text ->
+      if (element == "application" && (id == ATTR_HAS_CODE || attribute == "hasCode")) {
+        hasCode = if (dataType == TYPE_INT_BOOLEAN) data != 0 else text?.toBoolean() ?: true
+      }
+    }
+    return hasCode
   }
 
   /** The `package` of a binary manifest's `<manifest>` element. */

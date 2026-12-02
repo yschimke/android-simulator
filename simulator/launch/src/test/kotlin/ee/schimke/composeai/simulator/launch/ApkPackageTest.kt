@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** [ApkPackage] reads what an APK says about itself, and no more of the host's memory for it. */
@@ -29,6 +30,43 @@ class ApkPackageTest {
       listOf("com.example", "com.example:remote", "com.other"),
       ApkPackage.processes(apk),
     )
+  }
+
+  @Test
+  fun `a Watch Face Format face declares the format or carries its xml, and runs no code`() {
+    val format = listOf("com.google.wear.watchface.format.version")
+    val xml = "res/raw/watchface.xml" to ByteArray(1)
+    val dex = "classes.dex" to ByteArray(1)
+    fun apk(
+      name: String,
+      strings: List<String>,
+      vararg entries: Pair<String, ByteArray>,
+      hasCode: Boolean? = null,
+    ) =
+      BinaryManifests.apk(
+        File(dir, name),
+        BinaryManifests.manifest("com.example.face", extraStrings = strings, hasCode = hasCode),
+        mapOf(*entries),
+      )
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("release.apk", format, xml)))
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("declared.apk", format)))
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("xml-only.apk", emptyList(), xml)))
+    assertTrue(
+      ApkPackage.isWatchFaceFormat(apk("debug.apk", format, dex, hasCode = false)),
+      "a debug build's dex is never run",
+    )
+    assertTrue(
+      ApkPackage.isWatchFaceFormat(apk("debug-xml.apk", emptyList(), xml, dex, hasCode = false)),
+    )
+    assertFalse(ApkPackage.isWatchFaceFormat(apk("app.apk", emptyList(), dex)))
+    assertFalse(
+      ApkPackage.isWatchFaceFormat(apk("code.apk", format, xml, dex)),
+      "an app with code runs as itself, whatever format it names",
+    )
+    assertFalse(
+      ApkPackage.isWatchFaceFormat(apk("code-true.apk", format, xml, dex, hasCode = true)),
+    )
+    assertFalse(ApkPackage.isWatchFaceFormat(File(dir, "missing.apk")))
   }
 
   @Test

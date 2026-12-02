@@ -114,6 +114,17 @@ That host-side proxy is `simulator-service egress`: the same `SandboxProxy`, ser
 resolving each name itself and refusing private, link-local, shared and local addresses and every
 port but 80 and 443. It holds no secret.
 
+## Watch Face Format faces
+
+A watch app whose APK is a Watch Face Format face (resource-only, declaring
+`com.google.wear.watchface.format.version` or carrying `res/raw/watchface.xml`) runs on Google's
+`DeclarativeWatchFaceRuntime.apk` when the runner is given one: `SIM_DWF_RUNTIME_APK`, an absolute
+path to the operator's own copy, pulled from a Wear OS emulator (`android-simulator dwf-runtime
+pull --from-adb`). The runtime is the app, converted and cached in the face's place; the face is
+installed beside it and set as the watch face, over the watch's system UI, as `android-simulator
+--dwf-runtime <apk> face.apk` runs it. The runtime is proprietary: it is never downloaded, and an
+upload never supplies it. Without one, a face runs as it is.
+
 ## Apps from GitHub releases
 
 An app's config may name where its APKs come from, instead of an upload:

@@ -207,6 +207,7 @@ private constructor(
         robolectricDepsDir = config.robolectricDepsDir,
         maxHeap = config.maxHeap,
         egress = config.egressProxy,
+        dwfRuntime = config.dwfRuntimeApk,
       )
     }
 

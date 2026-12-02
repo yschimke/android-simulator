@@ -52,6 +52,12 @@ public object SimulatorJvm {
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"
   public const val PROPERTY_WEBVIEW: String = "composeai.simulator.webview"
   public const val PROPERTY_NO_LAUNCH: String = "composeai.simulator.noLaunch"
+  /**
+   * Watch Face Format APKs the DWF runtime installs, path-separated (the CLI's `--dwf-runtime`).
+   */
+  public const val PROPERTY_WFF_APKS: String = "composeai.simulator.wffApks"
+  /** The watch face set at start: a package or a component (the CLI's `--watchface`). */
+  public const val PROPERTY_WATCHFACE: String = "composeai.simulator.watchface"
   public const val PROPERTY_SHOW_AGENT: String = "composeai.simulator.showAgent"
 
   /**

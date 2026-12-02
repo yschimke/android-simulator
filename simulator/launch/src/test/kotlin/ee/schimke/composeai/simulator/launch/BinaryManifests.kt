@@ -11,13 +11,21 @@ internal object BinaryManifests {
   /**
    * `<manifest package>` with `<application>` and a `<service android:process>` per [processes].
    */
-  fun manifest(pkg: String, processes: List<String> = emptyList()): ByteArray {
+  fun manifest(
+    pkg: String,
+    processes: List<String> = emptyList(),
+    extraStrings: List<String> = emptyList(),
+    hasCode: Boolean? = null,
+  ): ByteArray {
     val strings = mutableListOf("manifest", "package", pkg, "application", "service", "process")
     fun index(s: String) =
       strings.indexOf(s).takeIf { it >= 0 } ?: strings.size.also { strings += s }
     processes.forEach(::index)
+    // In the pool only, as a `<property android:name>` would put it there.
+    extraStrings.forEach(::index)
+    val application = hasCode?.let { listOf(index("hasCode") to index("$it")) }.orEmpty()
     val elements =
-      listOf(element(0, listOf(1 to 2)), element(3, emptyList())) +
+      listOf(element(0, listOf(1 to 2)), element(3, application)) +
         processes.map { element(4, listOf(5 to index(it))) }
     val pool = stringPool(strings)
     val body = pool + elements.fold(ByteArray(0)) { a, b -> a + b }
@@ -48,14 +56,20 @@ internal object BinaryManifests {
     return header(0x0003, 8, 8 + size) + pool.array() + element(0, listOf(0 to 0))
   }
 
-  /** An APK holding only [manifest]. */
-  fun apk(file: File, manifest: ByteArray): File = file.apply {
-    ZipOutputStream(outputStream()).use { zip ->
-      zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
-      zip.write(manifest)
-      zip.closeEntry()
+  /** An APK holding [manifest], and each of [entries]. */
+  fun apk(file: File, manifest: ByteArray, entries: Map<String, ByteArray> = emptyMap()): File =
+    file.apply {
+      ZipOutputStream(outputStream()).use { zip ->
+        zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+        zip.write(manifest)
+        zip.closeEntry()
+        for ((name, bytes) in entries) {
+          zip.putNextEntry(ZipEntry(name))
+          zip.write(bytes)
+          zip.closeEntry()
+        }
+      }
     }
-  }
 
   private fun header(type: Int, headerSize: Int, size: Int): ByteArray =
     ByteBuffer.allocate(8)

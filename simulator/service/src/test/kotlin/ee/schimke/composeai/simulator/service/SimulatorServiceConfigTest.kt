@@ -57,6 +57,23 @@ class SimulatorServiceConfigTest {
   }
 
   @Test
+  fun `the DWF runtime is an operator's file, named absolutely`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).dwfRuntimeApk)
+    val apk = File(dir.toFile(), "DeclarativeWatchFaceRuntime.apk").apply { writeText("apk") }
+    assertEquals(
+      apk,
+      config("SIM_ADMIN_TOKEN" to token, "SIM_DWF_RUNTIME_APK" to apk.path).dwfRuntimeApk,
+    )
+    assertTrue(
+      "absolute" in refused("SIM_ADMIN_TOKEN" to token, "SIM_DWF_RUNTIME_APK" to "runtime.apk"),
+    )
+    assertTrue(
+      "no file" in
+        refused("SIM_ADMIN_TOKEN" to token, "SIM_DWF_RUNTIME_APK" to "${dir}/missing.apk"),
+    )
+  }
+
+  @Test
   fun `a proxy network names its hosts, never every host`() {
     assertTrue("SIM_ALLOW_HOSTS" in refused("SIM_ADMIN_TOKEN" to token, "SIM_NETWORK" to "proxy"))
     assertEquals(
