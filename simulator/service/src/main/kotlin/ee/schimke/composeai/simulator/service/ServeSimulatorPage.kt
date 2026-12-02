@@ -108,36 +108,11 @@ internal fun simulatorIndexBody(
   val list =
     when {
       apps == null -> """<p class="message">This server does not run the simulator.</p>"""
-      apps.isNotEmpty() ->
-        apps.joinToString("", """<ul class="apps">""", "</ul>") { app ->
-          val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
-          val path = "/simulator/${html(app.appId)}"
-          // One button per mode the app has, each starting a session straight away.
-          val launch =
-            app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
-              """<a class="button" href="$path?mode=${html(mode)}&amp;run=1">""" +
-                "${html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)}</a>"
-            }
-          """<li><a href="$path"><strong>${html(app.label)}</strong></a>""" +
-            """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$launch$description</li>"""
-        }
-      builds.isNotEmpty() -> ""
+      apps.isNotEmpty() || builds.isNotEmpty() -> simulatorRepoGroups(apps, builds)
       viewer == null && signIn != null ->
         """<p class="message">Sign in to see the apps you can run.</p>"""
       else -> """<p class="message">There are no apps you can run yet.</p>"""
     }
-  val buildsSection =
-    if (builds.isEmpty()) ""
-    else
-      builds.joinToString(
-        separator = "",
-        prefix = """<h2>Pull request builds</h2><ul class="apps">""",
-        postfix = "</ul>",
-      ) { b ->
-        val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
-        """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
-          """<span class="muted">${html(b.modes.joinToString(" · "))} · by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
-      }
   // A JSON POST: this service refuses a form post that carries the session cookie.
   val signOut =
     if (viewer == null || signIn == null) ""
@@ -150,9 +125,99 @@ internal fun simulatorIndexBody(
 <main class="sim page">
   <header class="bar"><strong>Android simulator</strong>$account</header>
   $list
-  $buildsSection
 </main>$signOut"""
 }
+
+/**
+ * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
+ * known repository last under "Other apps". Each repository can be starred; the visitor's stars are
+ * kept in this browser (`localStorage`) and move those repositories to the top.
+ */
+private fun simulatorRepoGroups(
+  apps: List<SimulatorAppSummaryV1>,
+  builds: List<SimulatorBuildRecord>,
+): String {
+  class Group(val name: String?) {
+    val apps = mutableListOf<SimulatorAppSummaryV1>()
+    val builds = mutableListOf<SimulatorBuildRecord>()
+  }
+  val groups = linkedMapOf<String, Group>()
+  fun group(repository: String?): Group {
+    val key = repository?.lowercase().orEmpty()
+    return groups.getOrPut(key) { Group(repository) }
+  }
+  apps.forEach { group(it.repository).apps += it }
+  builds.forEach { group(it.project).builds += it }
+  val sorted = groups.entries.sortedWith(compareBy({ it.key.isEmpty() }, { it.key }))
+  val sections =
+    sorted.joinToString("") { (key, g) ->
+      val heading =
+        if (g.name == null) """<h2>Other apps</h2>"""
+        else
+          """<h2><button class="fav" type="button" aria-pressed="false" """ +
+            """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>""" +
+            """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a></h2>"""
+      val appItems = g.apps.joinToString("", transform = ::simulatorAppItem)
+      val buildItems =
+        g.builds.joinToString("") { b ->
+          val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
+          """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
+            """<span class="muted">${html(b.modes.joinToString(" · "))} · pull request build""" +
+            """ by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
+        }
+      """<section class="repo" data-repo="${html(key)}">$heading""" +
+        """<ul class="apps">$appItems$buildItems</ul></section>"""
+    }
+  return """<div id="sim-repos">$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
+}
+
+/** One app on the index: its page, its modes, a launch button per mode, and its description. */
+private fun simulatorAppItem(app: SimulatorAppSummaryV1): String {
+  val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
+  val path = "/simulator/${html(app.appId)}"
+  // One button per mode the app has, each starting a session straight away.
+  val launch =
+    app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
+      """<a class="button" href="$path?mode=${html(mode)}&amp;run=1">""" +
+        "${html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)}</a>"
+    }
+  return """<li><a href="$path"><strong>${html(app.label)}</strong></a>""" +
+    """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$launch$description</li>"""
+}
+
+/**
+ * Stars on the index: the starred repositories (`sim-favourites` in `localStorage`, a JSON array of
+ * lower-case `owner/repo`) go first, in the order they were starred; the rest keep the server's.
+ */
+private const val SIMULATOR_FAVOURITES_JS =
+  """
+(() => {
+  const KEY = 'sim-favourites';
+  const root = document.getElementById('sim-repos');
+  const sections = Array.from(root.querySelectorAll('section.repo'));
+  let favs = [];
+  try { favs = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) {}
+  if (!Array.isArray(favs)) favs = [];
+  function render() {
+    sections.forEach((s) => {
+      const b = s.querySelector('button.fav'); if (!b) return;
+      const on = favs.includes(s.dataset.repo);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '★' : '☆';
+      b.title = on ? 'Unfavourite' : 'Favourite';
+    });
+    const rank = (s) => { const i = favs.indexOf(s.dataset.repo); return i < 0 ? favs.length + sections.indexOf(s) : i; };
+    sections.slice().sort((a, b) => rank(a) - rank(b)).forEach((s) => root.appendChild(s));
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button.fav'); if (!b) return;
+    const repo = b.closest('section.repo').dataset.repo;
+    favs = favs.includes(repo) ? favs.filter((r) => r !== repo) : favs.concat([repo]);
+    try { localStorage.setItem(KEY, JSON.stringify(favs)); } catch (_) {}
+    render();
+  });
+  render();
+})();
+"""
 
 /** The index's launch button label for each device mode. */
 private val SIMULATOR_MODE_BUTTONS =
@@ -210,6 +275,10 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .apps li{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .apps li a{text-decoration:none;font-size:15px}.apps li p{flex-basis:100%;margin:0}
 .apps .launch{display:flex;gap:6px;margin-left:auto}.apps .launch a.button{font-size:13px;padding:4px 10px}
+.repo{margin-bottom:16px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
+.repo h2 a{color:var(--fg);text-decoration:none}.repo h2 a:hover{color:var(--accent)}
+.repo button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
+.repo button.fav[aria-pressed=true]{color:#e8a400}
 """
 
 /**

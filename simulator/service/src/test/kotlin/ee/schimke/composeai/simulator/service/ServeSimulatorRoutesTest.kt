@@ -461,6 +461,44 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `the index groups apps by repository, others last, each repository with a favourite star`() {
+    start()
+    registerPair("""{"label":"Demo","repository":"Example/Samples"}""")
+    val other = """{"label":"Loose"}""".toByteArray()
+    assertEquals(200, call("/admin/simulator/apps/loose", "PUT", other, admin = true).first)
+    assertEquals(
+      200,
+      call(
+          "/admin/simulator/apps/loose/apks/phone",
+          "PUT",
+          SimulatorFixtures.phoneApk(),
+          admin = true,
+        )
+        .first,
+    )
+    val page = call("/", admin = true).second
+    val repo = page.indexOf("""<section class="repo" data-repo="example/samples">""")
+    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps</h2>""")
+    assertTrue(repo >= 0 && others > repo, "the repository's group, then other apps")
+    assertContains(page, """aria-label="Favourite Example/Samples"""")
+    assertContains(page, """<a href="https://github.com/Example/Samples">Example/Samples</a>""")
+    assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
+    assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
+    assertContains(page, "sim-favourites")
+    val listed = Json.parseToJsonElement(call("$SIMULATOR_API/apps", admin = true).second).jsonArray
+    assertEquals(
+      "Example/Samples",
+      listed
+        .first { it.jsonObject["appId"]!!.jsonPrimitive.content == "demo" }
+        .jsonObject["repository"]!!
+        .jsonPrimitive
+        .content,
+    )
+    val bad = """{"repository":"not a repo"}""".toByteArray()
+    assertEquals(400, call("/admin/simulator/apps/demo", "PUT", bad, admin = true).first)
+  }
+
+  @Test
   fun `the index says when the simulator is off`() {
     start(enabled = false)
     assertContains(call("/").second, "This server does not run the simulator.")

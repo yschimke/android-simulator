@@ -161,6 +161,8 @@ internal data class SimulatorAppSummaryV1(
   val version: String? = null,
   /** The releases a session can ask for, newest first; empty for an uploaded APK. */
   val versions: List<String> = emptyList(),
+  /** The GitHub repository (`owner/repo`) the app comes from, if known; the index groups by it. */
+  val repository: String? = null,
 )
 
 @Serializable
@@ -877,6 +879,7 @@ private fun summary(app: SimulatorAppV1) =
     embeddable = app.config.embed.enabled,
     version = app.apks.firstNotNullOfOrNull { it.version },
     versions = app.versions.map { it.version },
+    repository = app.config.repository ?: app.config.release?.repository,
   )
 
 /**
