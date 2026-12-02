@@ -46,6 +46,7 @@ public final class GmsAuthPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsAuth.install(context.application(), context);
+    context.addControlPanel(new GmsAuthControls(engine));
   }
 
   @Override

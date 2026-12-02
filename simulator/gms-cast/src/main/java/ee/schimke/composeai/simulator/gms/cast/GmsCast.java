@@ -388,6 +388,17 @@ public final class GmsCast {
     return connected;
   }
 
+  /**
+   * How many cast state, session, media and progress listeners the app has registered now: with a
+   * session, its control panel's "in use".
+   */
+  public int listenerCount() {
+    return castStateListeners.size()
+        + sessionManagerListeners.size()
+        + mediaCallbacks.size()
+        + progressListeners.size();
+  }
+
   public boolean isConnecting() {
     return connecting;
   }

@@ -121,6 +121,7 @@ public final class InstallReferrerSim {
   }
 
   Object createClient(Context context, ClassLoader loader) {
+    used = true;
     ClassLoader effectiveLoader =
         loader != null ? loader : InstallReferrerSim.class.getClassLoader();
     try {
@@ -134,6 +135,14 @@ public final class InstallReferrerSim {
     } catch (ReflectiveOperationException e) {
       throw new IllegalStateException("Failed to instantiate SimulatedInstallReferrerClient", e);
     }
+  }
+
+  /** The app has built an {@code InstallReferrerClient}. */
+  private volatile boolean used;
+
+  /** Whether the app has reached the referrer service this session: its panel's "in use". */
+  public boolean inUse() {
+    return used;
   }
 
   public String referrer() {

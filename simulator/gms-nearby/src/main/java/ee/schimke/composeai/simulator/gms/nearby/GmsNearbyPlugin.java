@@ -33,6 +33,7 @@ public final class GmsNearbyPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsNearby.install(context.application());
+    context.addControlPanel(new GmsNearbyControls(engine));
   }
 
   @Override

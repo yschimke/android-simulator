@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import com.google.wear.services.complications.ComplicationsManager;
 import ee.schimke.composeai.simulator.WearManagers;
 import ee.schimke.composeai.simulator.plugin.PluginEnvironment;
+import ee.schimke.composeai.simulator.plugin.PluginSessionContext;
 import ee.schimke.composeai.simulator.plugin.PluginStartupContext;
 import ee.schimke.composeai.simulator.plugin.SimulatorPlugin;
 import java.util.Set;
@@ -34,6 +35,11 @@ public final class WearComplicationsPlugin implements SimulatorPlugin {
     WearComplications.reset();
     WearManagers.register(
         ComplicationsManager.class, c -> isWatch(c) ? new ComplicationsManager(c) : null);
+  }
+
+  @Override
+  public void onSessionStart(PluginSessionContext context) {
+    context.addControlPanel(new WearComplicationsControls());
   }
 
   @Override

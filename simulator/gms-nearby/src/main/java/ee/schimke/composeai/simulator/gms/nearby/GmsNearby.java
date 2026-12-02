@@ -89,6 +89,19 @@ public final class GmsNearby {
   private final ee.schimke.composeai.simulator.EngineBaseline baseline =
       ee.schimke.composeai.simulator.EngineBaseline.take("nearby");
 
+  /**
+   * Whether the app is using Nearby now: advertising, discovering, or with a pending or open
+   * connection. Its control panel's "in use".
+   */
+  public boolean inUse() {
+    synchronized (lock) {
+      return advertising
+          || discovering
+          || !pendingConnections.isEmpty()
+          || !connectedEndpoints.isEmpty();
+    }
+  }
+
   public static GmsNearby install(Application app) {
     GmsNearby existing = active;
     if (existing != null && existing.app == app) {

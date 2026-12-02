@@ -779,6 +779,23 @@ public final class RestoreCredentialSim {
       default:
         throw new IllegalArgumentException("restoreCredential action is state or clear, not " + action);
     }
+    return state();
+  }
+
+  /**
+   * The state the command replies with, read without waiting for creates still checking asset
+   * links: for the control panel, which reads it every cycle on the main thread.
+   */
+  synchronized JSONObject describe() throws JSONException {
+    return state().put("assetLinksMode", assetLinksMode);
+  }
+
+  /** Whether the app holds a restore key or has called the client: its panel's "in use". */
+  synchronized boolean inUse() {
+    return !keys.isEmpty() || !history.isEmpty();
+  }
+
+  private synchronized JSONObject state() throws JSONException {
     JSONObject packages = new JSONObject();
     for (Map.Entry<String, RestoreKeys.Key> entry : keys.entrySet()) {
       RestoreKeys.Key key = entry.getValue();

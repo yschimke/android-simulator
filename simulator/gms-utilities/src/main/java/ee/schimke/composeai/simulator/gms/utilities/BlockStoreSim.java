@@ -122,6 +122,19 @@ public final class BlockStoreSim {
     return created;
   }
 
+  /** The app has asked for a Block Store client. */
+  private volatile boolean used;
+
+  /**
+   * Whether the app has used Block Store this session, or the store holds entries of its own: its
+   * control panel's "in use".
+   */
+  public boolean inUse() {
+    if (used) return true;
+    Map<String, byte[]> own = packages.get(defaultPackageName());
+    return own != null && !own.isEmpty();
+  }
+
   public boolean isEndToEndEncryptionAvailable() {
     return e2eeAvailable;
   }
@@ -237,6 +250,7 @@ public final class BlockStoreSim {
 
   /** Creates a simulated {@code com.google.android.gms.auth.blockstore.BlockstoreClient} proxy. */
   public Object createClient(ClassLoader loader, String packageName) {
+    used = true;
     String pkg = normalizePackage(packageName);
     try {
       Class<?> iface = Class.forName(BLOCKSTORE_CLIENT, false, loader);

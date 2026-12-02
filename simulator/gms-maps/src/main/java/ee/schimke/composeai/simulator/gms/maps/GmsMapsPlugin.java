@@ -46,6 +46,7 @@ public final class GmsMapsPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsMaps.install(context.application());
+    context.addControlPanel(new GmsMapsControls(engine));
   }
 
   @Override

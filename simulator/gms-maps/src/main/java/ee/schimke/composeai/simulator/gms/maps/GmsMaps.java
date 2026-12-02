@@ -194,6 +194,11 @@ public final class GmsMaps {
     invalidateListeners.remove(listener);
   }
 
+  /** How many simulated map views are attached now: its control panel's "in use". */
+  public int attachedMapViewCount() {
+    return invalidateListeners.size();
+  }
+
   public void notifyChanged() {
     for (Runnable r : invalidateListeners) {
       main.execute(r);
