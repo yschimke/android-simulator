@@ -1,0 +1,39 @@
+{
+  "entries": [
+    {
+      "annotatedBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.a11y.png",
+      "cleanBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
+      "findings": [],
+      "functionName": "ExamplePluginPanelPreview",
+      "module": "simulator-controls-previews",
+      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.ExamplePluginPanelPreview_Example plugin",
+      "rendersDir": "simulator-controls-previews",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "HealthServicesPanelPreview_Health_Services-13777129.a11y.png",
+      "cleanBasename": "HealthServicesPanelPreview_Health_Services-13777129.png",
+      "findings": [],
+      "functionName": "HealthServicesPanelPreview",
+      "module": "simulator-controls-previews",
+      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services",
+      "rendersDir": "simulator-controls-previews",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "LocationPanelPreview_Location-00601f6b.a11y.png",
+      "cleanBasename": "LocationPanelPreview_Location-00601f6b.png",
+      "findings": [],
+      "functionName": "LocationPanelPreview",
+      "module": "simulator-controls-previews",
+      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.LocationPanelPreview_Location",
+      "rendersDir": "simulator-controls-previews",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "variant": ""
+    }
+  ],
+  "scope": "changed-previews",
+  "status": "atf-unavailable"
+}
