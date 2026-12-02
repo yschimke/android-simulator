@@ -103,6 +103,23 @@ class ControlPanelDocumentTest {
   }
 
   @Test
+  fun editsBecomeTypedValuesOnlyOnceValid() {
+    val controls = ControlPanelDocument.controls(whs).associateBy { it.key }
+    fun typed(key: String, raw: String) =
+      ControlPanelDocument.typedValue(
+        controls.getValue(key) as ControlPanelDocument.Control.Input,
+        raw,
+      )
+    assertEquals(JsonPrimitive(131.0), typed("heartRate", "131"))
+    assertNull(typed("heartRate", "13.5"), "off the step grid")
+    assertNull(typed("steps", "-"), "a half-typed number is not sent")
+    assertNull(typed("steps", ""))
+    assertEquals(JsonPrimitive(true), typed("paused", "true"))
+    assertEquals(JsonPrimitive("walk"), typed("mode", "walk"))
+    assertNull(typed("mode", "swim"))
+  }
+
+  @Test
   fun locationIsBoundedNumberEntry() {
     val panel =
       Json.parseToJsonElement(

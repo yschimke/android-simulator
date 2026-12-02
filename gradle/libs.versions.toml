@@ -7,6 +7,9 @@ androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha24"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
 rc-players = "4.3.0"
+# Skia for the desktop Controls window's CMP player: rc-players 4.3.0's Compose UI 1.12.2 is built on it.
+skiko = "0.150.2"
+jetbrains-compose = "1.12.2"
 composeai-contracts = "3.47.0"
 grpc = "1.85.1"
 json-org = "20250517"
@@ -65,6 +68,12 @@ asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
 rc-creation-bridge = { module = "ee.schimke.composeai:rc-creation-bridge-jvm", version.ref = "rc-players" }
 rc-player-protocol = { module = "ee.schimke.composeai:rc-player-protocol-jvm", version.ref = "rc-players" }
 rc-player-compose = { module = "ee.schimke.composeai:rc-player-compose-jvm", version.ref = "rc-players" }
+skiko-runtime-linux-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-x64", version.ref = "skiko" }
+skiko-runtime-linux-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-linux-arm64", version.ref = "skiko" }
+skiko-runtime-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
+skiko-runtime-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64", version.ref = "skiko" }
+skiko-runtime-windows-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
+jetbrains-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-desktop", version.ref = "jetbrains-compose" }
 rc-player-js-dist = { module = "ee.schimke.composeai:remote-compose-player-js-dist", version.ref = "rc-players" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }
 compose-remote-player-core = { module = "androidx.compose.remote:remote-player-core", version.ref = "compose-remote" }

@@ -24,6 +24,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.padding
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rcplayer.protocol.RcInput
 import ee.schimke.composeai.rcplayer.protocol.RcInputField
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 import ee.schimke.composeai.rcplayer.protocol.rcInputValueIsValid
@@ -159,10 +160,9 @@ object ControlPanelDocument {
     val field = control.input
     val text =
       when (field.kind.config) {
-        ee.schimke.composeai.rcplayer.protocol.RcInput.TOGGLE ->
-          primitive.booleanOrNull?.toString() ?: return null
-        ee.schimke.composeai.rcplayer.protocol.RcInput.RANGE,
-        ee.schimke.composeai.rcplayer.protocol.RcInput.NUMBER -> {
+        RcInput.TOGGLE -> primitive.booleanOrNull?.toString() ?: return null
+        RcInput.RANGE,
+        RcInput.NUMBER -> {
           val d = primitive.doubleOrNull ?: return null
           val snapped = field.step?.let { s -> snap(d, field.minimum ?: 0.0, s) } ?: d
           jsonNumber(snapped)
@@ -178,6 +178,33 @@ object ControlPanelDocument {
         field.maximum,
         field.step,
       )
+    }
+  }
+
+  /**
+   * An input's [raw] edit as the JSON value `controls` `set` takes for [control] (a number, a
+   * boolean or a string), or null while it is not one the input accepts (an empty or half-typed
+   * number, say), which the host does not send.
+   */
+  fun typedValue(control: Control.Input, raw: String): JsonPrimitive? {
+    val field = control.input
+    if (
+      !rcInputValueIsValid(
+        field.kind.config,
+        raw,
+        field.options,
+        field.minimum,
+        field.maximum,
+        field.step,
+      )
+    ) {
+      return null
+    }
+    return when (field.kind.config) {
+      RcInput.TOGGLE -> raw.toBooleanStrictOrNull()?.let(::JsonPrimitive)
+      RcInput.RANGE,
+      RcInput.NUMBER -> raw.toDoubleOrNull()?.let(::JsonPrimitive)
+      else -> JsonPrimitive(raw)
     }
   }
 
@@ -214,19 +241,20 @@ object ControlPanelDocument {
   fun value(key: String, initial: String = ""): RemoteString =
     remember(key) { RemoteString.createNamedRemoteString(key, initial) }
 
-  /** Captures [panel] as a document. */
+  /**
+   * Captures [panel] as a document: its controls only, since every host shows the panel's title and
+   * whether the app is using it around the document.
+   */
   fun capture(panel: JsonObject): ByteArray {
-    val title = panel.string("title") ?: panel.string("id").orEmpty()
     val controls = controls(panel)
-    val height = 48 + controls.size * ROW_DP
-    return capture(WIDTH_DP, height) { Panel(title, controls) }
+    val height = 16 + controls.size * ROW_DP
+    return capture(WIDTH_DP, height) { Panel(controls) }
   }
 
   @Composable
   @RemoteComposable
-  private fun Panel(title: String, controls: List<Control>) {
+  private fun Panel(controls: List<Control>) {
     RemoteColumn(modifier = RemoteModifier.fillMaxWidth().padding(8.rdp)) {
-      RemoteText(title.rs, modifier = RemoteModifier.padding(4.rdp))
       for (control in controls) {
         when (control) {
           is Control.Input -> {
