@@ -186,6 +186,14 @@ cursor on a phone or `rotary` (`settleMs: 0`) on a watch, renders binary frames 
 off the main thread with `createImageBitmap`, typing into `text` and editing keys into `key`, and
 shows Back, Home (with a launcher), Rotate (phone) and crown and side button (watch).
 
+The header's **Screenshot** saves each device's screen as a PNG at its own pixels, from the frame
+already on the canvas. **Record** records the screens (side by side in a paired session) with the
+browser's `MediaRecorder`, as an MP4 where the browser can write one and WebM otherwise, for up to
+10 minutes. Neither asks anything of the server. **Theme** (light or dark, `uimode night`) and
+**Font** (`fontScale`) change the device's display settings as its own Settings would. They apply to
+every device of the session, and start from what `display` reports. A viewer may send `uimode`,
+`fontScale` and a bare `display`. Resizing the display and raw `qualifiers` stay the operator's.
+
 ## Cost: measured
 
 On the released CLI 2.104.0, a 4-core, 16 GB sandbox, Java 21, hand-built test apps (a phone app, a
