@@ -111,8 +111,15 @@ internal fun simulatorIndexBody(
       apps.isNotEmpty() ->
         apps.joinToString("", """<ul class="apps">""", "</ul>") { app ->
           val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
-          """<li><a href="/simulator/${html(app.appId)}"><strong>${html(app.label)}</strong></a>""" +
-            """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$description</li>"""
+          val path = "/simulator/${html(app.appId)}"
+          // One button per mode the app has, each starting a session straight away.
+          val launch =
+            app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
+              """<a class="button" href="$path?mode=${html(mode)}&amp;run=1">""" +
+                "${html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)}</a>"
+            }
+          """<li><a href="$path"><strong>${html(app.label)}</strong></a>""" +
+            """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$launch$description</li>"""
         }
       builds.isNotEmpty() -> ""
       viewer == null && signIn != null ->
@@ -146,6 +153,10 @@ internal fun simulatorIndexBody(
   $buildsSection
 </main>$signOut"""
 }
+
+/** The index's launch button label for each device mode. */
+private val SIMULATOR_MODE_BUTTONS =
+  mapOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")
 
 /** [text] as a JavaScript string literal that cannot close its `<script>` element. */
 private fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
@@ -198,6 +209,7 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .apps li{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .apps li a{text-decoration:none;font-size:15px}.apps li p{flex-basis:100%;margin:0}
+.apps .launch{display:flex;gap:6px;margin-left:auto}.apps .launch a.button{font-size:13px;padding:4px 10px}
 """
 
 /**
@@ -780,8 +792,17 @@ private const val SIMULATOR_JS =
     }
   });
 
-  discover();
-  resumeLaunch();
+  // `?run=1` (the index's launch buttons) starts the app once discovered, unless a session is being
+  // resumed. It is dropped from the address first, so a reload after the session ends does not
+  // start another.
+  (async () => {
+    await discover();
+    const resumed = await resumeLaunch();
+    if (params.get('run') !== '1' || cfg.embed) return;
+    params.delete('run');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+    if (!resumed) start();
+  })();
   toParent('ready', { appId: cfg.appId, modes: cfg.modes });
 })();
 """

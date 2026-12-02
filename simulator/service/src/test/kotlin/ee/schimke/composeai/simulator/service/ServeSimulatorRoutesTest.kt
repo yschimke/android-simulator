@@ -436,6 +436,13 @@ class ServeSimulatorRoutesTest {
     assertContains(page, "Signed in as someone")
     assertContains(page, """<a href="/simulator/demo"><strong>Demo &lt;app&gt;</strong></a>""")
     assertContains(page, "phone · watch · paired")
+    for ((mode, label) in listOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")) {
+      assertContains(
+        page,
+        """<a class="button" href="/simulator/demo?mode=$mode&amp;run=1">$label</a>""",
+        message = "a launch button per mode",
+      )
+    }
     assertContains(page, "<p>A &amp; B</p>")
     assertContains(page, """fetch("/auth/github/logout?return=%2F"""")
     assertFalse(page.contains("Sign in with GitHub"))
