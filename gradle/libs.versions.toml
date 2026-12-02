@@ -5,6 +5,8 @@ android-emulator-proto = "32.5.2"
 # samples/adaptive only.
 androidx-window = "1.5.1"
 compose-remote = "1.0.0-alpha24"
+# rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
+rc-players = "4.3.0"
 composeai-contracts = "3.47.0"
 grpc = "1.85.1"
 json-org = "20250517"
@@ -60,6 +62,10 @@ android-emulator-proto = { module = "com.android.tools.emulator:proto", version.
 apksig = { module = "com.android.tools.build:apksig", version.ref = "agp" }
 asm = { module = "org.ow2.asm:asm", version = "9.11.1" }
 asm-commons = { module = "org.ow2.asm:asm-commons", version = "9.11.1" }
+rc-creation-bridge = { module = "ee.schimke.composeai:rc-creation-bridge-jvm", version.ref = "rc-players" }
+rc-player-protocol = { module = "ee.schimke.composeai:rc-player-protocol-jvm", version.ref = "rc-players" }
+rc-player-compose = { module = "ee.schimke.composeai:rc-player-compose-jvm", version.ref = "rc-players" }
+rc-player-js-dist = { module = "ee.schimke.composeai:remote-compose-player-js-dist", version.ref = "rc-players" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }
 compose-remote-player-core = { module = "androidx.compose.remote:remote-player-core", version.ref = "compose-remote" }
 compose-remote-player-view = { module = "androidx.compose.remote:remote-player-view", version.ref = "compose-remote" }
