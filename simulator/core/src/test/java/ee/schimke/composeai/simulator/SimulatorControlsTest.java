@@ -152,12 +152,18 @@ public class SimulatorControlsTest {
   }
 
   @Test
-  public void aChangeMadeBySetIsNotEchoedAsAnEvent() throws Exception {
+  public void aChangeMadeBySetOrSeenByListStillReachesEveryClient() throws Exception {
     poll();
+    // One client sets a value and another lists the panels: neither reply reaches the rest, so
+    // the next poll still sends the change as an event.
     SimulatorControls.command(
         new JSONObject().put("op", "set").put("panel", "steps").put("key", "steps").put("value", 7));
+    SimulatorControls.command(new JSONObject());
     poll();
-    assertEquals(1, events.size());
+    assertEquals(2, events.size());
+    assertEquals(7, events.get(1).getJSONObject("panel").getJSONObject("values").getLong("steps"));
+    poll();
+    assertEquals(2, events.size());
   }
 
   @Test

@@ -110,10 +110,9 @@ public final class SimulatorControls {
             values = new JSONObject().put(c.getString("key"), c.get("value"));
           }
           entry.panel.setValues(coerce(entry, values));
-          JSONObject described = describe(entry);
-          // Reported now, in the reply, so the next poll does not echo it as an event.
-          entry.reported = fingerprint(described);
-          return new JSONObject().put("panel", described);
+          // The reply is the caller's alone: the next poll still sends the change as an event, so
+          // every other client (a browser, the desktop's Controls window) sees it too.
+          return new JSONObject().put("panel", describe(entry));
         }
       default:
         throw new IllegalArgumentException("controls op must be list or set, not " + op);
@@ -139,11 +138,7 @@ public final class SimulatorControls {
   /** Every panel, ordered, with its controls, values and whether it is active. */
   static synchronized JSONObject list() throws JSONException {
     JSONArray out = new JSONArray();
-    for (Entry entry : ordered()) {
-      JSONObject described = describe(entry);
-      entry.reported = fingerprint(described);
-      out.put(described);
-    }
+    for (Entry entry : ordered()) out.put(describe(entry));
     return new JSONObject().put("panels", out);
   }
 
@@ -209,7 +204,10 @@ public final class SimulatorControls {
         .put("values", values == null ? new JSONObject() : values);
   }
 
-  /** What a change is judged by: activity and values, not the (fixed) controls. */
+  /**
+   * What a change is judged by: activity and values, not the (fixed) controls. Only {@link #poll}
+   * records it, since events are what every control-channel client hears.
+   */
   private static String fingerprint(JSONObject described) {
     return described.opt("active") + " " + described.opt("values");
   }
