@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.0](https://github.com/yschimke/android-simulator/compare/v0.16.0...v0.17.0) (2026-12-02)
+
+
+### Features
+
+* **simulator-service:** convert APKs ahead of launch, and sleep idle sessions with resumable launch URLs ([#238](https://github.com/yschimke/android-simulator/issues/238)) ([3f5eb99](https://github.com/yschimke/android-simulator/commit/3f5eb99bb7e2e623c5e71a5e31cc4bfb4a507040))
+* **simulator-service:** run Watch Face Format faces on the DWF runtime ([#240](https://github.com/yschimke/android-simulator/issues/240)) ([a7c7c1b](https://github.com/yschimke/android-simulator/commit/a7c7c1bef6ff5accb40551e67514ac8e9c6327df))
+
 ## [0.16.0](https://github.com/yschimke/android-simulator/compare/v0.15.1...v0.16.0) (2026-12-01)
 
 
