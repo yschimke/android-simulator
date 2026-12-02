@@ -97,6 +97,14 @@ public data class AppSimulatorLaunch(
    * classpath beside `lib-simulator/`, discovered via `ServiceLoader`.
    */
   public val plugins: List<File> = emptyList(),
+  /**
+   * Google's `DeclarativeWatchFaceRuntime.apk`, as the CLI's `--dwf-runtime`. A watch whose [apks]
+   * entry is a Watch Face Format face (resource-only, see [AppSimulatorLauncher.hostApk]) runs the
+   * runtime as its app, with the face installed beside it and set as the watch face, over the
+   * watch's system UI. Null runs a face as it is. The runtime is proprietary: a server supplies its
+   * own copy, never one an app's uploader sent.
+   */
+  public val dwfRuntime: File? = null,
 ) {
   init {
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
@@ -532,6 +540,27 @@ public object AppSimulatorLauncher {
     return cache(host).has(apk.absoluteFile, converterStamp(environment))
   }
 
+  /**
+   * The APK whose code runs for [apk] on a watch: [dwfRuntime] when [apk] is a Watch Face Format
+   * face and there is a runtime, else [apk] itself. A host converts this one ahead ([prepare]), not
+   * the face, which has no code of its own.
+   */
+  public fun hostApk(apk: File, dwfRuntime: File?): File =
+    if (dwfRuntime != null && ApkPackage.isWatchFaceFormat(apk)) dwfRuntime else apk
+
+  /**
+   * What runs a Watch Face Format [face] on the DWF runtime, as the CLI's `--dwf-runtime`: the face
+   * installed beside the runtime and set as the watch face ([pkg], its package), the watch's system
+   * UI shown, and no activity of the runtime's launched. Pure, for tests.
+   */
+  internal fun watchFaceProperties(face: File, pkg: String): Map<String, String> =
+    mapOf(
+      SimulatorJvm.PROPERTY_WFF_APKS to face.path,
+      SimulatorJvm.PROPERTY_WATCHFACE to pkg,
+      SimulatorJvm.PROPERTY_LAUNCHER to "true",
+      SimulatorJvm.PROPERTY_NO_LAUNCH to "true",
+    )
+
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
     ApkConversionCache(
       host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile,
@@ -609,9 +638,20 @@ public object AppSimulatorLauncher {
     val sdcards = mutableListOf<File>()
     try {
       // Absolute: a host's processBuilder may start each JVM in a directory of its own.
-      val apps0 = launch.bundle.map { (device, apk) -> device to apk.absoluteFile }
+      // A watch's Watch Face Format face runs on the DWF runtime: the runtime is the app, and the
+      // face, keyed by the runtime's entry, is installed beside it.
+      val faces = mutableMapOf<Pair<AppSimulatorDevice, File>, File>()
+      val apps0 =
+        launch.bundle.map { (device, given) ->
+          val apk = given.absoluteFile
+          val runs =
+            if (device == AppSimulatorDevice.WATCH && given == launch.apks[device]) {
+              hostApk(apk, launch.dwfRuntime?.absoluteFile)
+            } else apk
+          (device to runs).also { if (runs != apk) faces[it] = apk }
+        }
       // Names the APK chose, refused unless Android's own: they reach each JVM's command line.
-      for ((_, apk) in apps0.distinct()) {
+      for ((_, apk) in apps0.distinct() + faces.values.map { AppSimulatorDevice.WATCH to it }) {
         AndroidNames.requireValid(apk, ApkPackage.name(apk), ApkPackage.processes(apk))
       }
       // Each app's other processes (android:process): the same APK, a JVM each, started when
@@ -735,7 +775,9 @@ public object AppSimulatorLauncher {
                 process = apps[i].process,
                 data = data,
               )
-            } ?: emptyMap())
+            } ?: emptyMap()) +
+            (faces[device to apk]?.let { face -> watchFaceProperties(face, packageOf(face)) }
+              ?: emptyMap())
         val classes = conversion(i).classesJar
         // The jail is the JVM's own, closed with it: a restart gets a new one, and the old one
         // goes.
@@ -783,7 +825,9 @@ public object AppSimulatorLauncher {
                   pluginJars +
                   environment.robolectricJars +
                   // The device's other apps' APKs, whose manifests this one reads.
-                  bundle.filter { it.first == device }.map { it.second },
+                  bundle.filter { it.first == device }.map { it.second } +
+                  // A watch face the runtime installs and draws.
+                  listOfNotNull(faces[device to apk]),
               sockets = setOfNotNull(dataLayer?.socket, buses[device]?.socket),
               extraWrite = setOfNotNull(sdcardOf[device], processData[device to apk]),
             ) ?: command

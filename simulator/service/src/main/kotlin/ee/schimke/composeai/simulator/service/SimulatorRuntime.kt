@@ -161,6 +161,11 @@ class LauncherSimulatorRuntime(
    * guest VM) gets out only this way. Null: an app's `allowHosts` changes nothing.
    */
   private val egress: File? = null,
+  /**
+   * `SIM_DWF_RUNTIME_APK`: the DWF runtime a watch's Watch Face Format face runs on
+   * ([AppSimulatorLaunch.dwfRuntime]). Converted in place of the face, which has no code.
+   */
+  private val dwfRuntime: File? = null,
   private val onLog: (String) -> Unit = { System.err.println(it) },
 ) : SimulatorRuntime {
 
@@ -218,7 +223,8 @@ class LauncherSimulatorRuntime(
     // The pool shows "converting" only while a conversion actually runs: a first conversion of a
     // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
     // case the cache answers at once and the session goes straight to booting.
-    for ((device, apk) in launch.apks) {
+    for ((device, given) in launch.apks) {
+      val apk = AppSimulatorLauncher.hostApk(given, dwfRuntime)
       if (!AppSimulatorLauncher.isPrepared(apk, host)) onEvent(device, CONVERSION_EVENT)
       AppSimulatorLauncher.prepare(apk, host)
     }
@@ -230,6 +236,7 @@ class LauncherSimulatorRuntime(
           network = launch.network,
           launcher = launch.launcher,
           maxHeap = maxHeap,
+          dwfRuntime = dwfRuntime,
         ),
         host,
       ) { device, event ->
@@ -241,14 +248,20 @@ class LauncherSimulatorRuntime(
 
   override fun isPrepared(apk: File): Boolean {
     val homeDir = home() ?: return false
-    return runCatching { AppSimulatorLauncher.isPrepared(apk, host(homeDir)) }.getOrDefault(false)
+    return runCatching {
+        AppSimulatorLauncher.isPrepared(
+          AppSimulatorLauncher.hostApk(apk, dwfRuntime),
+          host(homeDir),
+        )
+      }
+      .getOrDefault(false)
   }
 
   override fun prepare(apk: File) {
     val homeDir = checkNotNull(home()) { "android-simulator not found" }
     stateDir.mkdirs()
     // In the runner's own jail: a converter needs no network, whatever the app's allowHosts.
-    AppSimulatorLauncher.prepare(apk, host(homeDir))
+    AppSimulatorLauncher.prepare(AppSimulatorLauncher.hostApk(apk, dwfRuntime), host(homeDir))
   }
 
   /**

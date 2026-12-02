@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** [ApkPackage] reads what an APK says about itself, and no more of the host's memory for it. */
@@ -29,6 +30,29 @@ class ApkPackageTest {
       listOf("com.example", "com.example:remote", "com.other"),
       ApkPackage.processes(apk),
     )
+  }
+
+  @Test
+  fun `a Watch Face Format face is one with no code, or a debug build with its watchface xml`() {
+    val format = listOf("com.google.wear.watchface.format.version")
+    val xml = "res/raw/watchface.xml" to ByteArray(1)
+    val dex = "classes.dex" to ByteArray(1)
+    fun apk(name: String, strings: List<String>, vararg entries: Pair<String, ByteArray>) =
+      BinaryManifests.apk(
+        File(dir, name),
+        BinaryManifests.manifest("com.example.face", extraStrings = strings),
+        mapOf(*entries),
+      )
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("release.apk", format, xml)))
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("declared.apk", format)))
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("xml-only.apk", emptyList(), xml)))
+    assertTrue(ApkPackage.isWatchFaceFormat(apk("debug.apk", format, xml, dex)))
+    assertFalse(ApkPackage.isWatchFaceFormat(apk("app.apk", emptyList(), dex)))
+    assertFalse(
+      ApkPackage.isWatchFaceFormat(apk("code-declaring.apk", format, dex)),
+      "an app with code that names the format (a push client) runs as itself",
+    )
+    assertFalse(ApkPackage.isWatchFaceFormat(File(dir, "missing.apk")))
   }
 
   @Test

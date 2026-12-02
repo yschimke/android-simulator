@@ -41,6 +41,38 @@ internal object ApkPackage {
   /** [apk]'s package, or null when it has no manifest to read. */
   fun name(apk: File): String? = withManifest(apk, ::name)?.ifEmpty { null }
 
+  private const val WATCH_FACE_FORMAT = "com.google.wear.watchface.format.version"
+  private const val WATCH_FACE_XML = "res/raw/watchface.xml"
+  private val DEX = Regex("""classes\d*\.dex""")
+
+  /**
+   * Whether [apk] is a Watch Face Format face, as the CLI's `ApkFormFactor` reads one: it declares
+   * the format (`<property com.google.wear.watchface.format.version>`) or carries
+   * `res/raw/watchface.xml`, and has no code, or carries both (an Android Gradle plugin debug build
+   * of a face keeps a small `classes.dex` it never runs). False when it cannot be read.
+   */
+  fun isWatchFaceFormat(apk: File): Boolean = runCatching {
+    val names = ZipFile(apk).use { zip -> zip.entries().asSequence().map { it.name }.toList() }
+    val xml = WATCH_FACE_XML in names
+    val declared = withManifest(apk) { containsString(it, WATCH_FACE_FORMAT) } == true
+    (declared || xml) && (names.none { DEX.matches(it) } || (declared && xml))
+  }
+    .getOrDefault(false)
+
+  /** Whether a binary manifest's string pool holds [s], in UTF-8 or UTF-16 as aapt2 writes it. */
+  private fun containsString(bytes: ByteArray, s: String): Boolean =
+    indexOf(bytes, s.toByteArray(Charsets.UTF_8)) >= 0 ||
+      indexOf(bytes, s.toByteArray(Charsets.UTF_16LE)) >= 0
+
+  private fun indexOf(haystack: ByteArray, needle: ByteArray): Int {
+    if (needle.isEmpty()) return 0
+    outer@ for (i in 0..haystack.size - needle.size) {
+      for (j in needle.indices) if (haystack[i + j] != needle[j]) continue@outer
+      return i
+    }
+    return -1
+  }
+
   /**
    * [apk]'s processes, each fully named as `Application.getProcessName()` gives it: the app's
    * default process first (the package, unless `<application android:process>` names another), then
