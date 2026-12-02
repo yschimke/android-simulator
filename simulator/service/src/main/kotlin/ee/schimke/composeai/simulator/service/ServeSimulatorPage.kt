@@ -762,7 +762,7 @@ private const val SIMULATOR_JS =
     log('screenshot saved');
   }
 
-  let recorder = null, recordChunks = [], recordTimer = 0, recordRaf = 0, recordStarted = 0;
+  let recorder = null, recordTimer = 0, recordRaf = 0, recordStarted = 0;
   const RECORD_MAX_MS = 10 * 60 * 1000;
   const RECORD_GAP = 24;
 
@@ -806,12 +806,12 @@ private const val SIMULATOR_JS =
     let rec;
     try { rec = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 8000000 }); }
     catch (e) { say('Could not start recording: ' + e.message); return; }
-    recordChunks = [];
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) recordChunks.push(e.data); };
+    // Each recording's own: a stopped one may still be emitting its last chunks when the next starts.
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
       const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
-      if (recordChunks.length) saveBlob(new Blob(recordChunks, { type: type.split(';')[0] }), fileStem() + stamp() + '.' + ext);
-      recordChunks = [];
+      if (chunks.length) saveBlob(new Blob(chunks, { type: type.split(';')[0] }), fileStem() + stamp() + '.' + ext);
       log('recording saved');
     };
     rec.start(1000);
