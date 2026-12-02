@@ -61,6 +61,7 @@ dependencies {
   runtimeOnly(project(":simulator-play-core"))
   runtimeOnly(project(":simulator-health-connect"))
   runtimeOnly(project(":simulator-firebase"))
+  runtimeOnly(project(":simulator-wear-complications"))
 
   val robolectricSlices: List<Provider<MinimalExternalModuleDependency>> =
     listOf(

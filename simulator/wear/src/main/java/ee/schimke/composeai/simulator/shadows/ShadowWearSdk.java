@@ -52,7 +52,8 @@ public final class ShadowWearSdk {
       return type.cast(
           new com.google.wear.services.watchfaces.watchfacepush.WatchFacePushManager(context));
     }
-    return null;
+    // Services plugins add, such as wear-complications' ComplicationsManager.
+    return ee.schimke.composeai.simulator.WearManagers.get(context, type);
   }
 
   /** Shadow for {@code com.google.wear.Sdk$VERSION_CODES}. */

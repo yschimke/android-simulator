@@ -52,6 +52,10 @@ include(":simulator-wear")
 
 project(":simulator-wear").projectDir = file("simulator/wear")
 
+include(":simulator-wear-complications")
+
+project(":simulator-wear-complications").projectDir = file("simulator/wear-complications")
+
 include(":simulator-gms-ads")
 
 project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")

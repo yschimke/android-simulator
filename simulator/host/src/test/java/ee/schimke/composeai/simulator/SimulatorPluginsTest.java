@@ -54,7 +54,8 @@ public class SimulatorPluginsTest {
           "health-connect",
           "play-billing",
           "play-core",
-          "play-install-referrer");
+          "play-install-referrer",
+          "wear-complications");
 
   @After
   public void tearDown() {
@@ -114,7 +115,7 @@ public class SimulatorPluginsTest {
     PluginEnvironment aosp34 =
         SimulatorPlugins.environment(SystemImageProfile.AOSP, 34, k -> null);
     assertEquals(
-        Set.of("firebase", "health-connect"),
+        Set.of("firebase", "health-connect", "wear-complications"),
         ids(SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), aosp34)));
 
     PluginEnvironment googleApis33 =
@@ -133,7 +134,10 @@ public class SimulatorPluginsTest {
         SimulatorPlugins.environment(SystemImageProfile.GOOGLE_APIS_PLAYSTORE, 33, k -> null);
     List<SimulatorPlugin> play33Plugins =
         SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), play33);
-    assertEquals(ALL_BUILTIN_IDS, ids(play33Plugins));
+    // The Wear SDK, and so wear-complications, starts at API 34.
+    Set<String> play33Expected = new TreeSet<>(ALL_BUILTIN_IDS);
+    play33Expected.remove("wear-complications");
+    assertEquals(play33Expected, ids(play33Plugins));
     SimulatorPlugins.SandboxContributions play33Contrib =
         SimulatorPlugins.collectSandbox(play33Plugins, play33);
     boolean hasPlatformManager =
