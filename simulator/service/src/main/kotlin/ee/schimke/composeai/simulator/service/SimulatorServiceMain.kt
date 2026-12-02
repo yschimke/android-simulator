@@ -250,6 +250,17 @@ private constructor(
             b.onBuildExpired = { id -> sessions.closeByAppId("build:$id", "build expired") }
             b.startSweeper()
           }
+      // Every registered app's and live build's APKs are converted ahead of any launch, and again
+      // after a deploy whose converter changed: a launch then never shows "converting".
+      val prewarm =
+        SimulatorPrewarm(
+            runtime,
+            wanted = { registry.currentApkFiles() + builds.liveApkFiles() },
+            onLog = onLog,
+          )
+          .start()
+      registry.onApksChanged = prewarm::request
+      builds.onBuildCreated = { prewarm.request() }
       onLog(
         "simulator-service: $config, ${sessions.capacity}; " +
           when (val a = runtime.availability()) {

@@ -420,6 +420,46 @@ private const val SIMULATOR_JS =
       toParent('error', { code: body.code, reason: body.reason });
       return;
     }
+    rememberLaunch(body);
+    attachSession(body);
+  }
+
+  // Each launch has its own URL (?launch=<session id>), its secret kept in this browser only: a
+  // reload, or coming back later, wakes the same session where it was instead of starting anew.
+  // An embed's sessions are not kept.
+  const LAUNCH_KEY = 'sim-launch:';
+  function setLaunchParam(id) {
+    if (id) params.set('launch', id); else params.delete('launch');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+  }
+  function rememberLaunch(body) {
+    if (cfg.embed) return;
+    try { localStorage.setItem(LAUNCH_KEY + body.sessionId, JSON.stringify(body)); } catch (_) {}
+    setLaunchParam(body.sessionId);
+  }
+  function forgetLaunch(id) {
+    if (!id) return;
+    try { localStorage.removeItem(LAUNCH_KEY + id); } catch (_) {}
+    if (params.get('launch') === id) setLaunchParam(null);
+  }
+  async function resumeLaunch() {
+    const id = params.get('launch');
+    if (cfg.embed || !id) return false;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(LAUNCH_KEY + id) || 'null'); } catch (_) {}
+    if (!saved || saved.appId !== cfg.appId) { forgetLaunch(id); return false; }
+    let r;
+    try { r = await fetch(saved.statusPath, { headers: { 'X-Simulator-Session-Secret': saved.secret }, credentials: 'same-origin' }); }
+    catch (_) { return false; }
+    const st = r.ok ? await r.json().catch(() => ({})) : {};
+    if (!r.ok || st.stage === 'closed' || st.stage === 'failed') {
+      forgetLaunch(id); say('That session has ended; run the app again.'); return false;
+    }
+    attachSession(saved);
+    return true;
+  }
+
+  function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
     ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
@@ -545,7 +585,7 @@ private const val SIMULATOR_JS =
         break;
       }
       case 'error': log('error: ' + (m.message || '')); break;
-      case 'ended': ended(m); break;
+      case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
   }
 
@@ -705,6 +745,7 @@ private const val SIMULATOR_JS =
   async function stop() {
     if (!session) return;
     const s = session;
+    forgetLaunch(s.sessionId);
     await fetch(cfg.api + '/sessions/' + s.sessionId, { method: 'DELETE', headers: { 'X-Simulator-Session-Secret': s.secret } }).catch(() => {});
     ended({ stage: 'closed', reason: 'You ended the session.' });
   }
@@ -716,7 +757,9 @@ private const val SIMULATOR_JS =
   // Leaving the page ends the session at once rather than after the server's reconnect grace.
   window.addEventListener('pagehide', () => {
     stopAudioNodes();
-    if (session) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
+    // An embed's session ends with its page. A page's launch is left running: the server puts it to
+    // sleep once nobody views it, and its ?launch= URL (a reload, a later visit) wakes it again.
+    if (session && cfg.embed) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
   });
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;
@@ -738,6 +781,7 @@ private const val SIMULATOR_JS =
   });
 
   discover();
+  resumeLaunch();
   toParent('ready', { appId: cfg.appId, modes: cfg.modes });
 })();
 """

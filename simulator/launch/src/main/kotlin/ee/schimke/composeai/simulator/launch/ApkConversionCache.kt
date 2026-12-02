@@ -76,6 +76,15 @@ public class ApkConversionCache(
   ): Entry = ensure(apk, converterStamp, { _, _ -> }, convert)
 
   /**
+   * Whether [apk] already has an entry for [converterStamp]: [ensure] would then return it without
+   * converting. Read without the lock; an entry is only ever moved into place whole.
+   */
+  public fun has(apk: File, converterStamp: String): Boolean {
+    val entryDir = File(File(root, rememberedSha256(apk)), converterStamp)
+    return File(entryDir, CLASSES_JAR).isFile && File(entryDir, SUMMARY_JSON).isFile
+  }
+
+  /**
    * As [ensure], and once a conversion has been copied into its entry, [converted] is called with
    * the entry's directory and the previous build's jar, before pruning can remove that build: the
    * one place a caller may keep something of the previous build beside the new one. [convert]'s

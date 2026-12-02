@@ -198,7 +198,12 @@ concurrency rows from a harness on the CLI directly.
   unchanged), but **booting together took 12.5 s each instead of 5 s**, and one first tap took
   0.9 s. Boots, not running sessions, are what contend.
 - First conversion of an APK is a one-off per build (0.3 s here; ~40 s for a large app); cached by
-  content across sessions and restarts.
+  content across sessions and restarts. The service converts ahead of time (`SimulatorPrewarm`):
+  every registered app's current APKs and every live PR build's, when they are uploaded, synced or
+  published, shortly after start-up (which reconverts after a deploy whose converter changed), and
+  every 30 minutes. A launch then goes straight to booting; `converting` shows only on a real cache
+  miss. The cache keeps 64 APKs / 8 GB on the service (the CLI's default is 8 / 2 GB), so registered
+  apps do not evict one another.
 
 So a session open in a browser but unused costs memory, never CPU, once paused; and memory is the
 resource that bounds a host.
@@ -220,13 +225,18 @@ resource that bounds a host.
   2. *Paused* (`SIGSTOP` of the tree): when no page has shown it for 10 s, or nobody has touched it
      for 2 minutes. **0% CPU**, memory kept, back in ~50 ms on any input or when the page shows
      again. Never while a command is running.
-  3. *Hibernated*: when memory is short for a new or waking session, the least recently used paused
-     session nobody is looking at saves each device's top activity state (`savedState`) and its
-     process ends. The next touch re-queues it, boots it (~6–9 s) and recreates the activity from that
-     state: what `rememberSaveable`, `onSaveInstanceState` and `SavedStateHandle` hold comes back;
-     `ViewModel`s and in-memory state do not, as after process death on a device.
+  3. *Hibernated*: after 2 minutes paused (on screen or not), or sooner when memory is short for a
+     new or waking session (least recently used paused session nobody is looking at first), each
+     device's top activity state (`savedState`) is saved and the process ends: no CPU, no memory. The
+     next touch re-queues it, boots it (~6–9 s) and recreates the activity from that state: what
+     `rememberSaveable`, `onSaveInstanceState` and `SavedStateHandle` hold comes back; `ViewModel`s
+     and in-memory state do not, as after process death on a device.
   4. *Ended*: no input for 10 minutes, past the app's `maxSessionMinutes`, or no viewer and no request
-     for 60 s.
+     for 60 s. A signed-in page's session (a *launch*) is hibernated instead of ended for idleness or
+     a closed tab, and kept asleep for 24 hours; its time asleep does not count against
+     `maxSessionMinutes`. Each launch has its own URL, `/simulator/{app}?launch={sessionId}` (its
+     secret stays in that browser's `localStorage`), so a reload or a later visit wakes the same
+     session where it was. Embeds are not kept.
 - **Fairness**: an owner holds at most two sessions (a new one replaces their oldest: a reload, a
   second tab); an embedded app at most its `maxConcurrentSessions`; each client address six embed
   starts per ten minutes; the queue eight.
@@ -409,5 +419,5 @@ share a package name. A fixture's `devices` section sets each one up on its own.
 ## Not done
 
 - Jailed runs end to end (above).
-- Hibernation keeps state in memory: a server restart ends every session.
+- Hibernation keeps state in memory: a server restart ends every session, launches included.
 - Audio, camera and sensors are whatever the simulator offers; the viewer shows the screen only.

@@ -95,6 +95,18 @@ interface SimulatorRuntime {
   /** Host directories whose paths must never reach a client ([SimulatorControlPolicy.redact]). */
   fun hostRoots(): List<String> = emptyList()
 
+  /**
+   * Whether [apk] is already converted for this runtime's simulator, so a [start] from it skips
+   * straight to booting. False when it cannot tell.
+   */
+  fun isPrepared(apk: File): Boolean = false
+
+  /**
+   * Convert [apk] now if it is not already ([SimulatorPrewarm]), blocking until it is: a session
+   * that later starts from it then never converts. A runtime with nothing to convert does nothing.
+   */
+  fun prepare(apk: File) {}
+
   companion object {
     const val UNAVAILABLE_SIMULATOR = "simulator_missing"
     const val UNAVAILABLE_ANDROID_SDK = "simulator_android_sdk_missing"
@@ -136,6 +148,13 @@ class LauncherSimulatorRuntime(
   private val robolectricDepsDir: File? = null,
   /** Each simulator JVM's `-Xmx`; null lets the launcher choose (an eighth of the machine). */
   private val maxHeap: String? = null,
+  /**
+   * The APKs the converted-APK cache keeps: enough for every app and build [SimulatorPrewarm] keeps
+   * warm, so they never evict one another.
+   */
+  private val cacheKeepApks: Int = DEFAULT_CACHE_KEEP_APKS,
+  /** The converted-APK cache's cap, in bytes. */
+  private val cacheMaxBytes: Long = DEFAULT_CACHE_MAX_BYTES,
   /**
    * An HTTP proxy's Unix socket (`SIM_EGRESS_PROXY`): an app with `allowHosts` reaches those hosts
    * through its jail's proxy and then this one, by name. A runner with no network of its own (the
@@ -196,10 +215,11 @@ class LauncherSimulatorRuntime(
     stateDir.mkdirs()
     val host = host(homeDir, launchSandbox(launch))
     val apks = launch.apks.mapKeys { (device, _) -> device.launcherDevice() }
-    // The pool shows "converting" while this runs: a first conversion of a build takes up to a
-    // minute; a converted one returns at once from the cache.
+    // The pool shows "converting" only while a conversion actually runs: a first conversion of a
+    // build takes up to a minute, and [SimulatorPrewarm] has normally done it already, in which
+    // case the cache answers at once and the session goes straight to booting.
     for ((device, apk) in launch.apks) {
-      onEvent(device, CONVERSION_EVENT)
+      if (!AppSimulatorLauncher.isPrepared(apk, host)) onEvent(device, CONVERSION_EVENT)
       AppSimulatorLauncher.prepare(apk, host)
     }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id}")
@@ -219,9 +239,18 @@ class LauncherSimulatorRuntime(
     return LauncherProcess(session)
   }
 
-  /**
-   * How every child JVM starts: [stateDir], a clean environment, and the jail when there is one.
-   */
+  override fun isPrepared(apk: File): Boolean {
+    val homeDir = home() ?: return false
+    return runCatching { AppSimulatorLauncher.isPrepared(apk, host(homeDir)) }.getOrDefault(false)
+  }
+
+  override fun prepare(apk: File) {
+    val homeDir = checkNotNull(home()) { "android-simulator not found" }
+    stateDir.mkdirs()
+    // In the runner's own jail: a converter needs no network, whatever the app's allowHosts.
+    AppSimulatorLauncher.prepare(apk, host(homeDir))
+  }
+
   /**
    * The jail for [launch]: the runner's own, or, for an app with `allowHosts` on a runner with an
    * [egress] proxy, the same jail whose proxy reaches exactly those hosts, through it.
@@ -251,22 +280,29 @@ class LauncherSimulatorRuntime(
     )
   }
 
+  /**
+   * How every child JVM starts: [stateDir], a clean environment, and the jail when there is one.
+   */
   internal fun host(homeDir: File, sandbox: AppSimulatorSandbox? = this.sandbox): AppSimulatorHost {
     val sdk = androidSdk()
     return AppSimulatorHost(
-      home = homeDir,
-      java = javaHome,
-      cacheDir = cacheDir,
-      robolectricDepsDir = robolectricDepsDir,
-      processBuilder = { command ->
-        ProcessBuilder(command).directory(stateDir).also {
-          val env = it.environment()
-          env.clear()
-          env.putAll(environment(sdk))
-        }
-      },
-      sandbox = sandbox,
-    )
+        home = homeDir,
+        java = javaHome,
+        cacheDir = cacheDir,
+        robolectricDepsDir = robolectricDepsDir,
+        processBuilder = { command ->
+          ProcessBuilder(command).directory(stateDir).also {
+            val env = it.environment()
+            env.clear()
+            env.putAll(environment(sdk))
+          }
+        },
+        sandbox = sandbox,
+      )
+      .also {
+        it.cacheKeepApks = cacheKeepApks
+        it.cacheMaxBytes = cacheMaxBytes
+      }
   }
 
   /**
@@ -325,6 +361,12 @@ class LauncherSimulatorRuntime(
 
   companion object {
     const val MIN_JAVA = AppSimulatorLauncher.MIN_JAVA
+
+    /** Room for every registered app and live build on a typical host, both devices each. */
+    const val DEFAULT_CACHE_KEEP_APKS = 64
+
+    /** A converted jar is about as large as its APK's dex: tens of MB for a real app. */
+    const val DEFAULT_CACHE_MAX_BYTES: Long = 8L shl 30
 
     private val CONVERSION_EVENT = JsonObject(mapOf("event" to JsonPrimitive("conversion")))
 

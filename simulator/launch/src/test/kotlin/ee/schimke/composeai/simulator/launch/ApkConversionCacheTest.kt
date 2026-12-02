@@ -57,6 +57,17 @@ class ApkConversionCacheTest {
   }
 
   @Test
+  fun `has answers whether ensure would convert`() {
+    assertFalse(cache.has(apk, "stamp"))
+    cache.ensure(apk, "stamp") { out, _ ->
+      out.writeText("classes")
+      "{}"
+    }
+    assertTrue(cache.has(apk, "stamp"))
+    assertFalse(cache.has(apk, "another-converter"), "a newer converter converts again")
+  }
+
+  @Test
   fun `classes that are a link are refused, and the target is untouched`() {
     assertFailsWith<IllegalStateException> {
       cache.ensure(apk, "stamp") { out, _ ->

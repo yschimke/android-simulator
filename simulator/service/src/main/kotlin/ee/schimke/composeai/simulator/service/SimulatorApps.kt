@@ -312,6 +312,16 @@ class SimulatorAppRegistry(
    */
   @Volatile internal var apksInUse: () -> Set<File> = { emptySet() }
 
+  /**
+   * Called (under the registry's lock: it must only schedule work) when an app's current APKs may
+   * have changed, so [SimulatorPrewarm] converts the new ones before anyone launches them.
+   */
+  @Volatile internal var onApksChanged: () -> Unit = {}
+
+  /** Every app's current APK files, each device's: what [SimulatorPrewarm] keeps converted. */
+  fun currentApkFiles(): List<File> =
+    list().flatMap { app -> SimulatorDevice.entries.mapNotNull { apkFile(app.appId, it) } }
+
   fun list(): List<SimulatorAppV1> =
     synchronized(lock) {
       root
@@ -359,6 +369,7 @@ class SimulatorAppRegistry(
           )
       }
       prune(appId, graceMillis = PRUNE_GRACE_MILLIS)
+      onApksChanged()
       Result.Ok(read(appId) ?: return Result.NotFound)
     }
   }
@@ -489,6 +500,7 @@ class SimulatorAppRegistry(
           )
         }
         prune(appId, keep = setOfNotNull(previous?.sha256))
+        if (version == null) onApksChanged()
         onLog(
           "serve: simulator app $appId: installed ${device.id} APK ${info.packageName} " +
             "sha256=$sha${version?.let { " ($it)" }.orEmpty()}",

@@ -179,6 +179,15 @@ class SimulatorBuildRegistry(
   /** Called when a build expires or is deleted so active sessions are terminated immediately. */
   @Volatile var onBuildExpired: (String) -> Unit = {}
 
+  /** Called when a build is created, so its APKs are converted before anyone opens it. */
+  @Volatile var onBuildCreated: (String) -> Unit = {}
+
+  /** Every live build's APK files: what [SimulatorPrewarm] keeps converted. */
+  fun liveApkFiles(): List<File> =
+    listLiveBuilds().flatMap { build ->
+      SimulatorDevice.entries.mapNotNull { apkFile(build.buildId, it) }
+    }
+
   private var sweeper: ScheduledExecutorService? = null
 
   /** Starts periodic expiry and hourly PR-state sweeps. */
@@ -415,6 +424,7 @@ class SimulatorBuildRegistry(
           }
         }
       }
+      runCatching { onBuildCreated(record.buildId) }
       return CreateResult.Ok(record)
     } finally {
       tempUpload.delete()

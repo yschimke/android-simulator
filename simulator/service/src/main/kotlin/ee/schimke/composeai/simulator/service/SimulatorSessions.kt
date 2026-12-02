@@ -75,9 +75,12 @@ enum class SimulatorStage(
  * * **Memory** is admitted against [Capacity.memoryBudgetMb], each session charged its measured RSS
  *   once it has one, and before that the running average for its app and mode ([estimateMb]).
  * * **Idle time** is tiered. Nobody watching for [pauseHiddenMillis] (a hidden tab, a closed one),
- *   or nobody touching it for [pauseIdleMillis]: **paused**. Memory short for a new session: the
- *   least recently used paused session is **hibernated**. No input for [idleMillis], or past its
- *   deadline: **ended**.
+ *   or nobody touching it for [pauseIdleMillis]: **paused**. Paused for [hibernateAfterMillis], or
+ *   memory short for a new session (the least recently used paused one first): **hibernated**, its
+ *   process ended and each device's screen and saved state kept. No input for [idleMillis], no
+ *   viewer, or past its deadline: **ended** — except a signed-in page's session
+ *   ([Session.resumable]), which is hibernated instead and kept for [keepHibernatedMillis], so the
+ *   launch's URL brings it back where it was; its time asleep does not count against its deadline.
  *
  * Fairness: an owner has at most [Capacity.maxPerOwner] sessions (a new one replaces their oldest),
  * an embedded app its own `maxConcurrentSessions`, and the queue holds [Capacity.maxQueued]. One
@@ -91,6 +94,10 @@ class SimulatorSessions(
   private val idleMillis: Long = TimeUnit.MINUTES.toMillis(10),
   private val pauseIdleMillis: Long = TimeUnit.MINUTES.toMillis(2),
   private val pauseHiddenMillis: Long = TimeUnit.SECONDS.toMillis(10),
+  /** How long a session stays frozen (holding its memory) before its process is ended. */
+  private val hibernateAfterMillis: Long = TimeUnit.MINUTES.toMillis(2),
+  /** How long a [Session.resumable] session is kept asleep for its launch to come back to. */
+  private val keepHibernatedMillis: Long = TimeUnit.HOURS.toMillis(24),
   private val detachedGraceMillis: Long = TimeUnit.SECONDS.toMillis(60),
   /** How long a session may take to its first frame: a first conversion is minutes. */
   private val bootTimeoutMillis: Long = TimeUnit.MINUTES.toMillis(10),
@@ -132,7 +139,7 @@ class SimulatorSessions(
     /** The signed-in account or the operator; null for an embed. */
     val ownerKey: String?,
     val createdAtMillis: Long,
-    val deadlineMillis: Long,
+    deadlineMillis: Long,
     internal val launch: SimulatorLaunch,
     /** The app's test devices and data ([SimulatorFixture]), applied on every start. */
     internal val fixture: List<SimulatorFixture.Step> = emptyList(),
@@ -141,6 +148,21 @@ class SimulatorSessions(
     /** The release it runs ([SimulatorReleaseSource]); null for an uploaded APK. */
     val version: String? = null,
   ) {
+    /**
+     * When it ends, however busy. A [resumable] session's time asleep does not count: each wake
+     * from [SimulatorStage.HIBERNATED] moves this on by as long as it slept.
+     */
+    @Volatile
+    var deadlineMillis: Long = deadlineMillis
+      internal set
+
+    /**
+     * A launch its owner can come back to: a signed-in page's, not an anonymous embed's. Idle or
+     * abandoned, it is hibernated rather than ended, and its page's `?launch=` URL wakes it.
+     */
+    val resumable: Boolean
+      get() = kind == Kind.PAGE && ownerKey != null
+
     @Volatile
     var stage: SimulatorStage = SimulatorStage.QUEUED
       internal set
@@ -850,6 +872,7 @@ class SimulatorSessions(
         synchronized(this) {
           // Only a session the pool still holds is woken: a removed one could never be swept again.
           if (session.stage == SimulatorStage.HIBERNATED && isOpen(session)) {
+            if (session.resumable) session.deadlineMillis += clock() - session.stageAtMillis
             session.stage = SimulatorStage.QUEUED
             session.stageAtMillis = clock()
             session.resuming = true
@@ -895,14 +918,15 @@ class SimulatorSessions(
    * state for [wake] to restore: what `rememberSaveable`, `onSaveInstanceState` and
    * `SavedStateHandle` hold comes back; in-memory state such as a `ViewModel`'s does not.
    */
-  fun hibernate(session: Session): Boolean {
+  fun hibernate(session: Session, evenIfShown: Boolean = false): Boolean {
     val process = session.process ?: return false
     synchronized(session) {
-      // Re-checked under the lock wake() and enter() take: a session a viewer has since woken,
-      // shown or sent a command to is in use, and is left alone.
+      // Re-checked under the lock wake() and enter() take: a session a viewer has since woken or
+      // sent a command to is in use, and is left alone; so is one on screen, unless it has been
+      // paused there for long enough ([evenIfShown]).
       if (
         session.stage != SimulatorStage.PAUSED ||
-          session.visibleSockets.get() > 0 ||
+          (!evenIfShown && session.visibleSockets.get() > 0) ||
           session.inFlight.get() > 0
       ) {
         return false
@@ -1224,11 +1248,21 @@ class SimulatorSessions(
   fun sweep() {
     val now = clock()
     for (session in sessions.values) {
+      val asleep = session.stage == SimulatorStage.HIBERNATED
+      // Set when the reason is idleness or abandonment, which a resumable session sleeps through.
+      var idle = false
       val why =
         when {
-          now >= session.deadlineMillis -> "reached its time limit"
+          now >= session.deadlineMillis && !(asleep && session.resumable) ->
+            "reached its time limit"
           session.stage == SimulatorStage.FAILED &&
             now - session.stageAtMillis > detachedGraceMillis -> "failed"
+          asleep && session.resumable ->
+            if (
+              now - maxOf(session.stageAtMillis, session.lastActivityMillis) > keepHibernatedMillis
+            )
+              "asleep for ${keepHibernatedMillis / 60_000} minutes"
+            else null
           // Abandonment is judged from when a session went live: a boot, however slow, is bounded
           // by bootTimeoutMillis instead, and a queued one costs nothing.
           !session.stage.booting &&
@@ -1238,14 +1272,32 @@ class SimulatorSessions(
               now - maxOf(it, session.lastActivityMillis) > detachedGraceMillis
             } == true ->
             "no viewer for ${(now - maxOf(session.detachedSinceMillis!!, session.lastActivityMillis)) / 1000}s"
+              .also { idle = true }
           !session.stage.ended &&
             !session.stage.booting &&
             session.stage != SimulatorStage.QUEUED &&
-            now - session.lastInputMillis > idleMillis -> "no input for ${idleMillis / 1000}s"
+            now - session.lastInputMillis > idleMillis ->
+            "no input for ${idleMillis / 1000}s".also { idle = true }
           else -> null
         }
       if (why != null) {
+        if (idle && session.resumable && !asleep) {
+          // Its launch can come back: put it to sleep with its state, rather than end it. One that
+          // cannot be paused yet (a command running) is tried again at the next sweep.
+          pause(session)
+          if (hibernate(session, evenIfShown = true)) {
+            onLog("serve: simulator session ${session.id} asleep: $why")
+          }
+          continue
+        }
         close(session.id, why)
+        continue
+      }
+      // Paused long enough: end its process, keeping its state, rather than hold its memory.
+      if (
+        session.stage == SimulatorStage.PAUSED && now - session.stageAtMillis > hibernateAfterMillis
+      ) {
+        hibernate(session, evenIfShown = true)
         continue
       }
       if (session.stage == SimulatorStage.LIVE) {
@@ -1464,13 +1516,13 @@ internal fun SimulatorSessions.Session.status(
             else -> "Waiting for a free simulator ($queueAhead ahead)"
           }
         SimulatorStage.STARTING -> if (resuming) "Waking the app" else "Starting the simulator"
-        SimulatorStage.CONVERTING -> "Converting the app (once per build of it)"
+        SimulatorStage.CONVERTING -> "Converting the app (first launch of this build)"
         SimulatorStage.BOOTING ->
           if (mode == SimulatorMode.PAIRED) "Booting the phone and the watch"
           else "Booting the ${mode.id}"
         SimulatorStage.LIVE -> "Live"
         SimulatorStage.PAUSED -> "Paused while idle; touch to resume"
-        SimulatorStage.HIBERNATED -> "Asleep to make room; touch to wake it"
+        SimulatorStage.HIBERNATED -> "Asleep; touch to wake it where it was"
         SimulatorStage.FAILED -> failureReason ?: "Failed"
         SimulatorStage.CLOSED -> "Ended"
       },
