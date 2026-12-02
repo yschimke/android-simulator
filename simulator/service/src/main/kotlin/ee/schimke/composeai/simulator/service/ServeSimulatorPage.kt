@@ -749,6 +749,8 @@ private const val SIMULATOR_JS =
     }
     if (c.type === 'toggle') return raw === 'true' ? true : raw === 'false' ? false : undefined;
     if (c.type === 'choice') return (c.options || []).indexOf(raw) >= 0 ? raw : undefined;
+    // A text control's limit: the rc:input contract has no property for it, so the host holds it.
+    if (c.type === 'text' && c.maxLength > 0 && raw.length > c.maxLength) return undefined;
     return raw;
   }
   function setControl(device, panelId, key, value) {
@@ -779,7 +781,9 @@ private const val SIMULATOR_JS =
       let timer = 0;
       player.configureInputs({ editable: true, drafts: entry.drafts, onChange: (key, raw) => {
         const c = byKey.get(key); if (!c) return;
-        const v = typedValue(c, raw); if (v === undefined) return;
+        const v = typedValue(c, raw);
+        // Half-typed (`1.` on its way to `1.5`): drop what was queued before it, which is stale.
+        if (v === undefined) { entry.pending.delete(key); return; }
         entry.pending.set(key, v);
         clearTimeout(timer);
         timer = setTimeout(() => { const sent = Array.from(entry.pending); entry.pending.clear(); sent.forEach(([k, val]) => setControl(device, p.id, k, val)); }, 150);

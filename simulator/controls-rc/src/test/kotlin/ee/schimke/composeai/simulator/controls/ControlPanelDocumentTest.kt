@@ -133,6 +133,16 @@ class ControlPanelDocumentTest {
   }
 
   @Test
+  fun aTextEditPastItsLimitIsNotSent() {
+    val note =
+      ControlPanelDocument.controls(whs).single { it.key == "note" }
+        as ControlPanelDocument.Control.Input
+    assertEquals(20, note.maxLength)
+    assertEquals(JsonPrimitive("short"), ControlPanelDocument.typedValue(note, "short"))
+    assertNull(ControlPanelDocument.typedValue(note, "x".repeat(21)))
+  }
+
+  @Test
   fun locationIsBoundedNumberEntry() {
     val panel =
       Json.parseToJsonElement(

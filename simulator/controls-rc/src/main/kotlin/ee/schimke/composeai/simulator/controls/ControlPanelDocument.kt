@@ -39,6 +39,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * A simulator control panel, as the `controls` command and event describe it (`{id, title,
@@ -80,7 +81,11 @@ object ControlPanelDocument {
     val key: String
     val label: String
 
-    data class Input(val input: RcInputField) : Control {
+    /**
+     * [maxLength] is a `text` control's limit, which the `rc:input` contract has no property for:
+     * the host holds an edit to it ([typedValue]) rather than the input.
+     */
+    data class Input(val input: RcInputField, val maxLength: Int? = null) : Control {
       override val key: String
         get() = input.key
 
@@ -140,8 +145,14 @@ object ControlPanelDocument {
         val current = (value as? JsonPrimitive)?.contentOrNull?.takeIf { it in options }
         Control.Input(RcInputs.choice(key, label, options, current ?: options.first()))
       }
-      "text" ->
-        Control.Input(RcInputs.text(key, label, (value as? JsonPrimitive)?.contentOrNull.orEmpty()))
+      "text" -> {
+        val maxLength = (spec["maxLength"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+        val current = (value as? JsonPrimitive)?.contentOrNull.orEmpty()
+        Control.Input(
+          RcInputs.text(key, label, maxLength?.let { current.take(it) } ?: current),
+          maxLength,
+        )
+      }
       "action" -> Control.Action(key, spec.string("label") ?: key)
       else -> null
     }
@@ -207,7 +218,9 @@ object ControlPanelDocument {
       RcInput.TOGGLE -> raw.toBooleanStrictOrNull()?.let(::JsonPrimitive)
       RcInput.RANGE,
       RcInput.NUMBER -> raw.toDoubleOrNull()?.let(::JsonPrimitive)
-      else -> JsonPrimitive(raw)
+      else ->
+        if (control.maxLength != null && raw.length > control.maxLength) null
+        else JsonPrimitive(raw)
     }
   }
 
