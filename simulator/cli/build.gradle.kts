@@ -15,6 +15,7 @@ plugins {
   id("composeai.jvm-conventions")
   alias(libs.plugins.kotlin.jvm)
   alias(libs.plugins.kotlin.serialization)
+  alias(libs.plugins.compose.compiler)
   application
 }
 
@@ -66,6 +67,16 @@ dependencies {
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)
+  // The desktop Controls window: control panels as Remote Compose documents, played by rc-players'
+  // CMP player in a Swing `ComposePanel`, with Skia for every OS the distribution runs on.
+  implementation(project(":simulator-controls-rc"))
+  implementation(libs.rc.player.compose)
+  implementation(libs.jetbrains.compose.foundation)
+  runtimeOnly(libs.skiko.runtime.linux.x64)
+  runtimeOnly(libs.skiko.runtime.linux.arm64)
+  runtimeOnly(libs.skiko.runtime.macos.x64)
+  runtimeOnly(libs.skiko.runtime.macos.arm64)
+  runtimeOnly(libs.skiko.runtime.windows.x64)
   // `android-simulator mcp serve`: the `simulator_*` MCP tools, over stdio.
   implementation(libs.mcp.kotlin.sdk.server)
   implementation(libs.ktor.client.core)

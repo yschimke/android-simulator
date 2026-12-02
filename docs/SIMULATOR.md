@@ -4839,9 +4839,9 @@ com.example.sim.ExampleSdkPlugin
 
 A plugin can also give people controls for the state it simulates: a fitness SDK's step count, a
 sensor's reading, a fake server's mode. Implement `ControlPanel` and register it from
-`onSessionStart`; sim.coo.ee draws it under the device and the desktop simulator in its Controls
-window (View › Controls). Each draws the same description with its own widgets, so a plugin writes
-no UI:
+`onSessionStart`; sim.coo.ee shows it under the device and the desktop simulator in its Controls
+window (View › Controls). Each panel is a Remote Compose document, written by default from the
+panel's controls, so a plugin writes no UI:
 
 ```java
 @Override
@@ -4879,10 +4879,61 @@ public void onSessionStart(PluginSessionContext context) {
   `SensorManager` listeners and Health Services clients) is active while the app holds a Health
   Services measure or passive callback, a passive listener service, or an exercise update listener.
 - **Command:** `{"cmd":"controls"}` lists every panel (`{"panels":[{id, title, order, active,
-  controls, values}]}`); `{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":9000}`
-  or `…,"values":{"lat":51.5,"lng":-0.12}` changes values and replies with the panel. sim.coo.ee
-  lets viewers send `controls`, since each value is bounded by the panel's own spec; the raw
-  `location` command stays operator-only.
+  document, controls, values}]}`); `{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":9000}`
+  or `…,"values":{"lat":51.5,"lng":-0.12}` changes values and replies with the panel;
+  `{"cmd":"controls","op":"document","panel":"whs"}` answers with the panel's own document
+  (base64), or `null` for the generated one. sim.coo.ee lets viewers send `controls`, since each
+  value is bounded by the panel's own spec; the raw `location` command stays operator-only.
+
+#### As Remote Compose documents
+
+`:simulator-controls-rc` writes a panel's document with rc-players' Compose Multiplatform creation
+API: a column of `rc-creation-bridge` `RemoteInput`s (the `rc:input/…:v1` contract), one per
+control, and a host-action button per `action`.
+
+| control | input |
+| --- | --- |
+| `integer`, `number` with 1–10,000 steps from `min` to `max` | `rc:input/range:v1`, a slider |
+| `integer`, `number` with more (steps, a latitude) | `rc:input/number:v1`, bounded and stepped |
+| `toggle`, `choice`, `text` | `rc:input/toggle:v1`, `rc:input/choice:v1`, `rc:input/text:v1` |
+| `action` | a button firing the host action named for its key |
+
+Each input shows, and writes back to, the named string `USER:<key>`. So a document depends only
+on its panel's controls: it is captured once, and the host keeps it in step by setting those named
+values from the panel's `values` (numbers in JSON-number spelling on the step grid, toggles
+`true`/`false`). A control's value goes back as `controls` `set` once the person has finished with
+it: a number or text field when it loses focus or on Enter (so `1.` on its way to `1.5` is never
+sent, nor the field reset under someone typing), a slider, toggle or choice as it changes. An
+action's host action goes back as `set` with `true`.
+
+- **Desktop:** the Controls window plays each panel with rc-players' CMP player
+  (`RcComposePlayer` in a Swing `ComposePanel`), drawing the `rc:input` controls with its own
+  custom components (`controlInputComponents`), which send a value only once it is finished. The CLI
+  carries Compose Desktop and Skia for Linux, macOS and Windows.
+- **sim.coo.ee:** the page plays each panel with rc-players' TypeScript player, which the service
+  serves from its own origin as `/rc-player/bundle.js` (`remote-compose-player-js-dist`). The
+  service answers `controls` `document` with the generated document when the panel has none of its
+  own, capturing it once per set of controls.
+
+A plugin that wants its own layout, drawing or wording returns its document from
+`ControlPanel.document()`, read once when the panel is registered. It keeps to the same contract:
+named strings `<key>`, `RemoteInput`s keyed by control keys, host actions named for action keys.
+`:simulator-controls-rc` has the helpers to write one as a `@RemoteComposable` where the plugin is
+built, and ship the bytes as a resource:
+
+```kotlin
+val bytes =
+  ControlPanelDocument.capture(widthDp = 360, heightDp = 200) {
+    RemoteColumn {
+      RemoteText(ControlPanelDocument.value("steps"))
+      RemoteInput(RcInputs.range("heartRate", "Heart rate", 72.0, 30.0, 220.0), ControlPanelDocument.value("heartRate", "72"))
+    }
+  }
+```
+
+The plugin API itself takes bytes rather than a composable: plugins run inside the Android sandbox
+against plain Java, and capturing there would put rc-players' and Compose's classes in the app's
+process.
 
 ### Loading and managing plugins
 

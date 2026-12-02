@@ -280,6 +280,20 @@ internal class DesktopSession(
       }
   }
 
+  override fun controlDocument(panel: String): ByteArray? = runCatching {
+    val reply =
+      send(
+          buildJsonObject {
+            put("cmd", "controls")
+            put("op", "document")
+            put("panel", panel)
+          },
+        )
+        .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    (reply["document"] as? JsonPrimitive)?.contentOrNull?.let(java.util.Base64.getDecoder()::decode)
+  }
+    .getOrNull()
+
   /**
    * An agent's commands (`--control stdio`), ending as the window's close button does: when the
    * agent closes its input, the app's data is saved before the simulator ends. (Ending the input

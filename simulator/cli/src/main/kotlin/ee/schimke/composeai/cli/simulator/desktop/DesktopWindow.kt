@@ -47,6 +47,12 @@ internal interface DesktopInput {
   /** A person changed a control panel's value ([ControlsWindow]): `controls` `set`. */
   fun control(panel: String, key: String, value: kotlinx.serialization.json.JsonPrimitive) {}
 
+  /**
+   * A control panel's own Remote Compose document (`controls` `document`), or null for the one the
+   * window writes from its controls. Waits for the simulator's reply: never called on the EDT.
+   */
+  fun controlDocument(panel: String): ByteArray? = null
+
   fun closing()
 
   /** The desk clock's: the watch to ambient ([on]) or awake, as idling or a hover asks. */
@@ -158,7 +164,11 @@ internal class DesktopWindow(
 
   private val panel = FramePanel()
   private val controlPanels =
-    ControlsWindow(frame) { id, key, value -> input.control(id, key, value) }
+    ControlsWindow(
+      frame,
+      set = { id, key, value -> input.control(id, key, value) },
+      document = input::controlDocument,
+    )
   private val status = JLabel(" ")
   private val stats = FrameStats()
   @Volatile private var closed = false

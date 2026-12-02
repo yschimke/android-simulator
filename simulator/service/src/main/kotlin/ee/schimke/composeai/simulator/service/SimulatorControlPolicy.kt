@@ -434,7 +434,7 @@ object SimulatorControlPolicy {
         Spec(
           Tier.VIEWER,
           mapOf(
-            "op" to Arg.Text(4, setOf("list", "set")),
+            "op" to Arg.Text(8, setOf("list", "set", "document")),
             "panel" to CONTROL_PANEL,
             "key" to CONTROL_KEY,
             "value" to Arg.Scalar,

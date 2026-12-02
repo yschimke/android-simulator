@@ -37,8 +37,16 @@ public final class SimulatorControls {
     /** What was last reported: {@code active} and {@code values}, as a string. */
     String reported;
 
+    /** The panel's own document, base64, or null for the one the host writes. */
+    final String document;
+
     Entry(ControlPanel panel) {
       this.panel = panel;
+      byte[] bytes = panel.document();
+      this.document =
+          bytes == null || bytes.length == 0
+              ? null
+              : java.util.Base64.getEncoder().encodeToString(bytes);
       for (ControlSpec spec : panel.controls()) {
         if (specs.put(spec.key(), spec) != null) {
           throw new IllegalArgumentException(
@@ -99,6 +107,15 @@ public final class SimulatorControls {
     switch (op) {
       case "list":
         return list();
+      case "document":
+        {
+          // A panel's own Remote Compose document: fetched once by a host that plays it, rather
+          // than sent with every change.
+          String id = c.getString("panel");
+          Entry entry = panels.get(id);
+          if (entry == null) throw new IllegalArgumentException("no control panel " + id);
+          return new JSONObject().put("panel", id).put("document", entry.document == null ? JSONObject.NULL : entry.document);
+        }
       case "set":
         {
           String id = c.getString("panel");
@@ -115,7 +132,8 @@ public final class SimulatorControls {
           return new JSONObject().put("panel", describe(entry));
         }
       default:
-        throw new IllegalArgumentException("controls op must be list or set, not " + op);
+        throw new IllegalArgumentException(
+            "controls op must be list, set or document, not " + op);
     }
   }
 
@@ -200,6 +218,7 @@ public final class SimulatorControls {
         .put("title", panel.title())
         .put("order", panel.order())
         .put("active", panel.isActive())
+        .put("document", entry.document != null)
         .put("controls", controls)
         .put("values", values == null ? new JSONObject() : values);
   }
