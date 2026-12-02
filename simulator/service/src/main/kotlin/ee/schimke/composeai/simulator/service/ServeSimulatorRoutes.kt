@@ -784,6 +784,19 @@ internal fun Route.installSimulatorRoutes(
 
   // --- Pages -----------------------------------------------------------------------------------
 
+  // rc-players' TypeScript Remote Compose player, which plays the page's control panels. From this
+  // origin: the page's script policy allows nothing else.
+  val rcPlayer =
+    ServeSimulator::class.java.getResourceAsStream("/rc-player/bundle.js")?.use { it.readBytes() }
+  get("/rc-player/bundle.js") {
+    if (rcPlayer == null) {
+      call.respondText("not found", status = HttpStatusCode.NotFound)
+      return@get
+    }
+    call.response.headers.append(HttpHeaders.CacheControl, "public, max-age=3600")
+    call.respondBytes(rcPlayer, ContentType.Application.JavaScript)
+  }
+
   // The apps this visitor could start, linked to their pages; signed out, a way to sign in.
   get("/") {
     val operator = isOperator(call)
@@ -908,7 +921,14 @@ internal fun runCommand(
       reply(false, "error" to JsonPrimitive(decision.reason))
     is SimulatorControlPolicy.Decision.Allowed ->
       try {
-        reply(true, "result" to (simulator.sessions.command(session, decision) ?: JsonNull))
+        val result = simulator.sessions.command(session, decision)
+        val completed =
+          if (SimulatorControlDocuments.isDocumentRequest(decision)) {
+            SimulatorControlDocuments.complete(decision, result) {
+              simulator.sessions.command(session, it)
+            }
+          } else result
+        reply(true, "result" to (completed ?: JsonNull))
       } catch (e: SimulatorCommandException) {
         val text =
           SimulatorControlPolicy.redact(

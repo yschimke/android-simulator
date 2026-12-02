@@ -1,3 +1,4 @@
+import javax.inject.Inject
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.tasks.bundling.Compression
@@ -34,16 +35,69 @@ dependencies {
   implementation(libs.ktor.server.core)
   implementation(libs.ktor.server.cio)
   implementation(libs.ktor.server.websockets)
+  // Control panels as Remote Compose documents, written with rc-players' creation API for the
+  // page's player (below).
+  implementation(project(":simulator-controls-rc"))
 
   testImplementation(kotlin("test"))
   testImplementation(libs.okhttp)
   testImplementation(libs.ktor.server.test.host)
 }
 
+// rc-players' TypeScript Remote Compose player, which the page plays control panels with: its
+// `bundle.js`, served from this origin as `/rc-player/bundle.js`.
+val rcPlayerJs =
+  configurations.create("rcPlayerJs") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+  }
+
+dependencies {
+  rcPlayerJs(
+    variantOf(libs.rc.player.js.dist) {
+      classifier("dist")
+      artifactType("zip")
+    },
+  )
+}
+
+/** Unpacks `bundle.js` from rc-players' `-dist.zip` as `rc-player/bundle.js`, a page resource. */
+@CacheableTask
+abstract class StageRcPlayer @Inject constructor(private val archives: ArchiveOperations) :
+  DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NONE)
+  abstract val dist: ConfigurableFileCollection
+
+  @get:OutputDirectory abstract val output: DirectoryProperty
+
+  @TaskAction
+  fun stage() {
+    val bundle =
+      dist.files
+        .flatMap { archives.zipTree(it).matching { include("**/bundle.js") }.files }
+        .singleOrNull() ?: error("rc-player's dist zip has no single bundle.js: ${dist.files}")
+    val out = output.get().asFile.resolve("rc-player")
+    out.deleteRecursively()
+    out.mkdirs()
+    bundle.copyTo(out.resolve("bundle.js"))
+  }
+}
+
+val stageRcPlayer =
+  tasks.register<StageRcPlayer>("stageRcPlayer") {
+    dist.from(rcPlayerJs)
+    output.set(layout.buildDirectory.dir("generated/rc-player"))
+  }
+
+sourceSets.main { resources.srcDir(stageRcPlayer) }
+
 tasks.withType<Test>().configureEach {
   useJUnitPlatform()
   // The end-to-end test runs real simulators from a distribution named here (absent, it skips), on
   // the Java 21 named by SIMULATOR_E2E_JAVA when the build's own is older.
+  System.getProperty("controls.document.out")?.let { systemProperty("controls.document.out", it) }
   for (name in listOf("SIMULATOR_E2E_DIR", "SIMULATOR_E2E_JAVA")) {
     System.getenv(name)?.let { environment(name, it) }
   }

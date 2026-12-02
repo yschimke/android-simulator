@@ -286,6 +286,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .controls details.active{border-color:var(--accent)}
 .controls summary{cursor:pointer;display:flex;gap:8px;align-items:baseline}
 .controls summary .badge{font-size:11px;color:var(--muted)}.controls details.active summary .badge{color:var(--accent)}
+.controls .rc-stage{position:relative;margin-top:6px}.controls canvas.rc{display:block;max-width:100%}
 .controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
 .controls .row label{font-size:12px;color:var(--muted)}
 .controls .row input[type=range]{width:100%}
@@ -700,7 +701,7 @@ private const val SIMULATOR_JS =
   // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
   // Services' steps or the device's location. Each opens by itself when the app starts using it.
   const panels = new Map();
-  function controlsReset() { panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
   async function loadControls(m) {
     controlsReset();
     if (!m.commands || m.commands.indexOf('controls') < 0) return;
@@ -709,10 +710,46 @@ private const val SIMULATOR_JS =
       if (r && r.ok && r.result && Array.isArray(r.result.panels)) r.result.panels.forEach((p) => showPanel(d.device, p));
     }
   }
-  function fmt(c, v) {
-    if (v == null || v === '') return '';
-    if (c.type === 'number') { const dp = String(c.step).indexOf('.') < 0 ? 0 : String(c.step).split('.')[1].length; return Number(v).toFixed(Math.min(dp, 6)); }
+  // Each panel is a Remote Compose document, played by rc-players' TypeScript player: an
+  // rc:input per control, each showing the named value of its key. The simulator's values are
+  // set as those named values; an input a person changes, or an action they press, is sent back
+  // as `controls set`. The player is loaded the first time a panel needs it.
+  let rcPlayer = null;
+  function loadRcPlayer() {
+    if (!rcPlayer) rcPlayer = new Promise((resolve, reject) => {
+      if (window.RC && window.RC.RcdPlayer) { resolve(window.RC); return; }
+      const script = document.createElement('script');
+      script.src = '/rc-player/bundle.js';
+      script.onload = () => (window.RC && window.RC.RcdPlayer ? resolve(window.RC) : reject(new Error('no player')));
+      script.onerror = () => reject(new Error('the player did not load'));
+      document.head.appendChild(script);
+    });
+    return rcPlayer;
+  }
+  // A control's value as the string its input carries: a number on its step grid in JSON-number
+  // spelling, `true`/`false` for a toggle, text as it is.
+  function inputValue(c, v) {
+    if (v == null) return null;
+    if (c.type === 'number' || c.type === 'integer') {
+      const n = Number(v); if (!Number.isFinite(n)) return null;
+      const step = Number(c.step) > 0 ? Number(c.step) : 1, min = Number(c.min) || 0;
+      const snapped = Number((min + Math.round((n - min) / step) * step).toPrecision(12));
+      return String(snapped);
+    }
+    if (c.type === 'toggle') return v ? 'true' : 'false';
     return String(v);
+  }
+  // An input's edit as the value `controls set` takes, or undefined while it is not one (a
+  // half-typed number): the simulator checks the range again.
+  function typedValue(c, raw) {
+    if (c.type === 'number' || c.type === 'integer') {
+      if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$/.test(raw)) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= c.min && n <= c.max ? n : undefined;
+    }
+    if (c.type === 'toggle') return raw === 'true' ? true : raw === 'false' ? false : undefined;
+    if (c.type === 'choice') return (c.options || []).indexOf(raw) >= 0 ? raw : undefined;
+    return raw;
   }
   function setControl(device, panelId, key, value) {
     command('controls', { op: 'set', panel: panelId, key: key, value: value }, device).then((r) => {
@@ -720,48 +757,48 @@ private const val SIMULATOR_JS =
       else if (r && !r.ok) log('controls: ' + (r.error || 'refused'));
     });
   }
-  function buildControl(device, panelId, c, entry) {
-    const row = document.createElement('div'); row.className = 'row';
-    const id = 'ctl-' + device + '-' + panelId + '-' + c.key;
-    const label = document.createElement('label'); label.textContent = c.label + (c.unit ? ' (' + c.unit + ')' : ''); label.htmlFor = id;
-    row.appendChild(label);
-    let timer = 0;
-    const later = (fn) => { clearTimeout(timer); timer = setTimeout(fn, 150); };
-    const send = (v) => setControl(device, panelId, c.key, v);
-    let update = () => {};
-    if (c.type === 'number' || c.type === 'integer') {
-      const range = document.createElement('input'); range.type = 'range';
-      const num = document.createElement('input'); num.type = 'number'; num.id = id;
-      for (const el of [range, num]) { el.min = c.min; el.max = c.max; el.step = c.step; }
-      range.setAttribute('aria-label', c.label);
-      range.oninput = () => { num.value = fmt(c, range.value); later(() => send(Number(range.value))); };
-      num.onchange = () => { const v = Number(num.value); if (num.value !== '' && v >= c.min && v <= c.max) { range.value = v; send(v); } };
-      row.append(range, num);
-      update = (v) => { if (v == null) return; if (document.activeElement !== range && document.activeElement !== num) { range.value = v; num.value = fmt(c, v); } };
-    } else if (c.type === 'toggle') {
-      const box = document.createElement('input'); box.type = 'checkbox'; box.id = id;
-      box.onchange = () => send(box.checked);
-      row.append(box, document.createElement('span'));
-      update = (v) => { box.checked = !!v; };
-    } else if (c.type === 'choice') {
-      const sel = document.createElement('select'); sel.id = id;
-      for (const o of c.options || []) { const opt = document.createElement('option'); opt.value = o; opt.textContent = o; sel.appendChild(opt); }
-      sel.onchange = () => send(sel.value);
-      row.append(sel, document.createElement('span'));
-      update = (v) => { if (v != null && document.activeElement !== sel) sel.value = v; };
-    } else if (c.type === 'text') {
-      const t = document.createElement('input'); t.type = 'text'; t.id = id; t.maxLength = c.maxLength || 200;
-      t.onchange = () => send(t.value);
-      row.append(t, document.createElement('span'));
-      update = (v) => { if (v != null && document.activeElement !== t) t.value = v; };
-    } else if (c.type === 'action') {
-      label.textContent = '';
-      const b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = c.label;
-      b.onclick = () => send(true);
-      row.append(b, document.createElement('span'));
-    } else return null;
-    entry.updates.set(c.key, update);
-    return row;
+  function pushValues(entry, values) {
+    if (!entry.host) return;
+    for (const c of entry.controls) {
+      if (entry.pending.has(c.key)) continue;
+      const v = inputValue(c, values[c.key]);
+      // The TypeScript host names a document's user values in full: `USER:<key>`.
+      if (v != null) entry.host.set('USER:' + c.key, v);
+    }
+  }
+  async function playPanel(device, p, entry) {
+    try {
+      const RC = await loadRcPlayer();
+      const r = await command('controls', { op: 'document', panel: p.id }, device);
+      if (!r || !r.ok || !r.result || typeof r.result.document !== 'string') throw new Error((r && r.error) || 'no document');
+      const bytes = RC.base64ToArrayBuffer(r.result.document);
+      const canvas = entry.canvas;
+      const dpr = window.devicePixelRatio || 1;
+      const player = new RC.RcdPlayer(canvas);
+      const byKey = new Map(entry.controls.map((c) => [c.key, c]));
+      let timer = 0;
+      player.configureInputs({ editable: true, drafts: entry.drafts, onChange: (key, raw) => {
+        const c = byKey.get(key); if (!c) return;
+        const v = typedValue(c, raw); if (v === undefined) return;
+        entry.pending.set(key, v);
+        clearTimeout(timer);
+        timer = setTimeout(() => { const sent = Array.from(entry.pending); entry.pending.clear(); sent.forEach(([k, val]) => setControl(device, p.id, k, val)); }, 150);
+      } });
+      const doc = await player.loadFromArrayBuffer(bytes);
+      const natural = player.getNaturalSize() || { width: 360, height: 64 };
+      canvas.style.width = natural.width + 'px'; canvas.style.height = natural.height + 'px';
+      player.setDensity(dpr);
+      player.resize(Math.round(natural.width * dpr), Math.round(natural.height * dpr));
+      entry.player = player;
+      entry.host = RC.createHostApi(player);
+      entry.host.onAction('*', (_, name) => { const c = byKey.get(name); if (c && c.type === 'action') setControl(device, p.id, name, true); });
+      pushValues(entry, entry.values || {});
+      player.play();
+      void doc;
+    } catch (e) {
+      const note = document.createElement('p'); note.className = 'muted'; note.textContent = 'These controls could not be shown: ' + (e && e.message || e);
+      entry.canvas.replaceWith(note);
+    }
   }
   function showPanel(device, p) {
     if (!p || !p.id) return;
@@ -776,21 +813,19 @@ private const val SIMULATOR_JS =
       sum.append(title, badge);
       if (lane && lane.devices && lane.devices.length > 1) { const on = document.createElement('span'); on.className = 'badge'; on.textContent = device; sum.appendChild(on); }
       det.appendChild(sum);
-      entry = { det, badge, updates: new Map(), touched: false, active: null, order: p.order || 0 };
+      const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
+      const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
+      det.appendChild(stage);
+      entry = { det, badge, canvas, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
       det.addEventListener('toggle', () => { if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
-      let group = null;
-      for (const c of p.controls || []) {
-        if (c.group && c.group !== group) { group = c.group; const g = document.createElement('div'); g.className = 'group'; g.textContent = group; det.appendChild(g); }
-        const row = buildControl(device, p.id, c, entry);
-        if (row) det.appendChild(row);
-      }
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
       root.insertBefore(det, after ? after.det : null);
       root.hidden = false;
+      playPanel(device, p, entry);
     }
-    const values = p.values || {};
-    entry.updates.forEach((fn, key) => fn(values[key]));
+    entry.values = p.values || {};
+    pushValues(entry, entry.values);
     if (entry.active !== !!p.active) {
       entry.active = !!p.active;
       entry.det.classList.toggle('active', entry.active);
@@ -800,7 +835,6 @@ private const val SIMULATOR_JS =
       if (entry.active) toParent('controls', { device: device, panel: p.id, active: true });
     }
   }
-
   function size(s) {
     if (!s.w || !s.h) return;
     const maxH = Math.min(window.innerHeight - 160, s.device === 'watch' ? 360 : 720);
