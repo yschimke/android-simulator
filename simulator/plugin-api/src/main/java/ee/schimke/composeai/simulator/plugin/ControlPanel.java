@@ -61,6 +61,30 @@ public interface ControlPanel {
   }
 
   /**
+   * This panel's own Remote Compose document ({@code .rc} bytes), or {@code null} (the default) for
+   * the one the host writes from {@link #controls()}: an {@code rc:input/*:v1} input per control,
+   * played by the desktop's CMP player and sim.coo.ee's TypeScript player.
+   *
+   * <p>A plugin that wants its own layout, drawing or wording writes the document itself, usually
+   * as a {@code @RemoteComposable} captured at build time with rc-players' creation API and shipped
+   * as a resource, and keeps to the same contract so the host can drive it:
+   *
+   * <ul>
+   *   <li>each value is a named string named for its control's {@link ControlSpec#key()}, which the
+   *       host sets from {@link #values()} (numbers in JSON-number spelling, toggles {@code
+   *       true}/{@code false});
+   *   <li>an input ({@code RemoteInput}) keyed by a control's key sends its edits back, checked by
+   *       that control's {@link ControlSpec} before {@link #setValues} sees them;
+   *   <li>a host action named for an {@link ControlSpec.Type#ACTION action} control's key presses it.
+   * </ul>
+   *
+   * <p>Read once, when the panel is registered.
+   */
+  default byte[] document() {
+    return null;
+  }
+
+  /**
    * Applies a change from a host. {@code values} holds one or more control keys, each already
    * checked and normalised by {@link ControlSpec#coerce(Object)} (a {@code Double}, {@code Long},
    * {@code Boolean} or {@code String}); an {@link ControlSpec.Type#ACTION action} arrives as {@code

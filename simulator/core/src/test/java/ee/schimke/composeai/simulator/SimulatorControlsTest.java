@@ -19,7 +19,7 @@ import org.junit.Test;
 public class SimulatorControlsTest {
 
   /** A panel over two fields, as a plugin would bind its own state. */
-  static final class Steps implements ControlPanel {
+  static class Steps implements ControlPanel {
     long steps = 100;
     boolean active;
     final List<JSONObject> applied = new ArrayList<>();
@@ -164,6 +164,37 @@ public class SimulatorControlsTest {
     assertEquals(7, events.get(1).getJSONObject("panel").getJSONObject("values").getLong("steps"));
     poll();
     assertEquals(2, events.size());
+  }
+
+  @Test
+  public void aPanelCanSupplyItsOwnDocument() throws Exception {
+    JSONObject generated =
+        SimulatorControls.command(
+            new JSONObject().put("op", "document").put("panel", "steps"));
+    assertTrue(generated.isNull("document"));
+    assertFalse(
+        SimulatorControls.command(new JSONObject())
+            .getJSONArray("panels")
+            .getJSONObject(0)
+            .getBoolean("document"));
+
+    Steps own =
+        new Steps() {
+          @Override
+          public byte[] document() {
+            return new byte[] {1, 2, 3};
+          }
+        };
+    SimulatorControls.register(own);
+    assertTrue(
+        SimulatorControls.command(new JSONObject())
+            .getJSONArray("panels")
+            .getJSONObject(0)
+            .getBoolean("document"));
+    assertEquals(
+        "AQID",
+        SimulatorControls.command(new JSONObject().put("op", "document").put("panel", "steps"))
+            .getString("document"));
   }
 
   @Test

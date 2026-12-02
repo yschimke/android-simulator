@@ -180,15 +180,39 @@ object ControlPanelDocument {
     else
       java.math.BigDecimal(d).round(java.math.MathContext(12)).stripTrailingZeros().toPlainString()
 
+  /**
+   * Captures [content] as a panel document, for a plugin that supplies its own
+   * (`ControlPanel.document()`): run it where the plugin is built (a Gradle task, a test that
+   * writes the resource) and ship the bytes. Inside [content], [value] is a control's live value
+   * and `RemoteInput`s keyed by control keys send edits back, as the generated document does.
+   */
+  fun capture(
+    widthDp: Int,
+    heightDp: Int,
+    content: @Composable @RemoteComposable () -> Unit,
+  ): ByteArray = runBlocking {
+    captureCommonRemoteDocument(
+      RemoteCreationDisplayInfo(widthDp, heightDp, 160),
+      profile = PROFILE,
+      content = content,
+    )
+  }
+
+  /**
+   * The live value of the control [key], as the host sets it: a named string, in JSON-number
+   * spelling for numbers and `true`/`false` for toggles. Pass it to a `RemoteInput` keyed [key] so
+   * the input both shows and returns it, or to `RemoteText` to show it.
+   */
+  @Composable
+  fun value(key: String, initial: String = ""): RemoteString =
+    remember(key) { RemoteString.createNamedRemoteString(key, initial) }
+
   /** Captures [panel] as a document. */
   fun capture(panel: JsonObject): ByteArray {
     val title = panel.string("title") ?: panel.string("id").orEmpty()
     val controls = controls(panel)
     val height = 48 + controls.size * ROW_DP
-    val display = RemoteCreationDisplayInfo(WIDTH_DP, height, 160)
-    return runBlocking {
-      captureCommonRemoteDocument(display, profile = PROFILE) { Panel(title, controls) }
-    }
+    return capture(WIDTH_DP, height) { Panel(title, controls) }
   }
 
   @Composable
