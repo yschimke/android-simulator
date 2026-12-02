@@ -2892,6 +2892,15 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   both an app calling `addWatchFace` / `updateWatchFace` / `listWatchFaces` / `removeWatchFace` /
   `setWatchFaceAsActive` and the control channel's `watchface op:push | pushed | removePush` install
   and activate WFF watch face APKs at run time.
+- **Complication updates through the Wear SDK** (the `wear-complications` plugin, API 34+): a
+  `ComplicationDataSourceUpdateRequester` on a watch with the Wear SDK asks
+  `com.google.wear.services.complications.ComplicationsManager` for the face's active slots and
+  pushes data to them. The plugin's manager answers with the slots `watchface op:complication`
+  bound to one of the app's data sources, and an update to one of them has the host ask that source
+  again, so the face shows the new data; an update to a slot that is not active fails, as on a
+  watch. `{"cmd":"wearComplications"}` lists the active slots and what each app pushed (`type`,
+  `count` and the fields it set). Before this, Horologist's media sample stopped playback with
+  `NoClassDefFoundError` on its first track change.
 - **Dynamic Material 3 theme colors** (`--theme-from-watchface`, on by default on Wear;
   `--no-theme-from-watchface` or `watchface op:theme` to toggle) extract the active watch face's
   accent palette (from its active `ColorConfiguration` / `UserStyle` option or rendered frame),
@@ -4898,7 +4907,7 @@ public void onSessionStart(PluginSessionContext context) {
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
 `gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
-`play-core`, `play-install-referrer`.
+`play-core`, `play-install-referrer`, `wear-complications`.
 
 ## Constraints
 

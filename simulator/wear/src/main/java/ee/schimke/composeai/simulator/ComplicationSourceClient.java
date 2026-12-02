@@ -160,6 +160,7 @@ final class ComplicationSourceClient {
     providerType
         .getMethod("onComplicationActivated", int.class, int.class, IBinder.class)
         .invoke(provider, instanceId, type, manager);
+    ComplicationSlots.activated(this);
     update();
   }
 
@@ -257,6 +258,7 @@ final class ComplicationSourceClient {
   }
 
   void release() {
+    ComplicationSlots.released(this);
     if (remoteOwner != null) {
       activeRemotes.remove(remoteId);
       String owner = remoteOwner;
