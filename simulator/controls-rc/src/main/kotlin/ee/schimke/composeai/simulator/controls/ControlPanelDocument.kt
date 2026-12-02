@@ -6,9 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import ee.schimke.composeai.rccreation.bridge.ExperimentalRcCreationApi
 import ee.schimke.composeai.rccreation.bridge.RemoteInput
-import ee.schimke.composeai.rccreation.common.Profile
 import ee.schimke.composeai.rccreation.common.RcProfiles
 import ee.schimke.composeai.rccreation.compose.action.hostAction
+import ee.schimke.composeai.rccreation.compose.capture.Profile
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
@@ -27,6 +27,7 @@ import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rcplayer.protocol.RcInputField
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 import ee.schimke.composeai.rcplayer.protocol.rcInputValueIsValid
+import ee.schimke.composeai.rcplayer.protocol.requireValid
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.runBlocking
@@ -70,7 +71,7 @@ object ControlPanelDocument {
    * AndroidX's profile with its experimental operations: `RemoteInput` is a custom component
    * (`LAYOUT_CUSTOM`), which the plain AndroidX profile does not have.
    */
-  private val PROFILE: Profile =
+  private val PROFILE: ee.schimke.composeai.rccreation.common.Profile =
     Profile(profileFlags = RcProfiles.PROFILE_ANDROIDX or RcProfiles.PROFILE_EXPERIMENTAL)
 
   /** One control, read from the panel's JSON. */
@@ -78,12 +79,12 @@ object ControlPanelDocument {
     val key: String
     val label: String
 
-    data class Input(val field: RcInputField) : Control {
+    data class Input(val input: RcInputField) : Control {
       override val key: String
-        get() = field.key
+        get() = input.key
 
       override val label: String
-        get() = field.label
+        get() = input.label
     }
 
     data class Action(override val key: String, override val label: String) : Control
@@ -116,9 +117,11 @@ object ControlPanelDocument {
             ?: min.coerceAtLeast(0.0).coerceAtMost(max)
         val aligned = abs(intervals - intervals.roundToLong()) < 1e-6
         if (aligned && intervals.roundToLong() in 1..10_000) {
-          Control.Input(RcInputs.range(key, label, snap(start, min, step), min, max, step))
+          Control.Input(
+            RcInputs.range(key, label, snap(start, min, step), min, max, step).canonical(),
+          )
         } else {
-          Control.Input(RcInputs.number(key, label, start, min, max, step))
+          Control.Input(RcInputs.number(key, label, start, min, max, step).canonical())
         }
       }
       "toggle" ->
@@ -139,6 +142,10 @@ object ControlPanelDocument {
       else -> null
     }
 
+  /** This field with its number in the spelling [inputValue] gives the host, `72` not `72.0`. */
+  private fun RcInputField.canonical(): RcInputField =
+    copy(value = jsonNumber(value.toDouble())).also { it.requireValid() }
+
   private fun snap(value: Double, min: Double, step: Double): Double =
     min + ((value - min) / step).roundToLong() * step
 
@@ -149,7 +156,7 @@ object ControlPanelDocument {
   fun inputValue(control: Control, value: JsonElement?): String? {
     if (control !is Control.Input) return null
     val primitive = value as? JsonPrimitive ?: return null
-    val field = control.field
+    val field = control.input
     val text =
       when (field.kind.config) {
         ee.schimke.composeai.rcplayer.protocol.RcInput.TOGGLE ->
@@ -223,7 +230,7 @@ object ControlPanelDocument {
       for (control in controls) {
         when (control) {
           is Control.Input -> {
-            val field = control.field
+            val field = control.input
             val value =
               remember(field.key) { RemoteString.createNamedRemoteString(field.key, field.value) }
             RemoteInput(field, value, RemoteModifier.fillMaxWidth().height(ROW_DP.rdp))

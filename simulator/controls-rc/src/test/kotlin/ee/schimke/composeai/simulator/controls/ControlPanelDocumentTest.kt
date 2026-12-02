@@ -41,7 +41,7 @@ class ControlPanelDocumentTest {
       controls.map { it.key },
     )
     val configs = controls.map {
-      (it as? ControlPanelDocument.Control.Input)?.field?.kind?.config ?: "action"
+      (it as? ControlPanelDocument.Control.Input)?.input?.kind?.config ?: "action"
     }
     assertEquals(
       listOf(
@@ -55,7 +55,7 @@ class ControlPanelDocumentTest {
       ),
       configs,
     )
-    val heart = (controls[0] as ControlPanelDocument.Control.Input).field
+    val heart = (controls[0] as ControlPanelDocument.Control.Input).input
     assertEquals("Heart rate (bpm)", heart.label)
     assertEquals("72", heart.value)
   }
@@ -112,7 +112,7 @@ class ControlPanelDocumentTest {
         )
         .jsonObject
     val lat = (ControlPanelDocument.controls(panel).single() as ControlPanelDocument.Control.Input)
-    assertEquals(RcInput.NUMBER, lat.field.kind.config)
+    assertEquals(RcInput.NUMBER, lat.input.kind.config)
     assertEquals("51.5", ControlPanelDocument.inputValue(lat, JsonPrimitive(51.5)))
     assertTrue(ControlPanelDocument.capture(panel).isNotEmpty())
   }
