@@ -171,6 +171,13 @@ internal class DesktopSession(
         if (window.resizesDevice && size.width > 0 && size.height > 0) {
           resize(size.width, size.height, window.dpi)
         }
+        // The control panels there are: each shows in the Controls window, which opens by itself
+        // once the app uses one. Off this thread, which carries the reply.
+        send(buildJsonObject { put("cmd", "controls") }).whenComplete { result, _ ->
+          (result?.get("panels") as? kotlinx.serialization.json.JsonArray)?.forEach {
+            (it as? JsonObject)?.let(window::controls)
+          }
+        }
         val unavailable = blockers.filter {
           it.status == ee.schimke.composeai.cli.simulator.ApkBlockers.Status.UNAVAILABLE
         }
@@ -192,6 +199,7 @@ internal class DesktopSession(
             window.setTitle(it)
           }
       "screen" -> (json["state"] as? JsonPrimitive)?.contentOrNull?.let(window::screenState)
+      "controls" -> (json["panel"] as? JsonObject)?.let(window::controls)
       "watchface" ->
         if (
           (deskClockComplications != null || deskClockStyle != null) &&
@@ -254,6 +262,22 @@ internal class DesktopSession(
     )
 
   override fun home() = fire(buildJsonObject { put("cmd", "home") })
+
+  override fun control(panel: String, key: String, value: JsonPrimitive) {
+    send(
+        buildJsonObject {
+          put("cmd", "controls")
+          put("op", "set")
+          put("panel", panel)
+          put("key", key)
+          put("value", value)
+        },
+      )
+      .whenComplete { result, error ->
+        if (error != null) window.notice("$panel: ${error.message}")
+        else (result?.get("panel") as? JsonObject)?.let(window::controls)
+      }
+  }
 
   /**
    * An agent's commands (`--control stdio`), ending as the window's close button does: when the
@@ -569,8 +593,16 @@ internal class DesktopSession(
     private const val REPLY_MARKER = "\"id\":\"desktop-"
     private const val EVENT_MARKER = "\"event\":"
     private val INTERESTING =
-      listOf("ready", "activity", "handoff", "pick", "clipboard", "screen", "watchface").map {
-        "\"event\":\"$it\""
-      }
+      listOf(
+          "ready",
+          "activity",
+          "handoff",
+          "pick",
+          "clipboard",
+          "screen",
+          "watchface",
+          "controls",
+        )
+        .map { "\"event\":\"$it\"" }
   }
 }

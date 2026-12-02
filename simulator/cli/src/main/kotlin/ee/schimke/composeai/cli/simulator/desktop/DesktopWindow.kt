@@ -44,6 +44,9 @@ internal interface DesktopInput {
 
   fun focusGained()
 
+  /** A person changed a control panel's value ([ControlsWindow]): `controls` `set`. */
+  fun control(panel: String, key: String, value: kotlinx.serialization.json.JsonPrimitive) {}
+
   fun closing()
 
   /** The desk clock's: the watch to ambient ([on]) or awake, as idling or a hover asks. */
@@ -99,6 +102,9 @@ internal interface ShellWindow {
   /** The screen's state as the simulator reported it (`on`, `ambient`, `off`). */
   fun screenState(state: String) {}
 
+  /** A control panel as the `controls` command or event describes it; see [ControlsWindow]. */
+  fun controls(panel: kotlinx.serialization.json.JsonObject) {}
+
   /** What the window adds to the `desktop` command's answer. */
   fun describe(): Map<String, Any> = emptyMap()
 }
@@ -129,6 +135,8 @@ internal class DesktopWindow(
     get() = frame
 
   private val panel = FramePanel()
+  private val controlPanels =
+    ControlsWindow(frame) { id, key, value -> input.control(id, key, value) }
   private val status = JLabel(" ")
   private val stats = FrameStats()
   @Volatile private var closed = false
@@ -202,10 +210,13 @@ internal class DesktopWindow(
 
   override fun close() {
     closed = true
+    controlPanels.close()
     SwingUtilities.invokeLater { frame.dispose() }
   }
 
   override fun setTitle(title: String) = SwingUtilities.invokeLater { frame.title = title }
+
+  override fun controls(panel: kotlinx.serialization.json.JsonObject) = controlPanels.update(panel)
 
   /** A message for the status line, shown for a few seconds. */
   override fun notice(message: String) = SwingUtilities.invokeLater {
@@ -254,6 +265,12 @@ internal class DesktopWindow(
     javax.swing.JMenuBar().apply {
       add(
         javax.swing.JMenu("View").apply {
+          add(
+            javax.swing.JMenuItem("Controls").apply {
+              toolTipText = "The app's simulated sensors and services: steps, location, …"
+              addActionListener { controlPanels.toggle() }
+            },
+          )
           add(
             javax.swing.JCheckBoxMenuItem("Frame stats").apply {
               addActionListener {

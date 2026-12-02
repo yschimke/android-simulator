@@ -136,6 +136,44 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `viewers change control panel values, bounded in shape`() {
+    val one =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":1200}"""),
+      )
+    assertEquals(
+      obj("""{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":1200.0}"""),
+      one.command,
+    )
+    val many =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"controls","op":"set","panel":"location","values":{"lat":51.5,"lng":-0.1}}""",
+        ),
+      )
+    assertEquals(obj("""{"lat":51.5,"lng":-0.1}"""), many.command["values"])
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"controls","op":"set","panel":"p","key":"on","value":true}"""),
+    )
+    assertIs<Decision.Allowed>(check("""{"cmd":"controls"}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"controls","op":"remove"}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"controls","panel":"../x"}"""))
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"controls","op":"set","panel":"p","value":{"a":1}}"""),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"controls","op":"set","panel":"p","values":{"bad key":1}}"""),
+    )
+    val shown =
+      SimulatorControlPolicy.event(
+        obj("""{"event":"controls","panel":{"id":"whs","active":true},"extra":1}"""),
+        Tier.VIEWER,
+        emptyList(),
+      )
+    assertEquals(obj("""{"event":"controls","panel":{"id":"whs","active":true}}"""), shown)
+  }
+
+  @Test
   fun `viewers see only listed events and fields`() {
     val roots = listOf("/srv")
     assertNull(

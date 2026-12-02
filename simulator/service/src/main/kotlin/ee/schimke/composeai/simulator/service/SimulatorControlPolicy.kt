@@ -134,6 +134,12 @@ object SimulatorControlPolicy {
       }
     }
 
+    /** A number, a flag or short text: one control's value, which the simulator range-checks. */
+    data object Scalar : Arg {
+      override fun check(value: JsonElement): JsonElement? =
+        Num(-1e12, 1e12).check(value) ?: Flag.check(value) ?: Text(200).check(value)
+    }
+
     data class Obj(val fields: Map<String, Arg>) : Arg {
       override fun check(value: JsonElement): JsonElement? {
         val obj = value as? JsonObject ?: return null
@@ -314,6 +320,11 @@ object SimulatorControlPolicy {
       "policy" to Arg.Text(6, setOf("accept", "reject", "ask")),
     )
 
+  /** A control panel's id and a control's key, as `ControlPanel` and `ControlSpec` define them. */
+  private val CONTROL_PANEL = Arg.Matching(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}"), 40)
+  private val CONTROL_KEY_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,39}")
+  private val CONTROL_KEY = Arg.Matching(CONTROL_KEY_PATTERN, 40)
+
   private val SPECS: Map<String, Spec> =
     mapOf(
       // Input, as a person gives it.
@@ -411,6 +422,19 @@ object SimulatorControlPolicy {
         Spec(
           Tier.VIEWER,
           mapOf("volume" to Arg.Whole(0, 30), "mute" to Arg.Flag),
+        ),
+      // A plugin's control panel (steps, heart rate, location, …): the values it offers a person to
+      // change, each checked again by the simulator against the panel's own ranges.
+      "controls" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "op" to Arg.Text(4, setOf("list", "set")),
+            "panel" to CONTROL_PANEL,
+            "key" to CONTROL_KEY,
+            "value" to Arg.Scalar,
+            "values" to Arg.MapOf(CONTROL_KEY_PATTERN, Arg.Scalar, 16),
+          ),
         ),
       // App and device state: an operator's, or an agent's testing the app.
       "notification" to
@@ -628,6 +652,7 @@ object SimulatorControlPolicy {
       "tile" to setOf("state", "component"),
       "service" to setOf("state", "service"),
       "datalayer" to setOf("kind", "path", "type"),
+      "controls" to setOf("panel"),
     )
 
   /** [event] as [tier] may see it, or null when it is not shown. */

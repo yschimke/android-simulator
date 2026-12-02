@@ -259,6 +259,9 @@ public final class Session {
     this.logcat = new Logcat(protocol);
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
+    // Control panels (location, Health Services, plugins') are this session's: start empty.
+    SimulatorControls.reset();
+    SimulatorControls.register(new LocationControls(app, state));
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
     if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
@@ -274,6 +277,10 @@ public final class Session {
       new WatchState(app, navigator, this.fallbackSystemData);
     } else {
       this.fallbackSystemData = null;
+    }
+    // A watch's heart rate and daily totals, beside its Health Services.
+    if (WearHealthServices.current() != null && WatchState.current() != null) {
+      SimulatorControls.register(new HealthControls());
     }
     this.screen = new ScreenPower(app, navigator, protocol, wear);
     this.widgets = new WidgetHost(app, navigator, protocol);
@@ -484,6 +491,7 @@ public final class Session {
     prompts.cycle();
     background.cycle();
     plugins.onCycle();
+    SimulatorControls.poll(protocol);
     overlay.round(FormFactor.isRound());
     android.util.DisplayMetrics metrics = app.getResources().getDisplayMetrics();
     WindowZoom.installMain(metrics.widthPixels, metrics.heightPixels);
@@ -717,6 +725,7 @@ public final class Session {
 
   private boolean changesUi(String name) {
     if (plugins.changesUi(name)
+        || "controls".equals(name)
         || DeviceDisplay.changesUi(name)
         || DeviceState.changesUi(name)
         || Displays.changesUi(name)
@@ -913,6 +922,8 @@ public final class Session {
         return SystemImageProfile.current().describe(Build.VERSION.SDK_INT);
       case "plugins":
         return plugins.describe();
+      case "controls":
+        return SimulatorControls.command(c);
       case "http":
         return HttpInspector.command(c);
       case "audio":

@@ -211,6 +211,17 @@ final class WearHealthServices {
     active = null;
   }
 
+  /**
+   * Whether the app is using Health Services now: a measure or passive callback, a passive
+   * listener service, or an exercise update listener is registered.
+   */
+  boolean inUse() {
+    return measureBinder.callbackCount() > 0
+        || passiveBinder.callbackCount() > 0
+        || passiveBinder.serviceCount() > 0
+        || !exerciseBinder.listeners.isEmpty();
+  }
+
   IBinder exerciseBinder() {
     return exerciseBinder;
   }

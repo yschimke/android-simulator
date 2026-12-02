@@ -3,6 +3,7 @@ package ee.schimke.composeai.simulator.plugin;
 import android.app.Activity;
 import android.content.Intent;
 import android.location.Location;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.json.JSONObject;
 
@@ -26,4 +27,17 @@ public interface PluginSessionContext extends PluginStartupContext {
 
   /** Registers an observer notified whenever the simulated device receives a location fix. */
   void addLocationObserver(Consumer<Location> observer);
+
+  /**
+   * Publishes {@code panel} to sim.coo.ee, the desktop simulator and other control-channel clients
+   * as a set of user-facing controls. See {@link ControlPanel}. Registering a second panel with the
+   * same {@link ControlPanel#id()} replaces the first.
+   */
+  void addControlPanel(ControlPanel panel);
+
+  /**
+   * Registers a signal that the app is using location right now (for example a fused location
+   * request or a geofence), so the built-in {@code location} control panel shows as active.
+   */
+  void addLocationUsage(BooleanSupplier inUse);
 }

@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.location.Location;
 import android.os.Build;
+import ee.schimke.composeai.simulator.plugin.ControlPanel;
 import ee.schimke.composeai.simulator.plugin.IntentSenderHandler;
 import ee.schimke.composeai.simulator.plugin.PersistentStore;
 import ee.schimke.composeai.simulator.plugin.PluginEnvironment;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -291,6 +293,16 @@ final class SimulatorPluginHost {
     @Override
     public void addLocationObserver(Consumer<Location> observer) {
       SimulatorHooks.addLocationObserver(observer);
+    }
+
+    @Override
+    public void addControlPanel(ControlPanel panel) {
+      SimulatorControls.register(Objects.requireNonNull(panel, "panel"));
+    }
+
+    @Override
+    public void addLocationUsage(BooleanSupplier inUse) {
+      SimulatorControls.addLocationUsage(inUse);
     }
   }
 }

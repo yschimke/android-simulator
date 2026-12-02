@@ -325,6 +325,18 @@ public final class GmsLocation {
     return instance;
   }
 
+  /**
+   * Whether the app is asking for location now: fused location updates, a pending current-location
+   * request or a geofence.
+   */
+  public boolean inUse() {
+    return !locationCallbacks.isEmpty()
+        || !locationListeners.isEmpty()
+        || !locationPendingIntents.isEmpty()
+        || !pendingCurrentLocations.isEmpty()
+        || !geofences.isEmpty();
+  }
+
   public static GmsLocation current() {
     return active;
   }
