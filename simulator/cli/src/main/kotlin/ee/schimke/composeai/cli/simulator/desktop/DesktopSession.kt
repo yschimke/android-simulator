@@ -171,6 +171,7 @@ internal class DesktopSession(
         if (window.resizesDevice && size.width > 0 && size.height > 0) {
           resize(size.width, size.height, window.dpi)
         }
+        readDisplay()
         // The control panels there are: each shows in the Controls window, which opens by itself
         // once the app uses one. Off this thread, which carries the reply.
         send(buildJsonObject { put("cmd", "controls") }).whenComplete { result, _ ->
@@ -302,7 +303,9 @@ internal class DesktopSession(
    * The `desktop` control command: the window's frame stats, where its panel is on the screen, and
    * the profile; `size` (`widthDp`, `heightDp`) sizes the window as dragging its edge does, `save`
    * starts saving the app's data (the next answer's `lastSave` says how it went), `sync` copies
-   * saved documents out now, and `close` closes the window as its close button does.
+   * saved documents out now, and `close` closes the window as its close button does. `screenshot`
+   * saves the screen as a PNG (`screenshot` in the answer is its path), and `record` starts
+   * (`true`) or stops (`false`) a recording (`recording` is its path), as the Device menu does.
    */
   fun command(json: JsonObject): JsonObject {
     if (json["close"]?.jsonPrimitive?.booleanOrNull == true) {
@@ -346,7 +349,19 @@ internal class DesktopSession(
     val saving = json["save"]?.jsonPrimitive?.booleanOrNull == true && profile != null
     if (saving) saver.execute(::save)
     if (json["sync"]?.jsonPrimitive?.booleanOrNull == true) broker.syncMirrors()
+    val screenshot =
+      if (json["screenshot"]?.jsonPrimitive?.booleanOrNull == true) {
+        window.saveScreenshot() ?: throw IllegalStateException("there is no frame to save yet")
+      } else null
+    val recording =
+      when (json["record"]?.jsonPrimitive?.booleanOrNull) {
+        true -> window.startRecording() ?: throw IllegalStateException("could not start recording")
+        false -> window.stopRecording()
+        null -> null
+      }
     return buildJsonObject {
+      screenshot?.let { put("screenshot", it.path) }
+      recording?.let { put("recording", it.path) }
       for ((key, value) in window.stats()) {
         when (value) {
           is Number -> put(key, JsonPrimitive(value))
@@ -492,6 +507,32 @@ internal class DesktopSession(
         put("density", "${dpi}dpi")
       },
     )
+  }
+
+  override fun nightMode(on: Boolean) =
+    fire(
+      buildJsonObject {
+        put("cmd", "uimode")
+        put("night", if (on) "yes" else "no")
+      },
+    )
+
+  override fun fontScale(scale: Double) =
+    fire(
+      buildJsonObject {
+        put("cmd", "fontScale")
+        put("value", scale)
+      },
+    )
+
+  /** The device's dark theme and font size, for the window's menus. */
+  private fun readDisplay() {
+    send(buildJsonObject { put("cmd", "display") }).whenComplete { result, _ ->
+      result ?: return@whenComplete
+      val night = result["night"]?.jsonPrimitive?.booleanOrNull ?: return@whenComplete
+      val scale = result["fontScale"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 1.0
+      window.displaySettings(night, scale)
+    }
   }
 
   override fun focusGained() {

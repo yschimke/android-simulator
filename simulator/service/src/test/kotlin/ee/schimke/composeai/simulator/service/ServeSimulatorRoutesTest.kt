@@ -436,6 +436,13 @@ class ServeSimulatorRoutesTest {
     assertContains(page, "Signed in as someone")
     assertContains(page, """<a href="/simulator/demo"><strong>Demo &lt;app&gt;</strong></a>""")
     assertContains(page, "phone · watch · paired")
+    for ((mode, label) in listOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")) {
+      assertContains(
+        page,
+        """<a class="button" href="/simulator/demo?mode=$mode&amp;run=1">$label</a>""",
+        message = "a launch button per mode",
+      )
+    }
     assertContains(page, "<p>A &amp; B</p>")
     assertContains(page, """fetch("/auth/github/logout?return=%2F"""")
     assertFalse(page.contains("Sign in with GitHub"))
@@ -451,6 +458,44 @@ class ServeSimulatorRoutesTest {
     assertFalse(page.contains("/simulator/demo"))
     assertFalse(page.contains("sim-signout"), "no sign-in configured: no sign-out button")
     assertContains(call("/", admin = true).second, """href="/simulator/demo"""")
+  }
+
+  @Test
+  fun `the index groups apps by repository, others last, each repository with a favourite star`() {
+    start()
+    registerPair("""{"label":"Demo","repository":"Example/Samples"}""")
+    val other = """{"label":"Loose"}""".toByteArray()
+    assertEquals(200, call("/admin/simulator/apps/loose", "PUT", other, admin = true).first)
+    assertEquals(
+      200,
+      call(
+          "/admin/simulator/apps/loose/apks/phone",
+          "PUT",
+          SimulatorFixtures.phoneApk(),
+          admin = true,
+        )
+        .first,
+    )
+    val page = call("/", admin = true).second
+    val repo = page.indexOf("""<section class="repo" data-repo="example/samples">""")
+    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps</h2>""")
+    assertTrue(repo >= 0 && others > repo, "the repository's group, then other apps")
+    assertContains(page, """aria-label="Favourite Example/Samples"""")
+    assertContains(page, """<a href="https://github.com/Example/Samples">Example/Samples</a>""")
+    assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
+    assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
+    assertContains(page, "sim-favourites")
+    val listed = Json.parseToJsonElement(call("$SIMULATOR_API/apps", admin = true).second).jsonArray
+    assertEquals(
+      "Example/Samples",
+      listed
+        .first { it.jsonObject["appId"]!!.jsonPrimitive.content == "demo" }
+        .jsonObject["repository"]!!
+        .jsonPrimitive
+        .content,
+    )
+    val bad = """{"repository":"not a repo"}""".toByteArray()
+    assertEquals(400, call("/admin/simulator/apps/demo", "PUT", bad, admin = true).first)
   }
 
   @Test

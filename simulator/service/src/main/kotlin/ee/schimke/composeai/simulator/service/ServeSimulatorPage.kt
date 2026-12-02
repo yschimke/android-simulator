@@ -57,6 +57,14 @@ internal fun simulatorViewerBody(
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button">Run</button>
     <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
+    <span id="sim-tools" class="tools" hidden>
+      <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
+      <button id="sim-record" type="button" aria-pressed="false" title="Record the screen as a video">Record</button>
+      <span id="sim-display" class="display" hidden>
+        <label>Theme <select id="sim-theme"><option value="no">Light</option><option value="yes">Dark</option></select></label>
+        <label>Font <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>
+      </span>
+    </span>
     <button id="sim-stop" type="button" hidden>End</button>
     <span id="sim-remaining" class="muted"></span>
   </header>
@@ -109,29 +117,11 @@ internal fun simulatorIndexBody(
   val list =
     when {
       apps == null -> """<p class="message">This server does not run the simulator.</p>"""
-      apps.isNotEmpty() ->
-        apps.joinToString("", """<ul class="apps">""", "</ul>") { app ->
-          val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
-          """<li><a href="/simulator/${html(app.appId)}"><strong>${html(app.label)}</strong></a>""" +
-            """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$description</li>"""
-        }
-      builds.isNotEmpty() -> ""
+      apps.isNotEmpty() || builds.isNotEmpty() -> simulatorRepoGroups(apps, builds)
       viewer == null && signIn != null ->
         """<p class="message">Sign in to see the apps you can run.</p>"""
       else -> """<p class="message">There are no apps you can run yet.</p>"""
     }
-  val buildsSection =
-    if (builds.isEmpty()) ""
-    else
-      builds.joinToString(
-        separator = "",
-        prefix = """<h2>Pull request builds</h2><ul class="apps">""",
-        postfix = "</ul>",
-      ) { b ->
-        val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
-        """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
-          """<span class="muted">${html(b.modes.joinToString(" · "))} · by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
-      }
   // A JSON POST: this service refuses a form post that carries the session cookie.
   val signOut =
     if (viewer == null || signIn == null) ""
@@ -144,9 +134,103 @@ internal fun simulatorIndexBody(
 <main class="sim page">
   <header class="bar"><strong>Android simulator</strong>$account</header>
   $list
-  $buildsSection
 </main>$signOut"""
 }
+
+/**
+ * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
+ * known repository last under "Other apps". Each repository can be starred; the visitor's stars are
+ * kept in this browser (`localStorage`) and move those repositories to the top.
+ */
+private fun simulatorRepoGroups(
+  apps: List<SimulatorAppSummaryV1>,
+  builds: List<SimulatorBuildRecord>,
+): String {
+  class Group(val name: String?) {
+    val apps = mutableListOf<SimulatorAppSummaryV1>()
+    val builds = mutableListOf<SimulatorBuildRecord>()
+  }
+  val groups = linkedMapOf<String, Group>()
+  fun group(repository: String?): Group {
+    val key = repository?.lowercase().orEmpty()
+    return groups.getOrPut(key) { Group(repository) }
+  }
+  apps.forEach { group(it.repository).apps += it }
+  builds.forEach { group(it.project).builds += it }
+  val sorted = groups.entries.sortedWith(compareBy({ it.key.isEmpty() }, { it.key }))
+  val sections =
+    sorted.joinToString("") { (key, g) ->
+      val heading =
+        if (g.name == null) """<h2>Other apps</h2>"""
+        else
+          """<h2><button class="fav" type="button" aria-pressed="false" """ +
+            """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>""" +
+            """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a></h2>"""
+      val appItems = g.apps.joinToString("", transform = ::simulatorAppItem)
+      val buildItems =
+        g.builds.joinToString("") { b ->
+          val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
+          """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
+            """<span class="muted">${html(b.modes.joinToString(" · "))} · pull request build""" +
+            """ by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
+        }
+      """<section class="repo" data-repo="${html(key)}">$heading""" +
+        """<ul class="apps">$appItems$buildItems</ul></section>"""
+    }
+  return """<div id="sim-repos">$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
+}
+
+/** One app on the index: its page, its modes, a launch button per mode, and its description. */
+private fun simulatorAppItem(app: SimulatorAppSummaryV1): String {
+  val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
+  val path = "/simulator/${html(app.appId)}"
+  // One button per mode the app has, each starting a session straight away.
+  val launch =
+    app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
+      """<a class="button" href="$path?mode=${html(mode)}&amp;run=1">""" +
+        "${html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)}</a>"
+    }
+  return """<li><a href="$path"><strong>${html(app.label)}</strong></a>""" +
+    """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$launch$description</li>"""
+}
+
+/**
+ * Stars on the index: the starred repositories (`sim-favourites` in `localStorage`, a JSON array of
+ * lower-case `owner/repo`) go first, in the order they were starred; the rest keep the server's.
+ */
+private const val SIMULATOR_FAVOURITES_JS =
+  """
+(() => {
+  const KEY = 'sim-favourites';
+  const root = document.getElementById('sim-repos');
+  const sections = Array.from(root.querySelectorAll('section.repo'));
+  let favs = [];
+  try { favs = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) {}
+  if (!Array.isArray(favs)) favs = [];
+  function render() {
+    sections.forEach((s) => {
+      const b = s.querySelector('button.fav'); if (!b) return;
+      const on = favs.includes(s.dataset.repo);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '★' : '☆';
+      b.title = on ? 'Unfavourite' : 'Favourite';
+    });
+    const rank = (s) => { const i = favs.indexOf(s.dataset.repo); return i < 0 ? favs.length + sections.indexOf(s) : i; };
+    sections.slice().sort((a, b) => rank(a) - rank(b)).forEach((s) => root.appendChild(s));
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button.fav'); if (!b) return;
+    const repo = b.closest('section.repo').dataset.repo;
+    favs = favs.includes(repo) ? favs.filter((r) => r !== repo) : favs.concat([repo]);
+    try { localStorage.setItem(KEY, JSON.stringify(favs)); } catch (_) {}
+    render();
+  });
+  render();
+})();
+"""
+
+/** The index's launch button label for each device mode. */
+private val SIMULATOR_MODE_BUTTONS =
+  mapOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")
 
 /** [text] as a JavaScript string literal that cannot close its `<script>` element. */
 private fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
@@ -175,6 +259,11 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .audio-btn.sounding .eq i{background:var(--accent);opacity:.72}
 .audio-btn.on.sounding .eq i{opacity:.95}
 @media (prefers-reduced-motion:reduce){.audio-btn .eq i{transition:none}}
+.tools{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools[hidden],.display[hidden]{display:none}
+.display{display:inline-flex;gap:8px;align-items:center}
+.display label{display:inline-flex;gap:4px;align-items:center;color:var(--muted);font-size:12px}
+#sim-record.on{color:#fff;background:#d93025;border-color:#d93025}
 .muted{color:var(--muted);font-size:12px}
 .stage{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px;margin-bottom:12px}
 .stage progress{width:100%;height:8px}
@@ -209,6 +298,11 @@ a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .apps li{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .apps li a{text-decoration:none;font-size:15px}.apps li p{flex-basis:100%;margin:0}
+.apps .launch{display:flex;gap:6px;margin-left:auto}.apps .launch a.button{font-size:13px;padding:4px 10px}
+.repo{margin-bottom:16px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
+.repo h2 a{color:var(--fg);text-decoration:none}.repo h2 a:hover{color:var(--accent)}
+.repo button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
+.repo button.fav[aria-pressed=true]{color:#e8a400}
 """
 
 /**
@@ -404,6 +498,8 @@ private const val SIMULATOR_JS =
   }
 
   async function start() {
+    // One launch at a time: Run, `?run=1` and an embed's start can race while the app is discovered.
+    if (session || ${'$'}('sim-start').disabled) return;
     say(''); ${'$'}('sim-start').disabled = true;
     const mode = ${'$'}('sim-mode').value || params.get('mode') || undefined;
     const version = ${'$'}('sim-version').value || params.get('version') || undefined;
@@ -473,7 +569,7 @@ private const val SIMULATOR_JS =
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
+    ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-tools').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
     ${'$'}('sim-stage').hidden = false;
     connect();
   }
@@ -560,7 +656,7 @@ private const val SIMULATOR_JS =
         toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
         break;
       }
-      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); initDisplay(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
         onAudioPacket(m, view);
@@ -832,6 +928,140 @@ private const val SIMULATOR_JS =
     });
   }
 
+  // ---- screenshots, recordings and display settings ------------------------------------------
+  // All of it in this browser: a screenshot is the frame already on the canvas, at the device's own
+  // pixels, and a recording is the canvases as MediaRecorder sees them. Nothing goes to the server.
+
+  const stamp = () => new Date().toISOString().replace(/\.\d+Z${'$'}/, '').replace(/[-:]/g, '').replace('T', '-');
+  const fileStem = () => String(cfg.appId).replace(/[^A-Za-z0-9._-]+/g, '_') + '-';
+
+  function download(href, name) {
+    const a = document.createElement('a'); a.href = href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    download(url, name);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  // One PNG a device, each at its own resolution.
+  function screenshot() {
+    const when = stamp();
+    screens.forEach((s) => {
+      const name = fileStem() + (screens.size > 1 ? s.device + '-' : '') + when + '.png';
+      if (s.canvas) {
+        if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
+        s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
+      } else if (s.img && s.img.src) {
+        download(s.img.src, name);
+      }
+    });
+    log('screenshot saved');
+  }
+
+  let recorder = null, recordTimer = 0, recordRaf = 0, recordStarted = 0;
+  const RECORD_MAX_MS = 10 * 60 * 1000;
+  const RECORD_GAP = 24;
+
+  function recordType() {
+    if (typeof MediaRecorder !== 'function') return null;
+    const types = ['video/mp4;codecs=avc1', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+    return types.find((t) => MediaRecorder.isTypeSupported(t)) || null;
+  }
+
+  // Every device side by side on one canvas, so a paired session records as one video.
+  function composeFrame(out, octx) {
+    const list = Array.from(screens.values()).filter((s) => s.canvas && s.canvas.width);
+    if (!list.length) return;
+    const h = Math.max.apply(null, list.map((s) => s.canvas.height));
+    const w = list.reduce((sum, s) => sum + s.canvas.width, 0) + RECORD_GAP * (list.length - 1);
+    // Even sizes: H.264 needs them.
+    const ew = w + (w % 2), eh = h + (h % 2);
+    if (out.width !== ew || out.height !== eh) { out.width = ew; out.height = eh; }
+    octx.fillStyle = '#000'; octx.fillRect(0, 0, ew, eh);
+    let x = 0;
+    for (const s of list) {
+      octx.drawImage(s.canvas, x, Math.round((h - s.canvas.height) / 2));
+      x += s.canvas.width + RECORD_GAP;
+    }
+  }
+
+  function startRecording() {
+    const type = recordType();
+    if (!type || !canBitmap || typeof HTMLCanvasElement.prototype.captureStream !== 'function') {
+      say('This browser cannot record video.'); return;
+    }
+    const out = document.createElement('canvas');
+    const octx = out.getContext('2d');
+    composeFrame(out, octx);
+    let seen = '';
+    const loop = () => {
+      const key = Array.from(screens.values()).map((s) => s.drawnSeq || 0).join(',');
+      if (key !== seen) { seen = key; composeFrame(out, octx); }
+      recordRaf = requestAnimationFrame(loop);
+    };
+    let rec;
+    try { rec = new MediaRecorder(out.captureStream(30), { mimeType: type, videoBitsPerSecond: 8000000 }); }
+    catch (e) { say('Could not start recording: ' + e.message); return; }
+    // Each recording's own: a stopped one may still be emitting its last chunks when the next starts.
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      const ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+      if (chunks.length) saveBlob(new Blob(chunks, { type: type.split(';')[0] }), fileStem() + stamp() + '.' + ext);
+      log('recording saved');
+    };
+    rec.start(1000);
+    recorder = rec; recordStarted = Date.now();
+    loop();
+    const btn = ${'$'}('sim-record');
+    btn.classList.add('on'); btn.setAttribute('aria-pressed', 'true'); btn.title = 'Stop recording and save the video';
+    const tick = () => {
+      const left = Date.now() - recordStarted;
+      if (left >= RECORD_MAX_MS) { stopRecording(); return; }
+      const sec = Math.floor(left / 1000);
+      btn.textContent = '■ ' + Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    };
+    tick(); recordTimer = setInterval(tick, 500);
+  }
+
+  function stopRecording() {
+    if (!recorder) return;
+    const rec = recorder; recorder = null;
+    cancelAnimationFrame(recordRaf); clearInterval(recordTimer);
+    try { if (rec.state !== 'inactive') rec.stop(); } catch (_) {}
+    const btn = ${'$'}('sim-record');
+    btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Record'; btn.title = 'Record the screen as a video';
+  }
+
+  // The theme and font size the device has, read once it is up; a change goes to every device.
+  async function initDisplay(m) {
+    const allowed = new Set(m.commands);
+    const wrap = ${'$'}('sim-display');
+    ${'$'}('sim-theme').parentElement.hidden = !allowed.has('uimode');
+    ${'$'}('sim-font').parentElement.hidden = !allowed.has('fontScale');
+    wrap.hidden = !allowed.has('uimode') && !allowed.has('fontScale');
+    if (wrap.hidden || !allowed.has('display')) return;
+    const r = await command('display', {}, m.devices[0] && m.devices[0].device);
+    if (!r || !r.ok || !r.result) return;
+    ${'$'}('sim-theme').value = r.result.night ? 'yes' : 'no';
+    const scale = Number(r.result.fontScale) || 1;
+    const font = ${'$'}('sim-font');
+    let best = font.options[0];
+    for (const o of font.options) if (Math.abs(Number(o.value) - scale) < Math.abs(Number(best.value) - scale)) best = o;
+    font.value = best.value;
+  }
+
+  async function displayAll(cmd, args) {
+    for (const device of screens.keys()) {
+      const r = await command(cmd, args, device);
+      if (r && !r.ok) log('error: ' + cmd + ': ' + (r.error || ''));
+    }
+    setTimeout(() => send({ type: 'requestFrame' }), 300);
+  }
+
   let timer = 0;
   function countdown(ms) {
     const until = Date.now() + ms; clearInterval(timer);
@@ -850,6 +1080,7 @@ private const val SIMULATOR_JS =
     controlsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;
     ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     ${'$'}('sim-start').textContent = 'Run again'; ${'$'}('sim-stage').hidden = true;
     setModes(Array.from(${'$'}('sim-mode').options).map((o) => o.value));
@@ -881,6 +1112,10 @@ private const val SIMULATOR_JS =
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;
   ${'$'}('sim-stop').onclick = stop;
+  ${'$'}('sim-shot').onclick = screenshot;
+  ${'$'}('sim-record').onclick = () => (recorder ? stopRecording() : startRecording());
+  ${'$'}('sim-theme').onchange = (e) => displayAll('uimode', { night: e.target.value });
+  ${'$'}('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) });
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
   // when it is one of the app's listed origins. The server applies the viewer's command policy.
@@ -897,8 +1132,17 @@ private const val SIMULATOR_JS =
     }
   });
 
-  discover();
-  resumeLaunch();
+  // `?run=1` (the index's launch buttons) starts the app once discovered, unless a session is being
+  // resumed. It is dropped from the address first, so a reload after the session ends does not
+  // start another.
+  (async () => {
+    await discover();
+    const resumed = await resumeLaunch();
+    if (params.get('run') !== '1' || cfg.embed) return;
+    params.delete('run');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+    if (!resumed) start();
+  })();
   toParent('ready', { appId: cfg.appId, modes: cfg.modes });
 })();
 """

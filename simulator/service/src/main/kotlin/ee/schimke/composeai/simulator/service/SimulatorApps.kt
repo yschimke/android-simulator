@@ -49,6 +49,11 @@ data class SimulatorAppConfig(
   val label: String? = null,
   val description: String? = null,
   /**
+   * The GitHub repository the app comes from (`owner/repo`): the index groups apps by it. Null
+   * falls back to [release]'s repository; an app with neither is listed under "Other apps".
+   */
+  val repository: String? = null,
+  /**
    * Who may start a session on this server's own page and API: [ACCESS_OPERATOR] (the admin token)
    * or [ACCESS_SIGNED_IN] (any signed-in account). Embeds are governed by [embed] alone.
    */
@@ -94,6 +99,9 @@ data class SimulatorAppConfig(
     }
     if ((label?.length ?: 0) > 80) return "label is longer than 80 characters"
     if ((description?.length ?: 0) > 500) return "description is longer than 500 characters"
+    if (repository != null && !SimulatorReleaseSource.REPOSITORY.matches(repository)) {
+      return "repository must be a GitHub owner/repo"
+    }
     if (access !in ACCESS_LEVELS) return "access must be one of $ACCESS_LEVELS"
     if (network !in NETWORK_MODES) return "network must be one of $NETWORK_MODES"
     if (allowHosts.size > MAX_ALLOW_HOSTS)
@@ -230,7 +238,7 @@ data class SimulatorReleaseSource(
 
   companion object {
     const val MAX_VERSIONS = 10
-    private val REPOSITORY = Regex("""[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}""")
+    internal val REPOSITORY = Regex("""[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}""")
     private val ASSET = Regex("""([A-Za-z0-9._+-]|\{version\}|\{tag\}){1,120}\.apk""")
 
     /** [pattern] for the release tagged [tag]. */
@@ -655,6 +663,9 @@ class SimulatorAppRegistry(
 
   companion object {
     const val MAX_APK_BYTES: Long = 512L * 1024 * 1024
+
+    /** Far above any real binary `AndroidManifest.xml`; see [inspectApk]. */
+    internal const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
     private const val CONFIG_FILE = "config.json"
     private const val APK_DIR = "apks"
     private const val VERSIONS_DIR = "versions"
@@ -698,7 +709,11 @@ class SimulatorAppRegistry(
             !it.isDirectory && it.name.startsWith("classes") && it.name.endsWith(".dex")
           }
         if (!hasDex) return null
-        val bytes = zip.getInputStream(manifest).readBytes()
+        // Read with a cap: the entry's declared size can lie, and a highly compressed manifest
+        // would
+        // otherwise inflate into this process's heap.
+        val bytes = zip.getInputStream(manifest).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
+        if (bytes.size > MAX_MANIFEST_BYTES) return null
         if (!ApkManifest.isBinaryXml(bytes)) return null
         val pkg = ApkManifest.readBinaryXmlPackageName(bytes)?.takeIf { it.isNotBlank() }
         ApkInfo(

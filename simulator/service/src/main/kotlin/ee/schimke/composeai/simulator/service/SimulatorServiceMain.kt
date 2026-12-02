@@ -124,7 +124,7 @@ private constructor(
     // the visitor. Machine clients (a header credential, or no Origin and no Sec-Fetch-Site) are
     // unaffected.
     application.intercept(ApplicationCallPipeline.Plugins) {
-      if (refusesBrowserRequest(call)) {
+      if (refusesBrowserRequest(call, config.trustForwarded)) {
         call.respondText(
           "refused: a signed-in request from another page",
           ContentType.Text.Plain,

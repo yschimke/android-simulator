@@ -63,6 +63,12 @@ internal interface DesktopInput {
 
   /** The desk clock's face style, once its face is set. */
   fun style(): DeskClockStyle? = null
+
+  /** The device's dark theme on ([on]) or off, as its Settings' Dark theme switch sets it. */
+  fun nightMode(on: Boolean) {}
+
+  /** The device's font size, as a multiple of the default ([scale] 1.0). */
+  fun fontScale(scale: Double) {}
 }
 
 /**
@@ -107,6 +113,18 @@ internal interface ShellWindow {
 
   /** What the window adds to the `desktop` command's answer. */
   fun describe(): Map<String, Any> = emptyMap()
+
+  /** The device's display settings as it reported them, for the window's menus to show. */
+  fun displaySettings(night: Boolean, fontScale: Double) {}
+
+  /** Saves the frame on the screen as a PNG; null without one, or a window that does not. */
+  fun saveScreenshot(): File? = null
+
+  /** Starts recording the screen, returning the file it goes to; null where it cannot. */
+  fun startRecording(): File? = null
+
+  /** Stops recording, returning the finished file; null when nothing was recording. */
+  fun stopRecording(): File? = null
 }
 
 /**
@@ -121,6 +139,10 @@ internal interface ShellWindow {
  * (`keyTyped`, so the host's layout and input method decide what they are), and the keys
  * [KeyMapping] maps are pressed. A status line along the bottom shows what the shell did for the
  * app (a link opened, a file saved) and, from the View menu, the frame rate.
+ *
+ * The Device menu takes a screenshot (saved, or copied to the clipboard), records the screen
+ * ([ScreenRecording]) and changes the device's dark theme and font size; a rotation swaps the
+ * window's width and height, which resizes the device as dragging would.
  */
 internal class DesktopWindow(
   private val frames: File,
@@ -149,6 +171,26 @@ internal class DesktopWindow(
   /** The device's density for this screen: 160 dpi a window point. */
   override val dpi: Int
     get() = (DEFAULT_DPI * scale).roundToInt()
+
+  /** Where screenshots and recordings go; the host's pictures and videos folders by default. */
+  var picturesDir: File = ScreenCapture.picturesDir()
+  var videosDir: File = ScreenCapture.videosDir()
+
+  @Volatile private var recording: ScreenRecording? = null
+  private val recordItem = javax.swing.JMenuItem("Start recording")
+  private val nightItem = javax.swing.JCheckBoxMenuItem("Dark theme")
+  private val fontGroup = javax.swing.ButtonGroup()
+  private val fontItems = LinkedHashMap<Double, javax.swing.JRadioButtonMenuItem>()
+  private val recordingTimer =
+    Timer(500) {
+      recording
+        ?.takeUnless { noticeTimer.isRunning }
+        ?.let {
+          val s = it.elapsedMs / 1000
+          status.text =
+            "● Recording %d:%02d · %s".format(s / 60, s % 60, it.format.extension.uppercase())
+        }
+    }
 
   init {
     panel.preferredSize = Dimension(initialWidthDp, initialHeightDp)
@@ -210,6 +252,7 @@ internal class DesktopWindow(
 
   override fun close() {
     closed = true
+    stopRecording()
     controlPanels.close()
     SwingUtilities.invokeLater { frame.dispose() }
   }
@@ -261,8 +304,162 @@ internal class DesktopWindow(
     Timer(NOTICE_MS) { status.text = if (showStats) stats.line() else " " }
       .apply { isRepeats = false }
 
+  // ---- screenshots, recordings and display settings
+  // ----------------------------------------------
+
+  /** The frame on the screen now, copied; null before the first. */
+  fun currentFrame(): BufferedImage? =
+    synchronized(lock) { (pending ?: shown)?.image?.let(ScreenCapture::copy) }
+
+  /** Saves the frame on the screen as a PNG and returns the file; null before the first frame. */
+  override fun saveScreenshot(): File? {
+    val image = currentFrame() ?: return null
+    return ScreenCapture.savePng(image, picturesDir, frame.title)
+  }
+
+  private fun screenshot() {
+    runCatching { saveScreenshot() }
+      .onSuccess {
+        notice(if (it == null) "Nothing on the screen yet" else "Saved screenshot to ${it.path}")
+      }
+      .onFailure { notice("Could not save the screenshot: ${it.message}") }
+  }
+
+  private fun copyScreenshot() {
+    val image = currentFrame() ?: return notice("Nothing on the screen yet")
+    runCatching {
+      Toolkit.getDefaultToolkit()
+        .systemClipboard
+        .setContents(ScreenCapture.ImageSelection(image), null)
+    }
+      .onSuccess { notice("Copied the screen to the clipboard") }
+      .onFailure { notice("Could not copy the screen: ${it.message}") }
+  }
+
+  /** Starts recording, or stops and saves the recording under way. */
+  fun toggleRecording() {
+    if (recording != null) stopRecording() else startRecording()
+  }
+
+  /** Starts recording into [videosDir] and returns the file it will be; null when it cannot. */
+  @Synchronized
+  override fun startRecording(): File? {
+    recording?.let {
+      return it.file
+    }
+    val first =
+      currentFrame()
+        ?: run {
+          notice("Nothing on the screen yet")
+          return null
+        }
+    val started = runCatching {
+      ScreenRecording.start(videosDir, frame.title, first)
+    }
+      .getOrElse {
+        notice("Could not start recording: ${it.message}")
+        return null
+      }
+    recording = started
+    SwingUtilities.invokeLater {
+      recordItem.text = "Stop recording"
+      recordingTimer.restart()
+    }
+    return started.file
+  }
+
+  /** Stops the recording under way and returns its file; null when none was, or it failed. */
+  @Synchronized
+  override fun stopRecording(): File? {
+    val it = recording ?: return null
+    recording = null
+    SwingUtilities.invokeLater {
+      recordItem.text = "Start recording"
+      recordingTimer.stop()
+    }
+    return runCatching { it.stop() }
+      .onSuccess { file -> notice("Saved recording to ${file.path}") }
+      .onFailure { e -> notice("Could not save the recording: ${e.message}") }
+      .getOrNull()
+  }
+
+  override fun displaySettings(night: Boolean, fontScale: Double) = SwingUtilities.invokeLater {
+    nightItem.isSelected = night
+    val nearest = FONT_SCALES.minBy { kotlin.math.abs(it.first - fontScale) }.first
+    fontItems[nearest]?.isSelected = true
+  }
+
+  private fun rotate() {
+    val size = panel.size
+    if (size.width > 0 && size.height > 0) resizePanel(size.height, size.width)
+  }
+
+  private fun shortcut(key: Int, shift: Boolean = true) =
+    javax.swing.KeyStroke.getKeyStroke(
+      key,
+      Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx or
+        (if (shift) InputEvent.SHIFT_DOWN_MASK else 0),
+    )
+
+  private fun deviceMenu() =
+    javax.swing.JMenu("Device").apply {
+      add(
+        javax.swing.JMenuItem("Save screenshot").apply {
+          accelerator = shortcut(KeyEvent.VK_S)
+          addActionListener { screenshot() }
+        },
+      )
+      add(
+        javax.swing.JMenuItem("Copy screenshot").apply {
+          accelerator = shortcut(KeyEvent.VK_C)
+          addActionListener { copyScreenshot() }
+        },
+      )
+      add(
+        recordItem.apply {
+          accelerator = shortcut(KeyEvent.VK_R)
+          addActionListener { Thread({ toggleRecording() }, "desktop-record").start() }
+        },
+      )
+      addSeparator()
+      add(
+        javax.swing.JMenuItem("Rotate").apply {
+          accelerator = shortcut(KeyEvent.VK_O)
+          addActionListener { rotate() }
+        },
+      )
+      add(nightItem.apply { addActionListener { input.nightMode(isSelected) } })
+      add(
+        javax.swing.JMenu("Font size").apply {
+          for ((scale, label) in FONT_SCALES) {
+            val item =
+              javax.swing.JRadioButtonMenuItem(label).apply {
+                isSelected = scale == 1.0
+                addActionListener { input.fontScale(scale) }
+              }
+            fontGroup.add(item)
+            fontItems[scale] = item
+            add(item)
+          }
+        },
+      )
+      addSeparator()
+      add(
+        javax.swing.JMenuItem("Open screenshots folder").apply {
+          addActionListener {
+            runCatching {
+              picturesDir.mkdirs()
+              java.awt.Desktop.getDesktop().open(picturesDir)
+            }
+              .onFailure { notice("Screenshots are in ${picturesDir.path}") }
+          }
+        },
+      )
+    }
+
   private fun menus() =
     javax.swing.JMenuBar().apply {
+      add(deviceMenu())
       add(
         javax.swing.JMenu("View").apply {
           add(
@@ -305,6 +502,7 @@ internal class DesktopWindow(
           continue
         }
         idle = 0
+        recording?.frame(next.image)
         synchronized(lock) {
           pending?.let { spare.addLast(it.image) }
           pending = next
@@ -477,6 +675,16 @@ internal class DesktopWindow(
 
   companion object {
     const val DEFAULT_DPI = 160
+    /** The Font size menu's choices: Android's own steps, and two larger. */
+    val FONT_SCALES =
+      listOf(
+        0.85 to "Small",
+        1.0 to "Default",
+        1.15 to "Large",
+        1.3 to "Larger",
+        1.5 to "Huge",
+        2.0 to "Largest",
+      )
     const val RESIZE_DEBOUNCE_MS = 150
     private const val SETTLE_PLACEMENT_MS = 300
     private const val NOTICE_MS = 4_000
