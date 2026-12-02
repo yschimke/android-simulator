@@ -4928,6 +4928,13 @@ action's host action goes back as `set` with `true`.
   service answers `controls` `document` with the generated document when the panel has none of its
   own, capturing it once per set of controls.
 
+`:simulator-controls-previews` has a `@Preview` of each panel — Location, Health Services, and an
+example plugin's with every kind of control — played by the desktop's player
+(`:simulator-controls-player`). The Compose Preview workflow
+(`.github/workflows/compose-preview.yml`) renders them with
+[compose-preview](https://github.com/yschimke/compose-ai-tools) and posts a before/after diff on
+each pull request; locally, `compose-preview render --module :simulator-controls-previews`.
+
 A plugin that wants its own layout, drawing or wording returns its document from
 `ControlPanel.document()`, read once when the panel is registered. It keeps to the same contract:
 named strings `<key>`, `RemoteInput`s keyed by control keys, host actions named for action keys.

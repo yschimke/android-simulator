@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.desktop
+package ee.schimke.composeai.simulator.controls.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,7 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,7 +65,7 @@ import kotlin.math.roundToLong
  * While a field is not being edited it shows the document's value, which the window keeps as the
  * simulator reports it.
  */
-internal fun controlInputComponents(commit: (key: String, raw: String) -> Unit) =
+fun controlInputComponents(commit: (key: String, raw: String) -> Unit) =
   RcCustomComponentRegistry(
     RcInput.TEXT to field(commit, numeric = false),
     RcInput.NUMBER to field(commit, numeric = true),
@@ -159,25 +159,32 @@ private fun range(commit: (String, String) -> Unit): RcCustomContent = { compone
   val step = component.text(RcInput.STEP).toDoubleOrNull()?.takeIf { it > 0 } ?: 1.0
   val documentValue = component.text(RcInput.VALUE).toDoubleOrNull() ?: min
   var dragging by remember { mutableStateOf(false) }
-  var value by remember { mutableFloatStateOf(documentValue.toFloat()) }
-  LaunchedEffect(documentValue, dragging) { if (!dragging) value = documentValue.toFloat() }
-  fun at(x: Float, width: Float): Float {
+  // A Double on the step grid, as the simulator takes it: a Float would send 1.4 as 1.39999997616.
+  var value by remember { mutableDoubleStateOf(documentValue) }
+  LaunchedEffect(documentValue, dragging) { if (!dragging) value = documentValue }
+  fun at(x: Float, width: Float): Double {
     val fraction = (x / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
     val raw = min + fraction * (max - min)
-    return (min + ((raw - min) / step).roundToLong() * step).coerceIn(min, max).toFloat()
+    // Rounded to the step's own precision, so 0.1 steps land on 1.4, not 1.4000000000000001.
+    val snapped = min + ((raw - min) / step).roundToLong() * step
+    return java.math
+      .BigDecimal(snapped)
+      .round(java.math.MathContext(12))
+      .toDouble()
+      .coerceIn(min, max)
   }
   // The gesture handlers below outlive this composition (they restart only for new bounds), so
   // what they compare against and write through must be read fresh, not captured once.
   val latestValue by rememberUpdatedState(documentValue)
   val latestComponent by rememberUpdatedState(component)
   fun finish() {
-    val raw = ControlPanelDocument.jsonNumber(value.toDouble())
-    if (value.toDouble() != latestValue) latestComponent.send(commit, raw)
+    val raw = ControlPanelDocument.jsonNumber(value)
+    if (value != latestValue) latestComponent.send(commit, raw)
   }
   // The slider's caption carries its value: `Heart rate (bpm): 72`.
   Labelled(component, modifier, showLabel = false) {
     BasicText(
-      "${component.text(RcInput.LABEL)}: ${ControlPanelDocument.jsonNumber(value.toDouble())}",
+      "${component.text(RcInput.LABEL)}: ${ControlPanelDocument.jsonNumber(value)}",
     )
     Canvas(
       Modifier.fillMaxWidth()

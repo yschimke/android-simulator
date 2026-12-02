@@ -1,4 +1,4 @@
-package ee.schimke.composeai.cli.simulator.desktop
+package ee.schimke.composeai.simulator.controls.player
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateMapOf

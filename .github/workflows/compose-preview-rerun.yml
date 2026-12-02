@@ -1,0 +1,32 @@
+name: Compose Preview Rerun
+
+# Re-runs the Compose Preview diff when someone ticks the re-run checkbox in its sticky PR comment.
+
+on:
+  issue_comment:
+    types: [edited]
+
+permissions: {}
+
+concurrency:
+  group: compose-preview-rerun-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: >-
+      ${{
+        github.event.issue.pull_request != null &&
+        github.event.comment.user.type == 'Bot' &&
+        startsWith(github.event.comment.body, '<!-- preview-diff -->') &&
+        (
+          contains(github.event.comment.body, '- [x] Re-run preview diff') ||
+          contains(github.event.comment.body, '- [x] Run Compose Preview on this PR') ||
+          contains(github.event.comment.body, '- [x] Re-run Compose Preview')
+        )
+      }}
+    permissions:
+      actions: write
+      issues: write
+      pull-requests: read
+    uses: yschimke/compose-ai-tools/.github/workflows/compose-preview-rerun-reusable.yml@8a06c7e7fbfc20928851f5cd38d1b61c96d201bc

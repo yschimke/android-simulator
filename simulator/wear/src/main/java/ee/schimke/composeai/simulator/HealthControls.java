@@ -2,7 +2,6 @@ package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.plugin.ControlPanel;
 import ee.schimke.composeai.simulator.plugin.ControlSpec;
-import java.util.Arrays;
 import java.util.List;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -16,32 +15,26 @@ import org.json.JSONObject;
  */
 final class HealthControls implements ControlPanel {
 
-  private static final List<ControlSpec> CONTROLS =
-      Arrays.asList(
-          ControlSpec.integer("heartRate", "Heart rate", 30, 220).withUnit("bpm"),
-          ControlSpec.integer("steps", "Steps today", 0, 100_000),
-          ControlSpec.number("distanceMeters", "Distance today", 0, 100_000, 10).withUnit("m"),
-          ControlSpec.number("calories", "Calories today", 0, 10_000, 1).withUnit("kcal"),
-          ControlSpec.number("floors", "Floors today", 0, 500, 1));
+  private static final BuiltInControlPanels.Panel PANEL = BuiltInControlPanels.HEALTH_SERVICES;
 
   @Override
   public String id() {
-    return "whs";
+    return PANEL.id;
   }
 
   @Override
   public String title() {
-    return "Health Services";
+    return PANEL.title;
   }
 
   @Override
   public int order() {
-    return 20;
+    return PANEL.order;
   }
 
   @Override
   public List<ControlSpec> controls() {
-    return CONTROLS;
+    return PANEL.controls;
   }
 
   @Override

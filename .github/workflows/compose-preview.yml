@@ -1,0 +1,50 @@
+name: Compose Preview
+
+# Renders the `@Preview`s of the simulator's control panels (`:simulator-controls-previews`: the
+# built-in Location and Health Services panels and an example plugin's, played as the desktop
+# Controls window plays them) with compose-preview, and posts a before/after diff on each pull
+# request. A push to main records the baseline renders that diffs compare against, on this
+# repository's `compose-preview/*` branches.
+#
+# compose-preview's CLI injects its Gradle plugin into the modules that apply
+# `org.jetbrains.compose`, at the version `gradle/libs.versions.toml` pins as
+# `compose-preview-plugin`.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'PR number to render and comment on (leave empty for baseline)'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: compose-preview-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || inputs.pr_number != '' }}
+
+jobs:
+  preview:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: yschimke/compose-ai-tools/.github/workflows/compose-preview-reusable.yml@8a06c7e7fbfc20928851f5cd38d1b61c96d201bc
+    with:
+      pr-number: ${{ inputs.pr_number || '' }}
+      cli-version: catalog
+      catalog-key: compose-preview-plugin
+      missing-renders: warn
+      skip: notifications
+      java-version: '21'
+      # `:simulator-plugin-api` compiles against an SDK platform's android.jar.
+      android-sdk-packages: 'platform-tools platforms;android-36'
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      pre-render-command: >-
+        mkdir -p "$HOME/.gradle/init.d" &&
+        cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"

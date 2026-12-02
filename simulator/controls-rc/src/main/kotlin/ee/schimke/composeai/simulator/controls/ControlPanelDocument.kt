@@ -4,6 +4,7 @@ package ee.schimke.composeai.simulator.controls
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import ee.schimke.composeai.rccreation.bridge.ExperimentalRcCreationApi
 import ee.schimke.composeai.rccreation.bridge.RemoteInput
 import ee.schimke.composeai.rccreation.common.RcProfiles
@@ -17,13 +18,18 @@ import ee.schimke.composeai.rccreation.compose.layout.RemoteComposable
 import ee.schimke.composeai.rccreation.compose.layout.RemoteText
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteModifier
 import ee.schimke.composeai.rccreation.compose.modifier.RemoteRole
+import ee.schimke.composeai.rccreation.compose.modifier.background
 import ee.schimke.composeai.rccreation.compose.modifier.clickable
+import ee.schimke.composeai.rccreation.compose.modifier.clip
 import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.modifier.padding
+import ee.schimke.composeai.rccreation.compose.shapes.RemoteRoundedCornerShape
+import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rs
+import ee.schimke.composeai.rccreation.compose.state.rsp
 import ee.schimke.composeai.rcplayer.protocol.RcInput
 import ee.schimke.composeai.rcplayer.protocol.RcInputField
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
@@ -65,6 +71,9 @@ import kotlinx.serialization.json.intOrNull
 object ControlPanelDocument {
   /** Width of the document, in dp: one column of controls. */
   const val WIDTH_DP = 360
+
+  /** An action button's fill: the hosts' accent. */
+  private val ACTION_COLOR = Color(0xFF3567E8)
 
   /** Height of one input row, in dp. */
   private const val ROW_DP = 64
@@ -280,13 +289,17 @@ object ControlPanelDocument {
             RemoteInput(field, value, RemoteModifier.fillMaxWidth().height(ROW_DP.rdp))
           }
           is Control.Action ->
-            RemoteBox(
-              modifier =
-                RemoteModifier.fillMaxWidth()
-                  .height(48.rdp)
-                  .clickable(hostAction(control.key.rs), role = RemoteRole.Button),
-            ) {
-              RemoteText(control.label.rs, modifier = RemoteModifier.padding(12.rdp))
+            // A filled, rounded button: the action's label, which fires host action `<key>`.
+            RemoteBox(modifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp).padding(8.rdp)) {
+              RemoteBox(
+                modifier =
+                  RemoteModifier.clip(RemoteRoundedCornerShape(20.rdp))
+                    .background(RemoteColor(ACTION_COLOR))
+                    .clickable(hostAction(control.key.rs), role = RemoteRole.Button)
+                    .padding(horizontal = 20.rdp, vertical = 10.rdp),
+              ) {
+                RemoteText(control.label.rs, color = RemoteColor(Color.White), fontSize = 16.rsp)
+              }
             }
         }
       }
