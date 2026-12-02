@@ -1,0 +1,34 @@
+{
+  "samples:usb/activity__MainActivity": {
+    "captureLabel": "",
+    "functionName": "MainActivity",
+    "module": "samples:usb",
+    "renderBasename": "activity__MainActivity.png",
+    "sha256": "45414cf7f2c6b5a6bfb814969cbb845ca407824f997e448434df63472ebb8205",
+    "sourceFile": null
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.ExamplePluginPanelPreview_Example plugin": {
+    "captureLabel": "",
+    "functionName": "ExamplePluginPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
+    "sha256": "c847c5d12960d67907129354d06916128d022571c8aa571b1436ef54d67d2f75",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services": {
+    "captureLabel": "",
+    "functionName": "HealthServicesPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "HealthServicesPanelPreview_Health_Services-13777129.png",
+    "sha256": "aaaea181e8cdc5f41a5d4b617fd63968fdfad4d1d2c273e876741571ec5ba9f3",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.LocationPanelPreview_Location": {
+    "captureLabel": "",
+    "functionName": "LocationPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "LocationPanelPreview_Location-00601f6b.png",
+    "sha256": "53de873520f6efeac2602d5f4ab2418c37e770a653a3eb907453313f3f98c211",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
+  }
+}
