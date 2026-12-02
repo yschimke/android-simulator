@@ -17,8 +17,28 @@ dependencies {
   implementation(project(":simulator-controls-player"))
   // `BuiltInControlPanels`: the built-in panels' controls, which need no Android to describe.
   implementation(project(":simulator-core"))
+  // Each plugin's panel spec (`…ControlsSpec`, which needs no Android to load).
+  implementation(project(":simulator-firebase"))
+  implementation(project(":simulator-gms-ads"))
+  implementation(project(":simulator-gms-auth"))
+  implementation(project(":simulator-gms-cast"))
+  implementation(project(":simulator-gms-home"))
+  implementation(project(":simulator-gms-location"))
+  implementation(project(":simulator-gms-maps"))
+  implementation(project(":simulator-gms-nearby"))
+  implementation(project(":simulator-gms-pay"))
+  implementation(project(":simulator-gms-scanner"))
+  implementation(project(":simulator-gms-utilities"))
+  implementation(project(":simulator-health-connect"))
+  implementation(project(":simulator-play-billing"))
+  implementation(project(":simulator-play-core"))
+  implementation(project(":simulator-wear-complications"))
   // `ControlSpec.toJson` is written against Android's org.json; off Android this provides it.
   implementation(libs.json.org)
   implementation(compose.desktop.currentOs)
   implementation(libs.jetbrains.compose.ui.tooling.preview)
+
+  testImplementation(kotlin("test"))
 }
+
+tasks.withType<Test>().configureEach { useJUnitPlatform() }

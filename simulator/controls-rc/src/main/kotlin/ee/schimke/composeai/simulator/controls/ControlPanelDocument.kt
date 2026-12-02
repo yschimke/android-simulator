@@ -11,6 +11,7 @@ import ee.schimke.composeai.rccreation.common.RcProfiles
 import ee.schimke.composeai.rccreation.compose.action.hostAction
 import ee.schimke.composeai.rccreation.compose.capture.Profile
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.RemoteDensityBehavior
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
@@ -27,6 +28,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.padding
 import ee.schimke.composeai.rccreation.compose.shapes.RemoteRoundedCornerShape
 import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
+import ee.schimke.composeai.rccreation.compose.state.createThemedRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rccreation.compose.state.rsp
@@ -77,6 +79,16 @@ object ControlPanelDocument {
 
   /** A status line's label: the hosts' muted text. */
   private val STATUS_LABEL_COLOR = Color(0xFF646A73)
+  private val STATUS_LABEL_COLOR_DARK = Color(0xFF9AA0A6)
+  private val TEXT_COLOR = Color(0xFF1B1F24)
+  private val TEXT_COLOR_DARK = Color(0xFFE6E8EB)
+
+  /**
+   * A color for the player's light or dark theme (a `ColorTheme`: the TypeScript player picks by
+   * `setTheme`, the CMP player by its own), so a status line reads on either panel background.
+   */
+  private fun themed(light: Color, dark: Color): RemoteColor =
+    RemoteColor.createThemedRemoteColor(0, 0, light, dark)
 
   /** Height of one input row, in dp. */
   private const val ROW_DP = 64
@@ -262,7 +274,14 @@ object ControlPanelDocument {
     content: @Composable @RemoteComposable () -> Unit,
   ): ByteArray = runBlocking {
     captureCommonRemoteDocument(
-      RemoteCreationDisplayInfo(widthDp, heightDp, 160),
+      RemoteCreationDisplayInfo(
+        widthDp,
+        heightDp,
+        160,
+        // Sizes in dp and sp, so a player scales the document's own text and spacing to its
+        // screen as it does the inputs it draws.
+        densityBehavior = RemoteDensityBehavior.Dp,
+      ),
       profile = PROFILE,
       content = content,
     )
@@ -308,10 +327,10 @@ object ControlPanelDocument {
             ) {
               RemoteText(
                 control.label.rs,
-                color = RemoteColor(STATUS_LABEL_COLOR),
+                color = themed(STATUS_LABEL_COLOR, STATUS_LABEL_COLOR_DARK),
                 fontSize = 12.rsp,
               )
-              RemoteText(text, fontSize = 16.rsp)
+              RemoteText(text, color = themed(TEXT_COLOR, TEXT_COLOR_DARK), fontSize = 16.rsp)
             }
           }
           is Control.Action ->

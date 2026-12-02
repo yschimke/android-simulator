@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 // document's: 360dp wide, 16dp + 64dp a control tall.
 
 /** A panel's `controls` description, as `SimulatorControls` writes it. */
-private fun panel(
+internal fun panel(
   id: String,
   title: String,
   controls: List<ControlSpec>,
@@ -46,14 +46,14 @@ private fun panel(
     ),
   )
 
-private fun builtIn(
+internal fun builtIn(
   panel: ee.schimke.composeai.simulator.plugin.ControlPanelSpec,
   values: Map<String, Any>,
 ) = panel(panel.id, panel.title, panel.controls, values)
 
 /** Plays [panel]'s generated document with its values. */
 @Composable
-private fun Played(panel: JsonObject) {
+internal fun Played(panel: JsonObject) {
   val document = remember(panel) { ControlPanelDocument.capture(panel) }
   val controls = remember(panel) { ControlPanelDocument.controls(panel).associateBy { it.key } }
   val named =
@@ -84,8 +84,8 @@ fun LocationPanelPreview() {
   )
 }
 
-/** A watch's Health Services: a resting heart rate and a morning's daily totals. */
-@Preview(name = "Health Services", widthDp = 360, heightDp = 336, showBackground = true)
+/** A watch's Health Services: heart rate, a morning's totals, and a run three laps in. */
+@Preview(name = "Health Services", widthDp = 360, heightDp = 848, showBackground = true)
 @Composable
 fun HealthServicesPanelPreview() {
   Played(
@@ -97,6 +97,10 @@ fun HealthServicesPanelPreview() {
         "distanceMeters" to 3150,
         "calories" to 180,
         "floors" to 4,
+        "exercise" to "Active · Running",
+        "laps" to "3",
+        "activeTime" to "18:42",
+        "exerciseTotals" to "3.20 km · 4100 steps · 275 kcal",
       ),
     ),
   )

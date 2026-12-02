@@ -1,0 +1,330 @@
+package ee.schimke.composeai.simulator.controls.previews
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
+import ee.schimke.composeai.simulator.plugin.ControlPanelSpec
+
+// Every plugin's control panel, from its `…ControlsSpec` (no Android needed), with the values a
+// session demoing an app might show. Sizes are a generated document's: 360dp wide, 16dp + 64dp
+// a control tall (`heightDp`, checked by `PanelPreviewsTest`).
+
+/** Every plugin panel previewed here, for `PanelPreviewsTest`. */
+internal val PLUGIN_PANELS: List<ControlPanelSpec> =
+  listOf(
+    ee.schimke.composeai.simulator.gms.location.GmsLocationControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.auth.GmsAuthControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.wear.complications.WearComplicationsControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.play.billing.PlayBillingControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.pay.GmsPayControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.ads.GmsAdsControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.cast.GmsCastControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.home.GmsHomeControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.nearby.GmsNearbyControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.scanner.GmsScannerControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.maps.GmsMapsControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.play.core.PlayCoreControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.healthconnect.HealthConnectControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.firebase.FirebaseControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.utilities.BlockStoreControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
+  )
+
+@Preview(name = "Fused location", widthDp = 360, heightDp = 464, showBackground = true)
+@Composable
+fun FusedLocationPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.location.GmsLocationControlsSpec.SPEC,
+      mapOf(
+        "available" to true,
+        "settingsEnabled" to true,
+        "activity" to "WALKING",
+        "confidence" to 85,
+        "requests" to "2",
+        "geofenceList" to "home (inside), work (outside)",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Google sign-in", widthDp = 360, heightDp = 592, showBackground = true)
+@Composable
+fun GoogleSignInPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.auth.GmsAuthControlsSpec.SPEC,
+      mapOf(
+        "signedIn" to true,
+        "email" to "ada@example.com",
+        "displayName" to "Ada Lovelace",
+        "authorized" to true,
+        "errorCode" to 0,
+        "fidoAvailable" to true,
+        "account" to "Ada Lovelace <ada@example.com>",
+        "sms" to "waiting for an SMS",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Complications", widthDp = 360, heightDp = 208, showBackground = true)
+@Composable
+fun ComplicationsPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.wear.complications.WearComplicationsControlsSpec.SPEC,
+      mapOf(
+        "slots" to "2: 0 StepsService SHORT_TEXT, 1 HeartService RANGED_VALUE",
+        "pushes" to "14 to 2 slots",
+        "lastPush" to "slot 1 RANGED_VALUE from HeartService",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Play Billing", widthDp = 360, heightDp = 400, showBackground = true)
+@Composable
+fun PlayBillingPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.play.billing.PlayBillingControlsSpec.SPEC,
+      mapOf(
+        "available" to true,
+        "countryCode" to "GB",
+        "outcome" to "ok",
+        "products" to "2: premium, coins_100",
+        "purchases" to "1 (0 pending, 1 acknowledged)",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Google Pay", widthDp = 360, heightDp = 528, showBackground = true)
+@Composable
+fun GooglePayPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.pay.GmsPayControlsSpec.SPEC,
+      mapOf(
+        "readyToPay" to true,
+        "payApiAvailable" to true,
+        "outcome" to "ok",
+        "cardNetwork" to "VISA",
+        "cardLast4" to "4242",
+        "savePassesOutcome" to "ok",
+        "passes" to "1",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Ads", widthDp = 360, heightDp = 528, showBackground = true)
+@Composable
+fun AdsPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.ads.GmsAdsControlsSpec.SPEC,
+      mapOf(
+        "adOutcome" to "ok",
+        "errorCode" to 0,
+        "placeholder" to true,
+        "adId" to "38400000-8cf0-11bd-b23e-10b96e40000d",
+        "limitAdTracking" to false,
+        "banners" to "initialized, 3 loaded, 0 failed",
+        "lastAd" to "ca-app-pub-3940256099942544/6300978111 (BANNER)",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Cast", widthDp = 360, heightDp = 592, showBackground = true)
+@Composable
+fun CastPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.cast.GmsCastControlsSpec.SPEC,
+      mapOf(
+        "session" to "CONNECTED to Living Room TV",
+        "player" to "PLAYING 0:42 / 3:10: Big Buck Bunny",
+        "volume" to 0.6,
+        "mute" to false,
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Google Home", widthDp = 360, heightDp = 464, showBackground = true)
+@Composable
+fun GoogleHomePanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.home.GmsHomeControlsSpec.SPEC,
+      mapOf(
+        "commissionOutcome" to "ok",
+        "devices" to "2: Kitchen light, Hall sensor",
+        "shares" to "1",
+        "thread" to "Home Thread (b0rd3r)",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Nearby Connections", widthDp = 360, heightDp = 592, showBackground = true)
+@Composable
+fun NearbyConnectionsPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.nearby.GmsNearbyControlsSpec.SPEC,
+      mapOf(
+        "advertising" to "On: com.example.chat",
+        "discovering" to "Off",
+        "discovered" to "None",
+        "pending" to "1: Pixel 8",
+        "connected" to "None",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Code scanner", widthDp = 360, heightDp = 528, showBackground = true)
+@Composable
+fun CodeScannerPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.scanner.GmsScannerControlsSpec.SPEC,
+      mapOf(
+        "barcodeValue" to "https://example.com/ticket/42",
+        "barcodeFormat" to "QR_CODE",
+        "barcodeOutcome" to "ok",
+        "documentOutcome" to "ok",
+        "documentPageCount" to 2,
+        "queued" to "0",
+        "scans" to "3",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Google Maps", widthDp = 360, heightDp = 528, showBackground = true)
+@Composable
+fun GoogleMapsPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.maps.GmsMapsControlsSpec.SPEC,
+      mapOf(
+        "lat" to 51.5007,
+        "lng" to -0.1246,
+        "zoom" to 15,
+        "tilt" to 0,
+        "bearing" to 0,
+        "mapType" to "normal",
+        "overlays" to "3 markers, 1 polylines, 0 circles",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Play updates & review", widthDp = 360, heightDp = 784, showBackground = true)
+@Composable
+fun PlayUpdatesPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.play.core.PlayCoreControlsSpec.SPEC,
+      mapOf(
+        "updateAvailable" to true,
+        "availableVersionCode" to 42,
+        "stalenessDays" to 3,
+        "priority" to 4,
+        "allowFlexible" to true,
+        "allowImmediate" to true,
+        "installStatus" to "downloading",
+        "updateFlowOutcome" to "ok",
+        "download" to "12 MB / 30 MB (40%)",
+        "reviewOutcome" to "ok",
+        "reviews" to "1",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Health Connect", widthDp = 360, heightDp = 400, showBackground = true)
+@Composable
+fun HealthConnectPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.healthconnect.HealthConnectControlsSpec.SPEC,
+      mapOf(
+        "sdkStatus" to "AVAILABLE",
+        "permissions" to "2: READ_STEPS, READ_HEART_RATE",
+        "records" to "128",
+        "changes" to "4",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Firebase", widthDp = 360, heightDp = 592, showBackground = true)
+@Composable
+fun FirebasePanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.firebase.FirebaseControlsSpec.SPEC,
+      mapOf(
+        "project" to "demo-project",
+        "emulators" to "auth, firestore",
+        "fcmToken" to "sim-fcm-token:com.example:1...",
+        "remoteConfig" to "3",
+        "analyticsEvents" to "27",
+        "crashes" to "0",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Block Store", widthDp = 360, heightDp = 272, showBackground = true)
+@Composable
+fun BlockStorePanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.utilities.BlockStoreControlsSpec.SPEC,
+      mapOf(
+        "e2ee" to true,
+        "entries" to "1",
+        "packages" to "com.example (1)",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Restore credentials", widthDp = 360, heightDp = 272, showBackground = true)
+@Composable
+fun RestoreCredentialsPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialControlsSpec.SPEC,
+      mapOf(
+        "assetLinksMode" to "report",
+        "credentials" to "1: example.com",
+        "lastCall" to "create com.example: ok",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Install referrer", widthDp = 360, heightDp = 400, showBackground = true)
+@Composable
+fun InstallReferrerPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
+      mapOf(
+        "referrer" to "utm_source=google-play&utm_medium=organic",
+        "clickTimestampSeconds" to 1764633600,
+        "installBeginTimestampSeconds" to 1764633660,
+        "instantParam" to false,
+        "responseCode" to "ok",
+      ),
+    ),
+  )
+}

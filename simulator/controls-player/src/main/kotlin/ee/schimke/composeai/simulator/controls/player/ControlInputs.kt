@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -247,7 +249,11 @@ private fun choice(commit: (String, String) -> Unit): RcCustomContent = { compon
   val options = component.text(RcInput.OPTIONS).split('\n').filter { it.isNotEmpty() }
   val selected = component.text(RcInput.VALUE)
   Labelled(component, modifier) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // A row of a control's fixed height: options past its width scroll into view.
+    Row(
+      Modifier.horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
       for (option in options) {
         val chosen = option == selected
         Box(
