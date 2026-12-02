@@ -13,11 +13,13 @@ import io.ktor.server.request.httpMethod
  * `fetch` labels. Every `*.coo.ee` host is same-site with every other, so `SameSite=Lax` alone
  * would let a sibling host's page start sessions as the visitor. A request with a header
  * credential, or with neither `Origin` nor `Sec-Fetch-Site` (not a browser page), is not judged.
+ * `X-Forwarded-Host` names this host only behind a trusted proxy ([trustForwarded]), which sets it;
+ * otherwise a client could name its own origin there.
  */
-internal fun refusesBrowserRequest(call: ApplicationCall): Boolean {
+internal fun refusesBrowserRequest(call: ApplicationCall, trustForwarded: Boolean): Boolean {
   if (!isStateChangingOrUpgrade(call)) return false
   if (!carriesSessionOnly(call)) return false
-  if (!isSameOrigin(call)) return true
+  if (!isSameOrigin(call, trustForwarded)) return true
   val method = call.request.httpMethod
   return (method == HttpMethod.Post || method == HttpMethod.Put) &&
     !runCatching { call.request.contentType().match(ContentType.Application.Json) }
@@ -51,7 +53,7 @@ private fun carriesSessionOnly(call: ApplicationCall): Boolean {
  * Whether the browser says a page of this host sent [call]: `Sec-Fetch-Site`, else `Origin` against
  * the host it was addressed to. Neither header is not a browser page, and is left alone.
  */
-private fun isSameOrigin(call: ApplicationCall): Boolean {
+private fun isSameOrigin(call: ApplicationCall, trustForwarded: Boolean): Boolean {
   val headers = call.request.headers
   val fetchSite = headers["Sec-Fetch-Site"]
   if (fetchSite == "same-origin" || fetchSite == "none") return true
@@ -63,7 +65,7 @@ private fun isSameOrigin(call: ApplicationCall): Boolean {
   if (authority.isEmpty()) return false
   return listOfNotNull(
       headers[HttpHeaders.Host],
-      headers["X-Forwarded-Host"]?.substringBefore(',')?.trim(),
+      headers["X-Forwarded-Host"]?.takeIf { trustForwarded }?.substringBefore(',')?.trim(),
     )
     .any { it.equals(authority, ignoreCase = true) }
 }

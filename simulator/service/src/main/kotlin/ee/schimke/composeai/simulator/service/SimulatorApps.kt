@@ -655,6 +655,9 @@ class SimulatorAppRegistry(
 
   companion object {
     const val MAX_APK_BYTES: Long = 512L * 1024 * 1024
+
+    /** Far above any real binary `AndroidManifest.xml`; see [inspectApk]. */
+    internal const val MAX_MANIFEST_BYTES: Int = 4 * 1024 * 1024
     private const val CONFIG_FILE = "config.json"
     private const val APK_DIR = "apks"
     private const val VERSIONS_DIR = "versions"
@@ -698,7 +701,11 @@ class SimulatorAppRegistry(
             !it.isDirectory && it.name.startsWith("classes") && it.name.endsWith(".dex")
           }
         if (!hasDex) return null
-        val bytes = zip.getInputStream(manifest).readBytes()
+        // Read with a cap: the entry's declared size can lie, and a highly compressed manifest
+        // would
+        // otherwise inflate into this process's heap.
+        val bytes = zip.getInputStream(manifest).use { it.readNBytes(MAX_MANIFEST_BYTES + 1) }
+        if (bytes.size > MAX_MANIFEST_BYTES) return null
         if (!ApkManifest.isBinaryXml(bytes)) return null
         val pkg = ApkManifest.readBinaryXmlPackageName(bytes)?.takeIf { it.isNotBlank() }
         ApkInfo(
