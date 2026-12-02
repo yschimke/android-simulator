@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/yschimke/android-simulator/compare/v0.15.1...v0.16.0) (2026-12-01)
+
+
+### Features
+
+* **simulator-service:** stream audio to web UI with muted-by-default visual indicator ([#234](https://github.com/yschimke/android-simulator/issues/234)) ([abe1ea4](https://github.com/yschimke/android-simulator/commit/abe1ea484da6818f5884f918965a4d85c769af99))
+
+
+### Bug Fixes
+
+* **simulator:** update framesWritten and stream FIFO atomically in submitPcm16 ([#237](https://github.com/yschimke/android-simulator/issues/237)) ([e2e45e6](https://github.com/yschimke/android-simulator/commit/e2e45e64d4d94a1d4c87596eb0c0fd9da765d0f6))
+
 ## [0.15.1](https://github.com/yschimke/android-simulator/compare/v0.15.0...v0.15.1) (2026-12-01)
 
 
