@@ -172,6 +172,80 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `a session paused long enough has its process ended, even on screen`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    pool.attach(s)
+    now.addAndGet(130_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.PAUSED, s.stage)
+    now.addAndGet(60_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.PAUSED, s.stage, "a short pause keeps its memory: ~50 ms back")
+    now.addAndGet(61_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.HIBERNATED, s.stage)
+    assertTrue(runtime.processes.single().closed, "stopped, not frozen")
+  }
+
+  @Test
+  fun `a signed-in launch left alone sleeps instead of ending, and its time asleep is not counted`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start("owner")
+    assertTrue(s.resumable)
+    boot(s)
+    pool.attach(s)
+    pool.detach(s, wasVisible = true)
+    now.addAndGet(61_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.HIBERNATED, s.stage, "no viewer: asleep, not ended")
+    val deadline = s.deadlineMillis
+    // Hours later, well past its 15-minute limit: still there to come back to.
+    now.addAndGet(3 * 3_600_000L)
+    pool.sweep()
+    assertEquals(SimulatorStage.HIBERNATED, s.stage)
+    // Its page comes back: the same session wakes, with the time it slept added to its limit.
+    pool.attach(s)
+    assertEquals(deadline + 3 * 3_600_000L, s.deadlineMillis)
+    boot(s)
+    assertTrue(
+      runtime.commands.any {
+        it.sessionId == s.id && it.command["cmd"] == JsonPrimitive("startActivity")
+      },
+      "its screen is restored from its saved state",
+    )
+  }
+
+  @Test
+  fun `a sleeping launch nobody comes back to is ended after a day`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start("owner")
+    boot(s)
+    pool.attach(s)
+    pool.detach(s, wasVisible = true)
+    now.addAndGet(61_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.HIBERNATED, s.stage)
+    now.addAndGet(24 * 3_600_000L + 1)
+    pool.sweep()
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+  }
+
+  @Test
+  fun `an anonymous session left alone still ends`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    assertTrue(!s.resumable)
+    boot(s)
+    pool.attach(s)
+    pool.detach(s, wasVisible = true)
+    now.addAndGet(61_000)
+    pool.sweep()
+    assertEquals(SimulatorStage.CLOSED, s.stage)
+  }
+
+  @Test
   fun `memory is made by hibernating the least recently used paused session, and restored on wake`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 2_000, maxConcurrentBoots = 4))
     val a = start("a")

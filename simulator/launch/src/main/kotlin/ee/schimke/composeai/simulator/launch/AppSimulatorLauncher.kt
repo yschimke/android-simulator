@@ -185,6 +185,16 @@ public class AppSimulatorHost(
   ) : this(home, java, cacheDir, robolectricDepsDir, processBuilder) {
     this.sandbox = sandbox
   }
+
+  /**
+   * How many APKs the converted-APK cache keeps before pruning the least recently used. A server
+   * that converts its apps ahead of time sets this to cover all of them, so they never evict one
+   * another and a launch never converts again.
+   */
+  public var cacheKeepApks: Int = ApkConversionCache.DEFAULT_KEEP_APKS
+
+  /** The converted-APK cache's size cap, in bytes; see [cacheKeepApks]. */
+  public var cacheMaxBytes: Long = ApkConversionCache.DEFAULT_MAX_BYTES
 }
 
 /**
@@ -513,8 +523,29 @@ public object AppSimulatorLauncher {
     return convert(environment, host, cache(host), apk.absoluteFile).classesJar
   }
 
+  /**
+   * Whether [prepare] (and so a start) would find [apk] already converted by this simulator's
+   * converter: true means no conversion runs. False when the simulator is unavailable.
+   */
+  public fun isPrepared(apk: File, host: AppSimulatorHost = AppSimulatorHost()): Boolean {
+    val environment = resolveEnvironment(host = host).first ?: return false
+    return cache(host).has(apk.absoluteFile, converterStamp(environment))
+  }
+
   private fun cache(host: AppSimulatorHost): ApkConversionCache =
-    ApkConversionCache(host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile)
+    ApkConversionCache(
+      host.cacheDir?.absoluteFile ?: composeAiCacheDir("simulator").absoluteFile,
+      keepApks = host.cacheKeepApks,
+      maxBytes = host.cacheMaxBytes,
+    )
+
+  /** The CLI's stamp exactly, so an APK either converts serves the other. */
+  private fun converterStamp(environment: Environment): String {
+    val converterJars =
+      ApkConverter.converterJars(environment.simulatorJars, environment.dex2jarJars)
+    val provided = ApkConverter.providedJars(environment.robolectricJars)
+    return ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
+  }
 
   private fun convert(
     environment: Environment,
@@ -525,8 +556,7 @@ public object AppSimulatorLauncher {
     val converterJars =
       ApkConverter.converterJars(environment.simulatorJars, environment.dex2jarJars)
     val provided = ApkConverter.providedJars(environment.robolectricJars)
-    // The CLI's stamp exactly, so an APK either converts serves the other.
-    val stamp = ApkConversionCache.converterStamp(converterJars + provided, environment.androidJar)
+    val stamp = converterStamp(environment)
     val sandbox = host.sandbox
     return cache.ensure(apk, stamp) { out, previous ->
       ApkConverter.convert(

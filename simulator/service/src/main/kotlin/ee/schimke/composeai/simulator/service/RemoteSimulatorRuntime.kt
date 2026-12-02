@@ -119,16 +119,42 @@ class RemoteSimulatorRuntime(
     return process
   }
 
+  override fun isPrepared(apk: File): Boolean = runCatching {
+    val sha = shaOf(apk)
+    request(
+        buildJsonObject {
+          put("op", "isPrepared")
+          put("sha", sha)
+        },
+      )
+      ?.jsonPrimitive
+      ?.contentOrNull == "true"
+  }
+    .getOrDefault(false)
+
+  override fun prepare(apk: File) {
+    val sha = ensureApk(apk)
+    request(
+      buildJsonObject {
+        put("op", "prepare")
+        put("sha", sha)
+      },
+      startTimeoutMillis,
+    )
+  }
+
   private val uploadLocks = ConcurrentHashMap<String, Any>()
+
+  private fun shaOf(apk: File): String =
+    apk.nameWithoutExtension.lowercase().takeIf { SHA256.matches(it) }
+      ?: SimulatorRunner.sha256(apk)
 
   /**
    * The runner has [apk] by its SHA-256, sent now in chunks if it had not. One check-and-upload at
    * a time per SHA-256: two sessions booting the same new APK would otherwise both send it.
    */
   private fun ensureApk(apk: File): String {
-    val sha =
-      apk.nameWithoutExtension.lowercase().takeIf { SHA256.matches(it) }
-        ?: SimulatorRunner.sha256(apk)
+    val sha = shaOf(apk)
     synchronized(uploadLocks.computeIfAbsent(sha) { Any() }) { upload(apk, sha) }
     return sha
   }

@@ -194,6 +194,18 @@ class SimulatorRunner(
             )
           }
         "hasApk" -> JsonPrimitive(storedApk(sha(string("sha"))).isFile)
+        // Converted already? False for an APK this runner has never been sent.
+        "isPrepared" -> {
+          val apk = storedApk(sha(string("sha")))
+          JsonPrimitive(apk.isFile && runtime.isPrepared(apk))
+        }
+        // Convert ahead of any session (sim-web's prewarm): blocks until it is converted.
+        "prepare" -> {
+          val apk = storedApk(sha(string("sha")))
+          require(apk.isFile) { "apk_missing:${string("sha")}" }
+          runtime.prepare(apk)
+          null
+        }
         "apkChunk" -> {
           val sha = sha(string("sha"))
           val offset = requireNotNull(frame["offset"]?.jsonPrimitive?.longOrNull) { "offset" }
