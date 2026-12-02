@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,9 +166,13 @@ private fun range(commit: (String, String) -> Unit): RcCustomContent = { compone
     val raw = min + fraction * (max - min)
     return (min + ((raw - min) / step).roundToLong() * step).coerceIn(min, max).toFloat()
   }
+  // The gesture handlers below outlive this composition (they restart only for new bounds), so
+  // what they compare against and write through must be read fresh, not captured once.
+  val latestValue by rememberUpdatedState(documentValue)
+  val latestComponent by rememberUpdatedState(component)
   fun finish() {
     val raw = ControlPanelDocument.jsonNumber(value.toDouble())
-    if (value.toDouble() != documentValue) component.send(commit, raw)
+    if (value.toDouble() != latestValue) latestComponent.send(commit, raw)
   }
   // The slider's caption carries its value: `Heart rate (bpm): 72`.
   Labelled(component, modifier, showLabel = false) {

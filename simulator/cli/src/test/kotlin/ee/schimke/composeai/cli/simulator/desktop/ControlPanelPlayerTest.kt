@@ -4,12 +4,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -64,6 +67,61 @@ class ControlPanelPlayerTest {
         if (bitmap.getColor(x, y) != first) differing++
       }
       assertTrue(differing > 50, "the panel drew something: $differing sampled pixels differ")
+    } finally {
+      scene.close()
+    }
+  }
+
+  /**
+   * The slider's tap handler outlives its first composition: after the simulator takes a new value,
+   * tapping back to the old one must still be sent.
+   */
+  @Test
+  fun aSliderSendsAReturnToItsFirstValue() {
+    val heart =
+      Json.parseToJsonElement(
+          """{"id":"whs","controls":[
+            {"key":"heartRate","label":"Heart rate","type":"integer","min":0,"max":100,"step":1}],
+            "values":{"heartRate":50}}""",
+        )
+        .jsonObject
+    val bytes = ControlPanelDocument.capture(heart)
+    val named = mutableStateMapOf<String, RcNamedValue>("heartRate" to RcNamedValue.Text("50"))
+    val sent = mutableListOf<String>()
+    val scene = ImageComposeScene(width = 360, height = 80, density = Density(1f))
+    try {
+      scene.setContent {
+        RcComposePlayer(
+          bytes,
+          modifier = Modifier.fillMaxSize(),
+          namedValues = named,
+          customComponents =
+            controlInputComponents { key, raw ->
+              sent += raw
+              // The simulator applies it and reports it back, as `controls` does.
+              named[key] = RcNamedValue.Text(raw)
+            },
+        )
+      }
+      var time = 0L
+      fun frames(n: Int) =
+        repeat(n) {
+          scene.render(time)
+          time += 16_000_000L
+        }
+      fun tap(x: Float) {
+        val y = 8f + 8f + 20f + 12f // padding, column padding, caption, half the track
+        scene.sendPointerEvent(PointerEventType.Press, Offset(x, y))
+        frames(1)
+        scene.sendPointerEvent(PointerEventType.Release, Offset(x, y))
+        frames(4)
+      }
+      frames(20)
+      val width = 360f - 2 * 8f - 2 * 8f
+      tap(16f + width * 0.9f)
+      tap(16f + width * 0.5f)
+      assertEquals(2, sent.size, "both taps were sent: $sent")
+      assertEquals("50", sent.last())
     } finally {
       scene.close()
     }
