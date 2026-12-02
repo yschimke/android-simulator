@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.19.0](https://github.com/yschimke/android-simulator/compare/v0.18.0...v0.19.0) (2026-12-02)
+
+
+### Features
+
+* **simulator:** control panels as Remote Compose documents ([#250](https://github.com/yschimke/android-simulator/issues/250)) ([b20bb61](https://github.com/yschimke/android-simulator/commit/b20bb6172c6527b428c321364fba412c5219e7f5))
+* **simulator:** plugin control panels for sim.coo.ee and the desktop ([#246](https://github.com/yschimke/android-simulator/issues/246)) ([f183373](https://github.com/yschimke/android-simulator/commit/f1833739b8ff28d50c8ad0d2ce57d97d59512c08))
+* **simulator:** wear-complications plugin for the Wear SDK ComplicationsManager ([#249](https://github.com/yschimke/android-simulator/issues/249)) ([2b794b7](https://github.com/yschimke/android-simulator/commit/2b794b71a7c180d5f26a2fc55572cf41c4757301))
+
 ## [0.18.0](https://github.com/yschimke/android-simulator/compare/v0.17.0...v0.18.0) (2026-12-02)
 
 
