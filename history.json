@@ -1,0 +1,66 @@
+{
+    "formatVersion": "compose-preview-history/v1",
+    "generatedFrom": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+    "previews": {
+        "samples:usb/activity__MainActivity": {
+            "path": "renders/samples:usb/activity__MainActivity.png",
+            "versions": [
+                {
+                    "blob": "18ca7fd705a9b40f7e3fdf59ea5bf51593d17383",
+                    "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+                    "date": "2026-12-02T22:52:50Z",
+                    "sourceSha": "fa2b63c2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.ExamplePluginPanelPreview_Example plugin": {
+            "path": "renders/simulator-controls-previews/ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
+            "versions": [
+                {
+                    "blob": "ccb4b547b2cc52b7b71f3059f80e6b77aebcc5da",
+                    "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+                    "date": "2026-12-02T22:52:50Z",
+                    "sourceSha": "fa2b63c2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services": {
+            "path": "renders/simulator-controls-previews/HealthServicesPanelPreview_Health_Services-13777129.png",
+            "versions": [
+                {
+                    "blob": "b136b964f6ce5528efdb1f17944d6a79c2e04463",
+                    "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+                    "date": "2026-12-02T22:52:50Z",
+                    "sourceSha": "fa2b63c2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.LocationPanelPreview_Location": {
+            "path": "renders/simulator-controls-previews/LocationPanelPreview_Location-00601f6b.png",
+            "versions": [
+                {
+                    "blob": "0aa871dc415edc55b9e7619fb762c03ee3656799",
+                    "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+                    "date": "2026-12-02T22:52:50Z",
+                    "sourceSha": "fa2b63c2",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        }
+    }
+}
