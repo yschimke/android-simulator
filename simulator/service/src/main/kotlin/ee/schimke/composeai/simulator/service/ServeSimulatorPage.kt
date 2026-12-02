@@ -757,7 +757,9 @@ private const val SIMULATOR_JS =
   // Leaving the page ends the session at once rather than after the server's reconnect grace.
   window.addEventListener('pagehide', () => {
     stopAudioNodes();
-    if (session) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
+    // An embed's session ends with its page. A page's launch is left running: the server puts it to
+    // sleep once nobody views it, and its ?launch= URL (a reload, a later visit) wakes it again.
+    if (session && cfg.embed) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
   });
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;
