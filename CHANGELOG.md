@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.18.0](https://github.com/yschimke/android-simulator/compare/v0.17.0...v0.18.0) (2026-12-02)
+
+
+### Features
+
+* **simulator-service:** index grouped by repository, with favourites and quick launch ([#242](https://github.com/yschimke/android-simulator/issues/242)) ([25ba9f3](https://github.com/yschimke/android-simulator/commit/25ba9f392d5ae02a232f671d4b0e77f79a52ba91))
+* **simulator:** screenshots, screen recording and display settings in the web and desktop UIs ([#244](https://github.com/yschimke/android-simulator/issues/244)) ([e78672c](https://github.com/yschimke/android-simulator/commit/e78672cd74d537444282626bf8184249d6bc9dfe))
+
+
+### Bug Fixes
+
+* **simulator-service:** trust X-Forwarded-Host only behind a trusted proxy; cap the APK manifest read ([#243](https://github.com/yschimke/android-simulator/issues/243)) ([36cc17b](https://github.com/yschimke/android-simulator/commit/36cc17bad554622ea29e38307547637897d399b1))
+
 ## [0.17.0](https://github.com/yschimke/android-simulator/compare/v0.16.0...v0.17.0) (2026-12-02)
 
 
