@@ -474,6 +474,8 @@ private const val SIMULATOR_JS =
   }
 
   async function start() {
+    // One launch at a time: Run, `?run=1` and an embed's start can race while the app is discovered.
+    if (session || ${'$'}('sim-start').disabled) return;
     say(''); ${'$'}('sim-start').disabled = true;
     const mode = ${'$'}('sim-mode').value || params.get('mode') || undefined;
     const version = ${'$'}('sim-version').value || params.get('version') || undefined;
