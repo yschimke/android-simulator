@@ -75,6 +75,7 @@ internal fun simulatorViewerBody(
     <div class="muted" id="sim-stage-elapsed"></div>
   </section>
   <section id="sim-devices" class="devices" aria-live="polite"></section>
+  <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
   <p id="sim-message" class="message" role="status" hidden></p>
   <details id="sim-log-wrap" class="log"${if (embed) " hidden" else ""}><summary>Events</summary><ol id="sim-log"></ol></details>
 </main>
@@ -280,6 +281,16 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
 .devices.asleep::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);margin-top:-28px;background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:6px 14px;font-size:13px}
 .devices{position:relative}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px;align-items:start}
+.controls details{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:8px 12px}
+.controls details.active{border-color:var(--accent)}
+.controls summary{cursor:pointer;display:flex;gap:8px;align-items:baseline}
+.controls summary .badge{font-size:11px;color:var(--muted)}.controls details.active summary .badge{color:var(--accent)}
+.controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
+.controls .row label{font-size:12px;color:var(--muted)}
+.controls .row input[type=range]{width:100%}
+.controls .row input[type=number],.controls .row input[type=text],.controls .row select{width:100%;font:inherit;padding:2px 4px;border:1px solid var(--edge);border-radius:6px;background:var(--bg);color:var(--fg)}
+.controls .group{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-top:8px}
 .log ol{max-height:220px;overflow:auto;font:12px ui-monospace,monospace;padding-left:20px}
 a{color:var(--accent)}
 a.button{display:inline-block;text-decoration:none;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 12px}
@@ -645,7 +656,7 @@ private const val SIMULATOR_JS =
         toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
         break;
       }
-      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); initDisplay(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); initDisplay(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
         onAudioPacket(m, view);
@@ -671,6 +682,7 @@ private const val SIMULATOR_JS =
       }
       case 'event': {
         const e = m.event || {};
+        if (e.event === 'controls') { showPanel(m.device, e.panel); break; }
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -682,6 +694,110 @@ private const val SIMULATOR_JS =
       }
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
+    }
+  }
+
+  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
+  // Services' steps or the device's location. Each opens by itself when the app starts using it.
+  const panels = new Map();
+  function controlsReset() { panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  async function loadControls(m) {
+    controlsReset();
+    if (!m.commands || m.commands.indexOf('controls') < 0) return;
+    for (const d of m.devices) {
+      const r = await command('controls', { op: 'list' }, d.device);
+      if (r && r.ok && r.result && Array.isArray(r.result.panels)) r.result.panels.forEach((p) => showPanel(d.device, p));
+    }
+  }
+  function fmt(c, v) {
+    if (v == null || v === '') return '';
+    if (c.type === 'number') { const dp = String(c.step).indexOf('.') < 0 ? 0 : String(c.step).split('.')[1].length; return Number(v).toFixed(Math.min(dp, 6)); }
+    return String(v);
+  }
+  function setControl(device, panelId, key, value) {
+    command('controls', { op: 'set', panel: panelId, key: key, value: value }, device).then((r) => {
+      if (r && r.ok && r.result && r.result.panel) showPanel(device, r.result.panel);
+      else if (r && !r.ok) log('controls: ' + (r.error || 'refused'));
+    });
+  }
+  function buildControl(device, panelId, c, entry) {
+    const row = document.createElement('div'); row.className = 'row';
+    const id = 'ctl-' + device + '-' + panelId + '-' + c.key;
+    const label = document.createElement('label'); label.textContent = c.label + (c.unit ? ' (' + c.unit + ')' : ''); label.htmlFor = id;
+    row.appendChild(label);
+    let timer = 0;
+    const later = (fn) => { clearTimeout(timer); timer = setTimeout(fn, 150); };
+    const send = (v) => setControl(device, panelId, c.key, v);
+    let update = () => {};
+    if (c.type === 'number' || c.type === 'integer') {
+      const range = document.createElement('input'); range.type = 'range';
+      const num = document.createElement('input'); num.type = 'number'; num.id = id;
+      for (const el of [range, num]) { el.min = c.min; el.max = c.max; el.step = c.step; }
+      range.setAttribute('aria-label', c.label);
+      range.oninput = () => { num.value = fmt(c, range.value); later(() => send(Number(range.value))); };
+      num.onchange = () => { const v = Number(num.value); if (num.value !== '' && v >= c.min && v <= c.max) { range.value = v; send(v); } };
+      row.append(range, num);
+      update = (v) => { if (v == null) return; if (document.activeElement !== range && document.activeElement !== num) { range.value = v; num.value = fmt(c, v); } };
+    } else if (c.type === 'toggle') {
+      const box = document.createElement('input'); box.type = 'checkbox'; box.id = id;
+      box.onchange = () => send(box.checked);
+      row.append(box, document.createElement('span'));
+      update = (v) => { box.checked = !!v; };
+    } else if (c.type === 'choice') {
+      const sel = document.createElement('select'); sel.id = id;
+      for (const o of c.options || []) { const opt = document.createElement('option'); opt.value = o; opt.textContent = o; sel.appendChild(opt); }
+      sel.onchange = () => send(sel.value);
+      row.append(sel, document.createElement('span'));
+      update = (v) => { if (v != null && document.activeElement !== sel) sel.value = v; };
+    } else if (c.type === 'text') {
+      const t = document.createElement('input'); t.type = 'text'; t.id = id; t.maxLength = c.maxLength || 200;
+      t.onchange = () => send(t.value);
+      row.append(t, document.createElement('span'));
+      update = (v) => { if (v != null && document.activeElement !== t) t.value = v; };
+    } else if (c.type === 'action') {
+      label.textContent = '';
+      const b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = c.label;
+      b.onclick = () => send(true);
+      row.append(b, document.createElement('span'));
+    } else return null;
+    entry.updates.set(c.key, update);
+    return row;
+  }
+  function showPanel(device, p) {
+    if (!p || !p.id) return;
+    const root = ${'$'}('sim-controls');
+    const k = device + '/' + p.id;
+    let entry = panels.get(k);
+    if (!entry) {
+      const det = document.createElement('details');
+      const sum = document.createElement('summary');
+      const title = document.createElement('strong'); title.textContent = p.title || p.id;
+      const badge = document.createElement('span'); badge.className = 'badge';
+      sum.append(title, badge);
+      if (lane && lane.devices && lane.devices.length > 1) { const on = document.createElement('span'); on.className = 'badge'; on.textContent = device; sum.appendChild(on); }
+      det.appendChild(sum);
+      entry = { det, badge, updates: new Map(), touched: false, active: null, order: p.order || 0 };
+      det.addEventListener('toggle', () => { if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
+      let group = null;
+      for (const c of p.controls || []) {
+        if (c.group && c.group !== group) { group = c.group; const g = document.createElement('div'); g.className = 'group'; g.textContent = group; det.appendChild(g); }
+        const row = buildControl(device, p.id, c, entry);
+        if (row) det.appendChild(row);
+      }
+      panels.set(k, entry);
+      const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
+      root.insertBefore(det, after ? after.det : null);
+      root.hidden = false;
+    }
+    const values = p.values || {};
+    entry.updates.forEach((fn, key) => fn(values[key]));
+    if (entry.active !== !!p.active) {
+      entry.active = !!p.active;
+      entry.det.classList.toggle('active', entry.active);
+      entry.badge.textContent = entry.active ? 'in use' : 'not in use';
+      // Open when the app starts using it; leave it as the person left it after they toggled it.
+      if (!entry.touched && entry.det.open !== entry.active) { entry.programmatic = true; entry.det.open = entry.active; }
+      if (entry.active) toParent('controls', { device: device, panel: p.id, active: true });
     }
   }
 
@@ -961,6 +1077,7 @@ private const val SIMULATOR_JS =
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); ${'$'}('sim-remaining').textContent = '';
+    controlsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;

@@ -37,7 +37,10 @@ public final class GmsLocationPlugin implements SimulatorPlugin {
 
   @Override
   public void onSessionStart(PluginSessionContext context) {
-    engine = GmsLocation.install(context.application());
+    GmsLocation installed = GmsLocation.install(context.application());
+    engine = installed;
+    // Fused location requests and geofences open the location control panel.
+    context.addLocationUsage(installed::inUse);
   }
 
   @Override

@@ -475,6 +475,11 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
     return stepGoal;
   }
 
+  /** The {@code health} values behind {@link #heartRate()}, {@link #steps()}, …; may be null. */
+  SystemData systemData() {
+    return systemData;
+  }
+
   float heartRate() {
     return systemData == null ? 72f : systemData.heartRate();
   }

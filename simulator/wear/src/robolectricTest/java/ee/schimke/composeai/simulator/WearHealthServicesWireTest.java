@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -120,6 +121,48 @@ public class WearHealthServicesWireTest {
     assertEquals(List.of(1), status.codes);
     systemData.command(new JSONObject().put("heartRate", 150.0));
     assertTrue(cb.payloads.isEmpty());
+  }
+
+  @Test
+  public void controlPanelIsActiveWhileTheAppMeasuresAndDrivesItsValues() throws Exception {
+    HealthControls panel = new HealthControls();
+    assertFalse(panel.isActive());
+
+    HealthProto.Writer regReq = new HealthProto.Writer();
+    regReq.writeString(1, app.getPackageName());
+    regReq.writeBytes(2, HealthProto.HEART_RATE_BPM.toProto());
+    RecordingCallback cb = new RecordingCallback();
+    RecordingCallback status = new RecordingCallback();
+    measureCallback(2, regReq, cb, status);
+    assertTrue(panel.isActive());
+
+    // A person moves the heart-rate slider: the app's callback gets the new data point.
+    cb.payloads.clear();
+    panel.setValues(new JSONObject().put("heartRate", 131L).put("steps", 9000L));
+    assertEquals(1, cb.payloads.size());
+    assertEquals(131, panel.values().getInt("heartRate"));
+    assertEquals(9000, panel.values().getInt("steps"));
+
+    measureCallback(3, regReq, cb, status);
+    assertFalse(panel.isActive());
+  }
+
+  private void measureCallback(
+      int code, HealthProto.Writer request, IBinder callback, IBinder status) throws Exception {
+    Parcel data = Parcel.obtain();
+    Parcel reply = Parcel.obtain();
+    try {
+      data.writeInterfaceToken(WearHealthServices.DESCRIPTOR_MEASURE);
+      data.writeInt(1);
+      data.writeByteArray(request.toByteArray());
+      data.writeStrongBinder(callback);
+      data.writeStrongBinder(status);
+      whs.measureBinder().transact(code, data, reply, 0);
+      reply.readException();
+    } finally {
+      reply.recycle();
+      data.recycle();
+    }
   }
 
   @Test

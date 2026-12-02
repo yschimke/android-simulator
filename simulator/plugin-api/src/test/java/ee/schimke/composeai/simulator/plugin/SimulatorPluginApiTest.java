@@ -95,4 +95,43 @@ public class SimulatorPluginApiTest {
     PluginEnvironment neither = env("aosp", 33, EnumSet.noneOf(SimulatorCapability.class), Map.of());
     assertFalse(neither.supportsHealthConnect());
   }
+
+  @Test
+  public void controlSpecCoercesValuesIntoRange() {
+    ControlSpec steps = ControlSpec.integer("steps", "Steps", 0, 100_000);
+    assertEquals(1200L, steps.coerce(1200));
+    assertEquals(1200L, steps.coerce(1200.0));
+    assertEquals(42L, steps.coerce("42"));
+    assertThrows(IllegalArgumentException.class, () -> steps.coerce(-1));
+    assertThrows(IllegalArgumentException.class, () -> steps.coerce(1.5));
+    assertThrows(IllegalArgumentException.class, () -> steps.coerce(true));
+
+    ControlSpec lat = ControlSpec.number("lat", "Latitude", -90, 90, 0.0001).withUnit("°");
+    assertEquals(51.5, lat.coerce(51.5));
+    assertThrows(IllegalArgumentException.class, () -> lat.coerce(Double.NaN));
+    assertThrows(IllegalArgumentException.class, () -> lat.coerce(91));
+
+    assertEquals(Boolean.TRUE, ControlSpec.toggle("on", "On").coerce(true));
+    assertEquals("walk", ControlSpec.choice("mode", "Mode", "walk", "run").coerce("walk"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ControlSpec.choice("mode", "Mode", "walk").coerce("swim"));
+    assertThrows(
+        IllegalArgumentException.class, () -> ControlSpec.text("name", "Name", 3).coerce("long"));
+    assertThrows(IllegalArgumentException.class, () -> ControlSpec.toggle("bad key", "x"));
+  }
+
+  @Test
+  public void controlSpecWireForm() throws Exception {
+    JSONObject json =
+        ControlSpec.number("lat", "Latitude", -90, 90, 0.5).withUnit("°").inGroup("Fix").toJson();
+    assertEquals("number", json.getString("type"));
+    assertEquals(-90, json.getLong("min"));
+    assertEquals(0.5, json.getDouble("step"), 0);
+    assertEquals("°", json.getString("unit"));
+    assertEquals("Fix", json.getString("group"));
+    assertEquals(
+        2, ControlSpec.choice("m", "M", "a", "b").toJson().getJSONArray("options").length());
+    assertFalse(ControlSpec.toggle("on", "On").toJson().has("min"));
+  }
 }

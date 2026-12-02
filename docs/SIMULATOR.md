@@ -792,6 +792,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
 | `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
+| `controls` | `op`? (`list` / `set`), `panel`, `key` + `value` or `values` | lists the control panels (`location`, on a watch `whs`, and plugins') with their controls, values and whether the app is using each, or sets values within each control's range; see [Control panels](#control-panels) |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
@@ -4834,6 +4835,55 @@ Register the implementation class in
 com.example.sim.ExampleSdkPlugin
 ```
 
+### Control panels
+
+A plugin can also give people controls for the state it simulates: a fitness SDK's step count, a
+sensor's reading, a fake server's mode. Implement `ControlPanel` and register it from
+`onSessionStart`; sim.coo.ee draws it under the device and the desktop simulator in its Controls
+window (View › Controls). Each draws the same description with its own widgets, so a plugin writes
+no UI:
+
+```java
+@Override
+public void onSessionStart(PluginSessionContext context) {
+  context.addControlPanel(
+      new ControlPanel() {
+        public String id() { return "example-sdk"; }
+        public String title() { return "Example SDK"; }
+        public List<ControlSpec> controls() {
+          return List.of(
+              ControlSpec.integer("pending", "Pending orders", 0, 50),
+              ControlSpec.choice("mode", "Server", "ok", "slow", "down"),
+              ControlSpec.action("push", "Send a push"));
+        }
+        public JSONObject values() { return engine.values(); } // {"pending": 3, "mode": "ok"}
+        public boolean isActive() { return engine.hasClients(); } // the app is using it now
+        public void setValues(JSONObject values) { engine.apply(values); }
+      });
+}
+```
+
+- **Controls** are `number`, `integer` (a slider and a field, `min`..`max` by `step`), `toggle`,
+  `choice`, `text` and `action` (a button), each with an optional `withUnit` and `inGroup`.
+  `ControlSpec.coerce` checks every value against its range before `setValues` sees it.
+- **Activity.** The simulator polls `isActive()` and `values()` every main-loop cycle, at most
+  every 250 ms, and sends `{"event":"controls","panel":{…}}` when either changes. sim.coo.ee opens a
+  panel by itself when it becomes active (the app registered a callback, asked for updates) and
+  leaves it collapsed, marked *not in use*, until then; the desktop's Controls window shows itself
+  the first time one does, unless it was closed. Keep both methods cheap and free of side effects.
+- **Built in:** `location` (latitude, longitude, accuracy, altitude, speed, bearing; the `location`
+  command's fix) is active while the app holds a `LocationManager` request on any provider, or a
+  fused location request, current-location request or geofence through `gms-location`. A plugin
+  adds its own signal with `PluginSessionContext.addLocationUsage`. On a watch, `whs` (heart rate,
+  steps, distance, calories, floors; the `health` command's values, which reach data providers,
+  `SensorManager` listeners and Health Services clients) is active while the app holds a Health
+  Services measure or passive callback, a passive listener service, or an exercise update listener.
+- **Command:** `{"cmd":"controls"}` lists every panel (`{"panels":[{id, title, order, active,
+  controls, values}]}`); `{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":9000}`
+  or `…,"values":{"lat":51.5,"lng":-0.12}` changes values and replies with the panel. sim.coo.ee
+  lets viewers send `controls`, since each value is bounded by the panel's own spec; the raw
+  `location` command stays operator-only.
+
 ### Loading and managing plugins
 
 - **CLI:** pass `--plugin <jar-or-dir>` (repeatable) to `android-simulator`. Pass
@@ -4843,7 +4893,7 @@ com.example.sim.ExampleSdkPlugin
 - **APK-bundled:** a plugin and its `META-INF/services/…` descriptor packaged in a debug or
   `androidTest` APK are discovered automatically without `--plugin`.
 - **Introspection:** send `{"cmd":"plugins"}` on the control channel to list all active plugins,
-  their `order`, and their `commands`.
+  their `order`, and their `commands`; `{"cmd":"controls"}` lists their control panels.
 
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
