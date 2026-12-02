@@ -812,7 +812,8 @@ private const val SIMULATOR_JS =
     if (!entry.host) return;
     for (const c of entry.controls) {
       if (entry.pending.has(c.key)) continue;
-      const v = inputValue(c, values[c.key]);
+      // An explicit null is a value the panel has cleared; a key left out keeps the one shown.
+      const v = values[c.key] === null ? '' : inputValue(c, values[c.key]);
       // The TypeScript host names a document's user values in full: `USER:<key>`.
       if (v != null) entry.host.set('USER:' + c.key, v);
     }

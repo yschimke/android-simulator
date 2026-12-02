@@ -74,6 +74,10 @@ public abstract class CommandControlPanel implements ControlPanel {
           Object value = described.opt(control.key());
           if (value instanceof Number || value instanceof Boolean || value instanceof String) {
             out.put(control.key(), value);
+          } else if (value == JSONObject.NULL) {
+            // Unset (a reset cleared it): null, so hosts clear the input rather than keep the
+            // last value they were sent. A key left out keeps it.
+            out.put(control.key(), JSONObject.NULL);
           }
         }
         JSONObject status = derived(described);

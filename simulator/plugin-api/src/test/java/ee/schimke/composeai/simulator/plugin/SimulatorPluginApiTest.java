@@ -205,5 +205,10 @@ public class SimulatorPluginApiTest {
     assertFalse(engine.commands.get(1).getBoolean("enabled"));
     assertEquals(0, panel.values().getInt("count"));
     assertTrue(spec.control("phase").isReadOnly());
+
+    // A field the engine reports unset reaches hosts as null, so they clear its input.
+    engine.state.put("count", JSONObject.NULL);
+    assertTrue(panel.values().isNull("count"));
+    assertTrue(panel.values().has("count"));
   }
 }

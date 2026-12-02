@@ -67,7 +67,13 @@ fun setValues(
   values: kotlinx.serialization.json.JsonObject?,
 ) {
   for ((key, control) in controls) {
-    ControlPanelDocument.inputValue(control, values?.get(key))?.let {
+    val value = values?.get(key)
+    // An explicit null is a value the panel has cleared; a key left out keeps the one shown.
+    if (value is kotlinx.serialization.json.JsonNull) {
+      namedValues[key] = RcNamedValue.Text("")
+      continue
+    }
+    ControlPanelDocument.inputValue(control, value)?.let {
       namedValues[key] = RcNamedValue.Text(it)
     }
   }
