@@ -80,6 +80,28 @@ class SimulatorAppRegistryTest {
   }
 
   @Test
+  fun `an APK whose manifest inflates past the cap is not an APK`() {
+    // A highly compressed manifest would otherwise inflate into sim-web's heap.
+    val manifest =
+      SimulatorFixtures.binaryManifest("com.example.big", "android.intent.action.MAIN") +
+        ByteArray(SimulatorAppRegistry.MAX_MANIFEST_BYTES)
+    val out = java.io.ByteArrayOutputStream()
+    java.util.zip.ZipOutputStream(out).use { zip ->
+      zip.putNextEntry(java.util.zip.ZipEntry("AndroidManifest.xml"))
+      zip.write(manifest)
+      zip.closeEntry()
+      zip.putNextEntry(java.util.zip.ZipEntry("classes.dex"))
+      zip.write("dex\n035\u0000".toByteArray())
+      zip.closeEntry()
+    }
+    val big = File(dir.toFile(), "big.apk").apply { writeBytes(out.toByteArray()) }
+    assertTrue(big.length() < 64 * 1024, "the fixture is small on disk: ${big.length()}")
+    assertNull(SimulatorAppRegistry.inspectApk(big))
+    val ok = File(dir.toFile(), "ok.apk").apply { writeBytes(SimulatorFixtures.phoneApk()) }
+    assertEquals("com.example.phone", SimulatorAppRegistry.inspectApk(ok)?.packageName)
+  }
+
+  @Test
   fun `a replaced APK is kept until the next replacement`() {
     registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk("a.one"))
     val first = assertNotNull(registry.apkFile("demo", SimulatorDevice.PHONE))

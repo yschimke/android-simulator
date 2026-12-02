@@ -25,7 +25,7 @@ class SimulatorRequestsTest {
 
   @TempDir lateinit var dir: Path
 
-  private fun service(): SimulatorService =
+  private fun service(trustForwarded: Boolean = true): SimulatorService =
     SimulatorService.start(
       SimulatorServiceConfig.fromEnv(
         mapOf(
@@ -33,7 +33,7 @@ class SimulatorRequestsTest {
           // No bwrap needed to test the HTTP layer; nothing is launched.
           "SIM_SANDBOX" to "none",
           "SIM_ALLOW_UNSANDBOXED" to "1",
-          "SIM_TRUST_FORWARDED" to "1",
+          "SIM_TRUST_FORWARDED" to if (trustForwarded) "1" else "0",
         ),
         defaultStateDir = { dir.toFile() },
       ),
@@ -67,6 +67,40 @@ class SimulatorRequestsTest {
       assertNotEquals(HttpStatusCode.Forbidden, own.status)
       service.close()
     }
+
+  @Test
+  fun `a forwarded host counts as this host only behind a trusted proxy`() = testApplication {
+    // Without a proxy that sets it, X-Forwarded-Host is whatever the client sent, so a client
+    // could name its own origin there and pass for this host.
+    val direct = service(trustForwarded = false)
+    application { direct.install(this) }
+    val spoofed =
+      client.post(start) {
+        header("Cookie", "__Host-sim_session=session")
+        header("Origin", "https://evil.example")
+        header("X-Forwarded-Host", "evil.example")
+        contentType(ContentType.Application.Json)
+        setBody("""{"mode":"phone"}""")
+      }
+    assertEquals(HttpStatusCode.Forbidden, spoofed.status)
+    direct.close()
+  }
+
+  @Test
+  fun `behind a trusted proxy its forwarded host is this host`() = testApplication {
+    val proxied = service(trustForwarded = true)
+    application { proxied.install(this) }
+    val own =
+      client.post(start) {
+        header("Cookie", "__Host-sim_session=session")
+        header("Origin", "https://sim.coo.ee")
+        header("X-Forwarded-Host", "sim.coo.ee")
+        contentType(ContentType.Application.Json)
+        setBody("""{"mode":"phone"}""")
+      }
+    assertNotEquals(HttpStatusCode.Forbidden, own.status)
+    proxied.close()
+  }
 
   @Test
   fun `a cookie-borne body that is not JSON is refused, even from this page`() = testApplication {
