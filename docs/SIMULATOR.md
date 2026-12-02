@@ -2901,6 +2901,10 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   watch. `{"cmd":"wearComplications"}` lists the active slots and what each app pushed (`type`,
   `count` and the fields it set). Before this, Horologist's media sample stopped playback with
   `NoClassDefFoundError` on its first track change.
+  Two limits: only data sources in the watch's own process count as active (one served by an
+  `--install` peer over `DeviceBus` does not yet), and the face shows what the source returns when
+  asked again, not the pushed `ComplicationData` itself, which androidx builds from the same
+  source's `onComplicationRequest`.
 - **Dynamic Material 3 theme colors** (`--theme-from-watchface`, on by default on Wear;
   `--no-theme-from-watchface` or `watchface op:theme` to toggle) extract the active watch face's
   accent palette (from its active `ColorConfiguration` / `UserStyle` option or rendered frame),
