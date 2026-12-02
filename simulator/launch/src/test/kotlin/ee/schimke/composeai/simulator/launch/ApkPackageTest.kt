@@ -33,24 +33,38 @@ class ApkPackageTest {
   }
 
   @Test
-  fun `a Watch Face Format face is one with no code, or a debug build with its watchface xml`() {
+  fun `a Watch Face Format face declares the format or carries its xml, and runs no code`() {
     val format = listOf("com.google.wear.watchface.format.version")
     val xml = "res/raw/watchface.xml" to ByteArray(1)
     val dex = "classes.dex" to ByteArray(1)
-    fun apk(name: String, strings: List<String>, vararg entries: Pair<String, ByteArray>) =
+    fun apk(
+      name: String,
+      strings: List<String>,
+      vararg entries: Pair<String, ByteArray>,
+      hasCode: Boolean? = null,
+    ) =
       BinaryManifests.apk(
         File(dir, name),
-        BinaryManifests.manifest("com.example.face", extraStrings = strings),
+        BinaryManifests.manifest("com.example.face", extraStrings = strings, hasCode = hasCode),
         mapOf(*entries),
       )
     assertTrue(ApkPackage.isWatchFaceFormat(apk("release.apk", format, xml)))
     assertTrue(ApkPackage.isWatchFaceFormat(apk("declared.apk", format)))
     assertTrue(ApkPackage.isWatchFaceFormat(apk("xml-only.apk", emptyList(), xml)))
-    assertTrue(ApkPackage.isWatchFaceFormat(apk("debug.apk", format, xml, dex)))
+    assertTrue(
+      ApkPackage.isWatchFaceFormat(apk("debug.apk", format, dex, hasCode = false)),
+      "a debug build's dex is never run",
+    )
+    assertTrue(
+      ApkPackage.isWatchFaceFormat(apk("debug-xml.apk", emptyList(), xml, dex, hasCode = false)),
+    )
     assertFalse(ApkPackage.isWatchFaceFormat(apk("app.apk", emptyList(), dex)))
     assertFalse(
-      ApkPackage.isWatchFaceFormat(apk("code-declaring.apk", format, dex)),
-      "an app with code that names the format (a push client) runs as itself",
+      ApkPackage.isWatchFaceFormat(apk("code.apk", format, xml, dex)),
+      "an app with code runs as itself, whatever format it names",
+    )
+    assertFalse(
+      ApkPackage.isWatchFaceFormat(apk("code-true.apk", format, xml, dex, hasCode = true)),
     )
     assertFalse(ApkPackage.isWatchFaceFormat(File(dir, "missing.apk")))
   }
