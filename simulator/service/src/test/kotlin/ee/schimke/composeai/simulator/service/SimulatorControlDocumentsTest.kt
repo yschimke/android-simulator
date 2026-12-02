@@ -86,4 +86,28 @@ class SimulatorControlDocumentsTest {
     val other = JsonObject(panel + ("values" to JsonObject(mapOf("steps" to JsonPrimitive(1)))))
     assertSame(SimulatorControlDocuments.document(panel), SimulatorControlDocuments.document(other))
   }
+
+  @Test
+  fun aSharedDocumentCarriesNoSessionsValues() {
+    val spec =
+      Json.parseToJsonElement(
+          """{"id":"note","title":"Note","controls":[
+            {"key":"note","label":"Note","type":"text","maxLength":40},
+            {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":1.0E-4}]}""",
+        )
+        .jsonObject
+    fun session(note: String, lat: Double) =
+      JsonObject(
+        spec +
+          ("values" to
+            JsonObject(mapOf("note" to JsonPrimitive(note), "lat" to JsonPrimitive(lat)))),
+      )
+    val first = SimulatorControlDocuments.document(session("first-session-secret", 51.4934))
+    val bytes = Base64.getDecoder().decode(first)
+    val text = String(bytes, Charsets.ISO_8859_1)
+    assertTrue("first-session-secret" !in text, "a session's text is not in the shared document")
+    assertTrue("51.4934" !in text, "a session's location is not in the shared document")
+    // The next session gets the same, value-free, document.
+    assertSame(first, SimulatorControlDocuments.document(session("second", 10.0)))
+  }
 }

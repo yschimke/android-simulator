@@ -61,13 +61,19 @@ internal object SimulatorControlDocuments {
     return JsonObject(reply + ("document" to JsonPrimitive(document(panel))))
   }
 
-  /** [panel]'s generated document, base64. */
+  /**
+   * [panel]'s generated document, base64. Captured from its controls alone, never its values: the
+   * document is shared by every session whose panel has the same controls, so a value of one
+   * session's (a location, a text) must not be written into it. Its inputs start at each control's
+   * default, and the page sets this session's values over them.
+   */
   fun document(panel: JsonObject): String {
     val key = panel["controls"].toString()
     captured[key]?.let {
       return it
     }
-    val made = Base64.getEncoder().encodeToString(ControlPanelDocument.capture(panel))
+    val made =
+      Base64.getEncoder().encodeToString(ControlPanelDocument.capture(JsonObject(panel - "values")))
     captured[key] = made
     return made
   }
