@@ -6,8 +6,6 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
-import ee.schimke.composeai.rcplayer.compose.rcInputComponents
-import ee.schimke.composeai.rcplayer.runtime.RcInputDrafts
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
 import java.io.File
@@ -47,7 +45,7 @@ class ControlPanelPlayerTest {
           bytes,
           modifier = Modifier.fillMaxSize(),
           namedValues = named,
-          customComponents = rcInputComponents(RcInputDrafts(), editable = true),
+          customComponents = controlInputComponents { _, _ -> },
         )
       }
       var image = scene.render(0)

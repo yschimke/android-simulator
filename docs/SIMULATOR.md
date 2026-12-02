@@ -4901,11 +4901,14 @@ control, and a host-action button per `action`.
 Each input shows, and writes back to, the named string `USER:<key>`. So a document depends only
 on its panel's controls: it is captured once, and the host keeps it in step by setting those named
 values from the panel's `values` (numbers in JSON-number spelling on the step grid, toggles
-`true`/`false`). An input's change, once it is a value the input accepts, goes back as `controls`
-`set`, and an action's host action as `set` with `true`.
+`true`/`false`). A control's value goes back as `controls` `set` once the person has finished with
+it: a number or text field when it loses focus or on Enter (so `1.` on its way to `1.5` is never
+sent, nor the field reset under someone typing), a slider, toggle or choice as it changes. An
+action's host action goes back as `set` with `true`.
 
 - **Desktop:** the Controls window plays each panel with rc-players' CMP player
-  (`RcComposePlayer` in a Swing `ComposePanel`, with `rcInputComponents` for the inputs). The CLI
+  (`RcComposePlayer` in a Swing `ComposePanel`), drawing the `rc:input` controls with its own
+  custom components (`controlInputComponents`), which send a value only once it is finished. The CLI
   carries Compose Desktop and Skia for Linux, macOS and Windows.
 - **sim.coo.ee:** the page plays each panel with rc-players' TypeScript player, which the service
   serves from its own origin as `/rc-player/bundle.js` (`remote-compose-player-js-dist`). The

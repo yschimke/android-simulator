@@ -753,6 +753,14 @@ private const val SIMULATOR_JS =
     if (c.type === 'text' && c.maxLength > 0 && raw.length > c.maxLength) return undefined;
     return raw;
   }
+  // Whether the generated document draws this numeric control as a slider (rc:input/range):
+  // 1–10,000 whole steps from min to max, as ControlPanelDocument decides.
+  function isSlider(c) {
+    if (c.type !== 'number' && c.type !== 'integer') return false;
+    const step = Number(c.step) > 0 ? Number(c.step) : 1;
+    const n = (Number(c.max) - Number(c.min)) / step;
+    return Math.abs(n - Math.round(n)) < 1e-6 && Math.round(n) >= 1 && Math.round(n) <= 10000;
+  }
   function setControl(device, panelId, key, value) {
     command('controls', { op: 'set', panel: panelId, key: key, value: value }, device).then((r) => {
       if (r && r.ok && r.result && r.result.panel) showPanel(device, r.result.panel);
@@ -778,16 +786,25 @@ private const val SIMULATOR_JS =
       const dpr = window.devicePixelRatio || 1;
       const player = new RC.RcdPlayer(canvas);
       const byKey = new Map(entry.controls.map((c) => [c.key, c]));
-      let timer = 0;
+      // A control's value goes to the simulator once the person has finished with it: a number
+      // or text field when it loses focus or on Enter (so `1.` on its way to `1.5` is never sent),
+      // a slider, toggle or choice as it changes.
+      const commit = (key) => {
+        const raw = entry.pending.get(key); entry.pending.delete(key);
+        const c = byKey.get(key); if (!c || raw === undefined) return;
+        const v = typedValue(c, raw);
+        if (v !== undefined) setControl(device, p.id, key, v);
+      };
+      const commitAll = () => Array.from(entry.pending.keys()).forEach(commit);
       player.configureInputs({ editable: true, drafts: entry.drafts, onChange: (key, raw) => {
         const c = byKey.get(key); if (!c) return;
-        const v = typedValue(c, raw);
-        // Half-typed (`1.` on its way to `1.5`): drop what was queued before it, which is stale.
-        if (v === undefined) { entry.pending.delete(key); return; }
-        entry.pending.set(key, v);
-        clearTimeout(timer);
-        timer = setTimeout(() => { const sent = Array.from(entry.pending); entry.pending.clear(); sent.forEach(([k, val]) => setControl(device, p.id, k, val)); }, 150);
+        entry.pending.set(key, raw);
+        if (c.type !== 'text' && !(c.type === 'number' || c.type === 'integer') || isSlider(c)) commit(key);
       } });
+      // The player draws its inputs as DOM elements over the canvas, in its stage.
+      const stage = canvas.parentElement;
+      stage.addEventListener('focusout', commitAll, true);
+      stage.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitAll(); }, true);
       const doc = await player.loadFromArrayBuffer(bytes);
       const natural = player.getNaturalSize() || { width: 360, height: 64 };
       canvas.style.width = natural.width + 'px'; canvas.style.height = natural.height + 'px';

@@ -11,8 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposePanel
 import androidx.compose.ui.unit.dp
 import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
-import ee.schimke.composeai.rcplayer.compose.rcInputComponents
-import ee.schimke.composeai.rcplayer.runtime.RcInputDrafts
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
@@ -31,7 +29,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
-import javax.swing.Timer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -45,9 +42,11 @@ import kotlinx.serialization.json.intOrNull
  *
  * A panel's document is its plugin's own (`ControlPanel.document()`, fetched once through
  * [document]) or, by default, the one [ControlPanelDocument] writes from its controls: an
- * `rc:input` per control, each showing the named value of its key. Panels come from the `controls`
- * command and its events, as JSON ([update]), whose values become those named values; an input a
- * person changes, or an action they press, is sent back through [set] as `controls` `set`.
+ * `rc:input` per control, each showing the named value of its key, drawn by
+ * [controlInputComponents] so a value is sent once a person has finished with it. Panels come from
+ * the `controls` command and its events, as JSON ([update]), whose values become those named
+ * values; an input a person changes, or an action they press, is sent back through [set] as
+ * `controls` `set`.
  *
  * The window shows itself the first time a panel becomes active (the app registered a Health
  * Services callback, asked for location…), unless the person has closed it; View › Controls shows
@@ -141,9 +140,6 @@ internal class ControlsWindow(
 
   fun close() = SwingUtilities.invokeLater { dialog.dispose() }
 
-  /** An edit waiting to be sent: as typed, and as `controls` `set` takes it. */
-  private class Edit(val raw: String, val value: JsonPrimitive)
-
   private inner class PanelView(val id: String, described: JsonObject) {
     val order = (described["order"] as? JsonPrimitive)?.intOrNull ?: 0
     val root = JPanel(BorderLayout())
@@ -151,12 +147,8 @@ internal class ControlsWindow(
     private val controls = ControlPanelDocument.controls(described).associateBy { it.key }
     /** The document's named values: one string per control, as the simulator last reported. */
     private val namedValues: SnapshotStateMap<String, RcNamedValue> = mutableStateMapOf()
-    private val drafts = RcInputDrafts()
     private val bytes = mutableStateOf<ByteArray?>(null)
     private var active: Boolean? = null
-    /** Edits wait this long for the next keystroke or drag step, then go as one `set`. */
-    private val pending = LinkedHashMap<String, Edit>()
-    private val debounce = Timer(120) { flush() }.apply { isRepeats = false }
 
     init {
       root.border =
@@ -199,14 +191,7 @@ internal class ControlsWindow(
     @Composable
     private fun Player(heightDp: Int) {
       val document = bytes.value ?: return
-      val inputs =
-        remember(document) {
-          rcInputComponents(
-            drafts,
-            editable = true,
-            onChange = { key, value -> edited(key, value) },
-          )
-        }
+      val inputs = remember(document) { controlInputComponents(::committed) }
       RcComposePlayer(
         document,
         modifier = Modifier.fillMaxWidth().height(heightDp.dp),
@@ -220,38 +205,20 @@ internal class ControlsWindow(
       )
     }
 
-    /** An input's raw edit: sent once it is a value its control accepts. */
-    private fun edited(key: String, raw: String) {
+    /**
+     * A control a person has finished with ([controlInputComponents]: a field they left, a slider
+     * they let go of): sent as `controls` `set` if it is a value the control accepts.
+     */
+    private fun committed(key: String, raw: String) {
       val control = controls[key] as? Control.Input ?: return
-      val value = ControlPanelDocument.typedValue(control, raw)
-      SwingUtilities.invokeLater {
-        if (value == null) {
-          // Half-typed (`1.` on its way to `1.5`): what was queued before it is stale, and must
-          // not be sent, nor this draft reset, when the debounce fires.
-          pending.remove(key)
-        } else {
-          pending[key] = Edit(raw, value)
-          debounce.restart()
-        }
-      }
-    }
-
-    private fun flush() {
-      for ((key, edit) in pending) {
-        set(id, key, edit.value)
-        // The simulator's value is the truth from here: the field follows it again, rather than
-        // holding the person's draft over every later change. Unless the person has typed on
-        // since: then the draft is theirs, still.
-        if (drafts.snapshot()[key] == edit.raw) drafts.reset(key)
-      }
-      pending.clear()
+      val value = ControlPanelDocument.typedValue(control, raw) ?: return
+      set(id, key, value)
     }
 
     /** Applies [described]'s activity and values; true when the panel has just become active. */
     fun update(described: JsonObject): Boolean {
       val values = described["values"] as? JsonObject
       for ((key, control) in controls) {
-        if (key in pending) continue
         ControlPanelDocument.inputValue(control, values?.get(key))?.let {
           namedValues[key] = RcNamedValue.Text(it)
         }
