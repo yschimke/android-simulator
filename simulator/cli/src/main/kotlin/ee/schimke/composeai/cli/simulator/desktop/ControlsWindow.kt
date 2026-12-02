@@ -54,6 +54,7 @@ internal class ControlsWindow(
 ) {
   private val dialog = JDialog(owner, "Controls", false)
   private val list = JPanel()
+  private val showIdle = javax.swing.JCheckBox()
   private val panels = LinkedHashMap<String, PanelView>()
   /** The person closed the window: a panel becoming active no longer opens it. */
   @Volatile private var dismissed = false
@@ -65,6 +66,10 @@ internal class ControlsWindow(
     val scroll = JScrollPane(list)
     scroll.border = null
     dialog.contentPane.add(scroll, BorderLayout.CENTER)
+    // Panels the app is not using are hidden until the person asks for them.
+    showIdle.border = BorderFactory.createEmptyBorder(6, 8, 0, 8)
+    showIdle.addActionListener { relayout() }
+    dialog.contentPane.add(showIdle, BorderLayout.NORTH)
     dialog.defaultCloseOperation = javax.swing.WindowConstants.HIDE_ON_CLOSE
     dialog.addWindowListener(
       object : WindowAdapter() {
@@ -105,17 +110,27 @@ internal class ControlsWindow(
             panels[id] = it
             relayout()
           }
+      val wasActive = view.isActive
       val becameActive = view.update(panel)
+      if (view.isActive != wasActive) relayout()
       if (becameActive && !dismissed && !dialog.isVisible) reveal()
     }
   }
 
   private fun relayout() {
     list.removeAll()
-    panels.values.sortedWith(compareBy({ it.order }, { it.id })).forEach {
-      list.add(it.root)
-      list.add(Box.createVerticalStrut(8))
-    }
+    val idle = panels.values.count { !it.isActive }
+    showIdle.text =
+      if (idle == 1) "Show 1 panel the app is not using"
+      else "Show $idle panels the app is not using"
+    showIdle.isVisible = idle > 0
+    panels.values
+      .filter { it.isActive || showIdle.isSelected }
+      .sortedWith(compareBy({ it.order }, { it.id }))
+      .forEach {
+        list.add(it.root)
+        list.add(Box.createVerticalStrut(8))
+      }
     list.revalidate()
     list.repaint()
     if (dialog.isVisible) dialog.pack()
@@ -143,6 +158,10 @@ internal class ControlsWindow(
     private val namedValues: SnapshotStateMap<String, RcNamedValue> = mutableStateMapOf()
     private val bytes = mutableStateOf<ByteArray?>(null)
     private var active: Boolean? = null
+
+    /** Whether the app is using this panel's service, as the simulator last said. */
+    val isActive: Boolean
+      get() = active == true
 
     init {
       root.border =

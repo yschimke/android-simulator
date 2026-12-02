@@ -286,7 +286,10 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .controls details.active{border-color:var(--accent)}
 .controls summary{cursor:pointer;display:flex;gap:8px;align-items:baseline}
 .controls summary .badge{font-size:11px;color:var(--muted)}.controls details.active summary .badge{color:var(--accent)}
-.controls .rc-stage{position:relative;margin-top:6px}.controls canvas.rc{display:block;max-width:100%}
+.controls .rc-stage{position:relative;margin-top:6px;--card-background-color:var(--panel);--primary-text-color:var(--fg);--secondary-text-color:var(--muted)}.controls canvas.rc{display:block;width:100%}
+.controls details.idle{display:none}.controls.show-idle details.idle{display:block}
+.controls .controls-bar{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
+.controls .controls-bar button{padding:2px 10px;font-size:12px}
 .controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
 .controls .row label{font-size:12px;color:var(--muted)}
 .controls .row input[type=range]{width:100%}
@@ -701,7 +704,44 @@ private const val SIMULATOR_JS =
   // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
   // Services' steps or the device's location. Each opens by itself when the app starts using it.
   const panels = new Map();
-  function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; root.classList.remove('show-idle'); }
+  // Panels the app is not using are hidden until the person asks for them: a bar says how many.
+  function controlsBar() {
+    const root = ${'$'}('sim-controls');
+    let bar = root.querySelector('.controls-bar');
+    if (!bar) {
+      bar = document.createElement('div'); bar.className = 'controls-bar';
+      const text = document.createElement('span');
+      const button = document.createElement('button'); button.type = 'button';
+      button.onclick = () => {
+        const show = !root.classList.contains('show-idle');
+        root.classList.toggle('show-idle', show);
+        panels.forEach((e) => {
+          if (e.active) return;
+          if (!e.touched && e.det.open !== show) { e.programmatic = true; e.det.open = show; }
+          fit(e);
+        });
+        controlsBar();
+      };
+      bar.append(text, button);
+      root.insertBefore(bar, root.firstChild);
+    }
+    const idle = Array.from(panels.values()).filter((e) => !e.active).length;
+    const shown = root.classList.contains('show-idle');
+    bar.hidden = idle === 0;
+    bar.querySelector('span').textContent = idle === 1 ? '1 control panel the app is not using' : idle + ' control panels the app is not using';
+    bar.querySelector('button').textContent = shown ? 'Hide' : 'Show';
+  }
+  // The player lays the document out at the panel's width, in its own pixels at the screen's density.
+  function fit(entry) {
+    if (!entry.player || !entry.natural) return;
+    const w = entry.canvas.parentElement.clientWidth;
+    if (!w) return;
+    const dpr = window.devicePixelRatio || 1;
+    entry.player.setDensity(dpr);
+    entry.player.resize(Math.round(w * dpr), Math.round(entry.natural.height * dpr));
+  }
+  window.addEventListener('resize', () => panels.forEach(fit));
   async function loadControls(m) {
     controlsReset();
     if (!m.commands || m.commands.indexOf('controls') < 0) return;
@@ -784,7 +824,6 @@ private const val SIMULATOR_JS =
       if (!r || !r.ok || !r.result || typeof r.result.document !== 'string') throw new Error((r && r.error) || 'no document');
       const bytes = RC.base64ToArrayBuffer(r.result.document);
       const canvas = entry.canvas;
-      const dpr = window.devicePixelRatio || 1;
       const player = new RC.RcdPlayer(canvas);
       const byKey = new Map(entry.controls.map((c) => [c.key, c]));
       // A control's value goes to the simulator once the person has finished with it: a number
@@ -807,11 +846,12 @@ private const val SIMULATOR_JS =
       stage.addEventListener('focusout', commitAll, true);
       stage.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitAll(); }, true);
       const doc = await player.loadFromArrayBuffer(bytes);
-      const natural = player.getNaturalSize() || { width: 360, height: 64 };
-      canvas.style.width = natural.width + 'px'; canvas.style.height = natural.height + 'px';
-      player.setDensity(dpr);
-      player.resize(Math.round(natural.width * dpr), Math.round(natural.height * dpr));
+      // The page's own light or dark: the player's surface and text, as the stage's CSS sets its
+      // inputs' (opaque in the panel's colour, over the player's own drawing of each control).
+      player.setTheme(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      entry.natural = player.getNaturalSize() || { width: 360, height: 64 };
       entry.player = player;
+      fit(entry);
       entry.host = RC.createHostApi(player);
       entry.host.onAction('*', (_, name) => { const c = byKey.get(name); if (c && c.type === 'action') setControl(device, p.id, name, true); });
       pushValues(entry, entry.values || {});
@@ -839,7 +879,7 @@ private const val SIMULATOR_JS =
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
       entry = { det, badge, canvas, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
-      det.addEventListener('toggle', () => { if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
+      det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
       root.insertBefore(det, after ? after.det : null);
@@ -851,10 +891,12 @@ private const val SIMULATOR_JS =
     if (entry.active !== !!p.active) {
       entry.active = !!p.active;
       entry.det.classList.toggle('active', entry.active);
+      entry.det.classList.toggle('idle', !entry.active);
       entry.badge.textContent = entry.active ? 'in use' : 'not in use';
       // Open when the app starts using it; leave it as the person left it after they toggled it.
       if (!entry.touched && entry.det.open !== entry.active) { entry.programmatic = true; entry.det.open = entry.active; }
       if (entry.active) toParent('controls', { device: device, panel: p.id, active: true });
+      controlsBar();
     }
   }
   function size(s) {
