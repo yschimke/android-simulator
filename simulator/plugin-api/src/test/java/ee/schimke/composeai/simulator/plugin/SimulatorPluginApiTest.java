@@ -186,7 +186,7 @@ public class SimulatorPluginApiTest {
           }
 
           @Override
-          protected JSONObject status(JSONObject described) throws org.json.JSONException {
+          protected JSONObject derived(JSONObject described) throws org.json.JSONException {
             return new JSONObject().put("phase", "Phase: " + described.getString("phase"));
           }
         };

@@ -157,6 +157,14 @@ public final class GmsPay {
     return readyToPay;
   }
 
+  /** The app has asked Pay for something: whether it can pay, a payment, or its Pay client. */
+  private volatile boolean used;
+
+  /** Whether the app has used Pay this session: its control panel's "in use". */
+  public boolean inUse() {
+    return used;
+  }
+
   public boolean isPayApiAvailable() {
     return payApiAvailable;
   }
@@ -200,6 +208,7 @@ public final class GmsPay {
 
   /** Handles {@code PaymentsClient.isReadyToPay(IsReadyToPayRequest)}. */
   public Object handleIsReadyToPay(ClassLoader loader) {
+    used = true;
     Exception psErr = GmsPayTasks.playServicesError(loader);
     if (psErr != null) {
       return GmsPayTasks.deferredFailure(loader, main, psErr);
@@ -209,6 +218,7 @@ public final class GmsPay {
 
   /** Handles {@code PaymentsClient.loadPaymentData(PaymentDataRequest)}. */
   public Object handleLoadPaymentData(ClassLoader loader) {
+    used = true;
     Exception psErr = GmsPayTasks.playServicesError(loader);
     if (psErr != null) {
       return GmsPayTasks.deferredFailure(loader, main, psErr);
@@ -257,6 +267,7 @@ public final class GmsPay {
 
   /** Creates a simulated {@code com.google.android.gms.pay.PayClient} proxy. */
   public Object createPayClient(ClassLoader loader) {
+    used = true;
     try {
       Class<?> iface = Class.forName("com.google.android.gms.pay.PayClient", false, loader);
       if (!iface.isInterface()) return null;

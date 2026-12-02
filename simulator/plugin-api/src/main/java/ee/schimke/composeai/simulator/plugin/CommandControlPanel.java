@@ -12,7 +12,8 @@ import org.json.JSONObject;
  *
  * <ul>
  *   <li>{@link #values()} is {@link #describe()}'s fields under the controls' keys, plus whatever
- *       {@link #status(JSONObject)} reports for the {@link ControlSpec#status status} lines;
+ *       {@link #derived(JSONObject)} works out from it: the {@link ControlSpec#status status}
+ *       lines' text, and any control whose field reads back under another name;
  *   <li>{@link #setValues(JSONObject)} sends the changed fields as one {@link #command(JSONObject)},
  *       and each pressed {@link ControlSpec#action action} as {@code {"action": key}}, which is how
  *       the simulator's plugin commands name their operations.
@@ -34,10 +35,11 @@ public abstract class CommandControlPanel implements ControlPanel {
   protected abstract void command(JSONObject payload) throws Exception;
 
   /**
-   * The status lines' text for the state {@code described}, keyed by their controls' keys. None by
-   * default.
+   * Values worked out from the state {@code described}, keyed by their controls' keys: the status
+   * lines' text, and a control's value where its command field reads back under another name.
+   * These win over {@link #describe()}'s own fields. None by default.
    */
-  protected JSONObject status(JSONObject described) throws JSONException {
+  protected JSONObject derived(JSONObject described) throws JSONException {
     return new JSONObject();
   }
 
@@ -74,7 +76,7 @@ public abstract class CommandControlPanel implements ControlPanel {
             out.put(control.key(), value);
           }
         }
-        JSONObject status = status(described);
+        JSONObject status = derived(described);
         Iterator<String> keys = status.keys();
         while (keys.hasNext()) {
           String key = keys.next();
