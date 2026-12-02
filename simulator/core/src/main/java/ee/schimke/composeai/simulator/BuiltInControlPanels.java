@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.plugin.ControlPanelSpec;
 import ee.schimke.composeai.simulator.plugin.ControlSpec;
 import java.util.Arrays;
 import java.util.Collections;
@@ -13,24 +14,9 @@ import java.util.List;
  */
 public final class BuiltInControlPanels {
 
-  /** One built-in panel's description. */
-  public static final class Panel {
-    public final String id;
-    public final String title;
-    public final int order;
-    public final List<ControlSpec> controls;
-
-    Panel(String id, String title, int order, List<ControlSpec> controls) {
-      this.id = id;
-      this.title = title;
-      this.order = order;
-      this.controls = Collections.unmodifiableList(controls);
-    }
-  }
-
   /** The device's location fix, as the {@code location} command sets it. */
-  public static final Panel LOCATION =
-      new Panel(
+  public static final ControlPanelSpec LOCATION =
+      new ControlPanelSpec(
           "location",
           "Location",
           10,
@@ -43,8 +29,8 @@ public final class BuiltInControlPanels {
               ControlSpec.number("bearing", "Bearing", 0, 360, 1).withUnit("°")));
 
   /** A watch's heart rate and daily totals, as the {@code health} command sets them. */
-  public static final Panel HEALTH_SERVICES =
-      new Panel(
+  public static final ControlPanelSpec HEALTH_SERVICES =
+      new ControlPanelSpec(
           "whs",
           "Health Services",
           20,
@@ -57,7 +43,7 @@ public final class BuiltInControlPanels {
               ControlSpec.number("floors", "Floors today", 0, 500, 1)));
 
   /** Every built-in panel, in display order. */
-  public static final List<Panel> ALL =
+  public static final List<ControlPanelSpec> ALL =
       Collections.unmodifiableList(Arrays.asList(LOCATION, HEALTH_SERVICES));
 
   private BuiltInControlPanels() {}

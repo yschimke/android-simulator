@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.plugin.ControlPanel;
+import ee.schimke.composeai.simulator.plugin.ControlPanelSpec;
 import ee.schimke.composeai.simulator.plugin.ControlSpec;
 import java.util.List;
 import org.json.JSONException;
@@ -15,7 +16,7 @@ import org.json.JSONObject;
  */
 final class HealthControls implements ControlPanel {
 
-  private static final BuiltInControlPanels.Panel PANEL = BuiltInControlPanels.HEALTH_SERVICES;
+  private static final ControlPanelSpec PANEL = BuiltInControlPanels.HEALTH_SERVICES;
 
   @Override
   public String id() {

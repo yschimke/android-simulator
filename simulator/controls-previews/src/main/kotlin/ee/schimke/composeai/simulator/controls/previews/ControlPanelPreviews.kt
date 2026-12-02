@@ -46,8 +46,10 @@ private fun panel(
     ),
   )
 
-private fun builtIn(panel: BuiltInControlPanels.Panel, values: Map<String, Any>) =
-  panel(panel.id, panel.title, panel.controls, values)
+private fun builtIn(
+  panel: ee.schimke.composeai.simulator.plugin.ControlPanelSpec,
+  values: Map<String, Any>,
+) = panel(panel.id, panel.title, panel.controls, values)
 
 /** Plays [panel]'s generated document with its values. */
 @Composable

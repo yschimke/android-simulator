@@ -4,6 +4,7 @@ import android.app.Application;
 import android.location.Location;
 import android.location.LocationManager;
 import ee.schimke.composeai.simulator.plugin.ControlPanel;
+import ee.schimke.composeai.simulator.plugin.ControlPanelSpec;
 import ee.schimke.composeai.simulator.plugin.ControlSpec;
 import java.util.Iterator;
 import java.util.List;
@@ -27,7 +28,7 @@ final class LocationControls implements ControlPanel {
     LocationManager.PASSIVE_PROVIDER,
   };
 
-  private static final BuiltInControlPanels.Panel PANEL = BuiltInControlPanels.LOCATION;
+  private static final ControlPanelSpec PANEL = BuiltInControlPanels.LOCATION;
 
   private final Application app;
   private final DeviceState state;

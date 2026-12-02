@@ -730,6 +730,7 @@ private const val SIMULATOR_JS =
   // spelling, `true`/`false` for a toggle, text as it is.
   function inputValue(c, v) {
     if (v == null) return null;
+    if (c.type === 'status') return String(v);
     if (c.type === 'number' || c.type === 'integer') {
       const n = Number(v); if (!Number.isFinite(n)) return null;
       const step = Number(c.step) > 0 ? Number(c.step) : 1, min = Number(c.min) || 0;

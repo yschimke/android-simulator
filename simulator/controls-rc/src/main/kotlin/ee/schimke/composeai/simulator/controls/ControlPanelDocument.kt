@@ -75,6 +75,9 @@ object ControlPanelDocument {
   /** An action button's fill: the hosts' accent. */
   private val ACTION_COLOR = Color(0xFF3567E8)
 
+  /** A status line's label: the hosts' muted text. */
+  private val STATUS_LABEL_COLOR = Color(0xFF646A73)
+
   /** Height of one input row, in dp. */
   private const val ROW_DP = 64
 
@@ -103,6 +106,12 @@ object ControlPanelDocument {
     }
 
     data class Action(override val key: String, override val label: String) : Control
+
+    /**
+     * Read-only output: [label] over the named string `<key>`, which the host sets from the panel's
+     * values like any other control's, and which no one edits.
+     */
+    data class Status(override val key: String, override val label: String) : Control
   }
 
   /** [panel]'s controls, as the document will hold them; controls of unknown type are left out. */
@@ -163,6 +172,7 @@ object ControlPanelDocument {
         )
       }
       "action" -> Control.Action(key, spec.string("label") ?: key)
+      "status" -> Control.Status(key, label)
       else -> null
     }
 
@@ -178,6 +188,7 @@ object ControlPanelDocument {
    * spelling), or null when it is not one this control can show.
    */
   fun inputValue(control: Control, value: JsonElement?): String? {
+    if (control is Control.Status) return (value as? JsonPrimitive)?.contentOrNull
     if (control !is Control.Input) return null
     val primitive = value as? JsonPrimitive ?: return null
     val field = control.input
@@ -287,6 +298,21 @@ object ControlPanelDocument {
             val value =
               remember(field.key) { RemoteString.createNamedRemoteString(field.key, field.value) }
             RemoteInput(field, value, RemoteModifier.fillMaxWidth().height(ROW_DP.rdp))
+          }
+          is Control.Status -> {
+            // The label, small, over the live text the panel reports.
+            val text =
+              remember(control.key) { RemoteString.createNamedRemoteString(control.key, "") }
+            RemoteColumn(
+              modifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp).padding(8.rdp),
+            ) {
+              RemoteText(
+                control.label.rs,
+                color = RemoteColor(STATUS_LABEL_COLOR),
+                fontSize = 12.rsp,
+              )
+              RemoteText(text, fontSize = 16.rsp)
+            }
           }
           is Control.Action ->
             // A filled, rounded button: the action's label, which fires host action `<key>`.

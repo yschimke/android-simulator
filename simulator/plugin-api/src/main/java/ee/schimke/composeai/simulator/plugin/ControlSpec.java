@@ -37,7 +37,12 @@ public final class ControlSpec {
     /** Free text of at most {@link #maxLength()} characters. */
     TEXT,
     /** A button with no value: setting it (to {@code true}) performs the action. */
-    ACTION
+    ACTION,
+    /**
+     * Read-only output, such as an exercise's state or a signed-in account: text a panel reports
+     * in {@link ControlPanel#values()} and a host shows, which no one sets.
+     */
+    STATUS
   }
 
   private static final Pattern KEY = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,39}");
@@ -116,6 +121,19 @@ public final class ControlSpec {
   /** A button: {@link ControlPanel#setValues} receives {@code {key: true}} when it is pressed. */
   public static ControlSpec action(String key, String label) {
     return new ControlSpec(key, label, Type.ACTION, 0, 0, 0, null, Collections.emptyList(), 0, null);
+  }
+
+  /**
+   * A read-only line of output: {@link ControlPanel#values()} reports its text under {@code key},
+   * hosts show it with {@code label}, and {@code controls set} refuses it.
+   */
+  public static ControlSpec status(String key, String label) {
+    return new ControlSpec(key, label, Type.STATUS, 0, 0, 0, null, Collections.emptyList(), 0, null);
+  }
+
+  /** Whether this is {@link Type#STATUS} output rather than something a person sets. */
+  public boolean isReadOnly() {
+    return type == Type.STATUS;
   }
 
   /** A copy with a unit shown next to the value (for example {@code "bpm"} or {@code "°"}). */
@@ -210,6 +228,8 @@ public final class ControlSpec {
       case TEXT:
         if (value instanceof String && ((String) value).length() <= maxLength) return value;
         throw new IllegalArgumentException(key + " must be text of at most " + maxLength);
+      case STATUS:
+        throw new IllegalArgumentException(key + " is read-only status");
       default:
         throw bad(value);
     }
