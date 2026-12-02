@@ -1,5 +1,8 @@
 # android-simulator
 
+**Website & guide:** <https://preview.coo.ee/simulator/> · **Live demo:** <https://sim.coo.ee/> ·
+**All Compose Preview tools:** <https://preview.coo.ee/start/>
+
 Run Android, Wear OS, car, AI-glasses and Android XR APKs directly on the JVM via Robolectric's
 simulator — with a desktop window, a JSON-lines `--control stdio` channel for agents, virtual
 ADB/gRPC device hosting, paired phone + watch Data Layer, live reload, and desktop host builds of
