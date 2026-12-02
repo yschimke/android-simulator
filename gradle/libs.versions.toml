@@ -10,6 +10,9 @@ rc-players = "4.3.0"
 # Skia for the desktop Controls window's CMP player: rc-players 4.3.0's Compose UI 1.12.2 is built on it.
 skiko = "0.150.2"
 jetbrains-compose = "1.12.2"
+# compose-preview: the Gradle plugin `compose-preview apply` injects for the PR preview diff
+# (`.github/workflows/compose-preview.yml`, `catalog-key: compose-preview-plugin`).
+compose-preview-plugin = "2.109.0"
 composeai-contracts = "3.47.0"
 grpc = "1.85.1"
 json-org = "20250517"
@@ -73,6 +76,7 @@ skiko-runtime-linux-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-li
 skiko-runtime-macos-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-x64", version.ref = "skiko" }
 skiko-runtime-macos-arm64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-macos-arm64", version.ref = "skiko" }
 skiko-runtime-windows-x64 = { module = "org.jetbrains.skiko:skiko-awt-runtime-windows-x64", version.ref = "skiko" }
+jetbrains-compose-ui-tooling-preview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "jetbrains-compose" }
 jetbrains-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-desktop", version.ref = "jetbrains-compose" }
 rc-player-js-dist = { module = "ee.schimke.composeai:remote-compose-player-js-dist", version.ref = "rc-players" }
 compose-remote-core = { module = "androidx.compose.remote:remote-core", version.ref = "compose-remote" }
@@ -126,6 +130,7 @@ wear-watchface-complications-data-source-ktx = { module = "androidx.wear.watchfa
 wear-tiles-renderer = { module = "androidx.wear.tiles:tiles-renderer", version.ref = "wear-tiles" }
 
 [plugins]
+jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "jetbrains-compose" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

@@ -1,20 +1,15 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateMap
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposePanel
-import androidx.compose.ui.unit.dp
-import ee.schimke.composeai.rcplayer.compose.RcComposePlayer
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
-import ee.schimke.composeai.rcplayer.runtime.RcPlayerEvent
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
-import ee.schimke.composeai.simulator.controls.ControlPanelDocument.Control
+import ee.schimke.composeai.simulator.controls.player.ControlPanelPlayer
+import ee.schimke.composeai.simulator.controls.player.heightDp
+import ee.schimke.composeai.simulator.controls.player.setValues
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -42,11 +37,10 @@ import kotlinx.serialization.json.intOrNull
  *
  * A panel's document is its plugin's own (`ControlPanel.document()`, fetched once through
  * [document]) or, by default, the one [ControlPanelDocument] writes from its controls: an
- * `rc:input` per control, each showing the named value of its key, drawn by
- * [controlInputComponents] so a value is sent once a person has finished with it. Panels come from
- * the `controls` command and its events, as JSON ([update]), whose values become those named
- * values; an input a person changes, or an action they press, is sent back through [set] as
- * `controls` `set`.
+ * `rc:input` per control, each showing the named value of its key, drawn by [ControlPanelPlayer] so
+ * a value is sent once a person has finished with it. Panels come from the `controls` command and
+ * its events, as JSON ([update]), whose values become those named values; an input a person
+ * changes, or an action they press, is sent back through [set] as `controls` `set`.
  *
  * The window shows itself the first time a panel becomes active (the app registered a Health
  * Services callback, asked for location…), unless the person has closed it; View › Controls shows
@@ -165,9 +159,9 @@ internal class ControlsWindow(
       root.add(header, BorderLayout.NORTH)
 
       val player = ComposePanel()
-      val heightDp = 16 + controls.size * 64
+      val heightDp = heightDp(controls.size)
       player.preferredSize = Dimension(ControlPanelDocument.WIDTH_DP, heightDp)
-      player.setContent { Player(heightDp) }
+      player.setContent { Player() }
       root.add(player, BorderLayout.CENTER)
 
       // Captured (or fetched) off the EDT: either can take a moment, and fetching waits on the
@@ -189,40 +183,19 @@ internal class ControlsWindow(
     }
 
     @Composable
-    private fun Player(heightDp: Int) {
+    private fun Player() {
       val document = bytes.value ?: return
-      val inputs = remember(document) { controlInputComponents(::committed) }
-      RcComposePlayer(
+      ControlPanelPlayer(
         document,
-        modifier = Modifier.fillMaxWidth().height(heightDp.dp),
-        namedValues = namedValues,
-        onEvent = { event ->
-          if (event is RcPlayerEvent.HostNamedAction && controls[event.name] is Control.Action) {
-            set(id, event.name, JsonPrimitive(true))
-          }
-        },
-        customComponents = inputs,
+        controls,
+        namedValues,
+        onSet = { key, value -> set(id, key, value) },
       )
-    }
-
-    /**
-     * A control a person has finished with ([controlInputComponents]: a field they left, a slider
-     * they let go of): sent as `controls` `set` if it is a value the control accepts.
-     */
-    private fun committed(key: String, raw: String) {
-      val control = controls[key] as? Control.Input ?: return
-      val value = ControlPanelDocument.typedValue(control, raw) ?: return
-      set(id, key, value)
     }
 
     /** Applies [described]'s activity and values; true when the panel has just become active. */
     fun update(described: JsonObject): Boolean {
-      val values = described["values"] as? JsonObject
-      for ((key, control) in controls) {
-        ControlPanelDocument.inputValue(control, values?.get(key))?.let {
-          namedValues[key] = RcNamedValue.Text(it)
-        }
-      }
+      setValues(namedValues, controls, described["values"] as? JsonObject)
       val now = (described["active"] as? JsonPrimitive)?.booleanOrNull == true
       val was = active
       active = now

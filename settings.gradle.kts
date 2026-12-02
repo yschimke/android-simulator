@@ -128,6 +128,14 @@ include(":simulator-launch")
 
 project(":simulator-launch").projectDir = file("simulator/launch")
 
+include(":simulator-controls-player")
+
+project(":simulator-controls-player").projectDir = file("simulator/controls-player")
+
+include(":simulator-controls-previews")
+
+project(":simulator-controls-previews").projectDir = file("simulator/controls-previews")
+
 include(":simulator-controls-rc")
 
 project(":simulator-controls-rc").projectDir = file("simulator/controls-rc")

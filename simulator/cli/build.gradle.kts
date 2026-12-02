@@ -69,9 +69,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   // The desktop Controls window: control panels as Remote Compose documents, played by rc-players'
   // CMP player in a Swing `ComposePanel`, with Skia for every OS the distribution runs on.
-  implementation(project(":simulator-controls-rc"))
-  implementation(libs.rc.player.compose)
-  implementation(libs.jetbrains.compose.foundation)
+  implementation(project(":simulator-controls-player"))
   runtimeOnly(libs.skiko.runtime.linux.x64)
   runtimeOnly(libs.skiko.runtime.linux.arm64)
   runtimeOnly(libs.skiko.runtime.macos.x64)

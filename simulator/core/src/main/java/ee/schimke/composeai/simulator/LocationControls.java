@@ -5,7 +5,6 @@ import android.location.Location;
 import android.location.LocationManager;
 import ee.schimke.composeai.simulator.plugin.ControlPanel;
 import ee.schimke.composeai.simulator.plugin.ControlSpec;
-import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import org.json.JSONException;
@@ -28,14 +27,7 @@ final class LocationControls implements ControlPanel {
     LocationManager.PASSIVE_PROVIDER,
   };
 
-  private static final List<ControlSpec> CONTROLS =
-      Arrays.asList(
-          ControlSpec.number("lat", "Latitude", -90, 90, 0.0001).withUnit("°"),
-          ControlSpec.number("lng", "Longitude", -180, 180, 0.0001).withUnit("°"),
-          ControlSpec.number("accuracy", "Accuracy", 0, 5_000, 1).withUnit("m"),
-          ControlSpec.number("altitude", "Altitude", -500, 9_000, 1).withUnit("m"),
-          ControlSpec.number("speed", "Speed", 0, 100, 0.1).withUnit("m/s"),
-          ControlSpec.number("bearing", "Bearing", 0, 360, 1).withUnit("°"));
+  private static final BuiltInControlPanels.Panel PANEL = BuiltInControlPanels.LOCATION;
 
   private final Application app;
   private final DeviceState state;
@@ -47,22 +39,22 @@ final class LocationControls implements ControlPanel {
 
   @Override
   public String id() {
-    return "location";
+    return PANEL.id;
   }
 
   @Override
   public String title() {
-    return "Location";
+    return PANEL.title;
   }
 
   @Override
   public int order() {
-    return 10;
+    return PANEL.order;
   }
 
   @Override
   public List<ControlSpec> controls() {
-    return CONTROLS;
+    return PANEL.controls;
   }
 
   private Location last() {
