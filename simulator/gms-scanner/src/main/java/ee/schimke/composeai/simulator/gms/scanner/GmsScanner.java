@@ -312,6 +312,16 @@ public final class GmsScanner {
     return scanCount.get();
   }
 
+  /** The page count the next document scan reports; 0 means the number of pages. */
+  public int documentPageCount() {
+    return documentPageCount;
+  }
+
+  /** Document scans the app has started and not yet launched or finished. */
+  public int pendingDocumentScanCount() {
+    return pendingDocumentScans.size();
+  }
+
   // ---------------------------------------------------------------------------
   // Google Code Scanner
   // ---------------------------------------------------------------------------

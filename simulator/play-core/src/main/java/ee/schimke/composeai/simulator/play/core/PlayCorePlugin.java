@@ -39,6 +39,7 @@ public final class PlayCorePlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = PlayCore.install(context.application(), context);
+    context.addControlPanel(new PlayCoreControls(engine));
   }
 
   @Override

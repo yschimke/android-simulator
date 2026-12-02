@@ -313,6 +313,27 @@ public final class FirebaseServices {
     return new JSONObject().put("projectId", projectId).put("cleared", cleared);
   }
 
+  /** Latched once the app is seen using Firebase, so {@link #inUse()} stops looking. */
+  private volatile boolean used;
+
+  /**
+   * Whether the app is using Firebase this session: it has initialised its default app, registered
+   * for FCM, logged an Analytics event, or recorded a Crashlytics exception. Its control panel's
+   * "in use".
+   */
+  public boolean inUse() {
+    if (used) return true;
+    if (messaging.registrationCount() > 0
+        || !FirebaseAnalyticsHost.events().isEmpty()
+        || !FirebaseCrashlyticsHost.exceptions().isEmpty()) {
+      used = true;
+    } else {
+      ClassLoader loader = app != null ? app.getClassLoader() : getClass().getClassLoader();
+      used = FirebaseEmulatorWiring.readAppOptions(app, loader).length() > 0;
+    }
+    return used;
+  }
+
   public JSONObject statusJson() {
     ClassLoader loader = app != null ? app.getClassLoader() : getClass().getClassLoader();
     JSONObject appOptions = FirebaseEmulatorWiring.readAppOptions(app, loader);

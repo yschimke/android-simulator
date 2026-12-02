@@ -184,6 +184,17 @@ public final class HealthConnectSim {
     grantedPermissions.clear();
   }
 
+  /** The app has asked Health Connect for something: a client or a platform call. */
+  private volatile boolean used;
+
+  /** Whether the app has used Health Connect this session: its control panel's "in use". */
+  public boolean inUse() {
+    if (used) return true;
+    synchronized (recordsById) {
+      return !changeTokens.isEmpty();
+    }
+  }
+
   public int recordCount() {
     synchronized (recordsById) {
       return recordsById.size();
@@ -410,6 +421,7 @@ public final class HealthConnectSim {
    * Creates a simulated {@code androidx.health.connect.client.HealthConnectClient} dynamic proxy.
    */
   public Object createJetpackClient(ClassLoader loader) {
+    used = true;
     if (sdkStatus != SDK_AVAILABLE) {
       throw new IllegalStateException(
           "Health Connect SDK is not available (status=" + sdkStatus + ")");
@@ -807,6 +819,7 @@ public final class HealthConnectSim {
       List<Record> records,
       Executor executor,
       OutcomeReceiver<InsertRecordsResponse, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     ClassLoader loader = HealthConnectManagerLoader(callback);
     List<Record> inserted = new ArrayList<>();
@@ -827,6 +840,7 @@ public final class HealthConnectSim {
       List<Record> records,
       Executor executor,
       OutcomeReceiver<Void, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     if (records != null) {
       for (Record rec : records) {
@@ -842,6 +856,7 @@ public final class HealthConnectSim {
       ReadRecordsRequest<T> request,
       Executor executor,
       OutcomeReceiver<ReadRecordsResponse<T>, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     ClassLoader loader = HealthConnectManagerLoader(callback);
     List<T> out = new ArrayList<>();
@@ -895,6 +910,7 @@ public final class HealthConnectSim {
       TimeRangeFilter timeRangeFilter,
       Executor executor,
       OutcomeReceiver<Void, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     String type = HealthConnectReflect.extractRecordTypeName(recordType);
     Instant[] range = HealthConnectReflect.extractTimeRange(timeRangeFilter);
@@ -906,6 +922,7 @@ public final class HealthConnectSim {
       List<RecordIdFilter> recordIdFilters,
       Executor executor,
       OutcomeReceiver<Void, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     if (recordIdFilters != null) {
       for (RecordIdFilter f : recordIdFilters) {
@@ -926,6 +943,7 @@ public final class HealthConnectSim {
       AggregateRecordsRequest<T> request,
       Executor executor,
       OutcomeReceiver<AggregateRecordsResponse<T>, HealthConnectException> callback) {
+    used = true;
     Executor exec = executor != null ? executor : main;
     Map<Object, Object> valuesByType = new LinkedHashMap<>();
     if (request != null) {
