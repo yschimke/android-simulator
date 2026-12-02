@@ -122,7 +122,10 @@ object ControlPanelDocument {
             RcInputs.range(key, label, snap(start, min, step), min, max, step).canonical(),
           )
         } else {
-          Control.Input(RcInputs.number(key, label, start, min, max, step).canonical())
+          Control.Input(
+            RcInputs.number(key, label, snap(start, min, step).coerceIn(min, max), min, max, step)
+              .canonical(),
+          )
         }
       }
       "toggle" ->

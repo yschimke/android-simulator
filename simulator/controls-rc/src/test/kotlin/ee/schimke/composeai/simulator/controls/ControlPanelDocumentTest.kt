@@ -120,6 +120,19 @@ class ControlPanelDocumentTest {
   }
 
   @Test
+  fun aNumberOffItsStepGridStartsSnappedRatherThanDropped() {
+    val panel =
+      Json.parseToJsonElement(
+          """{"id":"location","controls":[
+            {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":1.0E-4}],
+            "values":{"lat":51.50001}}""",
+        )
+        .jsonObject
+    val lat = ControlPanelDocument.controls(panel).single() as ControlPanelDocument.Control.Input
+    assertEquals("51.5", lat.input.value)
+  }
+
+  @Test
   fun locationIsBoundedNumberEntry() {
     val panel =
       Json.parseToJsonElement(
