@@ -1884,22 +1884,23 @@ public final class Navigator {
   /**
    * Registers the binder of the app service [intent] names (or resolves to) for exactly that
    * intent, from {@link SimulatorShadowContextImpl} as the app binds; a device resolves an explicit
-   * bind by its component alone.
+   * bind by its component alone. Returns true when that binder is a stand-in ({@link LazyBinder})
+   * the connection must {@link #materialize} before the app sees it.
    */
-  public static void prepareBind(Intent intent) {
+  public static boolean prepareBind(Intent intent) {
     Application app = RuntimeEnvironment.getApplication();
-    if (app == null) return;
+    if (app == null) return false;
     // Another package's service the simulator stands in for (WearCompanion): Robolectric answers
     // the bind directly via its registered binder.
-    if (foreignBinds.contains(new Intent.FilterComparison(intent))) return;
+    if (foreignBinds.contains(new Intent.FilterComparison(intent))) return false;
     ComponentName component = intent.getComponent();
     if (component == null) {
       ResolveInfo resolved = app.getPackageManager().resolveService(intent, 0);
-      if (resolved == null || resolved.serviceInfo == null) return;
+      if (resolved == null || resolved.serviceInfo == null) return false;
       component =
           new ComponentName(resolved.serviceInfo.packageName, resolved.serviceInfo.name);
     }
-    if (!bindable.containsKey(component)) return;
+    if (!bindable.containsKey(component)) return false;
     Intent key = new Intent(intent);
     Intent boundIntent = new Intent(intent).setComponent(component);
     Navigator nav = current;
@@ -1915,6 +1916,7 @@ public final class Navigator {
     }
     ShadowApplication shadowApp = Shadow.extract(app);
     shadowApp.setComponentNameAndServiceForBindServiceForIntent(key, component, binder);
+    return binder instanceof LazyBinder;
   }
 
   /**

@@ -76,11 +76,11 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
       return DeviceServices.bind(service, connection, flags, null);
     }
     service = SimulatorHooks.canonicalBindIntent(service);
-    Navigator.prepareBind(service);
+    boolean standIn = Navigator.prepareBind(service);
     Navigator.recordBind(service);
     boolean bound = false;
     try {
-      bound = super.bindService(service, deferred(connection), flags);
+      bound = super.bindService(service, deferred(connection, standIn), flags);
       return bound;
     } finally {
       if (!bound) Navigator.consumeBound(service);
@@ -95,11 +95,11 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
       return DeviceServices.bind(service, connection, flags, executor);
     }
     service = SimulatorHooks.canonicalBindIntent(service);
-    Navigator.prepareBind(service);
+    boolean standIn = Navigator.prepareBind(service);
     Navigator.recordBind(service);
     boolean bound = false;
     try {
-      bound = super.bindService(service, flags, executor, deferred(connection));
+      bound = super.bindService(service, flags, executor, deferred(connection, standIn));
       return bound;
     } finally {
       if (!bound) Navigator.consumeBound(service);
@@ -304,11 +304,11 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
       return DeviceServices.bind(service, connection, flags, null);
     }
     service = SimulatorHooks.canonicalBindIntent(service);
-    Navigator.prepareBind(service);
+    boolean standIn = Navigator.prepareBind(service);
     Navigator.recordBind(service);
     boolean bound = false;
     try {
-      bound = super.bindServiceAsUser(service, deferred(connection), flags, user);
+      bound = super.bindServiceAsUser(service, deferred(connection, standIn), flags, user);
       return bound;
     } finally {
       if (!bound) Navigator.consumeBound(service);
@@ -321,13 +321,14 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
 
   /**
    * [connection], or, for a bind made while a service is in its {@code onCreate} ({@link
-   * Navigator#bindDeferred}), a wrapper handing it the service's own binder when Robolectric
-   * delivers the connection, by then created, as a device delivers it after the creation. An
-   * in-process service's binder is often cast to its own class ({@code LocalBinder}), which the
-   * stand-in registered for the bind is not.
+   * Navigator#bindDeferred}) or one answered by a stand-in binder ([standIn]: made off the main
+   * thread, as androidx's complication update requester binds from a coroutine), a wrapper handing
+   * it the service's own binder when Robolectric delivers the connection, by then created, as a
+   * device delivers it after the creation. An in-process service's binder is often cast to its
+   * own class ({@code LocalBinder}, {@code ComplicationDataRequester}), which the stand-in is not.
    */
-  private static ServiceConnection deferred(ServiceConnection connection) {
-    if (connection == null || !Navigator.bindDeferred()) return connection;
+  private static ServiceConnection deferred(ServiceConnection connection, boolean standIn) {
+    if (connection == null || !(standIn || Navigator.bindDeferred())) return connection;
     ServiceConnection wrapper =
         new ServiceConnection() {
           @Override
