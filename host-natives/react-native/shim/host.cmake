@@ -1,6 +1,7 @@
 # What the NDK toolchain gives React Native's CMake, on the host: the Android sources selected
 # (ANDROID, and the ANDROID macro the NDK defines), JNI headers, liblog / libandroid /
 # libjnigraphics shims, and libatomic, which the NDK links implicitly.
+include_guard(GLOBAL)
 set(ANDROID TRUE)
 set(ANDROID_ABI x86_64)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
