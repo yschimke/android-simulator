@@ -53,6 +53,14 @@ internal interface DesktopInput {
    */
   fun controlDocument(panel: String): ByteArray? = null
 
+  /**
+   * The app's log from index [since] of its [generation] (`logcat` `dump`), the last [tail] entries
+   * of it, for the [LogcatWindow]; null when the simulator did not answer. Blocks: never called on
+   * the EDT.
+   */
+  fun logcat(since: Int, tail: Int?, generation: Int?): kotlinx.serialization.json.JsonObject? =
+    null
+
   fun closing()
 
   /** The desk clock's: the watch to ambient ([on]) or awake, as idling or a hover asks. */
@@ -169,6 +177,7 @@ internal class DesktopWindow(
       set = { id, key, value -> input.control(id, key, value) },
       document = input::controlDocument,
     )
+  private val logcat = LogcatWindow(frame, input::logcat)
   private val status = JLabel(" ")
   private val stats = FrameStats()
   @Volatile private var closed = false
@@ -264,6 +273,7 @@ internal class DesktopWindow(
     closed = true
     stopRecording()
     controlPanels.close()
+    logcat.close()
     SwingUtilities.invokeLater { frame.dispose() }
   }
 
@@ -476,6 +486,13 @@ internal class DesktopWindow(
             javax.swing.JMenuItem("Controls").apply {
               toolTipText = "The app's simulated sensors and services: steps, location, …"
               addActionListener { controlPanels.toggle() }
+            },
+          )
+          add(
+            javax.swing.JMenuItem("Logcat").apply {
+              toolTipText = "The app's log: android.util.Log, as adb logcat shows it"
+              accelerator = shortcut(KeyEvent.VK_L)
+              addActionListener { logcat.toggle() }
             },
           )
           add(

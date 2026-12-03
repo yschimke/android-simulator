@@ -157,6 +157,30 @@
     background: var(--bg-2); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
     max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   }
+  .drawer-bar input[type="search"] { flex: 1 1 8em; min-width: 6em; }
+  .drawer-bar .status { margin-left: auto; }
+  .logcat-view {
+    border-radius: 6px; border: 1px solid var(--border); background: var(--bg-2);
+    font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    height: 260px; overflow: auto; resize: vertical; padding: 4px 0;
+  }
+  .logcat-view .empty-log { color: var(--fg-2); padding: 4px 8px; }
+  .lc-row {
+    display: grid; grid-template-columns: max-content 1.4em minmax(4em, 12em) 1fr;
+    gap: 0 8px; padding: 0 8px; align-items: baseline;
+  }
+  .lc-row:hover { background: var(--bg); }
+  .lc-time { color: var(--fg-2); white-space: nowrap; }
+  .lc-level { font-weight: 700; text-align: center; border-radius: 3px; }
+  .lc-tag { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+  .lc-msg { white-space: pre-wrap; word-break: break-word; }
+  .lc-V .lc-level, .lc-V .lc-msg { color: var(--fg-2); }
+  .lc-D .lc-level { color: #1e6fd9; }
+  .lc-I .lc-level { color: var(--accent); }
+  .lc-W .lc-level, .lc-W .lc-msg { color: #b26a00; }
+  .lc-E .lc-level, .lc-E .lc-msg, .lc-F .lc-level, .lc-F .lc-msg { color: var(--danger); }
+  :root[data-theme="dark"] .lc-D .lc-level { color: #7cacf8; }
+  :root[data-theme="dark"] .lc-W .lc-level, :root[data-theme="dark"] .lc-W .lc-msg { color: #fdd663; }
 </style>
 <body>
 <div class="app">
@@ -202,6 +226,26 @@
   </form>
   <div class="hint" id="hint">Click to tap · Drag to swipe · Shift+click or hold to long-press</div>
 
+  <details class="drawer" id="logcat">
+    <summary>Logcat</summary>
+    <div class="drawer-bar">
+      <select id="logcat-level" aria-label="Minimum log level">
+        <option value="V">Verbose</option>
+        <option value="D">Debug</option>
+        <option value="I">Info</option>
+        <option value="W">Warn</option>
+        <option value="E">Error</option>
+      </select>
+      <input type="search" id="logcat-filter" placeholder="Filter tag or message…" aria-label="Filter log by tag or message">
+      <button type="button" id="logcat-pause" aria-pressed="false">Pause</button>
+      <button type="button" id="logcat-clear" title="Clear the entries shown here">Clear</button>
+      <span class="status" id="logcat-status"></span>
+    </div>
+    <div class="logcat-view" id="logcat-view" role="log" aria-live="off">
+      <div class="empty-log">Open while a simulator runs to follow its logcat.</div>
+    </div>
+  </details>
+
   <details class="drawer" id="drawer">
     <summary id="drawer-summary">Events &amp; logs</summary>
     <div class="drawer-bar">
@@ -221,6 +265,10 @@
   const LIVE_POLL_MS = 1000;
   const DISCOVERY_POLL_MS = 2500;
   const MAX_EVENT_LINES = 40;
+  const LOGCAT_POLL_MS = 1000;
+  const LOGCAT_FIRST_TAIL = 500;
+  const MAX_LOGCAT_ENTRIES = 2000;
+  const LOG_PRIORITY = { V: 2, D: 3, I: 4, W: 5, E: 6, F: 7, A: 7 };
   const DEFAULT_DEVICE_KEY = '__default__';
 
   const queryParams = new URLSearchParams(window.location.search);
@@ -275,6 +323,13 @@
   const btnLogs = $('btn-logs');
   const logView = $('log-view');
   const metaInfo = $('meta-info');
+  const logcatEl = $('logcat');
+  const logcatLevel = $('logcat-level');
+  const logcatFilter = $('logcat-filter');
+  const logcatPause = $('logcat-pause');
+  const logcatClear = $('logcat-clear');
+  const logcatStatus = $('logcat-status');
+  const logcatView = $('logcat-view');
 
   const pending = new Map();
   const screenCards = new Map(); // deviceKey -> { card, wrap, img, dims }
@@ -1024,6 +1079,197 @@
     if (document.visibilityState === 'visible' && liveTimer && state.running && !busy) {
       void refreshScreenshot({ quiet: true });
     }
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // Logcat: polls `logcat dump` from the last index seen (`since` / `next`), so each entry arrives
+  // once without taking the follower `adb logcat` on the virtual device uses.
+  // ---------------------------------------------------------------------------------------------
+
+  const logcat = {
+    key: null,
+    since: 0,
+    generation: null,
+    entries: [],
+    shown: 0,
+    paused: false,
+    inFlight: false,
+    timer: null,
+  };
+
+  function logcatKey() {
+    return state.simulatorId ? `${state.simulatorId}|${state.device || ''}` : null;
+  }
+
+  function logcatMatches(entry) {
+    const min = LOG_PRIORITY[logcatLevel.value] || 2;
+    if ((LOG_PRIORITY[entry.level] || 8) < min) return false;
+    const needle = logcatFilter.value.trim().toLowerCase();
+    if (!needle) return true;
+    return String(entry.tag || '').toLowerCase().includes(needle) ||
+      String(entry.message || '').toLowerCase().includes(needle);
+  }
+
+  function logcatRow(entry) {
+    const row = document.createElement('div');
+    const level = String(entry.level || 'V').charAt(0);
+    row.className = `lc-row lc-${level}`;
+    const cells = [
+      ['lc-time', entry.time || ''],
+      ['lc-level', level],
+      ['lc-tag', entry.tag || ''],
+      ['lc-msg', entry.message || ''],
+    ];
+    for (const [cls, text] of cells) {
+      const cell = document.createElement('span');
+      cell.className = cls;
+      cell.textContent = text;
+      if (cls === 'lc-tag') cell.title = text;
+      row.appendChild(cell);
+    }
+    return row;
+  }
+
+  function logcatAtBottom() {
+    return logcatView.scrollHeight - logcatView.scrollTop - logcatView.clientHeight < 24;
+  }
+
+  function syncLogcatStatus() {
+    const parts = [];
+    if (logcat.entries.length) parts.push(`${logcat.shown} of ${logcat.entries.length}`);
+    if (logcat.paused) parts.push('paused');
+    logcatStatus.textContent = parts.join(' · ');
+  }
+
+  /** Redraws every entry, as a filter change needs; [stick] keeps the view at the bottom. */
+  function renderLogcat({ stick = true } = {}) {
+    const scrollTop = logcatView.scrollTop;
+    logcatView.textContent = '';
+    const fragment = document.createDocumentFragment();
+    let shown = 0;
+    for (const entry of logcat.entries) {
+      if (!logcatMatches(entry)) continue;
+      fragment.appendChild(logcatRow(entry));
+      shown++;
+    }
+    logcat.shown = shown;
+    if (!shown) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-log';
+      empty.textContent = logcat.entries.length
+        ? 'No entries match the filter.'
+        : state.running ? 'Nothing logged yet.' : 'Open while a simulator runs to follow its logcat.';
+      logcatView.appendChild(empty);
+    } else {
+      logcatView.appendChild(fragment);
+    }
+    logcatView.scrollTop = stick ? logcatView.scrollHeight : scrollTop;
+    syncLogcatStatus();
+  }
+
+  /** Adds [added] to what is shown, keeping the view at the bottom if it was there. */
+  function appendLogcat(added) {
+    const stick = logcatAtBottom();
+    logcat.entries.push(...added);
+    if (logcat.entries.length > MAX_LOGCAT_ENTRIES) {
+      logcat.entries = logcat.entries.slice(-MAX_LOGCAT_ENTRIES);
+      renderLogcat({ stick });
+      return;
+    }
+    const matching = added.filter(logcatMatches);
+    if (matching.length) {
+      if (!logcat.shown) logcatView.textContent = '';
+      const fragment = document.createDocumentFragment();
+      for (const entry of matching) fragment.appendChild(logcatRow(entry));
+      logcatView.appendChild(fragment);
+      logcat.shown += matching.length;
+      if (stick) logcatView.scrollTop = logcatView.scrollHeight;
+    } else if (!logcat.shown) {
+      renderLogcat();
+      return;
+    }
+    syncLogcatStatus();
+  }
+
+  function resetLogcat(key) {
+    logcat.key = key;
+    logcat.since = 0;
+    logcat.generation = null;
+    logcat.entries = [];
+    logcat.shown = 0;
+    renderLogcat();
+  }
+
+  async function pollLogcat() {
+    if (!logcatEl.open || logcat.paused || logcat.inFlight || !initialized) return;
+    if (document.visibilityState === 'hidden' || !state.running) return;
+    const key = logcatKey();
+    if (!key) return;
+    if (key !== logcat.key) resetLogcat(key);
+    logcat.inFlight = true;
+    try {
+      const args = { cmd: 'logcat', op: 'dump', since: logcat.since };
+      if (logcat.since === 0) args.tail = LOGCAT_FIRST_TAIL;
+      if (typeof logcat.generation === 'number') args.generation = logcat.generation;
+      const res = await callTool('simulator_command', simArgs(args));
+      if (key !== logcatKey()) return;
+      if (!res || res.isError) {
+        const text = Array.isArray(res?.content)
+          ? res.content.filter(b => b?.type === 'text').map(b => b.text).join(' ')
+          : '';
+        logcatStatus.textContent = `Logcat failed${text ? `: ${text.slice(0, 120)}` : ''}`;
+        return;
+      }
+      const structured = res.structuredContent || {};
+      if (Array.isArray(structured.events)) appendEvents(structured.events);
+      const result = structured.result || {};
+      if (result.reset) {
+        logcat.entries = [];
+        logcat.shown = 0;
+        renderLogcat();
+      }
+      if (typeof result.next === 'number') logcat.since = result.next;
+      if (typeof result.generation === 'number') logcat.generation = result.generation;
+      const entries = Array.isArray(result.entries) ? result.entries : [];
+      if (entries.length) appendLogcat(entries);
+      else syncLogcatStatus();
+    } catch (err) {
+      logcatStatus.textContent = `Logcat failed: ${err.message}`;
+    } finally {
+      logcat.inFlight = false;
+    }
+  }
+
+  function syncLogcatTimer() {
+    const want = logcatEl.open && !logcat.paused;
+    if (want && !logcat.timer) {
+      logcat.timer = setInterval(() => void pollLogcat(), LOGCAT_POLL_MS);
+      void pollLogcat();
+    } else if (!want && logcat.timer) {
+      clearInterval(logcat.timer);
+      logcat.timer = null;
+    }
+  }
+
+  logcatEl.addEventListener('toggle', () => {
+    if (logcatEl.open) renderLogcat();
+    syncLogcatTimer();
+  });
+  logcatLevel.addEventListener('change', renderLogcat);
+  logcatFilter.addEventListener('input', renderLogcat);
+  logcatPause.addEventListener('click', () => {
+    logcat.paused = !logcat.paused;
+    logcatPause.textContent = logcat.paused ? 'Resume' : 'Pause';
+    logcatPause.setAttribute('aria-pressed', String(logcat.paused));
+    logcatPause.classList.toggle('active', logcat.paused);
+    syncLogcatStatus();
+    syncLogcatTimer();
+  });
+  logcatClear.addEventListener('click', () => {
+    // Clears the view only: what comes next starts from the log's current end.
+    logcat.entries = [];
+    logcat.shown = 0;
+    renderLogcat();
   });
 
   // ---------------------------------------------------------------------------------------------
