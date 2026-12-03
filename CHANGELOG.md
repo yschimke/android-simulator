@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.23.0](https://github.com/yschimke/android-simulator/compare/v0.22.0...v0.23.0) (2026-12-03)
+
+
+### Features
+
+* **remote:** run and drive apps on a deployed simulator service ([#277](https://github.com/yschimke/android-simulator/issues/277)) ([3b85df4](https://github.com/yschimke/android-simulator/commit/3b85df4520eec72043c1a8cf84bf3ea72c67352f))
+
+
+### Bug Fixes
+
+* **remote:** wake hibernated REST sessions and keep viewer input in order ([#278](https://github.com/yschimke/android-simulator/issues/278)) ([f0e884b](https://github.com/yschimke/android-simulator/commit/f0e884b29178c90fbe11c50b3f3af241892c4c5e))
+* **sim-publish:** don't let a superseded run overwrite a newer run's sticky status ([#275](https://github.com/yschimke/android-simulator/issues/275)) ([94a4a52](https://github.com/yschimke/android-simulator/commit/94a4a524bdd11500bdd6611d0423b79d080b8f8c))
+
 ## [0.22.0](https://github.com/yschimke/android-simulator/compare/v0.21.0...v0.22.0) (2026-12-03)
 
 
