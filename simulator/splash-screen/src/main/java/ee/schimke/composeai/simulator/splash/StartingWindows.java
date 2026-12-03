@@ -45,6 +45,7 @@ final class StartingWindows implements Application.ActivityLifecycleCallbacks {
   private boolean configurationChange;
   private Shown shown;
   private SplashLook pendingLook;
+  private int pendingDisplay;
   private long pendingUntil;
   private int count;
   private JSONObject last;
@@ -95,12 +96,15 @@ final class StartingWindows implements Application.ActivityLifecycleCallbacks {
     boolean recreated = configurationChange;
     configurationChange = false;
     alive++;
+    int display = displayOf(activity);
     SplashLook look;
-    if (shown != null && shown.owner != activity) {
-      // Started before the launch activity drew: the starting window moves to the new one.
+    if (shown != null && shown.owner != activity && displayOf(shown.owner) == display) {
+      // Started on its display before the launch activity drew: the starting window moves to it.
       look = shown.view.look();
       hide("transferred");
-    } else if (pendingLook != null && SystemClock.uptimeMillis() <= pendingUntil) {
+    } else if (pendingLook != null
+        && pendingDisplay == display
+        && SystemClock.uptimeMillis() <= pendingUntil) {
       look = pendingLook;
     } else {
       Intent intent = activity.getIntent();
@@ -118,6 +122,8 @@ final class StartingWindows implements Application.ActivityLifecycleCallbacks {
           recreated, launcher, noneAlive, look.translucent, look.noDisplay)) {
         return;
       }
+      // One splash at a time: another display's stays up until its own activity draws.
+      if (shown != null) return;
     }
     pendingLook = null;
     show(activity, look);
@@ -168,6 +174,7 @@ final class StartingWindows implements Application.ActivityLifecycleCallbacks {
     if (activity.isFinishing() && !activity.isChangingConfigurations()) {
       // A trampoline: the next activity it started takes the splash on.
       pendingLook = shown.view.look();
+      pendingDisplay = displayOf(activity);
       pendingUntil = SystemClock.uptimeMillis() + TRANSFER_WINDOW_MS;
     }
     hide("destroyed");
@@ -294,6 +301,20 @@ final class StartingWindows implements Application.ActivityLifecycleCallbacks {
   private static boolean isApp(Activity activity) {
     String name = activity.getClass().getName();
     return !name.startsWith("ee.schimke.composeai.simulator.") && !name.startsWith("org.robolectric.");
+  }
+
+  /**
+   * The display [activity] is on: a starting window moves only within its display's task, so an
+   * activity started on another ({@code ActivityOptions.setLaunchDisplayId}) leaves it in place.
+   */
+  private static int displayOf(Activity activity) {
+    try {
+      android.view.Display display = activity.getDisplay();
+      if (display != null) return display.getDisplayId();
+    } catch (RuntimeException e) {
+      // Not attached to a display yet: the default one.
+    }
+    return android.view.Display.DEFAULT_DISPLAY;
   }
 
   /** Phones, tablets and foldables: watches, cars and TVs have no Android 12 splash screen. */
