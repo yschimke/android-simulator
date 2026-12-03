@@ -1,0 +1,54 @@
+name: Chromium start diagnostics (temporary)
+
+# Temporary: reproduces ChromiumTest's intermittent "did not open DevTools in 30 s" on the runner's
+# /usr/bin/chromium, with the flags Chromium.commandLine uses plus verbose logging. Delete after.
+on:
+  push:
+    branches: [agent/fervent-newton-xznitx]
+
+permissions: {}
+
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+        load: [idle, busy]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Environment
+        run: |
+          ls -la /usr/bin/chromium; readlink -f /usr/bin/chromium; file "$(readlink -f /usr/bin/chromium)" | cut -c1-200
+          /usr/bin/chromium --version || true
+          echo "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS-unset}"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          nproc; free -m
+      - name: Launch 40 times
+        run: |
+          if [ "${{ matrix.load }}" = busy ]; then for i in $(seq "$(nproc)"); do (while :; do :; done) & done; fi
+          slow=0
+          for i in $(seq 40); do
+            d=$(mktemp -d); s=$(date +%s%N)
+            /usr/bin/chromium --remote-debugging-port=0 --user-data-dir="$d/p" \
+              "--host-resolver-rules=MAP 10.0.2.2 127.0.0.1" --no-first-run --no-default-browser-check \
+              --disable-background-networking --disable-sync --disable-dev-shm-usage \
+              --password-store=basic --use-mock-keychain --mute-audio --headless=new \
+              --window-size=1280,900 --hide-scrollbars --no-sandbox \
+              --enable-logging=stderr --v=1 about:blank > "$d/log" 2>&1 &
+            pid=$!; ms=timeout
+            for k in $(seq 450); do
+              if [ -s "$d/p/DevToolsActivePort" ]; then ms=$(( ($(date +%s%N) - s) / 1000000 )); break; fi
+              sleep 0.1
+            done
+            echo "launch $i: ${ms} ms"
+            if [ "$ms" = timeout ] || [ "$ms" -gt 5000 ]; then
+              slow=$((slow + 1))
+              echo "::group::launch $i log ($ms)"; ps -o pid,stat,etime,wchan:30,cmd --ppid "$pid" -p "$pid" | cut -c1-200
+              for t in /proc/$pid/task/*; do echo "$(basename "$t") $(cat "$t/comm") $(cat "$t/wchan" 2>/dev/null)"; done
+              tail -120 "$d/log" | cut -c1-300; echo "::endgroup::"
+            fi
+            kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$d"
+          done
+          echo "slow launches: $slow"
