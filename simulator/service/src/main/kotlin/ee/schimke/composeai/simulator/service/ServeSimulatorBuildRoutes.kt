@@ -83,6 +83,7 @@ private val BUILD_JSON = Json {
  * - `POST /api/sim/v1/token` (GitHub OIDC JWT -> single-use `cpsim_` upload token)
  * - `POST /api/sim/v1/builds` (`cpsim_` token or admin token -> creates build)
  * - `GET /api/sim/v1/builds` (signed-in or operator -> visible live builds)
+ * - `GET /api/sim/v1/builds/{buildId}/ready` (anyone -> whether its APKs are converted yet)
  * - `DELETE /api/sim/v1/builds/{buildId}` (operator, publisher, or project publisher)
  * - `POST /api/sim/v1/builds/{buildId}/sessions` (authorized viewer -> starts session in pool)
  * - `GET /b/{buildId}` (build viewer page, or 410 tombstone when expired)
@@ -107,6 +108,13 @@ internal fun Route.installSimulatorBuildRoutes(
   },
   page: (title: String, body: String) -> String = ::simulatorPlainPage,
   signIn: SimulatorSignIn? = null,
+  /**
+   * Whether a build's APKs are converted, so opening its link goes straight to booting; null for an
+   * unknown or expired build. Defaults to always ready, for a runtime with nothing to convert.
+   */
+  buildReady: (String) -> Boolean? = { id ->
+    builds.getBuild(id)?.takeIf { !it.expired }?.let { true }
+  },
 ) {
   val sessions = simulator.sessions
 
@@ -482,6 +490,17 @@ internal fun Route.installSimulatorBuildRoutes(
       HttpStatusCode.OK,
       BUILD_JSON.encodeToString(ListSerializer(SimulatorBuildRecord.serializer()), visible),
     )
+  }
+
+  // Whether opening the build's link boots at once or first converts its APKs. The publish
+  // workflow polls this before posting the link on the PR. It answers only `ready`, which says
+  // nothing about the build's contents, so it needs no sign-in.
+  get("$SIM_BUILDS_API/builds/{buildId}/ready") {
+    val buildId = call.parameters["buildId"].orEmpty()
+    val ready =
+      withContext(Dispatchers.IO) { buildReady(buildId) }
+        ?: return@get call.problem(HttpStatusCode.NotFound, "sim_build_unknown", "no such build")
+    call.json(HttpStatusCode.OK, buildJsonObject { put("ready", ready) }.toString())
   }
 
   delete("$SIM_BUILDS_API/builds/{buildId}") {

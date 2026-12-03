@@ -433,6 +433,7 @@ Ask again: comment `/sim publish` (maintainers only)
 | `POST /api/sim/v1/token` | GitHub OIDC JWT | exchanges it for a one-upload `cpsim_` bearer |
 | `POST /api/sim/v1/builds` | `cpsim_` bearer, or a grant with `sim-publish` | uploads a `.simbuild` → `{buildId, url, expiresAt, visibility, sha256}` |
 | `GET /api/sim/v1/builds?project=` | signed in | the builds this account may see |
+| `GET /api/sim/v1/builds/{id}/ready` | anyone | `{ready}`: its APKs are converted, so a session boots at once. The publish workflow waits for it (`ready-timeout-minutes`, default 10) before posting the link |
 | `DELETE /api/sim/v1/builds/{id}` | the publisher, a project publisher, or the operator | ends it now |
 | `POST /api/sim/v1/builds/{id}/sessions` | may-see, plus `sim-run` for a grant | the existing session protocol |
 | `GET /b/{id}` | may-see | the viewer page, with **Run** |

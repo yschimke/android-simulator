@@ -107,6 +107,12 @@ on:
         description: Timeout in minutes for the Gradle build job.
         type: number
         default: 30
+      ready-timeout-minutes:
+        description: >-
+          Minutes to wait, after the upload, for the server to finish converting the APK(s), so the
+          link posted on the PR boots at once. On timeout the link is posted anyway. 0 skips the wait.
+        type: number
+        default: 10
 
 permissions: {}
 
@@ -476,6 +482,7 @@ jobs:
             exit 1
           fi
 
+          build_id="$(printf '%s' "$build_body" | jq -r '.buildId')"
           url="$(printf '%s' "$build_body" | jq -r '.url')"
           modes="$(printf '%s' "$build_body" | jq -r '.modes | join(" + ")')"
           bytes="$(printf '%s' "$build_body" | jq -r '.totalBytes')"
@@ -485,6 +492,7 @@ jobs:
           mb="$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.1f} MB")' "$bytes")"
 
           {
+            echo "build_id=$build_id"
             echo "url=$url"
             echo "modes=$modes"
             echo "size=$mb"
@@ -502,6 +510,39 @@ jobs:
             echo "- Modes: $modes · $mb · sha256 \`${sha256:0:12}\`"
             echo "- Visibility: \`$visibility\` · Expires: $expires_at"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The server converts a new build's APKs (dex2jar, up to a minute each) as soon as they land.
+      # Posting the link only once that is done means opening it boots straight away instead of
+      # sitting on "converting". A server without the readiness endpoint answers 404: no wait.
+      - name: Wait until the build boots without converting
+        if: ${{ inputs.ready-timeout-minutes > 0 }}
+        env:
+          SERVER: ${{ inputs.server }}
+          BUILD_ID: ${{ steps.upload.outputs.build_id }}
+          TIMEOUT_MINUTES: ${{ inputs.ready-timeout-minutes }}
+        run: |
+          set -euo pipefail
+          server="${SERVER%/}"
+          deadline=$(( $(date +%s) + TIMEOUT_MINUTES * 60 ))
+          began=$(date +%s)
+          while :; do
+            resp="$(curl -sS -m 20 -w '\n%{http_code}' "$server/api/sim/v1/builds/$BUILD_ID/ready" || true)"
+            code="$(printf '%s' "$resp" | tail -n 1)"
+            body="$(printf '%s' "$resp" | sed '$d')"
+            if [ "$code" = "404" ] || [ "$code" = "405" ]; then
+              echo "The server does not report readiness (HTTP $code); posting the link now."
+              exit 0
+            fi
+            if [ "$code" = "200" ] && [ "$(printf '%s' "$body" | jq -r '.ready' 2>/dev/null)" = "true" ]; then
+              echo "Converted after $(( $(date +%s) - began ))s: the link boots at once."
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::warning::Still converting after ${TIMEOUT_MINUTES} min; posting the link anyway."
+              exit 0
+            fi
+            sleep 10
+          done
 
       - name: Post or update sticky PR comment
         env:

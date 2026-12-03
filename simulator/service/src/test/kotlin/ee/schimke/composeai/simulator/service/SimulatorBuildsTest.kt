@@ -394,6 +394,15 @@ class SimulatorBuildsTest {
       }
     assertEquals(HttpStatusCode.Unauthorized, reuseResp.status)
 
+    // The publish workflow's readiness poll: no sign-in, a bare `ready`, 404 for an unknown build.
+    val readyResp = client.get("/api/sim/v1/builds/$buildId/ready")
+    assertEquals(HttpStatusCode.OK, readyResp.status, readyResp.bodyAsText())
+    assertEquals("""{"ready":true}""", readyResp.bodyAsText())
+    assertEquals(
+      HttpStatusCode.NotFound,
+      client.get("/api/sim/v1/builds/AAAAAAAAAAAAAAAAAAAAAA/ready").status,
+    )
+
     // 5. /b/{id} access control: signed-out 401, outsider 403, write-reviewer 200.
     assertEquals(HttpStatusCode.Unauthorized, client.get("/b/$buildId").status)
     assertEquals(

@@ -112,6 +112,8 @@ private constructor(
   private val builds: SimulatorBuildRegistry,
   private val oidcVerifier: GithubOidcVerifier?,
   private val githubApp: SimulatorGithubClient?,
+  /** Whether a build's APKs are converted, so its link boots at once; null for an unknown build. */
+  private val buildReady: (String) -> Boolean?,
 ) : AutoCloseable {
 
   fun install(application: Application) {
@@ -170,6 +172,7 @@ private constructor(
         signedInLogin = { call -> githubAuth?.currentSignedInLogin(call) },
         signedInAccount = { call -> githubAuth?.currentSignedIn(call) },
         signIn = signIn,
+        buildReady = buildReady,
       )
     }
   }
@@ -294,7 +297,8 @@ private constructor(
         prewarm.request()
         startupShotFiller?.request()
       }
-      builds.onBuildCreated = { prewarm.request() }
+      // A new build's link is about to be posted on its PR: its APKs go ahead of any pass.
+      builds.onBuildCreated = { id -> prewarm.requestFirst(builds.buildApkFiles(id)) }
       onLog(
         "simulator-service: $config, ${sessions.capacity}; " +
           when (val a = runtime.availability()) {
@@ -330,6 +334,9 @@ private constructor(
         builds = builds,
         oidcVerifier = oidcVerifier,
         githubApp = githubApp,
+        buildReady = { id ->
+          builds.buildApkFiles(id).takeIf { it.isNotEmpty() }?.let(prewarm::isReady)
+        },
       )
     }
   }
