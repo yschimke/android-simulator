@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.22.0](https://github.com/yschimke/android-simulator/compare/v0.21.0...v0.22.0) (2026-12-03)
+
+
+### Features
+
+* **service:** say how a simulator died, and let an app ask for more memory ([#269](https://github.com/yschimke/android-simulator/issues/269)) ([ec389dc](https://github.com/yschimke/android-simulator/commit/ec389dc7ed9fb5018d557fb3e04c86d45eb3291f))
+* **simulator:** polish the control panels' layout and controls ([#270](https://github.com/yschimke/android-simulator/issues/270)) ([51ac594](https://github.com/yschimke/android-simulator/commit/51ac594fa31c1679af3c73879ba8dd5c43a7e6ac))
+* **simulator:** show the Android 12 splash screen on app launches ([#271](https://github.com/yschimke/android-simulator/issues/271)) ([a3207a2](https://github.com/yschimke/android-simulator/commit/a3207a22f35fa56ea7cecb86de7471cc2cdddff6))
+
+
+### Bug Fixes
+
+* **chromium:** give a cold first start 90 s to open DevTools ([#268](https://github.com/yschimke/android-simulator/issues/268)) ([9bc9a69](https://github.com/yschimke/android-simulator/commit/9bc9a69f5aaeffe2ecb99917e20b470421fa5c97))
+* **simulator:** keep a splash screen on its own display ([#273](https://github.com/yschimke/android-simulator/issues/273)) ([0e253e4](https://github.com/yschimke/android-simulator/commit/0e253e4e335e6f07b848db5ac1074e97ffe779ad))
+
 ## [0.21.0](https://github.com/yschimke/android-simulator/compare/v0.20.0...v0.21.0) (2026-12-03)
 
 
