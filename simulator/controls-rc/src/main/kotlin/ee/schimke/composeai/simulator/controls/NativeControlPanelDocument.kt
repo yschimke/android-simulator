@@ -142,6 +142,11 @@ object NativeControlPanelDocument {
           is Control.Number -> put(control.key, if (control.exact) "" else 0f)
           is Control.Toggle -> put(control.key, false)
           is Control.Action -> {}
+          // A cleared choice has no option chosen: no chip stays filled.
+          is Control.Choice -> {
+            put(control.key, "")
+            put(PanelControls.choiceIndex(control.key), -1)
+          }
           else -> put(control.key, "")
         }
         continue

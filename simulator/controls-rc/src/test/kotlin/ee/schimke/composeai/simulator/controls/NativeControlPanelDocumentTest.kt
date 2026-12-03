@@ -7,6 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
@@ -48,6 +49,14 @@ class NativeControlPanelDocumentTest {
       ),
       NativeControlPanelDocument.namedValues(controls, panel),
     )
+  }
+
+  @Test
+  fun aClearedChoiceChoosesNothing() {
+    val cleared = JsonObject(panel + ("values" to Json.parseToJsonElement("""{"c":null}""")))
+    val named = NativeControlPanelDocument.namedValues(controls, cleared)
+    assertEquals("", named["c"])
+    assertEquals(-1, named["c#index"])
   }
 
   @Test
