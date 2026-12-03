@@ -33,6 +33,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
+/** Who is signed in: a member (admitted by the lists or the repository), or a guest. */
+data class SimSignedIn(val login: String, val guest: Boolean = false)
+
 /** What sim.coo.ee's own GitHub sign-in needs: its OAuth App, and who it admits. */
 data class SimGithubAuthConfig(
   val clientId: String,
@@ -87,6 +90,9 @@ data class SimGithubAuthConfig(
  * - **The session:** `login` and an expiry, HMAC-SHA256-signed with the cookie secret, in an
  *   `HttpOnly`, `SameSite=Lax` cookie. Over HTTPS its name is `__Host-`, so no sibling `*.coo.ee`
  *   host can plant one, and it is `Secure`.
+ * - **Guests:** while [guests] says they are on, an account none of the above admits signs in as a
+ *   guest (when it is at least [guestMinAccountAgeDays] old), its cookie marked so. A guest's
+ *   cookie signs nobody in once guests are off, so switching them off takes effect at once.
  * - **Leaving:** [LOGOUT_PATH] (a `POST`; the service's same-origin check refuses one from another
  *   page) clears it. A session also ends at [SESSION_SECONDS].
  */
@@ -96,6 +102,10 @@ class SimGithubAuth(
   private val githubWeb: String = "https://github.com",
   private val githubApi: String = "https://api.github.com",
   private val clock: () -> Long = System::currentTimeMillis,
+  /** Whether accounts the config does not admit sign in as guests now ([SimulatorGuests]). */
+  private val guests: () -> Boolean = { false },
+  /** How old a guest's GitHub account must be, in days. */
+  private val guestMinAccountAgeDays: Int = 0,
   private val http: HttpClient =
     HttpClient.newBuilder()
       .connectTimeout(Duration.ofSeconds(10))
@@ -107,13 +117,19 @@ class SimGithubAuth(
   private val stateCookie = if (secure) "__Host-$STATE" else STATE
 
   /** The signed-in account's login, or null. */
-  fun currentSignedInLogin(call: ApplicationCall): String? {
+  fun currentSignedInLogin(call: ApplicationCall): String? = currentSignedIn(call)?.login
+
+  /** The signed-in account, or null; a guest only while guests are on. */
+  fun currentSignedIn(call: ApplicationCall): SimSignedIn? {
     val raw = call.request.cookies.rawCookies[sessionCookie] ?: return null
     val payload = verify(raw) ?: return null
     val session = runCatching { Json.parseToJsonElement(payload) as JsonObject }.getOrNull()
     val login = session?.get("login")?.jsonPrimitive?.contentOrNull ?: return null
     val expires = session["exp"]?.jsonPrimitive?.longOrNull ?: return null
-    return login.takeIf { clock() / 1000 < expires }
+    if (clock() / 1000 >= expires) return null
+    val guest = session["guest"]?.jsonPrimitive?.contentOrNull == "true"
+    if (guest && !guests()) return null
+    return SimSignedIn(login, guest)
   }
 
   suspend fun RoutingContext.handleStart() {
@@ -153,7 +169,7 @@ class SimGithubAuth(
       )
     }
     // GitHub's answers take network time: off the request's own thread.
-    val login =
+    val signedIn =
       withContext(Dispatchers.IO) { runCatching { admitted(exchange(code)) }.getOrNull() }
         ?: return call.respondText(
           "this GitHub account is not admitted to sim.coo.ee",
@@ -161,8 +177,9 @@ class SimGithubAuth(
           HttpStatusCode.Forbidden,
         )
     val payload = buildJsonObject {
-      put("login", login)
+      put("login", signedIn.login)
       put("exp", clock() / 1000 + SESSION_SECONDS)
+      if (signedIn.guest) put("guest", true)
     }
       .toString()
     call.response.cookies.append(cookie(sessionCookie, sign(payload), SESSION_SECONDS.toInt()))
@@ -171,9 +188,11 @@ class SimGithubAuth(
 
   suspend fun RoutingContext.handleWhoami() {
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
-    val login = currentSignedInLogin(call)
+    val signedIn = currentSignedIn(call)
+    val login = signedIn?.login
     val body = buildJsonObject {
       if (login == null) put("login", null as String?) else put("login", login)
+      if (signedIn != null) put("guest", signedIn.guest)
     }
     call.respondText(
       body.toString(),
@@ -215,14 +234,29 @@ class SimGithubAuth(
     }
   }
 
-  /** The token's account, when this service admits it; null otherwise. */
-  private fun admitted(token: String): String? {
+  /** The token's account, when this service admits it, as a member or a guest; null otherwise. */
+  private fun admitted(token: String): SimSignedIn? {
     val user = Json.parseToJsonElement(api(token, "/user").second) as JsonObject
     val login = (user["login"] as? JsonPrimitive)?.contentOrNull ?: return null
+    if (member(token, login)) return SimSignedIn(login)
+    if (!guests()) return null
+    // A throwaway account made to get around a guest's limits is a few minutes old.
+    val created =
+      (user["created_at"] as? JsonPrimitive)?.contentOrNull?.let {
+        runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull()
+      }
+    if (guestMinAccountAgeDays > 0) {
+      val minMillis = guestMinAccountAgeDays * 24L * 60 * 60 * 1000
+      if (created == null || clock() - created < minMillis) return null
+    }
+    return SimSignedIn(login, guest = true)
+  }
+
+  private fun member(token: String, login: String): Boolean {
     val listed = config.allowedUsers.isNotEmpty() || config.allowedOrgs.isNotEmpty()
-    if (listed && !listed(token, login)) return null
-    config.repository?.let { if (!hasRepositoryAccess(token, it)) return null }
-    return login
+    if (listed && !listed(token, login)) return false
+    config.repository?.let { if (!hasRepositoryAccess(token, it)) return false }
+    return true
   }
 
   private fun listed(token: String, login: String): Boolean {

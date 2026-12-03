@@ -106,7 +106,15 @@ internal fun simulatorIndexBody(
   builds: List<SimulatorBuildRecord> = emptyList(),
   /** When each app's startup screens were taken, by app id and then device id. */
   shots: Map<String, Map<String, Long>> = emptyMap(),
+  /** The viewer's limits when they are signed in as a guest; null for a member or nobody. */
+  guest: SimulatorGuestPolicy? = null,
 ): String {
+  val guestNote =
+    guest?.let {
+      """<p class="message">You are signed in as a guest: a session lasts up to """ +
+        """${it.sessionMinutes} minutes, one at a time, and at most ${it.maxUsers} guests """ +
+        """use the simulator at once. Guest sessions end first when it is busy.</p>"""
+    } ?: ""
   val account =
     when {
       viewer != null && signIn != null ->
@@ -136,7 +144,7 @@ internal fun simulatorIndexBody(
   return """
 <main class="sim page">
   <header class="bar"><strong>Android simulator</strong>$account</header>
-  $list
+  $guestNote$list
 </main>$signOut"""
 }
 

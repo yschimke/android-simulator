@@ -83,8 +83,11 @@ enum class SimulatorStage(
  *   launch's URL brings it back where it was; its time asleep does not count against its deadline.
  *
  * Fairness: an owner has at most [Capacity.maxPerOwner] sessions (a new one replaces their oldest),
- * an embedded app its own `maxConcurrentSessions`, and the queue holds [Capacity.maxQueued]. One
- * sweeper thread runs every [sweepMillis].
+ * an embedded app its own `maxConcurrentSessions`, and the queue holds [Capacity.maxQueued]. Guests
+ * ([Session.guest]) are fewer and shorter: [Capacity.maxGuestUsers] of them at once, one session
+ * each, of at most [Capacity.guestSessionMinutes], ended rather than kept asleep, and ended first
+ * when a member's session would otherwise wait for room. One sweeper thread runs every
+ * [sweepMillis].
  */
 class SimulatorSessions(
   private val registry: SimulatorAppRegistry,
@@ -121,6 +124,13 @@ class SimulatorSessions(
     val maxQueued: Int = 8,
     /** Sessions one owner (an account, or the operator) holds at once. */
     val maxPerOwner: Int = 2,
+    /**
+     * Guests ([Session.guest]) with an open session at once; 0 admits none. A guest holds one
+     * session at a time, for at most [guestSessionMinutes], never kept asleep for later, and is the
+     * first ended when a member's session needs the room.
+     */
+    val maxGuestUsers: Int = 0,
+    val guestSessionMinutes: Int = 5,
   )
 
   enum class Kind {
@@ -147,6 +157,8 @@ class SimulatorSessions(
     internal val responders: SimulatorResponders.Engine? = null,
     /** The release it runs ([SimulatorReleaseSource]); null for an uploaded APK. */
     val version: String? = null,
+    /** Started by a guest ([SimulatorGuests]): the guest limits apply. */
+    val guest: Boolean = false,
   ) {
     /**
      * When it ends, however busy. A [resumable] session's time asleep does not count: each wake
@@ -161,7 +173,7 @@ class SimulatorSessions(
      * abandoned, it is hibernated rather than ended, and its page's `?launch=` URL wakes it.
      */
     val resumable: Boolean
-      get() = kind == Kind.PAGE && ownerKey != null
+      get() = kind == Kind.PAGE && ownerKey != null && !guest
 
     @Volatile
     var stage: SimulatorStage = SimulatorStage.QUEUED
@@ -346,6 +358,8 @@ class SimulatorSessions(
     ownerKey: String?,
     /** One of the app's releases ([SimulatorAppV1.versions]); null runs its current APKs. */
     version: String? = null,
+    /** A guest's session ([Capacity.maxGuestUsers]); [ownerKey] then names the guest. */
+    guest: Boolean = false,
   ): Started {
     sweep()
     val app =
@@ -407,7 +421,8 @@ class SimulatorSessions(
     }
     val now = clock()
     val minutes =
-      if (kind == Kind.EMBED) app.config.embed.maxSessionMinutes else app.config.maxSessionMinutes
+      (if (kind == Kind.EMBED) app.config.embed.maxSessionMinutes else app.config.maxSessionMinutes)
+        .let { if (guest) minOf(it, capacity.guestSessionMinutes) else it }
     val replaced = mutableListOf<Session>()
     val session =
       synchronized(this) {
@@ -419,9 +434,12 @@ class SimulatorSessions(
           }
         }
         if (ownerKey != null) {
+          guestRefusal(open, ownerKey, guest)?.let {
+            return Started.Busy(it)
+          }
           // An owner's new session replaces their oldest: a reload, a second tab, a mode switch.
           val theirs = open.filter { it.ownerKey == ownerKey }.sortedBy { it.createdAtMillis }
-          replaced += theirs.take((theirs.size - capacity.maxPerOwner + 1).coerceAtLeast(0))
+          replaced += theirs.take((theirs.size - perOwner(guest) + 1).coerceAtLeast(0))
         }
         if (queue.size >= capacity.maxQueued) {
           return Started.Busy("${queue.size} simulator sessions are already waiting on this server")
@@ -452,6 +470,7 @@ class SimulatorSessions(
             fixture = fixture,
             responders = responders,
             version = release?.version ?: installed.firstNotNullOfOrNull { it.version },
+            guest = guest,
           )
           .also {
             sessions[it.id] = it
@@ -477,6 +496,7 @@ class SimulatorSessions(
     apks: Map<SimulatorDevice, File>,
     tier: SimulatorControlPolicy.Tier,
     ownerKey: String?,
+    guest: Boolean = false,
   ): Started {
     sweep()
     val appId = "build:${build.buildId}"
@@ -526,7 +546,12 @@ class SimulatorSessions(
     val now = clock()
     val deadline =
       minOf(
-        now + TimeUnit.MINUTES.toMillis(project.maxSessionMinutes.toLong()),
+        now +
+          TimeUnit.MINUTES.toMillis(
+            project.maxSessionMinutes
+              .let { if (guest) minOf(it, capacity.guestSessionMinutes) else it }
+              .toLong(),
+          ),
         build.expiresAtEpochMillis,
       )
     val replaced = mutableListOf<Session>()
@@ -534,8 +559,11 @@ class SimulatorSessions(
       synchronized(this) {
         val open = sessions.values.filter { !it.stage.ended }
         if (ownerKey != null) {
+          guestRefusal(open, ownerKey, guest)?.let {
+            return Started.Busy(it)
+          }
           val theirs = open.filter { it.ownerKey == ownerKey }.sortedBy { it.createdAtMillis }
-          replaced += theirs.take((theirs.size - capacity.maxPerOwner + 1).coerceAtLeast(0))
+          replaced += theirs.take((theirs.size - perOwner(guest) + 1).coerceAtLeast(0))
         }
         if (queue.size >= capacity.maxQueued) {
           return Started.Busy("${queue.size} simulator sessions are already waiting on this server")
@@ -566,6 +594,7 @@ class SimulatorSessions(
             fixture = fixture,
             responders = responders,
             version = build.shortSha(),
+            guest = guest,
           )
           .also {
             sessions[it.id] = it
@@ -576,6 +605,32 @@ class SimulatorSessions(
     onLog("serve: simulator session ${session.id}: $appId ${mode.id} (build) queued")
     pump()
     return Started.Ok(session)
+  }
+
+  /** Sessions one owner may hold: a guest one. */
+  private fun perOwner(guest: Boolean): Int = if (guest) 1 else capacity.maxPerOwner
+
+  /**
+   * Why guest [ownerKey] may not start a session now, or null when they may: the guests with an
+   * open session are at [Capacity.maxGuestUsers], and they are not one of them (a guest's reload
+   * replaces their own session). Called holding `this`.
+   */
+  private fun guestRefusal(open: List<Session>, ownerKey: String, guest: Boolean): String? {
+    if (!guest) return null
+    if (capacity.maxGuestUsers <= 0) return "this server admits no guests now"
+    val guests = open.filter { it.guest }.mapNotNull { it.ownerKey }.toSet()
+    if (ownerKey in guests || guests.size < capacity.maxGuestUsers) return null
+    return "the simulator is open to ${capacity.maxGuestUsers} guests at a time, and all are " +
+      "using it; try again in a few minutes"
+  }
+
+  /** Guests with an open session now. */
+  fun activeGuests(): Int =
+    sessions.values.filter { it.guest && !it.stage.ended }.mapNotNull { it.ownerKey }.toSet().size
+
+  /** Ends every guest session: the operator switched guests off. */
+  fun closeGuests(reason: String) {
+    sessions.values.filter { it.guest && !it.stage.ended }.forEach { close(it.id, reason) }
   }
 
   /**
@@ -597,6 +652,7 @@ class SimulatorSessions(
   private fun pump() {
     val admitted = mutableListOf<Session>()
     val reclaim = mutableListOf<Session>()
+    val evict = mutableListOf<Session>()
     synchronized(this) {
       while (queue.isNotEmpty()) {
         val next = queue.first()
@@ -625,6 +681,24 @@ class SimulatorSessions(
             used -= chargeMb(c)
             count--
           }
+          // Still short for a member's session: guests' sessions give way, the oldest first.
+          if (
+            !next.guest && (count >= capacity.maxSessions || used + need > capacity.memoryBudgetMb)
+          ) {
+            val guests = running.filter { it.guest && it !in freed }.sortedBy { it.createdAtMillis }
+            val ended = mutableListOf<Session>()
+            for (g in guests) {
+              if (count < capacity.maxSessions && used + need <= capacity.memoryBudgetMb) break
+              ended += g
+              used -= chargeMb(g)
+              count--
+            }
+            if (count < capacity.maxSessions && used + need <= capacity.memoryBudgetMb) {
+              evict += ended
+              reclaim += freed
+              break
+            }
+          }
           if (count >= capacity.maxSessions || used + need > capacity.memoryBudgetMb) break
           // Make the room first and admit on the next pass, from what was really freed: a
           // candidate a viewer woke meanwhile is not hibernated, and its memory is not counted.
@@ -638,6 +712,10 @@ class SimulatorSessions(
       }
     }
     admitted.forEach { s -> starter.execute { boot(s) } }
+    // close() pumps again, from what was really freed.
+    evict.forEach {
+      close(it.id, "ended to make room for a member's session (guest sessions give way)")
+    }
     if (reclaim.isNotEmpty() && reclaim.count(::hibernate) > 0) pump()
   }
 
@@ -1372,6 +1450,8 @@ class SimulatorSessions(
       maxConcurrentBoots = capacity.maxConcurrentBoots,
       maxQueued = capacity.maxQueued,
       maxPerOwner = capacity.maxPerOwner,
+      maxGuestUsers = capacity.maxGuestUsers,
+      guestUsers = open.filter { it.guest }.mapNotNull { it.ownerKey }.toSet().size,
       running = running.size,
       live = open.count { it.stage == SimulatorStage.LIVE },
       booting = open.count { it.stage.booting },
@@ -1479,6 +1559,9 @@ data class SimulatorCapacityV1(
   val maxConcurrentBoots: Int,
   val maxQueued: Int,
   val maxPerOwner: Int,
+  /** Guests with an open session at once (0: none admitted), and how many have one now. */
+  val maxGuestUsers: Int = 0,
+  val guestUsers: Int = 0,
   val running: Int,
   val live: Int,
   val booting: Int,

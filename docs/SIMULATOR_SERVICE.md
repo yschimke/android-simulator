@@ -259,6 +259,16 @@ resource that bounds a host.
 - **Fairness**: an owner holds at most two sessions (a new one replaces their oldest: a reload, a
   second tab); an embedded app at most its `maxConcurrentSessions`; each client address six embed
   starts per ten minutes; the queue eight.
+- **Guests** (`SIM_GUESTS=on`, off by default): any GitHub account the access rule does not admit
+  signs in as a guest, its session cookie marked so, if it is at least `SIM_GUEST_MIN_ACCOUNT_DAYS`
+  (30) days old. Guests run the same `signed-in` apps on smaller limits: at most
+  `SIM_GUEST_MAX_USERS` (3) guests with a session at once (another is refused with `429
+  simulator_busy` until one leaves), one session each, of at most `SIM_GUEST_SESSION_MINUTES` (5)
+  whatever the app allows, `SIM_GUEST_STARTS_PER_HOUR` (12) starts each, ended rather than kept
+  asleep, and ended first, oldest first, when a member's session would otherwise wait for room.
+  `PUT /admin/simulator/guests` `{"enabled":false}` switches them off at once: guest sessions end,
+  guest cookies sign nobody in, sign-in admits members only, and a `guests-off` file in the state
+  directory keeps it so across restarts until `{"enabled":true}`. `GET` on the same path reports it.
 - **Sharing**: the conversion cache and `android-all` are shared on disk; frames are shared between
   every viewer of a session.
 - `GET /admin/simulator/capacity` reports budget, charged memory, running / live / booting / paused /

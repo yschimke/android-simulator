@@ -55,6 +55,8 @@ class ServeSimulator(
   val builds: SimulatorBuildRegistry? = null,
   /** Each app's startup screen for the index; null where none are kept. */
   val startupShots: SimulatorStartupShots? = null,
+  /** Guest access and its switch; null where there are no guests. */
+  val guests: SimulatorGuests? = null,
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -230,6 +232,8 @@ internal fun Route.installSimulatorRoutes(
   enabled: Boolean = true,
   page: (title: String, body: String) -> String = ::simulatorPlainPage,
   signIn: SimulatorSignIn? = null,
+  /** Whether the signed-in account is a guest ([SimulatorGuests]): fewer, shorter sessions. */
+  signedInGuest: suspend (ApplicationCall) -> Boolean = { false },
 ) {
   val registry = simulator.registry
   val sessions = simulator.sessions
@@ -457,6 +461,60 @@ internal fun Route.installSimulatorRoutes(
       SIM_JSON.encodeToString(SimulatorCapacityV1.serializer(), sessions.capacityStatus()),
     )
   }
+  // Guest access: what it is, and the operator's switch. Off ends every guest session at once and
+  // signs every guest out; it stays off across restarts until switched on again.
+  suspend fun ApplicationCall.guestsStatus() {
+    val g = simulator.guests
+    val policy = g?.policy
+    json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorGuestsV1.serializer(),
+        SimulatorGuestsV1(
+          configured = policy != null,
+          enabled = g?.enabled == true,
+          maxUsers = policy?.maxUsers,
+          sessionMinutes = policy?.sessionMinutes,
+          startsPerHour = policy?.startsPerHour,
+          minAccountAgeDays = policy?.minAccountAgeDays,
+          activeUsers = sessions.activeGuests(),
+        ),
+      ),
+    )
+  }
+  get("/admin/simulator/guests") {
+    if (call.rejectNonOperator()) return@get
+    call.guestsStatus()
+  }
+  put("/admin/simulator/guests") {
+    if (call.rejectNonOperator()) return@put
+    val body = withContext(Dispatchers.IO) { call.receiveStream().use { readCapped(it, 1024) } }
+    val request =
+      body?.let {
+        runCatching {
+          SIM_JSON.decodeFromString(SimulatorGuestsRequestV1.serializer(), it.decodeToString())
+        }
+          .getOrNull()
+      }
+        ?: return@put call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_request_invalid",
+          "the body is {\"enabled\": true|false}",
+        )
+    val guests = simulator.guests
+    if (guests?.policy == null) {
+      return@put call.problem(
+        HttpStatusCode.Conflict,
+        "simulator_guests_unconfigured",
+        "guests are off in this server's configuration (SIM_GUESTS)",
+      )
+    }
+    guests.setEnabled(request.enabled)
+    if (!request.enabled) {
+      withContext(Dispatchers.IO) { sessions.closeGuests("guest access was switched off") }
+    }
+    call.guestsStatus()
+  }
   delete("/admin/simulator/sessions/{sessionId}") {
     if (call.rejectNonOperator()) return@delete
     val id = call.parameters["sessionId"].orEmpty()
@@ -577,6 +635,16 @@ internal fun Route.installSimulatorRoutes(
           }
         else -> return@post unknown()
       }
+    val guest = kind == SimulatorSessions.Kind.PAGE && owner != "operator" && signedInGuest(call)
+    if (guest && simulator.guests?.admitStart(owner!!.substringAfter(':')) != true) {
+      call.response.headers.append(HttpHeaders.RetryAfter, "600")
+      return@post call.problem(
+        HttpStatusCode.TooManyRequests,
+        "simulator_rate_limited",
+        "guests start at most ${simulator.guests?.policy?.startsPerHour ?: 0} sessions an hour; " +
+          "try again later",
+      )
+    }
     val mode =
       (request.mode?.let {
         SimulatorMode.of(it)
@@ -595,8 +663,14 @@ internal fun Route.installSimulatorRoutes(
     when (
       val started =
         withContext(Dispatchers.IO) {
-          sessions.start(appId, mode, kind, tier, owner, request.version)
-        }
+            sessions.start(appId, mode, kind, tier, owner, request.version, guest = guest)
+          }
+          .also {
+            // A guest turned away (the guests are all busy, say) has not used a start.
+            if (guest && it !is SimulatorSessions.Started.Ok) {
+              simulator.guests?.refund(owner!!.substringAfter(':'))
+            }
+          }
     ) {
       is SimulatorSessions.Started.Ok -> {
         val s = started.session
@@ -816,8 +890,12 @@ internal fun Route.installSimulatorRoutes(
     val shots =
       apps?.associate { a -> a.appId to (simulator.startupShots?.taken(a.appId) ?: emptyMap()) }
         ?: emptyMap()
+    val guest = if (actor != null && signedInGuest(call)) simulator.guests?.policy else null
     call.respondText(
-      page("Android simulator", simulatorIndexBody(login, apps, signIn, visibleBuilds, shots)),
+      page(
+        "Android simulator",
+        simulatorIndexBody(login, apps, signIn, visibleBuilds, shots, guest),
+      ),
       ContentType.Text.Html,
     )
   }

@@ -70,12 +70,17 @@ data class SimulatorServiceConfig(
    * `SIM_ALLOWED_PUBLISH_WORKFLOWS`: comma-separated allowed reusable `job_workflow_ref` prefixes.
    */
   val allowedPublishWorkflows: List<String> = GithubOidcVerifier.DEFAULT_REUSABLE_WORKFLOW_PREFIXES,
+  /**
+   * `SIM_GUESTS=on`: any GitHub account sign-in does not otherwise admit signs in as a guest, with
+   * the `SIM_GUEST_*` limits. Null (`off`, the default): only members sign in.
+   */
+  val guests: SimulatorGuestPolicy? = null,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
       "sandboxed=$sandboxed, network=${allowHosts?.let { "proxy $it" } ?: "none"}, " +
       "egress=${egressProxy ?: "none"}, " +
-      "signIn=${github != null}, buildsApp=${githubAppId != null})"
+      "signIn=${github != null}, guests=${guests ?: "off"}, buildsApp=${githubAppId != null})"
 
   companion object {
     const val MIN_ADMIN_TOKEN_CHARS = 32
@@ -208,6 +213,23 @@ data class SimulatorServiceConfig(
           ?.map { it.trim() }
           ?.filter { it.isNotEmpty() }
           ?.takeIf { it.isNotEmpty() } ?: GithubOidcVerifier.DEFAULT_REUSABLE_WORKFLOW_PREFIXES
+      val guestsSetting = value("SIM_GUESTS") ?: "off"
+      require(guestsSetting in setOf("on", "off")) { "SIM_GUESTS is on or off, not $guestsSetting" }
+      val guests =
+        if (runner || guestsSetting == "off") null
+        else {
+          requireNotNull(github) { "SIM_GUESTS=on needs GitHub sign-in (SIM_GITHUB_CLIENT_ID)" }
+          val defaults = SimulatorGuestPolicy()
+          SimulatorGuestPolicy(
+            maxUsers = int("SIM_GUEST_MAX_USERS", 1..99) ?: defaults.maxUsers,
+            sessionMinutes =
+              int("SIM_GUEST_SESSION_MINUTES", 1..SimulatorAppConfig.MAX_SESSION_MINUTES)
+                ?: defaults.sessionMinutes,
+            startsPerHour = int("SIM_GUEST_STARTS_PER_HOUR", 1..999) ?: defaults.startsPerHour,
+            minAccountAgeDays =
+              int("SIM_GUEST_MIN_ACCOUNT_DAYS", 0..3650) ?: defaults.minAccountAgeDays,
+          )
+        }
       return SimulatorServiceConfig(
         runnerSocket = runnerSocket,
         host = value("SIM_HOST") ?: "0.0.0.0",
@@ -248,6 +270,7 @@ data class SimulatorServiceConfig(
         githubAppPrivateKeyPem = githubAppPrivateKeyPem,
         githubWebhookSecret = githubWebhookSecret,
         allowedPublishWorkflows = allowedPublishWorkflows,
+        guests = guests,
       )
     }
 
