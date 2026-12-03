@@ -517,12 +517,12 @@ class SimulatorSessionsTest {
     val g3 = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g3")).session
     assertEquals(SimulatorStage.QUEUED, g3.stage)
     assertTrue(g1.stage != SimulatorStage.CLOSED && g2.stage != SimulatorStage.CLOSED)
-    pool.close(g3.id)
-    // A member does not wait behind guests.
+    // A member does not wait behind guests, running or queued.
     val m = start("github:member")
     assertEquals(SimulatorStage.CLOSED, g1.stage, "the oldest guest gives way")
     assertTrue(g2.stage != SimulatorStage.CLOSED)
     awaitStage(m, SimulatorStage.STARTING)
+    assertEquals(SimulatorStage.QUEUED, g3.stage, "the waiting guest still waits")
   }
 
   @Test

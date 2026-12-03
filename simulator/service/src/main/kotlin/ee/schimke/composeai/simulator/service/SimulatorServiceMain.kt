@@ -152,7 +152,7 @@ private constructor(
         isOperator = operatorCheck,
         // A signed-in GitHub account, named as the preview server named it; none without sign-in.
         signedInActor = { call -> githubAuth?.currentSignedInLogin(call)?.let { "github:$it" } },
-        signedInGuest = { call -> githubAuth?.currentSignedIn(call)?.guest == true },
+        signedInAccount = { call -> githubAuth?.currentSignedIn(call) },
         clientAddress = { call -> clientAddress(call, config.trustForwarded) },
         signIn = signIn,
       )
@@ -165,7 +165,7 @@ private constructor(
         webhookSecret = config.githubWebhookSecret,
         isOperator = operatorCheck,
         signedInLogin = { call -> githubAuth?.currentSignedInLogin(call) },
-        signedInGuest = { call -> githubAuth?.currentSignedIn(call)?.guest == true },
+        signedInAccount = { call -> githubAuth?.currentSignedIn(call) },
         signIn = signIn,
       )
     }
