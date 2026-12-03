@@ -665,16 +665,6 @@ internal fun Route.installSimulatorRoutes(
           }
         else -> return@post unknown()
       }
-    val guest = guestAccount != null
-    if (guest && simulator.guests?.admitStart(guestAccount!!.login) != true) {
-      call.response.headers.append(HttpHeaders.RetryAfter, "600")
-      return@post call.problem(
-        HttpStatusCode.TooManyRequests,
-        "simulator_rate_limited",
-        "guests start at most ${simulator.guests?.policy?.startsPerHour ?: 0} sessions an hour; " +
-          "try again later",
-      )
-    }
     val mode =
       (request.mode?.let {
         SimulatorMode.of(it)
@@ -690,6 +680,17 @@ internal fun Route.installSimulatorRoutes(
           "simulator_mode_unavailable",
           "$appId has no APK",
         )
+    // Charged only for a start that could run: a malformed request costs a guest nothing.
+    val guest = guestAccount != null
+    if (guest && simulator.guests?.admitStart(guestAccount!!.login) != true) {
+      call.response.headers.append(HttpHeaders.RetryAfter, "600")
+      return@post call.problem(
+        HttpStatusCode.TooManyRequests,
+        "simulator_rate_limited",
+        "guests start at most ${simulator.guests?.policy?.startsPerHour ?: 0} sessions an hour; " +
+          "try again later",
+      )
+    }
     when (
       val started =
         withContext(Dispatchers.IO) {

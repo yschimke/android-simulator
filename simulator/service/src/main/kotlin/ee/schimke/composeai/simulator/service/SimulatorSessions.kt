@@ -1006,6 +1006,11 @@ class SimulatorSessions(
    * `SavedStateHandle` hold comes back; in-memory state such as a `ViewModel`'s does not.
    */
   fun hibernate(session: Session, evenIfShown: Boolean = false): Boolean {
+    // A guest's session is never kept asleep: it ends, and gives up its guest place.
+    if (session.guest && session.stage == SimulatorStage.PAUSED && session.inFlight.get() == 0) {
+      close(session.id, "a guest's paused session ends rather than sleeping")
+      return true
+    }
     val process = session.process ?: return false
     synchronized(session) {
       // Re-checked under the lock wake() and enter() take: a session a viewer has since woken or
