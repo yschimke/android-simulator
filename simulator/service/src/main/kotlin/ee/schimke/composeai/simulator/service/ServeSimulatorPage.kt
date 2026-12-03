@@ -458,7 +458,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .controls .rc-stage{position:relative;margin-top:6px;--card-background-color:var(--panel);--primary-text-color:var(--fg);--secondary-text-color:var(--muted)}.controls canvas.rc{display:block;width:100%}
 /* The player's input overlays scroll (overflow:auto); a slider's default margin made each one a few px too wide, so every row grew scrollbars. Fit the inputs and clip the rest. */
 .controls .rc-stage>div{overflow:hidden!important}.controls .rc-stage input{box-sizing:border-box;max-width:100%}.controls .rc-stage input[type=range]{margin-left:0;margin-right:0}
-.controls details.idle{display:none}.controls.show-idle details.idle{display:block}.controls details.idle summary .badge{display:none}
+.controls details.idle{display:none}.controls.show-idle details.idle{display:block}.controls details.idle summary>span.badge:first-of-type{display:none}
 /* An open panel's document draws its own title and in-use badge: the summary keeps only its disclosure arrow (and the device, with several). */
 .controls details[open]>summary>strong,.controls details[open]>summary>span:first-of-type{display:none}
 .controls .controls-bar{column-span:all;margin-bottom:10px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
