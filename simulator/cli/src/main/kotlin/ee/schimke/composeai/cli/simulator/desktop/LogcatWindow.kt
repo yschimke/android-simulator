@@ -49,8 +49,11 @@ import kotlinx.serialization.json.intOrNull
  */
 internal class LogcatWindow(
   private val owner: Frame,
-  /** `logcat` `dump` from index `since`, the last `tail` of it; null on failure. Blocks. */
-  private val dump: (since: Int, tail: Int?) -> JsonObject?,
+  /**
+   * `logcat` `dump` from index `since` of the log as of `generation` (its clears), the last `tail`
+   * of it; null on failure. Blocks.
+   */
+  private val dump: (since: Int, tail: Int?, generation: Int?) -> JsonObject?,
 ) {
   private val dialog = JDialog(owner, "Logcat", false)
   private val model = EntriesModel()
@@ -64,6 +67,10 @@ internal class LogcatWindow(
   private val inFlight = AtomicBoolean(false)
   /** The index to ask from next; 0 before the first ask. */
   @Volatile private var since = 0
+  /**
+   * The log's clears as of the last ask, for the simulator to tell a clear since; null at first.
+   */
+  @Volatile private var generation: Int? = null
   private var placed = false
   private val timer = Timer(POLL_MS) { poll() }
 
@@ -168,9 +175,13 @@ internal class LogcatWindow(
   private fun poll() {
     if (!inFlight.compareAndSet(false, true)) return
     val from = since
+    val asked = generation
     Thread(
         {
-          val reply = runCatching { dump(from, if (from == 0) FIRST_TAIL else null) }.getOrNull()
+          val reply = runCatching {
+            dump(from, if (from == 0) FIRST_TAIL else null, asked)
+          }
+            .getOrNull()
           SwingUtilities.invokeLater {
             inFlight.set(false)
             if (reply == null) {
@@ -190,6 +201,7 @@ internal class LogcatWindow(
   private fun onDump(reply: JsonObject) {
     if ((reply["reset"] as? JsonPrimitive)?.booleanOrNull == true) model.clear()
     (reply["next"] as? JsonPrimitive)?.intOrNull?.let { since = it }
+    (reply["generation"] as? JsonPrimitive)?.intOrNull?.let { generation = it }
     val entries =
       (reply["entries"] as? JsonArray).orEmpty().mapNotNull {
         (it as? JsonObject)?.let(LogcatEntry::of)

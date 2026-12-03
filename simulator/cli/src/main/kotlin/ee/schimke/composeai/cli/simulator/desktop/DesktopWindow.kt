@@ -54,10 +54,12 @@ internal interface DesktopInput {
   fun controlDocument(panel: String): ByteArray? = null
 
   /**
-   * The app's log from index [since] (`logcat` `dump`), the last [tail] entries of it, for the
-   * [LogcatWindow]; null when the simulator did not answer. Blocks: never called on the EDT.
+   * The app's log from index [since] of its [generation] (`logcat` `dump`), the last [tail] entries
+   * of it, for the [LogcatWindow]; null when the simulator did not answer. Blocks: never called on
+   * the EDT.
    */
-  fun logcat(since: Int, tail: Int?): kotlinx.serialization.json.JsonObject? = null
+  fun logcat(since: Int, tail: Int?, generation: Int?): kotlinx.serialization.json.JsonObject? =
+    null
 
   fun closing()
 

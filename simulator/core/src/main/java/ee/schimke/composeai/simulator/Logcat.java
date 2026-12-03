@@ -31,6 +31,12 @@ final class Logcat {
   /** Entries already seen by the follower. */
   private int cursor;
 
+  /**
+   * Counts the clears ({@code logcat -c}): a {@code dump} reports it, and one asked with an older
+   * {@code generation} starts again from the log's start, however long the log has grown since.
+   */
+  private int generation;
+
   private Filter following;
   private long lastPollNanos;
 
@@ -51,12 +57,17 @@ final class Logcat {
     Filter filter = new Filter(c);
     switch (op) {
       case "dump":
-        return dump(filter, c.optInt("tail", MAX_DUMP), c.optInt("since", 0));
+        return dump(
+            filter,
+            c.optInt("tail", MAX_DUMP),
+            c.optInt("since", 0),
+            c.has("generation") ? c.getInt("generation") : generation);
       case "clear":
         // ShadowLog.clear() is its reset: capture off and the time stamp gone, so both again.
         ShadowLog.clear();
         install();
         cursor = 0;
+        generation++;
         return new Protocol.Json().put("cleared", true).object();
       case "follow":
         following = filter;
@@ -79,13 +90,13 @@ final class Logcat {
    * The entries from index {@code since} on (all of them from 0) that pass {@code filter}, the last
    * {@code tail} of them. {@code next} is the index to ask from next time, so that a viewer polling
    * the log gets each entry once without following it (the virtual device's {@code adb logcat}
-   * owns the one follower); {@code reset} says the log was cleared since, and these are from its
-   * start.
+   * owns the one follower); {@code reset} says the log was cleared since (a {@code generation}
+   * other than this one, or a log shorter than {@code since}), and these are from its start.
    */
-  private JSONObject dump(Filter filter, int tail, int since) {
+  private JSONObject dump(Filter filter, int tail, int since, int askedGeneration) {
     List<ShadowLog.LogItem> logs = ShadowLog.getLogs();
     int size = logs.size();
-    boolean reset = since > size;
+    boolean reset = since > 0 && (askedGeneration != generation || since > size);
     int from = reset ? 0 : Math.max(0, since);
     JSONArray lines = new JSONArray();
     JSONArray entries = new JSONArray();
@@ -109,6 +120,7 @@ final class Logcat {
         .put("truncated", skip > 0)
         .put("next", size)
         .put("reset", reset)
+        .put("generation", generation)
         .object();
   }
 

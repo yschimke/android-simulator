@@ -505,6 +505,7 @@ object SimulatorControlPolicy {
             "op" to Arg.Text(5, setOf("dump", "clear")),
             "tail" to Arg.Whole(1, 2_000),
             "since" to Arg.Whole(0, Int.MAX_VALUE.toLong()),
+            "generation" to Arg.Whole(0, Int.MAX_VALUE.toLong()),
             "default" to Arg.Text(1, setOf("V", "D", "I", "W", "E")),
             "regex" to Arg.Text(200),
           ),

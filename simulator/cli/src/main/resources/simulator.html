@@ -1089,6 +1089,7 @@
   const logcat = {
     key: null,
     since: 0,
+    generation: null,
     entries: [],
     shown: 0,
     paused: false,
@@ -1140,8 +1141,9 @@
     logcatStatus.textContent = parts.join(' · ');
   }
 
-  /** Redraws every entry, as a filter change needs. */
-  function renderLogcat() {
+  /** Redraws every entry, as a filter change needs; [stick] keeps the view at the bottom. */
+  function renderLogcat({ stick = true } = {}) {
+    const scrollTop = logcatView.scrollTop;
     logcatView.textContent = '';
     const fragment = document.createDocumentFragment();
     let shown = 0;
@@ -1161,7 +1163,7 @@
     } else {
       logcatView.appendChild(fragment);
     }
-    logcatView.scrollTop = logcatView.scrollHeight;
+    logcatView.scrollTop = stick ? logcatView.scrollHeight : scrollTop;
     syncLogcatStatus();
   }
 
@@ -1171,7 +1173,7 @@
     logcat.entries.push(...added);
     if (logcat.entries.length > MAX_LOGCAT_ENTRIES) {
       logcat.entries = logcat.entries.slice(-MAX_LOGCAT_ENTRIES);
-      renderLogcat();
+      renderLogcat({ stick });
       return;
     }
     const matching = added.filter(logcatMatches);
@@ -1192,6 +1194,7 @@
   function resetLogcat(key) {
     logcat.key = key;
     logcat.since = 0;
+    logcat.generation = null;
     logcat.entries = [];
     logcat.shown = 0;
     renderLogcat();
@@ -1207,6 +1210,7 @@
     try {
       const args = { cmd: 'logcat', op: 'dump', since: logcat.since };
       if (logcat.since === 0) args.tail = LOGCAT_FIRST_TAIL;
+      if (typeof logcat.generation === 'number') args.generation = logcat.generation;
       const res = await callTool('simulator_command', simArgs(args));
       if (key !== logcatKey()) return;
       if (!res || res.isError) {
@@ -1225,6 +1229,7 @@
         renderLogcat();
       }
       if (typeof result.next === 'number') logcat.since = result.next;
+      if (typeof result.generation === 'number') logcat.generation = result.generation;
       const entries = Array.isArray(result.entries) ? result.entries : [];
       if (entries.length) appendLogcat(entries);
       else syncLogcatStatus();

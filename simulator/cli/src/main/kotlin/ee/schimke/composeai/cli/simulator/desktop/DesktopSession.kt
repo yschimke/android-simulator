@@ -294,13 +294,14 @@ internal class DesktopSession(
   }
     .getOrNull()
 
-  override fun logcat(since: Int, tail: Int?): JsonObject? = runCatching {
+  override fun logcat(since: Int, tail: Int?, generation: Int?): JsonObject? = runCatching {
     send(
         buildJsonObject {
           put("cmd", "logcat")
           put("op", "dump")
           put("since", since)
           tail?.let { put("tail", it) }
+          generation?.let { put("generation", it) }
         },
       )
       .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
