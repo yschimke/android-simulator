@@ -157,4 +157,37 @@ class SimulatorServiceConfigTest {
         refused(*signIn, "SIM_GITHUB_ACCESS" to "repository", "SIM_GITHUB_REPOSITORY" to "no"),
     )
   }
+
+  @Test
+  fun `guests are off unless switched on, with sign-in, and their limits are bounded`() {
+    val signIn =
+      arrayOf(
+        "SIM_ADMIN_TOKEN" to token,
+        "SIM_GITHUB_CLIENT_ID" to "id",
+        "SIM_GITHUB_CLIENT_SECRET" to "secret",
+        "SIM_GITHUB_COOKIE_SECRET" to "c".repeat(40),
+        "SIM_PUBLIC_URL" to "https://sim.coo.ee",
+        "SIM_GITHUB_ACCESS" to "repository",
+        "SIM_GITHUB_REPOSITORY" to "yschimke/compose-ai-tools",
+      )
+    assertNull(config(*signIn).guests)
+    assertNull(config(*signIn, "SIM_GUESTS" to "off").guests)
+    assertEquals(SimulatorGuestPolicy(), config(*signIn, "SIM_GUESTS" to "on").guests)
+    val tuned =
+      config(
+          *signIn,
+          "SIM_GUESTS" to "on",
+          "SIM_GUEST_MAX_USERS" to "2",
+          "SIM_GUEST_SESSION_MINUTES" to "10",
+          "SIM_GUEST_STARTS_PER_HOUR" to "4",
+          "SIM_GUEST_MIN_ACCOUNT_DAYS" to "0",
+        )
+        .guests
+    assertEquals(SimulatorGuestPolicy(2, 10, 4, 0), tuned)
+    assertTrue("on or off" in refused(*signIn, "SIM_GUESTS" to "yes"))
+    assertTrue(
+      "SIM_GUEST_MAX_USERS" in refused(*signIn, "SIM_GUESTS" to "on", "SIM_GUEST_MAX_USERS" to "0"),
+    )
+    assertTrue("sign-in" in refused("SIM_ADMIN_TOKEN" to token, "SIM_GUESTS" to "on"))
+  }
 }

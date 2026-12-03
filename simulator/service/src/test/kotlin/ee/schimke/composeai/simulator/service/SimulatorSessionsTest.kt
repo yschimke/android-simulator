@@ -455,6 +455,93 @@ class SimulatorSessionsTest {
     assertTrue(other.stage != SimulatorStage.CLOSED)
   }
 
+  private fun startGuest(owner: String): SimulatorSessions.Started =
+    pool.start("demo", SimulatorMode.PHONE, Kind.PAGE, Tier.VIEWER, owner, guest = true)
+
+  @Test
+  fun `guests are capped by account, one short session each, and never kept asleep`() {
+    pool(
+      SimulatorSessions.Capacity(
+        memoryBudgetMb = 100_000,
+        maxConcurrentBoots = 8,
+        maxGuestUsers = 3,
+        guestSessionMinutes = 5,
+      ),
+    )
+    val a = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:a")).session
+    assertEquals(now.get() + 5 * 60_000, a.deadlineMillis, "the app allows 15; a guest gets 5")
+    assertTrue(!a.resumable, "a guest's idle session ends rather than sleeping for a day")
+    assertIs<SimulatorSessions.Started.Ok>(startGuest("github:b"))
+    assertIs<SimulatorSessions.Started.Ok>(startGuest("github:c"))
+    val refused = assertIs<SimulatorSessions.Started.Busy>(startGuest("github:d"))
+    assertTrue("3 guests" in refused.reason, refused.reason)
+    // A guest already in reloads: their new session replaces their old one, and is not refused.
+    val again = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:a")).session
+    assertEquals(SimulatorStage.CLOSED, a.stage)
+    assertTrue(again.stage != SimulatorStage.CLOSED)
+    // Members are not counted against the guests.
+    start("github:member")
+    assertEquals(3, pool.activeGuests())
+    assertEquals(3, pool.capacityStatus().guestUsers)
+    // Once a guest leaves, the next gets in.
+    pool.close(again.id)
+    assertIs<SimulatorSessions.Started.Ok>(startGuest("github:d"))
+    // Switched off: every guest session ends.
+    pool.closeGuests("guest access was switched off")
+    assertEquals(0, pool.activeGuests())
+    assertEquals(1, pool.all().count { !it.stage.ended })
+  }
+
+  @Test
+  fun `a guest's paused session ends instead of sleeping, freeing its guest place`() {
+    pool(
+      SimulatorSessions.Capacity(
+        memoryBudgetMb = 100_000,
+        maxConcurrentBoots = 4,
+        maxGuestUsers = 1,
+      ),
+    )
+    val g = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g")).session
+    boot(g)
+    pool.pause(g)
+    assertTrue(pool.hibernate(g))
+    assertEquals(SimulatorStage.CLOSED, g.stage)
+    assertIs<SimulatorSessions.Started.Ok>(startGuest("github:other"))
+  }
+
+  @Test
+  fun `a server with no guest places refuses every guest`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    assertIs<SimulatorSessions.Started.Busy>(startGuest("github:a"))
+  }
+
+  @Test
+  fun `a member's session that would wait ends the oldest guest's instead`() {
+    pool(
+      SimulatorSessions.Capacity(
+        maxSessions = 2,
+        memoryBudgetMb = 100_000,
+        maxConcurrentBoots = 4,
+        maxGuestUsers = 3,
+      ),
+    )
+    val g1 = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g1")).session
+    boot(g1)
+    now.addAndGet(1_000)
+    val g2 = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g2")).session
+    boot(g2)
+    // Another guest waits its turn, and ends nobody.
+    val g3 = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g3")).session
+    assertEquals(SimulatorStage.QUEUED, g3.stage)
+    assertTrue(g1.stage != SimulatorStage.CLOSED && g2.stage != SimulatorStage.CLOSED)
+    // A member does not wait behind guests, running or queued.
+    val m = start("github:member")
+    assertEquals(SimulatorStage.CLOSED, g1.stage, "the oldest guest gives way")
+    assertTrue(g2.stage != SimulatorStage.CLOSED)
+    awaitStage(m, SimulatorStage.STARTING)
+    assertEquals(SimulatorStage.QUEUED, g3.stage, "the waiting guest still waits")
+  }
+
   @Test
   fun `measurement replaces the estimate and is reported`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
