@@ -12,7 +12,7 @@
     "functionName": "ExamplePluginPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
-    "sha256": "c847c5d12960d67907129354d06916128d022571c8aa571b1436ef54d67d2f75",
+    "sha256": "380d507ede24200d4ca5ab8d975e49501be0319a44dba9897d75145582051e2a",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services": {
@@ -20,7 +20,7 @@
     "functionName": "HealthServicesPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "HealthServicesPanelPreview_Health_Services-13777129.png",
-    "sha256": "aaaea181e8cdc5f41a5d4b617fd63968fdfad4d1d2c273e876741571ec5ba9f3",
+    "sha256": "c9dd6a46723c207326d7c29f1a0ae1fce278b61b2f3773643cac71906edc78d0",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.LocationPanelPreview_Location": {
@@ -28,7 +28,143 @@
     "functionName": "LocationPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "LocationPanelPreview_Location-00601f6b.png",
-    "sha256": "53de873520f6efeac2602d5f4ab2418c37e770a653a3eb907453313f3f98c211",
+    "sha256": "f1b09d4b609a7484f547c6cfa799f450a38afc19d73c290b42171fcdb59cef0a",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.AdsPanelPreview_Ads": {
+    "captureLabel": "",
+    "functionName": "AdsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "AdsPanelPreview_Ads-8732932e.png",
+    "sha256": "dc99547c473e4ccfe650c906c2095710f39ee89bf43a6bed27e44bcb7075d726",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.BlockStorePanelPreview_Block Store": {
+    "captureLabel": "",
+    "functionName": "BlockStorePanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "BlockStorePanelPreview_Block_Store-a99b36fe.png",
+    "sha256": "b7df209d1277656b95d7b42b4afe80e008d8ee367ce0260be12867dcd4bdf474",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CastPanelPreview_Cast": {
+    "captureLabel": "",
+    "functionName": "CastPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "CastPanelPreview_Cast-95521ce9.png",
+    "sha256": "77ac4f696e3cd0761a285fd9ef0c2d5c8848fa7ababb474ea826e660bc8aca4c",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CodeScannerPanelPreview_Code scanner": {
+    "captureLabel": "",
+    "functionName": "CodeScannerPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "CodeScannerPanelPreview_Code_scanner-7075aaac.png",
+    "sha256": "3f1a8081a207c38d52a0d703d06aa7ebbfac38ddd0937829002863ff85952225",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.ComplicationsPanelPreview_Complications": {
+    "captureLabel": "",
+    "functionName": "ComplicationsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "ComplicationsPanelPreview_Complications-77c2d71d.png",
+    "sha256": "3e632448bc7607a7ccf87af4ad077b7ec9b83790522aa3ac35dcd2f777e286d7",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebasePanelPreview_Firebase": {
+    "captureLabel": "",
+    "functionName": "FirebasePanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "FirebasePanelPreview_Firebase-a2d66030.png",
+    "sha256": "1f7efbba157b48b67afb9ba3ee953fa8470490ad4b1054786866241f088b7595",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FusedLocationPanelPreview_Fused location": {
+    "captureLabel": "",
+    "functionName": "FusedLocationPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "FusedLocationPanelPreview_Fused_location-a98addab.png",
+    "sha256": "f716aa594aa9d42de6fe1e489f24296beaee7ed69b55db4fbdf4c2ed0488219f",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleHomePanelPreview_Google Home": {
+    "captureLabel": "",
+    "functionName": "GoogleHomePanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "GoogleHomePanelPreview_Google_Home-9cebd5d4.png",
+    "sha256": "6ab6715a6b26c0c9c3362aab20c06c55b259361db1d5a8807d25490fe2f4c113",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleMapsPanelPreview_Google Maps": {
+    "captureLabel": "",
+    "functionName": "GoogleMapsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "GoogleMapsPanelPreview_Google_Maps-68364fc2.png",
+    "sha256": "8b90db29c314d3a4d031bb73a1323847923a293bfe6cd7fa7428d46f3b382028",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GooglePayPanelPreview_Google Pay": {
+    "captureLabel": "",
+    "functionName": "GooglePayPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "GooglePayPanelPreview_Google_Pay-025885ab.png",
+    "sha256": "36657923e92d122e61976da3941307f6dee14faed30f0363fd41cbf44b13d2bb",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleSignInPanelPreview_Google sign-in": {
+    "captureLabel": "",
+    "functionName": "GoogleSignInPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "GoogleSignInPanelPreview_Google_sign_in-f6a5d1a9.png",
+    "sha256": "25ec7731d6748c809fed7e7500aaf8fabaf3c5320b59ebfd4aae2e8046d928eb",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.HealthConnectPanelPreview_Health Connect": {
+    "captureLabel": "",
+    "functionName": "HealthConnectPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "HealthConnectPanelPreview_Health_Connect-ff07fd52.png",
+    "sha256": "669f1fa9ce0c9431291c9e6ab5a65bca392d364d7ef1d56433d1fa2c946314bf",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.InstallReferrerPanelPreview_Install referrer": {
+    "captureLabel": "",
+    "functionName": "InstallReferrerPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "InstallReferrerPanelPreview_Install_referrer-f4b1f36c.png",
+    "sha256": "79a26503973be20972210b64f8859897bc8dcfde7d43624a7d669d45b6471cd1",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.NearbyConnectionsPanelPreview_Nearby Connections": {
+    "captureLabel": "",
+    "functionName": "NearbyConnectionsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "NearbyConnectionsPanelPreview_Nearby_Connections-836ff127.png",
+    "sha256": "5aeaaeda466ef73686e76e0870a7a34ebeb728bc1b4e2a049426905b68e5314e",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayBillingPanelPreview_Play Billing": {
+    "captureLabel": "",
+    "functionName": "PlayBillingPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "PlayBillingPanelPreview_Play_Billing-3ca37d9f.png",
+    "sha256": "02a1aebf27ee3810b31518a5e4a49807fb0f6d2e07d4dd29d52143ef083e58eb",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayUpdatesPanelPreview_Play updates & review": {
+    "captureLabel": "",
+    "functionName": "PlayUpdatesPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "PlayUpdatesPanelPreview_Play_updates_review-515f4216.png",
+    "sha256": "4aeceb7824f2c98de9a6cc0b48d9f0116e77f79c77cb78c49fa4cf311a55526b",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.RestoreCredentialsPanelPreview_Restore credentials": {
+    "captureLabel": "",
+    "functionName": "RestoreCredentialsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "RestoreCredentialsPanelPreview_Restore_credentials-6e8c5d59.png",
+    "sha256": "57e0275c0f8fde3efc7d75501b28ed91c975ae25686c476e77fa805634e3c3f7",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   }
 }
