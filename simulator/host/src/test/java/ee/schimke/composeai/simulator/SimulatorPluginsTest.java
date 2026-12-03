@@ -55,6 +55,7 @@ public class SimulatorPluginsTest {
           "play-billing",
           "play-core",
           "play-install-referrer",
+          "splash-screen",
           "wear-complications");
 
   @After
@@ -109,13 +110,13 @@ public class SimulatorPluginsTest {
     PluginEnvironment aosp33 =
         SimulatorPlugins.environment(SystemImageProfile.AOSP, 33, k -> null);
     assertEquals(
-        Set.of("firebase"),
+        Set.of("firebase", "splash-screen"),
         ids(SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), aosp33)));
 
     PluginEnvironment aosp34 =
         SimulatorPlugins.environment(SystemImageProfile.AOSP, 34, k -> null);
     assertEquals(
-        Set.of("firebase", "health-connect", "wear-complications"),
+        Set.of("firebase", "health-connect", "splash-screen", "wear-complications"),
         ids(SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), aosp34)));
 
     PluginEnvironment googleApis33 =
@@ -350,7 +351,7 @@ public class SimulatorPluginsTest {
           new URLClassLoader(
               new URL[] {pluginJar.toURI().toURL()}, SimulatorPluginsTest.class.getClassLoader())) {
         List<SimulatorPlugin> discovered = SimulatorPlugins.discover(loader, env);
-        assertEquals(Set.of("example-custom", "firebase"), ids(discovered));
+        assertEquals(Set.of("example-custom", "firebase", "splash-screen"), ids(discovered));
 
         SimulatorPlugins.SandboxContributions contributions =
             SimulatorPlugins.collectSandbox(discovered, env);

@@ -793,6 +793,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `battery` | `level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`? | `BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts |
 | `location` | `lat`, `lng`, `accuracy`?, `altitude`?, `bearing`?, `speed`? | a fix from the platform's GPS, network and fused providers, which every context's `LocationManager` (an activity's, a service's, a car app's `CarContext`) shares, as on a device |
 | `controls` | `op`? (`list` / `set`), `panel`, `key` + `value` or `values` | lists the control panels (`location`, on a watch `whs`, and plugins') with their controls, values and whether the app is using each, or sets values within each control's range; see [Control panels](#control-panels) |
+| `splash` | `op`? (`state` / `show` / `hide`) | the splash screen's state and its last launch's; `show` holds the resumed activity's splash up until `hide`; see [Splash screen](#splash-screen) |
 | `timezone` | `value` (`Asia/Tokyo`) | the default time zone, and `TIMEZONE_CHANGED` |
 | `screen` / `ambient` / `tilt` / `wake` / `palm` / `sleep` | see [Screen power and ambient mode](#screen-power-and-ambient-mode) | the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture |
 | `home` | | with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it |
@@ -2616,6 +2617,48 @@ posts a set to try it with:
 
 A touch gesture stays with the window its down went to, on any display, as a device's input
 dispatcher keeps it: a drag that starts on the status bar is the bar's however far it goes.
+
+### Splash screen
+
+On API 31 and up a phone shows Android 12's **splash screen** (the `splash-screen` plugin) as
+the system does: a starting window, put up before the launched activity's `onCreate` and taken
+away when its window first draws. An app that holds its first frame (a pre-draw listener that
+returns false, as `SplashScreen.setKeepOnScreenCondition` does) keeps it up until it lets the
+frame through. It is drawn from the activity's manifest theme, read before an
+`installSplashScreen()` swaps in its `postSplashScreenTheme`:
+
+- the background is `windowSplashScreenBackground`, else the `windowBackground` color, else
+  `colorBackground`;
+- the icon is `windowSplashScreenAnimatedIcon` (started if it is `Animatable`), else the launched
+  activity's icon (an alias's own, when one launched it), masked to a circle: on a 240 dp grid
+  (160 dp shown) over `windowSplashScreenIconBackgroundColor` or the adaptive icon's own background
+  layer, or on a 288 dp grid (192 dp shown) when the icon's background layer is the splash's
+  color;
+- `windowSplashScreenBrandingImage` sits at the bottom, up to 200 × 80 dp.
+
+A launch shows one when it starts from the launcher (`MAIN` + `LAUNCHER`), or by any intent while
+none of the app's activities is alive (a cold start, or a restore after `kill`), unless its theme
+is translucent or `windowNoDisplay`. An activity recreated for a configuration change gets none,
+and a trampoline that finishes before drawing hands its splash to the activity it starts. The
+window is `TYPE_APPLICATION_STARTING`: over the app's window in screenshots and recordings, but
+never focused or touched, so the accessibility tree and taps reach the app beneath it. Watches,
+cars and TVs get none.
+
+Not simulated: the exit animation (the splash goes in one frame) and
+`SplashScreen.setOnExitAnimationListener`, which is never called. A splash is taken away after
+10 seconds whatever the app does, so a first frame the simulator misses cannot leave one up
+forever. `--disable-plugin splash-screen` launches without it.
+
+```text
+← {"event":"splash","state":"shown","activity":"com.example/.MainActivity"}
+← {"event":"splash","state":"hidden","activity":"com.example/.MainActivity","ms":196,"reason":"drawn"}
+→ {"cmd":"splash","op":"show"}
+← {"result":{"showing":true,"held":true,"shown":2,"activity":"com.example/.MainActivity","look":{"background":"#FF0F1317","icon":"VectorDrawable","iconBackground":…,"branding":false},…}}
+```
+
+`reason` is `drawn`, `transferred`, `destroyed`, `timeout` or `command`. The `splash` command
+describes the splash; `op: show` puts the resumed activity's splash up and holds it, to be looked
+at, until `op: hide`.
 
 ### Navigation bar and lock screen
 
@@ -5024,7 +5067,7 @@ each pull request; locally, `compose-preview render --module :simulator-controls
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
 `gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
-`play-core`, `play-install-referrer`, `wear-complications`.
+`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`.
 
 ## Constraints
 
