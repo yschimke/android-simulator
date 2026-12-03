@@ -31,4 +31,20 @@ class SimulatorDiagnosticsTest {
     )
     assertEquals(lines.take(5), condenseDiagnostics(lines.take(5), 8))
   }
+
+  @Test
+  fun logLinesBeforeAShortCrashDoNotPushItOut() {
+    val lines =
+      listOf("simulator ended: exit 1", "last measured memory: 455 MB") +
+        (1..50).map { "log $it" } +
+        "java.lang.IllegalStateException: boom" +
+        "\tat f1(F.kt)" +
+        "\tat f2(F.kt)"
+
+    val kept = condenseDiagnostics(lines, 42)
+
+    assertEquals(42, kept.size)
+    assertEquals(lines.take(2), kept.take(2))
+    assertEquals(lines.takeLast(40), kept.drop(2))
+  }
 }

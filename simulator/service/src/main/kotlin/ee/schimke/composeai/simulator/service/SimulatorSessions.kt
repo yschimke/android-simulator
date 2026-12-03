@@ -1782,9 +1782,10 @@ class SimulatorEmbedTokens(
 }
 
 /**
- * [lines] cut to [max]: the header lines first (how it ended), every line that is not a stack frame
- * (what was thrown, and each `Caused by:`), and as many of the newest frames as still fit, in their
- * order. Keeping only the newest lines kept a long trace's frames and dropped the exception itself.
+ * [lines] cut to [max], in their order: the header lines (how it ended), the last few lines, the
+ * newest lines that are not stack frames (what was thrown, each `Caused by:`, log lines before it),
+ * and as many of the newest frames as still fit. Keeping only the newest lines kept a long trace's
+ * frames and dropped the exception itself.
  */
 internal fun condenseDiagnostics(lines: List<String>, max: Int): List<String> {
   if (lines.size <= max) return lines
@@ -1797,7 +1798,9 @@ internal fun condenseDiagnostics(lines: List<String>, max: Int): List<String> {
     }
   }
   for (i in 0 until minOf(2, lines.size)) mark(i)
-  for (i in lines.indices) if (!isStackFrame(lines[i])) mark(i)
+  // The last lines it wrote, then the newest lines that are not frames, then the newest frames.
+  for (i in lines.indices.reversed().take(3)) mark(i)
+  for (i in lines.indices.reversed()) if (!isStackFrame(lines[i])) mark(i)
   for (i in lines.indices.reversed()) mark(i)
   return lines.filterIndexed { i, _ -> keep[i] }
 }
