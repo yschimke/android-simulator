@@ -88,10 +88,86 @@ def outputs(build_dir):
     ]
 
 
+def ndk_libraries():
+    """liblog, libandroid and libjnigraphics as static archives of the shims, for modules that
+    find_library() them (the NDK's sysroot has them) rather than linking the target by name."""
+    out = f"{build}/ndk"
+    os.makedirs(out, exist_ok=True)
+    java = os.environ["JAVA_HOME"]
+    objects = []
+    for source in ("androidshim.cpp", "bitmapshim.cpp"):
+        obj = f"{out}/{source}.o"
+        subprocess.run(
+            [env["CXX"], "-c", "-fPIC", "-O2", "-std=c++17", "-stdlib=libc++",
+             f"-I{here}/shim/jni", f"-I{here}/shim/include", f"-I{java}/include", f"-I{java}/include/linux",
+             f"{here}/shim/{source}", "-o", obj],
+            check=True,
+        )
+        objects.append(obj)
+    for name in ("log", "android", "jnigraphics"):
+        archive = f"{out}/lib{name}.a"
+        if os.path.exists(archive):
+            os.remove(archive)
+        subprocess.run(["ar", "rcs", archive] + objects, check=True)
+    return out
+
+
+# Compiler flags a module needs on the host beyond its own: name -> flags.
+EXTRA_CXX_FLAGS = {
+    # Its cpp/MMKVTypes.hpp includes <MMKVCore/MMKV.h> off Android (deps/mmkv/include).
+    "react-native-mmkv": f"-I{here}/deps/mmkv/include",
+}
+
+
+def flags(name, defines):
+    """The module's -D arguments, with libc++ (and any EXTRA_CXX_FLAGS) in its C++ flags."""
+    result, cxx = [], ""
+    for d in defines:
+        key, _, value = d[2:].partition("=")
+        if key in ("CMAKE_CXX_FLAGS", "CMAKE_C_FLAGS"):
+            value = value.strip("'\"")
+        if key == "CMAKE_CXX_FLAGS":
+            cxx = value
+            continue
+        result.append(d)
+    cxx = " ".join(f for f in (cxx, "-stdlib=libc++", EXTRA_CXX_FLAGS.get(name, "")) if f)
+    return [f"-DCMAKE_CXX_FLAGS={cxx}"] + result
+
+
+def build_mmkv(config):
+    """libmmkv: Tencent MMKV's core at the version the prefab's headers name."""
+    include = re.search(r'INTERFACE_INCLUDE_DIRECTORIES "([^"]+)"', open(config).read()).group(1)
+    predef = open(f"{include}/MMKV/MMKVPredef.h").read()
+    version = re.search(r'MMKV_VERSION = "(v[\d.]+)"', predef).group(1)
+    source = f"{work}/src/mmkv-{version}"
+    if not os.path.isdir(source):
+        subprocess.run(
+            ["git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch",
+             version, "https://github.com/Tencent/MMKV.git", source],
+            check=True,
+        )
+    out = f"{build}/mmkv-{version}"
+    subprocess.run(
+        ["cmake", "-S", f"{here}/deps/mmkv", "-B", out, "-G", "Ninja", f"-DMMKV_DIR={source}",
+         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=-stdlib=libc++",
+         "-DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libc++ -fuse-ld=lld"],
+        check=True, env=env,
+    )
+    subprocess.run(["ninja", "-C", out, "mmkv"], check=True, env=env)
+    shutil.copy(f"{out}/libmmkv.so", lib)
+    print(f"== mmkv {version} (a prefab dependency)\n   libmmkv.so", file=sys.stderr)
+
+
+# Libraries a module's prefab packages import from a Maven AAR rather than another module, each
+# built from its own sources: name -> builder(the package's Config.cmake).
+DEPENDENCIES = {"mmkv": build_mmkv}
+
+
+env = dict(os.environ, CC="clang", CXX=f"{work}/bin/clang++")
+ndk = ndk_libraries()
 configs = configurations()
 print("modules:", ", ".join(sorted(configs)), file=sys.stderr)
 pending = dict(configs) if not only else {k: v for k, v in configs.items() if k in only}
-env = dict(os.environ, CC="clang", CXX=f"{work}/bin/clang++")
 while pending:
     have = {f[3:-3] for f in os.listdir(lib) if f.endswith(".so")}
     ready = [
@@ -100,6 +176,20 @@ while pending:
         if not prefab or not prefab_packages(prefab) or needs(prefab_packages(prefab)) <= have
     ]
     if not ready:
+        built = False
+        for n, (_, prefab, _) in pending.items():
+            cmake = prefab_packages(prefab)
+            for missing in sorted(needs(cmake) - have):
+                configs_of = glob.glob(f"{cmake}/*/*Config.cmake")
+                config = next(
+                    (c for c in configs_of if f"/lib{missing}.so" in open(c).read()), None
+                )
+                if missing in DEPENDENCIES and config:
+                    DEPENDENCIES[missing](config)
+                    have.add(missing)
+                    built = True
+        if built:
+            continue
         for n, (_, prefab, _) in pending.items():
             print(f"{n} waits for {sorted(needs(prefab_packages(prefab)) - have)}", file=sys.stderr)
         sys.exit("unresolvable module dependencies")
@@ -109,11 +199,11 @@ while pending:
         cmd = [
             "cmake", "-S", source, "-B", out, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
-            "-DCMAKE_CXX_FLAGS=-stdlib=libc++",
-            "-DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libc++",
+            "-DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libc++ -fuse-ld=lld",  # the NDK links with lld
             f"-DCMAKE_PROJECT_INCLUDE={here}/shim/host.cmake",
             f"-DCMAKE_LIBRARY_OUTPUT_DIRECTORY={out}/out",
-        ] + defines
+            f"-DCMAKE_LIBRARY_PATH={ndk}",
+        ] + flags(name, defines)
         cmake = prefab_packages(prefab) if prefab else None
         if cmake:
             repoint(cmake, f"{out}/prefab")

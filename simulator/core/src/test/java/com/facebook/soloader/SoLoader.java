@@ -1,8 +1,9 @@
 package com.facebook.soloader;
 
-/** Stands in for SoLoader in {@code ShadowSoLoaderTest}: only the field the shadow reads. */
+/** Stands in for SoLoader in {@code SoLoaderHostTest}: only the field the host reads. */
 public final class SoLoader {
-  public static Object externalSoMapping;
+  // Named as R8 might name it: the host finds it by its type's shape.
+  public static ExternalSoMapping o;
 
   private SoLoader() {}
 }

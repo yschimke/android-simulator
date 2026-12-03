@@ -24,6 +24,9 @@ Commands:
                                 sha256 and that the library is inside it
   index.py watch                add new versions (downloads them to hash or compare them)
   index.py add-release --dist <dir>
+  index.py add-react-native --fragment <json>
+                                record a React Native app's host builds (react-native/package.py's
+                                react-native-index.json): one buildIdOnly library per load name
                                 record the host-natives tarballs in <dir>
   index.py adds --base <json> --head <json>
                                 what an index PR (its index at [head], from [base], its merge base
@@ -178,6 +181,14 @@ def validate(index: dict) -> list[str]:
         for key, value in library.get("properties", {}).items():
             if not isinstance(value, str) or not re.fullmatch(r"[\w.-]+", key):
                 errors.append(f"{where}: property {key!r} must map a name to a string")
+        # React Native's libraries and an app's own share C++ types: only the exact build serves
+        # an APK, so every build names the Android builds it stands for.
+        if not isinstance(library.get("buildIdOnly", False), bool):
+            errors.append(f"{where}: buildIdOnly must be true or false")
+        elif library.get("buildIdOnly") and any(
+            not b.get("androidBuildIds") for b in library.get("builds", [])
+        ):
+            errors.append(f"{where}: a buildIdOnly library's builds need androidBuildIds")
         versions = set()
         for build in library.get("builds", []):
             v = build.get("version", "")
@@ -452,6 +463,51 @@ def add_release(index: dict, dist: Path) -> list[str]:
                 built["files"] = properties["extra"].split()
             build["platforms"][platform] = built
             added.append(f"{label(library)} {version} {platform} from {properties['tag']}")
+    return added
+
+
+REACT_NATIVE_ARTIFACT = "com.facebook.react:react-native"
+
+
+def add_react_native(index: dict, fragment: dict) -> list[str]:
+    """Record a React Native app's host builds (react-native/package.py's fragment).
+
+    Each load name is one library, `react-native/<name>`, matched by `libraryPattern` (so a CLI
+    from before patterns, which matches `library` alone, never serves it to an app it was not built
+    for) and `buildIdOnly`: only an APK whose copy has one of a build's IDs gets it, since React
+    Native's libraries and an app's own share C++ types. A build is React Native's version for its
+    own libraries, the same for every app on it, and `<rn>-<app>.<version>` for an app's; a
+    library its APK carries without a build ID cannot be matched, so is left out."""
+    added = []
+    platform = fragment["platform"]
+    for item in fragment["libraries"]:
+        name = item["library"]
+        if not item["androidBuildIds"]:
+            print(f"{name}: the APK's copy has no build ID, so no APK could be matched to it",
+                  file=sys.stderr)
+            continue
+        key = f"react-native/{name}"
+        library = next((lib for lib in index["libraries"] if lib["library"] == key), None)
+        if library is None:
+            library = {
+                "library": key,
+                "libraryPattern": re.escape(name) + "()",
+                "artifact": REACT_NATIVE_ARTIFACT,
+                "buildIdOnly": True,
+                "builds": [],
+            }
+            index["libraries"].append(library)
+        build = next((b for b in library["builds"] if b["version"] == item["version"]), None)
+        if build is None:
+            build = {"version": item["version"], "platforms": {}, "androidBuildIds": []}
+            library["builds"].append(build)
+        build["androidBuildIds"] = sorted(set(build["androidBuildIds"]) | set(item["androidBuildIds"]))
+        url = f"https://github.com/{RELEASE_REPO}/releases/download/{item['tag']}/{item['archive']}"
+        entry = {"url": url, "sha256": item["sha256"], "entry": item["entry"]}
+        if item["files"]:
+            entry["files"] = item["files"]
+        build["platforms"][platform] = entry
+        added.append(f"{key} {item['version']} {platform} from {item['tag']}")
     return added
 
 
@@ -809,6 +865,8 @@ def main() -> int:
     sub.add_parser("watch")
     release = sub.add_parser("add-release")
     release.add_argument("--dist", type=Path, required=True)
+    react_native = sub.add_parser("add-react-native")
+    react_native.add_argument("--fragment", type=Path, required=True)
     adds_cmd = sub.add_parser("adds")
     adds_cmd.add_argument("--base", type=Path, required=True)
     adds_cmd.add_argument("--head", type=Path, required=True)
@@ -853,6 +911,8 @@ def main() -> int:
         added += recipe_added + backfill_build_ids(index)
         for line in rebuild:
             print(f"needs a rebuild: {line}")
+    elif args.command == "add-react-native":
+        added = add_react_native(index, json.loads(args.fragment.read_text()))
     else:
         added = add_release(index, args.dist) + backfill_build_ids(index)
     save(index)

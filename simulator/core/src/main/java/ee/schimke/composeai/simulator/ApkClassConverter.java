@@ -2026,6 +2026,36 @@ public final class ApkClassConverter {
         && "(Landroid/graphics/RenderNode;)V".equals(descriptor);
   }
 
+  private static final String SO_LOADER_HOST = "ee/schimke/composeai/simulator/SoLoaderHost";
+
+  /**
+   * SoLoader's {@code loadLibrary(String)} or {@code loadLibrary(String, int)}, by shape: its
+   * public static {@code (String)boolean} and {@code (String, int)boolean} methods, whatever R8
+   * named them (a release APK's are {@code t} and {@code u}), so a shadow by name cannot reach them.
+   */
+  static boolean isSoLoaderLoad(String className, int access, String desc) {
+    int publicStatic = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+    return "com/facebook/soloader/SoLoader".equals(className)
+        && (access & publicStatic) == publicStatic
+        && ("(Ljava/lang/String;)Z".equals(desc) || "(Ljava/lang/String;I)Z".equals(desc));
+  }
+
+  /** The body of a {@link #isSoLoaderLoad} method: {@link SoLoaderHost#loadLibrary}. */
+  private static void loadThroughHost(MethodVisitor method, String desc) {
+    method.visitCode();
+    method.visitVarInsn(Opcodes.ALOAD, 0);
+    if (desc.contains("I)")) {
+      method.visitVarInsn(Opcodes.ILOAD, 1);
+    } else {
+      method.visitInsn(Opcodes.ICONST_0);
+    }
+    method.visitMethodInsn(
+        Opcodes.INVOKESTATIC, SO_LOADER_HOST, "loadLibrary", "(Ljava/lang/String;I)Z", false);
+    method.visitInsn(Opcodes.IRETURN);
+    method.visitMaxs(0, 0);
+    method.visitEnd();
+  }
+
   private static final String SIMULATOR_CLOCK = "ee/schimke/composeai/simulator/SimulatorClock";
 
   /** {@code ZonedDateTime.now()}, which reads the host's clock rather than the simulated one. */
@@ -2055,6 +2085,7 @@ public final class ApkClassConverter {
     writer.setComputeLimits(Integer.MAX_VALUE, Long.MAX_VALUE);
     reader.accept(
         new ClassVisitor(Opcodes.ASM9, writer) {
+          private String className;
           private String superInternalName;
           private String[] directInterfaces = new String[0];
 
@@ -2066,6 +2097,7 @@ public final class ApkClassConverter {
               String signature,
               String superName,
               String[] interfaces) {
+            this.className = name;
             this.superInternalName = superName;
             this.directInterfaces = interfaces != null ? interfaces : new String[0];
             // Frames need class file version 50+; dex2jar may write older.
@@ -2094,6 +2126,10 @@ public final class ApkClassConverter {
               int access, String name, String desc, String signature, String[] exceptions) {
             MethodVisitor delegate =
                 super.visitMethod(widen(access), name, desc, signature, exceptions);
+            if (isSoLoaderLoad(className, access, desc)) {
+              loadThroughHost(delegate, desc);
+              return null;
+            }
             Type returnType = Type.getReturnType(desc);
             return new MethodVisitor(Opcodes.ASM9, delegate) {
               /**

@@ -392,6 +392,53 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void soLoaderLoadsGoThroughTheHostWhateverR8NamedThem() throws Exception {
+    // A release APK's SoLoader.loadLibrary(String) is t, loadLibrary(String, int) u: matched by
+    // shape, their bodies become SoLoaderHost.loadLibrary; a private (String, int)boolean is not.
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(
+        Opcodes.V1_8, Opcodes.ACC_PUBLIC, "com/facebook/soloader/SoLoader", null,
+        "java/lang/Object", null);
+    for (String[] m :
+        new String[][] {
+          {"t", "(Ljava/lang/String;)Z", "public"},
+          {"u", "(Ljava/lang/String;I)Z", "public"},
+          {"y", "(Ljava/lang/String;I)Z", "private"},
+        }) {
+      int access =
+          Opcodes.ACC_STATIC
+              | ("public".equals(m[2]) ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE);
+      MethodVisitor mv = writer.visitMethod(access, m[0], m[1], null, null);
+      mv.visitCode();
+      mv.visitInsn(Opcodes.ICONST_1);
+      mv.visitInsn(Opcodes.IRETURN);
+      mv.visitMaxs(1, 2);
+      mv.visitEnd();
+    }
+    writer.visitEnd();
+    byte[] soLoader = writer.toByteArray();
+
+    ClassNode node = new ClassNode();
+    new ClassReader(
+            ApkClassConverter.rewrite(
+                soLoader, hierarchy(soLoader), new ApkClassConverter.Summary()))
+        .accept(node, 0);
+    java.util.Map<String, List<String>> calls = new java.util.TreeMap<>();
+    for (String name : List.of("t", "u", "y")) {
+      List<String> found = new ArrayList<>();
+      for (org.objectweb.asm.tree.AbstractInsnNode insn : method(node, name).instructions) {
+        if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+          found.add(call.owner + "." + call.name + call.desc);
+        }
+      }
+      calls.put(name, found);
+    }
+    String host = "ee/schimke/composeai/simulator/SoLoaderHost.loadLibrary(Ljava/lang/String;I)Z";
+    assertEquals(
+        java.util.Map.of("t", List.of(host), "u", List.of(host), "y", List.of()), calls);
+  }
+
+  @Test
   public void protectedMembersBecomePublic() throws Exception {
     ClassWriter writer = new ClassWriter(0);
     writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Base", null, "java/lang/Object", null);

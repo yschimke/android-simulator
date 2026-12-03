@@ -68,6 +68,12 @@ object HostNativesProvision {
     val fixedIn: String? = null,
     /** System properties the library needs to find its build; `{dir}` is the build's directory. */
     val properties: Map<String, String> = emptyMap(),
+    /**
+     * Only a build whose Android build IDs include the APK's library serves it, never one chosen by
+     * version: React Native's libraries and an app's own share C++ types, so a near build crashes
+     * where none is a plain missing library.
+     */
+    val buildIdOnly: Boolean = false,
     val builds: List<Build> = emptyList(),
   ) {
     val versionMarker: String
@@ -350,6 +356,12 @@ object HostNativesProvision {
         }
         val candidates = library.builds.filter { platform in it.platforms }
         val byId = candidates.firstOrNull { build -> build.androidBuildIds.any { it in ids } }
+        if (byId == null && library.buildIdOnly) {
+          if (candidates.isNotEmpty()) {
+            log("host-natives: no $loadName build for ${library.artifact} has this APK's build ID")
+          }
+          return@mapNotNull null
+        }
         val build = byId ?: chooseBuild(candidates, version) ?: return@mapNotNull null
         val match =
           when {

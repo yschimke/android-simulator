@@ -1,4 +1,7 @@
 // Host implementations of the NDK APIs React Native's C++ calls: liblog and the asset manager.
+#include <android/hardware_buffer_jni.h>
+#include <android/trace.h>
+#include <cerrno>
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <cstdio>
@@ -48,7 +51,7 @@ struct AAsset {
 static JNIEnv* envOf(JavaVM* vm) {
   JNIEnv* env = nullptr;
   if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-    vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr);
+    vm->AttachCurrentThread(&env, nullptr);
   }
   return env;
 }
@@ -99,3 +102,29 @@ extern "C" int AAsset_read(AAsset* asset, void* buf, size_t count) {
   return static_cast<int>(n);
 }
 extern "C" void AAsset_close(AAsset* asset) { delete asset; }
+
+// AHardwareBuffer: no graphics memory on the host, so none is ever allocated or converted.
+extern "C" int AHardwareBuffer_allocate(const AHardwareBuffer_Desc*, AHardwareBuffer** out) {
+  *out = nullptr;
+  return -ENOSYS;
+}
+extern "C" void AHardwareBuffer_acquire(AHardwareBuffer*) {}
+extern "C" void AHardwareBuffer_release(AHardwareBuffer*) {}
+extern "C" void AHardwareBuffer_describe(const AHardwareBuffer*, AHardwareBuffer_Desc* desc) {
+  *desc = {};
+}
+extern "C" int AHardwareBuffer_lock(AHardwareBuffer*, uint64_t, int32_t, const ARect*, void** out) {
+  *out = nullptr;
+  return -ENOSYS;
+}
+extern "C" int AHardwareBuffer_unlock(AHardwareBuffer*, int32_t*) { return -ENOSYS; }
+extern "C" AHardwareBuffer* AHardwareBuffer_fromHardwareBuffer(JNIEnv*, jobject) { return nullptr; }
+extern "C" jobject AHardwareBuffer_toHardwareBuffer(JNIEnv*, AHardwareBuffer*) { return nullptr; }
+
+// ATrace: tracing is never enabled here.
+extern "C" bool ATrace_isEnabled() { return false; }
+extern "C" void ATrace_beginSection(const char*) {}
+extern "C" void ATrace_endSection() {}
+extern "C" void ATrace_beginAsyncSection(const char*, int32_t) {}
+extern "C" void ATrace_endAsyncSection(const char*, int32_t) {}
+extern "C" void ATrace_setCounter(const char*, int64_t) {}

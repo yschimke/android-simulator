@@ -172,6 +172,37 @@ class HostNativesProvisionTest {
   }
 
   @Test
+  fun `a build-ID-only library serves only the exact build`() {
+    val reactNative =
+      HostNativesProvision.Library(
+        library = "reactnative",
+        artifact = "com.facebook.react:react-android",
+        buildIdOnly = true,
+        builds =
+          listOf(
+            Build("0.86.0", linux("r1"), androidBuildIds = listOf("aaaa1111")),
+            Build("0.88.1", linux("r2"), androidBuildIds = listOf("bbbb2222")),
+          ),
+      )
+    val idx = HostNativesProvision.Index(HostNativesProvision.SCHEMA, listOf(reactNative))
+    val logs = mutableListOf<String>()
+    fun plan(ids: Set<String>) =
+      HostNativesProvision.plan(
+        natives(setOf("reactnative"), buildIds = mapOf("reactnative" to ids)),
+        35,
+        idx,
+        "linux-x86_64",
+      ) {
+        logs += it
+      }
+
+    assertEquals(listOf("0.86.0"), plan(setOf("aaaa1111")).map { it.build.version })
+    // Another build of it (an app's own, or a version not built yet): nothing, not the newest.
+    assertEquals(emptyList(), plan(setOf("cccc3333")))
+    assertTrue(logs.single().contains("build ID"), logs.toString())
+  }
+
+  @Test
   fun `versions order numeric suffixes after their release and as numbers`() {
     val sorted =
       listOf("1.5.7-10", "1.5.7", "1.5.7-9", "1.5.7-rc1", "1.5.6")

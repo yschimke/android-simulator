@@ -313,6 +313,60 @@ def aar(classes: dict[str, bytes], natives: tuple[str, ...] = ()) -> bytes:
     return outer.getvalue()
 
 
+class AddReactNative(unittest.TestCase):
+    def fragment(self, app, version, reactnative_id, appmodules_id):
+        def item(name, kind, build_id):
+            core = kind == "core"
+            tag = "host-natives-react-native-0.86.0" if core else f"host-natives-react-native-{app}-{version}"
+            return {
+                "library": name,
+                "version": "0.86.0" if core else f"0.86.0-{app}.{version}",
+                "tag": tag,
+                "archive": f"{tag}-linux-x86_64.tar.gz",
+                "sha256": ("a" if core else "b") * 64,
+                "entry": f"lib{name}.so",
+                "files": ["libc++.so.1"] if core else [],
+                "androidBuildIds": [build_id] if build_id else [],
+            }
+
+        return {
+            "reactNative": "0.86.0",
+            "app": app,
+            "appVersion": version,
+            "platform": "linux-x86_64",
+            "libraries": [
+                item("reactnative", "core", reactnative_id),
+                item("appmodules", "app", appmodules_id),
+                item("gifimage", "app", None),
+            ],
+        }
+
+    def test_keeps_every_apps_builds_and_shares_react_natives(self):
+        idx = {"schema": index.SCHEMA, "libraries": []}
+        index.add_react_native(idx, self.fragment("com.example", "1.0", "aaaa1111", "bbbb2222"))
+        index.add_react_native(idx, self.fragment("com.example", "1.1", "aaaa1111", "cccc3333"))
+        self.assertEqual(index.validate(idx), [])
+        by_name = {lib["library"]: lib for lib in idx["libraries"]}
+        # No build ID, no way to match an APK to it: left out.
+        self.assertEqual(set(by_name), {"react-native/reactnative", "react-native/appmodules"})
+        core = by_name["react-native/reactnative"]
+        self.assertTrue(core["buildIdOnly"])
+        self.assertEqual(core["libraryPattern"], "reactnative()")
+        self.assertEqual([b["version"] for b in core["builds"]], ["0.86.0"])
+        self.assertEqual(core["builds"][0]["platforms"]["linux-x86_64"]["files"], ["libc++.so.1"])
+        app = by_name["react-native/appmodules"]
+        self.assertEqual(
+            {b["version"]: b["androidBuildIds"] for b in app["builds"]},
+            {"0.86.0-com.example.1.0": ["bbbb2222"], "0.86.0-com.example.1.1": ["cccc3333"]},
+        )
+
+    def test_a_build_id_only_library_needs_build_ids(self):
+        idx = {"schema": index.SCHEMA, "libraries": []}
+        index.add_react_native(idx, self.fragment("com.example", "1.0", "aaaa1111", "bbbb2222"))
+        idx["libraries"][0]["builds"][0]["androidBuildIds"] = []
+        self.assertTrue(any("buildIdOnly" in e for e in index.validate(idx)))
+
+
 class IndexPrs(unittest.TestCase):
     def _graphics_path(self, idx):
         return next(lib for lib in idx["libraries"] if lib.get("release", {}).get("recipe") == "graphics-path")

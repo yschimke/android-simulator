@@ -84,8 +84,13 @@ libcxx=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-stdlib=libc++
   -DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libc++ -DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++)
 build="$work/build"
 
+# The NDK's jni.h (shim/jni), as shim/host.cmake gives everything else: JNIEnv and JavaVM are in
+# C++ signatures across these libraries (fbjni's initialize(JavaVM*, ...)), and the JDK's header
+# names their structs differently.
+ndk_jni=(-DJAVA_INCLUDE_PATH="$here/shim/jni" -DJAVA_INCLUDE_PATH2="$here/shim/jni"
+  -DJAVA_AWT_INCLUDE_PATH="$here/shim/jni")
 cmake -S "$src/fbjni" -B "$build/fbjni" -G Ninja "${libcxx[@]}" -DFBJNI_SKIP_TESTS=ON \
-  -DJAVA_HOME="$JAVA_HOME"
+  -DJAVA_HOME="$JAVA_HOME" "${ndk_jni[@]}"
 ninja -C "$build/fbjni" fbjni
 cmake -S "$src/hermes" -B "$build/hermes" -G Ninja "${libcxx[@]}" -DHERMES_ENABLE_DEBUGGER=ON \
   -DHERMES_ENABLE_INTL=OFF -DHERMES_ENABLE_TEST_SUITE=OFF
@@ -119,7 +124,7 @@ ninja -C "$build/app"
 
 # Fresco's libimagepipeline (React Native's image pipeline), with the libjnigraphics shim.
 fj="$src/fresco/imagepipeline-native/src/main/jni"
-inc=(-I"$here/shim/include" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux"
+inc=(-I"$here/shim/jni" -I"$here/shim/include" -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux"
   -I"$fj/bitmaps" -I"$fj/memchunk" -I"$fj/imagepipeline")
 mkdir -p "$build/fresco"
 clang -c -fPIC -O2 "${inc[@]}" "$fj/bitmaps/Bitmaps.c" -o "$build/fresco/Bitmaps.o"

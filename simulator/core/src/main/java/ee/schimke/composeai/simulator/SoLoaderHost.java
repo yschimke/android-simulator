@@ -1,0 +1,222 @@
+package ee.schimke.composeai.simulator;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Facebook's SoLoader ({@code com.facebook.soloader.SoLoader}) loading through the JVM.
+ *
+ * <p>Under Robolectric SoLoader believes it is on Android: it opens the APK, reads each bionic
+ * library's ELF dependencies and fails on {@code libdl.so} before the JVM is ever asked. React
+ * Native always runs it enabled (its {@code ExternalSoMapping} of merged libraries overrides the
+ * {@code com.facebook.soloader.enabled} manifest switch). Here every load is a {@link
+ * System#loadLibrary} of the mapped name, so a host build on {@code java.library.path} (the
+ * host-natives index) is what loads, and a missing one is a plain {@link UnsatisfiedLinkError}
+ * naming it. A merged library's per-name {@code JNI_OnLoad} still runs through the mapping, once per
+ * name, as SoLoader runs it on a device. And as SoLoader does there, a library's dependencies load
+ * first: each {@code DT_NEEDED} found on {@code java.library.path} ({@link #loadDependencies}),
+ * so host builds provisioned into different directories (React Native's own, once per version;
+ * an app's own, per app) find each other.
+ *
+ * <p>Two routes reach it. {@link ApkClassConverter} replaces the body of SoLoader's public static
+ * {@code (String)boolean} and {@code (String, int)boolean} methods with a call to {@link
+ * #loadLibrary}, which holds however R8 renamed them (a release APK's {@code loadLibrary} is
+ * {@code t}, its mapping field {@code o}); and {@code ShadowSoLoader} shadows {@code loadLibrary}
+ * by name, for conversions made before that rewrite. The mapping is likewise found by shape: the
+ * static field whose type is an interface of exactly a {@code String -> String} method (its {@code
+ * mapLibName}) and a {@code String -> void} one (its {@code invokeJniOnload}).
+ */
+public final class SoLoaderHost {
+
+  public static final String SO_LOADER = "com.facebook.soloader.SoLoader";
+
+  /** Physical libraries loaded; also the lock every load holds. Package-private for tests. */
+  static final Set<String> LOADED = new HashSet<>();
+
+  /** Logical names whose merged-library {@code JNI_OnLoad} has run. Guarded by {@link #LOADED}. */
+  private static final Set<String> INITIALIZED = new HashSet<>();
+
+  private SoLoaderHost() {}
+
+  /** What SoLoader's {@code loadLibrary(shortName, flags)} returns: whether this call loaded it. */
+  public static boolean loadLibrary(String shortName, int flags) {
+    Object mapping = externalSoMapping();
+    Method map = mapping == null ? null : mappingMethod(mapping, String.class);
+    Method onLoad = mapping == null ? null : mappingMethod(mapping, void.class);
+    String mapped = map == null ? null : (String) call(map, mapping, shortName);
+    if (mapped == null) mapped = shortName;
+    boolean merged = onLoad != null && !mapped.equals(shortName);
+    // Held across the load and the merged library's initializer, as SoLoader holds its own:
+    // another thread asking for the same library waits for it (and its JNI_OnLoad) to finish, or
+    // to fail and be tried again, rather than returning while it is still loading. The lock is
+    // reentrant, so a JNI_OnLoad that loads another library on the same thread is fine.
+    synchronized (LOADED) {
+      boolean first = !LOADED.contains(mapped);
+      if (first) {
+        File file = onLibraryPath(System.mapLibraryName(mapped));
+        if (file != null) loadDependencies(file, new HashSet<>());
+        System.loadLibrary(mapped);
+        LOADED.add(mapped);
+      }
+      // A merged library's per-name JNI_OnLoad runs once per logical name, and is recorded only
+      // when it succeeds, as SoLoader records it.
+      if (merged && !INITIALIZED.contains(shortName)) {
+        call(onLoad, mapping, shortName);
+        INITIALIZED.add(shortName);
+        return true;
+      }
+      return first;
+    }
+  }
+
+  /** Paths loaded as some library's dependency. Guarded by {@link #LOADED}. */
+  private static final Set<String> DEPENDENCIES = new HashSet<>();
+
+  /**
+   * Loads [library]'s {@code DT_NEEDED} libraries that are on {@code java.library.path}, theirs
+   * first. The dynamic linker searches neither {@code java.library.path} nor another provisioned
+   * directory, but takes a needed library that is already loaded by its name; one that is not on
+   * the path (libc, libm) is left to it.
+   */
+  static void loadDependencies(File library, Set<String> visiting) {
+    if (!visiting.add(library.getAbsolutePath())) return;
+    for (String needed : neededLibraries(library)) {
+      File dependency = onLibraryPath(needed);
+      if (dependency == null) continue;
+      String path = dependency.getAbsolutePath();
+      if (DEPENDENCIES.contains(path)) continue;
+      loadDependencies(dependency, visiting);
+      System.load(path);
+      DEPENDENCIES.add(path);
+    }
+  }
+
+  /** [fileName] in a {@code java.library.path} directory, or null. */
+  private static File onLibraryPath(String fileName) {
+    String path = System.getProperty("java.library.path", "");
+    for (String dir : path.split(File.pathSeparator)) {
+      if (dir.isEmpty()) continue;
+      File file = new File(dir, fileName);
+      if (file.isFile()) return file;
+    }
+    return null;
+  }
+
+  /** The {@code DT_NEEDED} names of a 64-bit little-endian ELF library; empty for anything else. */
+  static List<String> neededLibraries(File library) {
+    List<String> needed = new ArrayList<>();
+    try (RandomAccessFile raf = new RandomAccessFile(library, "r");
+        FileChannel channel = raf.getChannel()) {
+      ByteBuffer elf =
+          channel.map(FileChannel.MapMode.READ_ONLY, 0, channel.size()).order(ByteOrder.LITTLE_ENDIAN);
+      if (elf.limit() < 64 || elf.getInt(0) != 0x464c457f || elf.get(4) != 2 || elf.get(5) != 1) {
+        return needed;
+      }
+      long phoff = elf.getLong(0x20);
+      int phentsize = elf.getShort(0x36) & 0xffff;
+      int phnum = elf.getShort(0x38) & 0xffff;
+      long dynamic = -1;
+      List<long[]> loads = new ArrayList<>(); // {vaddr, offset, filesz}
+      for (int i = 0; i < phnum; i++) {
+        int at = (int) (phoff + (long) i * phentsize);
+        int type = elf.getInt(at);
+        if (type == 1) loads.add(new long[] {elf.getLong(at + 16), elf.getLong(at + 8), elf.getLong(at + 32)});
+        if (type == 2) dynamic = elf.getLong(at + 8);
+      }
+      if (dynamic < 0) return needed;
+      long strtab = -1;
+      List<Long> names = new ArrayList<>();
+      for (int at = (int) dynamic; at + 16 <= elf.limit(); at += 16) {
+        long tag = elf.getLong(at);
+        if (tag == 0) break;
+        if (tag == 1) names.add(elf.getLong(at + 8)); // DT_NEEDED
+        if (tag == 5) strtab = elf.getLong(at + 8); // DT_STRTAB, a virtual address
+      }
+      long strings = -1;
+      for (long[] load : loads) {
+        if (strtab >= load[0] && strtab < load[0] + load[2]) strings = strtab - load[0] + load[1];
+      }
+      if (strings < 0) return needed;
+      for (long name : names) {
+        StringBuilder text = new StringBuilder();
+        for (int at = (int) (strings + name); at < elf.limit() && elf.get(at) != 0; at++) {
+          text.append((char) elf.get(at));
+        }
+        needed.add(text.toString());
+      }
+    } catch (IOException | RuntimeException e) {
+      // Not readable as an ELF library: the JVM's own load reports what is wrong with it.
+    }
+    return needed;
+  }
+
+  /** SoLoader's external mapping, read from the app's own class, or null. */
+  private static Object externalSoMapping() {
+    try {
+      Class<?> soLoader =
+          Class.forName(SO_LOADER, false, Thread.currentThread().getContextClassLoader());
+      for (Field field : soLoader.getDeclaredFields()) {
+        if (!Modifier.isStatic(field.getModifiers()) || !isMapping(field.getType())) continue;
+        field.setAccessible(true);
+        Object value = field.get(null);
+        if (value != null) return value;
+      }
+      return null;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** An {@code ExternalSoMapping}, by shape: an interface of exactly its two methods. */
+  static boolean isMapping(Class<?> type) {
+    if (!type.isInterface()) return false;
+    Method[] methods = type.getDeclaredMethods();
+    if (methods.length != 2) return false;
+    boolean mapsName = false, initializes = false;
+    for (Method m : methods) {
+      if (m.getParameterCount() != 1 || m.getParameterTypes()[0] != String.class) return false;
+      if (m.getReturnType() == String.class) mapsName = true;
+      if (m.getReturnType() == void.class) initializes = true;
+    }
+    return mapsName && initializes;
+  }
+
+  /** The mapping interface's {@code String -> returns} method, or null. */
+  private static Method mappingMethod(Object mapping, Class<?> returns) {
+    for (Class<?> type : mapping.getClass().getInterfaces()) {
+      if (!isMapping(type)) continue;
+      for (Method m : type.getDeclaredMethods()) {
+        if (m.getReturnType() == returns) {
+          m.setAccessible(true);
+          return m;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static Object call(Method method, Object target, String name) {
+    try {
+      return method.invoke(target, name);
+    } catch (InvocationTargetException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Error) throw (Error) cause;
+      if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+      throw new IllegalStateException(cause);
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
+  }
+}
