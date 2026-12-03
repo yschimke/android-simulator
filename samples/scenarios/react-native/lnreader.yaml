@@ -1,0 +1,16 @@
+# LNReader (lnreader/lnreader), a React Native release APK, on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md): Hermes runs its JavaScript, op-sqlite reads the library, and
+# the navigation works. CI's React Native job downloads the APK; run it with
+#   android-simulator LNReader-v2.1.4-universal.apk --scenario samples/scenarios/react-native/lnreader.yaml
+name: lnreader-library
+steps:
+  - waitFor: { label: Complete, timeoutMs: 180000 }
+    snapshot: welcome
+  - tap: Complete
+  - waitFor: { label: This category is empty, timeoutMs: 60000 }
+    snapshot: library
+    expect:
+      shown: [Library, Updates, History, Browse, More]
+  - tap: More
+  - waitFor: { label: Downloaded only, timeoutMs: 60000 }
+    snapshot: more

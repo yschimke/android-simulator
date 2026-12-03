@@ -238,6 +238,82 @@ jobs:
           path: build/simulator-check
           if-no-files-found: ignore
 
+  # A React Native release APK on its own x86_64 native libraries (docs/design/SIMULATOR_BIONIC.md):
+  # LNReader from its GitHub release, through samples/scenarios/react-native/lnreader.yaml. The
+  # scenario reaches the library screen only if Hermes, op-sqlite and the rest load; any C library
+  # import neither glibc nor the stand-ins define fails the job too.
+  react-native:
+    name: React Native (LNReader, bionic)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APK_URL: https://github.com/lnreader/lnreader/releases/download/v2.1.4/LNReader-v2.1.4-universal.apk
+      APK_SHA256: 0618c21dd7593aada0e046f2d71df0615f418cd94f15b3add95a1ea81fbf19e0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        shell: bash
+        run: |
+          if [ -f .github/gradle/maven-central-mirror.init.gradle ]; then
+            mkdir -p "$HOME/.gradle/init.d"
+            cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+          fi
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Build the simulator with the bionic stand-ins
+        run: ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true
+
+      - name: Download LNReader
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/lnreader.apk" "$APK_URL"
+          echo "$APK_SHA256  $RUNNER_TEMP/lnreader.apk" | sha256sum -c -
+
+      # The simulator runs on Java 21; the runner image has one beside the build's 17.
+      - name: Run the scenario
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            simulator/cli/build/install/android-simulator/bin/android-simulator \
+            "$RUNNER_TEMP/lnreader.apk" --scenario samples/scenarios/react-native/lnreader.yaml \
+            --report-dir build/react-native 2>&1 | tee build/react-native.log
+          if grep '^bionic:' build/react-native.log; then
+            echo "::error::the APK imports what neither glibc nor the stand-ins define"
+            exit 1
+          fi
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: react-native-lnreader
+          path: |
+            build/react-native
+            build/react-native.log
+          if-no-files-found: ignore
+
   # The reusable simulator-tests workflow (simulator-tests.yml), exercised at HEAD: the CLI built
   # from source (`cli-path`), the action, client and report from this commit (`simulator-ref`),
   # samples/adaptive as the app. The self-test proves a deliberately failing test's screenshot and
