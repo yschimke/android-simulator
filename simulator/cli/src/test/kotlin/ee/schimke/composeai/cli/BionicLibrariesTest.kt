@@ -87,6 +87,33 @@ class BionicLibrariesTest {
     assertTrue("only on Linux x86_64" in logs.single(), logs.toString())
   }
 
+  @Test
+  fun aReactNativeApkOnLinuxX8664TakesTheDistributionsStandIns() {
+    val root = Files.createTempDirectory("bionic").toFile()
+    val bundled = File(root, "lib-bionic")
+    fun apk(vararg entries: String) =
+      File(root, "${entries.size}.apk").apply {
+        ZipOutputStream(outputStream()).use { zip ->
+          entries.forEach { zip.putNextEntry(ZipEntry(it)) }
+        }
+      }
+    val reactNative = apk("lib/x86_64/libreactnative.so", "lib/x86_64/libappmodules.so")
+    val other = apk("lib/x86_64/libfoo.so")
+    val noEnv: (String) -> String? = { null }
+
+    assertEquals(
+      bundled,
+      BionicLibraries.standInsFor(reactNative, noEnv, { bundled }, "linux-x86_64"),
+    )
+    assertNull(BionicLibraries.standInsFor(reactNative, noEnv, { bundled }, "macos-arm64"))
+    assertNull(BionicLibraries.standInsFor(other, noEnv, { bundled }, "linux-x86_64"))
+    assertNull(BionicLibraries.standInsFor(reactNative, { "off" }, { bundled }, "linux-x86_64"))
+    assertEquals(
+      File("/stand-ins"),
+      BionicLibraries.standInsFor(other, { "/stand-ins" }, { bundled }, "linux-x86_64"),
+    )
+  }
+
   private companion object {
     const val DYNSTR = 0x100
     const val DYNSYM = 0x200

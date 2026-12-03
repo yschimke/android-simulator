@@ -79,7 +79,7 @@ jobs:
       - name: Run unit tests and package distribution
         env:
           COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
-        run: ./gradlew check :simulator-cli:distTar -Pandroid-simulator.systemApps=true
+        run: ./gradlew check :simulator-cli:distTar -Pandroid-simulator.systemApps=true -Pandroid-simulator.bionic=true
 
       - name: Run the USB sample's androidTest suite in the simulator
         run: |

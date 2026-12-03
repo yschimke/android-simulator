@@ -142,7 +142,7 @@ jobs:
       - name: Build the distribution
         env:
           COMPOSE_PREVIEW_SIMULATOR_JAVA: ${{ steps.jdk21.outputs.path }}
-        run: ./gradlew :simulator-cli:distTar -Pandroid-simulator.systemApps=true
+        run: ./gradlew :simulator-cli:distTar -Pandroid-simulator.systemApps=true -Pandroid-simulator.bionic=true
 
       # The `.sha256` beside the archive lets pinned installs (preview-coo-ee's sim guest) check it
       # with `sha256sum -c` instead of computing the hash themselves.

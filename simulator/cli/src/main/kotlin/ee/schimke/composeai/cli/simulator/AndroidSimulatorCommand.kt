@@ -2849,8 +2849,8 @@ class AndroidSimulatorCommand(
     if (options.jvmOptions.any { it.startsWith("-Djava.library.path=") }) {
       return HostNatives(emptyList(), emptyMap())
     }
-    // Opt-in: the APK's own x86_64 libraries, readied for glibc, in place of host builds.
-    BionicLibraries.standIns()?.let { standIns ->
+    // A React Native APK's own x86_64 libraries, readied for glibc, in place of host builds.
+    BionicLibraries.standInsFor(apk)?.let { standIns ->
       val dir =
         BionicLibraries.prepare(apk, standIns, HostNativesProvision.cacheRoot()) ?: return@let
       return HostNatives(
