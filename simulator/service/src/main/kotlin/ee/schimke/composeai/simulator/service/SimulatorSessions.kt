@@ -655,11 +655,13 @@ class SimulatorSessions(
     val evict = mutableListOf<Session>()
     synchronized(this) {
       while (queue.isNotEmpty()) {
-        val next = queue.first()
-        if (next.stage.ended || !isOpen(next)) {
+        if (queue.first().stage.ended || !isOpen(queue.first())) {
           queue.removeFirst()
           continue
         }
+        // Members are served before waiting guests: a member queued behind a guest does not wait
+        // on it, and can end running guests' sessions for room the guest at the head could not.
+        val next = queue.firstOrNull { !it.guest && !it.stage.ended && isOpen(it) } ?: queue.first()
         // A session admitted earlier in this pass is already STARTING, so it is counted here and
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
@@ -705,7 +707,7 @@ class SimulatorSessions(
           reclaim += freed
           break
         }
-        queue.removeFirst()
+        queue.remove(next)
         next.stage = SimulatorStage.STARTING
         next.stageAtMillis = clock()
         admitted += next

@@ -98,8 +98,13 @@ internal fun Route.installSimulatorBuildRoutes(
   webhookSecret: String?,
   isOperator: (ApplicationCall) -> Boolean,
   signedInLogin: suspend (ApplicationCall) -> String?,
-  /** Whether the signed-in account is a guest: a build session then has the guest limits. */
-  signedInGuest: suspend (ApplicationCall) -> Boolean = { false },
+  /**
+   * The signed-in account and whether it is a guest, read once: a guest's build session has the
+   * guest limits. Defaults to [signedInLogin], with no guests.
+   */
+  signedInAccount: suspend (ApplicationCall) -> SimSignedIn? = { call ->
+    signedInLogin(call)?.let { SimSignedIn(it) }
+  },
   page: (title: String, body: String) -> String = ::simulatorPlainPage,
   signIn: SimulatorSignIn? = null,
 ) {
@@ -525,7 +530,9 @@ internal fun Route.installSimulatorBuildRoutes(
       )
     }
     val operator = isOperator(call)
-    val login = signedInLogin(call)
+    val account = signedInAccount(call)
+    val login = account?.login
+    val guestAccount = account?.takeIf { it.guest && !operator }
     if (!operator && login == null && build.visibility != "link") {
       return@post call.problem(
         HttpStatusCode.Unauthorized,
@@ -594,21 +601,31 @@ internal fun Route.installSimulatorBuildRoutes(
         "build $buildId is missing an APK for ${mode.id}",
       )
     }
+    if (guestAccount != null && simulator.guests?.admitStart(guestAccount.login) != true) {
+      call.response.headers.append(HttpHeaders.RetryAfter, "600")
+      return@post call.problem(
+        HttpStatusCode.TooManyRequests,
+        "simulator_rate_limited",
+        "guests start at most ${simulator.guests?.policy?.startsPerHour ?: 0} sessions an hour; " +
+          "try again later",
+      )
+    }
     val tier = withContext(Dispatchers.IO) { builds.sessionTier(build, login, operator) }
     val ownerKey = if (operator) "operator" else login?.let { "github:$it" }
     when (
       val started =
         withContext(Dispatchers.IO) {
-          sessions.startBuild(
-            build = build,
-            project = project.config,
-            mode = mode,
-            apks = apks.mapValues { it.value!! },
-            tier = tier,
-            ownerKey = ownerKey,
-            guest = !operator && login != null && signedInGuest(call),
-          )
-        }
+            sessions.startBuild(
+              build = build,
+              project = project.config,
+              mode = mode,
+              apks = apks.mapValues { it.value!! },
+              tier = tier,
+              ownerKey = ownerKey,
+              guest = guestAccount != null,
+            )
+          }
+          .also { simulator.settleGuestStart(guestAccount, it) }
     ) {
       is SimulatorSessions.Started.Ok -> {
         val s = started.session
