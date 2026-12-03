@@ -15,9 +15,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * PROTOTYPE: plays a panel that is a whole Remote Compose document ([NativeControlPanelDocument]):
- * the plugin's own, or the default. The host only keeps the document's named values in step with
- * the panel ([setNativeValues]) and sends what it reports: a host action named for a control's key
+ * Plays a panel that is a whole Remote Compose document ([NativeControlPanelDocument]): the
+ * plugin's own, or the default. The host only keeps the document's named values in step with the
+ * panel ([setNativeValues]) and sends what it reports: a host action named for a control's key
  * becomes `controls set` ([onSet]). The one custom component is free text's `rc:input/text`.
  */
 @Composable

@@ -25,7 +25,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
 /**
- * PROTOTYPE: control panels that are whole Remote Compose documents, drawn by the document itself.
+ * Control panels that are whole Remote Compose documents, drawn by the document itself.
  *
  * A plugin's panel is its own document: header, layout and controls, written with the components in
  * [PanelControls] (or any Remote Compose) and played as is by every host. The panel's controls (its

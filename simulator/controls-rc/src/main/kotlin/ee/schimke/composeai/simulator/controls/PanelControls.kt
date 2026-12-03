@@ -44,10 +44,10 @@ import ee.schimke.composeai.rccreation.compose.state.selectIfLt
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 
 /**
- * PROTOTYPE: the components a plugin writes its control panel with, as a whole Remote Compose
- * document ([NativeControlPanelDocument]). Each is bound to a control key of the panel's spec: it
- * shows that key's named value and reports an edit as a host action named for the key. Lay them out
- * however suits the plugin: in rows, cards, beside its own text and drawing.
+ * The components a plugin writes its control panel with, as a whole Remote Compose document
+ * ([NativeControlPanelDocument]). Each is bound to a control key of the panel's spec: it shows that
+ * key's named value and reports an edit as a host action named for the key. Lay them out however
+ * suits the plugin: in rows, cards, beside its own text and drawing.
  *
  * All but [TextField] are plain Remote Compose (layout, text, clicks), so every player draws and
  * drives them alike. A document can't take typed input, so [TextField] is the one custom control:
