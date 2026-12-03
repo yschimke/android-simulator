@@ -25,7 +25,11 @@ public final class ShadowSoLoader {
 
   public static final String SO_LOADER = "com.facebook.soloader.SoLoader";
 
-  private static final Set<String> LOADED = new HashSet<>();
+  /** Physical libraries loaded; also the lock every load holds. Package-private for tests. */
+  static final Set<String> LOADED = new HashSet<>();
+
+  /** Logical names whose merged-library {@code JNI_OnLoad} has run. Guarded by {@link #LOADED}. */
+  private static final Set<String> INITIALIZED = new HashSet<>();
 
   private ShadowSoLoader() {}
 
@@ -39,20 +43,26 @@ public final class ShadowSoLoader {
     Object mapping = externalSoMapping();
     String mapped = mapping == null ? null : call(mapping, "mapLibName", shortName);
     if (mapped == null) mapped = shortName;
-    boolean first;
-    // Held across the load, as SoLoader holds its own: another thread asking for the same library
-    // waits for it (and its JNI_OnLoad) to finish, or to fail and be tried again, rather than
-    // returning while it is still loading. The lock is reentrant, so a JNI_OnLoad that loads
-    // another library on the same thread is fine.
+    boolean merged = mapping != null && !mapped.equals(shortName);
+    // Held across the load and the merged library's initializer, as SoLoader holds its own:
+    // another thread asking for the same library waits for it (and its JNI_OnLoad) to finish, or
+    // to fail and be tried again, rather than returning while it is still loading. The lock is
+    // reentrant, so a JNI_OnLoad that loads another library on the same thread is fine.
     synchronized (LOADED) {
-      first = !LOADED.contains(mapped);
+      boolean first = !LOADED.contains(mapped);
       if (first) {
         System.loadLibrary(mapped);
         LOADED.add(mapped);
       }
+      // A merged library's per-name JNI_OnLoad runs once per logical name, and is recorded only
+      // when it succeeds, as SoLoader records it.
+      if (merged && !INITIALIZED.contains(shortName)) {
+        call(mapping, "invokeJniOnload", shortName);
+        INITIALIZED.add(shortName);
+        return true;
+      }
+      return first;
     }
-    if (mapping != null && !mapped.equals(shortName)) call(mapping, "invokeJniOnload", shortName);
-    return first;
   }
 
   /** SoLoader's {@code externalSoMapping}, read from the app's own class, or null. */
