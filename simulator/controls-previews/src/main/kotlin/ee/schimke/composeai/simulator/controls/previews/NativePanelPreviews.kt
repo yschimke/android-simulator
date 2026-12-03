@@ -65,7 +65,7 @@ fun HealthServicesDefaultNativePanelPreview() {
   }
 }
 
-@Preview(name = "Play updates, default", widthDp = 360, heightDp = 880, showBackground = true)
+@Preview(name = "Play updates, default", widthDp = 360, heightDp = 944, showBackground = true)
 @Composable
 fun PlayUpdatesDefaultNativePanelPreview() {
   PlayedNative(

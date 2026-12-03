@@ -804,6 +804,8 @@ private const val SIMULATOR_JS =
       // An explicit null is a value the panel has cleared; a key left out keeps the one shown.
       const v = values[c.key];
       if (v === undefined) continue;
+      // A number the document's buttons step is a float; one too wide for a float (an exact field)
+      // is text, which the host API writes as the named value's own type.
       if (c.type === 'number' || c.type === 'integer') { const n = Number(v); set(c.key, v === null || !Number.isFinite(n) ? 0 : n); }
       else if (c.type === 'toggle') set(c.key, v ? 1 : 0);
       else if (c.type === 'choice') { set(c.key, v == null ? '' : String(v)); set(c.key + '#index', (c.options || []).indexOf(v)); }
@@ -834,8 +836,8 @@ private const val SIMULATOR_JS =
       const canvas = entry.canvas;
       const player = new RC.RcdPlayer(canvas);
       const byKey = new Map(entry.controls.map((c) => [c.key, c]));
-      // A text field's value goes to the simulator once the person has finished with it: when it
-      // loses focus or on Enter.
+      // A typed value (free text, or a number too wide for the document's own buttons) goes to the
+      // simulator once the person has finished with it: when it loses focus or on Enter.
       const commit = (key) => {
         const raw = entry.pending.get(key); entry.pending.delete(key);
         const c = byKey.get(key); if (!c || raw === undefined) return;
@@ -846,7 +848,7 @@ private const val SIMULATOR_JS =
       player.configureInputs({ editable: true, drafts: entry.drafts, onChange: (key, raw) => {
         const c = byKey.get(key); if (!c) return;
         entry.pending.set(key, raw);
-        if (c.type !== 'text') commit(key);
+        if (c.type !== 'text' && c.type !== 'number' && c.type !== 'integer') commit(key);
       } });
       // The player draws its inputs as DOM elements over the canvas, in its stage.
       const stage = canvas.parentElement;

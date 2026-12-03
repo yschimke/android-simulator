@@ -21,12 +21,11 @@ import ee.schimke.composeai.simulator.controls.PanelControls
 /**
  * PROTOTYPE: the Health Services panel as its plugin would write it, a whole document rather than a
  * row per control: the exercise first, as a card with its state, laps, time and totals side by side
- * and its buttons in one row, then the watch's heart rate and step count. Same control keys as the
- * built-in panel's spec (`BuiltInControlPanels.HEALTH_SERVICES`), so the host and plugin are
- * unchanged.
+ * and its buttons in one row, then the watch's daily readings. Same control keys as the built-in
+ * panel's spec (`BuiltInControlPanels.HEALTH_SERVICES`), so the host and plugin are unchanged.
  */
 object HealthServicesPanel {
-  const val HEIGHT_DP = 392
+  const val HEIGHT_DP = 584
 
   fun capture(): ByteArray =
     ControlPanelDocument.capture(ControlPanelDocument.WIDTH_DP, HEIGHT_DP) { Panel() }
@@ -52,6 +51,34 @@ object HealthServicesPanel {
         max = 100_000.0,
         step = 1.0,
         coarseStep = 1_000.0,
+      )
+      PanelControls.NumberControl(
+        "distanceMeters",
+        "Distance today",
+        min = 0.0,
+        max = 100_000.0,
+        step = 10.0,
+        unit = "m",
+        integer = false,
+        coarseStep = 1_000.0,
+      )
+      PanelControls.NumberControl(
+        "calories",
+        "Calories today",
+        min = 0.0,
+        max = 10_000.0,
+        step = 1.0,
+        unit = "kcal",
+        integer = false,
+        coarseStep = 100.0,
+      )
+      PanelControls.NumberControl(
+        "floors",
+        "Floors today",
+        min = 0.0,
+        max = 500.0,
+        step = 1.0,
+        integer = false,
       )
     }
   }

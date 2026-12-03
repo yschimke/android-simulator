@@ -86,4 +86,40 @@ class NativeControlPanelDocumentTest {
     assertTrue(NativeControlPanelDocument.capture(panel).isNotEmpty())
     assertTrue(HealthServicesPanel.capture().isNotEmpty())
   }
+
+  @Test
+  fun wideIntegersAreExactText() {
+    val wide =
+      Json.parseToJsonElement(
+          """{"id":"v","controls":[
+            {"key":"v","label":"Version","type":"integer","min":0,"max":2100000000,"step":1}],
+            "values":{"v":100000001}}""",
+        )
+        .jsonObject
+    val controls = NativeControlPanelDocument.controls(wide)
+    assertTrue((controls.single() as Control.Number).exact)
+    assertEquals("100000001", NativeControlPanelDocument.namedValues(controls, wide)["v"])
+    assertEquals(
+      JsonPrimitive(100000002),
+      NativeControlPanelDocument.editOf(controls, "v", "100000002"),
+    )
+  }
+
+  @Test
+  fun aChoiceWithManyOptionsGetsTheRowsItWraps() {
+    val formats = (1..13).map { "FORMAT_$it" }
+    val panel =
+      Json.parseToJsonElement(
+          """{"id":"s","controls":[{"key":"f","label":"Format","type":"choice","options":${
+            formats.joinToString(",", "[", "]") { "\"$it\"" }
+          }}]}""",
+        )
+        .jsonObject
+    val controls = NativeControlPanelDocument.controls(panel)
+    // 13 chips of ~100dp, two to a 288dp line: 7 lines, 24 + 7 * 32 = 248dp, so 4 rows.
+    assertEquals(
+      16 + PanelControls.HEADER_DP + 4 * PanelControls.ROW_DP,
+      NativeControlPanelDocument.heightDp(controls),
+    )
+  }
 }

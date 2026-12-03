@@ -51,6 +51,9 @@ object NativeControlPanelDocument {
   /** The named text a host sets: the panel's title. */
   const val TITLE = "panel.title"
 
+  /** The largest integer a float holds exactly, with every integer below it. */
+  private const val EXACT_FLOAT = 16_777_216.0
+
   /** A control of the panel's spec, as a document draws and a host maps it. */
   sealed interface Control {
     val key: String
@@ -64,7 +67,14 @@ object NativeControlPanelDocument {
       val step: Double,
       val unit: String?,
       val integer: Boolean,
-    ) : Control
+    ) : Control {
+      /**
+       * Whether its values are beyond what a float holds exactly (±2^24): such a number is typed
+       * in, and its named value is text, so a step of 1 is never lost.
+       */
+      val exact: Boolean
+        get() = integer && maxOf(abs(min), abs(max)) > EXACT_FLOAT
+    }
 
     data class Toggle(override val key: String, override val label: String) : Control
 
@@ -128,7 +138,7 @@ object NativeControlPanelDocument {
       val v = values[control.key] ?: continue
       if (v is JsonNull) {
         when (control) {
-          is Control.Number -> put(control.key, 0f)
+          is Control.Number -> put(control.key, if (control.exact) "" else 0f)
           is Control.Toggle -> put(control.key, false)
           is Control.Action -> {}
           else -> put(control.key, "")
@@ -137,7 +147,10 @@ object NativeControlPanelDocument {
       }
       val p = v as? JsonPrimitive ?: continue
       when (control) {
-        is Control.Number -> p.doubleOrNull?.let { put(control.key, it.toFloat()) }
+        is Control.Number ->
+          if (control.exact)
+            p.content.toBigDecimalOrNull()?.let { put(control.key, it.toPlainString()) }
+          else p.doubleOrNull?.let { put(control.key, it.toFloat()) }
         is Control.Toggle -> p.booleanOrNull?.let { put(control.key, it) }
         is Control.Choice -> {
           put(control.key, p.content)
@@ -158,7 +171,9 @@ object NativeControlPanelDocument {
   fun editOf(controls: List<Control>, name: String, value: Any?): JsonPrimitive? =
     when (val control = controls.firstOrNull { it.key == name }) {
       is Control.Number -> {
-        val raw = (value as? kotlin.Number)?.toDouble()
+        // A float, as a document's buttons report it, or the text an exact field was given.
+        val raw =
+          (value as? kotlin.Number)?.toDouble() ?: (value as? String)?.trim()?.toDoubleOrNull()
         if (raw == null) null
         else {
           val snapped = control.min + Math.round((raw - control.min) / control.step) * control.step
@@ -198,12 +213,38 @@ object NativeControlPanelDocument {
   private fun rowsOf(group: List<Control>): Int {
     val chars =
       when (val first = group.first()) {
-        is Control.Choice -> first.options.sumOf { it.length + 4 }
+        is Control.Choice -> return choiceRows(first.options)
         is Control.Action -> group.sumOf { it.label.length + 5 }
         else -> 0
       }
     return if (chars > 36) 2 else 1
   }
+
+  /**
+   * The rows a choice takes: its label, then its chips as they wrap at the narrowest width a host
+   * plays a panel ([NARROWEST_DP]), each estimated from its text.
+   */
+  private fun choiceRows(options: List<String>): Int {
+    var lines = 1
+    var used = 0
+    for (option in options) {
+      val chip = option.length * CHAR_DP + 24
+      if (used > 0 && used + 6 + chip > NARROWEST_DP - 32) {
+        lines++
+        used = chip
+      } else {
+        used += (if (used > 0) 6 else 0) + chip
+      }
+    }
+    val heightDp = 24 + lines * 32
+    return (heightDp + PanelControls.ROW_DP - 1) / PanelControls.ROW_DP
+  }
+
+  /** The narrowest a host plays a panel: sim.coo.ee's column. */
+  private const val NARROWEST_DP = 320
+
+  /** A generous width per character of a chip's 14sp text. */
+  private const val CHAR_DP = 9
 
   /** The default document for [panel]: its header, then each control in order. */
   fun capture(panel: JsonObject): ByteArray {
@@ -224,17 +265,27 @@ object NativeControlPanelDocument {
         val row = RemoteModifier.fillMaxWidth().height((rowsOf(group) * PanelControls.ROW_DP).rdp)
         when (val control = group.first()) {
           is Control.Number ->
-            PanelControls.NumberControl(
-              control.key,
-              control.label,
-              control.min,
-              control.max,
-              control.step,
-              control.unit,
-              control.integer,
-              modifier = row,
-              coarseStep = coarseStep(control),
-            )
+            if (control.exact) {
+              PanelControls.ExactNumberField(
+                control.key,
+                control.label,
+                control.min,
+                control.max,
+                control.step,
+                row,
+              )
+            } else
+              PanelControls.NumberControl(
+                control.key,
+                control.label,
+                control.min,
+                control.max,
+                control.step,
+                control.unit,
+                control.integer,
+                modifier = row,
+                coarseStep = coarseStep(control),
+              )
           is Control.Toggle -> PanelControls.ToggleControl(control.key, control.label, row)
           is Control.Choice ->
             PanelControls.ChoiceControl(control.key, control.label, control.options, row)

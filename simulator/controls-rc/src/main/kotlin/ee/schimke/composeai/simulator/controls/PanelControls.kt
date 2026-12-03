@@ -370,4 +370,22 @@ object PanelControls {
   ) {
     RemoteInput(RcInputs.text(key, label, ""), textValue(key), modifier)
   }
+
+  /**
+   * A number typed in exactly, for an integer range wider than a float holds exactly (beyond ±2^24,
+   * where a float's −1 and +1 are lost): a custom `rc:input/number` showing the named text value of
+   * [key].
+   */
+  @Composable
+  @RemoteComposable
+  fun ExactNumberField(
+    key: String,
+    label: String,
+    min: Double,
+    max: Double,
+    step: Double,
+    modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp),
+  ) {
+    RemoteInput(RcInputs.number(key, label, min, min, max, step), textValue(key), modifier)
+  }
 }
