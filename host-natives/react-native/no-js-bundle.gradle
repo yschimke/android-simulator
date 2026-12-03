@@ -1,0 +1,5 @@
+// Host builds read only the native configuration: skip React Native's JS bundling, which can
+// need app-specific generated files.
+gradle.allprojects {
+  tasks.configureEach { if (name ==~ /createBundle.*JsAndAssets/) enabled = false }
+}
