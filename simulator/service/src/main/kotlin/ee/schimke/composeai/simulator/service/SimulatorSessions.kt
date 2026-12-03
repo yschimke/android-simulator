@@ -976,10 +976,7 @@ class SimulatorSessions(
     if (session.stage.ended) return
     session.failureCode = code
     session.failureReason = reason
-    // The header lines first (how it ended), then as much of stderr as fits.
-    session.diagnostics =
-      if (diagnostics.size <= MAX_DIAGNOSTICS) diagnostics
-      else diagnostics.take(2) + diagnostics.takeLast(MAX_DIAGNOSTICS - 2)
+    session.diagnostics = condenseDiagnostics(diagnostics, MAX_DIAGNOSTICS)
     setStage(session, SimulatorStage.FAILED)
     onLog("serve: simulator session ${session.id} failed: $code $reason")
     runCatching { session.process?.close() }
@@ -1782,4 +1779,36 @@ class SimulatorEmbedTokens(
       return SimulatorEmbedTokens(file.readBytes())
     }
   }
+}
+
+/**
+ * [lines] cut to [max], in their order: the header lines (how it ended), the last few lines, the
+ * newest lines that are not stack frames (what was thrown, each `Caused by:`, log lines before it),
+ * and as many of the newest frames as still fit. Keeping only the newest lines kept a long trace's
+ * frames and dropped the exception itself.
+ */
+internal fun condenseDiagnostics(lines: List<String>, max: Int): List<String> {
+  if (lines.size <= max) return lines
+  val keep = BooleanArray(lines.size)
+  var kept = 0
+  val mark = { i: Int ->
+    if (!keep[i] && kept < max) {
+      keep[i] = true
+      kept++
+    }
+  }
+  for (i in 0 until minOf(2, lines.size)) mark(i)
+  // The last lines it wrote, then the newest lines that are not frames, then the newest frames.
+  for (i in lines.indices.reversed().take(3)) mark(i)
+  for (i in lines.indices.reversed()) if (!isStackFrame(lines[i])) mark(i)
+  for (i in lines.indices.reversed()) mark(i)
+  return lines.filterIndexed { i, _ -> keep[i] }
+}
+
+/** A stack frame, or a cause's `... n more`; a paired session's lines start `[device] `. */
+private fun isStackFrame(line: String): Boolean {
+  val body = if (line.startsWith("[")) line.substringAfter("] ", line) else line
+  val trimmed = body.trimStart()
+  return trimmed.length < body.length &&
+    (trimmed.startsWith("at ") || trimmed.startsWith("... ") || trimmed == "…")
 }

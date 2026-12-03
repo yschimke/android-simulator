@@ -438,6 +438,20 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aShadowOfALibraryTheAppLacksPinsNothing() throws Exception {
+    // As the AppSearch stand-ins: a shadow of `lib/Storage` returning Guava's `Fut`. An app without
+    // AppSearch never runs it, and its own R8-rewritten `Fut` must stay free to move.
+    Path boundary = jar("boundary", Map.of("ee/schimke/composeai/ShadowStorage", shadowOf("lib/Storage")));
+    Set<String> withoutLibrary = Set.of("com/google/common/Fut", "app/Main");
+    Set<String> withLibrary = Set.of("com/google/common/Fut", "lib/Storage", "app/Main");
+
+    assertEquals(Set.of(), LibraryRelocation.crossing(List.of(boundary), withoutLibrary));
+    assertEquals(
+        Set.of("com/google/common/Fut", "lib/Storage"),
+        LibraryRelocation.crossing(List.of(boundary), withLibrary));
+  }
+
+  @Test
   public void aPackageThatWouldSplitFromASharedTypeIsLeftAlone() throws Exception {
     // The simulator's code takes a `Thing` from the app (a cast), so `Thing` is shared and stays the
     // runtime's: the app's call to its own `Thing.extra` cannot be made to work, and is reported.
@@ -812,6 +826,24 @@ public class LibraryRelocationTest {
     MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "use", desc, null, null);
     mv.visitCode();
     body.emit(mv);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+    return cw.toByteArray();
+  }
+
+  /** `@Implements(className = [target])` with `static Fut open()`, as the AppSearch stand-ins. */
+  private static byte[] shadowOf(String target) {
+    ClassWriter cw =
+        classWriter("ee/schimke/composeai/ShadowStorage", "java/lang/Object", null, Opcodes.ACC_PUBLIC);
+    org.objectweb.asm.AnnotationVisitor implementsTarget =
+        cw.visitAnnotation("Lorg/robolectric/annotation/Implements;", false);
+    implementsTarget.visit("className", target.replace('/', '.'));
+    implementsTarget.visitEnd();
+    MethodVisitor mv =
+        cw.visitMethod(Opcodes.ACC_PROTECTED | Opcodes.ACC_STATIC, "open", "()Lcom/google/common/Fut;", null, null);
+    mv.visitCode();
+    mv.visitInsn(Opcodes.ACONST_NULL);
+    mv.visitInsn(Opcodes.ARETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();
     return cw.toByteArray();

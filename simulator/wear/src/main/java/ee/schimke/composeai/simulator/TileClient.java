@@ -284,15 +284,13 @@ final class TileClient {
     }
     Object renderer = call(builder, "build");
     parent.removeAllViews();
-    Future<?> future =
-        (Future<?>)
-            rendererType
-                .getMethod(
-                    "inflateAsync",
-                    load(PROTOLAYOUT + "LayoutElementBuilders$Layout"),
-                    load(PROTOLAYOUT + "ResourceBuilders$Resources"),
-                    ViewGroup.class)
-                .invoke(renderer, layout, resources, parent);
+    Method inflateAsync =
+        rendererType.getMethod(
+            "inflateAsync",
+            load(PROTOLAYOUT + "LayoutElementBuilders$Layout"),
+            load(PROTOLAYOUT + "ResourceBuilders$Resources"),
+            ViewGroup.class);
+    Future<?> future = (Future<?>) inflateAsync.invoke(renderer, layout, resources, parent);
     Runnable done =
         () -> {
           try {
@@ -305,7 +303,11 @@ final class TileClient {
             fail(e);
           }
         };
-    load("com.google.common.util.concurrent.ListenableFuture")
+    // The ListenableFuture the renderer declares, whichever copy of Guava that is: not named here,
+    // since a class name in the simulator's code pins the app's copy to the runtime's
+    // (LibraryRelocation's boundary) and would keep a release APK from its own.
+    inflateAsync
+        .getReturnType()
         .getMethod("addListener", Runnable.class, Executor.class)
         .invoke(future, done, direct);
   }
