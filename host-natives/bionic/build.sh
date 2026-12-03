@@ -4,7 +4,7 @@
 #   host-natives/bionic/build.sh <out>
 #
 # - libc.so: bionic's own and differing functions, at bionic's symbol version LIBC (libc.c);
-# - libdl.so, libm.so: empty; glibc's libc.so.6 and libm.so.6 serve them once rewrite.py has
+# - libdl.so, libm.so: empty; glibc's libc.so.6 and libm.so.6 serve them once BionicLibraries has
 #   cleared their version;
 # - liblog.so, libandroid.so, libjnigraphics.so: the platform libraries, from the React Native
 #   host builds' shims (logging, AAsset, ATrace, AHardwareBuffer, AndroidBitmap);

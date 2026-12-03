@@ -7,8 +7,9 @@ runs a SQLite query. Its navigation and settings work too. The host-natives Reac
 pipeline (`SIMULATOR_REACT_NATIVE.md`) instead compiles every library again for the host, per
 app version.
 
-The pieces are in `host-natives/bionic/`, and `SoLoaderHost` uses them when the system property
-`composeai.simulator.bionic.dir` names their directory.
+It is opt-in: `ANDROID_SIMULATOR_BIONIC` names the directory `host-natives/bionic/build.sh` built
+the stand-ins into. The CLI (`BionicLibraries`) then readies the APK's libraries at launch, and
+`SoLoaderHost` loads them.
 
 ## Why it can work
 
@@ -27,7 +28,8 @@ once its imports resolve. In LNReader's 30 libraries:
 
 ## What makes it work
 
-1. **`rewrite.py`** edits each library's `.gnu.version` in place and changes nothing else.
+1. **`BionicLibraries.rewrite`** edits each library's `.gnu.version` in place and changes
+   nothing else.
    - glibc binds a versioned import (`memcpy@LIBC`) only to a definition of that version.
    - An import the shim does not define has its version cleared, so it binds to glibc's.
    - An import the shim defines is pointed at the `LIBC` need, so it binds to the shim.
@@ -49,9 +51,13 @@ once its imports resolve. In LNReader's 30 libraries:
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
      shims.
    - **`libdl.so`, `libm.so`, `libz.so`** are empty, or forward to glibc's.
-   - The rewritten libraries get `RUNPATH=$ORIGIN` and sit beside the stand-ins. An app's own
-     direct `System.loadLibrary` (Nitro's, for one) then finds them, as SoLoader's dependency
-     loading already does.
+   - The rewritten libraries sit beside the stand-ins, in a directory cached by the APK's
+     libraries and the stand-ins. The dynamic linker searches no such directory, but takes a
+     needed library that is already loaded by its name, so `SoLoaderHost` loads them in
+     dependency order. An app's own direct `System.loadLibrary` afterwards (Nitro's, for one)
+     finds what it needs loaded.
+   - At rewrite time, an import that neither glibc nor the stand-in `libc.so` defines is logged
+     with the others like it: a call to one would fail.
 3. **`RTLD_DEEPBIND`** (`bionicloader.c`):
    - `libjvm.so` links GNU's libstdc++ and libgcc_s, and the `java` launcher loads it into the
      global scope, which glibc searches first.
@@ -59,20 +65,20 @@ once its imports resolve. In LNReader's 30 libraries:
      `__gxx_personality_v0`) bind there. The first C++ exception then crashed inside libstdc++'s
      personality routine, which was given an LLVM libunwind context.
    - `SoLoaderHost` loads every library `RTLD_DEEPBIND` before the first load, so each looks in
-     its own dependencies (`libc++_shared.so`) first.
+     its own dependencies (`libc++_shared.so`) first. The stand-ins load plainly.
    - The JVM's own `System.load` afterwards finds the library loaded. It still runs `JNI_OnLoad`
      and finds `Java_` symbols.
 
-## Reproduce
+## Running it
 
 ```sh
-host-natives/bionic/build.sh /tmp/bionic/lib
-unzip -o -q app.apk 'lib/x86_64/*' -d /tmp/apk
-python3 host-natives/bionic/rewrite.py /tmp/bionic/lib/libc.so /tmp/bionic/lib /tmp/apk/lib/x86_64/*.so
-for f in /tmp/apk/lib/x86_64/*.so; do patchelf --set-rpath '$ORIGIN' /tmp/bionic/lib/$(basename $f); done
-android-simulator app.apk --java <JDK 21> --control stdio \
-  --jvm-opt -Djava.library.path=/tmp/bionic/lib --jvm-opt -Dcomposeai.simulator.bionic.dir=/tmp/bionic/lib
+host-natives/bionic/build.sh ~/.local/share/android-simulator/bionic
+ANDROID_SIMULATOR_BIONIC=~/.local/share/android-simulator/bionic android-simulator app.apk
 ```
+
+The readied libraries are cached under `~/.cache/composeai/host-natives/bionic/`. The route
+replaces host builds for that launch. It does nothing on another host, for an APK without
+x86_64 libraries, or with `-Djava.library.path` given.
 
 ## Compared with host builds
 
@@ -88,15 +94,13 @@ that ships x86_64 libraries, the day it ships.
 
 ## Not done
 
-- **Wiring.** The CLI should do the extraction, rewrite and RUNPATH itself, at launch and
-  cached by the APK's hash, and set the property only on Linux x86_64. Today this is the
-  manual steps above.
-  - `rewrite.py` and the RUNPATH change should move into the CLI (Kotlin), so no patchelf is
-    needed. RUNPATH needs a dynamic-section edit: the libraries have no spare entry to reuse.
-  - The stand-ins would ship as a host-natives release.
-- **Shim coverage.** It is what LNReader's libraries import. Another APK's imports, checked
-  against glibc and the shim at rewrite time, would show what is missing. They should be
-  reported rather than left to fail at first call. Candidates:
+- **Shipping the stand-ins.** They are built by hand today; they would ship as a host-natives
+  release, and the CLI would fetch them as it does host builds.
+- **Apps without SoLoader.** The libraries are loaded at the first SoLoader call. An app that
+  only calls `System.loadLibrary` would need the simulator to load them at startup instead.
+- **Shim coverage.** It is what LNReader's libraries import. What another APK imports and
+  neither defines is logged at launch. Behaviour that differs under the same name is not
+  caught. Candidates:
   - `pthread` static initializers other than the default (bionic's recursive-mutex
     initializer is not glibc's);
   - `getauxval` details;

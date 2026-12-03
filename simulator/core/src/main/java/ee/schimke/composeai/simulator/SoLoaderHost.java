@@ -83,15 +83,15 @@ public final class SoLoaderHost {
   }
 
   /**
-   * SPIKE: a directory of the APK's own (bionic) libraries readied for glibc
-   * (host-natives/bionic: rewrite.py's output beside build.sh's stand-ins), loaded in place of
-   * host builds. Every library in it is loaded RTLD_DEEPBIND before the first library is asked
+   * A directory of the APK's own (bionic) libraries readied for glibc beside
+   * host-natives/bionic/build.sh's stand-ins (the CLI's BionicLibraries), loaded in place of host
+   * builds. Every library in it is loaded RTLD_DEEPBIND before the first library is asked
    * for (libbionicloader.so explains why), so that later loads, the app's own {@code
    * System.loadLibrary} calls included, find them loaded.
    */
   public static final String BIONIC_DIR = "composeai.simulator.bionic.dir";
 
-  /** build.sh's stand-ins: loaded as dependencies, never deep-bound themselves. */
+  /** build.sh's stand-ins: loaded before what needs them, never deep-bound themselves. */
   private static final Set<String> BIONIC_STAND_INS =
       Set.of(
           "libc.so",
@@ -117,11 +117,28 @@ public final class SoLoaderHost {
     if (libs == null) return;
     java.util.Arrays.sort(libs);
     System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
-    for (File lib : libs) {
-      if (BIONIC_STAND_INS.contains(lib.getName())) continue;
-      String error = deepBind(lib.getAbsolutePath());
-      if (error != null) System.err.println("SoLoaderHost: " + error);
+    Set<String> visited = new HashSet<>();
+    for (File lib : libs) bindInOrder(lib, visited);
+  }
+
+  /**
+   * Loads [library]'s dependencies in the directory before it, as {@link #loadDependencies} does:
+   * the dynamic linker searches no directory of these, but takes a needed library that is already
+   * loaded by its name. Stand-ins load plainly; the APK's own libraries RTLD_DEEPBIND.
+   */
+  private static void bindInOrder(File library, Set<String> visited) {
+    if (!visited.add(library.getName())) return;
+    for (String needed : neededLibraries(library)) {
+      File dependency = new File(library.getParentFile(), needed);
+      if (dependency.isFile()) bindInOrder(dependency, visited);
     }
+    if (library.getName().equals("libbionicloader.so")) return;
+    if (BIONIC_STAND_INS.contains(library.getName())) {
+      System.load(library.getAbsolutePath());
+      return;
+    }
+    String error = deepBind(library.getAbsolutePath());
+    if (error != null) System.err.println("SoLoaderHost: " + error);
   }
 
   /** Paths loaded as some library's dependency. Guarded by {@link #LOADED}. */

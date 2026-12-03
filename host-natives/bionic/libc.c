@@ -1,8 +1,8 @@
 /*
  * libc.so for an APK's own (bionic) x86_64 libraries on a glibc host.
  *
- * glibc's dynamic linker loads an Android library as it is once its imports resolve. rewrite.py
- * clears the bionic symbol version (LIBC) from every import that means the same in both C
+ * glibc's dynamic linker loads an Android library as it is once its imports resolve. The CLI
+ * (BionicLibraries) clears the bionic symbol version (LIBC) from every import that means the same in both C
  * libraries, so those bind to glibc directly; the rest keep it, and bind here, where they are
  * defined at version LIBC. Those are what bionic has and glibc lacks (__errno, __sF, the
  * fortify checks bionic adds, its system properties), and what the two lay out or number
