@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.24.0](https://github.com/yschimke/android-simulator/compare/v0.23.0...v0.24.0) (2026-12-03)
+
+
+### Features
+
+* **service:** fill in missing startup screenshots from an idle host ([#281](https://github.com/yschimke/android-simulator/issues/281)) ([5309d8e](https://github.com/yschimke/android-simulator/commit/5309d8eaa7df8d78625c0e9884af9513866d2b6a))
+* **simulator:** run React Native apps through host builds (spike), and name framework blockers ([#279](https://github.com/yschimke/android-simulator/issues/279)) ([ed1e6af](https://github.com/yschimke/android-simulator/commit/ed1e6af2bc19af1b3623e6d9d2a1ad852e8a8dc2))
+
+
+### Bug Fixes
+
+* **simulator:** free a release APK's Guava from inert shadows, and keep crash headlines in diagnostics ([#282](https://github.com/yschimke/android-simulator/issues/282)) ([c75ca0c](https://github.com/yschimke/android-simulator/commit/c75ca0cf65f11148eda075a5a05e77fcbf8b05d9))
+
 ## [0.23.0](https://github.com/yschimke/android-simulator/compare/v0.22.0...v0.23.0) (2026-12-03)
 
 
