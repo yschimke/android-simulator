@@ -264,6 +264,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .tools[hidden],.display[hidden]{display:none}
 .display{display:inline-flex;gap:8px;align-items:center}
 .display label{display:inline-flex;gap:4px;align-items:center;color:var(--muted);font-size:12px}
+.display label[hidden]{display:none}
 #sim-record.on{color:#fff;background:#d93025;border-color:#d93025}
 .muted{color:var(--muted);font-size:12px}
 .stage{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px;margin-bottom:12px}
