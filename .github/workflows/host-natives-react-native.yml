@@ -1,0 +1,171 @@
+name: Host Natives React Native
+
+# Host builds of a React Native app's native libraries, kept for good: run it for an app's release
+# (its repository, the tag its APK was built from, and that APK), and it builds everything native
+# in the APK for Linux x86_64 (host-natives/react-native/build-app.sh), releases two archives, and
+# opens a PR adding them to host-natives/index.json:
+#
+# - host-natives-react-native-<rn>: React Native's own libraries, once per React Native version
+#   (a later app on the same version adds only its APK's build IDs);
+# - host-natives-react-native-<app>-<versionName>-<versionCode>: that app build's own (its native modules,
+#   libappmodules, its codegen libraries).
+#
+# Each library is indexed by the GNU build IDs of the APK's own copies (`buildIdOnly`), so any APK
+# ever run through here, old versions included, gets exactly its own host builds; nothing is
+# replaced, only added. A universal APK records every ABI's IDs; a split APK only its own.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: The app's GitHub repository (owner/name)
+        type: string
+        required: true
+      ref:
+        description: The tag (or commit) its APK was built from
+        type: string
+        required: true
+      apk:
+        description: The APK's https URL (a release asset), universal if there is one
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.repository }}@${{ inputs.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: app
+          persist-credentials: false
+
+      # 17 for the app's own Gradle build, 21 (last, so JAVA_HOME) for <jni.h>.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+
+      # Ubuntu 24.04's Boost is React Native's 1.83; clang 18 and its libc++ as on Android.
+      - name: Install the toolchain
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-18 lld-18 libc++-18-dev \
+            libc++abi-18-dev libunwind-18-dev libicu-dev libboost-dev ninja-build
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-18 100
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-18 100
+          sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-18 100
+          pipx install patchelf
+
+      - name: Download the APK
+        env:
+          APK: ${{ inputs.apk }}
+        run: |
+          case "$APK" in https://*) ;; *) echo "::error::the APK must be an https URL"; exit 1;; esac
+          curl -fsSL --proto '=https' -o app.apk "$APK"
+
+      - name: Build
+        run: |
+          APP_JAVA_HOME="$JAVA_HOME_17_X64" host-natives/react-native/build-app.sh \
+            app app.apk "$RUNNER_TEMP/work" dist
+          cat dist/react-native-index.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-natives-react-native
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: host-natives-react-native
+          path: dist
+
+      # Each archive's tag once: React Native's own is shared by every app on that version, so a
+      # later app's run finds it out and records only its APK's build IDs against it.
+      - name: Publish the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPOSITORY: ${{ inputs.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          for tag in $(jq -r '.libraries[].tag' dist/react-native-index.json | sort -u); do
+            archive="$(jq -r --arg t "$tag" '[.libraries[] | select(.tag == $t)][0].archive' dist/react-native-index.json)"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag is already published; recording against it"
+              gh release download "$tag" -p "$archive" -D published-check --clobber
+              sha="$(sha256sum "published-check/$archive" | cut -d' ' -f1)"
+              jq --arg t "$tag" --arg s "$sha" \
+                '.libraries |= map(if .tag == $t then .sha256 = $s else . end)' \
+                dist/react-native-index.json > dist/fragment.json
+              mv dist/fragment.json dist/react-native-index.json
+              continue
+            fi
+            echo "Host builds for \`$REPOSITORY@$REF\`'s React Native APK, built by \`host-natives-react-native.yml\` at $GITHUB_SHA. Found through \`host-natives/index.json\` once its index PR merges." > notes.md
+            gh release create "$tag" "dist/$archive" --target "$GITHUB_SHA" \
+              --title "$tag" --notes-file notes.md --prerelease --latest=false
+          done
+
+      - name: Open the index pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 host-natives/index.py add-react-native --fragment dist/react-native-index.json | tee added.txt
+          python3 host-natives/index.py check
+          if [ -z "$(git status --porcelain host-natives/index.json)" ]; then
+            echo "index.json is up to date"
+            exit 0
+          fi
+          branch="agent/host-natives-index-react-native-${GITHUB_RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add host-natives/index.json
+          git commit -q -m "chore: add React Native host builds to the index"
+          git push -u origin "$branch"
+          {
+            echo "Adds the React Native host builds just published to \`host-natives/index.json\`:"
+            echo
+            sed 's/^/- /' added.txt
+            echo
+            echo "Opened by \`host-natives-react-native.yml\`."
+          } > body.md
+          url="$(gh pr create --title "chore: add React Native host builds to the index" \
+            --body-file body.md --base main --head "$branch")"
+          number="${url##*/}"
+          gh workflow run ci.yml --ref "$branch" -f release_pr_checks=true
+          gh workflow run pr-title.yml --ref "$branch" -f pr="$number"
+          gh workflow run no-agent-attribution.yml --ref "$branch" -f pr="$number"
+          gh workflow run host-natives-index.yml --ref "$branch"

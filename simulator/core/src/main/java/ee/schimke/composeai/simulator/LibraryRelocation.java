@@ -151,6 +151,17 @@ public final class LibraryRelocation {
     PREFIX,
   };
 
+  /**
+   * An app class in a {@code java.*} package that the JDK does not have: ART defines it (a library
+   * declaring {@code package java.com.example} by mistake, as react-native-keyboard-controller
+   * does), the JVM refuses to ({@code SecurityException: Prohibited package name}), so it is always
+   * relocated, whatever else the analysis finds.
+   */
+  static boolean prohibited(String internalName) {
+    return internalName.startsWith("java/")
+        && ClassLoader.getSystemResource(internalName + ".class") == null;
+  }
+
   /** How many issues the summary names. */
   private static final int REPORTED_ISSUES = 20;
 
@@ -304,6 +315,13 @@ public final class LibraryRelocation {
         result.pinned = pinned.size();
         result.pinnedClasses.addAll(pinned);
         relocated = new Analysis(model, host, pinned, result).run();
+      }
+      relocated = new HashSet<>(relocated);
+      for (String name : model.classes.keySet()) {
+        if (prohibited(name)) {
+          relocated.add(pkg(name));
+          result.reasons.putIfAbsent(pkg(name), "the JVM defines no app class in java.*");
+        }
       }
       result.packages.addAll(relocated);
       if (!relocated.isEmpty()) {

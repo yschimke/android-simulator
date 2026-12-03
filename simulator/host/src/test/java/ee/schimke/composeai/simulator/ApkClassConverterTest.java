@@ -130,7 +130,9 @@ public class ApkClassConverterTest {
     byte[] base = plainClass("test/Base", "java/lang/Object", new String[] {"test/Api"});
     byte[] other = defaultIface("test/Other", "test/Api", 99);
     byte[] user = superCaller("test/User", "test/Base", new String[] {"test/Other"});
-    // With no superclass path to `Api`'s default, nothing can stand in: the call is left alone.
+    // With no superclass path to `Api`'s default, nothing can stand in: the call stays on `Api`,
+    // which becomes a direct superinterface (it is one already, through `Other`), so HotSpot runs
+    // it as ART does, reaching `Api`'s default past `Other`'s override.
     byte[] stuck = superCaller("test/Stuck", "java/lang/Object", new String[] {"test/Other"});
     ApkClassConverter.ClassHierarchy hierarchy = hierarchy(api, base, other, user, stuck);
 
@@ -140,10 +142,19 @@ public class ApkClassConverterTest {
 
     assertEquals("test/Base", calls(fixedUser, "value").get(0).owner);
     assertEquals("test/Api", calls(fixedStuck, "value").get(0).owner);
-    assertEquals(1, summary.interfaceCallsFixed);
+    assertEquals(
+        List.of("test/Other", "test/Api"),
+        List.of(new ClassReader(fixedStuck).getInterfaces()));
+    assertEquals(2, summary.interfaceCallsFixed);
     Map<String, byte[]> classes =
-        Map.of("test/Api", api, "test/Base", base, "test/Other", other, "test/User", fixedUser);
+        Map.of(
+            "test/Api", api,
+            "test/Base", base,
+            "test/Other", other,
+            "test/User", fixedUser,
+            "test/Stuck", fixedStuck);
     assertEquals(43, invoke(classes, "test.User"));
+    assertEquals(43, invoke(classes, "test.Stuck"));
   }
 
   @Test
@@ -389,6 +400,53 @@ public class ApkClassConverterTest {
             Opcodes.INVOKESTATIC
                 + " java/time/ZonedDateTime.now(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;"),
         calls);
+  }
+
+  @Test
+  public void soLoaderLoadsGoThroughTheHostWhateverR8NamedThem() throws Exception {
+    // A release APK's SoLoader.loadLibrary(String) is t, loadLibrary(String, int) u: matched by
+    // shape, their bodies become SoLoaderHost.loadLibrary; a private (String, int)boolean is not.
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(
+        Opcodes.V1_8, Opcodes.ACC_PUBLIC, "com/facebook/soloader/SoLoader", null,
+        "java/lang/Object", null);
+    for (String[] m :
+        new String[][] {
+          {"t", "(Ljava/lang/String;)Z", "public"},
+          {"u", "(Ljava/lang/String;I)Z", "public"},
+          {"y", "(Ljava/lang/String;I)Z", "private"},
+        }) {
+      int access =
+          Opcodes.ACC_STATIC
+              | ("public".equals(m[2]) ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE);
+      MethodVisitor mv = writer.visitMethod(access, m[0], m[1], null, null);
+      mv.visitCode();
+      mv.visitInsn(Opcodes.ICONST_1);
+      mv.visitInsn(Opcodes.IRETURN);
+      mv.visitMaxs(1, 2);
+      mv.visitEnd();
+    }
+    writer.visitEnd();
+    byte[] soLoader = writer.toByteArray();
+
+    ClassNode node = new ClassNode();
+    new ClassReader(
+            ApkClassConverter.rewrite(
+                soLoader, hierarchy(soLoader), new ApkClassConverter.Summary()))
+        .accept(node, 0);
+    java.util.Map<String, List<String>> calls = new java.util.TreeMap<>();
+    for (String name : List.of("t", "u", "y")) {
+      List<String> found = new ArrayList<>();
+      for (org.objectweb.asm.tree.AbstractInsnNode insn : method(node, name).instructions) {
+        if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+          found.add(call.owner + "." + call.name + call.desc);
+        }
+      }
+      calls.put(name, found);
+    }
+    String host = "ee/schimke/composeai/simulator/SoLoaderHost.loadLibrary(Ljava/lang/String;I)Z";
+    assertEquals(
+        java.util.Map.of("t", List.of(host), "u", List.of(host), "y", List.of()), calls);
   }
 
   @Test
