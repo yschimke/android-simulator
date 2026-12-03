@@ -130,7 +130,9 @@ public class ApkClassConverterTest {
     byte[] base = plainClass("test/Base", "java/lang/Object", new String[] {"test/Api"});
     byte[] other = defaultIface("test/Other", "test/Api", 99);
     byte[] user = superCaller("test/User", "test/Base", new String[] {"test/Other"});
-    // With no superclass path to `Api`'s default, nothing can stand in: the call is left alone.
+    // With no superclass path to `Api`'s default, nothing can stand in: the call stays on `Api`,
+    // which becomes a direct superinterface (it is one already, through `Other`), so HotSpot runs
+    // it as ART does, reaching `Api`'s default past `Other`'s override.
     byte[] stuck = superCaller("test/Stuck", "java/lang/Object", new String[] {"test/Other"});
     ApkClassConverter.ClassHierarchy hierarchy = hierarchy(api, base, other, user, stuck);
 
@@ -140,10 +142,19 @@ public class ApkClassConverterTest {
 
     assertEquals("test/Base", calls(fixedUser, "value").get(0).owner);
     assertEquals("test/Api", calls(fixedStuck, "value").get(0).owner);
-    assertEquals(1, summary.interfaceCallsFixed);
+    assertEquals(
+        List.of("test/Other", "test/Api"),
+        List.of(new ClassReader(fixedStuck).getInterfaces()));
+    assertEquals(2, summary.interfaceCallsFixed);
     Map<String, byte[]> classes =
-        Map.of("test/Api", api, "test/Base", base, "test/Other", other, "test/User", fixedUser);
+        Map.of(
+            "test/Api", api,
+            "test/Base", base,
+            "test/Other", other,
+            "test/User", fixedUser,
+            "test/Stuck", fixedStuck);
     assertEquals(43, invoke(classes, "test.User"));
+    assertEquals(43, invoke(classes, "test.Stuck"));
   }
 
   @Test

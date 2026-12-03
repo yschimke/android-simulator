@@ -2066,6 +2066,87 @@ public final class ApkClassConverter {
         && "()Ljava/time/ZonedDateTime;".equals(descriptor);
   }
 
+  /**
+   * Where a {@code super} call to [owner]'s default method must point for HotSpot, or null if it
+   * already may (or no direct supertype can stand in). The JVM accepts an {@code invokespecial} of
+   * an interface method only from a class that implements that interface directly; dex's {@code
+   * invoke-super} has no such rule, and R8's member rebinding writes the interface that declares the
+   * method rather than the supertype the source named (an {@code AbstractMap} subclass's {@code
+   * super.getOrDefault} becomes {@code Map.getOrDefault}). The call is pointed at the superclass or
+   * a direct superinterface whose resolution of [method] selects the same declaration as [owner]'s,
+   * so the same code runs: a supertype that merely extends [owner] is not enough, since another
+   * path to it may override the method. Where none can, {@link #superCallInterfaces} makes [owner]
+   * a direct superinterface instead.
+   */
+  static String superCallTarget(
+      ClassHierarchy hierarchy,
+      String superInternalName,
+      String[] directInterfaces,
+      String owner,
+      String method) {
+    for (String direct : directInterfaces) {
+      if (direct.equals(owner)) return null;
+    }
+    String declaration = hierarchy.resolve(owner, method);
+    if (declaration == null) return null;
+    if (superInternalName != null
+        && !"java/lang/Object".equals(superInternalName)
+        && hierarchy.isSubtypeOf(superInternalName, owner)
+        && declaration.equals(hierarchy.resolve(superInternalName, method))) {
+      return superInternalName;
+    }
+    for (String direct : directInterfaces) {
+      if (hierarchy.isSubtypeOf(direct, owner)
+          && declaration.equals(hierarchy.resolve(direct, method))) {
+        return direct;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Interfaces [reader]'s class calls a default method of with {@code invoke-super} but implements
+   * only through a supertype, where no direct supertype resolves the method to the same
+   * declaration ({@link #superCallTarget}): R8 wrote {@code invoke-super P.m} for a call that must
+   * reach P's default past a superclass that overrides it (React Native's {@code RootViewManager}
+   * past {@code ViewGroupManager}'s {@code removeAllViews}), which ART runs as written. Listing P
+   * among the class's direct interfaces changes nothing else, as it implements P already, and makes
+   * the {@code invokespecial} legal for HotSpot with ART's meaning.
+   */
+  static List<String> superCallInterfaces(ClassReader reader, ClassHierarchy hierarchy) {
+    String name = reader.getClassName();
+    String superName = reader.getSuperName();
+    String[] interfaces = reader.getInterfaces();
+    Set<String> needed = new LinkedHashSet<>();
+    reader.accept(
+        new ClassVisitor(Opcodes.ASM9) {
+          @Override
+          public MethodVisitor visitMethod(
+              int access, String method, String desc, String signature, String[] exceptions) {
+            return new MethodVisitor(Opcodes.ASM9) {
+              @Override
+              public void visitMethodInsn(
+                  int opcode, String owner, String called, String descriptor, boolean itf) {
+                if (opcode != Opcodes.INVOKESPECIAL
+                    || "<init>".equals(called)
+                    || owner.equals(name)
+                    || !(itf || hierarchy.isInterface(owner))
+                    || Arrays.asList(interfaces).contains(owner)
+                    || !hierarchy.isSubtypeOf(name, owner)) {
+                  return;
+                }
+                if (superCallTarget(hierarchy, superName, interfaces, owner, called + descriptor)
+                    == null) {
+                  needed.add(owner);
+                }
+              }
+            };
+          }
+        },
+        ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+    return new ArrayList<>(needed);
+  }
+
   private static byte[] rewrite(
       byte[] bytes,
       Set<String> synthesizedInits,
@@ -2073,6 +2154,7 @@ public final class ApkClassConverter {
       int compute,
       int[] fixed) {
     ClassReader reader = new ClassReader(bytes);
+    List<String> superCallInterfaces = superCallInterfaces(reader, hierarchy);
     ClassWriter writer =
         new ClassWriter(compute) {
           @Override
@@ -2099,6 +2181,13 @@ public final class ApkClassConverter {
               String[] interfaces) {
             this.className = name;
             this.superInternalName = superName;
+            if (!superCallInterfaces.isEmpty()) {
+              List<String> all =
+                  new ArrayList<>(Arrays.asList(interfaces != null ? interfaces : new String[0]));
+              all.addAll(superCallInterfaces);
+              interfaces = all.toArray(new String[0]);
+              fixed[0] += superCallInterfaces.size();
+            }
             this.directInterfaces = interfaces != null ? interfaces : new String[0];
             // Frames need class file version 50+; dex2jar may write older.
             super.visit(
@@ -2192,7 +2281,9 @@ public final class ApkClassConverter {
                   fixed[0]++;
                 }
                 if (opcode == Opcodes.INVOKESPECIAL && itf && !"<init>".equals(method)) {
-                  String target = superCallTarget(owner, method + descriptor);
+                  String target =
+                      superCallTarget(
+                          hierarchy, superInternalName, directInterfaces, owner, method + descriptor);
                   if (target != null) {
                     fixed[0]++;
                     super.visitMethodInsn(
@@ -2203,38 +2294,6 @@ public final class ApkClassConverter {
                 super.visitMethodInsn(opcode, owner, method, descriptor, itf);
               }
 
-              /**
-               * Where a {@code super} call to [owner]'s default method must point for HotSpot, or
-               * null if it already may (or no direct supertype can stand in). The JVM accepts an
-               * {@code invokespecial} of an interface method only from a class that implements
-               * that interface directly; dex's {@code invoke-super} has no such rule, and R8's
-               * member rebinding writes the interface that declares the method rather than the
-               * supertype the source named (an {@code AbstractMap} subclass's {@code
-               * super.getOrDefault} becomes {@code Map.getOrDefault}). The call is pointed at the
-               * superclass or a direct superinterface whose resolution of [method] selects the
-               * same declaration as [owner]'s, so the same code runs: a supertype that merely
-               * extends [owner] is not enough, since another path to it may override the method.
-               */
-              private String superCallTarget(String owner, String method) {
-                for (String direct : directInterfaces) {
-                  if (direct.equals(owner)) return null;
-                }
-                String declaration = hierarchy.resolve(owner, method);
-                if (declaration == null) return null;
-                if (superInternalName != null
-                    && !"java/lang/Object".equals(superInternalName)
-                    && hierarchy.isSubtypeOf(superInternalName, owner)
-                    && declaration.equals(hierarchy.resolve(superInternalName, method))) {
-                  return superInternalName;
-                }
-                for (String direct : directInterfaces) {
-                  if (hierarchy.isSubtypeOf(direct, owner)
-                      && declaration.equals(hierarchy.resolve(direct, method))) {
-                    return direct;
-                  }
-                }
-                return null;
-              }
             };
           }
 
