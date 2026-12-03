@@ -476,7 +476,7 @@ def add_react_native(index: dict, fragment: dict) -> list[str]:
     from before patterns, which matches `library` alone, never serves it to an app it was not built
     for) and `buildIdOnly`: only an APK whose copy has one of a build's IDs gets it, since React
     Native's libraries and an app's own share C++ types. A build is React Native's version for its
-    own libraries, the same for every app on it, and `<rn>-<app>.<version>` for an app's; a
+    own libraries, the same for every app on it, and `<rn>-<app>.<versionCode>` for an app's; a
     library its APK carries without a build ID cannot be matched, so is left out."""
     added = []
     platform = fragment["platform"]

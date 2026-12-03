@@ -143,6 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 host-natives/index.py add-react-native --fragment dist/react-native-index.json | tee added.txt
+          python3 host-natives/index.py check
           if [ -z "$(git status --porcelain host-natives/index.json)" ]; then
             echo "index.json is up to date"
             exit 0

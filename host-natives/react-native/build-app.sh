@@ -54,6 +54,7 @@ aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
 badging="$("$aapt2" dump badging "$apk" | head -1)"
 app_id="$(sed -n "s/.* name='\([^']*\)'.*/\1/p" <<<"$badging")"
 app_version="$(sed -n "s/.* versionName='\([^']*\)'.*/\1/p" <<<"$badging")"
+app_version_code="$(sed -n "s/.* versionCode='\([^']*\)'.*/\1/p" <<<"$badging")"
 rn_version="$(node -p "require('$app/node_modules/react-native/package.json').version")"
 python3 "$here/package.py" "$work" --apk "$apk" --react-native "$rn_version" --app "$app_id" \
-  --app-version "$app_version" --out "$dist"
+  --app-version "$app_version" --app-version-code "$app_version_code" --out "$dist"

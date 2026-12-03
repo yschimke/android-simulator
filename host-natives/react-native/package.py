@@ -2,7 +2,7 @@
 and for host-natives/index.json.
 
     package.py <work> --apk <apk>... --react-native <version> --app <applicationId>
-               --app-version <version> --out <dist>
+               --app-version <versionName> --app-version-code <versionCode> --out <dist>
 
 Two archives, so what is shared is kept once and what is the app's own is kept per app version:
 
@@ -83,6 +83,7 @@ def main() -> None:
     p.add_argument("--react-native", required=True)
     p.add_argument("--app", required=True)
     p.add_argument("--app-version", required=True)
+    p.add_argument("--app-version-code", required=True, type=int)
     p.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
 
@@ -97,7 +98,10 @@ def main() -> None:
     if missing:
         print(f"no host build of {', '.join(missing)} (the APK's)", file=sys.stderr)
 
-    rn, app = a.react_native, f"{a.app}-{a.app_version}"
+    # The versionName may hold anything (`1.0.0-beta.1`, `2.0 (beta)`): only [\w.-] goes in a
+    # tag or file name, and the index's build version takes the versionCode, which is numeric and
+    # unique per release.
+    rn, app = a.react_native, f"{a.app}-{re.sub(r'[^\w.-]', '_', a.app_version)}"
     archives = {
         "core": (f"host-natives-react-native-{rn}", f"host-natives-react-native-{rn}-{PLATFORM}.tar.gz"),
         "app": (f"host-natives-react-native-{app}", f"host-natives-react-native-{app}-{PLATFORM}.tar.gz"),
@@ -124,7 +128,7 @@ def main() -> None:
         libraries.append(
             {
                 "library": name,
-                "version": rn if kind == "core" else f"{rn}-{a.app}.{a.app_version}",
+                "version": rn if kind == "core" else f"{rn}-{a.app}.{a.app_version_code}",
                 "tag": tag,
                 "archive": archive,
                 "sha256": sha[kind],
@@ -137,6 +141,7 @@ def main() -> None:
         "reactNative": rn,
         "app": a.app,
         "appVersion": a.app_version,
+        "appVersionCode": a.app_version_code,
         "platform": PLATFORM,
         "libraries": libraries,
     }
