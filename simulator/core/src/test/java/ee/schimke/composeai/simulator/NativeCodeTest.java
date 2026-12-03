@@ -16,5 +16,18 @@ public class NativeCodeTest {
     assertTrue(message.contains("androidx.graphics.path"));
     assertTrue(message.contains("bionic"));
     assertNull(NativeCode.find(new RuntimeException("other")));
+    assertTrue(!message.contains("React Native"));
+  }
+
+  @Test
+  public void namesTheFrameworkWhoseEngineFailedToLoad() {
+    String message =
+        NativeCode.explain(
+            new UnsatisfiedLinkError("couldn't find DSO to load: libreactnative.so"));
+    assertTrue(message, message.contains("This is a React Native app"));
+    assertSame("Flutter", NativeCode.framework("no flutter in java.library.path: \"flutter\""));
+    assertSame("Unity", NativeCode.framework("dlopen failed: libunity.so"));
+    assertNull(NativeCode.framework("no sqlcipher in java.library.path"));
+    assertNull(NativeCode.framework(null));
   }
 }

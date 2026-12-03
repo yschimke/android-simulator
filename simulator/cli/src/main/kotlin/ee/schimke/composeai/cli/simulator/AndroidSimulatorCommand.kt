@@ -1298,7 +1298,8 @@ class AndroidSimulatorCommand(
           }) +
             (System.getenv(JVM_OPTIONS_ENV)?.trim()?.split(Regex("\\s+"))?.filter {
               it.isNotEmpty()
-            } ?: emptyList()),
+            } ?: emptyList()) +
+            args.flagValuesAll("--jvm-opt"),
         properties =
           themeFromWatchfaceProp +
             (desktopFrames?.let(DesktopLaunch::properties) ?: emptyMap()) +

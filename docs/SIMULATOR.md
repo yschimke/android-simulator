@@ -58,6 +58,18 @@ It needs Java 21+ for the simulator JVM (`--java <jdk>`, or `COMPOSE_PREVIEW_SIM
 CLI itself still runs on 17) and an Android SDK platform's `android.jar` (`ANDROID_HOME`, or
 `local.properties` `sdk.dir`).
 
+## The simulator, an emulator or a device
+
+| Use | When |
+| --- | --- |
+| **The simulator** | An agent or CI needs a Compose or View app running in seconds, with no KVM, GPU or emulator image: in a cloud sandbox, a container, a laptop on battery. Scripted device state (a paired watch, Bluetooth peripherals, network modes, permissions, Play services answers, Firebase) and checks that read the hierarchy and take screenshots. |
+| **An emulator** | Pixel-exact rendering, GPU, camera or media pipelines, native code with no [host build](#constraints), React Native, Flutter or Unity apps (`--blockers` names them), real Play services, or behaviour the system enforces (Doze, process death, recents). |
+| **A device** | Performance, sensors, radios, push delivery, and anything the hardware decides. |
+
+The simulator is not an emulator: it runs the app's classes on the host JVM over Robolectric's
+Android, with the system around them simulated. What that leaves out is in
+[Constraints](#constraints).
+
 ## What Robolectric already has
 
 Robolectric ships the window half itself: the `simulator` module (beta since 4.15, on both
@@ -3201,7 +3213,8 @@ into `~/.cache/composeai/simulator/sandbox-runtime/` (about 6 s; its log is `war
 there), and every sandboxed launch after binds that copy in read-only. An app cannot change what
 the next app reads. A different simulator build or SDK warms a new copy.
 
-`--blockers` lists what the APK uses that the simulator cannot run, and exits: native libraries
+`--blockers` lists what the APK uses that the simulator cannot run, and exits: a framework whose
+engine is the app (React Native, Flutter, Unity; `kind` `framework`, listed first), native libraries
 with no desktop build, and the Google Play services and Play APIs it calls, each `unavailable`,
 `degrades` (the app's own fallback takes over: a crash reporter's NDK half, ads) or `simulated`.
 `--desktop` prints the same before the window opens, the window's status line names the

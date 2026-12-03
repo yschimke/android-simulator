@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.shadows.ShadowDisplayControlLock;
 import ee.schimke.composeai.simulator.shadows.ShadowDisplayOffloadManager;
+import ee.schimke.composeai.simulator.shadows.ShadowSoLoader;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleApiAvailability;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowGooglePlayServicesUtilLight;
 import ee.schimke.composeai.simulator.shadows.ShadowLocalStorage;
@@ -301,6 +302,14 @@ public final class SimulatorSandbox {
             String.class,
             SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowToast"),
         ClassParameter.from(boolean.class, false));
+    // React Native's SoLoader, loading through java.library.path (see ShadowSoLoader).
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, ShadowSoLoader.SO_LOADER),
+        ClassParameter.from(
+            String.class, SimulatorSandbox.class.getPackageName() + ".shadows.ShadowSoLoader"),
+        ClassParameter.from(boolean.class, false));
     // Wear SDK API version and global status bar settings (instrumented under com.google.wear.).
     ReflectionHelpers.callInstanceMethod(
         shadows,
@@ -528,6 +537,7 @@ public final class SimulatorSandbox {
     if (pluginContributions != null) {
       pluginContributions.applyInstrumentation(builder);
     }
+    builder.addInstrumentedClass(ShadowSoLoader.SO_LOADER);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);

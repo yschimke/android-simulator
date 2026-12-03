@@ -20,9 +20,29 @@ final class NativeCode {
 
   /** One line naming the library and why the simulator cannot load it. */
   static String explain(UnsatisfiedLinkError error) {
+    String message = error.getMessage();
+    String framework = framework(message);
     return "compose-preview launch: cannot load Android native code ("
-        + error.getMessage()
-        + "). The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so).";
+        + message
+        + "). The simulator runs on the host JVM and cannot load an APK's bionic libraries (.so)."
+        + (framework == null
+            ? ""
+            : " This is a " + framework + " app, whose UI comes from that native engine.");
+  }
+
+  /**
+   * The framework whose engine [message] names, or null: the apps whose UI is native code
+   * (design/SIMULATOR_NATIVE_LIBRARIES.md), as {@code ApkBlockers} finds them before a launch.
+   */
+  static String framework(String message) {
+    if (message == null) return null;
+    String m = message.toLowerCase(java.util.Locale.ROOT);
+    if (m.contains("reactnative") || m.contains("hermes") || m.contains("fbjni")) {
+      return "React Native";
+    }
+    if (m.contains("libflutter") || m.contains("\"flutter\"")) return "Flutter";
+    if (m.contains("libunity") || m.contains("il2cpp")) return "Unity";
+    return null;
   }
 
   /**

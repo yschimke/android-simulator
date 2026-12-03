@@ -1,0 +1,114 @@
+package ee.schimke.composeai.simulator.shadows;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import com.facebook.soloader.SoLoader;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+public class ShadowSoLoaderTest {
+
+  @Before
+  public void hostLibraryLoaded() {
+    // The physical library every merged_* name maps to, as if already on java.library.path.
+    synchronized (ShadowSoLoader.LOADED) {
+      ShadowSoLoader.LOADED.add(Mapping.HOST_LIBRARY);
+    }
+  }
+
+  @After
+  public void noMapping() {
+    SoLoader.externalSoMapping = null;
+  }
+
+  @Test
+  public void aMissingLibraryIsAPlainLinkErrorNamingIt() {
+    UnsatisfiedLinkError error =
+        assertThrows(
+            UnsatisfiedLinkError.class,
+            () -> ShadowSoLoader.loadLibrary("no_such_simulator_test_library"));
+    assertTrue(error.getMessage(), error.getMessage().contains("no_such_simulator_test_library"));
+  }
+
+  @Test
+  public void aFailedLoadIsTriedAgainNextTime() {
+    // Not recorded as loaded: a host build provisioned later (or a retry) is still loaded.
+    for (int i = 0; i < 2; i++) {
+      assertThrows(
+          UnsatisfiedLinkError.class,
+          () -> ShadowSoLoader.loadLibrary("no_such_simulator_test_library", 0));
+    }
+  }
+
+  @Test
+  public void aMergedLibrarysInitializerRunsOncePerName() throws Exception {
+    Mapping mapping = new Mapping();
+    SoLoader.externalSoMapping = mapping;
+    ExecutorService pool = Executors.newFixedThreadPool(8);
+    CountDownLatch start = new CountDownLatch(1);
+    List<Future<Boolean>> loads = new ArrayList<>();
+    for (int i = 0; i < 16; i++) {
+      String name = i % 2 == 0 ? "merged_one" : "merged_two";
+      loads.add(
+          pool.submit(
+              () -> {
+                start.await();
+                return ShadowSoLoader.loadLibrary(name);
+              }));
+    }
+    start.countDown();
+    int did = 0;
+    for (Future<Boolean> load : loads) if (load.get(30, TimeUnit.SECONDS)) did++;
+    pool.shutdown();
+
+    assertEquals(2, did);
+    List<String> calls = new ArrayList<>(mapping.initialized);
+    Collections.sort(calls);
+    assertEquals(List.of("merged_one", "merged_two"), calls);
+    assertFalse(ShadowSoLoader.loadLibrary("merged_one"));
+  }
+
+  @Test
+  public void aFailedInitializerIsRunAgainNextTime() {
+    Mapping mapping = new Mapping();
+    mapping.failures = 1;
+    SoLoader.externalSoMapping = mapping;
+    assertThrows(IllegalStateException.class, () -> ShadowSoLoader.loadLibrary("merged_flaky"));
+    assertTrue(ShadowSoLoader.loadLibrary("merged_flaky"));
+    assertFalse(ShadowSoLoader.loadLibrary("merged_flaky"));
+    assertEquals(List.of("merged_flaky", "merged_flaky"), mapping.initialized);
+  }
+
+  /** Like React Native's ExternalSoMapping: every merged_* name lives in one host library. */
+  public static final class Mapping {
+    static final String HOST_LIBRARY = "simulator_test_merged_host";
+
+    final List<String> initialized = Collections.synchronizedList(new ArrayList<>());
+    volatile int failures;
+
+    public String mapLibName(String name) {
+      return name.startsWith("merged_") ? HOST_LIBRARY : name;
+    }
+
+    public void invokeJniOnload(String name) throws InterruptedException {
+      initialized.add(name);
+      Thread.sleep(20); // A slow initializer, so concurrent callers overlap if not serialized.
+      if (failures > 0) {
+        failures--;
+        throw new IllegalStateException("initializer failed");
+      }
+    }
+  }
+}
