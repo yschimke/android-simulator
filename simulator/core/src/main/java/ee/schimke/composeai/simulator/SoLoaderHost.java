@@ -85,8 +85,9 @@ public final class SoLoaderHost {
   /**
    * A directory of the APK's own (bionic) libraries readied for glibc beside
    * host-natives/bionic/build.sh's stand-ins (the CLI's BionicLibraries), loaded in place of host
-   * builds. Every library in it is loaded RTLD_DEEPBIND before the first library is asked
-   * for (libbionicloader.so explains why), so that later loads, the app's own {@code
+   * builds. Every library in it is loaded RTLD_DEEPBIND when the app starts ({@link
+   * #preloadBionic}), or else before the first library is asked for (libbionicloader.so explains
+   * why), so that later loads, the app's own {@code
    * System.loadLibrary} calls included, find them loaded.
    */
   public static final String BIONIC_DIR = "composeai.simulator.bionic.dir";
@@ -107,6 +108,16 @@ public final class SoLoaderHost {
 
   /** Loads [path] RTLD_DEEPBIND; null, or what dlopen said went wrong. */
   private static native String deepBind(String path);
+
+  /**
+   * Loads {@link #BIONIC_DIR}'s libraries now, if it is set: before the app starts, so that an app
+   * which calls {@code System.loadLibrary} itself, not through SoLoader, finds them loaded. Once.
+   */
+  public static void preloadBionic() {
+    synchronized (LOADED) {
+      deepBindBionic();
+    }
+  }
 
   private static void deepBindBionic() {
     if (bionicBound) return;

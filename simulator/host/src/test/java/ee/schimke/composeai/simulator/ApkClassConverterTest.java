@@ -495,6 +495,49 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aStringTooLongForTheConstantPoolIsBuiltInAMethodThatVerifies() throws Exception {
+    // Expo Go's kernel manifest: a 73,751-character const-string in an instance method whose
+    // registers hold a boolean and references around it. dex2jar splits it into StringBuilder
+    // appends, and its length went into a register the JVM's verifier saw as a reference.
+    String chunk = "x".repeat(70_000);
+    String holder =
+        """
+        .class public Lapp/Holder;
+        .super Ljava/lang/Object;
+        .method public constructor <init>()V
+          .registers 1
+          invoke-direct { p0 }, Ljava/lang/Object;-><init>()V
+          return-void
+        .end method
+        .method public length(Z)I
+          .registers 5
+          const/4 v1, 1
+          if-eqz p1, :short
+          const-string v0, "%s"
+          goto :done
+          :short
+          const-string v0, "short"
+          :done
+          invoke-virtual { v0 }, Ljava/lang/String;->length()I
+          move-result v0
+          add-int v0, v0, v1
+          invoke-virtual { p0 }, Ljava/lang/Object;->hashCode()I
+          return v0
+        .end method
+        """
+            .formatted(chunk);
+    Path jar = temp.getRoot().toPath().resolve("long.jar");
+    ApkClassConverter.convert(apk("long.apk", holder), jar, emptyJar(), null);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null)) {
+      Class<?> type = loader.loadClass("app.Holder");
+      Object instance = type.getConstructor().newInstance();
+      java.lang.reflect.Method length = type.getMethod("length", boolean.class);
+      assertEquals(70_001, length.invoke(instance, true));
+      assertEquals(6, length.invoke(instance, false));
+    }
+  }
+
+  @Test
   public void aRebuiltApkReusesTheClassesThatDidNotChange() throws Exception {
     Path platform = emptyJar();
     String greeter =

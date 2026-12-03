@@ -1131,6 +1131,39 @@ public final class ApkClassConverter {
       }
     }
 
+    /** The current class's strings too long for a constant, by their placeholders. */
+    private final Map<String, String> longStrings = new HashMap<>();
+
+    /**
+     * Before dex2jar's own fix for them, which {@code Dex2Asm.convertClass} applies to each
+     * method, puts {@link LongStrings} placeholders in place of the too-long strings.
+     */
+    @Override
+    public void convertClass(
+        int dexVersion,
+        DexClassNode classNode,
+        ClassVisitorFactory cvf,
+        Map<String, com.googlecode.d2j.dex.Dex2Asm.Clz> classes) {
+      Map<DexMethodNode, List<com.googlecode.d2j.node.insn.DexStmtNode>> originals =
+          new IdentityHashMap<>();
+      if (classNode.methods != null) {
+        for (DexMethodNode method : classNode.methods) {
+          if (method.codeNode == null || method.codeNode.stmts == null) continue;
+          List<com.googlecode.d2j.node.insn.DexStmtNode> shortened =
+              LongStrings.shorten(method.codeNode.stmts, longStrings);
+          if (shortened == null) continue;
+          originals.put(method, method.codeNode.stmts);
+          method.codeNode.stmts = shortened;
+        }
+      }
+      try {
+        super.convertClass(dexVersion, classNode, cvf, classes);
+      } finally {
+        originals.forEach((method, stmts) -> method.codeNode.stmts = stmts);
+        longStrings.clear();
+      }
+    }
+
     private static boolean isReturnOp(com.googlecode.d2j.reader.Op op) {
       return op == com.googlecode.d2j.reader.Op.RETURN_VOID
           || op == com.googlecode.d2j.reader.Op.RETURN
@@ -1383,7 +1416,11 @@ public final class ApkClassConverter {
         int access = Opcodes.ACC_PUBLIC | (irMethod.isStatic ? Opcodes.ACC_STATIC : 0);
         MethodVisitor pmv = probe.visitMethod(access, "m", desc.toString(), null, null);
         pmv.visitCode();
-        new IR2JConverter().clzCtx(clzCtx).ir(irMethod).asm(pmv).convert();
+        new IR2JConverter()
+            .clzCtx(clzCtx)
+            .ir(irMethod)
+            .asm(LongStrings.restore(pmv, longStrings))
+            .convert();
         pmv.visitMaxs(-1, -1);
         pmv.visitEnd();
         probe.visitEnd();
@@ -1392,8 +1429,103 @@ public final class ApkClassConverter {
           validateBytecodeReadable(probeBytes);
         }
       }
-      new IR2JConverter().clzCtx(clzCtx).ir(irMethod).asm(mv).convert();
+      new IR2JConverter()
+          .clzCtx(clzCtx)
+          .ir(irMethod)
+          .asm(LongStrings.restore(mv, longStrings))
+          .convert();
     }
+  }
+
+  /**
+   * String constants too long for a class file's constant pool (65,535 bytes of modified UTF-8),
+   * such as Expo Go's embedded kernel manifest. dex2jar's own fix ({@code
+   * DexFix.fixTooLongStringConstant}) rebuilds one with {@code StringBuilder} code in registers it
+   * adds past the method's last, which dex2jar then takes as the parameters' and types wrongly
+   * ({@code Can't merge I and L}, or an {@code int} stored as a reference and a {@code VerifyError}).
+   * Instead [shorten] puts a placeholder in the dex code, and [restore] builds the string on the
+   * operand stack where the placeholder is loaded, so no register is needed.
+   */
+  static final class LongStrings {
+    private static final String PLACEHOLDER = "\uFFFF__composeai_long_string__";
+
+    /** Chars per appended piece: at most 3 bytes each, so a piece always fits a constant. */
+    static final int PIECE = 16_383;
+
+    /**
+     * [stmts] with each too-long {@code const-string} loading a placeholder instead, recorded in
+     * [strings]; or null when there is none.
+     */
+    static List<com.googlecode.d2j.node.insn.DexStmtNode> shorten(
+        List<com.googlecode.d2j.node.insn.DexStmtNode> stmts, Map<String, String> strings) {
+      List<com.googlecode.d2j.node.insn.DexStmtNode> out = null;
+      for (int i = 0; i < stmts.size(); i++) {
+        com.googlecode.d2j.node.insn.DexStmtNode stmt = stmts.get(i);
+        if (stmt instanceof com.googlecode.d2j.node.insn.ConstStmtNode constant
+            && constant.value instanceof String value
+            && tooLong(value)) {
+          if (out == null) out = new ArrayList<>(stmts);
+          String placeholder = PLACEHOLDER + strings.size();
+          strings.put(placeholder, value);
+          out.set(
+              i, new com.googlecode.d2j.node.insn.ConstStmtNode(stmt.op, constant.a, placeholder));
+        }
+      }
+      return out;
+    }
+
+    /**
+     * Whether [value] is too long for a constant, or for dex2jar's fix: over 32,767 chars, or over
+     * 65,535 bytes of modified UTF-8.
+     */
+    static boolean tooLong(String value) {
+      if (value.length() > 32_767) return true;
+      if (value.length() <= 65_535 / 3) return false;
+      long bytes = 0;
+      for (int i = 0; i < value.length(); i++) {
+        char c = value.charAt(i);
+        bytes += c != 0 && c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
+      }
+      return bytes > 65_535;
+    }
+
+    /**
+     * [mv], building each placeholder in [strings] as {@code new StringBuilder().append(piece)
+     * ....toString().intern()}: interned, as the constant would have been.
+     */
+    static MethodVisitor restore(MethodVisitor mv, Map<String, String> strings) {
+      if (strings.isEmpty()) return mv;
+      return new MethodVisitor(Opcodes.ASM9, mv) {
+        @Override
+        public void visitLdcInsn(Object value) {
+          String string = value instanceof String key ? strings.get(key) : null;
+          if (string == null) {
+            super.visitLdcInsn(value);
+            return;
+          }
+          String builder = "java/lang/StringBuilder";
+          super.visitTypeInsn(Opcodes.NEW, builder);
+          super.visitInsn(Opcodes.DUP);
+          super.visitLdcInsn(string.length());
+          super.visitMethodInsn(Opcodes.INVOKESPECIAL, builder, "<init>", "(I)V", false);
+          for (int at = 0; at < string.length(); at += PIECE) {
+            super.visitLdcInsn(string.substring(at, Math.min(string.length(), at + PIECE)));
+            super.visitMethodInsn(
+                Opcodes.INVOKEVIRTUAL,
+                builder,
+                "append",
+                "(Ljava/lang/String;)L" + builder + ";",
+                false);
+          }
+          super.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, builder, "toString", "()Ljava/lang/String;", false);
+          super.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, "java/lang/String", "intern", "()Ljava/lang/String;", false);
+        }
+      };
+    }
+
+    private LongStrings() {}
   }
 
   /**
