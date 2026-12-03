@@ -516,6 +516,7 @@ jobs:
           SHA256_SHORT: ${{ steps.upload.outputs.sha256_short }}
           VISIBILITY: ${{ steps.upload.outputs.visibility }}
           EXPIRES_AT: ${{ steps.upload.outputs.expires_at }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           case "$VISIBILITY" in
@@ -528,7 +529,7 @@ jobs:
 
           body="$(cat <<EOF
           <!-- sim-build -->
-          **Simulator build** for \`$SHORT_SHA\` — published by @$ACTOR
+          **Simulator build** for \`$SHORT_SHA\` — published by @$ACTOR · [workflow run]($RUN_URL)
           ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`
           Visible to: $vis_text
           Expires: 1 hour after this PR merges or closes (at the latest $EXPIRES_AT)
@@ -544,6 +545,14 @@ jobs:
               | head -n 1 || true)"
           fi
           if [ -n "$existing_id" ]; then
+            # A later run for this PR claims the comment with its own run URL: a run that has since
+            # been superseded (or cancelled) leaves that run's status alone.
+            owner="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" --jq '.body' \
+              | grep -oE '/actions/runs/[0-9]+' | head -n 1 || true)"
+            if [ -n "$owner" ] && [ "$owner" != "/actions/runs/$GITHUB_RUN_ID" ]; then
+              echo "Sticky PR comment $existing_id now tracks run ${owner##*/}; leaving it as is"
+              exit 0
+            fi
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$body" >/dev/null
             echo "Updated sticky PR comment $existing_id"
           else
@@ -601,6 +610,14 @@ jobs:
               | head -n 1 || true)"
           fi
           if [ -n "$existing_id" ]; then
+            # A later run for this PR claims the comment with its own run URL: a run that has since
+            # been superseded (or cancelled) leaves that run's status alone.
+            owner="$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" --jq '.body' \
+              | grep -oE '/actions/runs/[0-9]+' | head -n 1 || true)"
+            if [ -n "$owner" ] && [ "$owner" != "/actions/runs/$GITHUB_RUN_ID" ]; then
+              echo "Sticky PR comment $existing_id now tracks run ${owner##*/}; leaving it as is"
+              exit 0
+            fi
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing_id" -f body="$body" >/dev/null
             echo "Updated sticky PR comment $existing_id with failure status"
           else
