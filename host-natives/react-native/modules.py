@@ -12,6 +12,7 @@ whose prefab names another module's library waits for it), and every library lan
 """
 
 import glob
+import json
 import os
 import re
 import shutil
@@ -54,9 +55,26 @@ def configurations():
         source = next(a[2:] for a in args if a.startswith("-H"))
         prefab = next((a.split("=", 1)[1] for a in args if a.startswith("-DCMAKE_FIND_ROOT_PATH=")), None)
         defines = [a for a in args if a.startswith("-D") and a[2:].split("=", 1)[0] not in DROP]
-        name = os.path.basename(os.path.dirname(os.path.realpath(source)))
+        name = module_name(source)
+        if name in found and found[name][0] != source:
+            sys.exit(f"two CMake projects for {name}: {found[name][0]} and {source}")
         found[name] = (source, prefab, defines)
     return found
+
+
+def module_name(source):
+    """The npm package [source] (a CMake source dir) belongs to, `/` as `__` for a scoped one: unique
+    across modules, where the directory's own name (`jni`, `cpp`, `main`) is not."""
+    path = os.path.realpath(source)
+    while path != os.path.dirname(path):
+        manifest = os.path.join(path, "package.json")
+        if os.path.isfile(manifest):
+            with open(manifest) as f:
+                name = json.load(f).get("name")
+            if name:
+                return name.lstrip("@").replace("/", "__")
+        path = os.path.dirname(path)
+    return os.path.relpath(os.path.realpath(source), os.path.realpath(app)).replace("/", "__")
 
 
 def prefab_packages(prefab):
