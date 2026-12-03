@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Shared agent-attribution detector.
 #
-# ONE implementation, FOUR callers — the local `commit-msg` hook, the local
-# `pre-push` hook, the PR-layer CI check, and the post-merge drift check on the
-# default branch. They MUST agree, so the matching lives here rather than being
-# copy-pasted into each caller: a gate that disagrees with itself is worse than
-# no gate.
+# ONE implementation, THREE callers — the local `commit-msg` hook, the local
+# `pre-push` hook and the PR-layer CI check. They MUST agree, so the matching
+# lives here rather than being copy-pasted into each caller: a gate that
+# disagrees with itself is worse than no gate.
 #
 # What is rejected (deliberately narrow) — only the things that make git history
 # claim an AI agent authored the work:

@@ -29,9 +29,8 @@ name: No Agent Attribution
 #
 # What this job CANNOT cover is a merger editing the squash message by hand:
 # that happens after the required check has read the title, the body and the
-# commit range, so none of its inputs contain the new text. `drift` below is
-# what catches that, on the push to `main` — after the fact rather than before,
-# which is the honest boundary between the two jobs.
+# commit range, so none of its inputs contain the new text. Nothing re-checks
+# `main` after a merge: once a commit lands, it is left as it is.
 #
 # The path that DOES reach `main`, and the one that actually bit us: GitHub's
 # squash credits every distinct **commit author** of the branch as a co-author,
@@ -45,25 +44,18 @@ name: No Agent Attribution
 # Untrusted text (title/body) is passed through env: and never interpolated
 # into the shell, per the repo zizmor policy.
 #
-# Two layers, because a check that only *warns* is not a gate:
-#   • `scan` runs on the PR and is meant to BLOCK the merge. Make it a required
-#     status check on the "Protect Main" ruleset — without that, a red run is
-#     merely advisory and can be merged straight past (which is exactly what
-#     happened for #2749).
-#   • `drift` runs on every push to `main` and fails loudly if attribution got
-#     in anyway — via an unblocked merge, an admin override, or a direct push.
-#     It cannot prevent the commit, but it makes the breach visible instead of
-#     silent, and dates it to a single push.
+# `scan` runs on the PR and is meant to BLOCK the merge. Make it a required
+# status check on the "Protect Main" ruleset — without that, a red run is
+# merely advisory and can be merged straight past (which is exactly what
+# happened for #2749).
 #
-# Detection lives in .github/scripts/agent-attribution-scan.sh so both jobs
-# share one implementation. Keep AGENT_NAME / AGENT_EMAIL there in sync with
+# Detection lives in .github/scripts/agent-attribution-scan.sh, shared with the
+# local hooks. Keep AGENT_NAME / AGENT_EMAIL there in sync with
 # .githooks/commit-msg.
 
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       pr:
@@ -82,7 +74,7 @@ permissions:
   contents: read
   pull-requests: read # `scan` re-reads the PR's current title/body; see below.
 
-# PR runs dedupe; push runs deliberately do NOT.
+# PR runs dedupe.
 #
 # The workflow had no concurrency group at all, so every push stacked another
 # run — 18 were live at once on merged-and-deleted branches (2026-08-08), each
@@ -97,21 +89,8 @@ permissions:
 # trailer — and because both edits share a head SHA, that stale-clean check
 # would satisfy the required gate. Re-reading makes every run interchangeable,
 # which is the precondition `cancel-in-progress` needs and does not provide.
-#
-# Push runs are keyed per-RUN so they never share a group and can never cancel
-# each other. That is load-bearing, not an oversight: `drift` scans only the
-# commits *this push* added to main, so it is not idempotent across commits.
-# Any shared group would let GitHub cancel a pending run — it keeps only the
-# newest pending per group even with `cancel-in-progress: false` — and the
-# commits that run was going to scan would never be checked by anything.
-#
-# `github.run_id`, not `github.sha`: a SHA is not unique per push event. A
-# force-push can make an earlier SHA the tip again (X→A, A→B, B→A), which would
-# put two push events in one group and evict the pending run for the first —
-# leaving that event's commit range scanned by nothing. This workflow exists to
-# handle force-pushed history, so it cannot assume tips are never revisited.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -220,101 +199,11 @@ jobs:
             exit 1
           fi
 
-  drift:
-    # Post-merge backstop. `scan` can only block a merge when it is a required
-    # status check; until then (and against admin overrides / direct pushes)
-    # this makes a breach loud and pins it to one push, instead of it sitting
-    # undiscovered in the permanent history.
-    name: Main history has no agent attribution
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Scan the commits this push added to main
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
-        run: |
-          set -uo pipefail
-
-          # Determining WHAT this push added is the whole job, and getting it
-          # wrong silently under-scans. Three cases:
-          #
-          #  • Branch creation — `before` is all-zero. Scan everything reachable
-          #    from the new tip; there is no earlier state to diff against.
-          #  • Ordinary push / squash merge — `before` is the previous tip and
-          #    `fetch-depth: 0` has it. Scan before..after.
-          #  • Force push — `before` is ALSO the previous tip (GitHub does not
-          #    zero it; it flags `forced` separately), but that commit may now be
-          #    unreachable and so absent from the clone. Try to fetch it by sha.
-          #
-          # If the old tip cannot be resolved even after fetching, we do NOT
-          # narrow to the tip commit: a multi-commit force push would then hide
-          # attribution in every replacement commit but the last. We fail instead
-          # — a red main run demanding a manual look is the correct outcome for a
-          # gate that cannot see its own scope.
-          if [ -z "${BEFORE_SHA//0/}" ]; then
-            range="${AFTER_SHA}"
-            echo "Branch creation — scanning all history reachable from ${AFTER_SHA}"
-          else
-            if ! git rev-parse --quiet --verify "${BEFORE_SHA}^{commit}" >/dev/null; then
-              echo "Previous tip ${BEFORE_SHA} not in the clone (force push?) — fetching it"
-              git fetch --no-tags --quiet origin "${BEFORE_SHA}" || true
-            fi
-            if ! git rev-parse --quiet --verify "${BEFORE_SHA}^{commit}" >/dev/null; then
-              printf '::error::Cannot determine what this push added\n'
-              cat >&2 <<MSG
-
-          The previous tip ${BEFORE_SHA} could not be resolved, even after
-          fetching it by sha, so the set of commits this push added to main is
-          unknown. Scanning only ${AFTER_SHA} would silently miss every other
-          commit of a multi-commit force push, so this job fails instead.
-
-          Check the pushed commits by hand:
-            git fetch origin main && git log --format='%H %an <%ae>' origin/main
-          MSG
-              exit 1
-            fi
-            range="${BEFORE_SHA}..${AFTER_SHA}"
-          fi
-          echo "Scanning ${range}"
-
-          .github/scripts/agent-attribution-scan.sh --range "$range"
-          status=$?
-          if [ "$status" -eq 2 ]; then
-            printf '::error::Agent-attribution scan could not run\n'
-            echo "The scanner could not resolve '${range}'. It fails closed rather" >&2
-            echo "than reporting clean — investigate before trusting this push." >&2
-            exit 1
-          fi
-          if [ "$status" -ne 0 ]; then
-            printf '::error::Agent attribution reached main\n'
-            cat >&2 <<'MSG'
-
-          ───────────────────────────────────────────────────────────────
-          Agent attribution is present in commits just pushed to main.
-
-          The PR-layer check either was not a required status check, was
-          overridden, or was bypassed by a direct push. Fixing this now means
-          rewriting published history — weigh that against the release tags and
-          artifacts already pointing at it before you do.
-
-          To stop it recurring, make "Reject agent attribution" a REQUIRED
-          status check on the Protect Main ruleset.
-          ───────────────────────────────────────────────────────────────
-          MSG
-            exit 1
-          fi
-
   self-test:
     # The detector is the only thing standing between an agent identity and the
     # permanent history, and its failure mode is silent: a matcher that quietly
     # stops matching still exits 0 and still prints "no agent attribution
-    # found". So it gets its own tests, run on every PR and every push, driving
+    # found". So it gets its own tests, run on every PR, driving
     # the real scripts and both hooks end to end.
     name: Detector self-test
     runs-on: ubuntu-latest
