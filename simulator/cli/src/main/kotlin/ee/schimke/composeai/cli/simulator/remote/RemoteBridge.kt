@@ -203,7 +203,9 @@ internal class RemoteBridge(
         }
       }
     }
-    if (!live.get()) {
+    // Over REST, once the session has been live, a command goes straight on: the service wakes a
+    // hibernated session for it and answers "resuming" until then, which restCommand waits out.
+    if (!live.get() && !(rest && announced.get())) {
       var hold = false
       synchronized(held) {
         if (!live.get()) {

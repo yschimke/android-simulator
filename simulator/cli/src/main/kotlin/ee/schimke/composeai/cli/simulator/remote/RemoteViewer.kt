@@ -17,6 +17,7 @@ import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.awt.image.BufferedImage
+import java.util.concurrent.Executors
 import javax.imageio.ImageIO
 import javax.swing.BorderFactory
 import javax.swing.JButton
@@ -211,12 +212,17 @@ private constructor(
         put("device", screen.device)
         args()
       }
-      // Off the event thread: the socket's send waits for the network.
-      Thread { send(message) }.apply { isDaemon = true }.start()
+      // Off the event thread, since the socket's send waits for the network, but in order.
+      SENDER.execute { send(message) }
     }
   }
 
   companion object {
+    /** One thread for everything the window sends, so a gesture's down, moves and up keep order. */
+    private val SENDER = Executors.newSingleThreadExecutor {
+      Thread(it, "remote-viewer-send").apply { isDaemon = true }
+    }
+
     private val KEYS =
       mapOf(
         KeyEvent.VK_BACK_SPACE to "DEL",
@@ -312,7 +318,7 @@ private constructor(
                 put("type", "visibility")
                 put("visible", visible)
               }
-              Thread { send(message) }.apply { isDaemon = true }.start()
+              SENDER.execute { send(message) }
             }
           },
         )
