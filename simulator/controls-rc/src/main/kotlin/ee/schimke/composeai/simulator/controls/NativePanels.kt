@@ -6,9 +6,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * PROTOTYPE: the document a host plays for a panel that has none from its plugin
- * (`ControlPanel.document()`): a built-in panel's own, written in Remote Compose like a plugin's
- * would be, or else the default [NativeControlPanelDocument] writes from the panel's controls.
+ * The document a host plays for a panel that has none from its plugin (`ControlPanel.document()`):
+ * a built-in panel's own, written in Remote Compose like a plugin's would be, or else the default
+ * [NativeControlPanelDocument] writes from the panel's controls.
  */
 object NativePanels {
   private class Own(val heightDp: Int, val capture: () -> ByteArray)

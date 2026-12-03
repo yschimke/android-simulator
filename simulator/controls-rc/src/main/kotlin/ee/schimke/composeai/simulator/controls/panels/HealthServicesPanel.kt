@@ -19,10 +19,10 @@ import ee.schimke.composeai.simulator.controls.ControlPanelDocument
 import ee.schimke.composeai.simulator.controls.PanelControls
 
 /**
- * PROTOTYPE: the Health Services panel as its plugin would write it, a whole document rather than a
- * row per control: the exercise first, as a card with its state, laps, time and totals side by side
- * and its buttons in one row, then the watch's daily readings. Same control keys as the built-in
- * panel's spec (`BuiltInControlPanels.HEALTH_SERVICES`), so the host and plugin are unchanged.
+ * The Health Services panel as its plugin writes it, a whole document rather than a row per
+ * control: the exercise first, as a card with its state, laps, time and totals side by side and its
+ * buttons in one row, then the watch's daily readings. Same control keys as the built-in panel's
+ * spec (`BuiltInControlPanels.HEALTH_SERVICES`), so the host and plugin are unchanged.
  */
 object HealthServicesPanel {
   const val HEIGHT_DP = 584
