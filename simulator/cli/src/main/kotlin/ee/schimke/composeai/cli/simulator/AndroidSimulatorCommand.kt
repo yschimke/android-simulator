@@ -1,5 +1,6 @@
 package ee.schimke.composeai.cli.simulator
 
+import ee.schimke.composeai.cli.BionicLibraries
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.browser.BrowserBroker
 import ee.schimke.composeai.cli.simulator.browser.BrowserLaunch
@@ -2847,6 +2848,15 @@ class AndroidSimulatorCommand(
     // A user's own library path wins anyway (it comes later on the command line): fetch nothing.
     if (options.jvmOptions.any { it.startsWith("-Djava.library.path=") }) {
       return HostNatives(emptyList(), emptyMap())
+    }
+    // Opt-in: the APK's own x86_64 libraries, readied for glibc, in place of host builds.
+    BionicLibraries.standIns()?.let { standIns ->
+      val dir =
+        BionicLibraries.prepare(apk, standIns, HostNativesProvision.cacheRoot()) ?: return@let
+      return HostNatives(
+        withJvmLibraryPath(listOf(dir), System.getProperty("java.library.path")),
+        mapOf(BionicLibraries.PROPERTY to dir.absolutePath),
+      )
     }
     val resolved =
       HostNativesProvision.resolve(
