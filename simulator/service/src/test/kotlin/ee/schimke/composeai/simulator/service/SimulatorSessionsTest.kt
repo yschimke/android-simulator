@@ -493,6 +493,23 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `a guest's paused session ends instead of sleeping, freeing its guest place`() {
+    pool(
+      SimulatorSessions.Capacity(
+        memoryBudgetMb = 100_000,
+        maxConcurrentBoots = 4,
+        maxGuestUsers = 1,
+      ),
+    )
+    val g = assertIs<SimulatorSessions.Started.Ok>(startGuest("github:g")).session
+    boot(g)
+    pool.pause(g)
+    assertTrue(pool.hibernate(g))
+    assertEquals(SimulatorStage.CLOSED, g.stage)
+    assertIs<SimulatorSessions.Started.Ok>(startGuest("github:other"))
+  }
+
+  @Test
   fun `a server with no guest places refuses every guest`() {
     pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
     assertIs<SimulatorSessions.Started.Busy>(startGuest("github:a"))
