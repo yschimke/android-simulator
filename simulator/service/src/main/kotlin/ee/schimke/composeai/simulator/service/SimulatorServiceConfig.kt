@@ -75,6 +75,11 @@ data class SimulatorServiceConfig(
    * the `SIM_GUEST_*` limits. Null (`off`, the default): only members sign in.
    */
   val guests: SimulatorGuestPolicy? = null,
+  /**
+   * `SIM_STARTUP_SHOT_FILL_MINUTES`: how often an idle host boots the apps with no startup screen
+   * on the index yet ([SimulatorStartupShotFiller]). 0 leaves them to visitors' sessions.
+   */
+  val startupShotFillMinutes: Long = DEFAULT_STARTUP_SHOT_FILL_MINUTES,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -85,6 +90,7 @@ data class SimulatorServiceConfig(
   companion object {
     const val MIN_ADMIN_TOKEN_CHARS = 32
     const val DEFAULT_RELEASE_REFRESH_MINUTES = 30L
+    const val DEFAULT_STARTUP_SHOT_FILL_MINUTES = 30L
 
     /** What `sim-run` must never be given: every secret the web service holds. */
     val RUNNER_FORBIDDEN: List<String> =
@@ -271,6 +277,9 @@ data class SimulatorServiceConfig(
         githubWebhookSecret = githubWebhookSecret,
         allowedPublishWorkflows = allowedPublishWorkflows,
         guests = guests,
+        startupShotFillMinutes =
+          int("SIM_STARTUP_SHOT_FILL_MINUTES", 0..7 * 24 * 60)?.toLong()
+            ?: DEFAULT_STARTUP_SHOT_FILL_MINUTES,
       )
     }
 
