@@ -98,6 +98,8 @@ internal fun Route.installSimulatorBuildRoutes(
   webhookSecret: String?,
   isOperator: (ApplicationCall) -> Boolean,
   signedInLogin: suspend (ApplicationCall) -> String?,
+  /** Whether the signed-in account is a guest: a build session then has the guest limits. */
+  signedInGuest: suspend (ApplicationCall) -> Boolean = { false },
   page: (title: String, body: String) -> String = ::simulatorPlainPage,
   signIn: SimulatorSignIn? = null,
 ) {
@@ -604,6 +606,7 @@ internal fun Route.installSimulatorBuildRoutes(
             apks = apks.mapValues { it.value!! },
             tier = tier,
             ownerKey = ownerKey,
+            guest = !operator && login != null && signedInGuest(call),
           )
         }
     ) {

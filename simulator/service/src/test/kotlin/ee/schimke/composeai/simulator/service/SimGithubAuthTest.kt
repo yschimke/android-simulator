@@ -30,6 +30,9 @@ class SimGithubAuthTest {
   /** `GET /repos/{repository}`'s body for the signed-in account, or null for a 404. */
   private var repo: String? = null
   private val now = AtomicLong(1_000_000_000_000)
+  /** The account's `created_at`. */
+  private var created = "1995-01-01T00:00:00Z"
+  private var guestsOn = false
 
   private val github: HttpServer =
     HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -46,7 +49,7 @@ class SimGithubAuthTest {
         val (status, body) =
           when {
             !authorized -> 401 to "{}"
-            path == "/user" -> 200 to """{"login":"$login"}"""
+            path == "/user" -> 200 to """{"login":"$login","created_at":"$created"}"""
             path.startsWith("/user/memberships/orgs/") ->
               memberships[path.substringAfterLast('/')]?.let { 200 to """{"state":"$it"}""" }
                 ?: (404 to "{}")
@@ -71,6 +74,7 @@ class SimGithubAuthTest {
     users: Set<String> = setOf("octocat"),
     orgs: Set<String> = emptySet(),
     repository: String? = null,
+    guestMinAccountAgeDays: Int = 30,
   ): SimGithubAuth {
     val base = "http://127.0.0.1:${github.address.port}"
     return SimGithubAuth(
@@ -86,6 +90,8 @@ class SimGithubAuthTest {
       githubWeb = base,
       githubApi = base,
       clock = now::get,
+      guests = { guestsOn },
+      guestMinAccountAgeDays = guestMinAccountAgeDays,
     )
   }
 
@@ -254,5 +260,44 @@ class SimGithubAuthTest {
     assertEquals(HttpStatusCode.NoContent, out.status)
     val cleared = out.headers.getAll(HttpHeaders.SetCookie)!!.first { "sim_session" in it }
     assertTrue("Max-Age=0" in cleared, cleared)
+  }
+
+  @Test
+  fun `with guests on, any account old enough signs in as a guest, and only while they are on`() =
+    testApplication {
+      install(auth(users = setOf("a-member")))
+      assertEquals(null, signIn().second, "guests off: members only")
+      guestsOn = true
+      val (callback, session) = signIn()
+      assertEquals(HttpStatusCode.Found, callback.status)
+      val me = whoami(session)
+      assertEquals(HttpStatusCode.OK, me.status)
+      assertTrue("\"guest\":true" in me.bodyAsText(), me.bodyAsText())
+      // Switched off: the guest's cookie signs nobody in, at once.
+      guestsOn = false
+      assertEquals(HttpStatusCode.Unauthorized, whoami(session).status)
+      guestsOn = true
+      assertEquals(HttpStatusCode.OK, whoami(session).status)
+    }
+
+  @Test
+  fun `a member signs in as a member even with guests on`() = testApplication {
+    guestsOn = true
+    install(auth(users = setOf("octocat")))
+    val session = signIn().second
+    val body = whoami(session).bodyAsText()
+    assertTrue("\"guest\":false" in body, body)
+    guestsOn = false
+    assertEquals(HttpStatusCode.OK, whoami(session).status, "a member is unaffected by the switch")
+  }
+
+  @Test
+  fun `a guest account newer than the minimum age is turned away`() = testApplication {
+    guestsOn = true
+    install(auth(users = setOf("a-member"), guestMinAccountAgeDays = 30))
+    created = java.time.Instant.ofEpochMilli(now.get() - 2L * 24 * 3600 * 1000).toString()
+    assertEquals(null, signIn().second)
+    created = java.time.Instant.ofEpochMilli(now.get() - 31L * 24 * 3600 * 1000).toString()
+    assertTrue(signIn().second != null)
   }
 }

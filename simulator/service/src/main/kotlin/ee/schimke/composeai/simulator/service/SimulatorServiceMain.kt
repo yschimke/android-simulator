@@ -152,6 +152,7 @@ private constructor(
         isOperator = operatorCheck,
         // A signed-in GitHub account, named as the preview server named it; none without sign-in.
         signedInActor = { call -> githubAuth?.currentSignedInLogin(call)?.let { "github:$it" } },
+        signedInGuest = { call -> githubAuth?.currentSignedIn(call)?.guest == true },
         clientAddress = { call -> clientAddress(call, config.trustForwarded) },
         signIn = signIn,
       )
@@ -164,6 +165,7 @@ private constructor(
         webhookSecret = config.githubWebhookSecret,
         isOperator = operatorCheck,
         signedInLogin = { call -> githubAuth?.currentSignedInLogin(call) },
+        signedInGuest = { call -> githubAuth?.currentSignedIn(call)?.guest == true },
         signIn = signIn,
       )
     }
@@ -220,6 +222,7 @@ private constructor(
       val runtime: SimulatorRuntime =
         config.runnerSocket?.let { RemoteSimulatorRuntime(it, onLog) } ?: localRuntime(config)
       val registry = SimulatorAppRegistry(apps)
+      val guests = SimulatorGuests(config.guests, config.stateDir.resolve("guests-off"))
       val sessions =
         SimulatorSessions(
           registry,
@@ -228,6 +231,8 @@ private constructor(
             SimulatorSessions.Capacity(
               maxSessions = config.maxSessions ?: SimulatorSessions.DEFAULT_MAX_SESSIONS,
               memoryBudgetMb = config.memoryBudgetMb ?: SimulatorSessions.defaultMemoryBudgetMb(),
+              maxGuestUsers = config.guests?.maxUsers ?: 0,
+              guestSessionMinutes = config.guests?.sessionMinutes ?: 5,
             ),
         )
       val githubApp: SimulatorGithubClient? =
@@ -288,11 +293,19 @@ private constructor(
             },
           builds = builds,
           startupShots = startupShots,
+          guests = guests,
         )
       return SimulatorService(
         config = config,
         simulator = simulator,
-        githubAuth = config.github?.let(::SimGithubAuth),
+        githubAuth =
+          config.github?.let {
+            SimGithubAuth(
+              it,
+              guests = { guests.enabled },
+              guestMinAccountAgeDays = config.guests?.minAccountAgeDays ?: 0,
+            )
+          },
         builds = builds,
         oidcVerifier = oidcVerifier,
         githubApp = githubApp,
