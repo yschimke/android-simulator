@@ -261,6 +261,14 @@ private constructor(
           )
           .start()
       registry.onApksChanged = prewarm::request
+      // Each app's startup screen, from the first sessions that boot it, for the index page.
+      val startupShots =
+        SimulatorStartupShots(config.stateDir.resolve("startup-shots"), onLog = onLog)
+      sessions.onStartupFrame = { session, frame ->
+        if (!session.appId.startsWith("build:")) {
+          startupShots.offer(session.appId, session.version, frame)
+        }
+      }
       builds.onBuildCreated = { prewarm.request() }
       onLog(
         "simulator-service: $config, ${sessions.capacity}; " +
@@ -279,6 +287,7 @@ private constructor(
               it.start(config.releaseRefreshMinutes)
             },
           builds = builds,
+          startupShots = startupShots,
         )
       return SimulatorService(
         config = config,

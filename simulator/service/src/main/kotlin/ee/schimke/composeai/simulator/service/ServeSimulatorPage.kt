@@ -103,6 +103,8 @@ internal fun simulatorIndexBody(
   apps: List<SimulatorAppSummaryV1>?,
   signIn: SimulatorSignIn?,
   builds: List<SimulatorBuildRecord> = emptyList(),
+  /** When each app's startup screens were taken, by app id and then device id. */
+  shots: Map<String, Map<String, Long>> = emptyMap(),
 ): String {
   val account =
     when {
@@ -117,7 +119,7 @@ internal fun simulatorIndexBody(
   val list =
     when {
       apps == null -> """<p class="message">This server does not run the simulator.</p>"""
-      apps.isNotEmpty() || builds.isNotEmpty() -> simulatorRepoGroups(apps, builds)
+      apps.isNotEmpty() || builds.isNotEmpty() -> simulatorRepoGroups(apps, builds, shots)
       viewer == null && signIn != null ->
         """<p class="message">Sign in to see the apps you can run.</p>"""
       else -> """<p class="message">There are no apps you can run yet.</p>"""
@@ -139,12 +141,16 @@ internal fun simulatorIndexBody(
 
 /**
  * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
- * known repository last under "Other apps". Each repository can be starred; the visitor's stars are
- * kept in this browser (`localStorage`) and move those repositories to the top.
+ * known repository last under "Other apps". Each repository starts collapsed to one row of its
+ * apps' startup screens ([shots]: when each device's was taken, by app id); expanding it shows each
+ * app's launch buttons and details. Repositories and apps can be starred; the visitor's stars and
+ * which repositories are open are kept in this browser (`localStorage`). Starred repositories go
+ * first, and starred apps also appear in a "Favourite apps" row at the top.
  */
 private fun simulatorRepoGroups(
   apps: List<SimulatorAppSummaryV1>,
   builds: List<SimulatorBuildRecord>,
+  shots: Map<String, Map<String, Long>>,
 ): String {
   class Group(val name: String?) {
     val apps = mutableListOf<SimulatorAppSummaryV1>()
@@ -160,77 +166,230 @@ private fun simulatorRepoGroups(
   val sorted = groups.entries.sortedWith(compareBy({ it.key.isEmpty() }, { it.key }))
   val sections =
     sorted.joinToString("") { (key, g) ->
-      val heading =
-        if (g.name == null) """<h2>Other apps</h2>"""
+      val count = g.apps.size + g.builds.size
+      val title =
+        if (g.name == null) "Other apps"
+        else """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a>"""
+      val star =
+        if (g.name == null) ""
         else
-          """<h2><button class="fav" type="button" aria-pressed="false" """ +
-            """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>""" +
-            """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a></h2>"""
-      val appItems = g.apps.joinToString("", transform = ::simulatorAppItem)
-      val buildItems =
-        g.builds.joinToString("") { b ->
-          val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
-          """<li><a href="/b/${html(b.buildId)}"><strong>${html(b.label())}</strong></a>""" +
-            """<span class="muted">${html(b.modes.joinToString(" · "))} · pull request build""" +
-            """ by @${html(b.publisher)} · expires ${html(expires)}</span></li>"""
-        }
+          """<button class="fav" type="button" aria-pressed="false" """ +
+            """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>"""
+      val heading =
+        """<h2>$star$title<span class="muted">$count ${if (count == 1) "app" else "apps"}</span>""" +
+          """<button class="toggle" type="button" aria-expanded="false">Details</button></h2>"""
+      val tiles =
+        g.apps.joinToString("") { simulatorAppTile(it, shots[it.appId].orEmpty()) } +
+          g.builds.joinToString("", transform = ::simulatorBuildTile)
+      val items =
+        g.apps.joinToString("") { simulatorAppItem(it, shots[it.appId].orEmpty()) } +
+          g.builds.joinToString("", transform = ::simulatorBuildItem)
       """<section class="repo" data-repo="${html(key)}">$heading""" +
-        """<ul class="apps">$appItems$buildItems</ul></section>"""
+        """<ul class="strip">$tiles</ul><ul class="apps" hidden>$items</ul></section>"""
     }
-  return """<div id="sim-repos">$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
-}
-
-/** One app on the index: its page, its modes, a launch button per mode, and its description. */
-private fun simulatorAppItem(app: SimulatorAppSummaryV1): String {
-  val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
-  val path = "/simulator/${html(app.appId)}"
-  // One button per mode the app has, each starting a session straight away.
-  val launch =
-    app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
-      """<a class="button" href="$path?mode=${html(mode)}&amp;run=1">""" +
-        "${html(SIMULATOR_MODE_BUTTONS[mode] ?: mode)}</a>"
-    }
-  return """<li><a href="$path"><strong>${html(app.label)}</strong></a>""" +
-    """<span class="muted">${html(app.modes.joinToString(" · "))}</span>$launch$description</li>"""
+  val favourites =
+    """<section class="repo favs" id="sim-fav-apps" hidden><h2><span class="star">★</span>""" +
+      """Favourite apps</h2><ul class="strip"></ul></section>"""
+  return """<div id="sim-repos">$favourites$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
 }
 
 /**
- * Stars on the index: the starred repositories (`sim-favourites` in `localStorage`, a JSON array of
- * lower-case `owner/repo`) go first, in the order they were starred; the rest keep the server's.
+ * An app's startup screen: the phone's, with the watch's beside it for an app with both, or a
+ * placeholder shaped like its first device until a session has booted it.
+ */
+private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String {
+  fun img(device: String) =
+    """<img class="shot $device" loading="lazy" alt="" """ +
+      """src="/simulator/${html(app.appId)}/startup/$device.png?t=${taken.getValue(device)}">"""
+  val devices = listOf("phone", "watch").filter { it in taken }
+  val primaryDevice = if ("phone" in app.packages || "phone" in app.modes) "phone" else "watch"
+  val inner =
+    when {
+      devices.isEmpty() ->
+        """<span class="shot $primaryDevice none">${html(app.label.take(1).uppercase())}</span>"""
+      else -> devices.joinToString("") { img(it) }
+    }
+  val kind = if (devices.size == 2) " pair" else ""
+  return """<span class="thumb$kind" aria-hidden="true">$inner</span>"""
+}
+
+/** One app in a collapsed repository's row: its startup screen and name, linked to its page. */
+private fun simulatorAppTile(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String =
+  """<li class="tile" data-app="${html(app.appId)}"><a href="/simulator/${html(app.appId)}" """ +
+    """title="${html(app.description ?: app.label)}">${simulatorThumb(app, taken)}""" +
+    """<span class="tname">${html(app.label)}</span></a>${simulatorAppStar(app)}</li>"""
+
+private fun simulatorBuildTile(build: SimulatorBuildRecord): String =
+  """<li class="tile build"><a href="/b/${html(build.buildId)}" title="${html(build.label())}">""" +
+    """<span class="thumb" aria-hidden="true"><span class="shot phone none">""" +
+    """${build.pr?.let { "#$it" } ?: "PR"}</span></span>""" +
+    """<span class="tname">${html(build.pr?.let { "PR #$it" } ?: build.label())}</span></a></li>"""
+
+private fun simulatorAppStar(app: SimulatorAppSummaryV1): String =
+  """<button class="fav app-fav" type="button" aria-pressed="false" data-app="${html(app.appId)}" """ +
+    """aria-label="Favourite ${html(app.label)}" title="Favourite">☆</button>"""
+
+/**
+ * One app in an expanded repository: its startup screen and name, an icon button per mode that
+ * starts a session straight away, its description, and where it comes from.
+ */
+private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long>): String {
+  val path = "/simulator/${html(app.appId)}"
+  val launch =
+    app.modes.joinToString("", """<span class="launch">""", "</span>") { mode ->
+      val name = SIMULATOR_MODE_BUTTONS[mode] ?: mode
+      val icon = SIMULATOR_MODE_ICONS[mode]
+      """<a class="button icon" href="$path?mode=${html(mode)}&amp;run=1" """ +
+        """title="Run on ${html(name.lowercase())}" aria-label="Run ${html(app.label)} on """ +
+        """${html(name.lowercase())}">${icon ?: html(name)}</a>"""
+    }
+  val description = app.description?.let { "<p>${html(it)}</p>" }.orEmpty()
+  val repo = app.repository
+  val details = buildList {
+    if (repo != null) {
+      add("Repository" to """<a href="https://github.com/${html(repo)}">${html(repo)}</a>""")
+    }
+    app.version?.let { v ->
+      val tag =
+        if (repo != null) {
+          """<a href="https://github.com/${html(repo)}/releases/tag/${html(v)}">${html(v)}</a>"""
+        } else html(v)
+      val older = app.versions.size - 1
+      add("Release" to tag + if (older > 0) """ <span class="muted">+$older older</span>""" else "")
+    }
+    add("Devices" to html(app.modes.joinToString(" · ")))
+    if (app.packages.isNotEmpty()) {
+      add(
+        "Package" to
+          app.packages.entries
+            .distinctBy { it.value }
+            .joinToString(", ") { (device, pkg) ->
+              if (app.packages.size > 1 && app.packages.values.distinct().size > 1) {
+                "<code>${html(pkg)}</code> <span class=\"muted\">(${html(device)})</span>"
+              } else "<code>${html(pkg)}</code>"
+            },
+      )
+    }
+  }
+  val dl =
+    details.joinToString("", """<dl class="details">""", "</dl>") { (k, v) ->
+      "<dt>${html(k)}</dt><dd>$v</dd>"
+    }
+  return """<li class="app" data-app="${html(app.appId)}"><a class="thumb-link" href="$path" """ +
+    """tabindex="-1">${simulatorThumb(app, taken)}</a><div class="body"><div class="head">""" +
+    """${simulatorAppStar(app)}<a href="$path"><strong>${html(app.label)}</strong></a>""" +
+    """$launch</div>$description$dl</div></li>"""
+}
+
+/** One pull request build in an expanded repository: its page, its PR and commit, and expiry. */
+private fun simulatorBuildItem(b: SimulatorBuildRecord): String {
+  val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
+  val project = html(b.project)
+  val details = buildList {
+    b.pr?.let {
+      add("Pull request" to """<a href="https://github.com/$project/pull/$it">#$it</a>""")
+    }
+    b.headSha?.let {
+      add(
+        "Commit" to
+          """<a href="https://github.com/$project/commit/${html(it)}"><code>${html(b.shortSha() ?: it)}</code></a>""",
+      )
+    }
+    add("Devices" to html(b.modes.joinToString(" · ")))
+    add("Published by" to "@${html(b.publisher)}")
+    add("Expires" to html(expires))
+  }
+  val dl =
+    details.joinToString("", """<dl class="details">""", "</dl>") { (k, v) ->
+      "<dt>${html(k)}</dt><dd>$v</dd>"
+    }
+  return """<li class="app build"><a class="thumb-link" href="/b/${html(b.buildId)}" tabindex="-1">""" +
+    """<span class="thumb" aria-hidden="true"><span class="shot phone none">PR</span></span></a>""" +
+    """<div class="body"><div class="head"><a href="/b/${html(b.buildId)}"><strong>""" +
+    """${html(b.label())}</strong></a><span class="muted">pull request build</span></div>$dl</div></li>"""
+}
+
+/**
+ * The index's state in this browser, in `localStorage`, each a JSON array: `sim-favourites`, the
+ * starred repositories (lower-case `owner/repo`), which go first in the order they were starred;
+ * `sim-app-favourites`, the starred app ids, repeated in the "Favourite apps" row; and
+ * `sim-expanded`, the repositories shown with their details.
  */
 private const val SIMULATOR_FAVOURITES_JS =
   """
 (() => {
-  const KEY = 'sim-favourites';
   const root = document.getElementById('sim-repos');
-  const sections = Array.from(root.querySelectorAll('section.repo'));
-  let favs = [];
-  try { favs = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (_) {}
-  if (!Array.isArray(favs)) favs = [];
+  const favRow = document.getElementById('sim-fav-apps');
+  const sections = Array.from(root.querySelectorAll('section.repo[data-repo]'));
+  function load(key) {
+    try { const v = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(v) ? v : []; }
+    catch (_) { return []; }
+  }
+  function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (_) {} }
+  function toggle(list, item) { return list.includes(item) ? list.filter((x) => x !== item) : list.concat([item]); }
+  let favs = load('sim-favourites'), appFavs = load('sim-app-favourites'), open = load('sim-expanded');
+  function star(b, on) {
+    b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '★' : '☆';
+    b.title = on ? 'Unfavourite' : 'Favourite';
+  }
   function render() {
     sections.forEach((s) => {
-      const b = s.querySelector('button.fav'); if (!b) return;
-      const on = favs.includes(s.dataset.repo);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '★' : '☆';
-      b.title = on ? 'Unfavourite' : 'Favourite';
+      const b = s.querySelector('h2 button.fav'); if (b) star(b, favs.includes(s.dataset.repo));
+      const expanded = open.includes(s.dataset.repo);
+      s.classList.toggle('open', expanded);
+      s.querySelector('ul.apps').hidden = !expanded;
+      s.querySelector('ul.strip').hidden = expanded;
+      const t = s.querySelector('button.toggle');
+      t.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      t.textContent = expanded ? 'Collapse' : 'Details';
     });
+    root.querySelectorAll('button.app-fav').forEach((b) => star(b, appFavs.includes(b.dataset.app)));
     const rank = (s) => { const i = favs.indexOf(s.dataset.repo); return i < 0 ? favs.length + sections.indexOf(s) : i; };
     sections.slice().sort((a, b) => rank(a) - rank(b)).forEach((s) => root.appendChild(s));
+    const row = favRow.querySelector('ul.strip');
+    row.textContent = '';
+    appFavs.forEach((id) => {
+      const tile = root.querySelector('section.repo[data-repo] li.tile[data-app="' + CSS.escape(id) + '"]');
+      if (!tile) return;
+      const copy = tile.cloneNode(true);
+      star(copy.querySelector('button.app-fav'), true);
+      row.appendChild(copy);
+    });
+    favRow.hidden = !row.children.length;
   }
   root.addEventListener('click', (e) => {
+    const t = e.target.closest('button.toggle');
+    if (t) { open = toggle(open, t.closest('section.repo').dataset.repo); save('sim-expanded', open); render(); return; }
     const b = e.target.closest('button.fav'); if (!b) return;
-    const repo = b.closest('section.repo').dataset.repo;
-    favs = favs.includes(repo) ? favs.filter((r) => r !== repo) : favs.concat([repo]);
-    try { localStorage.setItem(KEY, JSON.stringify(favs)); } catch (_) {}
+    if (b.classList.contains('app-fav')) { appFavs = toggle(appFavs, b.dataset.app); save('sim-app-favourites', appFavs); }
+    else { favs = toggle(favs, b.closest('section.repo').dataset.repo); save('sim-favourites', favs); }
     render();
   });
   render();
 })();
 """
 
-/** The index's launch button label for each device mode. */
+/** The launch button label for each device mode. */
 private val SIMULATOR_MODE_BUTTONS =
   mapOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")
+
+/** The index's launch button icon for each device mode: a phone, a watch, and the two together. */
+private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
+  fun phoneAt(x: Int) =
+    """<rect x="$x" y="2" width="9" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>""" +
+      """<path d="M${x + 3} 15h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"""
+  fun watchAt(cx: Int, r: Int) =
+    """<path d="M${cx - 2} ${10 - r - 2.5}h4M${cx - 2} ${10 + r + 2.5}h4" stroke="currentColor" """ +
+      """stroke-width="1.8" stroke-linecap="round"/>""" +
+      """<circle cx="$cx" cy="10" r="$r" fill="none" stroke="currentColor" stroke-width="1.6"/>"""
+  fun svg(body: String) =
+    """<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">$body</svg>"""
+  mapOf(
+    "phone" to svg(phoneAt(5)),
+    "watch" to svg(watchAt(10, 5)),
+    "paired" to svg(phoneAt(1) + watchAt(15, 3)),
+  )
+}
 
 /** [text] as a JavaScript string literal that cannot close its `<script>` element. */
 private fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
@@ -299,14 +458,37 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 a{color:var(--accent)}
 a.button{display:inline-block;text-decoration:none;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 12px}
 a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.apps li{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
-.apps li a{text-decoration:none;font-size:15px}.apps li p{flex-basis:100%;margin:0}
-.apps .launch{display:flex;gap:6px;margin-left:auto}.apps .launch a.button{font-size:13px;padding:4px 10px}
-.repo{margin-bottom:16px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
+.repo{margin-bottom:18px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
 .repo h2 a{color:var(--fg);text-decoration:none}.repo h2 a:hover{color:var(--accent)}
-.repo button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
-.repo button.fav[aria-pressed=true]{color:#e8a400}
+.repo h2 .toggle{margin-left:auto;font-size:12px;padding:3px 10px}
+.repo h2 .star{color:#e8a400;font-size:18px;line-height:1}
+button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
+button.fav[aria-pressed=true]{color:#e8a400}
+.strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;gap:12px;overflow-x:auto}
+.strip[hidden],.apps[hidden]{display:none}
+.tile{position:relative;flex:none;width:112px}
+.tile a{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:var(--fg)}
+.tile a:hover .thumb{outline:2px solid var(--accent);outline-offset:2px}
+.tile .tname{font-size:12px;text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .app-fav{position:absolute;top:-4px;right:2px;font-size:16px;background:var(--panel);border-radius:50%;width:22px;height:22px;opacity:0;transition:opacity .15s}
+.tile:hover .app-fav,.tile .app-fav:focus-visible,.tile .app-fav[aria-pressed=true]{opacity:1}
+.thumb{position:relative;display:inline-flex;align-items:flex-end;border-radius:12px}
+.thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:cover}
+.thumb .shot.phone{width:76px;height:160px;border-radius:12px}
+.thumb .shot.watch{width:96px;height:96px;border-radius:50%;margin:32px 0}
+.thumb.pair .shot.watch{position:absolute;right:-14px;bottom:-6px;width:52px;height:52px;margin:0;border-width:2px}
+.thumb .shot.none{display:grid;place-items:center;background:var(--bg);border:1px dashed var(--edge);color:var(--muted);font-size:22px;font-weight:600}
+.apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.apps li.app{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:flex-start}
+.apps .thumb-link{flex:none;padding-right:6px}.apps .thumb .shot.phone{width:60px;height:126px;border-radius:10px}
+.apps .thumb .shot.watch{width:76px;height:76px;margin:0}.apps .thumb.pair .shot.watch{width:42px;height:42px}
+.apps .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.apps .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.apps .head a{text-decoration:none;font-size:15px}.apps p{margin:0}
+.apps .launch{display:flex;gap:6px;margin-left:auto}
+a.button.icon{display:inline-grid;place-items:center;padding:5px 8px;color:var(--fg)}a.button.icon:hover{border-color:var(--accent);color:var(--accent)}
+.details{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0;font-size:12px}
+.details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.details code{font-size:11px}
 """
 
 /**

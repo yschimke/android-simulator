@@ -224,6 +224,10 @@ class SimulatorSessions(
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
     @Volatile internal var cpuSample: Pair<Long, Double>? = null
     @Volatile internal var resuming = false
+    /** When it first went live from a fresh boot (not a wake); null until then. */
+    @Volatile internal var firstLiveAtMillis: Long? = null
+    /** The devices whose startup screen it has offered ([onStartupFrame]). */
+    internal val startupOffered = ConcurrentHashMap.newKeySet<SimulatorDevice>()
     /** Responder firings due, in order; one drain at a time sends them. */
     internal val responses =
       java.util.concurrent.ConcurrentLinkedQueue<SimulatorResponders.Engine.Firing>()
@@ -690,6 +694,9 @@ class SimulatorSessions(
         session.stageAtMillis = clock()
         session.lastInputMillis = clock()
         session.lastActivityMillis = clock()
+        if (session.firstLiveAtMillis == null && !session.resuming) {
+          session.firstLiveAtMillis = clock()
+        }
         // Hidden-time counts from going live, not from the request: a boot is not idleness.
         if (session.visibleSockets.get() == 0) session.hiddenSinceMillis = clock()
         session.resuming = false
@@ -1040,7 +1047,9 @@ class SimulatorSessions(
         ?: return session.frames[device]
     try {
       if (!process.alive) return null
-      return shoot(session, process, device, force, format, quality)
+      return shoot(session, process, device, force, format, quality)?.also {
+        offerStartup(session, it)
+      }
     } finally {
       session.inFlight.decrementAndGet()
     }
@@ -1193,6 +1202,21 @@ class SimulatorSessions(
         )
         .also { session.frames[device] = it }
     }
+  }
+
+  /**
+   * Called with each device's startup screen: its first frame at least [STARTUP_SETTLE_MILLIS]
+   * after a fresh boot went live, once per session and device. Null for none.
+   */
+  @Volatile var onStartupFrame: ((Session, Frame) -> Unit)? = null
+
+  private fun offerStartup(session: Session, frame: Frame) {
+    val callback = onStartupFrame ?: return
+    val liveAt = session.firstLiveAtMillis ?: return
+    val since = clock() - liveAt
+    if (since < STARTUP_SETTLE_MILLIS || since > STARTUP_WINDOW_MILLIS) return
+    if (!session.startupOffered.add(frame.device)) return
+    runCatching { callback(session, frame) }.onFailure { onLog("simulator startup frame: $it") }
   }
 
   fun touch(session: Session) {
@@ -1394,6 +1418,10 @@ class SimulatorSessions(
     private const val BOOT_POLL_MILLIS = 100L
     private const val INFO_TIMEOUT_MILLIS = 30_000L
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L
+    /** How long after a fresh boot goes live its startup screen is taken: past a splash. */
+    internal const val STARTUP_SETTLE_MILLIS = 3_000L
+    /** After this, a session's frames are no longer its startup screen. */
+    internal const val STARTUP_WINDOW_MILLIS = 60_000L
     private const val AUDIO_PULL_TIMEOUT_MILLIS = 2_000L
     private const val COMMAND_TIMEOUT_MILLIS = 60_000L
     /** A responder's send: an answer that takes longer is not one a device would give. */
