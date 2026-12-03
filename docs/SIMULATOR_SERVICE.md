@@ -194,6 +194,38 @@ browser's `MediaRecorder`, as an MP4 where the browser can write one and WebM ot
 every device of the session, and start from what `display` reports. A viewer may send `uimode`,
 `fontScale` and a bare `display`. Resizing the display and raw `qualifiers` stay the operator's.
 
+## From the command line
+
+`android-simulator remote` ([SIMULATOR.md](SIMULATOR.md#on-a-simulator-service)) is a client of the
+session protocol above. `remote run` turns a session into the CLI's `--control stdio` (commands over
+the socket, ids mapped back), and `remote local` runs an app's APKs on the caller's machine. It
+needs two things from the service:
+
+- **A sign-in for a program, not a browser.** This follows RFC 8252's loopback redirect, with a
+  PKCE-style challenge. The CLI listens on `127.0.0.1:<port>` and opens
+  `/auth/cli/start?port=<port>&challenge=<base64url(SHA-256(verifier))>`. A signed-out visitor is
+  sent through sign-in and back. A signed-in one sees who they are and an **Allow** link to the
+  loopback port, carrying a code. The code is signed, lasts two minutes and is bound to the
+  challenge. The CLI trades it with its verifier at `POST /auth/cli/token`
+  `{"code","verifier"}` for `{"token","login","guest","expiresAtEpochMillis"}`: a token signed like
+  the session cookie, good for a week (`CLI_TOKEN_SECONDS`), sent as `Authorization: Bearer`.
+  Whoever sees the code (a log, the browser history) cannot use it without the verifier, which never
+  leaves the CLI. Each payload says what it is, so a token is no cookie, a cookie no token, and a
+  code neither. A guest's token signs nobody in once guests are off. Rotating
+  `SIM_GITHUB_COOKIE_SECRET` revokes every token and cookie at once. A token is checked for
+  admission only when it is made, as a cookie is, so someone removed from the allowlist keeps
+  theirs until it expires. Requests that carry `Authorization` are machine requests to the
+  same-origin check, and no page can send one cross-origin without CORS, which the service does not
+  offer.
+- **Downloads.** `GET /api/simulator/v1/apps/{app}/apks/{phone|watch}[?version=<tag>]` returns the
+  APK with `X-Simulator-Apk-Sha256`, `X-Simulator-Apk-Package` and, for a release,
+  `X-Simulator-Apk-Version`. Only whoever could start the app gets it, and other than the operator
+  only when the app's config has `"download": true` (off by default: an upload is the operator's to
+  share). An unknown app and one not allowed both answer `404 simulator_apk_unknown`, and `GET …/apps`
+  says `downloadable` per app for the caller. The service sends the APK it runs, not its conversion:
+  a converted bundle runs only on the simulator build that made it, and a client's is rarely the
+  service's.
+
 ## Cost: measured
 
 On the released CLI 2.104.0, a 4-core, 16 GB sandbox, Java 21, hand-built test apps (a phone app, a

@@ -99,6 +99,13 @@ data class SimulatorAppConfig(
    * MB to 2 GB) and charges what the session measures.
    */
   val memoryMb: Int? = null,
+  /**
+   * Whether whoever may start the app may also download its APKs (`GET
+   * /api/simulator/v1/apps/{app}/apks/{device}`), to run on their own machine with
+   * `android-simulator remote local`. Off by default: an upload is the operator's to share. The
+   * operator may always download.
+   */
+  val download: Boolean = false,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {

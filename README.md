@@ -43,6 +43,21 @@ android-simulator logs
 android-simulator stop
 ```
 
+### On sim.coo.ee
+
+`android-simulator remote` runs an app on a deployed simulator service (default `https://sim.coo.ee`)
+and drives it from here, with the same `--control stdio` and `start`/`cmd` as a local launch, or
+downloads its APKs and runs them locally:
+
+```sh
+android-simulator remote login
+android-simulator remote run confetti --mode paired --window
+android-simulator start --server sim.coo.ee confetti && android-simulator cmd tap --text Next
+android-simulator remote local confetti --mode paired
+```
+
+See [`docs/SIMULATOR.md`](docs/SIMULATOR.md#on-a-simulator-service).
+
 ## Downloads
 
 Each [release](https://github.com/yschimke/android-simulator/releases/latest) has:

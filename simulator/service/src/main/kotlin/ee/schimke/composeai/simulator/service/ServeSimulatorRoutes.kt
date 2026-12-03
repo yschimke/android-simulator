@@ -6,6 +6,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveStream
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
@@ -131,6 +132,11 @@ class ServeSimulator(
 internal const val SIMULATOR_API = "/api/simulator/v1"
 internal const val SIMULATOR_SECRET_HEADER = "X-Simulator-Session-Secret"
 
+/** A downloaded APK's SHA-256 (hex), package and release, for the client to check and name it. */
+internal const val SIMULATOR_APK_SHA256_HEADER = "X-Simulator-Apk-Sha256"
+internal const val SIMULATOR_APK_PACKAGE_HEADER = "X-Simulator-Apk-Package"
+internal const val SIMULATOR_APK_VERSION_HEADER = "X-Simulator-Apk-Version"
+
 /** The operator's token, on every `/admin/simulator/…` route. */
 internal const val SIMULATOR_ADMIN_HEADER = "X-Simulator-Admin-Token"
 
@@ -184,6 +190,8 @@ internal data class SimulatorAppSummaryV1(
   val versions: List<String> = emptyList(),
   /** The GitHub repository (`owner/repo`) the app comes from, if known; the index groups by it. */
   val repository: String? = null,
+  /** Whether this caller may download its APKs ([SimulatorAppConfig.download]). */
+  val downloadable: Boolean = false,
 )
 
 @Serializable
@@ -584,9 +592,48 @@ internal fun Route.installSimulatorRoutes(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
         kotlinx.serialization.builtins.ListSerializer(SimulatorAppSummaryV1.serializer()),
-        apps.map(::summary),
+        apps.map { summary(it, operator) },
       ),
     )
+  }
+
+  // An app's APK, to run on the caller's own machine: only to whoever could start the app, and,
+  // but for the operator, only where the app allows it. Unknown and not allowed look the same.
+  get("$SIMULATOR_API/apps/{appId}/apks/{device}") {
+    val appId = call.parameters["appId"].orEmpty()
+    val device = call.device()
+    val version = call.request.queryParameters["version"]
+    val operator = isOperator(call)
+    val app =
+      startable(operator, signedIn = !operator && signedInActor(call) != null).firstOrNull {
+        it.appId == appId && (operator || it.config.download)
+      }
+    val apks =
+      when {
+        app == null || device == null -> null
+        version == null -> app.apks
+        else -> withContext(Dispatchers.IO) { registry.version(appId, version) }?.apks
+      }
+    val meta = apks?.firstOrNull { it.device == device?.id }
+    val file = meta?.let {
+      withContext(Dispatchers.IO) { registry.apkFile(appId, device!!, version) }
+    }
+    if (meta == null || file == null) {
+      return@get call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_apk_unknown",
+        "no ${device?.id ?: "such"} APK of $appId you can download",
+      )
+    }
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    call.response.headers.append(SIMULATOR_APK_SHA256_HEADER, meta.sha256)
+    call.response.headers.append(SIMULATOR_APK_PACKAGE_HEADER, meta.packageName)
+    meta.version?.let { call.response.headers.append(SIMULATOR_APK_VERSION_HEADER, it) }
+    call.response.headers.append(
+      HttpHeaders.ContentDisposition,
+      "attachment; filename=\"$appId-${device!!.id}${meta.version?.let { "-$it" } ?: ""}.apk\"",
+    )
+    call.respondFile(file)
   }
 
   // --- Starting a session ----------------------------------------------------------------------
@@ -1012,7 +1059,7 @@ internal fun embedPolicy(origins: List<String>): String =
     )
     .joinToString("; ")
 
-private fun summary(app: SimulatorAppV1) =
+private fun summary(app: SimulatorAppV1, operator: Boolean = false) =
   SimulatorAppSummaryV1(
     appId = app.appId,
     label = app.config.label ?: app.appId,
@@ -1023,6 +1070,7 @@ private fun summary(app: SimulatorAppV1) =
     version = app.apks.firstNotNullOfOrNull { it.version },
     versions = app.versions.map { it.version },
     repository = app.config.repository ?: app.config.release?.repository,
+    downloadable = operator || app.config.download,
   )
 
 /**

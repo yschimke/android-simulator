@@ -140,6 +140,8 @@ private constructor(
         get(SimGithubAuth.CALLBACK_PATH) { with(auth) { handleCallback() } }
         get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
         post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
+        get(SimGithubAuth.CLI_START_PATH) { with(auth) { handleCliStart() } }
+        post(SimGithubAuth.CLI_TOKEN_PATH) { with(auth) { handleCliToken() } }
       }
       val operatorCheck: (io.ktor.server.application.ApplicationCall) -> Boolean = { call ->
         tokensMatch(config.adminToken, call.request.headers[SIMULATOR_ADMIN_HEADER])
