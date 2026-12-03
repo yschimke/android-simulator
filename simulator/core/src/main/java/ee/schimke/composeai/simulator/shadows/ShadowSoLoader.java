@@ -1,0 +1,88 @@
+package ee.schimke.composeai.simulator.shadows;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Set;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+
+/**
+ * Facebook's SoLoader ({@code com.facebook.soloader.SoLoader}), loading through the JVM.
+ *
+ * <p>Under Robolectric SoLoader believes it is on Android: it opens the APK, reads each bionic
+ * library's ELF dependencies and fails on {@code libdl.so} before the JVM is ever asked. React
+ * Native always runs it enabled (it passes an {@code ExternalSoMapping} for its merged libraries,
+ * which overrides the {@code com.facebook.soloader.enabled} manifest switch). Here every load is a
+ * {@link System#loadLibrary} of the mapped name, so a host build on {@code java.library.path} (the
+ * host-natives index) is what loads, and a missing one is a plain {@link UnsatisfiedLinkError}
+ * naming it. A merged library's per-name {@code JNI_OnLoad} is still invoked through the mapping,
+ * as SoLoader does on a device.
+ */
+@Implements(className = ShadowSoLoader.SO_LOADER, isInAndroidSdk = false)
+public final class ShadowSoLoader {
+
+  public static final String SO_LOADER = "com.facebook.soloader.SoLoader";
+
+  private static final Set<String> LOADED = new HashSet<>();
+
+  private ShadowSoLoader() {}
+
+  @Implementation
+  protected static boolean loadLibrary(String shortName) {
+    return loadLibrary(shortName, 0);
+  }
+
+  @Implementation
+  protected static boolean loadLibrary(String shortName, int flags) {
+    Object mapping = externalSoMapping();
+    String mapped = mapping == null ? null : call(mapping, "mapLibName", shortName);
+    if (mapped == null) mapped = shortName;
+    boolean first;
+    synchronized (LOADED) {
+      first = LOADED.add(mapped);
+    }
+    if (first) {
+      try {
+        System.loadLibrary(mapped);
+      } catch (UnsatisfiedLinkError e) {
+        synchronized (LOADED) {
+          LOADED.remove(mapped);
+        }
+        throw e;
+      }
+    }
+    if (mapping != null && !mapped.equals(shortName)) call(mapping, "invokeJniOnload", shortName);
+    return first;
+  }
+
+  /** SoLoader's {@code externalSoMapping}, read from the app's own class, or null. */
+  private static Object externalSoMapping() {
+    try {
+      Class<?> soLoader =
+          Class.forName(SO_LOADER, false, Thread.currentThread().getContextClassLoader());
+      Field field = soLoader.getDeclaredField("externalSoMapping");
+      field.setAccessible(true);
+      return field.get(null);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static String call(Object mapping, String method, String name) {
+    try {
+      Method m = mapping.getClass().getMethod(method, String.class);
+      m.setAccessible(true);
+      Object result = m.invoke(mapping, name);
+      return result instanceof String ? (String) result : null;
+    } catch (InvocationTargetException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof Error) throw (Error) cause;
+      if (cause instanceof RuntimeException) throw (RuntimeException) cause;
+      throw new IllegalStateException(cause);
+    } catch (ReflectiveOperationException e) {
+      return null;
+    }
+  }
+}

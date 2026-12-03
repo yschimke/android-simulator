@@ -211,6 +211,11 @@ core over SoLoader and fbjni (`com.facebook.fbjni:fbjni` 0.8.1 ships `libfbjni.s
 `libflutter.so`, or Unity's player. The simulator's model of an app as JVM classes drawing through
 the Android framework doesn't apply to them.
 
+React Native turned out to be the exception. Its engine computes layout, but it mounts ordinary
+Android Views through Java, so the simulator can draw it once its libraries have host builds. A
+spike runs the 0.88 template that way:
+[`SIMULATOR_REACT_NATIVE.md`](SIMULATOR_REACT_NATIVE.md). Flutter and Unity remain out of scope.
+
 ## Platform gaps in upstream host builds
 
 None of the upstream host builds covers every host the simulator runs on:

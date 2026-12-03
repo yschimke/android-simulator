@@ -58,7 +58,15 @@ internal object ApkBlockers {
     listOf(
       Framework(
         "React Native",
-        setOf("reactnative", "reactnativejni", "hermes", "hermestooling", "jscexecutor"),
+        setOf(
+          "reactnative",
+          "reactnativejni",
+          "hermes",
+          "hermesvm",
+          "hermestooling",
+          "jsi",
+          "jscexecutor",
+        ),
         "com/facebook/react/",
         "its UI is built by React Native's native core (Hermes, fbjni, libreactnative), which " +
           "has no desktop build; the app stops at startup",
