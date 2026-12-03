@@ -270,6 +270,24 @@ val stageSystemApps =
 val includeSystemApps =
   providers.gradleProperty("android-simulator.systemApps").map { it.toBoolean() }.getOrElse(false)
 
+// The stand-ins an APK's own x86_64 libraries load against on a Linux x86_64 host
+// (host-natives/bionic/build.sh, docs/design/SIMULATOR_BIONIC.md), as `lib-bionic/`, with
+// `-Pandroid-simulator.bionic=true`, as the release and CI builds pass it: it needs clang, and they
+// are Linux x86_64 binaries, built against the build host's glibc.
+val includeBionic =
+  providers.gradleProperty("android-simulator.bionic").map { it.toBoolean() }.getOrElse(false)
+
+val stageBionic =
+  tasks.register<Exec>("stageBionic") {
+    val script = rootProject.file("host-natives/bionic/build.sh")
+    val out = layout.buildDirectory.dir("staged/lib-bionic")
+    inputs.dir(rootProject.file("host-natives/bionic"))
+    inputs.dir(rootProject.file("host-natives/react-native/shim"))
+    outputs.dir(out)
+    doFirst { out.get().asFile.apply { deleteRecursively() }.mkdirs() }
+    commandLine("bash", script.absolutePath, out.get().asFile.absolutePath)
+  }
+
 distributions {
   main {
     distributionBaseName.set("android-simulator")
@@ -278,6 +296,7 @@ distributions {
       into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
+      if (includeBionic) into("lib-bionic") { from(stageBionic) }
     }
   }
 }
@@ -412,8 +431,9 @@ abstract class PackageInstallerTask : DefaultTask() {
         listOf(
           "--app-content",
           // `lib-apps/` too when the distribution has the system apps
-          // (`android-simulator.systemApps`).
-          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps")
+          // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins
+          // (`android-simulator.bionic`).
+          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps", "lib-bionic")
             .map { File(dist, it) }
             .filter { it.isDirectory }
             .joinToString(",") { it.path },

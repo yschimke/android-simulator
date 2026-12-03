@@ -1,15 +1,19 @@
-# An APK's own native libraries on a glibc host (spike)
+# An APK's own native libraries on a glibc host
 
-**Status:** spike. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
+**Status:** on by default for React Native APKs on Linux x86_64. LNReader v2.1.4's release APK runs in the simulator on its own x86_64
 libraries: React Native 0.86, Hermes, Expo, Nitro, MMKV, op-sqlite and Reanimated, 30
 libraries in all. Nothing is rebuilt. It draws its welcome screen and opens the library, which
 runs a SQLite query. Its navigation and settings work too. The host-natives React Native
 pipeline (`SIMULATOR_REACT_NATIVE.md`) instead compiles every library again for the host, per
 app version.
 
-It is opt-in: `ANDROID_SIMULATOR_BIONIC` names the directory `host-natives/bionic/build.sh` built
-the stand-ins into. The CLI (`BionicLibraries`) then readies the APK's libraries at launch, and
-`SoLoaderHost` loads them.
+An APK that carries `lib/x86_64/libreactnative.so` takes this route on a Linux x86_64 host. It
+uses the stand-ins the distribution ships in `lib-bionic/`. The CLI (`BionicLibraries`) readies
+the APK's libraries at launch, and `SoLoaderHost` loads them. `ANDROID_SIMULATOR_BIONIC` changes
+that:
+- `off` turns the route off;
+- a directory of stand-ins (`host-natives/bionic/build.sh <dir>`) is used instead, for any APK
+  with x86_64 libraries.
 
 ## Why it can work
 
@@ -72,13 +76,17 @@ once its imports resolve. In LNReader's 30 libraries:
 ## Running it
 
 ```sh
-host-natives/bionic/build.sh ~/.local/share/android-simulator/bionic
-ANDROID_SIMULATOR_BIONIC=~/.local/share/android-simulator/bionic android-simulator app.apk
+android-simulator app.apk
 ```
 
 The readied libraries are cached under `~/.cache/composeai/host-natives/bionic/`. The route
 replaces host builds for that launch. It does nothing on another host, for an APK without
 x86_64 libraries, or with `-Djava.library.path` given.
+
+The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`
+(`:simulator-cli:stageBionic`, which runs `build.sh` and needs clang). The release and CI builds
+pass it. They are built against the build host's glibc, so a host with an older glibc may not
+load them.
 
 ## Compared with host builds
 
@@ -94,8 +102,6 @@ that ships x86_64 libraries, the day it ships.
 
 ## Not done
 
-- **Shipping the stand-ins.** They are built by hand today; they would ship as a host-natives
-  release, and the CLI would fetch them as it does host builds.
 - **Apps without SoLoader.** The libraries are loaded at the first SoLoader call. An app that
   only calls `System.loadLibrary` would need the simulator to load them at startup instead.
 - **Shim coverage.** It is what LNReader's libraries import. What another APK imports and

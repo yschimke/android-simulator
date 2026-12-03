@@ -42,4 +42,4 @@ python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jso
 
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches
 `android-simulator-<version>.tar.gz` (containing `bin/android-simulator`, `lib/`, `lib-simulator/`,
-and `lib-dex2jar/`), then publishes the release.
+`lib-dex2jar/`, and `lib-bionic/`), then publishes the release.

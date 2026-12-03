@@ -11,8 +11,10 @@ import java.util.zip.ZipFile
 
 /**
  * An APK's own x86_64 native libraries, readied for glibc's dynamic linker, in place of host builds
- * (`docs/design/SIMULATOR_BIONIC.md`). Opt-in and Linux x86_64 only: [ENV] names the directory
- * `host-natives/bionic/build.sh` built the stand-ins into (`libc.so` and the platform libraries).
+ * (`docs/design/SIMULATOR_BIONIC.md`), on a Linux x86_64 host. [standInsFor] decides whether an APK
+ * takes it: a React Native APK does, against the stand-ins (`libc.so` and the platform libraries)
+ * the distribution ships in `lib-bionic/`; [ENV] names another directory of them
+ * (`host-natives/bionic/build.sh <dir>`) for any APK, or turns the route off.
  *
  * [prepare] copies the stand-ins and the APK's `lib/x86_64/` libraries into a directory cached by
  * both, rewriting each library's symbol versions ([rewrite]) so that what the stand-in `libc.so`
@@ -21,8 +23,17 @@ import java.util.zip.ZipFile
  * `RTLD_DEEPBIND` and in dependency order.
  */
 object BionicLibraries {
-  /** The stand-ins' directory (`host-natives/bionic/build.sh <dir>`): turns this route on. */
+  /**
+   * A directory of stand-ins (`host-natives/bionic/build.sh <dir>`), used for any APK with x86_64
+   * libraries; or `off`, for none.
+   */
   const val ENV = "ANDROID_SIMULATOR_BIONIC"
+
+  /** The distribution's stand-ins, built by `:simulator-cli:stageBionic`. */
+  const val SIDECAR = "lib-bionic"
+
+  /** A library only a React Native APK carries: those take the route by default. */
+  private const val REACT_NATIVE = "libreactnative.so"
 
   /** `SoLoaderHost.BIONIC_DIR`. */
   const val PROPERTY = "composeai.simulator.bionic.dir"
@@ -43,9 +54,29 @@ object BionicLibraries {
   private val GLIBC_DIRS =
     listOf("/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64")
 
-  /** The stand-ins' directory when [ENV] turns the route on, else null. */
-  fun standIns(env: (String) -> String? = System::getenv): File? =
-    env(ENV)?.takeIf { it.isNotBlank() }?.let(::File)
+  /**
+   * The stand-ins [apk] is readied against, or null when it does not take this route: [ENV]'s
+   * directory for any APK, else the distribution's ([bundled]) for a React Native APK on Linux
+   * x86_64 (other hosts fall back to host builds without a word).
+   */
+  fun standInsFor(
+    apk: File,
+    env: (String) -> String? = System::getenv,
+    bundled: () -> File? = {
+      ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport.locateSidecarDir(SIDECAR)
+    },
+    platform: String? = HostNativesProvision.currentPlatformToken(),
+  ): File? {
+    val setting = env(ENV)?.trim().orEmpty()
+    if (setting.lowercase() in setOf("off", "0", "false")) return null
+    if (setting.isNotEmpty()) return File(setting)
+    if (platform != "linux-x86_64") return null
+    val reactNative = runCatching {
+      ZipFile(apk).use { it.getEntry(ABI_DIR + REACT_NATIVE) != null }
+    }
+      .getOrDefault(false)
+    return if (reactNative) bundled() else null
+  }
 
   /**
    * The readied directory for [apk], or null (logged) when this host or APK cannot take the route:
