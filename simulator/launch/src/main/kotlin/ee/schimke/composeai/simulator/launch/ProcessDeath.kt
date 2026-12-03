@@ -39,7 +39,10 @@ public data class ProcessDeath(
         if (exitCode > 128) SIGNALS[exitCode - 128] ?: "signal ${exitCode - 128}" else null
       val oomKilled =
         signal == "SIGKILL" && before != null && after != null && after.killedSince(before)
-      val heapExhausted = stderrTail.any { HEAP_ERROR in it }
+      // Any OutOfMemoryError is out of memory, but only heap exhaustion wants a larger heap:
+      // metaspace, direct buffers or native threads can get less room from a larger -Xmx.
+      val oomLine = stderrTail.firstOrNull { OOM_ERROR in it }
+      val heapExhausted = oomLine != null && HEAP_MESSAGES.any { it in oomLine }
       val reason =
         when {
           // The counters are the host's (or the runner cgroup's), shared with every other
@@ -51,6 +54,9 @@ public data class ProcessDeath(
           heapExhausted ->
             "the simulator ran out of Java heap (OutOfMemoryError, exit $exitCode). The app " +
               "needs a larger heap."
+          oomLine != null ->
+            "the simulator ran out of memory, but not heap: no larger heap helps " +
+              "(${oomError(oomLine)}, exit $exitCode)."
           signal == "SIGKILL" ->
             "the simulator was killed (SIGKILL, exit $exitCode) with no error of its own: " +
               "most often the system ending it for memory."
@@ -60,10 +66,16 @@ public data class ProcessDeath(
           exitCode == 0 -> "the simulator exited."
           else -> "the simulator exited with status $exitCode."
         }
-      return ProcessDeath(exitCode, signal, oomKilled || heapExhausted, reason)
+      return ProcessDeath(exitCode, signal, oomKilled || oomLine != null, reason)
     }
 
-    private const val HEAP_ERROR = "java.lang.OutOfMemoryError"
+    private const val OOM_ERROR = "java.lang.OutOfMemoryError"
+
+    /** The messages of an `OutOfMemoryError` that a larger heap answers. */
+    private val HEAP_MESSAGES = listOf("Java heap space", "GC overhead limit exceeded")
+
+    /** `OutOfMemoryError: Metaspace` from a stack trace's line, bounded. */
+    private fun oomError(line: String): String = line.substringAfter("java.lang.").trim().take(120)
 
     private val SIGNALS =
       mapOf(

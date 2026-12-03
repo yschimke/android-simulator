@@ -50,6 +50,42 @@ class ProcessDeathTest {
   }
 
   @Test
+  fun `GC overhead is heap exhaustion too`() {
+    val death =
+      ProcessDeath.describe(
+        1,
+        null,
+        null,
+        listOf("java.lang.OutOfMemoryError: GC overhead limit exceeded"),
+      )
+    assertTrue("Java heap" in death.reason, death.reason)
+  }
+
+  @Test
+  fun `an OutOfMemoryError outside the heap is out of memory but asks for no larger heap`() {
+    for (message in
+      listOf(
+        "Metaspace",
+        "Direct buffer memory",
+        "unable to create native thread: possibly out of memory",
+      )) {
+      val death =
+        ProcessDeath.describe(
+          1,
+          null,
+          null,
+          listOf("Exception in thread \"io\" java.lang.OutOfMemoryError: $message"),
+        )
+      assertTrue(death.outOfMemory, message)
+      assertFalse(
+        "Java heap" in death.reason || "needs a larger heap" in death.reason,
+        death.reason,
+      )
+      assertTrue("OutOfMemoryError: $message" in death.reason, death.reason)
+    }
+  }
+
+  @Test
   fun `native crashes, other signals and plain exits are told apart`() {
     assertTrue("native code" in ProcessDeath.describe(134, before, before).reason)
     assertTrue("native code" in ProcessDeath.describe(139, before, before).reason)
