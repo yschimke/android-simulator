@@ -87,10 +87,12 @@ build="$work/build"
 # The NDK's jni.h (shim/jni), as shim/host.cmake gives everything else: JNIEnv and JavaVM are in
 # C++ signatures across these libraries (fbjni's initialize(JavaVM*, ...)), and the JDK's header
 # names their structs differently.
-ndk_jni=(-DJAVA_INCLUDE_PATH="$here/shim/jni" -DJAVA_INCLUDE_PATH2="$here/shim/jni"
-  -DJAVA_AWT_INCLUDE_PATH="$here/shim/jni")
+# fbjni adds ${JAVA_HOME}/include itself, so its JAVA_HOME is a JDK layout of that header alone.
+ndk_jdk="$work/ndk-jni-jdk"
+mkdir -p "$ndk_jdk/include/linux"
+cp "$here/shim/jni/jni.h" "$ndk_jdk/include/jni.h"
 cmake -S "$src/fbjni" -B "$build/fbjni" -G Ninja "${libcxx[@]}" -DFBJNI_SKIP_TESTS=ON \
-  -DJAVA_HOME="$JAVA_HOME" "${ndk_jni[@]}"
+  -DJAVA_HOME="$ndk_jdk"
 ninja -C "$build/fbjni" fbjni
 cmake -S "$src/hermes" -B "$build/hermes" -G Ninja "${libcxx[@]}" -DHERMES_ENABLE_DEBUGGER=ON \
   -DHERMES_ENABLE_INTL=OFF -DHERMES_ENABLE_TEST_SUITE=OFF
