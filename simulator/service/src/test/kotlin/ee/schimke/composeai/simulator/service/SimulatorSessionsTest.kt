@@ -74,6 +74,25 @@ class SimulatorSessionsTest {
   }
 
   @Test
+  fun `a fresh session offers each device's startup screen once, after it settles`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val offered = mutableListOf<Pair<String, SimulatorDevice>>()
+    pool.onStartupFrame = { s, f -> offered += s.appId to f.device }
+    val s = start(mode = SimulatorMode.PAIRED)
+    boot(s)
+    pool.frame(s, SimulatorDevice.PHONE, force = true)
+    assertTrue(offered.isEmpty(), "not before the app has settled past a splash")
+    now.addAndGet(SimulatorSessions.STARTUP_SETTLE_MILLIS)
+    pool.frame(s, SimulatorDevice.PHONE, force = true)
+    pool.frame(s, SimulatorDevice.PHONE, force = true)
+    pool.frame(s, SimulatorDevice.WATCH, force = true)
+    assertEquals(listOf("demo" to SimulatorDevice.PHONE, "demo" to SimulatorDevice.WATCH), offered)
+    now.addAndGet(SimulatorSessions.STARTUP_WINDOW_MILLIS)
+    pool.frame(s, SimulatorDevice.WATCH, force = true)
+    assertEquals(2, offered.size)
+  }
+
+  @Test
   fun `boots wait their turn`() {
     pool(SimulatorSessions.Capacity(maxConcurrentBoots = 1, memoryBudgetMb = 100_000))
     val a = start("a")

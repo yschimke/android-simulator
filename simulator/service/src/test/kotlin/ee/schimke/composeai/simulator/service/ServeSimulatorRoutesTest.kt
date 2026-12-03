@@ -100,6 +100,7 @@ class ServeSimulatorRoutesTest {
           ),
         embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
         releases = SimulatorReleaseSync(registry, releaseHost, onLog = {}),
+        startupShots = SimulatorStartupShots(File(dir.toFile(), "shots"), onLog = {}),
       )
     simulator = sim
     val engine =
@@ -435,17 +436,49 @@ class ServeSimulatorRoutesTest {
     val page = call("/").second
     assertContains(page, "Signed in as someone")
     assertContains(page, """<a href="/simulator/demo"><strong>Demo &lt;app&gt;</strong></a>""")
-    assertContains(page, "phone · watch · paired")
-    for ((mode, label) in listOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")) {
+    assertContains(page, "<dd>phone · watch · paired</dd>")
+    for ((mode, label) in listOf("phone" to "phone", "watch" to "watch", "paired" to "paired")) {
       assertContains(
         page,
-        """<a class="button" href="/simulator/demo?mode=$mode&amp;run=1">$label</a>""",
-        message = "a launch button per mode",
+        """<a class="button icon" href="/simulator/demo?mode=$mode&amp;run=1" """ +
+          """title="Run on $label" aria-label="Run Demo &lt;app&gt; on $label"><svg""",
+        message = "an icon launch button per mode",
       )
     }
     assertContains(page, "<p>A &amp; B</p>")
+    assertContains(page, """<li class="tile" data-app="demo">""", message = "the collapsed row")
+    assertContains(page, """data-app="demo" aria-label="Favourite Demo &lt;app&gt;"""")
     assertContains(page, """fetch("/auth/github/logout?return=%2F"""")
     assertFalse(page.contains("Sign in with GitHub"))
+  }
+
+  @Test
+  fun `the index shows each app's startup screen, served only to whoever could start it`() {
+    start(signIn = SimulatorSignIn("/auth/github/start", "/auth/github/logout"))
+    registerPair("""{"access":"signed-in","label":"Demo"}""")
+    signedIn = "github:someone"
+    assertFalse(call("/").second.contains("/startup/"), "no shot until a session boots it")
+    assertContains(call("/").second, """<span class="shot phone none">D</span>""")
+    val frame =
+      SimulatorSessions.Frame(
+        device = SimulatorDevice.PHONE,
+        seq = 1,
+        pngBase64 = java.util.Base64.getEncoder().encodeToString(SimulatorFixtures.PNG),
+        widthPx = 1,
+        heightPx = 1,
+        digest = "d",
+        takenAtMillis = 1,
+      )
+    simulator!!.startupShots!!.store("demo", null, frame)
+
+    val page = call("/").second
+    assertContains(page, """src="/simulator/demo/startup/phone.png?t=""")
+    val (code, _) = call("/simulator/demo/startup/phone.png")
+    assertEquals(200, code)
+    assertEquals(404, call("/simulator/demo/startup/watch.png").first, "no watch shot yet")
+    assertEquals(404, call("/simulator/demo/startup/tablet.png").first)
+    signedIn = null
+    assertEquals(404, call("/simulator/demo/startup/phone.png").first, "signed out: nothing")
   }
 
   @Test
@@ -478,13 +511,15 @@ class ServeSimulatorRoutesTest {
     )
     val page = call("/", admin = true).second
     val repo = page.indexOf("""<section class="repo" data-repo="example/samples">""")
-    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps</h2>""")
+    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps""")
     assertTrue(repo >= 0 && others > repo, "the repository's group, then other apps")
     assertContains(page, """aria-label="Favourite Example/Samples"""")
     assertContains(page, """<a href="https://github.com/Example/Samples">Example/Samples</a>""")
     assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
     assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
     assertContains(page, "sim-favourites")
+    assertContains(page, "sim-app-favourites")
+    assertContains(page, "sim-expanded")
     val listed = Json.parseToJsonElement(call("$SIMULATOR_API/apps", admin = true).second).jsonArray
     assertEquals(
       "Example/Samples",

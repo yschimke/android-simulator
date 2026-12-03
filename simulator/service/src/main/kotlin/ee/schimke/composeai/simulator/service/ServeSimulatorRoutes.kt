@@ -53,6 +53,8 @@ class ServeSimulator(
   val releases: SimulatorReleaseSync? = null,
   /** Ephemeral PR builds registry; null when build publishing is not wired. */
   val builds: SimulatorBuildRegistry? = null,
+  /** Each app's startup screen for the index; null where none are kept. */
+  val startupShots: SimulatorStartupShots? = null,
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -100,6 +102,7 @@ class ServeSimulator(
     builds?.close()
     releases?.close()
     sessions.close()
+    startupShots?.close()
   }
 
   private companion object {
@@ -810,10 +813,32 @@ internal fun Route.installSimulatorRoutes(
         }
       } else emptyList()
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    val shots =
+      apps?.associate { a -> a.appId to (simulator.startupShots?.taken(a.appId) ?: emptyMap()) }
+        ?: emptyMap()
     call.respondText(
-      page("Android simulator", simulatorIndexBody(login, apps, signIn, visibleBuilds)),
+      page("Android simulator", simulatorIndexBody(login, apps, signIn, visibleBuilds, shots)),
       ContentType.Text.Html,
     )
+  }
+
+  // An app's startup screen on one device, for the index: only to whoever could start the app.
+  get("/simulator/{appId}/startup/{device}.png") {
+    val appId = call.parameters["appId"].orEmpty()
+    val device = SimulatorDevice.of(call.parameters["device"])
+    val operator = isOperator(call)
+    val visible =
+      enabled &&
+        device != null &&
+        startable(operator, signedIn = !operator && signedInActor(call) != null).any {
+          it.appId == appId
+        }
+    val png =
+      if (visible) withContext(Dispatchers.IO) { simulator.startupShots?.png(appId, device!!) }
+      else null
+    if (png == null) return@get call.respondText("not found", status = HttpStatusCode.NotFound)
+    call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=86400")
+    call.respondBytes(png, ContentType.Image.PNG)
   }
 
   get("/simulator/{appId}") {
