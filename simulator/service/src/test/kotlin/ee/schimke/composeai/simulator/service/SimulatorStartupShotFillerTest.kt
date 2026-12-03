@@ -98,10 +98,19 @@ class SimulatorStartupShotFillerTest {
   @Test
   fun `leaves an app that fails alone for a while`() {
     setUp()
-    runtime.failing["screenshot"] = "no screen"
     runtime.bootEvents = false
     // Never ready: each app times out, and is not retried on the next pass.
     assertEquals(0, filler.pass())
     assertEquals(emptyList(), filler.wanted())
+  }
+
+  @Test
+  fun `a failing screenshot backs off that app and the pass goes on`() {
+    setUp()
+    runtime.failing["screenshot"] = "no screen"
+    assertEquals(0, filler.pass())
+    assertEquals(2, runtime.launches.size, "the second app was still tried")
+    assertTrue(pool.all().all { it.stage.ended })
+    assertEquals(emptyList(), filler.wanted(), "both wait out the back-off")
   }
 }

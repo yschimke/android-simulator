@@ -157,7 +157,16 @@ class SimulatorStartupShotFiller(
             liveAt != null &&
             clock() - liveAt >= SimulatorSessions.STARTUP_SETTLE_MILLIS + SETTLE_MARGIN_MILLIS
         ) {
-          val taken = session.devices.mapNotNull { sessions.frame(session, it, format = "png") }
+          // A screenshot that throws or times out fails this app alone: the pass goes on.
+          val taken =
+            try {
+              session.devices.mapNotNull { sessions.frame(session, it, format = "png") }
+            } catch (e: Exception) {
+              why = "screenshot failed: ${e.message ?: e}"
+              failedAt["${want.appId}@${want.version}"] = clock()
+              onLog("serve: simulator startup shots: ${want.appId} ${want.mode.id}: $why")
+              return false
+            }
           if (taken.size == session.devices.size) {
             onLog(
               "serve: simulator startup shots: ${want.appId} ${want.mode.id} taken in " +
