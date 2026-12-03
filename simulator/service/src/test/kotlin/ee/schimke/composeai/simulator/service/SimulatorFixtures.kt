@@ -106,6 +106,11 @@ internal class FakeSimulatorRuntime(
   ) : SimulatorProcess {
     @Volatile var closed = false
     @Volatile var paused = false
+    /** How it ended, as [SimulatorProcess.death] reports it; set before [closed]. */
+    @Volatile var death: ee.schimke.composeai.simulator.launch.ProcessDeath? = null
+
+    override fun death() = death
+
     val pauseCount = java.util.concurrent.atomic.AtomicInteger()
 
     override val alive: Boolean

@@ -7,6 +7,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
+import ee.schimke.composeai.simulator.launch.ProcessDeath
 import java.io.File
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,20 @@ data class SimulatorLaunch(
    * runner's egress proxy. Empty leaves it on the runner's own network.
    */
   val allowHosts: Set<String> = emptySet(),
-)
+  /**
+   * The registered app's `memoryMb` ([SimulatorAppConfig.memoryMb]): what each of its simulator
+   * JVMs may use, MB. Null leaves the runner's default heap and the pool's measured charge.
+   */
+  val memoryMb: Int? = null,
+) {
+  /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
+  val reservedMb: Long
+    get() = (memoryMb ?: 0).toLong() * apks.size.coerceAtLeast(1)
+
+  /** Each simulator JVM's `-Xmx` for [memoryMb], or null for the runner's default. */
+  val maxHeap: String?
+    get() = memoryMb?.let { SimulatorAppConfig.heapFor(it) }
+}
 
 /** A command the simulator answered with `ok: false`, or could not answer. */
 class SimulatorCommandException(message: String) : RuntimeException(message)
@@ -60,6 +74,12 @@ interface SimulatorProcess : AutoCloseable {
    * the pool cannot read its `/proc`.
    */
   fun sample(): ProcessMeter.Sample? = null
+
+  /**
+   * Why the process ended ([ProcessDeath]: a signal, the system's out-of-memory killer, an exit
+   * status), once it has; null while it runs or where that is not known.
+   */
+  fun death(): ProcessDeath? = null
 
   /**
    * Freeze the whole process tree (`SIGSTOP`): an idle session then costs no CPU at all, keeps its
@@ -235,7 +255,8 @@ class LauncherSimulatorRuntime(
           apks = apks,
           network = launch.network,
           launcher = launch.launcher,
-          maxHeap = maxHeap,
+          // The app's own memory, where its config asks for more than the runner's default.
+          maxHeap = launch.maxHeap ?: maxHeap,
           dwfRuntime = dwfRuntime,
         ),
         host,
@@ -364,6 +385,8 @@ class LauncherSimulatorRuntime(
       }
 
     override fun pids(): List<Long> = session.pids()
+
+    override fun death(): ProcessDeath? = session.death()
 
     override fun pause() = session.pause()
 

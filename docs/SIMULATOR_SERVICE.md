@@ -271,6 +271,20 @@ resource that bounds a host.
   directory keeps it so across restarts until `{"enabled":true}`. `GET` on the same path reports it.
 - **Sharing**: the conversion cache and `android-all` are shared on disk; frames are shared between
   every viewer of a session.
+- **Per-app memory**: `config.memoryMb` (1024–16384, unset by default) gives an app more memory
+  than the runner's default, per simulator JVM: its heap (`-Xmx`) becomes three quarters of it, and
+  the pool charges each of its sessions at least `memoryMb` per device, so fewer sessions share the
+  host with it. Set it for an app whose sessions end with `simulator_out_of_memory` (below); if the
+  host as a whole is short, lower `SIM_MEMORY_BUDGET_MB` or give the runner more memory instead.
+- **When a simulator dies**: a session whose simulator ends on its own fails with a code and a
+  reason that say how, shown on the page in place of the screen:
+  `simulator_out_of_memory` (the kernel's out-of-memory killer ended it — the machine's
+  `/proc/vmstat` or the runner cgroup's `memory.events` `oom_kill` count rose while it died — or it
+  threw `OutOfMemoryError`), `simulator_killed` (another signal: `SIGKILL` with no error of its
+  own, or a native crash such as `SIGSEGV`), or `simulator_exited` (an exit status). An operator's
+  `GET …/sessions/{id}` adds `diagnostics`: the exit status and signal, the memory last measured
+  (every 5 s, so a sudden spike may not show), then the JVM's last stderr lines. A JVM ended by a
+  signal prints nothing, so an empty stderr with `SIGKILL` is itself the sign of a memory kill.
 - `GET /admin/simulator/capacity` reports budget, charged memory, running / live / booting / paused /
   hibernated / queued counts, total CPU and the per-app estimates; `GET /admin/simulator/sessions`
   each session's RSS, CPU, pauses and hibernations.

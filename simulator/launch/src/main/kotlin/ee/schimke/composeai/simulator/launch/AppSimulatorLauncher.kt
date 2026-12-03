@@ -298,6 +298,12 @@ public interface AppSimulatorSession : AutoCloseable {
 
   /** The last lines [app]'s JVM wrote to stderr. */
   public fun stderrTail(app: AppSimulatorApp): List<String>
+
+  /**
+   * Why the first of the session's JVMs to end did ([ProcessDeath]): a signal, the system's
+   * out-of-memory killer, or an exit status. Null while every JVM runs.
+   */
+  public fun death(): ProcessDeath? = null
 }
 
 /**
@@ -344,6 +350,7 @@ public object AppSimulatorLauncher {
   internal const val MAX_CONTROL_LINE_BYTES = 16 * 1024 * 1024
   private const val MAX_QUEUED_EVENTS = 1024
   private const val CLOSE_GRACE_SECONDS = 5L
+  private const val EXIT_WAIT_SECONDS = 2L
 
   internal data class Environment(
     val java: File,
@@ -1046,6 +1053,8 @@ public object AppSimulatorLauncher {
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
     private val stderr = ArrayDeque<String>()
+    /** The kernel's out-of-memory kill counts when this JVM started, to tell its death apart. */
+    private val oomAtStart = OomCounters.read()
     val ready = CompletableFuture<Unit>()
     private val name = "${app.device.id}/${app.packageName}"
 
@@ -1080,7 +1089,8 @@ public object AppSimulatorLauncher {
         }
         val ended =
           IllegalStateException(
-            if (fits) "the $name simulator exited (${exit()})"
+            if (fits)
+              "the $name simulator exited (${exit()})" + (death()?.let { ": ${it.reason}" } ?: "")
             else
               "the $name simulator sent a line over $MAX_CONTROL_LINE_BYTES bytes, and was ended",
           )
@@ -1100,8 +1110,12 @@ public object AppSimulatorLauncher {
       }
     }
 
+    // Its output closes a moment before its jail reports the exit status: wait for that, briefly,
+    // so the error says how it ended (a signal, the out-of-memory killer) rather than only that it
+    // went quiet.
     private fun exit(): String =
-      if (process.isAlive) "its output closed" else "exit ${process.waitFor()}"
+      if (!process.waitFor(EXIT_WAIT_SECONDS, TimeUnit.SECONDS)) "its output closed"
+      else "exit ${process.exitValue()}"
 
     private fun onLine(line: String) {
       val trimmed = line.trim()
@@ -1151,6 +1165,17 @@ public object AppSimulatorLauncher {
     }
 
     fun stderrTail(): List<String> = synchronized(stderr) { stderr.toList() }
+
+    /** Why this JVM ended, once it has; null while it runs. */
+    fun death(): ProcessDeath? {
+      if (process.isAlive) return null
+      return ProcessDeath.describe(
+        process.exitValue(),
+        oomAtStart,
+        OomCounters.read(),
+        stderrTail(),
+      )
+    }
 
     fun pids(): List<Long> = listOf(process.pid()) + process.descendants().map { it.pid() }.toList()
 
@@ -1359,6 +1384,8 @@ public object AppSimulatorLauncher {
 
     override fun stderrTail(app: AppSimulatorApp): List<String> =
       processes[app]?.stderrTail().orEmpty()
+
+    override fun death(): ProcessDeath? = processes.values.firstNotNullOfOrNull { it.death() }
 
     override fun close() {
       synchronized(lifecycle) { closedFlag.set(true) }
