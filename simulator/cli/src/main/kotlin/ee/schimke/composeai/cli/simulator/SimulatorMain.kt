@@ -2,6 +2,7 @@ package ee.schimke.composeai.cli.simulator
 
 import ee.schimke.composeai.cli.HostNativesProvision
 import ee.schimke.composeai.cli.simulator.mcp.SimulatorMcpCommand
+import ee.schimke.composeai.cli.simulator.remote.RemoteCommand
 import java.io.File
 import kotlin.system.exitProcess
 
@@ -15,6 +16,12 @@ fun main(args: Array<String>) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
     "mcp" -> SimulatorMcpCommand(list.drop(1)).run()
     "self-update" -> SelfUpdateCommand(list.drop(1)).run()
+    "remote" ->
+      RemoteCommand(
+          list.drop(1),
+          launchLocal = { AndroidSimulatorCommand(it, invokedAs = "android-simulator").run() },
+        )
+        .run()
     "start",
     "cmd",
     "events",

@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
@@ -102,6 +103,8 @@ class SimGithubAuthTest {
         get(SimGithubAuth.CALLBACK_PATH) { with(auth) { handleCallback() } }
         get(SimGithubAuth.WHOAMI_PATH) { with(auth) { handleWhoami() } }
         post(SimGithubAuth.LOGOUT_PATH) { with(auth) { handleLogout() } }
+        get(SimGithubAuth.CLI_START_PATH) { with(auth) { handleCliStart() } }
+        post(SimGithubAuth.CLI_TOKEN_PATH) { with(auth) { handleCliToken() } }
       }
     }
   }
@@ -299,5 +302,109 @@ class SimGithubAuthTest {
     assertEquals(null, signIn().second)
     created = java.time.Instant.ofEpochMilli(now.get() - 31L * 24 * 3600 * 1000).toString()
     assertTrue(signIn().second != null)
+  }
+
+  // --- The command line's sign-in ----------------------------------------------------------------
+
+  private val verifier = "v".repeat(20) + "-._~" + "0123456789abcdefghij"
+  private val challenge = SimGithubAuth.challengeOf(verifier)
+
+  /** The code the consent page's Allow link takes to the CLI's loopback port. */
+  private suspend fun ApplicationTestBuilder.cliCode(session: String, port: Int = 54321): String {
+    val page =
+      client.get("${SimGithubAuth.CLI_START_PATH}?port=$port&challenge=$challenge") {
+        header(HttpHeaders.Cookie, "__Host-sim_session=$session")
+      }
+    assertEquals(HttpStatusCode.OK, page.status)
+    val body = page.bodyAsText()
+    assertTrue("octocat" in body, body)
+    val link = Regex("""href="(http://127\.0\.0\.1:$port/callback\?code=[^"]+)"""").find(body)
+    return link!!.groupValues[1].substringAfter("code=")
+  }
+
+  private suspend fun ApplicationTestBuilder.redeem(code: String, verifier: String): HttpResponse =
+    client.post(SimGithubAuth.CLI_TOKEN_PATH) {
+      header(HttpHeaders.ContentType, "application/json")
+      setBody("""{"code":"$code","verifier":"$verifier"}""")
+    }
+
+  private suspend fun ApplicationTestBuilder.whoamiBearer(token: String): HttpResponse =
+    client.get(SimGithubAuth.WHOAMI_PATH) { header(HttpHeaders.Authorization, "Bearer $token") }
+
+  private suspend fun tokenOf(response: HttpResponse): String {
+    val body = response.bodyAsText()
+    return Regex(""""token":"([^"]+)"""").find(body)!!.groupValues[1]
+  }
+
+  @Test
+  fun `the command line signs in through the browser, for a token only its verifier redeems`() =
+    testApplication {
+      install(auth())
+      // Signed out: to sign-in, coming back to the same request.
+      val noRedirects = createClient { followRedirects = false }
+      val out = noRedirects.get("${SimGithubAuth.CLI_START_PATH}?port=54321&challenge=$challenge")
+      assertEquals(HttpStatusCode.Found, out.status)
+      val location = out.headers[HttpHeaders.Location]!!
+      assertTrue(location.startsWith("${SimGithubAuth.START_PATH}?return="), location)
+      assertEquals(
+        "${SimGithubAuth.CLI_START_PATH}?port=54321&challenge=$challenge",
+        java.net.URLDecoder.decode(location.substringAfter("return="), Charsets.UTF_8),
+      )
+      // Only a loopback port and a well-formed challenge.
+      for (bad in listOf("port=80&challenge=$challenge", "port=54321&challenge=short", "port=x")) {
+        assertEquals(
+          HttpStatusCode.BadRequest,
+          noRedirects.get("${SimGithubAuth.CLI_START_PATH}?$bad").status,
+          bad,
+        )
+      }
+
+      val session = signIn().second!!
+      val code = cliCode(session)
+      // The code alone is nothing: another verifier, or none, redeems it for nobody.
+      assertEquals(HttpStatusCode.BadRequest, redeem(code, "w".repeat(43)).status)
+      assertEquals(HttpStatusCode.BadRequest, redeem(code, "").status)
+      assertEquals(HttpStatusCode.BadRequest, redeem("garbage", verifier).status)
+      val redeemed = redeem(code, verifier)
+      assertEquals(HttpStatusCode.OK, redeemed.status, redeemed.bodyAsText())
+      assertTrue("\"login\":\"octocat\"" in redeemed.bodyAsText())
+      val token = tokenOf(redeemed)
+
+      val me = whoamiBearer(token)
+      assertEquals(HttpStatusCode.OK, me.status)
+      assertTrue("\"octocat\"" in me.bodyAsText())
+      // A token is no cookie, a cookie no token, and a code neither.
+      assertEquals(HttpStatusCode.Unauthorized, whoami(token).status)
+      assertEquals(HttpStatusCode.Unauthorized, whoamiBearer(session).status)
+      assertEquals(HttpStatusCode.Unauthorized, whoamiBearer(code).status)
+      assertEquals(HttpStatusCode.Unauthorized, whoami(code).status)
+      // A token cannot be redeemed as a code.
+      assertEquals(HttpStatusCode.BadRequest, redeem(token, verifier).status)
+
+      // A week, then nobody; the cookie it was minted under ended long before.
+      now.addAndGet((SimGithubAuth.CLI_TOKEN_SECONDS - 60) * 1000)
+      assertEquals(HttpStatusCode.OK, whoamiBearer(token).status)
+      now.addAndGet(120_000)
+      assertEquals(HttpStatusCode.Unauthorized, whoamiBearer(token).status)
+    }
+
+  @Test
+  fun `a command-line code lasts minutes`() = testApplication {
+    install(auth())
+    val code = cliCode(signIn().second!!)
+    now.addAndGet(5 * 60 * 1000)
+    assertEquals(HttpStatusCode.BadRequest, redeem(code, verifier).status)
+  }
+
+  @Test
+  fun `a guest's command-line token signs nobody in once guests are off`() = testApplication {
+    guestsOn = true
+    install(auth(users = setOf("a-member")))
+    val token = tokenOf(redeem(cliCode(signIn().second!!), verifier))
+    val me = whoamiBearer(token)
+    assertEquals(HttpStatusCode.OK, me.status)
+    assertTrue("\"guest\":true" in me.bodyAsText(), me.bodyAsText())
+    guestsOn = false
+    assertEquals(HttpStatusCode.Unauthorized, whoamiBearer(token).status)
   }
 }

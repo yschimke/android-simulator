@@ -3600,6 +3600,57 @@ complication data source and an androidx watch face:
 nothing), `adb reverse` / `forward` to the device, `adb root` (it reports already root);
 `adb emu` prints nothing, though the console answers (`telnet localhost 5554`).
 
+## On a simulator service
+
+`android-simulator remote` uses a deployed `simulator-service`
+([SIMULATOR_SERVICE.md](SIMULATOR_SERVICE.md)), by default `https://sim.coo.ee`, in two ways:
+run an app there and drive it from here, or download its APKs and run them here.
+
+```sh
+android-simulator remote login                  # sign in through the browser, once a week
+android-simulator remote apps                   # what you may start ([download]: and download)
+android-simulator remote run confetti --mode paired --window
+android-simulator remote local confetti --mode paired
+```
+
+**Running there.** `remote run <app> [--mode phone|watch|paired] [--version <tag>]` starts a session
+on the service and speaks `--control stdio` to it: commands on stdin, replies (with your own `id`s)
+and events on stdout, `launch` and one `ready` per device when it is live, as a local launch prints
+them. So the session daemon drives it too:
+
+```sh
+android-simulator start --server sim.coo.ee confetti --mode paired
+android-simulator cmd --device phone tap --text Next
+android-simulator cmd --device watch screenshot --path watch.png
+android-simulator stop
+```
+
+What it may do is the service's decision. The operator's token gets the operator tier, and a
+signed-in account the viewer tier (input and reading the screen); `ready` lists the commands
+allowed. `screenshot` with a `path` is fetched and written here, since the service never writes
+host paths, and `quit` ends the session. `--window` shows the screens in a desktop window and sends
+the mouse, wheel and keys as the service's own page does; `--keep` leaves the session running when
+the command ends. Commands, events and frames go over the session's WebSocket; where a proxy drops
+WebSocket upgrades, `remote run` says so and falls back to REST (`--transport rest` asks for it).
+Commands and screenshots still work then, but events do not arrive.
+
+**Running here.** `remote pull <app> [--device phone|watch] [--version <tag>] [-o <dir>]` downloads an
+app's APKs and keeps each only if its SHA-256 is the one the service sent. `remote local <app>
+[--mode …] [launch flags…]` downloads them to the cache and runs them as `android-simulator
+<phone.apk> [--pair <watch.apk>] [launch flags…]` would. Nothing is converted on the service: the
+local simulator converts and caches the APKs as it does any other. An app's operator decides whether
+it may be downloaded (its config's `"download": true`); the operator always may.
+
+**Who you are.** `remote login` opens the service's sign-in in the browser, and the service hands
+this machine a token, good for a week, kept in `remote.json` under the per-user config directory
+(`~/.config/android-simulator`, `~/Library/Application Support/android-simulator`,
+`%APPDATA%\android-simulator`), readable only by you. `remote logout` forgets it, and `remote whoami`
+reports who the service takes you for. `--admin-token-file <file>` or
+`ANDROID_SIMULATOR_ADMIN_TOKEN` sends the operator's token instead, and `ANDROID_SIMULATOR_TOKEN` a
+login token (for CI). `--server` or `ANDROID_SIMULATOR_SERVER` picks the service, which must use
+https unless it runs on this machine. A credential goes only to that service's origin, redirects are
+not followed, and each session's own routes get only that session's secret.
+
 ## Memory
 
 Each simulator JVM gets `-Xmx` of an eighth of the machine, between 768 MB and 2 GB

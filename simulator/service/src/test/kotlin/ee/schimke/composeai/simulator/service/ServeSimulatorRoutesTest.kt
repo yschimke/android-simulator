@@ -416,6 +416,98 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `an app's APKs download to the operator, and to signed-in visitors only where it allows`() {
+    start()
+    registerPair("""{"access":"signed-in"}""")
+    fun download(path: String, admin: Boolean = false): Response {
+      val builder = Request.Builder().url(url(path))
+      if (admin) builder.header(SIMULATOR_ADMIN_HEADER, TOKEN)
+      return client.newCall(builder.build()).execute()
+    }
+    val phone = "$SIMULATOR_API/apps/demo/apks/phone"
+
+    download(phone, admin = true).use {
+      assertEquals(200, it.code)
+      val bytes = it.body.bytes()
+      assertTrue(bytes.contentEquals(SimulatorFixtures.phoneApk()))
+      val sha =
+        java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { b ->
+          "%02x".format(b)
+        }
+      assertEquals(sha, it.header(SIMULATOR_APK_SHA256_HEADER))
+      assertEquals("com.example.phone", it.header(SIMULATOR_APK_PACKAGE_HEADER))
+      assertContains(it.header("Content-Disposition").orEmpty(), "demo-phone.apk")
+    }
+    download("$SIMULATOR_API/apps/demo/apks/watch", admin = true).use { assertEquals(200, it.code) }
+    download("$SIMULATOR_API/apps/demo/apks/tv", admin = true).use { assertEquals(404, it.code) }
+    download("$SIMULATOR_API/apps/nope/apks/phone", admin = true).use { assertEquals(404, it.code) }
+
+    // Signed out, nothing; signed in, nothing until the app allows downloads.
+    download(phone).use { assertEquals(404, it.code) }
+    signedIn = "github:octocat"
+    download(phone).use { assertEquals(404, it.code) }
+    fun listed() =
+      Json.parseToJsonElement(call("$SIMULATOR_API/apps").second).jsonArray.single().jsonObject
+    assertEquals("false", listed()["downloadable"]!!.jsonPrimitive.content)
+    assertEquals(
+      200,
+      call(
+          "/admin/simulator/apps/demo",
+          "PUT",
+          """{"access":"signed-in","download":true}""".toByteArray(),
+          admin = true,
+        )
+        .first,
+    )
+    assertEquals("true", listed()["downloadable"]!!.jsonPrimitive.content)
+    download(phone).use {
+      assertEquals(200, it.code)
+      assertTrue(it.body.bytes().contentEquals(SimulatorFixtures.phoneApk()))
+    }
+    // An operator-only app stays the operator's, download or not.
+    call(
+      "/admin/simulator/apps/demo",
+      "PUT",
+      """{"access":"operator","download":true}""".toByteArray(),
+      admin = true,
+    )
+    download(phone).use { assertEquals(404, it.code) }
+  }
+
+  @Test
+  fun `a release's APK downloads by its version`() {
+    start()
+    releaseTags += listOf("v1", "v2")
+    val config =
+      """{"access":"signed-in","download":true,"release":{"repository":"acme/app","phoneAsset":"app-{tag}.apk","versions":2}}"""
+    assertEquals(
+      200,
+      call("/admin/simulator/apps/demo", "PUT", config.toByteArray(), admin = true).first,
+    )
+    assertEquals(200, call("/admin/simulator/apps/demo/release/sync", "POST", admin = true).first)
+    signedIn = "github:octocat"
+    for ((query, tag) in listOf("" to "v2", "?version=v1" to "v1")) {
+      client
+        .newCall(Request.Builder().url(url("$SIMULATOR_API/apps/demo/apks/phone$query")).build())
+        .execute()
+        .use {
+          assertEquals(200, it.code, query)
+          assertEquals(tag, it.header(SIMULATOR_APK_VERSION_HEADER))
+          assertEquals("com.example.r${tag.drop(1)}", it.header(SIMULATOR_APK_PACKAGE_HEADER))
+          assertContains(it.header("Content-Disposition").orEmpty(), "demo-phone-$tag.apk")
+        }
+    }
+    for (bad in listOf("v9", "../v1")) {
+      client
+        .newCall(
+          Request.Builder().url(url("$SIMULATOR_API/apps/demo/apks/phone?version=$bad")).build(),
+        )
+        .execute()
+        .use { assertEquals(404, it.code, bad) }
+    }
+  }
+
+  @Test
   fun `the index offers sign-in, then links the apps a signed-in visitor may run`() {
     start(signIn = SimulatorSignIn("/auth/github/start", "/auth/github/logout"))
     registerPair("""{"access":"signed-in","label":"Demo <app>","description":"A & B"}""")

@@ -205,11 +205,16 @@ internal object SimulatorSession {
         }
       }
     }
-    if (launchArgs.none { it == "--control" || it.startsWith("--control=") }) {
-      launchArgs += listOf("--control", "stdio")
-    }
-    if (!window && "--headless" !in launchArgs) {
-      launchArgs += "--headless"
+    if (launchArgs.any { it == "--server" || it.startsWith("--server=") }) {
+      // A session on a deployed service: `remote run` speaks the same `--control stdio`.
+      launchArgs.addAll(0, listOf("remote", "run"))
+    } else {
+      if (launchArgs.none { it == "--control" || it.startsWith("--control=") }) {
+        launchArgs += listOf("--control", "stdio")
+      }
+      if (!window && "--headless" !in launchArgs) {
+        launchArgs += "--headless"
+      }
     }
 
     ownerOnlyDir(dir)
@@ -963,10 +968,12 @@ internal object SimulatorSession {
   private val START_USAGE =
     """
     Usage: android-simulator start [--session <name>] [--timeout <ms>] [--window] <launch args...>
+           android-simulator start [--session <name>] --server <url> <app> [--mode phone|watch|paired]
 
     Starts a background simulator session owning `--control stdio`, waits until all launched
     apps report `ready`, and prints a JSON summary. Defaults to `--headless`; pass `--window`
-    to show a desktop window. Drive it with `cmd`, `events`, `logs`, and `stop`.
+    to show a desktop window. Drive it with `cmd`, `events`, `logs`, and `stop`. With
+    `--server`, the session runs on that simulator service (`android-simulator remote run`).
     """
       .trimIndent()
 
