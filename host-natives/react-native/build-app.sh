@@ -9,7 +9,7 @@
 # carries. Steps:
 #   1. the app's JS dependencies (its lockfile's package manager), and `expo prebuild` when it
 #      keeps no android/ project;
-#   2. its x86_64 release build, for the prefab packages and per-module CMake configurations the
+#   2. its x86_64 release build, without its JS bundle, for the prefab packages and per-module CMake configurations the
 #      host builds read (its signing does not matter; nothing it produces is kept);
 #   3. spike.sh: React Native's own libraries, libappmodules and its codegen libraries;
 #   4. modules.py: each native module's own libraries;
@@ -44,8 +44,10 @@ if [[ ! -d android ]]; then
 fi
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
+# Without its JS bundle (no-js-bundle.gradle): only the native configuration is read, and an app's
+# bundle can need files its own scripts generate first (LNReader's src/generated/build-info).
 (cd android && JAVA_HOME="${APP_JAVA_HOME:-$JAVA_HOME}" ./gradlew :app:assembleRelease \
-  -PreactNativeArchitectures=x86_64 --console=plain)
+  -PreactNativeArchitectures=x86_64 --console=plain -I "$here/no-js-bundle.gradle")
 
 "$here/spike.sh" "$app" "$work"
 python3 "$here/modules.py" "$app" "$work"
