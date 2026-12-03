@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.20.0](https://github.com/yschimke/android-simulator/compare/v0.19.0...v0.20.0) (2026-12-03)
+
+
+### Features
+
+* **simulator:** control panels for every plugin, with status lines and previews ([#255](https://github.com/yschimke/android-simulator/issues/255)) ([c26b5bb](https://github.com/yschimke/android-simulator/commit/c26b5bb4f9308523159b5c01586dba056d6f7272))
+* **simulator:** preview every control panel, and diff the previews on pull requests ([#254](https://github.com/yschimke/android-simulator/issues/254)) ([7d25c3e](https://github.com/yschimke/android-simulator/commit/7d25c3e7bd3f54e195c0533b88bf7e184fa5497c))
+
+
+### Bug Fixes
+
+* **simulator:** give a background bind's connection the service's own binder ([#253](https://github.com/yschimke/android-simulator/issues/253)) ([fa2b63c](https://github.com/yschimke/android-simulator/commit/fa2b63c21290a7b6dc08c9747d94cbe08700a542))
+* **simulator:** let the desktop slider send a return to an earlier value ([#251](https://github.com/yschimke/android-simulator/issues/251)) ([341c172](https://github.com/yschimke/android-simulator/commit/341c1727256a29f1c941a999a94755b7e6b86598))
+
 ## [0.19.0](https://github.com/yschimke/android-simulator/compare/v0.18.0...v0.19.0) (2026-12-02)
 
 
