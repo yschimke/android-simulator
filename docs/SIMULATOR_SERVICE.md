@@ -327,6 +327,14 @@ hibernation, many more can be *open*: the budget bounds the running ones, and an
 hibernated session's bookkeeping until touched. A popular public instance should size memory for its
 concurrently *active* users and let hibernation absorb the rest, at the cost of a ~6–9 s wake.
 
+**Startup screens on the index** are each app's first settled frame (`startup-shots/` in the state
+directory), taken from a session's first minute. Visitors' sessions supply them, and so does
+`SimulatorStartupShotFiller`: shortly after start, when an app's APKs change, and every
+`SIM_STARTUP_SHOT_FILL_MINUTES` (default 30; 0 turns it off), it boots each app whose shot is
+missing, of an older release, or over a week old, one at a time and only while no other session is
+open, and ends the session once shot. It gives way to any visitor waiting for room, and leaves an app
+whose session fails alone for six hours.
+
 ## Embedding in other pages
 
 `/simulator/embed/{app}` is the same viewer, framed by other sites under three controls:

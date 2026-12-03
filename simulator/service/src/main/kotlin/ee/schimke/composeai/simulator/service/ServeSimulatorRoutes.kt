@@ -56,6 +56,8 @@ class ServeSimulator(
   val builds: SimulatorBuildRegistry? = null,
   /** Each app's startup screen for the index; null where none are kept. */
   val startupShots: SimulatorStartupShots? = null,
+  /** Boots apps with no startup screen yet while the host is idle; null where nothing does. */
+  val startupShotFiller: SimulatorStartupShotFiller? = null,
   /** Guest access and its switch; null where there are no guests. */
   val guests: SimulatorGuests? = null,
   /** Embed starts each client address may make per [embedWindowMillis]. */
@@ -118,6 +120,7 @@ class ServeSimulator(
   }
 
   override fun close() {
+    startupShotFiller?.close()
     builds?.close()
     releases?.close()
     sessions.close()

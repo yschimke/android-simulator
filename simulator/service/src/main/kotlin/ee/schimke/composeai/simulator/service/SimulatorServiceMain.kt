@@ -18,6 +18,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.WebSockets
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -267,7 +268,6 @@ private constructor(
             onLog = onLog,
           )
           .start()
-      registry.onApksChanged = prewarm::request
       // Each app's startup screen, from the first sessions that boot it, for the index page.
       val startupShots =
         SimulatorStartupShots(config.stateDir.resolve("startup-shots"), onLog = onLog)
@@ -275,6 +275,24 @@ private constructor(
         if (!session.appId.startsWith("build:")) {
           startupShots.offer(session.appId, session.version, frame)
         }
+      }
+      // And, while nobody else is using the host, from sessions of its own for apps none has had.
+      val startupShotFiller =
+        config.startupShotFillMinutes
+          .takeIf { it > 0 }
+          ?.let { minutes ->
+            SimulatorStartupShotFiller(
+                sessions,
+                registry,
+                startupShots,
+                intervalMillis = TimeUnit.MINUTES.toMillis(minutes),
+                onLog = onLog,
+              )
+              .start()
+          }
+      registry.onApksChanged = {
+        prewarm.request()
+        startupShotFiller?.request()
       }
       builds.onBuildCreated = { prewarm.request() }
       onLog(
@@ -295,6 +313,7 @@ private constructor(
             },
           builds = builds,
           startupShots = startupShots,
+          startupShotFiller = startupShotFiller,
           guests = guests,
         )
       return SimulatorService(
