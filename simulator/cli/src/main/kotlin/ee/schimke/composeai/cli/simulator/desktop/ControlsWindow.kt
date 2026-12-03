@@ -7,9 +7,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.awt.ComposePanel
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
-import ee.schimke.composeai.simulator.controls.player.ControlPanelPlayer
-import ee.schimke.composeai.simulator.controls.player.heightDp
-import ee.schimke.composeai.simulator.controls.player.setValues
+import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument
+import ee.schimke.composeai.simulator.controls.NativePanels
+import ee.schimke.composeai.simulator.controls.player.NativePanelPlayer
+import ee.schimke.composeai.simulator.controls.player.setNativeValues
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Dimension
@@ -20,7 +21,6 @@ import javax.swing.BorderFactory
 import javax.swing.Box
 import javax.swing.BoxLayout
 import javax.swing.JDialog
-import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
@@ -35,12 +35,12 @@ import kotlinx.serialization.json.intOrNull
  * location, a plugin's own) in a tool window beside the device's, each one a Remote Compose
  * document played by rc-players' CMP player ([RcComposePlayer] in a Swing [ComposePanel]).
  *
- * A panel's document is its plugin's own (`ControlPanel.document()`, fetched once through
- * [document]) or, by default, the one [ControlPanelDocument] writes from its controls: an
- * `rc:input` per control, each showing the named value of its key, drawn by [ControlPanelPlayer] so
- * a value is sent once a person has finished with it. Panels come from the `controls` command and
- * its events, as JSON ([update]), whose values become those named values; an input a person
- * changes, or an action they press, is sent back through [set] as `controls` `set`.
+ * A panel's document draws the whole panel, header included: its plugin's own
+ * (`ControlPanel.document()`, fetched once through [document]) or, by default, [NativePanels]' (a
+ * built-in panel's own, or one written from its controls), played by [NativePanelPlayer]. Panels
+ * come from the `controls` command and its events, as JSON ([update]), whose values become the
+ * document's named values; the document reports an edit as a host action, which is sent back
+ * through [set] as `controls` `set`.
  *
  * The window shows itself the first time a panel becomes active (the app registered a Health
  * Services callback, asked for location…), unless the person has closed it; View › Controls shows
@@ -157,9 +157,8 @@ internal class ControlsWindow(
   private inner class PanelView(val id: String, described: JsonObject) {
     val order = (described["order"] as? JsonPrimitive)?.intOrNull ?: 0
     val root = JPanel(BorderLayout())
-    private val badge = JLabel()
-    private val controls = ControlPanelDocument.controls(described).associateBy { it.key }
-    /** The document's named values: one string per control, as the simulator last reported. */
+    private val controls = NativeControlPanelDocument.controls(described)
+    /** The document's named values, as the simulator last reported the panel. */
     private val namedValues: SnapshotStateMap<String, RcNamedValue> = mutableStateMapOf()
     private val bytes = mutableStateOf<ByteArray?>(null)
     private var active: Boolean? = null
@@ -169,22 +168,15 @@ internal class ControlsWindow(
       get() = active == true
 
     init {
-      root.border =
-        BorderFactory.createCompoundBorder(
-          BorderFactory.createLineBorder(Color.GRAY),
-          BorderFactory.createEmptyBorder(6, 8, 8, 8),
-        )
+      // The document draws the panel's header (its title and whether it is in use): the window
+      // only separates one panel from the next.
+      root.border = BorderFactory.createMatteBorder(0, 0, 1, 0, Color.GRAY)
       root.alignmentX = 0f
-      val header = JPanel(BorderLayout(8, 0))
-      val title = JLabel((described["title"] as? JsonPrimitive)?.contentOrNull ?: id)
-      title.font = title.font.deriveFont(java.awt.Font.BOLD)
-      header.add(title, BorderLayout.WEST)
-      header.add(badge, BorderLayout.EAST)
-      root.add(header, BorderLayout.NORTH)
+      setNativeValues(namedValues, controls, described)
 
       val player = ComposePanel()
-      val heightDp = heightDp(controls.size)
-      player.preferredSize = Dimension(ControlPanelDocument.WIDTH_DP, heightDp)
+      player.preferredSize =
+        Dimension(ControlPanelDocument.WIDTH_DP, NativePanels.heightDp(described))
       player.setContent { Player() }
       root.add(player, BorderLayout.CENTER)
 
@@ -194,7 +186,7 @@ internal class ControlsWindow(
       Thread(
           {
             val made = runCatching {
-              (if (own) document(id) else null) ?: ControlPanelDocument.capture(described)
+              (if (own) document(id) else null) ?: NativePanels.document(described)
             }
               .onFailure { System.err.println("android-simulator: controls $id: $it") }
               .getOrNull()
@@ -209,7 +201,7 @@ internal class ControlsWindow(
     @Composable
     private fun Player() {
       val document = bytes.value ?: return
-      ControlPanelPlayer(
+      NativePanelPlayer(
         document,
         controls,
         namedValues,
@@ -219,12 +211,10 @@ internal class ControlsWindow(
 
     /** Applies [described]'s activity and values; true when the panel has just become active. */
     fun update(described: JsonObject): Boolean {
-      setValues(namedValues, controls, described["values"] as? JsonObject)
+      setNativeValues(namedValues, controls, described)
       val now = (described["active"] as? JsonPrimitive)?.booleanOrNull == true
       val was = active
       active = now
-      badge.text = if (now) "in use" else "not in use"
-      badge.foreground = if (now) Color(0x35, 0x67, 0xE8) else Color.GRAY
       return now && was != true
     }
   }

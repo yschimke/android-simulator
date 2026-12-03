@@ -287,7 +287,9 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .controls summary{cursor:pointer;display:flex;gap:8px;align-items:baseline}
 .controls summary .badge{font-size:11px;color:var(--muted)}.controls details.active summary .badge{color:var(--accent)}
 .controls .rc-stage{position:relative;margin-top:6px;--card-background-color:var(--panel);--primary-text-color:var(--fg);--secondary-text-color:var(--muted)}.controls canvas.rc{display:block;width:100%}
-.controls details.idle{display:none}.controls.show-idle details.idle{display:block}
+.controls details.idle{display:none}
+/* An open panel's document draws its own title and in-use badge: the summary keeps only its disclosure arrow (and the device, with several). */
+.controls details[open]>summary>strong,.controls details[open]>summary>span:first-of-type{display:none}.controls.show-idle details.idle{display:block}
 .controls .controls-bar{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
 .controls .controls-bar button{padding:2px 10px;font-size:12px}
 .controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
@@ -750,10 +752,12 @@ private const val SIMULATOR_JS =
       if (r && r.ok && r.result && Array.isArray(r.result.panels)) r.result.panels.forEach((p) => showPanel(d.device, p));
     }
   }
-  // Each panel is a Remote Compose document, played by rc-players' TypeScript player: an
-  // rc:input per control, each showing the named value of its key. The simulator's values are
-  // set as those named values; an input a person changes, or an action they press, is sent back
-  // as `controls set`. The player is loaded the first time a panel needs it.
+  // Each panel is a Remote Compose document that draws the whole panel, played by rc-players'
+  // TypeScript player: the plugin's own, or one written from its controls. The simulator's values
+  // are set as the document's named values; the document reports an edit as a host action named
+  // for the control's key, carrying the new value, which is sent back as `controls set`. Free text
+  // is the one custom component (rc:input/text). The player is loaded the first time a panel
+  // needs it.
   let rcPlayer = null;
   function loadRcPlayer() {
     if (!rcPlayer) rcPlayer = new Promise((resolve, reject) => {
@@ -765,20 +769,6 @@ private const val SIMULATOR_JS =
       document.head.appendChild(script);
     });
     return rcPlayer;
-  }
-  // A control's value as the string its input carries: a number on its step grid in JSON-number
-  // spelling, `true`/`false` for a toggle, text as it is.
-  function inputValue(c, v) {
-    if (v == null) return null;
-    if (c.type === 'status') return String(v);
-    if (c.type === 'number' || c.type === 'integer') {
-      const n = Number(v); if (!Number.isFinite(n)) return null;
-      const step = Number(c.step) > 0 ? Number(c.step) : 1, min = Number(c.min) || 0;
-      const snapped = Number((min + Math.round((n - min) / step) * step).toPrecision(12));
-      return String(snapped);
-    }
-    if (c.type === 'toggle') return v ? 'true' : 'false';
-    return String(v);
   }
   // An input's edit as the value `controls set` takes, or undefined while it is not one (a
   // half-typed number): the simulator checks the range again.
@@ -794,29 +784,46 @@ private const val SIMULATOR_JS =
     if (c.type === 'text' && c.maxLength > 0 && raw.length > c.maxLength) return undefined;
     return raw;
   }
-  // Whether the generated document draws this numeric control as a slider (rc:input/range):
-  // 1–10,000 whole steps from min to max, as ControlPanelDocument decides.
-  function isSlider(c) {
-    if (c.type !== 'number' && c.type !== 'integer') return false;
-    const step = Number(c.step) > 0 ? Number(c.step) : 1;
-    const n = (Number(c.max) - Number(c.min)) / step;
-    return Math.abs(n - Math.round(n)) < 1e-6 && Math.round(n) >= 1 && Math.round(n) <= 10000;
-  }
   function setControl(device, panelId, key, value) {
     command('controls', { op: 'set', panel: panelId, key: key, value: value }, device).then((r) => {
       if (r && r.ok && r.result && r.result.panel) showPanel(device, r.result.panel);
       else if (r && !r.ok) log('controls: ' + (r.error || 'refused'));
     });
   }
+  // The panel's values as the document's named values (NativeControlPanelDocument's contract):
+  // a float per number, 1 or 0 per toggle, text and the option's index (`<key>#index`) per choice,
+  // text per status and text field, and the panel's title and whether it is in use. The TypeScript
+  // host names a document's user values in full: `USER:<name>`.
   function pushValues(entry, values) {
     if (!entry.host) return;
+    const set = (name, v) => entry.host.set('USER:' + name, v);
+    if (entry.title != null) set('panel.title', entry.title);
+    if (entry.active != null) set('panel.active', entry.active ? 1 : 0);
     for (const c of entry.controls) {
-      if (entry.pending.has(c.key)) continue;
+      if (entry.pending.has(c.key) || c.type === 'action') continue;
       // An explicit null is a value the panel has cleared; a key left out keeps the one shown.
-      const v = values[c.key] === null ? '' : inputValue(c, values[c.key]);
-      // The TypeScript host names a document's user values in full: `USER:<key>`.
-      if (v != null) entry.host.set('USER:' + c.key, v);
+      const v = values[c.key];
+      if (v === undefined) continue;
+      if (c.type === 'number' || c.type === 'integer') { const n = Number(v); set(c.key, v === null || !Number.isFinite(n) ? 0 : n); }
+      else if (c.type === 'toggle') set(c.key, v ? 1 : 0);
+      else if (c.type === 'choice') { set(c.key, v == null ? '' : String(v)); set(c.key + '#index', (c.options || []).indexOf(v)); }
+      else set(c.key, v == null ? '' : String(v));
     }
+  }
+  // A host action the document fired, named for a control's key, as the value `controls set`
+  // takes, or undefined when it is not one the control takes: numbers go back onto their step grid
+  // and range, a toggle's 1 or 0 is true or false, a choice must be one of its options.
+  function actionValue(c, value) {
+    if (c.type === 'number' || c.type === 'integer') {
+      const n = Number(value); if (value == null || !Number.isFinite(n)) return undefined;
+      const step = Number(c.step) > 0 ? Number(c.step) : 1, min = Number(c.min) || 0;
+      const snapped = Number((min + Math.round((n - min) / step) * step).toPrecision(12));
+      return Math.min(Number(c.max), Math.max(min, snapped));
+    }
+    if (c.type === 'toggle') return value == null ? undefined : Number(value) !== 0;
+    if (c.type === 'choice') return (c.options || []).indexOf(value) >= 0 ? value : undefined;
+    if (c.type === 'action') return true;
+    return undefined;
   }
   async function playPanel(device, p, entry) {
     try {
@@ -827,9 +834,8 @@ private const val SIMULATOR_JS =
       const canvas = entry.canvas;
       const player = new RC.RcdPlayer(canvas);
       const byKey = new Map(entry.controls.map((c) => [c.key, c]));
-      // A control's value goes to the simulator once the person has finished with it: a number
-      // or text field when it loses focus or on Enter (so `1.` on its way to `1.5` is never sent),
-      // a slider, toggle or choice as it changes.
+      // A text field's value goes to the simulator once the person has finished with it: when it
+      // loses focus or on Enter.
       const commit = (key) => {
         const raw = entry.pending.get(key); entry.pending.delete(key);
         const c = byKey.get(key); if (!c || raw === undefined) return;
@@ -840,7 +846,7 @@ private const val SIMULATOR_JS =
       player.configureInputs({ editable: true, drafts: entry.drafts, onChange: (key, raw) => {
         const c = byKey.get(key); if (!c) return;
         entry.pending.set(key, raw);
-        if (c.type !== 'text' && !(c.type === 'number' || c.type === 'integer') || isSlider(c)) commit(key);
+        if (c.type !== 'text') commit(key);
       } });
       // The player draws its inputs as DOM elements over the canvas, in its stage.
       const stage = canvas.parentElement;
@@ -854,7 +860,11 @@ private const val SIMULATOR_JS =
       entry.player = player;
       fit(entry);
       entry.host = RC.createHostApi(player);
-      entry.host.onAction('*', (_, name) => { const c = byKey.get(name); if (c && c.type === 'action') setControl(device, p.id, name, true); });
+      entry.host.onAction('*', (value, name) => {
+        const c = byKey.get(name); if (!c) return;
+        const v = actionValue(c, value);
+        if (v !== undefined) setControl(device, p.id, name, v);
+      });
       pushValues(entry, entry.values || {});
       player.play();
       void doc;
@@ -879,7 +889,7 @@ private const val SIMULATOR_JS =
       const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
-      entry = { det, badge, canvas, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
+      entry = { det, badge, canvas, title: p.title || p.id, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
       det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
@@ -888,9 +898,10 @@ private const val SIMULATOR_JS =
       playPanel(device, p, entry);
     }
     entry.values = p.values || {};
+    const wasActive = entry.active;
+    entry.active = !!p.active;
     pushValues(entry, entry.values);
-    if (entry.active !== !!p.active) {
-      entry.active = !!p.active;
+    if (wasActive !== entry.active) {
       entry.det.classList.toggle('active', entry.active);
       entry.det.classList.toggle('idle', !entry.active);
       entry.badge.textContent = entry.active ? 'in use' : 'not in use';
