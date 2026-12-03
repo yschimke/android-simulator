@@ -42,6 +42,41 @@ internal object ApkBlockers {
   private val SELF_DEGRADING =
     listOf("sentry", "crashlytics", "bugsnag", "datadog", "datastore_shared_counter")
 
+  /**
+   * Frameworks whose engine is the app: its UI comes from native code the simulator has no desktop
+   * build of (design/SIMULATOR_NATIVE_LIBRARIES.md, "frameworks that are the app"). Each is found
+   * by its engine's load names or, when an APK's libraries were split off, its embedding classes.
+   */
+  internal data class Framework(
+    val name: String,
+    val libraries: Set<String>,
+    val classPrefix: String,
+    val detail: String,
+  )
+
+  internal val FRAMEWORKS =
+    listOf(
+      Framework(
+        "React Native",
+        setOf("reactnative", "reactnativejni", "hermes", "hermestooling", "jscexecutor"),
+        "com/facebook/react/",
+        "its UI is built by React Native's native core (Hermes, fbjni, libreactnative), which " +
+          "has no desktop build; the app stops at startup",
+      ),
+      Framework(
+        "Flutter",
+        setOf("flutter"),
+        "io/flutter/embedding/",
+        "its UI is drawn by the Flutter engine (libflutter), which has no desktop build",
+      ),
+      Framework(
+        "Unity",
+        setOf("unity", "il2cpp"),
+        "com/unity3d/player/",
+        "its UI is drawn by the Unity player (libunity), which has no desktop build",
+      ),
+    )
+
   /** Play APIs by their package, as the simulator stands with each. */
   private val PLAY_APIS: List<Triple<String, String, Status>> =
     listOf(
@@ -91,6 +126,14 @@ internal object ApkBlockers {
     classNames: Sequence<String>,
   ): List<Finding> {
     val findings = mutableListOf<Finding>()
+    val classes = classNames.toList()
+    // First, so the one line that explains the rest leads the unavailable findings.
+    for (framework in FRAMEWORKS) {
+      val engine = framework.libraries.filter { it in nativeLibraries }
+      if (engine.isNotEmpty() && engine.all { it in hostLibraries }) continue
+      if (engine.isEmpty() && classes.none { it.startsWith(framework.classPrefix) }) continue
+      findings += Finding("framework", framework.name, Status.UNAVAILABLE, framework.detail)
+    }
     for (library in nativeLibraries.sorted()) {
       if (library in hostLibraries) continue
       val degrades = SELF_DEGRADING.any { library.contains(it, ignoreCase = true) }
@@ -105,13 +148,13 @@ internal object ApkBlockers {
     }
     val apis = PLAY_APIS.map { it.first }.toSet()
     val seen = linkedSetOf<String>()
-    for (name in classNames) {
+    for (name in classes) {
       if (!name.endsWith(".class")) continue
       apis.firstOrNull { name.startsWith(it) }?.let(seen::add)
     }
     // Play services APIs the table does not name: none of them is simulated.
     val others = sortedSetOf<String>()
-    for (name in classNames) {
+    for (name in classes) {
       if (!name.startsWith(GMS) || apis.any { name.startsWith(it) }) continue
       val api = name.removePrefix(GMS).substringBefore('/', "")
       if (api.isNotEmpty() && api !in GMS_PLUMBING) others += api

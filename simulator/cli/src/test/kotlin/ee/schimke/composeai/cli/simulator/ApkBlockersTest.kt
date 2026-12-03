@@ -27,6 +27,35 @@ class ApkBlockersTest {
   }
 
   @Test
+  fun `a framework that is the app is named first, by its engine or its classes`() {
+    val reactNative =
+      ApkBlockers.find(
+        nativeLibraries = setOf("fbjni", "hermes", "reactnative", "c++_shared"),
+        hostLibraries = emptySet(),
+        classNames = sequenceOf("com/facebook/react/ReactActivity.class"),
+      )
+    assertEquals(
+      ApkBlockers.Finding(
+        "framework",
+        "React Native",
+        Status.UNAVAILABLE,
+        ApkBlockers.FRAMEWORKS.first().detail,
+      ),
+      reactNative.first(),
+    )
+    assertEquals(1, reactNative.count { it.kind == "framework" })
+
+    // Natives split into another APK: the embedding classes still name it.
+    val flutter =
+      ApkBlockers.find(emptySet(), emptySet(), sequenceOf("io/flutter/embedding/Foo.class"))
+    assertEquals(listOf("Flutter"), flutter.map { it.name })
+
+    // Once every engine library has a host build, the framework is no longer a blocker.
+    val served = ApkBlockers.find(setOf("flutter"), setOf("flutter"), emptySequence())
+    assertEquals(emptyList(), served)
+  }
+
+  @Test
   fun `Play APIs as the simulator stands with each, plumbing aside`() {
     val classes =
       sequenceOf(
