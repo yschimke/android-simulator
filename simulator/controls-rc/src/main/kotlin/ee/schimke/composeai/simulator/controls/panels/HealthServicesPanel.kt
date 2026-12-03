@@ -108,7 +108,7 @@ object HealthServicesPanel {
         Stat("activeTime", "Time", RemoteModifier.weight(0.8f.rf))
         Stat("exerciseTotals", "Totals", RemoteModifier.weight(1.6f.rf))
       }
-      PanelControls.ActionRow(RemoteModifier.fillMaxWidth()) {
+      PanelControls.ActionRow(RemoteModifier.fillMaxWidth(), inset = false) {
         // None filled: which applies depends on the exercise's state, which the card shows.
         PanelControls.ActionButton("lap", "Lap", primary = false)
         PanelControls.ActionButton("pause", "Pause", primary = false)

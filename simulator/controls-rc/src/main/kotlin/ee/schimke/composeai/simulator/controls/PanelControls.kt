@@ -42,6 +42,7 @@ import ee.schimke.composeai.rccreation.compose.state.rsp
 import ee.schimke.composeai.rccreation.compose.state.selectIfGt
 import ee.schimke.composeai.rccreation.compose.state.selectIfLt
 import ee.schimke.composeai.rccreation.compose.text.RemoteFontWeight
+import ee.schimke.composeai.rccreation.compose.text.RemoteTextOverflow
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 
 /**
@@ -65,6 +66,8 @@ object PanelControls {
   private const val GAP_DP = 6
 
   private val ACCENT = Color(0xFF3567E8)
+  private val ACCENT_DARK = Color(0xFF8AB4F8)
+  private val ON_ACCENT_DARK = Color(0xFF0B1F44)
   private val TRACK = Color(0xFFDADCE0)
   private val TRACK_DARK = Color(0xFF3C4043)
   private val MUTED = Color(0xFF646A73)
@@ -72,9 +75,16 @@ object PanelControls {
   private val TEXT = Color(0xFF1B1F24)
   private val TEXT_DARK = Color(0xFFE6E8EB)
 
-  /** The accent: filled buttons, a toggle that's on, a chosen option. */
+  /**
+   * The accent: filled buttons, a toggle that's on, a chosen option. Lighter in the dark theme, so
+   * an outlined button reads on a dark card.
+   */
   val accent: RemoteColor
-    get() = RemoteColor(ACCENT)
+    get() = themed(ACCENT, ACCENT_DARK)
+
+  /** Text and thumbs on the accent: white, or dark on the dark theme's lighter accent. */
+  val onAccent: RemoteColor
+    get() = themed(Color.White, ON_ACCENT_DARK)
 
   /** Body text, for the player's light or dark theme. */
   val text: RemoteColor
@@ -320,7 +330,7 @@ object PanelControls {
         ) {
           RemoteText(
             option.rs,
-            color = selected.select(RemoteColor(Color.White), text),
+            color = selected.select(onAccent, text),
             fontSize = 13.rsp,
           )
         }
@@ -333,11 +343,13 @@ object PanelControls {
   @RemoteComposable
   fun ActionRow(
     modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp),
+    inset: Boolean = true,
     content: @Composable @RemoteComposable () -> Unit,
   ) {
-    // Wraps, so a panel's buttons share a line until they run out of room.
+    // Wraps, so a panel's buttons share a line until they run out of room. A row inside a card
+    // that already pads its content passes inset = false.
     RemoteFlowRow(
-      modifier = modifier.padding(horizontal = 8.rdp, vertical = 6.rdp),
+      modifier = modifier.padding(horizontal = (if (inset) 8 else 0).rdp, vertical = 6.rdp),
       horizontalArrangement = RemoteArrangement.spacedBy(GAP_DP.rdp),
       verticalArrangement = RemoteArrangement.spacedBy(GAP_DP.rdp),
     ) {
@@ -362,7 +374,7 @@ object PanelControls {
     ) {
       RemoteText(
         label.rs,
-        color = if (primary) RemoteColor(Color.White) else accent,
+        color = if (primary) onAccent else accent,
         fontSize = 14.rsp,
       )
     }
@@ -378,7 +390,13 @@ object PanelControls {
   ) {
     RemoteColumn(modifier = modifier.padding(horizontal = 8.rdp, vertical = 6.rdp)) {
       Label(label)
-      RemoteText(textValue(key), color = text, fontSize = 16.rsp)
+      RemoteText(
+        textValue(key),
+        color = text,
+        fontSize = 16.rsp,
+        maxLines = 1,
+        overflow = RemoteTextOverflow.Ellipsis,
+      )
     }
   }
 
