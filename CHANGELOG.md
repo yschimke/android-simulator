@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.0](https://github.com/yschimke/android-simulator/compare/v0.24.0...v0.25.0) (2026-12-03)
+
+
+### Features
+
+* **service:** convert a new PR build first and post its link once it boots at once ([#289](https://github.com/yschimke/android-simulator/issues/289)) ([3346af4](https://github.com/yschimke/android-simulator/commit/3346af4f326c17447287f9dd4727e324a1f84672))
+* **simulator:** run an APK's own x86_64 native libraries on glibc ([#286](https://github.com/yschimke/android-simulator/issues/286)) ([6622518](https://github.com/yschimke/android-simulator/commit/6622518e8ec0097ee28510168a6e513014b078ba))
+* **simulator:** run React Native APKs on their own x86_64 libraries by default on Linux ([#287](https://github.com/yschimke/android-simulator/issues/287)) ([ddfc8d9](https://github.com/yschimke/android-simulator/commit/ddfc8d93a146f4dc42e04efe4e611ff311a362c2))
+
+
+### Bug Fixes
+
+* **host-natives:** build a React Native app's native configuration without its JS bundle ([#285](https://github.com/yschimke/android-simulator/issues/285)) ([28ed57b](https://github.com/yschimke/android-simulator/commit/28ed57bca3597bdd66b689d630843210f11fbd81))
+* **service:** show startup screens whole and larger on the index page ([#288](https://github.com/yschimke/android-simulator/issues/288)) ([99a971d](https://github.com/yschimke/android-simulator/commit/99a971dfe95edeed5b2adaf70d749cc931890513))
+
 ## [0.24.0](https://github.com/yschimke/android-simulator/compare/v0.23.0...v0.24.0) (2026-12-03)
 
 
