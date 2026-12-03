@@ -1,0 +1,134 @@
+package ee.schimke.composeai.simulator.controls
+
+import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument.Control
+import ee.schimke.composeai.simulator.controls.panels.HealthServicesPanel
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+
+class NativeControlPanelDocumentTest {
+  private val panel =
+    Json.parseToJsonElement(
+        """
+        {"id":"p","title":"Panel","active":false,
+         "controls":[
+          {"key":"n","label":"N","type":"number","min":0,"max":10,"step":0.5,"unit":"m"},
+          {"key":"i","label":"I","type":"integer","min":0,"max":100000,"step":1},
+          {"key":"t","label":"T","type":"toggle"},
+          {"key":"c","label":"C","type":"choice","options":["a","b"]},
+          {"key":"s","label":"S","type":"status"},
+          {"key":"x","label":"X","type":"text","maxLength":3},
+          {"key":"go","label":"Go","type":"action"},
+          {"key":"stop","label":"Stop","type":"action"}
+         ],
+         "values":{"n":2.5,"i":7,"t":true,"c":"b","s":"ok","x":null}}
+        """,
+      )
+      .jsonObject
+
+  private val controls = NativeControlPanelDocument.controls(panel)
+
+  @Test
+  fun namedValuesAreTyped() {
+    assertEquals(
+      mapOf(
+        NativeControlPanelDocument.TITLE to "Panel",
+        NativeControlPanelDocument.ACTIVE to false,
+        "n" to 2.5f,
+        "i" to 7f,
+        "t" to true,
+        "c" to "b",
+        "c#index" to 1,
+        "s" to "ok",
+        "x" to "",
+      ),
+      NativeControlPanelDocument.namedValues(controls, panel),
+    )
+  }
+
+  @Test
+  fun editsAreCheckedAgainstTheSpec() {
+    fun edit(name: String, value: Any?) = NativeControlPanelDocument.editOf(controls, name, value)
+    assertEquals(JsonPrimitive(3.0), edit("n", 3.2f))
+    assertEquals(JsonPrimitive(10.0), edit("n", 99f))
+    assertEquals(JsonPrimitive(8), edit("i", 8f))
+    assertEquals(JsonPrimitive(true), edit("t", 1))
+    assertEquals(JsonPrimitive(false), edit("t", 0))
+    // A plugin document's rc:input/toggle reports text.
+    assertEquals(JsonPrimitive(true), edit("t", "true"))
+    assertEquals(JsonPrimitive(false), edit("t", "false"))
+    assertNull(edit("t", "maybe"))
+    // Typed numbers must be finite: NaN and Infinity are not values.
+    assertEquals(JsonPrimitive(2.5), edit("n", "2.5"))
+    assertNull(edit("n", "NaN"))
+    assertNull(edit("n", "Infinity"))
+    assertNull(edit("n", Float.NaN))
+    assertEquals(JsonPrimitive("a"), edit("c", "a"))
+    assertNull(edit("c", "z"))
+    assertEquals(JsonPrimitive("abc"), edit("x", "abc"))
+    assertNull(edit("x", "abcd"))
+    assertEquals(JsonPrimitive(true), edit("go", null))
+    assertNull(edit("s", "anything"))
+    assertNull(edit("unknown", 1))
+  }
+
+  @Test
+  fun consecutiveActionsShareARow() {
+    val groups = NativeControlPanelDocument.groups(controls)
+    assertEquals(listOf("go", "stop"), groups.last().map { it.key })
+    assertEquals(controls.size - 1, groups.size)
+  }
+
+  @Test
+  fun longRangesGetACoarseStep() {
+    val i = controls[1] as Control.Number
+    assertEquals(5000.0, NativeControlPanelDocument.coarseStep(i))
+    assertNull(NativeControlPanelDocument.coarseStep(controls[0] as Control.Number))
+  }
+
+  @Test
+  fun capturesDocuments() {
+    assertTrue(NativeControlPanelDocument.capture(panel).isNotEmpty())
+    assertTrue(HealthServicesPanel.capture().isNotEmpty())
+  }
+
+  @Test
+  fun wideIntegersAreExactText() {
+    val wide =
+      Json.parseToJsonElement(
+          """{"id":"v","controls":[
+            {"key":"v","label":"Version","type":"integer","min":0,"max":2100000000,"step":1}],
+            "values":{"v":100000001}}""",
+        )
+        .jsonObject
+    val controls = NativeControlPanelDocument.controls(wide)
+    assertTrue((controls.single() as Control.Number).exact)
+    assertEquals("100000001", NativeControlPanelDocument.namedValues(controls, wide)["v"])
+    assertEquals(
+      JsonPrimitive(100000002),
+      NativeControlPanelDocument.editOf(controls, "v", "100000002"),
+    )
+  }
+
+  @Test
+  fun aChoiceWithManyOptionsGetsTheRowsItWraps() {
+    val formats = (1..13).map { "FORMAT_$it" }
+    val panel =
+      Json.parseToJsonElement(
+          """{"id":"s","controls":[{"key":"f","label":"Format","type":"choice","options":${
+            formats.joinToString(",", "[", "]") { "\"$it\"" }
+          }}]}""",
+        )
+        .jsonObject
+    val controls = NativeControlPanelDocument.controls(panel)
+    // 13 chips of ~100dp, two to a 288dp line: 7 lines, 24 + 7 * 32 = 248dp, so 4 rows.
+    assertEquals(
+      16 + PanelControls.HEADER_DP + 4 * PanelControls.ROW_DP,
+      NativeControlPanelDocument.heightDp(controls),
+    )
+  }
+}

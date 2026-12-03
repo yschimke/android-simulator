@@ -1,6 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
-import ee.schimke.composeai.simulator.controls.ControlPanelDocument
+import ee.schimke.composeai.simulator.controls.NativePanels
 import java.util.Base64
 import java.util.Collections
 import kotlinx.serialization.json.JsonArray
@@ -12,8 +12,8 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * The Remote Compose document of a control panel, for the page's player: `controls` `document`
  * answers with a plugin's own document when it has one (`ControlPanel.document()`), and otherwise
- * with `null`, which this completes with the document [ControlPanelDocument] writes from the
- * panel's controls, as the simulator lists them.
+ * with `null`, which this completes with [NativePanels]' document: a built-in panel's own, or the
+ * default written from the panel's controls, as the simulator lists them.
  *
  * A document depends on a panel's controls alone, never its values, so captures are kept by those
  * (a few hundred bytes of JSON) and shared across sessions: one per kind of panel, not per viewer.
@@ -64,16 +64,16 @@ internal object SimulatorControlDocuments {
   /**
    * [panel]'s generated document, base64. Captured from its controls alone, never its values: the
    * document is shared by every session whose panel has the same controls, so a value of one
-   * session's (a location, a text) must not be written into it. Its inputs start at each control's
-   * default, and the page sets this session's values over them.
+   * session's (a location, a text) must not be written into it. The page sets this session's values
+   * as its named values.
    */
   fun document(panel: JsonObject): String {
-    val key = panel["controls"].toString()
+    val key = panel["id"].toString() + panel["controls"].toString()
     captured[key]?.let {
       return it
     }
     val made =
-      Base64.getEncoder().encodeToString(ControlPanelDocument.capture(JsonObject(panel - "values")))
+      Base64.getEncoder().encodeToString(NativePanels.document(JsonObject(panel - "values")))
     captured[key] = made
     return made
   }
