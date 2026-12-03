@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
+    "generatedFrom": "72790bd5c1a6315b41ed82e642e23086bd81f135",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -21,6 +21,13 @@
             "path": "renders/simulator-controls-previews/ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
             "versions": [
                 {
+                    "blob": "7f5602dcc8ba2b3ead60d7e240146d91db540805",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                },
+                {
                     "blob": "ccb4b547b2cc52b7b71f3059f80e6b77aebcc5da",
                     "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
                     "date": "2026-12-02T22:52:50Z",
@@ -28,13 +35,20 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services": {
             "path": "renders/simulator-controls-previews/HealthServicesPanelPreview_Health_Services-13777129.png",
             "versions": [
+                {
+                    "blob": "f70ffa006355bb2b524f366c6879b79dbd672065",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                },
                 {
                     "blob": "b136b964f6ce5528efdb1f17944d6a79c2e04463",
                     "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
@@ -43,7 +57,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
@@ -51,10 +65,272 @@
             "path": "renders/simulator-controls-previews/LocationPanelPreview_Location-00601f6b.png",
             "versions": [
                 {
+                    "blob": "7fed7f89ae8162e33c1c8153c43887e90e4488f2",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                },
+                {
                     "blob": "0aa871dc415edc55b9e7619fb762c03ee3656799",
                     "commit": "3ff74f8639214c0fc1c6cf0c53819c9dc06a7697",
                     "date": "2026-12-02T22:52:50Z",
                     "sourceSha": "fa2b63c2",
+                    "commits": 1
+                }
+            ],
+            "observations": 2,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.AdsPanelPreview_Ads": {
+            "path": "renders/simulator-controls-previews/AdsPanelPreview_Ads-8732932e.png",
+            "versions": [
+                {
+                    "blob": "d4223cdfba74e00d5b0c4a24466d6800176e375b",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.BlockStorePanelPreview_Block Store": {
+            "path": "renders/simulator-controls-previews/BlockStorePanelPreview_Block_Store-a99b36fe.png",
+            "versions": [
+                {
+                    "blob": "b66b7e556f5dc88dde7b289800cdf299ffcf7c62",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CastPanelPreview_Cast": {
+            "path": "renders/simulator-controls-previews/CastPanelPreview_Cast-95521ce9.png",
+            "versions": [
+                {
+                    "blob": "2783dff2e4455458f4cc660beb431fdb76d2fca3",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.CodeScannerPanelPreview_Code scanner": {
+            "path": "renders/simulator-controls-previews/CodeScannerPanelPreview_Code_scanner-7075aaac.png",
+            "versions": [
+                {
+                    "blob": "0f5955a083bc570e3f8a8769f0bae085ce85110f",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.ComplicationsPanelPreview_Complications": {
+            "path": "renders/simulator-controls-previews/ComplicationsPanelPreview_Complications-77c2d71d.png",
+            "versions": [
+                {
+                    "blob": "0a01d1cbbc2f6d206dc848714337cade3d74677b",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FirebasePanelPreview_Firebase": {
+            "path": "renders/simulator-controls-previews/FirebasePanelPreview_Firebase-a2d66030.png",
+            "versions": [
+                {
+                    "blob": "4a3458e3cae5259a52ecf9919209117c51e5c88e",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.FusedLocationPanelPreview_Fused location": {
+            "path": "renders/simulator-controls-previews/FusedLocationPanelPreview_Fused_location-a98addab.png",
+            "versions": [
+                {
+                    "blob": "8ac697951e61ad3258982c7b802c74e28fd7a2e1",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleHomePanelPreview_Google Home": {
+            "path": "renders/simulator-controls-previews/GoogleHomePanelPreview_Google_Home-9cebd5d4.png",
+            "versions": [
+                {
+                    "blob": "0f36c769890258b87c2e4a224e31497f2bdc3a85",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleMapsPanelPreview_Google Maps": {
+            "path": "renders/simulator-controls-previews/GoogleMapsPanelPreview_Google_Maps-68364fc2.png",
+            "versions": [
+                {
+                    "blob": "155eecf4d8be8e0ba37234f9efb2fccafe3624b7",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GooglePayPanelPreview_Google Pay": {
+            "path": "renders/simulator-controls-previews/GooglePayPanelPreview_Google_Pay-025885ab.png",
+            "versions": [
+                {
+                    "blob": "8bf94c7a1ef340f54a1f368240b224ff3d02d833",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleSignInPanelPreview_Google sign-in": {
+            "path": "renders/simulator-controls-previews/GoogleSignInPanelPreview_Google_sign_in-f6a5d1a9.png",
+            "versions": [
+                {
+                    "blob": "00d14d3b97b4d1d9af2c85eaa98df7d1439c7a10",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.HealthConnectPanelPreview_Health Connect": {
+            "path": "renders/simulator-controls-previews/HealthConnectPanelPreview_Health_Connect-ff07fd52.png",
+            "versions": [
+                {
+                    "blob": "5128521af2e4edf3389a3a9d6b72a21f84d37b63",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.InstallReferrerPanelPreview_Install referrer": {
+            "path": "renders/simulator-controls-previews/InstallReferrerPanelPreview_Install_referrer-f4b1f36c.png",
+            "versions": [
+                {
+                    "blob": "0bf574095fb7f60dca882af6cfa7f64e62095c32",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.NearbyConnectionsPanelPreview_Nearby Connections": {
+            "path": "renders/simulator-controls-previews/NearbyConnectionsPanelPreview_Nearby_Connections-836ff127.png",
+            "versions": [
+                {
+                    "blob": "297299d47d8641838cc424631d636d4802203892",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayBillingPanelPreview_Play Billing": {
+            "path": "renders/simulator-controls-previews/PlayBillingPanelPreview_Play_Billing-3ca37d9f.png",
+            "versions": [
+                {
+                    "blob": "33120d3352bcddd22cd3b4018fe15c3d38c2876a",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.PlayUpdatesPanelPreview_Play updates & review": {
+            "path": "renders/simulator-controls-previews/PlayUpdatesPanelPreview_Play_updates_review-515f4216.png",
+            "versions": [
+                {
+                    "blob": "75abc0db65c16a32b05ea7ecb43f28d61e4d5128",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.RestoreCredentialsPanelPreview_Restore credentials": {
+            "path": "renders/simulator-controls-previews/RestoreCredentialsPanelPreview_Restore_credentials-6e8c5d59.png",
+            "versions": [
+                {
+                    "blob": "be772726c8ed238802965470e0ea74edc1664f80",
+                    "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
+                    "date": "2026-12-03T00:03:26Z",
+                    "sourceSha": "c26b5bb4",
                     "commits": 1
                 }
             ],
