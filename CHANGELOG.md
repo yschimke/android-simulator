@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.21.0](https://github.com/yschimke/android-simulator/compare/v0.20.0...v0.21.0) (2026-12-03)
+
+
+### Features
+
+* **service:** guest sign-in with smaller limits and an operator off switch ([#266](https://github.com/yschimke/android-simulator/issues/266)) ([47ed5da](https://github.com/yschimke/android-simulator/commit/47ed5daa0e4bcd18c0addb59e7a364a9286d5493))
+* **service:** index with startup screens, collapsible repos and app favourites ([#258](https://github.com/yschimke/android-simulator/issues/258)) ([b7e5410](https://github.com/yschimke/android-simulator/commit/b7e54102ba3626d64b39249d9f989a7ed5211a48))
+* **simulator:** capture a plugin's own panel document at build time ([#263](https://github.com/yschimke/android-simulator/issues/263)) ([4922e31](https://github.com/yschimke/android-simulator/commit/4922e314bb49dac35e02cfb135c1e3d2e49868b1))
+* **simulator:** logcat viewer in the web and desktop simulator apps ([#260](https://github.com/yschimke/android-simulator/issues/260)) ([95c1ef3](https://github.com/yschimke/android-simulator/commit/95c1ef3b11504bb1ef78593ccef5454c342df44b))
+* **simulator:** prototype control panels as whole Remote Compose documents ([#259](https://github.com/yschimke/android-simulator/issues/259)) ([35f19d2](https://github.com/yschimke/android-simulator/commit/35f19d223eb4709065d6e21935c5872b94cb8582))
+
+
+### Bug Fixes
+
+* **sim-publish:** stage built APKs outside a hidden directory ([#265](https://github.com/yschimke/android-simulator/issues/265)) ([c2c8f2e](https://github.com/yschimke/android-simulator/commit/c2c8f2e334198ac6009e7b5462ad72654e72484c))
+* **simulator:** clear a choice's chosen chip when its value is cleared ([#264](https://github.com/yschimke/android-simulator/issues/264)) ([026678d](https://github.com/yschimke/android-simulator/commit/026678d9e60bb27177191e534937906c24af45a8))
+* **simulator:** give the watch Wear OS font sizes in the web Font menu ([#257](https://github.com/yschimke/android-simulator/issues/257)) ([85e9d58](https://github.com/yschimke/android-simulator/commit/85e9d58574802f592be4c61affd66149d529bd42))
+* **simulator:** stop sim.coo.ee's control panel inputs growing scrollbars ([#256](https://github.com/yschimke/android-simulator/issues/256)) ([c3aef03](https://github.com/yschimke/android-simulator/commit/c3aef03078f63ecf13def18deaaaf3b5423895b9))
+
 ## [0.20.0](https://github.com/yschimke/android-simulator/compare/v0.19.0...v0.20.0) (2026-12-03)
 
 
