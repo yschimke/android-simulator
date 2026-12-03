@@ -40,17 +40,15 @@ public final class ShadowSoLoader {
     String mapped = mapping == null ? null : call(mapping, "mapLibName", shortName);
     if (mapped == null) mapped = shortName;
     boolean first;
+    // Held across the load, as SoLoader holds its own: another thread asking for the same library
+    // waits for it (and its JNI_OnLoad) to finish, or to fail and be tried again, rather than
+    // returning while it is still loading. The lock is reentrant, so a JNI_OnLoad that loads
+    // another library on the same thread is fine.
     synchronized (LOADED) {
-      first = LOADED.add(mapped);
-    }
-    if (first) {
-      try {
+      first = !LOADED.contains(mapped);
+      if (first) {
         System.loadLibrary(mapped);
-      } catch (UnsatisfiedLinkError e) {
-        synchronized (LOADED) {
-          LOADED.remove(mapped);
-        }
-        throw e;
+        LOADED.add(mapped);
       }
     }
     if (mapping != null && !mapped.equals(shortName)) call(mapping, "invokeJniOnload", shortName);
