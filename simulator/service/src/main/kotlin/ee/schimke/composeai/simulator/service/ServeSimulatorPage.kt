@@ -837,7 +837,8 @@ private const val SIMULATOR_JS =
       const player = new RC.RcdPlayer(canvas);
       const byKey = new Map(entry.controls.map((c) => [c.key, c]));
       // A typed value (free text, or a number too wide for the document's own buttons) goes to the
-      // simulator once the person has finished with it: when it loses focus or on Enter.
+      // simulator once the person has finished with it: when it loses focus, on Enter, or when the
+      // input reports a change (a slider let go).
       const commit = (key) => {
         const raw = entry.pending.get(key); entry.pending.delete(key);
         const c = byKey.get(key); if (!c || raw === undefined) return;
@@ -853,6 +854,9 @@ private const val SIMULATOR_JS =
       // The player draws its inputs as DOM elements over the canvas, in its stage.
       const stage = canvas.parentElement;
       stage.addEventListener('focusout', commitAll, true);
+      // An input's own commit: a plugin document's slider (rc:input/range) as it is released, a
+      // typed field as it is left.
+      stage.addEventListener('change', commitAll, true);
       stage.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitAll(); }, true);
       const doc = await player.loadFromArrayBuffer(bytes);
       // The page's own light or dark: the player's surface and text, as the stage's CSS sets its
