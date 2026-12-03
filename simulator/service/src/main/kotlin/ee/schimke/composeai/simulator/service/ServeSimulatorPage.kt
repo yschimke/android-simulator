@@ -62,7 +62,8 @@ internal fun simulatorViewerBody(
       <button id="sim-record" type="button" aria-pressed="false" title="Record the screen as a video">Record</button>
       <span id="sim-display" class="display" hidden>
         <label>Theme <select id="sim-theme"><option value="no">Light</option><option value="yes">Dark</option></select></label>
-        <label>Font <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>
+        <label><span id="sim-font-label">Font</span> <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>
+        <label><span id="sim-watch-font-label">Font</span> <select id="sim-watch-font"><option value="0.94">0.94×</option><option value="1">Default</option><option value="1.06">1.06×</option><option value="1.12">1.12×</option><option value="1.18">1.18×</option><option value="1.24">1.24×</option></select></label>
       </span>
     </span>
     <button id="sim-stop" type="button" hidden>End</button>
@@ -422,6 +423,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .tools[hidden],.display[hidden]{display:none}
 .display{display:inline-flex;gap:8px;align-items:center}
 .display label{display:inline-flex;gap:4px;align-items:center;color:var(--muted);font-size:12px}
+.display label[hidden]{display:none}
 #sim-record.on{color:#fff;background:#d93025;border-color:#d93025}
 .muted{color:var(--muted);font-size:12px}
 .stage{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:12px;margin-bottom:12px}
@@ -1336,26 +1338,39 @@ private const val SIMULATOR_JS =
     btn.classList.remove('on'); btn.setAttribute('aria-pressed', 'false'); btn.textContent = 'Record'; btn.title = 'Record the screen as a video';
   }
 
-  // The theme and font size the device has, read once it is up; a change goes to every device.
+  // The theme and font size the devices have, read once they are up. A watch takes Wear OS's font
+  // sizes (0.94× to 1.24×), not a phone's, so each kind of device has its own Font menu.
+  const FONT_SELECTS = { phone: 'sim-font', watch: 'sim-watch-font' };
+
   async function initDisplay(m) {
     const allowed = new Set(m.commands);
     const wrap = ${'$'}('sim-display');
+    const kinds = new Set(m.devices.map((d) => d.device));
+    const paired = kinds.has('phone') && kinds.has('watch');
+    ${'$'}('sim-font-label').textContent = paired ? 'Phone font' : 'Font';
+    ${'$'}('sim-watch-font-label').textContent = paired ? 'Watch font' : 'Font';
     ${'$'}('sim-theme').parentElement.hidden = !allowed.has('uimode');
-    ${'$'}('sim-font').parentElement.hidden = !allowed.has('fontScale');
+    for (const [kind, id] of Object.entries(FONT_SELECTS)) {
+      ${'$'}(id).parentElement.hidden = !allowed.has('fontScale') || !kinds.has(kind);
+    }
     wrap.hidden = !allowed.has('uimode') && !allowed.has('fontScale');
     if (wrap.hidden || !allowed.has('display')) return;
-    const r = await command('display', {}, m.devices[0] && m.devices[0].device);
-    if (!r || !r.ok || !r.result) return;
-    ${'$'}('sim-theme').value = r.result.night ? 'yes' : 'no';
-    const scale = Number(r.result.fontScale) || 1;
-    const font = ${'$'}('sim-font');
-    let best = font.options[0];
-    for (const o of font.options) if (Math.abs(Number(o.value) - scale) < Math.abs(Number(best.value) - scale)) best = o;
-    font.value = best.value;
+    let themed = false;
+    for (const d of m.devices) {
+      const r = await command('display', {}, d.device);
+      if (!r || !r.ok || !r.result) continue;
+      if (!themed) { ${'$'}('sim-theme').value = r.result.night ? 'yes' : 'no'; themed = true; }
+      const font = ${'$'}(FONT_SELECTS[d.device] || 'sim-font');
+      const scale = Number(r.result.fontScale) || 1;
+      let best = font.options[0];
+      for (const o of font.options) if (Math.abs(Number(o.value) - scale) < Math.abs(Number(best.value) - scale)) best = o;
+      font.value = best.value;
+    }
   }
 
-  async function displayAll(cmd, args) {
+  async function displayAll(cmd, args, kind) {
     for (const device of screens.keys()) {
+      if (kind && (FONT_SELECTS[device] ? device : 'phone') !== kind) continue;
       const r = await command(cmd, args, device);
       if (r && !r.ok) log('error: ' + cmd + ': ' + (r.error || ''));
     }
@@ -1415,7 +1430,8 @@ private const val SIMULATOR_JS =
   ${'$'}('sim-shot').onclick = screenshot;
   ${'$'}('sim-record').onclick = () => (recorder ? stopRecording() : startRecording());
   ${'$'}('sim-theme').onchange = (e) => displayAll('uimode', { night: e.target.value });
-  ${'$'}('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) });
+  ${'$'}('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'phone');
+  ${'$'}('sim-watch-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'watch');
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
   // when it is one of the app's listed origins. The server applies the viewer's command policy.
