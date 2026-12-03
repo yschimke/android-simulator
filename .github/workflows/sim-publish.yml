@@ -375,22 +375,22 @@ jobs:
           WATCH_APK: ${{ inputs.watch-apk }}
         run: |
           set -euo pipefail
-          rm -rf .sim-publish-out
-          mkdir -p .sim-publish-out
+          rm -rf sim-publish-out
+          mkdir -p sim-publish-out
           if [ -n "$PHONE_APK" ]; then
             test -f "$PHONE_APK" || { echo "::error::phone-apk not found: $PHONE_APK"; exit 1; }
-            cp "$PHONE_APK" .sim-publish-out/phone.apk
+            cp "$PHONE_APK" sim-publish-out/phone.apk
           fi
           if [ -n "$WATCH_APK" ]; then
             test -f "$WATCH_APK" || { echo "::error::watch-apk not found: $WATCH_APK"; exit 1; }
-            cp "$WATCH_APK" .sim-publish-out/watch.apk
+            cp "$WATCH_APK" sim-publish-out/watch.apk
           fi
-          ls -lh .sim-publish-out
+          ls -lh sim-publish-out
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sim-build-apks-${{ needs.resolve.outputs.pr }}-${{ needs.resolve.outputs.short_sha }}
-          path: .sim-publish-out/*.apk
+          path: sim-publish-out/*.apk
           retention-days: 1
           if-no-files-found: error
 
