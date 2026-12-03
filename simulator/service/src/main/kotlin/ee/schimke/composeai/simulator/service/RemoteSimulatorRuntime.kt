@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.ProcessDeath
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -95,6 +96,7 @@ class RemoteSimulatorRuntime(
           put("network", launch.network)
           put("launcher", launch.launcher)
           put("allowHosts", buildJsonArray { launch.allowHosts.sorted().forEach { add(it) } })
+          launch.memoryMb?.let { put("memoryMb", it) }
         },
         startTimeoutMillis,
         current,
@@ -279,7 +281,10 @@ class RemoteSimulatorRuntime(
                   .onFailure { onLog("sim-web: simulator event: $it") }
               }
             }
-            "exit" -> process.exited = true
+            "exit" -> {
+              process.death = (frame["death"] as? JsonObject)?.let(SimulatorRunner::deathOf)
+              process.exited = true
+            }
           }
         }
       } catch (e: IOException) {
@@ -308,6 +313,9 @@ class RemoteSimulatorRuntime(
     val onEvent: (SimulatorDevice, JsonObject) -> Unit,
   ) : SimulatorProcess {
     @Volatile var exited = false
+    @Volatile var death: ProcessDeath? = null
+
+    override fun death(): ProcessDeath? = death
 
     override val alive: Boolean
       get() = !exited && link.open

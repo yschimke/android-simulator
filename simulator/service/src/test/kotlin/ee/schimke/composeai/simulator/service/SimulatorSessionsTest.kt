@@ -566,6 +566,72 @@ class SimulatorSessionsTest {
     )
   }
 
+  @Test
+  fun `an app's memoryMb sets its heap and reserves its room in the budget`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 5_000, maxConcurrentBoots = 4))
+    registry.putConfig("demo", SimulatorAppConfig(memoryMb = 2_048))
+    val a = start("a")
+    boot(a)
+    assertEquals(2_048, a.launch.memoryMb)
+    assertEquals("1536m", a.launch.maxHeap)
+    // Measured far below what it reserves: it is still charged the reservation.
+    rssMb = 500
+    pool.sweep()
+    assertEquals(2_048, pool.capacityStatus().memoryChargedMb)
+    val b = start("b")
+    boot(b)
+    // Two reservations of 2 GB leave no room for a third in 5 GB, however little each measures.
+    val c = start("c")
+    Thread.sleep(100)
+    assertEquals(SimulatorStage.QUEUED, c.stage)
+  }
+
+  @Test
+  fun `memoryMb larger than the whole budget is refused outright`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 3_000))
+    registry.putConfig("demo", SimulatorAppConfig(memoryMb = 2_048))
+    val refused =
+      assertIs<SimulatorSessions.Started.Unavailable>(
+        pool.start("demo", SimulatorMode.PAIRED, Kind.PAGE, Tier.OPERATOR, "x"),
+      )
+    assertTrue("4096 MB" in refused.reason, refused.reason)
+  }
+
+  @Test
+  fun `a simulator the out-of-memory killer ends fails the session saying so`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    rssMb = 784
+    pool.sweep()
+    val process = processOf(s)
+    process.death =
+      ee.schimke.composeai.simulator.launch.ProcessDeath.describe(
+        137,
+        ee.schimke.composeai.simulator.launch.OomCounters(machine = 3, cgroup = null),
+        ee.schimke.composeai.simulator.launch.OomCounters(machine = 4, cgroup = null),
+      )
+    process.closed = true
+    pool.sweep()
+    assertEquals(SimulatorStage.FAILED, s.stage)
+    assertEquals("simulator_out_of_memory", s.failureCode)
+    val reason = s.failureReason!!
+    assertTrue("ran out of memory" in reason && "784 MB" in reason, reason)
+    assertEquals("simulator ended: exit 137 (SIGKILL), out of memory", s.diagnostics[0])
+    assertTrue(s.diagnostics[1].startsWith("last measured memory: 784 MB"), s.diagnostics[1])
+  }
+
+  @Test
+  fun `a simulator that ends with no known cause still just exited`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = start()
+    boot(s)
+    processOf(s).closed = true
+    pool.sweep()
+    assertEquals("simulator_exited", s.failureCode)
+    assertEquals("the simulator exited", s.failureReason)
+  }
+
   private fun kotlinx.serialization.json.JsonElement.jsonObject() =
     this as kotlinx.serialization.json.JsonObject
 

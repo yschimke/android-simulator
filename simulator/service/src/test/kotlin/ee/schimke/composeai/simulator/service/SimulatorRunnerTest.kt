@@ -125,6 +125,27 @@ class SimulatorRunnerTest {
   }
 
   @Test
+  fun `how a simulator died, and an app's memory, cross the runner`() {
+    runner()
+    val web = RemoteSimulatorRuntime(socket, onLog = {}).closing()
+    val process = web.start(launch(apk()).copy(memoryMb = 2_048)) { _, _ -> }
+    assertEquals(2_048, fake.launches.single().memoryMb)
+    val died =
+      ee.schimke.composeai.simulator.launch.ProcessDeath(
+        exitCode = 137,
+        signal = "SIGKILL",
+        outOfMemory = true,
+        reason = "the simulator ran out of memory.",
+      )
+    fake.processes.single().death = died
+    fake.processes.single().closed = true
+    val deadline = System.currentTimeMillis() + 10_000
+    while (process.alive && System.currentTimeMillis() < deadline) Thread.sleep(50)
+    assertFalse(process.alive)
+    assertEquals(died, process.death())
+  }
+
+  @Test
   fun `sessions end when the web side's connection does`() {
     runner()
     val web = RemoteSimulatorRuntime(socket, onLog = {})

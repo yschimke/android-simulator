@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.ProcessDeath
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.Closeable
@@ -259,6 +260,12 @@ class SimulatorRunner(
                     }
                     ?.toSet()
                     .orEmpty(),
+                memoryMb =
+                  frame["memoryMb"]?.jsonPrimitive?.contentOrNull?.let {
+                    val mb = requireNotNull(it.toIntOrNull()) { "memoryMb: $it" }
+                    require(mb in SimulatorAppConfig.MEMORY_MB_RANGE) { "memoryMb: $mb" }
+                    mb
+                  },
               ),
             ) { device, event ->
               send(
@@ -333,6 +340,7 @@ class SimulatorRunner(
             buildJsonObject {
               put("type", "exit")
               put("session", id)
+              process.death()?.let { put("death", deathJson(it)) }
             },
           )
         }
@@ -431,6 +439,29 @@ class SimulatorRunner(
             put("reason", availability.reason)
           }
       }
+
+    /** [death] on the wire, for the `exit` frame. */
+    internal fun deathJson(death: ProcessDeath): JsonObject = buildJsonObject {
+      put("exitCode", death.exitCode)
+      death.signal?.let { put("signal", it) }
+      put("outOfMemory", death.outOfMemory)
+      put("reason", death.reason)
+    }
+
+    /** An `exit` frame's `death`, or null when it is not one. */
+    internal fun deathOf(json: JsonObject): ProcessDeath? {
+      val exitCode = json["exitCode"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
+      val reason = json["reason"]?.jsonPrimitive?.contentOrNull ?: return null
+      return ProcessDeath(
+        exitCode = exitCode,
+        signal = json["signal"]?.jsonPrimitive?.contentOrNull,
+        outOfMemory = json["outOfMemory"]?.jsonPrimitive?.contentOrNull == "true",
+        // A sentence for viewers: bounded, whatever the runner sends.
+        reason = reason.take(MAX_DEATH_REASON),
+      )
+    }
+
+    private const val MAX_DEATH_REASON = 300
 
     internal fun availabilityOf(json: JsonObject?): SimulatorRuntime.Availability =
       if (json?.get("ready")?.jsonPrimitive?.contentOrNull == "true") {

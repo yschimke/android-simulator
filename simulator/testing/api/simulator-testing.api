@@ -76,6 +76,7 @@ public final class ee/schimke/composeai/simulator/testing/CliSession : ee/schimk
 	public fun close ()V
 	public fun command (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;Lkotlinx/serialization/json/JsonObject;J)Lkotlinx/serialization/json/JsonElement;
 	public fun command (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;J)Lkotlinx/serialization/json/JsonElement;
+	public fun death ()Lee/schimke/composeai/simulator/launch/ProcessDeath;
 	public fun getAlive ()Z
 	public fun getApps ()Ljava/util/List;
 	public fun getDevices ()Ljava/util/List;

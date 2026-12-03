@@ -130,6 +130,9 @@ class SimulatorAppRegistryTest {
   @Test
   fun `configs are validated`() {
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(access = "everyone")))
+    assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(memoryMb = 100)))
+    assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(memoryMb = 100_000)))
+    assertIs<Result.Ok>(registry.putConfig("demo", SimulatorAppConfig(memoryMb = 3_072)))
     assertIs<Result.Invalid>(registry.putConfig("demo", SimulatorAppConfig(network = "lan")))
     assertIs<Result.Invalid>(
       registry.putConfig("demo", SimulatorAppConfig(embed = SimulatorEmbedPolicy(enabled = true))),

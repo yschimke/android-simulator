@@ -348,7 +348,12 @@ class SimulatorSessions(
   fun estimateMb(appId: String, mode: SimulatorMode): Long =
     estimates["$appId/${mode.id}"]?.toLong() ?: DEFAULT_ESTIMATE_MB.getValue(mode)
 
-  private fun chargeMb(s: Session): Long = s.rssMb ?: estimateMb(s.appId, s.mode)
+  /**
+   * What [s] counts against the budget: its measured memory (or, before that, the estimate), but
+   * never less than its app's `memoryMb` reserves.
+   */
+  private fun chargeMb(s: Session): Long =
+    maxOf(s.rssMb ?: estimateMb(s.appId, s.mode), s.launch.reservedMb)
 
   fun start(
     appId: String,
@@ -412,10 +417,15 @@ class SimulatorSessions(
         return Started.Unavailable(availability.code, availability.reason)
       SimulatorRuntime.Availability.Ready -> Unit
     }
-    if (estimateMb(appId, mode) > capacity.memoryBudgetMb) {
+    val needMb =
+      maxOf(
+        estimateMb(appId, mode),
+        (app.config.memoryMb ?: 0).toLong() * apks.size.coerceAtLeast(1),
+      )
+    if (needMb > capacity.memoryBudgetMb) {
       return Started.Unavailable(
         "simulator_too_large",
-        "$appId in ${mode.id} needs about ${estimateMb(appId, mode)} MB; this server lends the " +
+        "$appId in ${mode.id} needs about $needMb MB; this server lends the " +
           "simulator ${capacity.memoryBudgetMb} MB",
       )
     }
@@ -466,6 +476,7 @@ class SimulatorSessions(
                 network = app.config.network,
                 launcher = app.config.launcher,
                 allowHosts = app.config.allowHosts.toSet(),
+                memoryMb = app.config.memoryMb,
               ),
             fixture = fixture,
             responders = responders,
@@ -666,7 +677,7 @@ class SimulatorSessions(
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
         if (running.count { it.stage.booting } >= capacity.maxConcurrentBoots) break
-        val need = estimateMb(next.appId, next.mode)
+        val need = maxOf(estimateMb(next.appId, next.mode), next.launch.reservedMb)
         var used = running.sumOf(::chargeMb)
         var count = running.size
         if (count >= capacity.maxSessions || used + need > capacity.memoryBudgetMb) {
@@ -742,12 +753,7 @@ class SimulatorSessions(
       while (session.ready.size < session.devices.size) {
         if (session.stage.ended) return
         if (!process.alive) {
-          fail(
-            session,
-            "simulator_exited",
-            "the simulator exited before the app's first frame",
-            process.stderrTail(),
-          )
+          failExited(session, process, booting = true)
           return
         }
         if (clock() > deadline) {
@@ -927,11 +933,53 @@ class SimulatorSessions(
     session.stageAtMillis = clock()
   }
 
+  /**
+   * [session]'s simulator ended on its own: say how ([SimulatorProcess.death]), so a viewer sees
+   * "ran out of memory" or "crashed in native code" rather than only that it exited, and an
+   * operator sees the exit status and the memory it last measured above its stderr.
+   */
+  private fun failExited(session: Session, process: SimulatorProcess, booting: Boolean = false) {
+    val death = runCatching { process.death() }.getOrNull()
+    val rss = session.rssMb
+    val reason =
+      when {
+        death == null && booting -> "the simulator exited before the app's first frame"
+        death == null -> "the simulator exited"
+        else ->
+          death.reason.removeSuffix(".") +
+            listOfNotNull(
+                rss?.takeIf { death.outOfMemory }?.let { "last measured at $it MB" },
+                "before the app's first frame".takeIf { booting },
+              )
+              .joinToString("") { " ($it)" } +
+            "."
+      }
+    val code =
+      when {
+        death?.outOfMemory == true -> "simulator_out_of_memory"
+        death?.signal != null -> "simulator_killed"
+        else -> "simulator_exited"
+      }
+    val header =
+      listOfNotNull(
+        death?.let {
+          "simulator ended: exit ${it.exitCode}" +
+            (it.signal?.let { s -> " ($s)" } ?: "") +
+            (if (it.outOfMemory) ", out of memory" else "")
+        },
+        rss?.let { "last measured memory: $it MB (sampled every ${sweepMillis / 1000} s)" },
+      )
+    fail(session, code, reason, header + process.stderrTail())
+  }
+
   private fun fail(session: Session, code: String, reason: String, diagnostics: List<String>) {
     if (session.stage.ended) return
     session.failureCode = code
     session.failureReason = reason
-    session.diagnostics = diagnostics.takeLast(40)
+    // The header lines first (how it ended), then as much of stderr as fits.
+    session.diagnostics =
+      if (diagnostics.size <= MAX_DIAGNOSTICS) diagnostics
+      else diagnostics.take(2) + diagnostics.takeLast(MAX_DIAGNOSTICS - 2)
     setStage(session, SimulatorStage.FAILED)
     onLog("serve: simulator session ${session.id} failed: $code $reason")
     runCatching { session.process?.close() }
@@ -1411,7 +1459,7 @@ class SimulatorSessions(
       }
       if (session.stage == SimulatorStage.LIVE) {
         if (session.process?.alive == false) {
-          fail(session, "simulator_exited", "the simulator exited", session.process!!.stderrTail())
+          failExited(session, session.process!!)
           continue
         }
         // Hidden for a while, and nobody (an agent over REST included) has asked anything lately.
@@ -1502,6 +1550,7 @@ class SimulatorSessions(
       return (total / (1L shl 20) / 2).coerceAtLeast(2_048)
     }
 
+    private const val MAX_DIAGNOSTICS = 42
     private const val BOOT_POLL_MILLIS = 100L
     private const val INFO_TIMEOUT_MILLIS = 30_000L
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L

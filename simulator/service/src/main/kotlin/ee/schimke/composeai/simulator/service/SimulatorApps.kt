@@ -91,6 +91,14 @@ data class SimulatorAppConfig(
    * ([SimulatorReleaseSource]). Null (the default) runs only what the operator uploads.
    */
   val release: SimulatorReleaseSource? = null,
+  /**
+   * More memory for this app, in MB per simulator JVM (each device's), for an app the default
+   * leaves short: its heap (`-Xmx`) is three quarters of it ([heapFor]), and the pool reserves at
+   * least this much per device when admitting its sessions, so fewer others share the host with it.
+   * Null (the default) keeps the runner's heap (`SIM_MAX_HEAP`, else an eighth of the machine, 768
+   * MB to 2 GB) and charges what the session measures.
+   */
+  val memoryMb: Int? = null,
 ) {
   /** Why this config cannot be stored, or null. */
   fun problem(): String? {
@@ -115,6 +123,9 @@ data class SimulatorAppConfig(
     if (allowHosts.isNotEmpty() && network == "offline") {
       return "allowHosts needs a network other than offline: the app would think it has none"
     }
+    if (memoryMb != null && memoryMb !in MEMORY_MB_RANGE) {
+      return "memoryMb must be ${MEMORY_MB_RANGE.first}..${MEMORY_MB_RANGE.last}"
+    }
     if (maxSessionMinutes !in 1..MAX_SESSION_MINUTES) {
       return "maxSessionMinutes must be 1..$MAX_SESSION_MINUTES"
     }
@@ -138,6 +149,12 @@ data class SimulatorAppConfig(
     const val MAX_SESSION_MINUTES = 120
 
     const val MAX_ALLOW_HOSTS = 20
+
+    /** [memoryMb]'s bounds: a simulator JVM needs about 768 MB; 16 GB is a whole large host. */
+    val MEMORY_MB_RANGE = 1_024..16_384
+
+    /** The `-Xmx` for [memoryMb]: three quarters, the rest for native memory and threads. */
+    fun heapFor(memoryMb: Int): String = "${memoryMb / 4 * 3}m"
 
     /** A DNS name of two labels or more: no address literal, no wildcard, no port. */
     val ALLOW_HOST = Regex("""[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+""")
