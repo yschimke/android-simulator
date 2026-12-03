@@ -174,14 +174,22 @@ object NativeControlPanelDocument {
         // A float, as a document's buttons report it, or the text an exact field was given.
         val raw =
           (value as? kotlin.Number)?.toDouble() ?: (value as? String)?.trim()?.toDoubleOrNull()
-        if (raw == null) null
+        if (raw == null || !raw.isFinite()) null
         else {
           val snapped = control.min + Math.round((raw - control.min) / control.step) * control.step
           val clamped = snapped.coerceIn(control.min, control.max)
           if (control.integer) JsonPrimitive(Math.round(clamped)) else JsonPrimitive(clamped)
         }
       }
-      is Control.Toggle -> (value as? kotlin.Number)?.let { JsonPrimitive(it.toInt() != 0) }
+      // 1 or 0 from a native switch; `true` or `false` from a plugin document's rc:input/toggle.
+      is Control.Toggle ->
+        when (value) {
+          is kotlin.Number -> JsonPrimitive(value.toInt() != 0)
+          is Boolean -> JsonPrimitive(value)
+          "true" -> JsonPrimitive(true)
+          "false" -> JsonPrimitive(false)
+          else -> null
+        }
       is Control.Choice ->
         (value as? String)?.takeIf { it in control.options }?.let(::JsonPrimitive)
       is Control.Text ->

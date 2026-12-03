@@ -58,6 +58,15 @@ class NativeControlPanelDocumentTest {
     assertEquals(JsonPrimitive(8), edit("i", 8f))
     assertEquals(JsonPrimitive(true), edit("t", 1))
     assertEquals(JsonPrimitive(false), edit("t", 0))
+    // A plugin document's rc:input/toggle reports text.
+    assertEquals(JsonPrimitive(true), edit("t", "true"))
+    assertEquals(JsonPrimitive(false), edit("t", "false"))
+    assertNull(edit("t", "maybe"))
+    // Typed numbers must be finite: NaN and Infinity are not values.
+    assertEquals(JsonPrimitive(2.5), edit("n", "2.5"))
+    assertNull(edit("n", "NaN"))
+    assertNull(edit("n", "Infinity"))
+    assertNull(edit("n", Float.NaN))
     assertEquals(JsonPrimitive("a"), edit("c", "a"))
     assertNull(edit("c", "z"))
     assertEquals(JsonPrimitive("abc"), edit("x", "abc"))
