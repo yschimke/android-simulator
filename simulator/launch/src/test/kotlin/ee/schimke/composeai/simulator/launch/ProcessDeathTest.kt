@@ -18,7 +18,7 @@ class ProcessDeathTest {
     val death = ProcessDeath.describe(137, before, OomCounters(machine = 8, cgroup = 0))
     assertEquals("SIGKILL", death.signal)
     assertTrue(death.outOfMemory)
-    assertTrue("out-of-memory killer" in death.reason, death.reason)
+    assertTrue("most likely ran out of memory" in death.reason, death.reason)
   }
 
   @Test

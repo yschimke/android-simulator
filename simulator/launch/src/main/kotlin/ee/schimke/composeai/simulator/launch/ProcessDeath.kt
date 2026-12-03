@@ -16,7 +16,10 @@ public data class ProcessDeath(
   val exitCode: Int,
   /** The signal that ended it, by name (`SIGKILL`), or null for an ordinary exit. */
   val signal: String?,
-  /** Whether the kernel ended it for memory, or it threw `OutOfMemoryError`. */
+  /**
+   * Whether it threw `OutOfMemoryError`, or was `SIGKILL`ed while the host's out-of-memory kill
+   * count rose: likely, not certain, since that count is shared with every other process.
+   */
   val outOfMemory: Boolean,
   /** One sentence for whoever watches the session: no host paths. */
   val reason: String,
@@ -39,9 +42,12 @@ public data class ProcessDeath(
       val heapExhausted = stderrTail.any { HEAP_ERROR in it }
       val reason =
         when {
+          // The counters are the host's (or the runner cgroup's), shared with every other
+          // process: a rise while this JVM ran is strong evidence, not proof, that it was the one
+          // killed. Say so.
           oomKilled ->
-            "the simulator ran out of memory: the system's out-of-memory killer ended it " +
-              "(exit $exitCode). The app needs more memory than this host gave it."
+            "the simulator most likely ran out of memory: it was killed (SIGKILL, exit " +
+              "$exitCode) while the system's out-of-memory killer was ending processes on this host."
           heapExhausted ->
             "the simulator ran out of Java heap (OutOfMemoryError, exit $exitCode). The app " +
               "needs a larger heap."

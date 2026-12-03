@@ -278,9 +278,9 @@ resource that bounds a host.
   host as a whole is short, lower `SIM_MEMORY_BUDGET_MB` or give the runner more memory instead.
 - **When a simulator dies**: a session whose simulator ends on its own fails with a code and a
   reason that say how, shown on the page in place of the screen:
-  `simulator_out_of_memory` (the kernel's out-of-memory killer ended it — the machine's
-  `/proc/vmstat` or the runner cgroup's `memory.events` `oom_kill` count rose while it died — or it
-  threw `OutOfMemoryError`), `simulator_killed` (another signal: `SIGKILL` with no error of its
+  `simulator_out_of_memory` (it threw `OutOfMemoryError`, or got `SIGKILL` while the machine's
+  `/proc/vmstat` or the runner cgroup's `memory.events` `oom_kill` count rose; those counts are
+  shared by every process, so this is likely rather than certain), `simulator_killed` (another signal: `SIGKILL` with no error of its
   own, or a native crash such as `SIGSEGV`), or `simulator_exited` (an exit status). An operator's
   `GET …/sessions/{id}` adds `diagnostics`: the exit status and signal, the memory last measured
   (every 5 s, so a sudden spike may not show), then the JVM's last stderr lines. A JVM ended by a

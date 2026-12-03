@@ -616,7 +616,7 @@ class SimulatorSessionsTest {
     assertEquals(SimulatorStage.FAILED, s.stage)
     assertEquals("simulator_out_of_memory", s.failureCode)
     val reason = s.failureReason!!
-    assertTrue("out of memory" in reason && "784 MB" in reason, reason)
+    assertTrue("ran out of memory" in reason && "784 MB" in reason, reason)
     assertEquals("simulator ended: exit 137 (SIGKILL), out of memory", s.diagnostics[0])
     assertTrue(s.diagnostics[1].startsWith("last measured memory: 784 MB"), s.diagnostics[1])
   }
