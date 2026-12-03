@@ -92,7 +92,8 @@ class SimulatorPrewarm(
    * pass had queued moves to the head; one already converting keeps going.
    */
   fun requestFirst(apks: Collection<File>) {
-    if (runtime.availability() !is SimulatorRuntime.Availability.Ready) return
+    // No runtime call here: the caller can hold a lock (a build is created under the registry's),
+    // and a remote runtime's availability is a round trip. The conversion checks it instead.
     // Reversed, so that after each goes in at the head they run in the order given.
     for (apk in apks.map { it.absoluteFile }.distinct().reversed()) {
       if (apk.isFile) enqueue(apk, first = true)
@@ -143,6 +144,7 @@ class SimulatorPrewarm(
     val began = System.nanoTime()
     try {
       if (!apk.isFile) return false
+      if (runtime.availability() !is SimulatorRuntime.Availability.Ready) return false
       val stamp = apk.lastModified()
       if (runtime.isPrepared(apk)) {
         converted[apk] = stamp

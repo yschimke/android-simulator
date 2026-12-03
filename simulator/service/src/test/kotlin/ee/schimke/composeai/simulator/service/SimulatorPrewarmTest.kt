@@ -166,4 +166,32 @@ class SimulatorPrewarmTest {
     assertEquals(2, prewarm.pass())
     prewarm.close()
   }
+
+  @Test
+  fun `requestFirst never calls the runtime on the caller's thread`() {
+    val caller = Thread.currentThread()
+    val converted = CountDownLatch(1)
+    val runtime =
+      object : SimulatorRuntime by Runtime() {
+        override fun availability(): SimulatorRuntime.Availability {
+          check(Thread.currentThread() != caller) { "availability on the caller's thread" }
+          return SimulatorRuntime.Availability.Ready
+        }
+
+        override fun isPrepared(apk: File) = false
+
+        override fun prepare(apk: File) {
+          check(Thread.currentThread() != caller) { "prepare on the caller's thread" }
+          converted.countDown()
+        }
+      }
+    val prewarm = SimulatorPrewarm(runtime, wanted = { emptyList() }, onLog = {})
+    val a = apk("a.apk")
+    prewarm.requestFirst(listOf(a))
+    assertTrue(converted.await(10, TimeUnit.SECONDS))
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (!prewarm.isReady(listOf(a)) && System.nanoTime() < deadline) Thread.sleep(10)
+    assertTrue(prewarm.isReady(listOf(a)))
+    prewarm.close()
+  }
 }
