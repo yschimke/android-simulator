@@ -154,9 +154,10 @@ class NativeControlPanelDocumentTest {
         )
         .jsonObject
     val controls = NativeControlPanelDocument.controls(panel)
-    // 13 chips of ~100dp, two to a 288dp line: 7 lines, 24 + 7 * 32 = 248dp, so 4 rows.
+    // 13 chips of 88-96dp, three then two to a 288dp line: 5 lines, so its label and padding
+    // (28dp) and 5 * 32dp, exactly: not rounded up to whole rows, which left a gap under the chips.
     assertEquals(
-      16 + PanelControls.HEADER_DP + 4 * PanelControls.ROW_DP,
+      16 + PanelControls.HEADER_DP + 28 + 5 * 32,
       NativeControlPanelDocument.heightDp(controls),
     )
   }

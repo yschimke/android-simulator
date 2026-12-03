@@ -57,7 +57,7 @@ fun HealthServicesOwnPanelPreview() {
   }
 }
 
-@Preview(name = "Health Services, default", widthDp = 360, heightDp = 752, showBackground = true)
+@Preview(name = "Health Services, default", widthDp = 360, heightDp = 704, showBackground = true)
 @Composable
 fun HealthServicesDefaultNativePanelPreview() {
   PlayedNative(builtIn(BuiltInControlPanels.HEALTH_SERVICES, WHS_VALUES)) {
@@ -65,7 +65,7 @@ fun HealthServicesDefaultNativePanelPreview() {
   }
 }
 
-@Preview(name = "Play updates, default", widthDp = 360, heightDp = 944, showBackground = true)
+@Preview(name = "Play updates, default", widthDp = 360, heightDp = 796, showBackground = true)
 @Composable
 fun PlayUpdatesDefaultNativePanelPreview() {
   PlayedNative(
