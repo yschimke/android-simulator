@@ -1285,7 +1285,12 @@ public final class LibraryRelocation {
   }
 
   static void boundaryTypes(
-      byte[] bytes, Set<String> appClasses, Set<String> roots, Map<String, Set<String>> uses) {
+      byte[] bytes, Set<String> appClasses, Set<String> into, Map<String, Set<String>> usesInto) {
+    // Collected apart first: a shadow of a library class this app does not have never runs, and
+    // what it names (AppSearch's ListenableFuture, say) must not pin the app's own copy.
+    Set<String> roots = new HashSet<>();
+    Map<String, Set<String>> uses = new HashMap<>();
+    List<String> targets = new ArrayList<>();
     ClassReader reader = new ClassReader(bytes);
     java.util.function.Consumer<String> root =
         type -> {
@@ -1311,8 +1316,10 @@ public final class LibraryRelocation {
           @Override
           public void visit(String name, Object value) {
             if ("value".equals(name) && value instanceof Type) {
+              targets.add(((Type) value).getInternalName());
               root.accept(((Type) value).getInternalName());
             } else if ("className".equals(name) && value instanceof String) {
+              targets.add(((String) value).replace('.', '/'));
               root.accept(((String) value).replace('.', '/'));
             }
           }
@@ -1379,10 +1386,15 @@ public final class LibraryRelocation {
         },
         ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
     if (shadow[0]) {
+      for (String target : targets) {
+        if (!appClasses.contains(target) && !never(target)) return;
+      }
       for (String d : ownDescriptors) {
         for (String type : typesOf(d, true)) root.accept(type);
       }
     }
+    into.addAll(roots);
+    uses.forEach((k, v) -> usesInto.computeIfAbsent(k, x -> new HashSet<>()).addAll(v));
   }
 
   // -----------------------------------------------------------------------------------------------

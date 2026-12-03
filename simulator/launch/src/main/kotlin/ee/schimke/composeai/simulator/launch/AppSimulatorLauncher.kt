@@ -1052,7 +1052,7 @@ public object AppSimulatorLauncher {
     private val writer =
       BufferedWriter(OutputStreamWriter(process.outputStream, StandardCharsets.UTF_8))
     private val pending = ConcurrentHashMap<Long, CompletableFuture<JsonObject>>()
-    private val stderr = ArrayDeque<String>()
+    private val stderr = StderrTail(STDERR_LINES)
     /** The kernel's out-of-memory kill counts when this JVM started, to tell its death apart. */
     private val oomAtStart = OomCounters.read()
     val ready = CompletableFuture<Unit>()
@@ -1100,12 +1100,7 @@ public object AppSimulatorLauncher {
       }
       daemon("app-simulator-$name-err") {
         process.errorStream.use {
-          BoundedLines.read(it, STDERR_LINE_BYTES, truncate = true) { line ->
-            synchronized(stderr) {
-              if (stderr.size == STDERR_LINES) stderr.removeFirst()
-              stderr.addLast(line)
-            }
-          }
+          BoundedLines.read(it, STDERR_LINE_BYTES, truncate = true) { line -> stderr.add(line) }
         }
       }
     }
@@ -1164,7 +1159,7 @@ public object AppSimulatorLauncher {
       return reply["result"]
     }
 
-    fun stderrTail(): List<String> = synchronized(stderr) { stderr.toList() }
+    fun stderrTail(): List<String> = stderr.lines()
 
     /** Why this JVM ended, once it has; null while it runs. */
     fun death(): ProcessDeath? {
