@@ -115,6 +115,79 @@ those and Hermes about 6. Rebuilding only the app's libraries takes seconds.
 **A simulator bug.** `--jvm-opt` was accepted and then dropped. It now reaches the simulator JVM,
 as `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS` did.
 
+## A released app: LNReader
+
+[LNReader](https://github.com/lnreader/lnreader) v2.1.4 runs from its own GitHub release APK
+(`LNReader-v2.1.4-x86_64.apk`) and draws its first-run screen: the welcome page and theme
+picker. It is a release build of React Native 0.86 and Expo 57. Its Hermes bytecode (version 98)
+runs on the host build of the pinned Hermes v1 tag. Its native modules are:
+- Nitro (NitroModules, NitroMmkv with Tencent MMKV's core, NitroEpub, NitroTts);
+- op-sqlite;
+- expo-modules-core;
+- Reanimated 4 and Worklets;
+- react-native-screens, gesture-handler;
+- the codegen libraries of keyboard-controller, screens, svg and safe-area-context.
+
+The simulator service registers it from GitHub with
+`{"release":{"repository":"lnreader/lnreader","phoneAsset":"LNReader-{tag}-x86_64.apk","versions":3}}`.
+
+It needed:
+
+- **SoLoader by shape.** R8 renamed `SoLoader.loadLibrary` (to `t`/`u`) and its
+  `ExternalSoMapping`, so a shadow matched by name never ran. The converter now replaces the body
+  of SoLoader's public static `(String)boolean` and `(String, int)boolean` with a call to
+  `SoLoaderHost`, which finds the mapping by its shape. `SoLoaderHost` also loads each library's
+  `DT_NEEDED` from `java.library.path` first, so libraries provisioned into different
+  directories find each other.
+- **One `jni.h`.** `JNIEnv` and `JavaVM` appear in C++ signatures across libraries (fbjni's
+  `initialize(JavaVM*, ...)`), and the JDK's header names their structs differently from the
+  NDK's. Every library, fbjni included, is built against the NDK's header (`shim/jni`).
+- **Two JVM rules ART does not have.**
+  - React Native's `RootViewManager` calls a default method through an interface it only
+    inherits. The converter makes that interface a direct one.
+  - react-native-keyboard-controller declares `package java.com.reactnativekeyboardcontroller`
+    by mistake. The JVM refuses an app class in `java.*`, so relocation always moves such
+    classes (`composeai/relocated/java/...`).
+- **Module builds** (`modules.py`) from each module's own x86_64 CMake configuration, with these
+  shims:
+  - `liblog`, `libandroid` and `libjnigraphics`;
+  - `AHardwareBuffer` and `ATrace`;
+  - lld for `--icf`;
+  - MMKV's core at the version its prefab headers pin.
+
+Not built yet:
+- Fresco's optional decoders (`gifimage`, `avif_android`, `static-webp`, `native-filters`,
+  `native-imagetranscoder`, `animation-decoder-gif`);
+- `zstd-kmp`.
+
+Nothing on the first screen loads them.
+
+## Kept for good: archives indexed by build ID
+
+Host builds are released and listed in `host-natives/index.json`, so the simulator downloads
+them with no `--jvm-opt`. The workflow `host-natives-react-native.yml` takes an app's repository,
+tag and APK. `build-app.sh` then:
+1. builds the app for x86_64;
+2. runs `spike.sh` and `modules.py`;
+3. runs `package.py`, which writes two archives:
+   - `host-natives-react-native-<rn>`: React Native's own libraries and the LLVM C++ runtime,
+     released once per React Native version;
+   - `host-natives-react-native-<app>-<version>`: the app's own modules, `libappmodules` and
+     codegen libraries.
+
+`index.py add-react-native` records each library as `buildIdOnly`, with the GNU build IDs of the
+APK's own copies. The CLI then serves a library only to an APK carrying exactly that build. Each
+app version adds its own builds and nothing is replaced, so old APKs keep running. A later app on
+the same React Native version records its build IDs against the archive already released.
+
+Checked locally:
+1. Packaged LNReader 2.1.4 (6.1 MB core, 10.0 MB app).
+2. Indexed it with `COMPOSE_PREVIEW_HOST_NATIVES_INDEX` pointing at the local index.
+3. Served the archives over local HTTP.
+4. All 22 libraries were provisioned, checked against their sha256, and loaded.
+
+The builds come from Ubuntu 24.04 (glibc 2.39), which is the oldest glibc they run on.
+
 ## Not done, or not working yet
 
 - **Fast Refresh.** An edit to `App.tsx` while the app ran did not appear within 12 seconds. Each
@@ -125,14 +198,14 @@ as `COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS` did.
   environment and the process aborts (exit 134). Everything before that is unaffected. A device
   kills the process rather than running exit handlers, so the simulator could do the same for a
   React Native app.
-- **Release APKs**, whose bundle is Hermes bytecode in assets. These are untested. The bytecode
-  version must match the host `libhermesvm` exactly, which the pinned tag gives.
+- **Release APKs**: these run (LNReader above). The bytecode version must match the host
+  `libhermesvm` exactly, which the pinned tag gives.
 - **Other platforms.** Only Linux x86_64 was tried. macOS arm64 needs the same build against Apple
   clang's libc++; `host.cmake`'s `ANDROID_ABI` would need to become `arm64-v8a` for Boost's
   assembly.
-- **Expo, and libraries with native code** (Reanimated/Worklets, react-native-screens, MMKV,
-  Skia): none was tried. Each JSI library is more of the same: its C++ built against the host
-  prefab packages. Skia and other GPU libraries stay out, as in the native-libraries survey.
+- **Libraries with native code.** Expo, Reanimated/Worklets, react-native-screens, MMKV and
+  Nitro run, as in LNReader above. Skia and other GPU libraries stay out, as in the
+  native-libraries survey.
 - **`ApkBlockers`** still lists a React Native APK as a `framework` blocker. That is right until a
   launch can find host builds through the index, at which point the finding goes away by itself.
 
