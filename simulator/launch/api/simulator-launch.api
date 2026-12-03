@@ -231,6 +231,7 @@ public abstract interface class ee/schimke/composeai/simulator/launch/AppSimulat
 	public abstract fun command (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;J)Lkotlinx/serialization/json/JsonElement;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/launch/AppSimulatorApp;Lkotlinx/serialization/json/JsonObject;JILjava/lang/Object;)Lkotlinx/serialization/json/JsonElement;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;JILjava/lang/Object;)Lkotlinx/serialization/json/JsonElement;
+	public fun death ()Lee/schimke/composeai/simulator/launch/ProcessDeath;
 	public abstract fun getAlive ()Z
 	public abstract fun getApps ()Ljava/util/List;
 	public abstract fun getDevices ()Ljava/util/List;
@@ -247,6 +248,7 @@ public abstract interface class ee/schimke/composeai/simulator/launch/AppSimulat
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorSession$DefaultImpls {
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/launch/AppSimulatorApp;Lkotlinx/serialization/json/JsonObject;JILjava/lang/Object;)Lkotlinx/serialization/json/JsonElement;
 	public static synthetic fun command$default (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lkotlinx/serialization/json/JsonObject;JILjava/lang/Object;)Lkotlinx/serialization/json/JsonElement;
+	public static fun death (Lee/schimke/composeai/simulator/launch/AppSimulatorSession;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
 }
 
 public final class ee/schimke/composeai/simulator/launch/DataLayerHub : java/lang/AutoCloseable {
@@ -277,6 +279,49 @@ public final class ee/schimke/composeai/simulator/launch/DataLayerHub$Companion 
 public final class ee/schimke/composeai/simulator/launch/FileFacts {
 	public static final field INSTANCE Lee/schimke/composeai/simulator/launch/FileFacts;
 	public final fun remember (Ljava/io/File;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/OomCounters {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/OomCounters$Companion;
+	public fun <init> (Ljava/lang/Long;Ljava/lang/Long;)V
+	public final fun component1 ()Ljava/lang/Long;
+	public final fun component2 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/Long;Ljava/lang/Long;)Lee/schimke/composeai/simulator/launch/OomCounters;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/OomCounters;Ljava/lang/Long;Ljava/lang/Long;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/OomCounters;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCgroup ()Ljava/lang/Long;
+	public final fun getMachine ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public final fun killedSince (Lee/schimke/composeai/simulator/launch/OomCounters;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/OomCounters$Companion {
+	public final fun read (Ljava/io/File;Ljava/io/File;)Lee/schimke/composeai/simulator/launch/OomCounters;
+	public static synthetic fun read$default (Lee/schimke/composeai/simulator/launch/OomCounters$Companion;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/OomCounters;
+}
+
+public final class ee/schimke/composeai/simulator/launch/ProcessDeath {
+	public static final field Companion Lee/schimke/composeai/simulator/launch/ProcessDeath$Companion;
+	public fun <init> (ILjava/lang/String;ZLjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;ZLjava/lang/String;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
+	public static synthetic fun copy$default (Lee/schimke/composeai/simulator/launch/ProcessDeath;ILjava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExitCode ()I
+	public final fun getOutOfMemory ()Z
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getSignal ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class ee/schimke/composeai/simulator/launch/ProcessDeath$Companion {
+	public final fun describe (ILee/schimke/composeai/simulator/launch/OomCounters;Lee/schimke/composeai/simulator/launch/OomCounters;Ljava/util/List;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
+	public static synthetic fun describe$default (Lee/schimke/composeai/simulator/launch/ProcessDeath$Companion;ILee/schimke/composeai/simulator/launch/OomCounters;Lee/schimke/composeai/simulator/launch/OomCounters;Ljava/util/List;ILjava/lang/Object;)Lee/schimke/composeai/simulator/launch/ProcessDeath;
 }
 
 public final class ee/schimke/composeai/simulator/launch/RobolectricAndroidAll {
