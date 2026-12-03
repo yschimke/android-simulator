@@ -8,7 +8,6 @@ import androidx.compose.ui.awt.ComposePanel
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
 import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument
-import ee.schimke.composeai.simulator.controls.NativePanels
 import ee.schimke.composeai.simulator.controls.player.NativePanelPlayer
 import ee.schimke.composeai.simulator.controls.player.setNativeValues
 import java.awt.BorderLayout
@@ -36,11 +35,11 @@ import kotlinx.serialization.json.intOrNull
  * document played by rc-players' CMP player ([RcComposePlayer] in a Swing [ComposePanel]).
  *
  * A panel's document draws the whole panel, header included: its plugin's own
- * (`ControlPanel.document()`, fetched once through [document]) or, by default, [NativePanels]' (a
- * built-in panel's own, or one written from its controls), played by [NativePanelPlayer]. Panels
- * come from the `controls` command and its events, as JSON ([update]), whose values become the
- * document's named values; the document reports an edit as a host action, which is sent back
- * through [set] as `controls` `set`.
+ * (`ControlPanel.document()`, captured at the plugin's build and fetched once through [document])
+ * or, by default, the one [NativeControlPanelDocument] writes from its controls, played by
+ * [NativePanelPlayer]. Panels come from the `controls` command and its events, as JSON ([update]),
+ * whose values become the document's named values; the document reports an edit as a host action,
+ * which is sent back through [set] as `controls` `set`.
  *
  * The window shows itself the first time a panel becomes active (the app registered a Health
  * Services callback, asked for location…), unless the person has closed it; View › Controls shows
@@ -176,7 +175,7 @@ internal class ControlsWindow(
 
       val player = ComposePanel()
       player.preferredSize =
-        Dimension(ControlPanelDocument.WIDTH_DP, NativePanels.heightDp(described))
+        Dimension(ControlPanelDocument.WIDTH_DP, NativeControlPanelDocument.heightDp(controls))
       player.setContent { Player() }
       root.add(player, BorderLayout.CENTER)
 
@@ -186,11 +185,18 @@ internal class ControlsWindow(
       Thread(
           {
             val made = runCatching {
-              (if (own) document(id) else null) ?: NativePanels.document(described)
+              (if (own) document(id) else null) ?: NativeControlPanelDocument.capture(described)
             }
               .onFailure { System.err.println("android-simulator: controls $id: $it") }
               .getOrNull()
-            SwingUtilities.invokeLater { bytes.value = made }
+            SwingUtilities.invokeLater {
+              // A plugin's own document is as tall as it says; the default one, as its controls.
+              made?.let(NativeControlPanelDocument::heightDp)?.let {
+                player.preferredSize = Dimension(ControlPanelDocument.WIDTH_DP, it)
+                root.revalidate()
+              }
+              bytes.value = made
+            }
           },
           "controls-document-$id",
         )

@@ -65,6 +65,21 @@ dependencies {
   testImplementation(libs.json.org)
 }
 
+// Health Services' control panel draws itself: its document is captured at build time by
+// `:simulator-controls-rc` and shipped here as the resource `simulator-panels/whs.rc`, which
+// `HealthControls.document()` returns.
+val panelDocuments =
+  configurations.create("panelDocuments") {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+  }
+
+dependencies {
+  panelDocuments(project(path = ":simulator-controls-rc", configuration = "panelDocuments"))
+}
+
+sourceSets["main"].resources.srcDir(panelDocuments)
+
 tasks.withType<Test>().configureEach {
   jvmArgs(
     "--add-opens=java.base/java.net=ALL-UNNAMED",

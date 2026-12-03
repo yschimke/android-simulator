@@ -46,7 +46,7 @@ class SimulatorControlDocumentsTest {
   }
 
   @Test
-  fun completesANullDocumentWithTheBuiltInPanelsOwn() {
+  fun completesANullDocumentWithOneWrittenFromThePanelsControls() {
     val listed = mutableListOf<JsonObject>()
     val reply =
       SimulatorControlDocuments.complete(
@@ -59,7 +59,7 @@ class SimulatorControlDocumentsTest {
     assertEquals("controls", listed.single()["cmd"]!!.jsonPrimitive.content)
     val bytes = Base64.getDecoder().decode(reply["document"]!!.jsonPrimitive.content)
     val doc = RcDocumentCodec.decode(bytes)
-    // Health Services' own document draws every control natively: no custom inputs.
+    // The default draws every control natively (no free text here): no custom inputs.
     assertTrue(doc.operations.isNotEmpty())
     assertEquals(0, doc.operations.filterIsInstance<RcCustomLayout>().size)
     // For the page's browser check (`controls.document.out`), the document it would be sent.

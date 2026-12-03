@@ -38,6 +38,12 @@ final class HealthControls implements ControlPanel {
     return PANEL.controls;
   }
 
+  /** The panel's own document, captured at build time (`HealthServicesPanel`). */
+  @Override
+  public byte[] document() {
+    return ControlPanel.bundledDocument(HealthControls.class, PANEL.id);
+  }
+
   @Override
   public JSONObject values() {
     WatchState state = WatchState.current();

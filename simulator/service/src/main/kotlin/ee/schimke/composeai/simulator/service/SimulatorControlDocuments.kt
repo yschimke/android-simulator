@@ -1,6 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
-import ee.schimke.composeai.simulator.controls.NativePanels
+import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument
 import java.util.Base64
 import java.util.Collections
 import kotlinx.serialization.json.JsonArray
@@ -12,8 +12,8 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * The Remote Compose document of a control panel, for the page's player: `controls` `document`
  * answers with a plugin's own document when it has one (`ControlPanel.document()`), and otherwise
- * with `null`, which this completes with [NativePanels]' document: a built-in panel's own, or the
- * default written from the panel's controls, as the simulator lists them.
+ * with `null`, which this completes with the default [NativeControlPanelDocument] writes from the
+ * panel's controls, as the simulator lists them.
  *
  * A document depends on a panel's controls alone, never its values, so captures are kept by those
  * (a few hundred bytes of JSON) and shared across sessions: one per kind of panel, not per viewer.
@@ -73,7 +73,8 @@ internal object SimulatorControlDocuments {
       return it
     }
     val made =
-      Base64.getEncoder().encodeToString(NativePanels.document(JsonObject(panel - "values")))
+      Base64.getEncoder()
+        .encodeToString(NativeControlPanelDocument.capture(JsonObject(panel - "values")))
     captured[key] = made
     return made
   }

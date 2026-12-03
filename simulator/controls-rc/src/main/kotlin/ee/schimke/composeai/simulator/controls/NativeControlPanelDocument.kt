@@ -11,6 +11,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.fillMaxWidth
 import ee.schimke.composeai.rccreation.compose.modifier.height
 import ee.schimke.composeai.rccreation.compose.modifier.padding
 import ee.schimke.composeai.rccreation.compose.state.rdp
+import ee.schimke.composeai.rcplayer.protocol.RcDocumentCodec
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.log10
@@ -253,6 +254,16 @@ object NativeControlPanelDocument {
 
   /** A generous width per character of a chip's 14sp text. */
   private const val CHAR_DP = 9
+
+  /**
+   * [document]'s height in dp, from its header, for a host that lays the player out before it
+   * plays; null when it can't be read.
+   */
+  fun heightDp(document: ByteArray): Int? = runCatching {
+    RcDocumentCodec.decode(document).header.height
+  }
+    .getOrNull()
+    ?.takeIf { it > 0 }
 
   /** The default document for [panel]: its header, then each control in order. */
   fun capture(panel: JsonObject): ByteArray {

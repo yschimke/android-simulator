@@ -20,3 +20,26 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach { useJUnitPlatform() }
+
+// The panels here that draw themselves (`PanelDocuments`), captured at build time into
+// `simulator-panels/<id>.rc` for the plugin that owns each panel to ship as a resource: the
+// capture runs on this JVM with Compose and Skia, which the Android sandbox the plugin runs in
+// doesn't have. A plugin module adds the `panelDocuments` output to its resources.
+val panelDocumentsDir = layout.buildDirectory.dir("generated/panel-documents")
+val capturePanelDocuments =
+  tasks.register<JavaExec>("capturePanelDocuments") {
+    description = "Captures the panels that draw themselves as Remote Compose documents."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("ee.schimke.composeai.simulator.controls.PanelDocumentsKt")
+    jvmArgs("-Djava.awt.headless=true")
+    val out = panelDocumentsDir
+    outputs.dir(out)
+    argumentProviders.add(CommandLineArgumentProvider { listOf(out.get().asFile.absolutePath) })
+    doFirst { out.get().asFile.deleteRecursively() }
+  }
+
+configurations.create("panelDocuments") {
+  isCanBeConsumed = true
+  isCanBeResolved = false
+  outgoing.artifact(panelDocumentsDir) { builtBy(capturePanelDocuments) }
+}

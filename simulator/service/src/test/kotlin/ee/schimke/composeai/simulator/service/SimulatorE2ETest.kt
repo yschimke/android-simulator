@@ -177,6 +177,15 @@ class SimulatorE2ETest {
             }
           }
         }
+        if (mode == SimulatorMode.WATCH) {
+          // Health Services' panel draws itself: its document, captured when the plugin was
+          // built, is read from the plugin's resources inside the sandbox.
+          val reply =
+            run(pool, s, """{"cmd":"controls","op":"document","panel":"whs"}""") as JsonObject
+          val document = (reply["document"] as? JsonPrimitive)?.takeIf { it.isString }
+          assertTrue(document != null, "whs ships its own document: $reply")
+          r["whsDocumentBytes"] = Base64.getDecoder().decode(document.content).size
+        }
         pool.wake(s)
         for (device in s.devices) {
           val frame = pool.frame(s, device, force = true)!!
