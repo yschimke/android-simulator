@@ -44,8 +44,12 @@ public final class Chromium implements AutoCloseable {
   public static final String USERNS_RESTRICTION =
       "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
-  /** How long Chromium has to open its DevTools port. */
-  public static final long START_TIMEOUT_MS = 30_000;
+  /**
+   * How long Chromium has to open its DevTools port. Generous, because a first start on a fresh
+   * machine reads the whole browser from a cold disk: on GitHub's runners that first start took 8
+   * to 32 s (its main thread waiting on page reads), and every later one well under a second.
+   */
+  public static final long START_TIMEOUT_MS = 90_000;
 
   /** A headless browser's window: a desktop's, for pages laid out as on one. */
   static final String HEADLESS_WINDOW = "1280,900";
