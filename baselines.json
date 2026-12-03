@@ -36,7 +36,7 @@
     "functionName": "HealthServicesDefaultNativePanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "HealthServicesDefaultNativePanelPreview_Health_Services_default-2837840e.png",
-    "sha256": "0cdd7a68da48a6f89959d499b209458e5d2725871247e4d4cb168a6cc14e35ec",
+    "sha256": "ee2951d897e55cdb5ffcb29cc5712c26e60ffe5e1a3f6b5fb2f2d06e55320a88",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/NativePanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.HealthServicesOwnPanelPreview_Health Services, the plugin's own": {
@@ -44,7 +44,7 @@
     "functionName": "HealthServicesOwnPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "HealthServicesOwnPanelPreview_Health_Services_the_plugin_s_own-3d11e010.png",
-    "sha256": "30d6a0dab2ac393e1074abb6d5c6258f3e63683f65e409eb1bd24f4e83c91555",
+    "sha256": "51dc548aa6166eea19dd523cae4a9c5d2bb81ee84f92923412dbf98e7aa15ca3",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/NativePanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.PlayUpdatesDefaultNativePanelPreview_Play updates, default": {
@@ -52,7 +52,7 @@
     "functionName": "PlayUpdatesDefaultNativePanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "PlayUpdatesDefaultNativePanelPreview_Play_updates_default-08b93b64.png",
-    "sha256": "c3da2307d88ebaaf9cc5ded42f2f5cd3c6365295ac57085b055bcb8d87c8ae96",
+    "sha256": "9810744055e98d7bb2d34f39eeeb791351cabfc3ca877f936e3f4af02a1d5468",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/NativePanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.AdsPanelPreview_Ads": {
