@@ -431,8 +431,9 @@ abstract class PackageInstallerTask : DefaultTask() {
         listOf(
           "--app-content",
           // `lib-apps/` too when the distribution has the system apps
-          // (`android-simulator.systemApps`).
-          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps")
+          // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins
+          // (`android-simulator.bionic`).
+          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps", "lib-bionic")
             .map { File(dist, it) }
             .filter { it.isDirectory }
             .joinToString(",") { it.path },
