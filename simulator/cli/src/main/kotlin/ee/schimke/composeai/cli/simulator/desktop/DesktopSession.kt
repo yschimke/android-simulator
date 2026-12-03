@@ -294,6 +294,19 @@ internal class DesktopSession(
   }
     .getOrNull()
 
+  override fun logcat(since: Int, tail: Int?): JsonObject? = runCatching {
+    send(
+        buildJsonObject {
+          put("cmd", "logcat")
+          put("op", "dump")
+          put("since", since)
+          tail?.let { put("tail", it) }
+        },
+      )
+      .get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+  }
+    .getOrNull()
+
   /**
    * An agent's commands (`--control stdio`), ending as the window's close button does: when the
    * agent closes its input, the app's data is saved before the simulator ends. (Ending the input

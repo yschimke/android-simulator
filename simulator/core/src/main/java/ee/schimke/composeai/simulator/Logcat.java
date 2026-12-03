@@ -51,7 +51,7 @@ final class Logcat {
     Filter filter = new Filter(c);
     switch (op) {
       case "dump":
-        return dump(filter, c.optInt("tail", MAX_DUMP));
+        return dump(filter, c.optInt("tail", MAX_DUMP), c.optInt("since", 0));
       case "clear":
         // ShadowLog.clear() is its reset: capture off and the time stamp gone, so both again.
         ShadowLog.clear();
@@ -75,16 +75,27 @@ final class Logcat {
     }
   }
 
-  private JSONObject dump(Filter filter, int tail) {
+  /**
+   * The entries from index {@code since} on (all of them from 0) that pass {@code filter}, the last
+   * {@code tail} of them. {@code next} is the index to ask from next time, so that a viewer polling
+   * the log gets each entry once without following it (the virtual device's {@code adb logcat}
+   * owns the one follower); {@code reset} says the log was cleared since, and these are from its
+   * start.
+   */
+  private JSONObject dump(Filter filter, int tail, int since) {
     List<ShadowLog.LogItem> logs = ShadowLog.getLogs();
+    int size = logs.size();
+    boolean reset = since > size;
+    int from = reset ? 0 : Math.max(0, since);
     JSONArray lines = new JSONArray();
     JSONArray entries = new JSONArray();
     int matched = 0;
     // Newest last, as logcat prints; count first so `tail` takes the last N that match.
-    for (ShadowLog.LogItem item : logs) if (filter.matches(item)) matched++;
+    for (int i = from; i < size; i++) if (filter.matches(logs.get(i))) matched++;
     int skip = Math.max(0, matched - Math.min(tail, MAX_DUMP));
     int index = 0;
-    for (ShadowLog.LogItem item : logs) {
+    for (int i = from; i < size; i++) {
+      ShadowLog.LogItem item = logs.get(i);
       if (!filter.matches(item)) continue;
       if (index++ >= skip) {
         lines.put(format(item));
@@ -96,6 +107,8 @@ final class Logcat {
         .put("entries", entries)
         .put("matched", matched)
         .put("truncated", skip > 0)
+        .put("next", size)
+        .put("reset", reset)
         .object();
   }
 
