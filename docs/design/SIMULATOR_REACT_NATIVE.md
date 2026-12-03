@@ -172,7 +172,7 @@ tag and APK. `build-app.sh` then:
 3. runs `package.py`, which writes two archives:
    - `host-natives-react-native-<rn>`: React Native's own libraries and the LLVM C++ runtime,
      released once per React Native version;
-   - `host-natives-react-native-<app>-<version>`: the app's own modules, `libappmodules` and
+   - `host-natives-react-native-<app>-<versionName>-<versionCode>`: the app's own modules, `libappmodules` and
      codegen libraries.
 
 `index.py add-react-native` records each library as `buildIdOnly`, with the GNU build IDs of the

@@ -9,7 +9,7 @@ Two archives, so what is shared is kept once and what is the app's own is kept p
 - host-natives-react-native-<rn>-linux-x86_64.tar.gz: React Native's own libraries (fbjni, Hermes,
   jsi, libreactnative, hermestooling, Fresco's imagepipeline), the same for every app on that
   React Native version, and the LLVM C++ runtime (libc++, libc++abi, libunwind) they all need.
-- host-natives-react-native-<app>-<version>-linux-x86_64.tar.gz: the app's own: its native
+- host-natives-react-native-<app>-<versionName>-<versionCode>-linux-x86_64.tar.gz: the app's own: its native
   modules' libraries, libappmodules and its codegen libraries, compiled from its sources.
 
 Each library's RUNPATH becomes $ORIGIN (its archive's directory); a library in the other archive is
@@ -99,9 +99,11 @@ def main() -> None:
         print(f"no host build of {', '.join(missing)} (the APK's)", file=sys.stderr)
 
     # The versionName may hold anything (`1.0.0-beta.1`, `2.0 (beta)`): only [\w.-] goes in a
-    # tag or file name, and the index's build version takes the versionCode, which is numeric and
-    # unique per release.
-    rn, app = a.react_native, f"{a.app}-{re.sub(r'[^\w.-]', '_', a.app_version)}"
+    # tag or file name. The versionCode, numeric and unique per release, is what keeps them apart
+    # (two builds can share a versionName, or two names sanitize alike) and is the index's build
+    # version: each APK's own archive, never an earlier one's.
+    rn = a.react_native
+    app = f"{a.app}-{re.sub(r'[^\w.-]', '_', a.app_version)}-{a.app_version_code}"
     archives = {
         "core": (f"host-natives-react-native-{rn}", f"host-natives-react-native-{rn}-{PLATFORM}.tar.gz"),
         "app": (f"host-natives-react-native-{app}", f"host-natives-react-native-{app}-{PLATFORM}.tar.gz"),

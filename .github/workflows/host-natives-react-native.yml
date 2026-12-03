@@ -7,7 +7,7 @@ name: Host Natives React Native
 #
 # - host-natives-react-native-<rn>: React Native's own libraries, once per React Native version
 #   (a later app on the same version adds only its APK's build IDs);
-# - host-natives-react-native-<app>-<version>: that app version's own (its native modules,
+# - host-natives-react-native-<app>-<versionName>-<versionCode>: that app build's own (its native modules,
 #   libappmodules, its codegen libraries).
 #
 # Each library is indexed by the GNU build IDs of the APK's own copies (`buildIdOnly`), so any APK
