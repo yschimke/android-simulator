@@ -51,7 +51,7 @@ The server starts simulators itself, through `AppSimulatorLauncher` in
 [`yschimke/android-simulator`](https://github.com/yschimke/android-simulator)'s published
 `ee.schimke.composeai:simulator-launch` (`LauncherSimulatorRuntime`): one simulator JVM per device
 and no CLI JVM between them, which saved about 85 MB a session over running
-`compose-preview android-simulator --control stdio`. The launcher converts and caches each APK by
+`android-simulator --control stdio`. The launcher converts and caches each APK by
 content (the CLI's cache and stamp), runs the two JVMs of a pair over a Data Layer hub, and answers
 each device's commands by id. Its command vocabulary is the simulator's own ([SIMULATOR.md](SIMULATOR.md)
 there); none of it is restated here.

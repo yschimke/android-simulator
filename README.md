@@ -8,6 +8,8 @@ native libraries.
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
 [`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
 
+**Getting started — desktop, agent or agent plugin:** <https://preview.coo.ee/start/>.
+
 ## Install
 
 ```sh
@@ -22,8 +24,20 @@ package manager.
 
 ### For agents
 
-`android-simulator mcp serve` is an MCP server on stdio with the `simulator_*` tools: launch an APK,
-drive it, take screenshots and read its logs. Register it with your agent host as a stdio server
+In Claude Code, the `android-simulator` plugin installs the skill and the MCP server, and its
+setup skill offers to install the command when it is missing:
+
+```text
+/plugin marketplace add yschimke/compose-agent-plugins
+/plugin install android-simulator@compose-agent-plugins
+```
+
+In Codex, add the same marketplace (`codex plugin marketplace add yschimke/compose-agent-plugins`)
+and enable `android-simulator` from `/plugins`. Other hosts are in the
+[host setup notes](https://github.com/yschimke/compose-agent-plugins/blob/main/docs/host-setup.md).
+
+Without a plugin, `android-simulator mcp serve` is an MCP server on stdio with the `simulator_*`
+tools: launch an APK, drive it, take screenshots and read its logs. Register it with your agent host as a stdio server
 whose command is `android-simulator` and whose arguments are `mcp serve`, for example in Claude
 Code:
 
