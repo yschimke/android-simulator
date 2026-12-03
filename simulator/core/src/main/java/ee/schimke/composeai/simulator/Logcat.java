@@ -34,8 +34,10 @@ final class Logcat {
   /**
    * Counts the clears ({@code logcat -c}): a {@code dump} reports it, and one asked with an older
    * {@code generation} starts again from the log's start, however long the log has grown since.
+   * It starts at random, so that a viewer's cursor from a simulator JVM that a restart or reload
+   * replaced does not match this one's.
    */
-  private int generation;
+  private int generation = java.util.concurrent.ThreadLocalRandom.current().nextInt(1 << 30);
 
   private Filter following;
   private long lastPollNanos;
