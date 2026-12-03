@@ -4,29 +4,29 @@
 > [simulator site](https://preview.coo.ee/start/simulator/) (source: `site/simulator/`). This file
 > is the full reference.
 
-`compose-preview android-simulator <app.apk>` (originally `compose-preview launch`, kept as an
-alias that takes the same flags) runs an Android app in Robolectric's simulator: a desktop
+`android-simulator <app.apk>` (also reachable as `compose-preview android-simulator` or
+`compose-preview launch`, deprecated aliases that take the same flags) runs an Android app in Robolectric's simulator: a desktop
 window showing the app, driven by mouse and keyboard, or — with `--control stdio` — a JSON-lines
 control channel an agent drives instead. No emulator, no device, no `adb`.
 
 ```
-compose-preview android-simulator app-debug.apk                               # a window
-compose-preview android-simulator app-debug.apk --control stdio               # the agent, no window
-compose-preview android-simulator app-debug.apk --control stdio --window      # a window an agent drives
-compose-preview android-simulator app-debug.apk --prepare                     # convert and cache only
-compose-preview android-simulator phone.apk --pair wear.apk --control stdio   # a phone and its watch, paired
-compose-preview android-simulator app-debug.apk --display 1280x720,name=TV    # with an external display
-compose-preview android-simulator app-debug.apk --launcher                    # over a home screen, with widgets
-compose-preview android-simulator --form-factor wear                          # no app: a watch face, nothing installed
-compose-preview android-simulator --watchface wf.apk --install comp.apk       # a WFF watch face and its complication app
-compose-preview android-simulator wf.apk --scenario scenario.jsonl            # scripted scenario run with screenshots + assertions
-compose-preview android-simulator --adb                                       # a device adb and Android Studio see
-compose-preview android-simulator agent.apk --install app.apk --control stdio # two apps on one device
-compose-preview android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
-compose-preview android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
-compose-preview android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
-compose-preview android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
-compose-preview android-simulator app-debug.apk --asset-links enforce --control stdio # a restore key needs its rp.id's asset links
+android-simulator app-debug.apk                               # a window
+android-simulator app-debug.apk --control stdio               # the agent, no window
+android-simulator app-debug.apk --control stdio --window      # a window an agent drives
+android-simulator app-debug.apk --prepare                     # convert and cache only
+android-simulator phone.apk --pair wear.apk --control stdio   # a phone and its watch, paired
+android-simulator app-debug.apk --display 1280x720,name=TV    # with an external display
+android-simulator app-debug.apk --launcher                    # over a home screen, with widgets
+android-simulator --form-factor wear                          # no app: a watch face, nothing installed
+android-simulator --watchface wf.apk --install comp.apk       # a WFF watch face and its complication app
+android-simulator wf.apk --scenario scenario.jsonl            # scripted scenario run with screenshots + assertions
+android-simulator --adb                                       # a device adb and Android Studio see
+android-simulator agent.apk --install app.apk --control stdio # two apps on one device
+android-simulator app-debug.apk --screen-lock --control stdio # with a screen lock: cloud backup, restore keys
+android-simulator app-debug.apk --browser script --control stdio # links wait for the agent's answer
+android-simulator app-debug.apk --browser host --control stdio   # links open in the host's Chromium
+android-simulator app-debug.apk --browser none --control stdio   # links are handoff events only
+android-simulator app-debug.apk --asset-links enforce --control stdio # a restore key needs its rp.id's asset links
 ```
 
 With `--control stdio` there is no window, so an agent's runs do not open one over a person's
@@ -84,7 +84,7 @@ When emulating Android platform capabilities in `:simulator-host`, implement the
 ## How it works
 
 ```
-compose-preview android-simulator app.apk
+android-simulator app.apk
  ├─ ApkClassConverter (own JVM, lib-dex2jar/)      APK dex ─► classes.jar   [cached by APK sha256]
  └─ simulator JVM (Java 21+)
      classpath: lib-simulator/  (Robolectric simulator + :simulator-host, :simulator-core,
@@ -319,9 +319,9 @@ set as it comes — bundletool's `.apks`, APKMirror's `.apkm`, APKPure's `.xapk`
 directory of them — and merges it into one APK, as a universal APK would be built:
 
 ```
-compose-preview android-simulator app.apkm
-compose-preview android-simulator app.apks --sdk 35   # the variant for API 35
-compose-preview android-simulator ./splits/           # base.apk, split_config.*.apk, …
+android-simulator app.apkm
+android-simulator app.apks --sdk 35   # the variant for API 35
+android-simulator ./splits/           # base.apk, split_config.*.apk, …
 ```
 
 - **Which APKs.** In a `.apks`, the variant targeting the highest SDK at or below `--sdk`, and in
@@ -348,8 +348,8 @@ like any APK.
 `bundle` converts an app ahead of time, so that a launch processes nothing:
 
 ```
-compose-preview android-simulator bundle app.apk -o app.simapp    # also a split set (.apks, …)
-compose-preview android-simulator app.simapp --control stdio      # anywhere an APK goes
+android-simulator bundle app.apk -o app.simapp    # also a split set (.apks, …)
+android-simulator app.simapp --control stdio      # anywhere an APK goes
 ```
 
 A bundle is a directory:
@@ -2477,8 +2477,8 @@ own (`--launcher`, which it does not combine with). The launcher is one more app
 launcher runs in a process of its own:
 
 ```
-compose-preview android-simulator notes.apk --home kiss-launcher.apk --control stdio
-compose-preview android-simulator --home kiss-launcher.apk        # boots to the launcher
+android-simulator notes.apk --home kiss-launcher.apk --control stdio
+android-simulator --home kiss-launcher.apk        # boots to the launcher
 ```
 
 - **HOME** goes to it: `key HOME`, the navigation bar's home, the `home` command, `startActivity`
@@ -2918,7 +2918,7 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
   the same headless path Wear's face editor and Android Studio's previews use.
 - **Declarative / Watch Face Format (WFF) watch faces** run in two modes (`--dwf-runtime <apk|auto>`
   or `$COMPOSE_PREVIEW_DWF_RUNTIME_APK`): when Google's `DeclarativeWatchFaceRuntime.apk` is cached
-  or pulled from a Wear emulator (`compose-preview dwf-runtime pull --from-adb | install <apk> |
+  or pulled from a Wear emulator (`android-simulator dwf-runtime pull --from-adb | install <apk> |
   status`), the runtime's `WatchFaceControlService` hosts the WFF package directly via
   `WffWatchFaces`; otherwise `--dwf-runtime auto` (and plain `launch <wff.apk>`) compiles the WFF
   XML to Remote Compose and plays it in-process (`DwfWatchFaceClient`), driving `[STEP_PERCENT]`,
@@ -3126,9 +3126,9 @@ asks for the system's. Why, and what comes next (a sandbox, links back into the 
 [`design/SIMULATOR_DESKTOP.md`](design/SIMULATOR_DESKTOP.md).
 
 ```
-compose-preview android-simulator --desktop app.apk                       # a window
-compose-preview android-simulator --desktop app.apk --control stdio       # an agent shares it
-compose-preview android-simulator --desktop app.apk --profile ~/apps/x    # its data kept there
+android-simulator --desktop app.apk                       # a window
+android-simulator --desktop app.apk --control stdio       # an agent shares it
+android-simulator --desktop app.apk --profile ~/apps/x    # its data kept there
 ```
 
 The simulator JVM runs headless (and without `DISPLAY`); this process draws its frames, which
@@ -3437,7 +3437,7 @@ real desktop input.
 
 ## As a device: adb and Android Studio
 
-`compose-preview android-simulator` with no APK boots the device itself: the system UI with nothing installed,
+`android-simulator` with no APK boots the device itself: the system UI with nothing installed,
 the phone's home screen or, with `--form-factor wear`, the watch face. Underneath it is a
 generated package with a manifest and nothing else (`SystemApk`), and `:simulator-host`'s
 `NoAppActivity` stands in for a launcher activity and finishes at once, so the home screen is what
@@ -3447,9 +3447,9 @@ shows.
 an emulator.
 
 ```
-compose-preview android-simulator --adb                          # emulator-5554, a phone, nothing installed
-compose-preview android-simulator --adb --form-factor wear       # a watch
-compose-preview android-simulator --adb app.apk                  # with app.apk installed (not started)
+android-simulator --adb                          # emulator-5554, a phone, nothing installed
+android-simulator --adb --form-factor wear       # a watch
+android-simulator --adb app.apk                  # with app.apk installed (not started)
 
 adb devices                                           # emulator-5554  device
 adb install app-debug.apk                             # Performing Streamed Install / Success
@@ -3461,7 +3461,7 @@ adb uninstall com.example
 ```
 
 ```
-compose-preview android-simulator --adb   (this process: the device)
+android-simulator --adb   (this process: the device)
  ├─ adb transport   127.0.0.1:5555    the adbd protocol: shell (v1, v2), exec, abb_exec, sync
  ├─ console         127.0.0.1:5554    avd name/path/id, geo fix, power, rotate, kill
  ├─ emulator gRPC   127.0.0.1:8554    EmulatorController: display frames, touch, keys
@@ -4012,7 +4012,7 @@ What the apps share:
   (`RecoverableSecurityException`). Changing `DISPLAY_NAME` or `RELATIVE_PATH` moves the file.
 
 ```
-compose-preview android-simulator agent.apk --install probe.apk --sdk 36 --control stdio
+android-simulator agent.apk --install probe.apk --sdk 36 --control stdio
 → {"id":1,"cmd":"packages"}
 ← {"device":"phone/ee.schimke.agent","id":1,"ok":true,"result":{"packages":["ee.schimke.agent","ee.schimke.probe"],…}}
    (the agent calls executeAppFunction("ee.schimke.probe", "…ProbeFunctions#add", {a: 20, b: 22}):
@@ -4069,9 +4069,9 @@ events). An app that exits is started again the next time it is needed; only the
 with the launch end the session.
 
 ```
-compose-preview android-simulator --apps ~/apks --home fr.neamar.kiss --control stdio
-compose-preview android-simulator --apps ~/apks                  # the built-in home screen
-compose-preview android-simulator --apps ~/apks --index          # learn labels and icons, exit
+android-simulator --apps ~/apks --home fr.neamar.kiss --control stdio
+android-simulator --apps ~/apks                  # the built-in home screen
+android-simulator --apps ~/apks --index          # learn labels and icons, exit
 ```
 
 `--home` takes a package of the directory as well as an APK path. With neither an APK nor
@@ -4161,7 +4161,7 @@ or the watch's for a Wear app), the watch's app, and apps beside the first. With
 argument the first `--app` is the one on screen.
 
 ```
-compose-preview android-simulator --app phone:notes.apk --app phone:agent.apk \
+android-simulator --app phone:notes.apk --app phone:agent.apk \
                        --app watch:notes-wear.apk --app watch:fitness.apk --control stdio
 ```
 
@@ -4369,7 +4369,7 @@ DSL values):
 instrumented test execution (`<device><Variant>AndroidTest`, `<device>Check`, `allDevicesCheck`);
 AGP and Android Studio do not use managed devices as targets for `installDebug` or Studio's Run
 deployment dropdown. To make the simulator appear as a live device in `adb devices` and Android
-Studio's Running Devices / Run dropdown, start it with `compose-preview android-simulator --adb`
+Studio's Running Devices / Run dropdown, start it with `android-simulator --adb`
 ([As a device: adb and Android Studio](#as-a-device-adb-and-android-studio)) or install the
 `compose-preview-ide` plugin (which registers a lazy `DeviceProvisionerPlugin` in Android Studio).
 
@@ -4377,7 +4377,7 @@ Studio's Running Devices / Run dropdown, start it with `compose-preview android-
 
 ```sh
 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-compose-preview android-simulator app/build/outputs/apk/debug/app-debug.apk \
+android-simulator app/build/outputs/apk/debug/app-debug.apk \
   --instrument app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
   --tests com.example.LoginTest,com.example.CartTest#checkout \
   --test-report build/simulator-tests/TEST-simulator.xml \
@@ -5051,7 +5051,7 @@ might show (Health Services' own document beside the default ones), played by th
 (`:simulator-controls-player`). The Compose Preview workflow
 (`.github/workflows/compose-preview.yml`) renders them with
 [compose-preview](https://github.com/yschimke/compose-ai-tools) and posts a before/after diff on
-each pull request; locally, `compose-preview render --module :simulator-controls-previews`.
+each pull request; locally, `compose-render render --module :simulator-controls-previews`.
 
 ### Loading and managing plugins
 
