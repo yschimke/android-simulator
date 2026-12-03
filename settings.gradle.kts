@@ -104,6 +104,10 @@ include(":simulator-play-core")
 
 project(":simulator-play-core").projectDir = file("simulator/play-core")
 
+include(":simulator-splash-screen")
+
+project(":simulator-splash-screen").projectDir = file("simulator/splash-screen")
+
 include(":simulator-health-connect")
 
 project(":simulator-health-connect").projectDir = file("simulator/health-connect")

@@ -59,6 +59,7 @@ dependencies {
   runtimeOnly(project(":simulator-gms-utilities"))
   runtimeOnly(project(":simulator-play-billing"))
   runtimeOnly(project(":simulator-play-core"))
+  runtimeOnly(project(":simulator-splash-screen"))
   runtimeOnly(project(":simulator-health-connect"))
   runtimeOnly(project(":simulator-firebase"))
   runtimeOnly(project(":simulator-wear-complications"))
