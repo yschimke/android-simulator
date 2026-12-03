@@ -63,6 +63,7 @@ public final class SoLoaderHost {
     // to fail and be tried again, rather than returning while it is still loading. The lock is
     // reentrant, so a JNI_OnLoad that loads another library on the same thread is fine.
     synchronized (LOADED) {
+      deepBindBionic();
       boolean first = !LOADED.contains(mapped);
       if (first) {
         File file = onLibraryPath(System.mapLibraryName(mapped));
@@ -78,6 +79,48 @@ public final class SoLoaderHost {
         return true;
       }
       return first;
+    }
+  }
+
+  /**
+   * SPIKE: a directory of the APK's own (bionic) libraries readied for glibc
+   * (host-natives/bionic: rewrite.py's output beside build.sh's stand-ins), loaded in place of
+   * host builds. Every library in it is loaded RTLD_DEEPBIND before the first library is asked
+   * for (libbionicloader.so explains why), so that later loads, the app's own {@code
+   * System.loadLibrary} calls included, find them loaded.
+   */
+  public static final String BIONIC_DIR = "composeai.simulator.bionic.dir";
+
+  /** build.sh's stand-ins: loaded as dependencies, never deep-bound themselves. */
+  private static final Set<String> BIONIC_STAND_INS =
+      Set.of(
+          "libc.so",
+          "libm.so",
+          "libdl.so",
+          "liblog.so",
+          "libandroid.so",
+          "libjnigraphics.so",
+          "libz.so",
+          "libbionicloader.so");
+
+  private static boolean bionicBound;
+
+  /** Loads [path] RTLD_DEEPBIND; null, or what dlopen said went wrong. */
+  private static native String deepBind(String path);
+
+  private static void deepBindBionic() {
+    if (bionicBound) return;
+    bionicBound = true;
+    String dir = System.getProperty(BIONIC_DIR, "");
+    if (dir.isEmpty()) return;
+    File[] libs = new File(dir).listFiles((d, name) -> name.endsWith(".so"));
+    if (libs == null) return;
+    java.util.Arrays.sort(libs);
+    System.load(new File(dir, "libbionicloader.so").getAbsolutePath());
+    for (File lib : libs) {
+      if (BIONIC_STAND_INS.contains(lib.getName())) continue;
+      String error = deepBind(lib.getAbsolutePath());
+      if (error != null) System.err.println("SoLoaderHost: " + error);
     }
   }
 
