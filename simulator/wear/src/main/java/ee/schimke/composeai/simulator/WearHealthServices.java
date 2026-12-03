@@ -502,6 +502,9 @@ final class WearHealthServices {
       case "autoResume":
         exerciseBinder.autoResume();
         return describe();
+      case "lap":
+        exerciseBinder.hostLap();
+        return describe();
       case "endExercise":
         {
           int reason =
@@ -1879,6 +1882,17 @@ final class WearHealthServices {
         achieved = evaluateExerciseGoals();
       }
       dispatchExerciseUpdate(pkg, achieved);
+    }
+
+    /** A lap marked from the host (the control panel's Lap), as the app's own markLap() does. */
+    void hostLap() {
+      byte[] lapEvent;
+      String pkg;
+      synchronized (this) {
+        lapEvent = markLap();
+        pkg = ownerPackage;
+      }
+      if (lapEvent != null && pkg != null) sendExerciseEvent(pkg, lapEvent);
     }
 
     void autoPause() {

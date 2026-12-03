@@ -44,6 +44,7 @@ public final class GmsHomePlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsHome.install(context.application(), context);
+    context.addControlPanel(new GmsHomeControls(engine));
   }
 
   @Override

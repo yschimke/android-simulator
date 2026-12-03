@@ -23,26 +23,26 @@ public final class GmsAuthClients {
   private GmsAuthClients() {}
 
   public static Object signInClient(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     return newProxy(loader, SIGN_IN_CLIENT, new SignInHandler(engine, loader));
   }
 
   public static Object authorizationClient(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     return newProxy(loader, AUTHORIZATION_CLIENT, new AuthorizationHandler(engine, loader));
   }
 
   public static Object credentialSavingClient(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     return newProxy(loader, CREDENTIAL_SAVING_CLIENT, new CredentialSavingHandler(engine, loader));
   }
 
   public static Object lastSignedInAccount(Context context, ClassLoader loader) {
-    return GmsAuth.getOrCreate(context).buildGoogleSignInAccount(loader);
+    return using(context).buildGoogleSignInAccount(loader);
   }
 
   public static Object signedInAccountFromIntent(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     Exception err = authError(engine, loader);
     if (err != null) {
       return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), err);
@@ -58,7 +58,7 @@ public final class GmsAuthClients {
   }
 
   public static Object startSmsRetriever(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     Exception gmsErr = GmsAuthTasks.playServicesError(loader);
     if (gmsErr != null) {
       return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
@@ -68,12 +68,19 @@ public final class GmsAuthClients {
   }
 
   public static Object fidoPlatformAuthenticatorAvailable(Context context, ClassLoader loader) {
-    GmsAuth engine = GmsAuth.getOrCreate(context);
+    GmsAuth engine = using(context);
     Exception gmsErr = GmsAuthTasks.playServicesError(loader);
     if (gmsErr != null) {
       return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
     }
     return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), engine.isFidoAvailable());
+  }
+
+  /** The engine, marked in use: every entry here is the app calling into sign-in. */
+  private static GmsAuth using(Context context) {
+    GmsAuth engine = GmsAuth.getOrCreate(context);
+    engine.markUsed();
+    return engine;
   }
 
   private static Exception authError(GmsAuth engine, ClassLoader loader) {

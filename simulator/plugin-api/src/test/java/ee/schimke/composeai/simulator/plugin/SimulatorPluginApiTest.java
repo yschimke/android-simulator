@@ -134,4 +134,81 @@ public class SimulatorPluginApiTest {
         2, ControlSpec.choice("m", "M", "a", "b").toJson().getJSONArray("options").length());
     assertFalse(ControlSpec.toggle("on", "On").toJson().has("min"));
   }
+
+  @Test
+  public void statusIsReadOnlyOutput() throws Exception {
+    ControlSpec state = ControlSpec.status("exerciseState", "Exercise");
+    assertTrue(state.isReadOnly());
+    assertEquals("status", state.toJson().getString("type"));
+    assertThrows(IllegalArgumentException.class, () -> state.coerce("Active"));
+    assertFalse(ControlSpec.toggle("on", "On").isReadOnly());
+  }
+
+  /** A plugin whose state is a JSON command and its reply, as most simulator plugins are. */
+  private static final class Engine {
+    final JSONObject state = new JSONObject();
+    final java.util.List<JSONObject> commands = new java.util.ArrayList<>();
+
+    Engine() throws Exception {
+      state.put("enabled", true).put("count", 3).put("secret", "x").put("phase", "active");
+    }
+
+    void command(JSONObject c) throws Exception {
+      commands.add(c);
+      if (c.has("enabled")) state.put("enabled", c.getBoolean("enabled"));
+      if ("reset".equals(c.optString("action"))) state.put("count", 0);
+    }
+  }
+
+  @Test
+  public void commandPanelMapsValuesActionsAndStatus() throws Exception {
+    Engine engine = new Engine();
+    ControlPanelSpec spec =
+        new ControlPanelSpec(
+            "engine",
+            "Engine",
+            5,
+            java.util.Arrays.asList(
+                ControlSpec.toggle("enabled", "Enabled"),
+                ControlSpec.integer("count", "Count", 0, 10),
+                ControlSpec.action("reset", "Reset"),
+                ControlSpec.status("phase", "Phase")));
+    CommandControlPanel panel =
+        new CommandControlPanel(spec) {
+          @Override
+          protected JSONObject describe() {
+            return engine.state;
+          }
+
+          @Override
+          protected void command(JSONObject payload) throws Exception {
+            engine.command(payload);
+          }
+
+          @Override
+          protected JSONObject derived(JSONObject described) throws org.json.JSONException {
+            return new JSONObject().put("phase", "Phase: " + described.getString("phase"));
+          }
+        };
+    assertEquals("engine", panel.id());
+    assertEquals(5, panel.order());
+    JSONObject values = panel.values();
+    assertTrue(values.getBoolean("enabled"));
+    assertEquals(3, values.getInt("count"));
+    assertEquals("Phase: active", values.getString("phase"));
+    assertFalse("only controls' keys", values.has("secret"));
+    assertFalse("actions have no value", values.has("reset"));
+
+    panel.setValues(new JSONObject().put("enabled", false).put("reset", true));
+    assertEquals(2, engine.commands.size());
+    assertEquals("reset", engine.commands.get(0).getString("action"));
+    assertFalse(engine.commands.get(1).getBoolean("enabled"));
+    assertEquals(0, panel.values().getInt("count"));
+    assertTrue(spec.control("phase").isReadOnly());
+
+    // A field the engine reports unset reaches hosts as null, so they clear its input.
+    engine.state.put("count", JSONObject.NULL);
+    assertTrue(panel.values().isNull("count"));
+    assertTrue(panel.values().has("count"));
+  }
 }

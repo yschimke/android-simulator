@@ -11,6 +11,7 @@ import ee.schimke.composeai.rccreation.common.RcProfiles
 import ee.schimke.composeai.rccreation.compose.action.hostAction
 import ee.schimke.composeai.rccreation.compose.capture.Profile
 import ee.schimke.composeai.rccreation.compose.capture.RemoteCreationDisplayInfo
+import ee.schimke.composeai.rccreation.compose.capture.RemoteDensityBehavior
 import ee.schimke.composeai.rccreation.compose.capture.captureCommonRemoteDocument
 import ee.schimke.composeai.rccreation.compose.layout.RemoteBox
 import ee.schimke.composeai.rccreation.compose.layout.RemoteColumn
@@ -27,6 +28,7 @@ import ee.schimke.composeai.rccreation.compose.modifier.padding
 import ee.schimke.composeai.rccreation.compose.shapes.RemoteRoundedCornerShape
 import ee.schimke.composeai.rccreation.compose.state.RemoteColor
 import ee.schimke.composeai.rccreation.compose.state.RemoteString
+import ee.schimke.composeai.rccreation.compose.state.createThemedRemoteColor
 import ee.schimke.composeai.rccreation.compose.state.rdp
 import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rccreation.compose.state.rsp
@@ -75,6 +77,19 @@ object ControlPanelDocument {
   /** An action button's fill: the hosts' accent. */
   private val ACTION_COLOR = Color(0xFF3567E8)
 
+  /** A status line's label: the hosts' muted text. */
+  private val STATUS_LABEL_COLOR = Color(0xFF646A73)
+  private val STATUS_LABEL_COLOR_DARK = Color(0xFF9AA0A6)
+  private val TEXT_COLOR = Color(0xFF1B1F24)
+  private val TEXT_COLOR_DARK = Color(0xFFE6E8EB)
+
+  /**
+   * A color for the player's light or dark theme (a `ColorTheme`: the TypeScript player picks by
+   * `setTheme`, the CMP player by its own), so a status line reads on either panel background.
+   */
+  private fun themed(light: Color, dark: Color): RemoteColor =
+    RemoteColor.createThemedRemoteColor(0, 0, light, dark)
+
   /** Height of one input row, in dp. */
   private const val ROW_DP = 64
 
@@ -103,6 +118,12 @@ object ControlPanelDocument {
     }
 
     data class Action(override val key: String, override val label: String) : Control
+
+    /**
+     * Read-only output: [label] over the named string `<key>`, which the host sets from the panel's
+     * values like any other control's, and which no one edits.
+     */
+    data class Status(override val key: String, override val label: String) : Control
   }
 
   /** [panel]'s controls, as the document will hold them; controls of unknown type are left out. */
@@ -163,6 +184,7 @@ object ControlPanelDocument {
         )
       }
       "action" -> Control.Action(key, spec.string("label") ?: key)
+      "status" -> Control.Status(key, label)
       else -> null
     }
 
@@ -178,6 +200,7 @@ object ControlPanelDocument {
    * spelling), or null when it is not one this control can show.
    */
   fun inputValue(control: Control, value: JsonElement?): String? {
+    if (control is Control.Status) return (value as? JsonPrimitive)?.contentOrNull
     if (control !is Control.Input) return null
     val primitive = value as? JsonPrimitive ?: return null
     val field = control.input
@@ -251,7 +274,14 @@ object ControlPanelDocument {
     content: @Composable @RemoteComposable () -> Unit,
   ): ByteArray = runBlocking {
     captureCommonRemoteDocument(
-      RemoteCreationDisplayInfo(widthDp, heightDp, 160),
+      RemoteCreationDisplayInfo(
+        widthDp,
+        heightDp,
+        160,
+        // Sizes in dp and sp, so a player scales the document's own text and spacing to its
+        // screen as it does the inputs it draws.
+        densityBehavior = RemoteDensityBehavior.Dp,
+      ),
       profile = PROFILE,
       content = content,
     )
@@ -287,6 +317,21 @@ object ControlPanelDocument {
             val value =
               remember(field.key) { RemoteString.createNamedRemoteString(field.key, field.value) }
             RemoteInput(field, value, RemoteModifier.fillMaxWidth().height(ROW_DP.rdp))
+          }
+          is Control.Status -> {
+            // The label, small, over the live text the panel reports.
+            val text =
+              remember(control.key) { RemoteString.createNamedRemoteString(control.key, "") }
+            RemoteColumn(
+              modifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp).padding(8.rdp),
+            ) {
+              RemoteText(
+                control.label.rs,
+                color = themed(STATUS_LABEL_COLOR, STATUS_LABEL_COLOR_DARK),
+                fontSize = 12.rsp,
+              )
+              RemoteText(text, color = themed(TEXT_COLOR, TEXT_COLOR_DARK), fontSize = 16.rsp)
+            }
           }
           is Control.Action ->
             // A filled, rounded button: the action's label, which fires host action `<key>`.

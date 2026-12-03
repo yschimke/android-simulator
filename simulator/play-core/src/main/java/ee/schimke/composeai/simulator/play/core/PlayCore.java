@@ -217,6 +217,22 @@ public final class PlayCore {
     return reviewPromptCount.get();
   }
 
+  /** The app has started an update flow or asked for a review flow. */
+  private volatile boolean flowLaunched;
+
+  /** Install-state listeners the app has registered and not unregistered. */
+  public int installStateListenerCount() {
+    return installStateListeners.size();
+  }
+
+  /**
+   * Whether the app is using Play updates or review this session: listening for install state, or
+   * having launched an update or review flow. Its control panel's "in use".
+   */
+  public boolean inUse() {
+    return flowLaunched || !installStateListeners.isEmpty() || reviewPromptCount.get() > 0;
+  }
+
   // ---- Simulated AppUpdateManager proxy ----
 
   public Object createAppUpdateManager(ClassLoader loader) {
@@ -499,6 +515,7 @@ public final class PlayCore {
   }
 
   private int runUpdateFlow(int updateType, ClassLoader loader) {
+    flowLaunched = true;
     switch (updateFlowOutcome) {
       case "canceled":
         installStatus = INSTALL_STATUS_CANCELED;
@@ -640,6 +657,7 @@ public final class PlayCore {
   }
 
   private Object handleRequestReviewFlow(ClassLoader loader) {
+    flowLaunched = true;
     Exception psErr = PlayCoreTasks.playServicesError(loader);
     if (psErr != null) {
       return PlayCoreTasks.deferredFailure(loader, main, psErr);

@@ -38,6 +38,7 @@ public final class InstallReferrerPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = InstallReferrerSim.install(context.application());
+    context.addControlPanel(new InstallReferrerControls(engine));
   }
 
   @Override

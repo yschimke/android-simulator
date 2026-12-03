@@ -47,6 +47,7 @@ public final class HealthConnectPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = HealthConnectSim.install(context.application());
+    context.addControlPanel(new HealthConnectControls(engine));
   }
 
   @Override

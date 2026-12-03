@@ -277,6 +277,14 @@ public final class GmsHome {
     return commissionOutcome;
   }
 
+  /** The app has asked Home for a commissioning or Thread network client. */
+  private volatile boolean used;
+
+  /** Whether the app has used Google Home this session: its control panel's "in use". */
+  public boolean inUse() {
+    return used;
+  }
+
   public int shareCount() {
     return shareCount;
   }
@@ -305,6 +313,7 @@ public final class GmsHome {
 
   /** Creates a simulated {@code CommissioningClient} proxy for the app's class loader. */
   public Object createCommissioningClient(ClassLoader loader) {
+    used = true;
     try {
       Class<?> iface = Class.forName(COMMISSIONING_CLIENT, false, loader);
       if (!iface.isInterface()) return null;
@@ -590,6 +599,7 @@ public final class GmsHome {
 
   /** Creates a simulated {@code ThreadNetworkClient} proxy for the app's class loader. */
   public Object createThreadNetworkClient(ClassLoader loader) {
+    used = true;
     try {
       Class<?> iface = Class.forName(THREAD_NETWORK_CLIENT, false, loader);
       if (!iface.isInterface()) return null;

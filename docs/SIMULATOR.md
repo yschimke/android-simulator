@@ -4879,6 +4879,14 @@ public void onSessionStart(PluginSessionContext context) {
 - **Controls** are `number`, `integer` (a slider and a field, `min`..`max` by `step`), `toggle`,
   `choice`, `text` and `action` (a button), each with an optional `withUnit` and `inGroup`.
   `ControlSpec.coerce` checks every value against its range before `setValues` sees it.
+- **Status** (`ControlSpec.status(key, label)`) is read-only output: a line of text from
+  `values()` that says what the simulated service is doing (an exercise's state and laps, a
+  download's progress, the devices a Home app has commissioned). `setValues` never receives one.
+- **`CommandControlPanel`** is a panel over a plugin's own command, for plugins whose state is
+  already a `describe()` JSON and a `command(JSONObject)`: give it a `ControlPanelSpec` (id, title,
+  order, controls) and it reads values from `describe()` (plus `derived()` for status lines and
+  renamed fields), sends edits as one `command(fields)` and an action as `command({"action":
+  key})`.
 - **Activity.** The simulator polls `isActive()` and `values()` every main-loop cycle, at most
   every 250 ms, and sends `{"event":"controls","panel":{…}}` when either changes. sim.coo.ee opens a
   panel by itself when it becomes active (the app registered a callback, asked for updates) and
@@ -4891,6 +4899,33 @@ public void onSessionStart(PluginSessionContext context) {
   steps, distance, calories, floors; the `health` command's values, which reach data providers,
   `SensorManager` listeners and Health Services clients) is active while the app holds a Health
   Services measure or passive callback, a passive listener service, or an exercise update listener.
+- **Built-in plugins' panels** (each `<Plugin>ControlsSpec`, Android-free so the previews and
+  tests below see the same controls as a session):
+
+  | panel | sets | shows (status) | actions | in use when the app… |
+  | --- | --- | --- | --- | --- |
+  | `location` (10) | latitude, longitude, accuracy, altitude, speed, bearing | | | holds a location request, current-location request or geofence |
+  | `fused-location` (15) | available, settings on, activity and confidence | requests, geofences | Reset | holds a fused location callback, listener, `PendingIntent` or geofence |
+  | `whs` (20, watch) | heart rate, steps, distance, calories, floors | exercise state and type, laps, active time, the exercise's distance, steps and calories | Pause, Resume, Lap, End exercise | holds a Health Services callback, passive listener or exercise listener |
+  | `wear-complications` (25) | | active slots, pushes, last push | | has a complication slot showing |
+  | `gms-auth` (30) | signed in, email, display name, returning user, error code, FIDO available | signed-in account, SMS retriever | Reset | signs in, authorizes or waits for an SMS |
+  | `play-billing` (35) | billing available, Play country, next purchase's outcome | products, purchases | Reset | connects a `BillingClient` |
+  | `gms-pay` (40) | ready to pay, Pay API available, next payment's outcome, card network and last 4, next pass save | saved passes | Reset | asks whether it can pay, pays or saves a pass |
+  | `gms-ads` (45) | next ad load, error code, placeholder, advertising ID, limit ad tracking | banners, last ad | Reset | initializes Mobile Ads or loads a banner |
+  | `gms-cast` (50) | volume, muted | session, player | Connect, Disconnect, Play, Pause, Reset | listens for Cast sessions or is connected |
+  | `gms-home` (55) | next commissioning's outcome | devices, shares, preferred Thread network | Add a device, Forget Thread networks, Reset | uses the Home APIs |
+  | `gms-nearby` (60) | | advertising, discovering, discovered, pending, connected | Accept pending, Reject pending, Disconnect, Reset | advertises, discovers or holds a connection |
+  | `gms-scanner` (65) | next barcode value and format, next barcode and document scan, page count | queued barcodes, scans | Reset | scans a barcode or document |
+  | `gms-maps` (70) | camera latitude, longitude, zoom, tilt, bearing, map type | overlays | Reset | shows a `MapView` |
+  | `play-core` (75) | update available, version code, staleness, priority, flexible, immediate, install status, next update flow, next review | download, review prompts shown | Reset | launches an update flow, listens for install state or asks for a review |
+  | `health-connect` (80) | SDK status | granted permissions, records, change log | Revoke all permissions, Reset | calls Health Connect or holds a changes token |
+  | `firebase` (85) | | project, emulators, FCM token, Remote Config overrides, Analytics events, Crashlytics exceptions | Rotate token, Clear analytics, Clear crashes | registers for FCM, logs an event or records an exception |
+  | `gms-blockstore` (90) | end-to-end encryption | entries, packages | Reset | stores or retrieves Block Store data |
+  | `gms-restore-credential` (92) | asset links mode | credentials, last call | Clear app's key | creates or reads a restore credential |
+  | `play-install-referrer` (95) | referrer, click and install-begin times, Google Play Instant, response code | | Reset | reads its install referrer |
+
+  A panel that has been in use stays so for the session, except where the service has a live
+  registration to lose (location, Health Services, Nearby, Cast, maps, complications).
 - **Command:** `{"cmd":"controls"}` lists every panel (`{"panels":[{id, title, order, active,
   document, controls, values}]}`); `{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":9000}`
   or `…,"values":{"lat":51.5,"lng":-0.12}` changes values and replies with the panel;
@@ -4910,6 +4945,7 @@ control, and a host-action button per `action`.
 | `integer`, `number` with more (steps, a latitude) | `rc:input/number:v1`, bounded and stepped |
 | `toggle`, `choice`, `text` | `rc:input/toggle:v1`, `rc:input/choice:v1`, `rc:input/text:v1` |
 | `action` | a button firing the host action named for its key |
+| `status` | its label over a line of text showing the named string, in the player's theme |
 
 Each input shows, and writes back to, the named string `USER:<key>`. So a document depends only
 on its panel's controls: it is captured once, and the host keeps it in step by setting those named
@@ -4928,9 +4964,10 @@ action's host action goes back as `set` with `true`.
   service answers `controls` `document` with the generated document when the panel has none of its
   own, capturing it once per set of controls.
 
-`:simulator-controls-previews` has a `@Preview` of each panel — Location, Health Services, and an
-example plugin's with every kind of control — played by the desktop's player
-(`:simulator-controls-player`). The Compose Preview workflow
+`:simulator-controls-previews` has a `@Preview` of every panel above, with the values a demo
+session might show, and an example plugin's with every kind of control, played by the desktop's
+player (`:simulator-controls-player`). Its test checks that every control of every panel reaches
+its document and that each preview's height still fits its panel. The Compose Preview workflow
 (`.github/workflows/compose-preview.yml`) renders them with
 [compose-preview](https://github.com/yschimke/compose-ai-tools) and posts a before/after diff on
 each pull request; locally, `compose-preview render --module :simulator-controls-previews`.

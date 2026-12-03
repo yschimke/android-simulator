@@ -159,4 +159,26 @@ class ControlPanelDocumentTest {
 
   private val JsonObject.unused: Unit
     get() = Unit
+
+  @Test
+  fun statusIsALabelOverItsNamedText() {
+    val panel =
+      Json.parseToJsonElement(
+          """{"id":"whs","controls":[
+            {"key":"exerciseState","label":"Exercise","type":"status"},
+            {"key":"lap","label":"Lap","type":"action"}],
+            "values":{"exerciseState":"Active — running"}}""",
+        )
+        .jsonObject
+    val controls = ControlPanelDocument.controls(panel)
+    val status = controls.first() as ControlPanelDocument.Control.Status
+    assertEquals("Exercise", status.label)
+    assertEquals(
+      "Active — running",
+      ControlPanelDocument.inputValue(status, JsonPrimitive("Active — running")),
+    )
+    val doc = RcDocumentCodec.decode(ControlPanelDocument.capture(panel))
+    // No input for a status line: it is text the host sets, not a control anyone edits.
+    assertTrue(doc.operations.filterIsInstance<RcCustomLayout>().isEmpty())
+  }
 }

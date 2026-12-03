@@ -51,6 +51,7 @@ public final class GmsScannerPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsScanner.install(context.application(), context);
+    context.addControlPanel(new GmsScannerControls(engine));
   }
 
   @Override

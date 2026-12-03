@@ -31,6 +31,7 @@ public final class PlayBillingPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     service = PlayBillingService.install(context.application(), context);
+    context.addControlPanel(new PlayBillingControls(service));
   }
 
   @Override

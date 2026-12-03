@@ -40,6 +40,7 @@ public final class RestoreCredentialPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = RestoreCredentialSim.install(context.application(), context::emitEvent);
+    context.addControlPanel(new RestoreCredentialControls(engine));
   }
 
   @Override

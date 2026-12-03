@@ -39,6 +39,7 @@ public final class GmsLocationPlugin implements SimulatorPlugin {
   public void onSessionStart(PluginSessionContext context) {
     GmsLocation installed = GmsLocation.install(context.application());
     engine = installed;
+    context.addControlPanel(new GmsLocationControls(installed));
     // Fused location requests and geofences open the location control panel.
     context.addLocationUsage(installed::inUse);
   }

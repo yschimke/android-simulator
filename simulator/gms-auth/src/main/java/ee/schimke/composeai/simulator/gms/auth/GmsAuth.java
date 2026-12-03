@@ -269,6 +269,7 @@ public final class GmsAuth {
     return new ee.schimke.composeai.simulator.Credentials.GoogleAccounts() {
       @Override
       public android.os.Bundle credential(android.os.Bundle option) {
+        used = true;
         if (!signedIn) return null;
         boolean siwg = option != null && option.containsKey(GOOGLE_ID_PREFIX + "BUNDLE_KEY_GOOGLE_ID_TOKEN_SUBTYPE");
         String prefix = siwg ? GOOGLE_ID_PREFIX + "siwg." : GOOGLE_ID_PREFIX;
@@ -350,6 +351,22 @@ public final class GmsAuth {
 
   public void signOut() {
     this.signedIn = false;
+  }
+
+  /** The app has asked for sign-in: a sign-in client, an account, a credential or FIDO. */
+  private volatile boolean used;
+
+  /** Marks that the app has called into sign-in. */
+  void markUsed() {
+    used = true;
+  }
+
+  /**
+   * Whether the app is using sign-in this session, or listening for an SMS: its control panel's
+   * "in use".
+   */
+  public boolean inUse() {
+    return used || smsRetrieverActive;
   }
 
   public void markSmsRetrieverActive(boolean active) {

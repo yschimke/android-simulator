@@ -40,6 +40,7 @@ public final class GmsAdsPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsAds.install(context.application());
+    context.addControlPanel(new GmsAdsControls(engine));
   }
 
   @Override

@@ -40,6 +40,7 @@ public final class BlockStorePlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = BlockStoreSim.install(context.application());
+    context.addControlPanel(new BlockStoreControls(engine));
   }
 
   @Override

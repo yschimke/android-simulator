@@ -126,4 +126,22 @@ class ControlPanelPlayerTest {
       scene.close()
     }
   }
+
+  @Test
+  fun aNullValueClearsItsInputButAMissingOneKeepsIt() {
+    val panel =
+      Json.parseToJsonElement(
+          """{"id":"p","controls":[
+            {"key":"a","label":"A","type":"integer","min":0,"max":10,"step":1},
+            {"key":"b","label":"B","type":"integer","min":0,"max":10,"step":1}],
+            "values":{"a":3,"b":4}}""",
+        )
+        .jsonObject
+    val controls = ControlPanelDocument.controls(panel).associateBy { it.key }
+    val named = mutableStateMapOf<String, RcNamedValue>()
+    setValues(named, controls, panel["values"]!!.jsonObject)
+    setValues(named, controls, Json.parseToJsonElement("""{"a":null}""").jsonObject)
+    assertEquals(RcNamedValue.Text(""), named["a"])
+    assertEquals(RcNamedValue.Text("4"), named["b"])
+  }
 }

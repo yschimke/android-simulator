@@ -343,6 +343,14 @@ public final class PlayBillingService {
     active = null;
   }
 
+  /** The app has called the billing service: any transaction on its binder past the handshake. */
+  private volatile boolean used;
+
+  /** Whether the app has used Play Billing this session: its control panel's "in use". */
+  public boolean inUse() {
+    return used;
+  }
+
   public IBinder binder() {
     return binder;
   }
@@ -679,6 +687,7 @@ public final class PlayBillingService {
         return true;
       }
       data.enforceInterface(DESCRIPTOR);
+      used = true;
       switch (code) {
         case TX_IS_BILLING_SUPPORTED:
           {

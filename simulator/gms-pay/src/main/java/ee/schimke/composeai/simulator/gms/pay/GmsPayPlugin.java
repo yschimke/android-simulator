@@ -36,6 +36,7 @@ public final class GmsPayPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsPay.install(context.application(), context);
+    context.addControlPanel(new GmsPayControls(engine));
   }
 
   @Override

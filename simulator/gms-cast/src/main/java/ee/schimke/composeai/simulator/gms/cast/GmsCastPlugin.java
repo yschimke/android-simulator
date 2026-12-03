@@ -48,6 +48,7 @@ public final class GmsCastPlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     engine = GmsCast.install(context.application());
+    context.addControlPanel(new GmsCastControls(engine));
   }
 
   @Override

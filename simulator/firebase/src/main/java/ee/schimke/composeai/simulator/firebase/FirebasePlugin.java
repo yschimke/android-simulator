@@ -45,6 +45,7 @@ public final class FirebasePlugin implements SimulatorPlugin {
   @Override
   public void onSessionStart(PluginSessionContext context) {
     services = FirebaseServices.forApp(context.application());
+    context.addControlPanel(new FirebaseControls(services));
   }
 
   @Override
