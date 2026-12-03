@@ -58,7 +58,7 @@ internal object LibraryRelocations {
    */
   fun stamp(runtimeJars: List<File>, context: File?): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    digest.update("relocation-1".toByteArray())
+    digest.update("relocation-2".toByteArray())
     for (jar in runtimeJars) {
       digest.update("${jar.name}:${jar.length()}\n".toByteArray())
     }

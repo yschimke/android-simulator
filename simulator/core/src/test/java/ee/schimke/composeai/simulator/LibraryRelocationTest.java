@@ -55,6 +55,27 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void anAppClassInAJavaPackageIsAlwaysRelocated() throws Exception {
+    // react-native-keyboard-controller's `package java.com.reactnativekeyboardcontroller`: ART
+    // defines it, the JVM refuses to. Nothing collides with the runtime, yet it moves.
+    Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "java/com/example/Util", util("java/com/example/Util", 42, true),
+                "app/Main", main(callStatic("java/com/example/Util", "g"))));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertEquals(Set.of("java/com/example"), result.packages);
+    Map<String, byte[]> classes = classes(out());
+    assertTrue(classes.containsKey("composeai/relocated/java/com/example/Util"));
+    assertFalse(classes.containsKey("java/com/example/Util"));
+    assertEquals(42, run(runtime, out(), "app.Main"));
+  }
+
+  @Test
   public void aMemberOnlyTheAppsCopyHasRelocatesItsPackage() throws Exception {
     // As `Joiner.<init>(String, int)` or `ImmutableSet.$r8$clinit`: the app's copy has `g`.
     Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
