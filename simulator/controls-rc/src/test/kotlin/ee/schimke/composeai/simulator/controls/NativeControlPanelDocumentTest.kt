@@ -91,9 +91,29 @@ class NativeControlPanelDocumentTest {
   }
 
   @Test
-  fun capturesDocuments() {
-    assertTrue(NativeControlPanelDocument.capture(panel).isNotEmpty())
-    assertTrue(HealthServicesPanel.capture().isNotEmpty())
+  fun capturesDocumentsAndReadsTheirHeight() {
+    val default = NativeControlPanelDocument.capture(panel)
+    assertEquals(
+      NativeControlPanelDocument.heightDp(controls),
+      NativeControlPanelDocument.heightDp(default),
+    )
+    assertEquals(
+      HealthServicesPanel.HEIGHT_DP,
+      NativeControlPanelDocument.heightDp(HealthServicesPanel.capture()),
+    )
+    assertNull(NativeControlPanelDocument.heightDp(byteArrayOf(1, 2, 3)))
+  }
+
+  @Test
+  fun writesEachPanelsDocumentAsAResource() {
+    val out = kotlin.io.path.createTempDirectory("panels").toFile()
+    PanelDocuments.write(out)
+    val whs = java.io.File(out, "simulator-panels/whs.rc")
+    assertTrue(whs.isFile)
+    assertEquals(
+      HealthServicesPanel.HEIGHT_DP,
+      NativeControlPanelDocument.heightDp(whs.readBytes()),
+    )
   }
 
   @Test

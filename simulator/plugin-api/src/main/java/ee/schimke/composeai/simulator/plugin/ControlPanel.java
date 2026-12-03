@@ -61,27 +61,50 @@ public interface ControlPanel {
   }
 
   /**
-   * This panel's own Remote Compose document ({@code .rc} bytes), or {@code null} (the default) for
-   * the one the host writes from {@link #controls()}: an {@code rc:input/*:v1} input per control,
-   * played by the desktop's CMP player and sim.coo.ee's TypeScript player.
+   * This panel's own Remote Compose document ({@code .rc} bytes), drawing the whole panel (its
+   * header, layout and controls), or {@code null} (the default) for the one the host writes from
+   * {@link #controls()}. Played as is by the desktop's CMP player and sim.coo.ee's TypeScript player.
    *
-   * <p>A plugin that wants its own layout, drawing or wording writes the document itself, usually
-   * as a {@code @RemoteComposable} captured at build time with rc-players' creation API and shipped
-   * as a resource, and keeps to the same contract so the host can drive it:
+   * <p>A plugin writes it as a {@code @RemoteComposable} with rc-players' creation API (the
+   * components in {@code PanelControls}, or any Remote Compose), captures it at build time (capture
+   * needs Compose and Skia on the JVM, which the sandbox doesn't have) and ships the bytes as the
+   * resource {@code simulator-panels/<id>.rc}, returned by {@link #bundledDocument}. It keeps to
+   * this contract, with {@link #controls()} as the panel's keys, types and ranges:
    *
    * <ul>
-   *   <li>each value is a named string named for its control's {@link ControlSpec#key()}, which the
-   *       host sets from {@link #values()} (numbers in JSON-number spelling, toggles {@code
-   *       true}/{@code false});
-   *   <li>an input ({@code RemoteInput}) keyed by a control's key sends its edits back, checked by
-   *       that control's {@link ControlSpec} before {@link #setValues} sees them;
-   *   <li>a host action named for an {@link ControlSpec.Type#ACTION action} control's key presses it.
+   *   <li><b>In:</b> the host sets a named value per control from {@link #values()}: a float per
+   *       number, a boolean per toggle, text per choice, status and text (and the chosen option's
+   *       index as the integer {@code <key>#index}); {@code panel.title} and {@code panel.active}.
+   *       An integer too wide for a float to hold exactly is text.
+   *   <li><b>Out:</b> a host action named for a control's key, carrying its new value (a float, 1 or
+   *       0, the option's text), sets it, and one with no value presses an {@link
+   *       ControlSpec.Type#ACTION action}; free text is an {@code rc:input/text} keyed by its
+   *       control. The host checks each against its {@link ControlSpec} before {@link #setValues}
+   *       sees it.
    * </ul>
    *
    * <p>Read once, when the panel is registered.
    */
   default byte[] document() {
     return null;
+  }
+
+  /**
+   * The document {@code owner}'s build shipped for panel {@code id}: the resource {@code
+   * simulator-panels/<id>.rc} on {@code owner}'s classpath, or {@code null} when there is none (a
+   * build that didn't capture it), so the host writes one from the panel's controls instead.
+   */
+  static byte[] bundledDocument(Class<?> owner, String id) {
+    java.io.InputStream in = owner.getResourceAsStream("/simulator-panels/" + id + ".rc");
+    if (in == null) return null;
+    try (java.io.InputStream stream = in) {
+      java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+      byte[] buffer = new byte[8192];
+      for (int n; (n = stream.read(buffer)) > 0; ) out.write(buffer, 0, n);
+      return out.toByteArray();
+    } catch (java.io.IOException e) {
+      return null;
+    }
   }
 
   /**

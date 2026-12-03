@@ -15,7 +15,7 @@ import ee.schimke.composeai.simulator.controls.player.setNativeValues
 import ee.schimke.composeai.simulator.play.core.PlayCoreControlsSpec
 import kotlinx.serialization.json.JsonObject
 
-// PROTOTYPE: panels that are whole Remote Compose documents, drawn by the document itself. The
+// Panels that are whole Remote Compose documents, drawn by the document itself. The
 // first is the Health Services panel as its plugin would write it; the others are the default a
 // plugin gets from its spec alone.
 

@@ -4930,67 +4930,85 @@ public void onSessionStart(PluginSessionContext context) {
   document, controls, values}]}`); `{"cmd":"controls","op":"set","panel":"whs","key":"steps","value":9000}`
   or `…,"values":{"lat":51.5,"lng":-0.12}` changes values and replies with the panel;
   `{"cmd":"controls","op":"document","panel":"whs"}` answers with the panel's own document
-  (base64), or `null` for the generated one. sim.coo.ee lets viewers send `controls`, since each
+  (base64), or `null` for the default one. sim.coo.ee lets viewers send `controls`, since each
   value is bounded by the panel's own spec; the raw `location` command stays operator-only.
 
 #### As Remote Compose documents
 
-`:simulator-controls-rc` writes a panel's document with rc-players' Compose Multiplatform creation
-API: a column of `rc-creation-bridge` `RemoteInput`s (the `rc:input/…:v1` contract), one per
-control, and a host-action button per `action`.
+Every panel is one Remote Compose document that draws the whole panel, its title and "in use"
+badge included, written with rc-players' Compose Multiplatform creation API. A plugin writes its
+own (Health Services' is `HealthServicesPanel`: the exercise as a card, with its buttons in a row,
+above the daily readings); a panel without one gets a default written from its controls
+(`NativeControlPanelDocument`), a row per control:
 
-| control | input |
+| control | default row |
 | --- | --- |
-| `integer`, `number` with 1–10,000 steps from `min` to `max` | `rc:input/range:v1`, a slider |
-| `integer`, `number` with more (steps, a latitude) | `rc:input/number:v1`, bounded and stepped |
-| `toggle`, `choice`, `text` | `rc:input/toggle:v1`, `rc:input/choice:v1`, `rc:input/text:v1` |
-| `action` | a button firing the host action named for its key |
-| `status` | its label over a line of text showing the named string, in the player's theme |
+| `integer`, `number` | its value, a bar, − and + (and −− and ++ for long ranges), each a host action |
+| `integer` wider than a float holds exactly (±2^24, Play's version code) | `rc:input/number:v1`, typed |
+| `toggle` | a switch; the whole row toggles it |
+| `choice` | its options as chips, the chosen one filled |
+| `action` | a button; consecutive actions share a row |
+| `status` | its label over the line of text the panel reports |
+| `text` | `rc:input/text:v1`, the one custom component |
 
-Each input shows, and writes back to, the named string `USER:<key>`. So a document depends only
-on its panel's controls: it is captured once, and the host keeps it in step by setting those named
-values from the panel's `values` (numbers in JSON-number spelling on the step grid, toggles
-`true`/`false`). A control's value goes back as `controls` `set` once the person has finished with
-it: a number or text field when it loses focus or on Enter (so `1.` on its way to `1.5` is never
-sent, nor the field reset under someone typing), a slider, toggle or choice as it changes. An
-action's host action goes back as `set` with `true`.
+`:simulator-controls-rc`'s `PanelControls` has these as components for a plugin's own panel
+(`Header`, `NumberControl`, `ToggleControl`, `ChoiceControl`, `ActionRow` and `ActionButton`,
+`StatusLine`, `TextField`), beside any Remote Compose of its own.
+
+A document holds no state; the panel's controls are the contract between it, the host and the
+plugin:
+
+- **In:** the host sets a named value per control from the panel's `values`: a float per number,
+  a boolean per toggle, text per choice, status and text, and the chosen option's index as the
+  integer `<key>#index`; `panel.title` and `panel.active`. An integer too wide for a float is text.
+- **Out:** a host action named for a control's key carries its new value (a float, 1 or 0, the
+  option's text); one with no value presses an action. The host checks it against the control's
+  spec (onto the step grid and range, one of the options, within the length) and sends it as
+  `controls` `set`; the simulator applies it and reports the panel, and the document follows.
+  Typed text and numbers go once the field is left or on Enter.
 
 - **Desktop:** the Controls window plays each panel with rc-players' CMP player
-  (`RcComposePlayer` in a Swing `ComposePanel`), drawing the `rc:input` controls with its own
-  custom components (`controlInputComponents`), which send a value only once it is finished. The CLI
-  carries Compose Desktop and Skia for Linux, macOS and Windows.
+  (`NativePanelPlayer`: `RcComposePlayer` in a Swing `ComposePanel`), sized from the document's
+  own header. The CLI carries Compose Desktop and Skia for Linux, macOS and Windows.
 - **sim.coo.ee:** the page plays each panel with rc-players' TypeScript player, which the service
-  serves from its own origin as `/rc-player/bundle.js` (`remote-compose-player-js-dist`). The
-  service answers `controls` `document` with the generated document when the panel has none of its
-  own, capturing it once per set of controls.
+  serves from its own origin as `/rc-player/bundle.js` (`remote-compose-player-js-dist`), and sets
+  its values through the player's host API. The service answers `controls` `document` with the
+  default document when the panel has none of its own, capturing it once per set of controls.
 
-`:simulator-controls-previews` has a `@Preview` of every panel above, with the values a demo
-session might show, and an example plugin's with every kind of control, played by the desktop's
-player (`:simulator-controls-player`). Its test checks that every control of every panel reaches
-its document and that each preview's height still fits its panel. The Compose Preview workflow
-(`.github/workflows/compose-preview.yml`) renders them with
-[compose-preview](https://github.com/yschimke/compose-ai-tools) and posts a before/after diff on
-each pull request; locally, `compose-preview render --module :simulator-controls-previews`.
+A plugin's own document is captured **at build time**: capture needs Compose and Skia on the JVM,
+which the Android sandbox the plugin runs in doesn't have. The plugin ships the bytes as the
+resource `simulator-panels/<id>.rc` and returns them from `ControlPanel.document()`, read once
+when the panel is registered:
 
-A plugin that wants its own layout, drawing or wording returns its document from
-`ControlPanel.document()`, read once when the panel is registered. It keeps to the same contract:
-named strings `<key>`, `RemoteInput`s keyed by control keys, host actions named for action keys.
-`:simulator-controls-rc` has the helpers to write one as a `@RemoteComposable` where the plugin is
-built, and ship the bytes as a resource:
+```java
+@Override
+public byte[] document() {
+  return ControlPanel.bundledDocument(HealthControls.class, "whs");
+}
+```
+
+In this repository, `:simulator-controls-rc`'s `capturePanelDocuments` task writes each panel in
+`PanelDocuments` and a plugin module adds the output to its resources (`:simulator-wear` does,
+for `whs`). A plugin built elsewhere runs `PanelDocuments.write`, or `ControlPanelDocument.capture`
+on its own `@RemoteComposable`, from a Gradle task in its build:
 
 ```kotlin
 val bytes =
   ControlPanelDocument.capture(widthDp = 360, heightDp = 200) {
     RemoteColumn {
-      RemoteText(ControlPanelDocument.value("steps"))
-      RemoteInput(RcInputs.range("heartRate", "Heart rate", 72.0, 30.0, 220.0), ControlPanelDocument.value("heartRate", "72"))
+      PanelControls.Header("Example SDK")
+      PanelControls.NumberControl("pending", "Pending orders", min = 0.0, max = 50.0, step = 1.0)
+      PanelControls.ActionRow { PanelControls.ActionButton("push", "Send a push") }
     }
   }
 ```
 
-The plugin API itself takes bytes rather than a composable: plugins run inside the Android sandbox
-against plain Java, and capturing there would put rc-players' and Compose's classes in the app's
-process.
+`:simulator-controls-previews` has a `@Preview` of every panel, with the values a demo session
+might show (Health Services' own document beside the default ones), played by the desktop's player
+(`:simulator-controls-player`). The Compose Preview workflow
+(`.github/workflows/compose-preview.yml`) renders them with
+[compose-preview](https://github.com/yschimke/compose-ai-tools) and posts a before/after diff on
+each pull request; locally, `compose-preview render --module :simulator-controls-previews`.
 
 ### Loading and managing plugins
 
