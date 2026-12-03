@@ -207,9 +207,9 @@ object NativeControlPanelDocument {
       null -> null
     }
 
-  /** A default panel's height for [controls], in dp: a header and a row per control. */
+  /** A default panel's height for [controls], in dp: a header and each group's height. */
   fun heightDp(controls: List<Control>): Int =
-    16 + PanelControls.HEADER_DP + groups(controls).sumOf { rowsOf(it) } * PanelControls.ROW_DP
+    16 + PanelControls.HEADER_DP + groups(controls).sumOf { groupHeightDp(it) }
 
   /** The panel's rows: each control on its own, but consecutive actions share a row of buttons. */
   internal fun groups(controls: List<Control>): List<List<Control>> = buildList {
@@ -223,22 +223,27 @@ object NativeControlPanelDocument {
     }
   }
 
-  /** A choice with many options, or many buttons, wraps onto a second row. */
-  private fun rowsOf(group: List<Control>): Int {
-    val chars =
-      when (val first = group.first()) {
-        is Control.Choice -> return choiceRows(first.options)
-        is Control.Action -> group.sumOf { it.label.length + 5 }
-        else -> 0
-      }
-    return if (chars > 36) 2 else 1
-  }
+  /**
+   * A group's height in dp: a row, or for a choice its label and as many lines of chips as it wraps
+   * to; buttons that don't fit one line wrap onto a second.
+   */
+  private fun groupHeightDp(group: List<Control>): Int =
+    when (val first = group.first()) {
+      is Control.Choice -> choiceHeightDp(first.options)
+      is Control.Action ->
+        if (group.sumOf { it.label.length + 5 } > 36) 2 * PanelControls.ROW_DP
+        else PanelControls.ROW_DP
+      is Control.Toggle -> PanelControls.TOGGLE_DP
+      is Control.Status -> PanelControls.STATUS_DP
+      else -> PanelControls.ROW_DP
+    }
 
   /**
-   * The rows a choice takes: its label, then its chips as they wrap at the narrowest width a host
-   * plays a panel ([NARROWEST_DP]), each estimated from its text.
+   * A choice's height: its label, then its chips as they wrap at the narrowest width a host plays a
+   * panel ([NARROWEST_DP]), each estimated from its text. No taller than that, so a wider host
+   * isn't left with a gap under the chips.
    */
-  private fun choiceRows(options: List<String>): Int {
+  private fun choiceHeightDp(options: List<String>): Int {
     var lines = 1
     var used = 0
     for (option in options) {
@@ -250,15 +255,15 @@ object NativeControlPanelDocument {
         used += (if (used > 0) 6 else 0) + chip
       }
     }
-    val heightDp = 24 + lines * 32
-    return (heightDp + PanelControls.ROW_DP - 1) / PanelControls.ROW_DP
+    // The label and padding, then each line of chips and the gap after it.
+    return 28 + lines * 32
   }
 
   /** The narrowest a host plays a panel: sim.coo.ee's column. */
   private const val NARROWEST_DP = 320
 
-  /** A generous width per character of a chip's 14sp text. */
-  private const val CHAR_DP = 9
+  /** A generous width per character of a chip's 13sp text. */
+  private const val CHAR_DP = 8
 
   /**
    * [document]'s height in dp, from its header, for a host that lays the player out before it
@@ -286,7 +291,7 @@ object NativeControlPanelDocument {
     RemoteColumn(modifier = RemoteModifier.fillMaxWidth().padding(8.rdp)) {
       PanelControls.Header(title)
       for (group in groups(controls)) {
-        val row = RemoteModifier.fillMaxWidth().height((rowsOf(group) * PanelControls.ROW_DP).rdp)
+        val row = RemoteModifier.fillMaxWidth().height(groupHeightDp(group).rdp)
         when (val control = group.first()) {
           is Control.Number ->
             if (control.exact) {

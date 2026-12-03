@@ -25,7 +25,7 @@ import ee.schimke.composeai.simulator.controls.PanelControls
  * spec (`BuiltInControlPanels.HEALTH_SERVICES`), so the host and plugin are unchanged.
  */
 object HealthServicesPanel {
-  const val HEIGHT_DP = 584
+  const val HEIGHT_DP = 552
 
   fun capture(): ByteArray =
     ControlPanelDocument.capture(ControlPanelDocument.WIDTH_DP, HEIGHT_DP) { Panel() }
@@ -109,7 +109,8 @@ object HealthServicesPanel {
         Stat("exerciseTotals", "Totals", RemoteModifier.weight(1.6f.rf))
       }
       PanelControls.ActionRow(RemoteModifier.fillMaxWidth()) {
-        PanelControls.ActionButton("lap", "Lap")
+        // None filled: which applies depends on the exercise's state, which the card shows.
+        PanelControls.ActionButton("lap", "Lap", primary = false)
         PanelControls.ActionButton("pause", "Pause", primary = false)
         PanelControls.ActionButton("resume", "Resume", primary = false)
         PanelControls.ActionButton("end", "End", primary = false)

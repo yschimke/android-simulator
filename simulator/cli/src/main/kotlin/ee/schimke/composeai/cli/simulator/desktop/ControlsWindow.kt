@@ -64,6 +64,8 @@ internal class ControlsWindow(
     list.border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
     val scroll = JScrollPane(list)
     scroll.border = null
+    // Swing scrolls a pixel a notch by default: a panel is hundreds tall.
+    scroll.verticalScrollBar.unitIncrement = 24
     dialog.contentPane.add(scroll, BorderLayout.CENTER)
     // Panels the app is not using are hidden until the person asks for them.
     showIdle.border = BorderFactory.createEmptyBorder(6, 8, 0, 8)

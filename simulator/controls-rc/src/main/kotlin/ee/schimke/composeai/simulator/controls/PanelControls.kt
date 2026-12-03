@@ -41,6 +41,7 @@ import ee.schimke.composeai.rccreation.compose.state.rs
 import ee.schimke.composeai.rccreation.compose.state.rsp
 import ee.schimke.composeai.rccreation.compose.state.selectIfGt
 import ee.schimke.composeai.rccreation.compose.state.selectIfLt
+import ee.schimke.composeai.rccreation.compose.text.RemoteFontWeight
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 
 /**
@@ -55,6 +56,10 @@ import ee.schimke.composeai.rcplayer.protocol.RcInputs
  */
 object PanelControls {
   const val ROW_DP = 64
+  /** A toggle's row: a line of text beside a switch. */
+  const val TOGGLE_DP = 48
+  /** A status's row: a label over a line of text. */
+  const val STATUS_DP = 52
   const val HEADER_DP = 32
   private const val BUTTON_DP = 36
   private const val GAP_DP = 6
@@ -119,7 +124,7 @@ object PanelControls {
       horizontalArrangement = RemoteArrangement.SpaceBetween,
       verticalAlignment = RemoteAlignment.CenterVertically,
     ) {
-      RemoteText(title.rs, color = text, fontSize = 16.rsp)
+      RemoteText(title.rs, color = text, fontSize = 16.rsp, fontWeight = RemoteFontWeight(600))
       RemoteText(
         active.select("in use".rs, "not in use".rs),
         color = active.select(accent, muted),
@@ -136,7 +141,8 @@ object PanelControls {
 
   /**
    * A number: its label and value, a bar filled to its place in [min]..[max], and − and + buttons
-   * that report the value a [step] lower or higher (and −−, ++ for [coarseStep], if given).
+   * that report the value a [step] lower or higher (and, for a [coarseStep], buttons labelled with
+   * it: −1k, +1k).
    */
   @Composable
   @RemoteComposable
@@ -175,7 +181,7 @@ object PanelControls {
         verticalAlignment = RemoteAlignment.CenterVertically,
       ) {
         for (s in steps) {
-          StepButton(key, if (s == step) "−" else "−−", clamp(value - s.toFloat()))
+          StepButton(key, if (s == step) "−" else "−" + stepLabel(s), clamp(value - s.toFloat()))
           RemoteBox(modifier = RemoteModifier.width(GAP_DP.rdp))
         }
         // The bar takes what the buttons leave of the row, however wide the host plays it.
@@ -192,9 +198,21 @@ object PanelControls {
         }
         for (s in steps.reversed()) {
           RemoteBox(modifier = RemoteModifier.width(GAP_DP.rdp))
-          StepButton(key, if (s == step) "+" else "++", clamp(value + s.toFloat()))
+          StepButton(key, if (s == step) "+" else "+" + stepLabel(s), clamp(value + s.toFloat()))
         }
       }
+    }
+  }
+
+  /** A coarse step as a button shows it: 1000 as 1k, 2500 as 2.5k, 100 as 100. */
+  internal fun stepLabel(step: Double): String {
+    fun plain(v: Double) =
+      if (v == Math.rint(v)) v.toLong().toString()
+      else v.toBigDecimal().stripTrailingZeros().toPlainString()
+    return when {
+      step >= 1_000_000 -> plain(step / 1_000_000) + "M"
+      step >= 1_000 -> plain(step / 1_000) + "k"
+      else -> plain(step)
     }
   }
 
@@ -210,7 +228,14 @@ object PanelControls {
           .clickable(hostAction(key.rs, next), role = RemoteRole.Button),
       contentAlignment = RemoteAlignment.Center,
     ) {
-      RemoteText(label.rs, color = accent, fontSize = 16.rsp)
+      // − and + alone are large; a coarse step's amount is smaller, to fit the button.
+      val size =
+        when {
+          label.length <= 1 -> 18
+          label.length <= 3 -> 11
+          else -> 10
+        }
+      RemoteText(label.rs, color = accent, fontSize = size.rsp)
     }
   }
 
@@ -220,7 +245,7 @@ object PanelControls {
   fun ToggleControl(
     key: String,
     label: String,
-    modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp),
+    modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(TOGGLE_DP.rdp),
   ) {
     val on = booleanValue(key)
     RemoteRow(
@@ -333,7 +358,7 @@ object PanelControls {
             else RemoteModifier.border(1.rdp, accent, shape),
           )
           .clickable(hostAction(key.rs), role = RemoteRole.Button)
-          .padding(horizontal = 14.rdp, vertical = 8.rdp),
+          .padding(horizontal = 12.rdp, vertical = 7.rdp),
     ) {
       RemoteText(
         label.rs,
@@ -349,9 +374,9 @@ object PanelControls {
   fun StatusLine(
     key: String,
     label: String,
-    modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(ROW_DP.rdp),
+    modifier: RemoteModifier = RemoteModifier.fillMaxWidth().height(STATUS_DP.rdp),
   ) {
-    RemoteColumn(modifier = modifier.padding(8.rdp)) {
+    RemoteColumn(modifier = modifier.padding(horizontal = 8.rdp, vertical = 6.rdp)) {
       Label(label)
       RemoteText(textValue(key), color = text, fontSize = 16.rsp)
     }

@@ -450,18 +450,18 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
 .devices.asleep::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);margin-top:-28px;background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:6px 14px;font-size:13px}
 .devices{position:relative}
-.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:12px;align-items:start}
-.controls details{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:8px 12px}
+.controls{columns:300px auto;column-gap:10px;margin-top:12px}
+.controls details{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:8px 12px;break-inside:avoid;margin:0 0 10px}
 .controls details.active{border-color:var(--accent)}
 .controls summary{cursor:pointer;display:flex;gap:8px;align-items:baseline}
 .controls summary .badge{font-size:11px;color:var(--muted)}.controls details.active summary .badge{color:var(--accent)}
 .controls .rc-stage{position:relative;margin-top:6px;--card-background-color:var(--panel);--primary-text-color:var(--fg);--secondary-text-color:var(--muted)}.controls canvas.rc{display:block;width:100%}
 /* The player's input overlays scroll (overflow:auto); a slider's default margin made each one a few px too wide, so every row grew scrollbars. Fit the inputs and clip the rest. */
 .controls .rc-stage>div{overflow:hidden!important}.controls .rc-stage input{box-sizing:border-box;max-width:100%}.controls .rc-stage input[type=range]{margin-left:0;margin-right:0}
-.controls details.idle{display:none}.controls.show-idle details.idle{display:block}
+.controls details.idle{display:none}.controls.show-idle details.idle{display:block}.controls details.idle summary .badge{display:none}
 /* An open panel's document draws its own title and in-use badge: the summary keeps only its disclosure arrow (and the device, with several). */
 .controls details[open]>summary>strong,.controls details[open]>summary>span:first-of-type{display:none}
-.controls .controls-bar{grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
+.controls .controls-bar{column-span:all;margin-bottom:10px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
 .controls .controls-bar button{padding:2px 10px;font-size:12px}
 .controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
 .controls .row label{font-size:12px;color:var(--muted)}
