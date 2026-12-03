@@ -25,7 +25,7 @@ import kotlinx.serialization.json.Json
  */
 class SimulatorStartupShots(
   private val root: File,
-  private val maxHeightPx: Int = 480,
+  private val maxHeightPx: Int = 800,
   private val refreshMillis: Long = TimeUnit.DAYS.toMillis(7),
   private val clock: () -> Long = System::currentTimeMillis,
   private val onLog: (String) -> Unit = System.err::println,

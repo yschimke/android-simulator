@@ -480,22 +480,23 @@ button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;c
 button.fav[aria-pressed=true]{color:#e8a400}
 .strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;gap:12px;overflow-x:auto}
 .strip[hidden],.apps[hidden]{display:none}
-.tile{position:relative;flex:none;width:112px}
+.tile{position:relative;flex:none;width:176px}
 .tile a{display:flex;flex-direction:column;align-items:center;gap:6px;text-decoration:none;color:var(--fg)}
 .tile a:hover .thumb{outline:2px solid var(--accent);outline-offset:2px}
 .tile .tname{font-size:12px;text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .app-fav{position:absolute;top:-4px;right:2px;font-size:16px;background:var(--panel);border-radius:50%;width:22px;height:22px;opacity:0;transition:opacity .15s}
 .tile:hover .app-fav,.tile .app-fav:focus-visible,.tile .app-fav[aria-pressed=true]{opacity:1}
 .thumb{position:relative;display:inline-flex;align-items:flex-end;border-radius:12px}
-.thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:cover}
-.thumb .shot.phone{width:76px;height:160px;border-radius:12px}
-.thumb .shot.watch{width:96px;height:96px;border-radius:50%;margin:32px 0}
-.thumb.pair .shot.watch{position:absolute;right:-14px;bottom:-6px;width:52px;height:52px;margin:0;border-width:2px}
+/* A shot keeps its own shape: the height is fixed and the width follows the image (9:16 until it loads, and for a placeholder), so the whole display shows. */
+.thumb .shot{display:block;background:#000;border:3px solid #23262b;object-fit:contain}
+.thumb .shot.phone{height:280px;width:auto;aspect-ratio:auto 9/16;border-radius:14px}
+.thumb .shot.watch{width:150px;height:150px;border-radius:50%;margin:65px 0}
+.thumb.pair .shot.watch{position:absolute;right:-16px;bottom:-6px;width:84px;height:84px;margin:0;border-width:2px}
 .thumb .shot.none{display:grid;place-items:center;background:var(--bg);border:1px dashed var(--edge);color:var(--muted);font-size:22px;font-weight:600}
 .apps{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .apps li.app{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px;display:flex;gap:16px;align-items:flex-start}
-.apps .thumb-link{flex:none;padding-right:6px}.apps .thumb .shot.phone{width:60px;height:126px;border-radius:10px}
-.apps .thumb .shot.watch{width:76px;height:76px;margin:0}.apps .thumb.pair .shot.watch{width:42px;height:42px}
+.apps .thumb-link{flex:none;padding-right:6px}.apps .thumb .shot.phone{height:200px;border-radius:12px}
+.apps .thumb .shot.watch{width:120px;height:120px;margin:0}.apps .thumb.pair .shot.watch{width:60px;height:60px}
 .apps .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
 .apps .head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .apps .head a{text-decoration:none;font-size:15px}.apps p{margin:0}
