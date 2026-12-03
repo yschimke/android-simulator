@@ -2,8 +2,13 @@ package ee.schimke.composeai.simulator.service
 
 import java.io.File
 import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.io.TempDir
 
@@ -11,8 +16,8 @@ class SimulatorPrewarmTest {
   @TempDir lateinit var dir: Path
 
   private class Runtime : SimulatorRuntime {
-    val prepared = mutableSetOf<File>()
-    val prepares = mutableListOf<File>()
+    val prepared: MutableSet<File> = Collections.synchronizedSet(mutableSetOf())
+    val prepares: MutableList<File> = Collections.synchronizedList(mutableListOf())
     var availability: SimulatorRuntime.Availability = SimulatorRuntime.Availability.Ready
 
     override fun availability() = availability
@@ -74,6 +79,119 @@ class SimulatorPrewarmTest {
     val prewarm = SimulatorPrewarm(runtime, wanted = { listOf(apk("a.apk")) }, onLog = {})
     assertEquals(0, prewarm.pass())
     assertEquals(emptyList(), runtime.prepares)
+    prewarm.close()
+  }
+
+  @Test
+  fun `a new build's APKs jump the queue and isReady reports them once converted`() {
+    val gate = CountDownLatch(1)
+    val started = CountDownLatch(1)
+    val order: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val runtime =
+      object : SimulatorRuntime by Runtime() {
+        val done: MutableSet<File> = Collections.synchronizedSet(mutableSetOf())
+
+        override fun isPrepared(apk: File) = apk in done
+
+        override fun prepare(apk: File) {
+          if (apk.name == "blocker.apk") {
+            started.countDown()
+            gate.await(10, TimeUnit.SECONDS)
+          }
+          order += apk.name
+          done += apk
+        }
+      }
+    val blocker = apk("blocker.apk")
+    val old = listOf(apk("old1.apk"), apk("old2.apk"))
+    val fresh = listOf(apk("new-phone.apk"), apk("new-watch.apk"))
+    // One converter: the blocker holds it while the pass queues the old APKs behind it.
+    val prewarm =
+      SimulatorPrewarm(
+        runtime,
+        wanted = { listOf(blocker) + old },
+        parallelism = 1,
+        onLog = {},
+      )
+    val pass = Thread { prewarm.pass() }.apply { start() }
+    assertTrue(started.await(10, TimeUnit.SECONDS))
+    // Give the pass time to queue the old APKs behind the blocker. (Were it slower, the new APKs
+    // would still come first: the one converter is busy until the gate opens.)
+    Thread.sleep(200)
+    prewarm.requestFirst(fresh)
+    assertFalse(prewarm.isReady(fresh), "queued, not converted")
+    gate.countDown()
+    pass.join(10_000)
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (!prewarm.isReady(fresh) && System.nanoTime() < deadline) Thread.sleep(10)
+    assertTrue(prewarm.isReady(fresh))
+    assertEquals("blocker.apk", order.first())
+    assertEquals(
+      listOf("new-phone.apk", "new-watch.apk"),
+      order.drop(1).take(2),
+      "the new build converted before the APKs the pass had queued: $order",
+    )
+    prewarm.close()
+  }
+
+  @Test
+  fun `isReady is false for an APK changed since it was converted`() {
+    val runtime = Runtime()
+    val a = apk("a.apk")
+    val prewarm = SimulatorPrewarm(runtime, wanted = { listOf(a) }, onLog = {})
+    assertFalse(prewarm.isReady(listOf(a)))
+    prewarm.pass()
+    assertTrue(prewarm.isReady(listOf(a)))
+    a.setLastModified(a.lastModified() + 10_000)
+    assertFalse(prewarm.isReady(listOf(a)))
+    assertFalse(prewarm.isReady(emptyList()), "nothing to boot is not ready")
+    prewarm.close()
+  }
+
+  @Test
+  fun `two conversions run at once by default`() {
+    val both = CountDownLatch(2)
+    val runtime =
+      object : SimulatorRuntime by Runtime() {
+        override fun isPrepared(apk: File) = false
+
+        override fun prepare(apk: File) {
+          both.countDown()
+          // Each waits for the other: only completes if both run concurrently.
+          check(both.await(10, TimeUnit.SECONDS)) { "conversions ran one at a time" }
+        }
+      }
+    val prewarm =
+      SimulatorPrewarm(runtime, wanted = { listOf(apk("a.apk"), apk("b.apk")) }, onLog = {})
+    assertEquals(2, prewarm.pass())
+    prewarm.close()
+  }
+
+  @Test
+  fun `requestFirst never calls the runtime on the caller's thread`() {
+    val caller = Thread.currentThread()
+    val converted = CountDownLatch(1)
+    val runtime =
+      object : SimulatorRuntime by Runtime() {
+        override fun availability(): SimulatorRuntime.Availability {
+          check(Thread.currentThread() != caller) { "availability on the caller's thread" }
+          return SimulatorRuntime.Availability.Ready
+        }
+
+        override fun isPrepared(apk: File) = false
+
+        override fun prepare(apk: File) {
+          check(Thread.currentThread() != caller) { "prepare on the caller's thread" }
+          converted.countDown()
+        }
+      }
+    val prewarm = SimulatorPrewarm(runtime, wanted = { emptyList() }, onLog = {})
+    val a = apk("a.apk")
+    prewarm.requestFirst(listOf(a))
+    assertTrue(converted.await(10, TimeUnit.SECONDS))
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+    while (!prewarm.isReady(listOf(a)) && System.nanoTime() < deadline) Thread.sleep(10)
+    assertTrue(prewarm.isReady(listOf(a)))
     prewarm.close()
   }
 }

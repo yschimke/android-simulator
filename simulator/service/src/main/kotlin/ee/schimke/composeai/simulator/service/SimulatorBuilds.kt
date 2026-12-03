@@ -182,6 +182,10 @@ class SimulatorBuildRegistry(
   /** Called when a build is created, so its APKs are converted before anyone opens it. */
   @Volatile var onBuildCreated: (String) -> Unit = {}
 
+  /** [buildId]'s APK files, one per device it has; empty for an unknown or expired build. */
+  fun buildApkFiles(buildId: String): List<File> =
+    SimulatorDevice.entries.mapNotNull { apkFile(buildId, it) }
+
   /** Every live build's APK files: what [SimulatorPrewarm] keeps converted. */
   fun liveApkFiles(): List<File> =
     listLiveBuilds().flatMap { build ->
