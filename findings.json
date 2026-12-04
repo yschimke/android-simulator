@@ -1,39 +1,200 @@
 {
   "entries": [
     {
-      "annotatedBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.a11y.png",
-      "cleanBasename": "ExamplePluginPanelPreview_Example_plugin-0c612ea1.png",
-      "findings": [],
-      "functionName": "ExamplePluginPanelPreview",
-      "module": "simulator-controls-previews",
-      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.ExamplePluginPanelPreview_Example plugin",
-      "rendersDir": "simulator-controls-previews",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "annotatedBasename": "AddAlarmPreview_Add_alarm-e91716be.a11y.png",
+      "cleanBasename": "AddAlarmPreview_Add_alarm-e91716be.png",
+      "findings": [
+        {
+          "boundsInScreen": "336,376,462,460",
+          "level": "ERROR",
+          "message": "This item's height is 32dp. Consider making the height of this touch target 48dp or larger.",
+          "type": "TouchTargetSizeCheck",
+          "viewDescription": "android.view.View"
+        },
+        {
+          "boundsInScreen": "643,641,727,767",
+          "level": "ERROR",
+          "message": "This item's width is 32dp. Consider making the width of this touch target 48dp or larger.",
+          "type": "TouchTargetSizeCheck",
+          "viewDescription": "android.view.View"
+        },
+        {
+          "boundsInScreen": "336,948,462,1032",
+          "level": "ERROR",
+          "message": "This item's height is 32dp. Consider making the height of this touch target 48dp or larger.",
+          "type": "TouchTargetSizeCheck",
+          "viewDescription": "android.view.View"
+        },
+        {
+          "boundsInScreen": "71,641,155,767",
+          "level": "ERROR",
+          "message": "This item's width is 32dp. Consider making the width of this touch target 48dp or larger.",
+          "type": "TouchTargetSizeCheck",
+          "viewDescription": "android.view.View"
+        }
+      ],
+      "functionName": "AddAlarmPreview",
+      "module": "clock",
+      "previewId": "ee.schimke.composeai.systemapps.clock.PreviewsKt.AddAlarmPreview_Add alarm",
+      "rendersDir": "clock",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/clock/Previews.kt",
       "variant": ""
     },
     {
-      "annotatedBasename": "HealthServicesPanelPreview_Health_Services-13777129.a11y.png",
-      "cleanBasename": "HealthServicesPanelPreview_Health_Services-13777129.png",
-      "findings": [],
-      "functionName": "HealthServicesPanelPreview",
-      "module": "simulator-controls-previews",
-      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.HealthServicesPanelPreview_Health Services",
-      "rendersDir": "simulator-controls-previews",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "annotatedBasename": "AlarmsPreview_Alarms-71a69f63.a11y.png",
+      "cleanBasename": "AlarmsPreview_Alarms-71a69f63.png",
+      "findings": [
+        {
+          "boundsInScreen": "597,191,766,317",
+          "level": "WARNING",
+          "message": "This clickable item's speakable text: \"Delete\" is identical to that of 3 other item(s).",
+          "type": "DuplicateSpeakableTextCheck",
+          "viewDescription": "android.view.View"
+        },
+        {
+          "boundsInScreen": "766,190,903,316",
+          "level": "WARNING",
+          "message": "This clickable item's speakable text: \"On\" is identical to that of 2 other item(s).",
+          "type": "DuplicateSpeakableTextCheck",
+          "viewDescription": "android.view.View"
+        }
+      ],
+      "functionName": "AlarmsPreview",
+      "module": "clock",
+      "previewId": "ee.schimke.composeai.systemapps.clock.PreviewsKt.AlarmsPreview_Alarms",
+      "rendersDir": "clock",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/clock/Previews.kt",
       "variant": ""
     },
     {
-      "annotatedBasename": "LocationPanelPreview_Location-00601f6b.a11y.png",
-      "cleanBasename": "LocationPanelPreview_Location-00601f6b.png",
+      "annotatedBasename": "NoAlarmsPreview_No_alarms-084d5231.a11y.png",
+      "cleanBasename": "NoAlarmsPreview_No_alarms-084d5231.png",
       "findings": [],
-      "functionName": "LocationPanelPreview",
-      "module": "simulator-controls-previews",
-      "previewId": "ee.schimke.composeai.simulator.controls.previews.ControlPanelPreviewsKt.LocationPanelPreview_Location",
-      "rendersDir": "simulator-controls-previews",
-      "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt",
+      "functionName": "NoAlarmsPreview",
+      "module": "clock",
+      "previewId": "ee.schimke.composeai.systemapps.clock.PreviewsKt.NoAlarmsPreview_No alarms",
+      "rendersDir": "clock",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/clock/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "NoTimersPreview_No_timers-96fa8fca.a11y.png",
+      "cleanBasename": "NoTimersPreview_No_timers-96fa8fca.png",
+      "findings": [],
+      "functionName": "NoTimersPreview",
+      "module": "clock",
+      "previewId": "ee.schimke.composeai.systemapps.clock.PreviewsKt.NoTimersPreview_No timers",
+      "rendersDir": "clock",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/clock/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "TimersPreview_Timers-952c23c4.a11y.png",
+      "cleanBasename": "TimersPreview_Timers-952c23c4.png",
+      "findings": [
+        {
+          "boundsInScreen": "706,196,903,322",
+          "level": "WARNING",
+          "message": "This clickable item's speakable text: \"Dismiss\" is identical to that of 2 other item(s).",
+          "type": "DuplicateSpeakableTextCheck",
+          "viewDescription": "android.view.View"
+        }
+      ],
+      "functionName": "TimersPreview",
+      "module": "clock",
+      "previewId": "ee.schimke.composeai.systemapps.clock.PreviewsKt.TimersPreview_Timers",
+      "rendersDir": "clock",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/clock/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "AppInfoMissingPreview_App_info_not_installed-9e959719.a11y.png",
+      "cleanBasename": "AppInfoMissingPreview_App_info_not_installed-9e959719.png",
+      "findings": [],
+      "functionName": "AppInfoMissingPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.AppInfoMissingPreview_App info, not installed",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "AppInfoPreview_App_info-c1e238b3.a11y.png",
+      "cleanBasename": "AppInfoPreview_App_info-c1e238b3.png",
+      "findings": [],
+      "functionName": "AppInfoPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.AppInfoPreview_App info",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "AppsPreview_Apps-508e335f.a11y.png",
+      "cleanBasename": "AppsPreview_Apps-508e335f.png",
+      "findings": [],
+      "functionName": "AppsPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.AppsPreview_Apps",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "ChannelPreview_Notification_category-0e4dedb6.a11y.png",
+      "cleanBasename": "ChannelPreview_Notification_category-0e4dedb6.png",
+      "findings": [],
+      "functionName": "ChannelPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.ChannelPreview_Notification category",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "HomePreview_Home-496aea32.a11y.png",
+      "cleanBasename": "HomePreview_Home-496aea32.png",
+      "findings": [],
+      "functionName": "HomePreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.HomePreview_Home",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "NamedPreview_Other_screen-8d6b86bc.a11y.png",
+      "cleanBasename": "NamedPreview_Other_screen-8d6b86bc.png",
+      "findings": [],
+      "functionName": "NamedPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.NamedPreview_Other screen",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "NotificationsPreview_App_notifications-fc4e7a70.a11y.png",
+      "cleanBasename": "NotificationsPreview_App_notifications-fc4e7a70.png",
+      "findings": [],
+      "functionName": "NotificationsPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.NotificationsPreview_App notifications",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
+      "variant": ""
+    },
+    {
+      "annotatedBasename": "RequestPreview_Request_exact_alarms-ef86d675.a11y.png",
+      "cleanBasename": "RequestPreview_Request_exact_alarms-ef86d675.png",
+      "findings": [],
+      "functionName": "RequestPreview",
+      "module": "settings",
+      "previewId": "ee.schimke.composeai.systemapps.settings.PreviewsKt.RequestPreview_Request_ exact alarms",
+      "rendersDir": "settings",
+      "sourceFile": "src/main/kotlin/ee/schimke/composeai/systemapps/settings/Previews.kt",
       "variant": ""
     }
   ],
-  "scope": "changed-previews",
-  "status": "atf-unavailable"
+  "scope": "changed-previews"
 }
