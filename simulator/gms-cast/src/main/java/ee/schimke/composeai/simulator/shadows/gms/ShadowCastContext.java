@@ -21,6 +21,7 @@ public class ShadowCastContext {
   private static final String CAST_STATE_LISTENER =
       "com.google.android.gms.cast.framework.CastStateListener";
   private static final String TASK = "com.google.android.gms.tasks.Task";
+  private static final String MEDIA_ROUTE_SELECTOR = "androidx.mediarouter.media.MediaRouteSelector";
 
   @RealObject private Object realContext;
 
@@ -55,6 +56,19 @@ public class ShadowCastContext {
             ? realContext.getClass().getClassLoader()
             : ShadowCastContext.class.getClassLoader();
     return GmsCast.getOrCreate().getSessionManager(loader);
+  }
+
+  /**
+   * The selector for receivers running the app's receiver app, which the app's {@code
+   * MediaRouter} lists the virtual receivers under ({@code CastMediaRoutes}).
+   */
+  @Implementation
+  protected @ClassName(MEDIA_ROUTE_SELECTOR) Object getMergedSelector() {
+    ClassLoader loader =
+        realContext != null
+            ? realContext.getClass().getClassLoader()
+            : ShadowCastContext.class.getClassLoader();
+    return GmsCast.getOrCreate().getMergedSelector(loader);
   }
 
   @Implementation

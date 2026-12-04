@@ -159,6 +159,11 @@ public class ShadowRemoteMediaClient {
   }
 
   @Implementation
+  protected int getIdleReason() {
+    return GmsCast.getOrCreate().getIdleReason();
+  }
+
+  @Implementation
   protected @ClassName(MEDIA_INFO) Object getMediaInfo() {
     return GmsCast.getOrCreate().getMediaInfo();
   }
