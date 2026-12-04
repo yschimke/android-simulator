@@ -373,13 +373,14 @@ class SimulatorBuildsTest {
         "watch.apk" to SimulatorFixtures.watchApk("ee.schimke.cadence"),
       )
     val createResp =
-      client.post("/api/sim/v1/builds?visibility=write") {
+      client.post("/api/sim/v1/builds?visibility=write&start=cadence%3A%2F%2Fscreen%2Fsettings") {
         header(HttpHeaders.Authorization, "Bearer $uploadToken")
         setBody(zipBytes)
       }
     assertEquals(HttpStatusCode.Created, createResp.status, createResp.bodyAsText())
     val created = Json.parseToJsonElement(createResp.bodyAsText()).jsonObject
     val buildId = created["buildId"]!!.jsonPrimitive.content
+    assertEquals("cadence://screen/settings", created["startLink"]!!.jsonPrimitive.content)
     assertEquals("https://sim.coo.ee/b/$buildId", created["url"]!!.jsonPrimitive.content)
     assertEquals(
       listOf("phone", "watch", "paired"),
@@ -414,6 +415,16 @@ class SimulatorBuildsTest {
     val pageHtml = pageResp.bodyAsText()
     assertTrue(pageHtml.contains("yschimke/cadence #42"))
     assertTrue(pageHtml.contains("/api/sim/v1/builds/$buildId/sessions"))
+
+    // A start link override must be an app link, not a launch intent.
+    val badStart =
+      client.post("/api/sim/v1/builds/$buildId/sessions") {
+        header("X-Test-User", "reviewer")
+        contentType(ContentType.Application.Json)
+        setBody("""{"mode":"paired","start":"intent://x#Intent;end"}""")
+      }
+    assertEquals(HttpStatusCode.BadRequest, badStart.status)
+    assertTrue(badStart.bodyAsText().contains("sim_start_invalid"))
 
     // 6. Start a session for the build as a write reviewer (VIEWER tier).
     val startResp =

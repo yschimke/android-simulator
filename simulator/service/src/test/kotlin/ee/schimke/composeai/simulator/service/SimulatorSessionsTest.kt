@@ -1120,4 +1120,63 @@ class SimulatorSessionsTest {
       runtime.commands.count { (it.command["cmd"] as JsonPrimitive).content == "screenshot" }
     assertEquals(countBefore, countAfter)
   }
+
+  private fun startBuild(startLink: String?): SimulatorSessions.Session {
+    val apk =
+      File(dir.toFile(), "phone.apk").apply { writeBytes(SimulatorFixtures.phoneApk("ee.demo")) }
+    val build =
+      SimulatorBuildRecord(
+        buildId = "B".repeat(22),
+        project = "yschimke/demo",
+        pr = 1,
+        publisher = "yschimke",
+        visibility = "write",
+        createdAtEpochMillis = now.get(),
+        expiresAtEpochMillis = now.get() + 3_600_000,
+        apks = listOf(SimulatorApkV1("phone", "ee.demo", "0".repeat(64), apk.length(), now.get())),
+        modes = listOf("phone"),
+        archiveSha256 = "0".repeat(64),
+        startLink = startLink,
+      )
+    return assertIs<SimulatorSessions.Started.Ok>(
+        pool.startBuild(
+          build = build,
+          project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1),
+          mode = SimulatorMode.PHONE,
+          apks = mapOf(SimulatorDevice.PHONE to apk),
+          tier = Tier.VIEWER,
+          ownerKey = "github:yschimke",
+          startLink = startLink,
+        ),
+      )
+      .session
+  }
+
+  private fun startActivities() =
+    runtime.commands.filter { (it.command["cmd"] as JsonPrimitive).content == "startActivity" }
+
+  @Test
+  fun `a build's start link opens on first boot as a view limited to the app's package`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = startBuild("demo://screen/settings")
+    boot(s)
+    val sent = startActivities().single()
+    assertEquals(SimulatorDevice.PHONE, sent.device)
+    assertEquals(
+      """{"action":"android.intent.action.VIEW","data":"demo://screen/settings","package":"ee.demo"}""",
+      sent.command["intent"].toString(),
+    )
+  }
+
+  @Test
+  fun `a build without a start link opens at its launcher, and a link the app refuses still goes live`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    boot(startBuild(null))
+    assertTrue(startActivities().isEmpty())
+
+    runtime.failing["startActivity"] = "no activity handles it"
+    val s = startBuild("demo://nowhere")
+    boot(s)
+    assertEquals(SimulatorStage.LIVE, s.stage)
+  }
 }

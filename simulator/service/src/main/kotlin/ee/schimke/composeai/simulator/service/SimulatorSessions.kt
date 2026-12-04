@@ -159,6 +159,10 @@ class SimulatorSessions(
     val version: String? = null,
     /** Started by a guest ([SimulatorGuests]): the guest limits apply. */
     val guest: Boolean = false,
+    /**
+     * A PR build's deep link ([SimulatorStartLink]), opened once on its first boot; null for none.
+     */
+    internal val startLink: String? = null,
   ) {
     /**
      * When it ends, however busy. A [resumable] session's time asleep does not count: each wake
@@ -591,6 +595,7 @@ class SimulatorSessions(
     guest: Boolean = false,
     setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
     deferred: Set<SimulatorDevice> = emptySet(),
+    startLink: String? = null,
   ): Started {
     sweep()
     val appId = "build:${build.buildId}"
@@ -694,6 +699,7 @@ class SimulatorSessions(
             responders = responders,
             version = build.shortSha(),
             guest = guest,
+            startLink = startLink,
           )
           .also {
             sessions[it.id] = it
@@ -894,6 +900,7 @@ class SimulatorSessions(
         return
       }
       restoreState(session)
+      if (!session.resuming) openStartLink(session, process)
       for (device in session.devices) runCatching { learnDisplay(session, device) }
       if (!session.stage.ended) {
         session.stage = SimulatorStage.LIVE
@@ -939,6 +946,41 @@ class SimulatorSessions(
       return "the app's fixture failed at \"${step.decision.cmd}\" on ${step.device.id}: $reason"
     }
     return null
+  }
+
+  /**
+   * A first boot's [Session.startLink]: opened on the phone (or a watch-only build's watch) as a
+   * view of that link, limited to the app's own package, so it lands on the screen the PR named.
+   * One the app does not handle is logged and leaves the app where it started.
+   */
+  private fun openStartLink(session: Session, process: SimulatorProcess) {
+    val link = session.startLink ?: return
+    val device =
+      listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH).firstOrNull {
+        it in session.devices && session.launch.packages[it] != null
+      } ?: return
+    val pkg = session.launch.packages.getValue(device)
+    runCatching {
+      process.command(
+        device,
+        JsonObject(
+          mapOf(
+            "cmd" to JsonPrimitive("startActivity"),
+            "intent" to
+              JsonObject(
+                mapOf(
+                  "action" to JsonPrimitive("android.intent.action.VIEW"),
+                  "data" to JsonPrimitive(link),
+                  "package" to JsonPrimitive(pkg),
+                ),
+              ),
+          ),
+        ),
+        COMMAND_TIMEOUT_MILLIS,
+      )
+    }
+      .onSuccess { onLog("serve: simulator ${session.id}: opened $link on ${device.id}") }
+      .onFailure { onLog("serve: simulator ${session.id}: could not open $link: $it") }
   }
 
   /** A woken hibernated session: each device's top activity, recreated from what it saved. */

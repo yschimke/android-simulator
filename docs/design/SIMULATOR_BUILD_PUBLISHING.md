@@ -425,17 +425,31 @@ Expires: 1 hour after this PR merges or closes (at the latest 2026-12-13 14:02 U
 Ask again: comment `/sim publish` (maintainers only)
 ```
 
+### Opening at the screen a PR changed
+
+A line `Simulator: <link>` in the PR description (for example
+`Simulator: cadence://screen/settings`) makes the build open there: the publish job passes it as
+`?start=` on upload, and once the app is live the server sends it a `VIEW` intent for that link,
+limited to the build's own package. The app needs a deep link for the screen, debug-only is enough.
+A `?start=<link>` on the `/b/{id}` URL does the same for one visit and wins over the PR's link.
+
+The link must be an app link with a scheme; `intent:`, `android-app:`, `javascript:`, `file:`,
+`content:` and `data:` are refused, so a link cannot name another app's component or read files.
+The server checks it before spending the upload token, so the job publishes without the link, with
+a warning, when the server refuses it. If the app has nothing for the link, the session still
+goes live at the launcher.
+
 ## The API, in one place
 
 | Route | Credential | Does |
 | --- | --- | --- |
 | `GET /api/sim/v1/info` | none | simulator version, stamps, caps, OIDC audience |
 | `POST /api/sim/v1/token` | GitHub OIDC JWT | exchanges it for a one-upload `cpsim_` bearer |
-| `POST /api/sim/v1/builds` | `cpsim_` bearer, or a grant with `sim-publish` | uploads a `.simbuild` → `{buildId, url, expiresAt, visibility, sha256}` |
+| `POST /api/sim/v1/builds?visibility=&start=` | `cpsim_` bearer, or a grant with `sim-publish` | uploads a `.simbuild` → `{buildId, url, expiresAt, visibility, sha256, startLink}` |
 | `GET /api/sim/v1/builds?project=` | signed in | the builds this account may see |
 | `GET /api/sim/v1/builds/{id}/ready` | anyone | `{ready}`: its APKs are converted, so a session boots at once. The publish workflow waits for it (`ready-timeout-minutes`, default 10) before posting the link |
 | `DELETE /api/sim/v1/builds/{id}` | the publisher, a project publisher, or the operator | ends it now |
-| `POST /api/sim/v1/builds/{id}/sessions` | may-see, plus `sim-run` for a grant | the existing session protocol |
+| `POST /api/sim/v1/builds/{id}/sessions` | may-see, plus `sim-run` for a grant | the existing session protocol; `start` overrides the build's start link |
 | `GET /b/{id}` | may-see | the viewer page, with **Run** |
 | `PUT /admin/sim/projects/{owner}/{repo}` | admin token | registers a project and its policy |
 | `POST /github/webhook` | App webhook secret (HMAC) | `pull_request.closed`, App uninstalls |
