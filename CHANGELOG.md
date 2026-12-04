@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.28.0](https://github.com/yschimke/android-simulator/compare/v0.27.0...v0.28.0) (2026-12-04)
+
+
+### Features
+
+* **service:** version footer, /status page and PR builds in the version menu ([#330](https://github.com/yschimke/android-simulator/issues/330)) ([6c66d9c](https://github.com/yschimke/android-simulator/commit/6c66d9c74bb62f7a9949d93a22657994040d3fa3))
+
+
+### Bug Fixes
+
+* **deps:** update rc-players to 4.5.2 ([#334](https://github.com/yschimke/android-simulator/issues/334)) ([e72672d](https://github.com/yschimke/android-simulator/commit/e72672daa7fb080263101f5e249c8006975860e9))
+* **host-natives:** link libgcc_s into the bionic libc stand-in for _Unwind_Resume ([#329](https://github.com/yschimke/android-simulator/issues/329)) ([457a3e7](https://github.com/yschimke/android-simulator/commit/457a3e76322d3865990bde1f1e3271c13ddc0c57))
+* **simulator:** initialize a merged library's names together, ending the LNReader initHybrid race ([#331](https://github.com/yschimke/android-simulator/issues/331)) ([c680789](https://github.com/yschimke/android-simulator/commit/c680789a21e544a429e8285495ffb9d2e39580eb))
+* **simulator:** leave a running initializer out of the merged-name sweep ([#333](https://github.com/yschimke/android-simulator/issues/333)) ([6687fe2](https://github.com/yschimke/android-simulator/commit/6687fe26e60580cdd2c291a79835b8f668348042))
+
 ## [0.27.0](https://github.com/yschimke/android-simulator/compare/v0.26.0...v0.27.0) (2026-12-04)
 
 
