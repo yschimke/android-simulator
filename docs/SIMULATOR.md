@@ -592,6 +592,38 @@ modifier held, a key is the window's own (zoom) or goes to the app as before.
 <id> keyevent`) comes from that device, with its sources, and the window first leaves touch mode,
 so Compose moves focus with it as on the glasses. Other keys go as they would anywhere else.
 
+**Glasses Core's Projected service.** Jetpack XR's `androidx.xr.projected` talks to the glasses
+through a system service of Glasses Core's: `ProjectedDeviceController`, the battery and device
+state, the camera button and the glasses' permission prompt all bind to it, and without one
+`ProjectedDeviceController.create` fails with "System doesn't include a service supporting
+Projected XR devices." With projected glasses (a phone launch of an app with a projected activity,
+or a `glimmer` launch) the glasses plugin (`simulator/glasses`) installs a stand-in for it: a
+platform-signed system package, `com.google.android.glasses.core`, with the two services Jetpack XR
+looks for (`androidx.xr.projected.ACTION_BIND`, found as the one system service for its action, and
+`ACTION_ENGAGEMENT_BIND`), speaking version 1 of `androidx.xr.projected.platform`'s stable AIDL.
+The glasses report a display, no audio devices, 80 % battery and the active state; visuals and
+audio are on; a permission request is allowed, with a pending intent for the glasses' prompt. An
+activity started on the glasses' display is that virtual device's context
+(`Context.getDeviceId()`), so `ProjectedContext.isProjectedDeviceContext` reads true there.
+
+**The glasses panel.** The plugin's control panel, **AI glasses**, drives that display from the
+desktop window or a page: the touchpad (swipe backward and forward, up and down, tap), the D-pad
+and back on the glasses' display, the camera button, and the glasses' state: active, visuals,
+audio, battery level and charging. It shows which display it drives, whether the app is connected
+to the glasses' service and the last camera or touchpad input. The same state is the `glasses`
+command:
+
+```
+→ {"id":1,"cmd":"glasses","batteryLevel":15,"charging":false}
+→ {"id":2,"cmd":"glasses","active":false}
+→ {"id":3,"cmd":"glasses","action":"camera"}
+← {"id":3,"ok":true,"result":{"display":1,"deviceName":"ProjectionDevice-Glasses Simulator","active":false,"batteryLevel":15,"charging":false,"visualsOn":true,"audioOn":true,…,"lastInput":"camera: 1 listener(s)"}}
+```
+
+Each change reaches the app's listeners as the real service sends it: battery and device state,
+the engagement mode's visuals and audio flags, and the camera button as `TOGGLE_APP_CAMERA` to an
+input listener, or else to the app's registered input receiver.
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display

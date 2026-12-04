@@ -28,6 +28,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
     ee.schimke.composeai.simulator.gms.utilities.BlockStoreControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
   )
 
 @Preview(name = "Fused location", widthDp = 360, heightDp = 464, showBackground = true)
@@ -324,6 +325,26 @@ fun InstallReferrerPanelPreview() {
         "installBeginTimestampSeconds" to 1764633660,
         "instantParam" to false,
         "responseCode" to "ok",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "AI glasses", widthDp = 360, heightDp = 1296, showBackground = true)
+@Composable
+fun GlassesPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
+      mapOf(
+        "display" to "display 1, 450×394",
+        "active" to true,
+        "visualsOn" to true,
+        "audioOn" to true,
+        "batteryLevel" to 80,
+        "charging" to false,
+        "app" to "connected (battery 1, state 1, input 0, engagement 0)",
+        "lastInput" to "swipe_forward",
       ),
     ),
   )

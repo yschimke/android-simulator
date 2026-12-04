@@ -464,6 +464,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .screen .wait{position:absolute;inset:0;display:grid;place-items:center;color:#aaa;font-size:12px}
 .screen .wait[hidden],[hidden]{display:none}
 .keys{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.keys button{padding:4px 10px}
+.views{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}.views button{border:0;border-radius:0;padding:4px 12px}.views button.on{background:var(--edge);font-weight:600}
 .name{font-size:12px;color:var(--muted);text-transform:capitalize}
 .message{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
 .devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
@@ -1421,7 +1422,21 @@ private const val SIMULATOR_JS =
         button('●', 'Side button', () => key(device, 'STEM_PRIMARY'));
       }
       const name = document.createElement('div'); name.className = 'name'; name.textContent = device;
-      wrap.append(screen, keys, name); root.appendChild(wrap);
+      wrap.append(screen, keys);
+      // A device with more than its own display (a phone's AI glasses): which one this view shows.
+      if (d.displays && d.displays.length > 1) {
+        const views = document.createElement('div'); views.className = 'views'; views.setAttribute('role', 'group'); views.setAttribute('aria-label', device + ' display');
+        d.displays.forEach((shown, i) => {
+          const b = document.createElement('button'); b.type = 'button';
+          b.textContent = i === 0 ? device[0].toUpperCase() + device.slice(1) : shown.name === 'ProjectionDisplay' ? 'Glasses' : shown.name;
+          b.title = shown.name + ' (' + shown.widthPx + '×' + shown.heightPx + ')';
+          const on = shown.id === d.display; b.setAttribute('aria-pressed', on ? 'true' : 'false'); if (on) b.className = 'on';
+          b.onclick = () => { if (!on) send({ type: 'view', device, display: shown.id }); wrap.focus(); };
+          views.appendChild(b);
+        });
+        wrap.appendChild(views);
+      }
+      wrap.appendChild(name); root.appendChild(wrap);
       const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0 };
       screens.set(device, s); size(s);
       wireInput(s, allowed);

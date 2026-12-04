@@ -52,6 +52,7 @@ class PanelPreviewsTest {
         "gms-blockstore" to 4,
         "gms-restore-credential" to 4,
         "play-install-referrer" to 6,
+        "glasses" to 20,
         "whs" to 13,
         "location" to 6,
       )
