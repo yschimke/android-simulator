@@ -5050,6 +5050,12 @@ public final class ExampleSdkPlugin implements SimulatorPlugin {
   }
 
   @Override
+  public String commandUsage(String commandName) {
+    // Optional: what `plugins` reports, so an agent can use the command without knowing the plugin.
+    return "{op?: status|reset} the example SDK's state";
+  }
+
+  @Override
   public JSONObject handleCommand(String commandName, JSONObject payload) {
     return new JSONObject().put("ok", true);
   }
@@ -5253,7 +5259,12 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 - **APK-bundled:** a plugin and its `META-INF/services/…` descriptor packaged in a debug or
   `androidTest` APK are discovered automatically without `--plugin`.
 - **Introspection:** send `{"cmd":"plugins"}` on the control channel to list all active plugins,
-  their `order`, and their `commands`; `{"cmd":"controls"}` lists their control panels.
+  their `order`, their `commands`, and each command's `usage` where the plugin gives one
+  (`commandUsage`); `{"cmd":"controls"}` lists their control panels.
+- **Over MCP:** `simulator_command`'s schema enumerates the built-in commands and the bundled
+  plugins', but its `cmd` also takes any other name, so a plugin's command is sent like any other,
+  with its arguments beside `cmd`. `plugins` is how an agent finds them, and an `unknown command`
+  error names the commands the loaded plugins add.
 
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
@@ -5277,11 +5288,12 @@ MeshCore run too. Renders are in
 
 What does not, or not yet:
 
-- **Native code.** `.so` files are built for Android (bionic). `System.loadLibrary` throws
-  `UnsatisfiedLinkError`; the simulator names the library and, on the control channel, sends an
-  `error` event with `kind` `native` instead of exiting with no message. `Build.SUPPORTED_ABIS`
-  leads with the host ABI, and `nativeLibraryDir` is a real directory. The exception is a library
-  with a host build in [`host-natives/index.json`](../host-natives/index.json):
+- **Native code.** `.so` files are built for Android (bionic). Unless a host build or the bionic
+  route below serves a library, `System.loadLibrary` throws `UnsatisfiedLinkError`; the simulator
+  names the library and, on the control channel, sends an `error` event with `kind` `native`
+  instead of exiting with no message. `Build.SUPPORTED_ABIS` leads with the host ABI, and
+  `nativeLibraryDir` is a real directory. The first exception is a library with a host build in
+  [`host-natives/index.json`](../host-natives/index.json):
   - graphics-path 1.0.1, which every stable Compose UI up to 1.12.x pins (`--sdk 34` and up);
   - AndroidX sqlite-bundled and Ink;
   - zstd-jni, JNA and libsignal.
@@ -5297,6 +5309,13 @@ What does not, or not yet:
   fetches the index and either what each `--apk` needs or each library's newest build. Which common
   libraries are affected, and the plan for the rest:
   [`design/SIMULATOR_NATIVE_LIBRARIES.md`](design/SIMULATOR_NATIVE_LIBRARIES.md).
+
+  The second is a React Native APK on a Linux x86_64 host: by default it runs on its own
+  `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
+  stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
+  launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
+  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. How it works and what it covers:
+  [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
   location, Maps, billing, Play Core, Cast, Nearby, Pay, ads, the scanner and more) are simulated
