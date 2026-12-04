@@ -236,6 +236,16 @@ class SimulatorSessions(
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
     internal val listeners = ConcurrentHashMap.newKeySet<(SimulatorDevice, JsonObject) -> Unit>()
     internal val displays = ConcurrentHashMap<SimulatorDevice, Display>()
+    /**
+     * Each device's displays when it has more than its own, as its `info` lists them, its own
+     * first: a phone's connected AI glasses (`ProjectionDisplay`), or an external display.
+     */
+    internal val displayLists = ConcurrentHashMap<SimulatorDevice, List<ShownDisplay>>()
+    /**
+     * The display a device's view shows and its input goes to ([view]); a device absent here shows
+     * its own.
+     */
+    internal val viewDisplay = ConcurrentHashMap<SimulatorDevice, Int>()
     /** A hibernated session's top activity and its saved state, per device. */
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
     @Volatile internal var cpuSample: Pair<Long, Double>? = null
@@ -294,6 +304,9 @@ class SimulatorSessions(
   }
 
   data class Display(val widthPx: Int, val heightPx: Int, val round: Boolean)
+
+  /** One of a device's displays a viewer can switch its view to. */
+  data class ShownDisplay(val id: Int, val name: String, val widthPx: Int, val heightPx: Int)
 
   data class Frame(
     val device: SimulatorDevice,
@@ -1010,6 +1023,25 @@ class SimulatorSessions(
 
   private fun learnDisplay(session: Session, device: SimulatorDevice) {
     val info = session.process?.command(device, command("info"), INFO_TIMEOUT_MILLIS) as? JsonObject
+    val listed =
+      (info?.get("displays") as? kotlinx.serialization.json.JsonArray)
+        ?.mapNotNull { it as? JsonObject }
+        ?.mapNotNull { d ->
+          val id = (d["id"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+          val w = (d["width"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+          val h = (d["height"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+          ShownDisplay(id, (d["name"] as? JsonPrimitive)?.contentOrNull ?: "Display $id", w, h)
+        }
+        .orEmpty()
+        .sortedBy { it.id }
+    if (listed.size > 1) session.displayLists[device] = listed
+    else session.displayLists.remove(device)
+    val shown = session.viewDisplay[device]?.let { id -> listed.firstOrNull { it.id == id } }
+    if (shown != null) {
+      session.displays[device] = Display(shown.widthPx, shown.heightPx, false)
+      return
+    }
+    session.viewDisplay.remove(device)
     val round =
       (info?.get("round") as? JsonPrimitive)?.booleanOrNull ?: (device == SimulatorDevice.WATCH)
     val width = (info?.get("width") as? JsonPrimitive)?.intOrNull
@@ -1363,9 +1395,16 @@ class SimulatorSessions(
       if (decision.cmd == "touch" || decision.cmd == "scroll") TOUCH_TIMEOUT_MILLIS
       else COMMAND_TIMEOUT_MILLIS
     val began = clock()
+    val shownDisplay = session.viewDisplay[decision.device]
+    val sent =
+      if (
+        shownDisplay != null && decision.cmd in ON_SHOWN_DISPLAY && "display" !in decision.command
+      )
+        JsonObject(decision.command + ("display" to JsonPrimitive(shownDisplay)))
+      else decision.command
     val result =
       try {
-        process.command(decision.device, decision.command, timeout)
+        process.command(decision.device, sent, timeout)
       } finally {
         session.inFlight.decrementAndGet()
         session.lastActivityMillis = clock()
@@ -1377,6 +1416,31 @@ class SimulatorSessions(
       }
     session.dirtyVersion.computeIfAbsent(decision.device) { AtomicLong() }.incrementAndGet()
     return result?.let { SimulatorControlPolicy.redact(it, runtime.hostRoots()) }
+  }
+
+  /**
+   * Shows [display] in [device]'s view, one of the displays its `info` listed (its own, its
+   * connected glasses'), and sends that view's input there: frames are of it from now on, and a
+   * viewer is sent the new lane. False for a display the device does not have.
+   */
+  fun view(session: Session, device: SimulatorDevice, display: Int): Boolean {
+    val listed = session.displayLists[device] ?: return false
+    val shown = listed.firstOrNull { it.id == display } ?: return false
+    synchronized(session.frameLocks.getValue(device)) {
+      if (shown.id == listed.first().id) session.viewDisplay.remove(device)
+      else session.viewDisplay[device] = shown.id
+      session.displays[device] =
+        Display(
+          shown.widthPx,
+          shown.heightPx,
+          shown.id == listed.first().id && session.displays[device]?.round == true,
+        )
+      session.frames.remove(device)
+      session.dirtyVersion.computeIfAbsent(device) { AtomicLong() }.incrementAndGet()
+    }
+    session.lastInputMillis = clock()
+    session.laneVersion.incrementAndGet()
+    return true
   }
 
   /**
@@ -1526,12 +1590,14 @@ class SimulatorSessions(
         return cached
       }
       val sendIfNoneMatch = cached != null && cached.rawDigest && !upgradingToPng
+      val shownDisplay = session.viewDisplay[device]
       val req =
-        if (effectiveFormat == "png" && !sendIfNoneMatch) {
+        if (effectiveFormat == "png" && !sendIfNoneMatch && shownDisplay == null) {
           command("screenshot")
         } else {
           buildJsonObject {
             put("cmd", "screenshot")
+            if (shownDisplay != null) put("display", shownDisplay)
             if (effectiveFormat != "png") {
               put("format", effectiveFormat)
               put("quality", quality)
@@ -1799,6 +1865,26 @@ class SimulatorSessions(
     private const val MAX_DIAGNOSTICS = 42
     private const val BOOT_POLL_MILLIS = 100L
     private const val INFO_TIMEOUT_MILLIS = 30_000L
+
+    /**
+     * Commands that act on a display: sent to the display a device's view shows ([view]) when they
+     * name none.
+     */
+    private val ON_SHOWN_DISPLAY =
+      setOf(
+        "touch",
+        "tap",
+        "longPress",
+        "swipe",
+        "scroll",
+        "key",
+        "text",
+        "back",
+        "find",
+        "hierarchy",
+        "nodeAt",
+        "wait",
+      )
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L
     /** How long after a fresh boot goes live its startup screen is taken: past a splash. */
     internal const val STARTUP_SETTLE_MILLIS = 3_000L

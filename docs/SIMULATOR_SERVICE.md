@@ -176,7 +176,14 @@ an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`
   when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
   (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
-  an `id` it is answered), `visibility`, `wake`, `requestFrame`.
+  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
+- A device with more than one display (a phone with a pair of AI glasses connected) lists them in
+  its lane entry, `displays` (`id`, `name`, `widthPx`, `heightPx`), with the one it shows as
+  `display`. `{"type":"view","device":"phone","display":1}` switches what the page shows of that
+  device to another of its displays: its frames are that display's, and the input the page sends
+  (`touch`, `tap`, `swipe`, `scroll`, `key`, `text`, `back`, and `find`, `hierarchy`, `nodeAt` and
+  `wait`) goes there unless it names a `display` of its own. The page offers it as a switch above
+  the device, Phone or Glasses. The first display returns to the device's own.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
 

@@ -30,6 +30,7 @@ dependencies {
   implementation(project(":simulator-gms-scanner"))
   implementation(project(":simulator-gms-utilities"))
   implementation(project(":simulator-health-connect"))
+  implementation(project(":simulator-glasses"))
   implementation(project(":simulator-play-billing"))
   implementation(project(":simulator-play-core"))
   implementation(project(":simulator-wear-complications"))
