@@ -48,7 +48,21 @@ public final class SoLoaderHost {
   /** Logical names whose merged-library {@code JNI_OnLoad} has run. Guarded by {@link #LOADED}. */
   private static final Set<String> INITIALIZED = new HashSet<>();
 
+  /**
+   * Physical libraries whose merged names' initializers have all been run ({@link #mergedNames}).
+   * Guarded by {@link #LOADED}.
+   */
+  private static final Set<String> ALL_INITIALIZED = new HashSet<>();
+
   private SoLoaderHost() {}
+
+  /** Forgets which merged names have run. For tests. */
+  static void forgetInitialized() {
+    synchronized (LOADED) {
+      INITIALIZED.clear();
+      ALL_INITIALIZED.clear();
+    }
+  }
 
   /** What SoLoader's {@code loadLibrary(shortName, flags)} returns: whether this call loaded it. */
   public static boolean loadLibrary(String shortName, int flags) {
@@ -74,12 +88,59 @@ public final class SoLoaderHost {
       // A merged library's per-name JNI_OnLoad runs once per logical name, and is recorded only
       // when it succeeds, as SoLoader records it.
       if (merged && !INITIALIZED.contains(shortName)) {
-        call(onLoad, mapping, shortName);
-        INITIALIZED.add(shortName);
+        initialize(mapping, onLoad, shortName);
+        // Then every other name merged into the same library, while this is still the app's first
+        // touch of it ({@link #mergedNames} says why).
+        if (ALL_INITIALIZED.add(mapped)) {
+          for (String name : mergedNames(mapping, map, mapped)) {
+            if (INITIALIZED.contains(name)) continue;
+            try {
+              initialize(mapping, onLoad, name);
+            } catch (LinkageError | RuntimeException e) {
+              // Not in this build of the library, or not ready yet: left for its own first ask,
+              // which reports it then, if it is ever asked for.
+            }
+          }
+        }
         return true;
       }
       return first;
     }
+  }
+
+  private static void initialize(Object mapping, Method onLoad, String name) {
+    call(onLoad, mapping, name);
+    INITIALIZED.add(name);
+  }
+
+  /**
+   * The other logical names {@code mapping} merges into the physical library {@code mapped}, by the
+   * jni_lib_merge convention: each has a no-argument native {@code int lib<name>_so()} on the
+   * mapping class, its {@code JNI_OnLoad}, which R8 cannot rename.
+   *
+   * <p>They run together when the library first loads, not lazily per name as on a device, because
+   * a {@code JNI_OnLoad} here does more than it does there. On ART, {@code FindClass} does not
+   * initialize a class; on HotSpot it does, so registering natives runs the {@code <clinit>} of the
+   * classes registered, and React Native's (NativeMap's, NativeArray's) call back into {@code
+   * ReactNativeJniCommonSoLoader.staticInit}, a lock of its own. Run lazily, reactnativejni_common
+   * was first asked for by whichever thread first touched one of those classes, the UI thread's
+   * {@code new WritableNativeMap()} or the JS thread's first NativeArray, and the two could
+   * deadlock: each holding the lock or the class initialization the other waits for. (LNReader's CI
+   * run also failed intermittently there with {@code UnsatisfiedLinkError:
+   * WritableNativeMap.initHybrid()}.) The library's first load comes earlier, from the app's own
+   * startup on the main thread, before either thread touches those classes.
+   */
+  static List<String> mergedNames(Object mapping, Method map, String mapped) {
+    List<String> names = new ArrayList<>();
+    for (Method m : mapping.getClass().getDeclaredMethods()) {
+      String n = m.getName();
+      if (!Modifier.isNative(m.getModifiers()) || m.getParameterCount() != 0) continue;
+      if (!n.startsWith("lib") || !n.endsWith("_so") || n.length() <= 6) continue;
+      String name = n.substring(3, n.length() - 3);
+      if (!name.equals(mapped) && mapped.equals(call(map, mapping, name))) names.add(name);
+    }
+    java.util.Collections.sort(names);
+    return names;
   }
 
   /**
