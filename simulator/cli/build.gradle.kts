@@ -517,3 +517,20 @@ tasks.register<PackageInstallerTask>("packageInstaller") {
   workDir.set(layout.buildDirectory.dir("jpackage"))
   resources.set(rootProject.layout.projectDirectory.dir("packaging/jpackage/$currentOs"))
 }
+
+// The desktop windows as they draw, a PNG each (`DesktopPreviewShots`), for the PR before/after
+// comment (`.github/workflows/web-preview.yml`). Needs a display (`xvfb-run`), so `test` leaves it
+// out.
+tasks.named<Test>("test") { filter { excludeTestsMatching("*.DesktopPreviewShots") } }
+
+tasks.register<Test>("desktopPreviews") {
+  description = "Paints the desktop windows into build/desktop-previews (under a display)."
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath
+  filter { includeTestsMatching("*.DesktopPreviewShots") }
+  val out = layout.buildDirectory.dir("desktop-previews")
+  outputs.dir(out)
+  outputs.upToDateWhen { false }
+  systemProperty("desktop.previews.out", out.get().asFile.absolutePath)
+  systemProperty("java.awt.headless", "false")
+}
