@@ -1389,6 +1389,7 @@ private const val SIMULATOR_JS =
 
   function key(device, name) { return command('key', { key: name }, device); }
 
+  const foldState = new Map();
   function buildDevices(m) {
     const root = ${'$'}('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     const allowed = new Set(m.commands);
@@ -1417,18 +1418,20 @@ private const val SIMULATOR_JS =
       if (device === 'phone' && allowed.has('rotate')) button('⟳', 'Rotate', () => command('rotate', {}, device));
       // A foldable: close it to its outer screen and open it again, and turn its fold through
       // flat, half open like a book, and half open on a table.
+      // The fold as last set here, kept across a new lane (a reconnect, a device added), which
+      // names the profile the device started with, not what it has been folded to since.
       if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
-        let open = d.profile === 'foldable';
+        const fold = foldState.get(device) || { open: d.profile === 'foldable', posture: 0 };
+        foldState.set(device, fold);
         const postures = ['flat', 'book', 'tabletop'];
-        let posture = 0;
         if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
-          open = !open; posture = 0;
-          command('device', { value: open ? 'foldable' : 'foldable-folded' }, device);
+          fold.open = !fold.open; fold.posture = 0;
+          command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
         });
         if (allowed.has('posture')) button('⌳', 'Posture: flat, book, tabletop', () => {
-          if (!open) return;
-          posture = (posture + 1) % postures.length;
-          command('posture', { value: postures[posture] }, device);
+          if (!fold.open) return;
+          fold.posture = (fold.posture + 1) % postures.length;
+          command('posture', { value: postures[fold.posture] }, device);
         });
       }
       if (device === 'watch') {
