@@ -392,6 +392,18 @@ object SimulatorControlPolicy {
           ),
         ),
       "key" to Spec(Tier.VIEWER, mapOf("key" to Arg.OneOrMany(KEY, 8), "longPress" to Arg.Flag)),
+      // AI glasses' touchpad, as a person strokes it: the connected glasses' display's.
+      "touchpad" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "gesture" to
+              Arg.Text(
+                16,
+                setOf("swipe_forward", "swipe_backward", "swipe_up", "swipe_down", "tap"),
+              ),
+          ),
+        ),
       "back" to Spec(Tier.VIEWER),
       "home" to Spec(Tier.VIEWER),
       "text" to Spec(Tier.VIEWER, mapOf("text" to Arg.Text(2_000))),

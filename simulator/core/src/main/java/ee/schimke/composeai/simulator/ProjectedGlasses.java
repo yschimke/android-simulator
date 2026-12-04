@@ -3,12 +3,17 @@ package ee.schimke.composeai.simulator;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
+import android.content.res.XmlResourceParser;
 import android.os.Bundle;
 import android.companion.virtual.VirtualDeviceManager;
 import android.hardware.display.VirtualDisplayConfig;
 import android.os.Build;
+import java.io.IOException;
 import java.lang.reflect.Method;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import org.xmlpull.v1.XmlPullParser;
+import org.xmlpull.v1.XmlPullParserException;
 
 /**
  * A pair of AI glasses connected to the phone, as the glasses' companion (Glasses Core, {@code
@@ -23,8 +28,8 @@ import java.util.concurrent.Executor;
  * device's, as on a device: its context's {@code getDeviceId()} is the glasses', so {@code
  * ProjectedContext.isProjectedDeviceContext} reads true for it.
  *
- * <p>Connected on a phone launch of an APK that declares a projected activity ({@value #PROPERTY},
- * set by the CLI). Not simulated: the glasses' system UI display ({@code ProjectionDisplaySysui},
+ * <p>Connected on a phone launch of an APK that declares a projected activity ({@link
+ * #enabled}). Not simulated: the glasses' system UI display ({@code ProjectionDisplaySysui},
  * 450×450, private), the virtual navigation touchpad and D-pad Glasses Core attaches to each
  * display, the glasses' sensors, camera and microphone, and the projected device's own permissions
  * and system services ({@code createProjectedDeviceContext} gets the phone's).
@@ -58,8 +63,43 @@ public final class ProjectedGlasses {
 
   private ProjectedGlasses() {}
 
-  public static boolean enabled() {
-    return Boolean.getBoolean(PROPERTY);
+  /**
+   * Whether to connect the glasses: {@value #PROPERTY} when a launcher set it (the CLI does, from
+   * the APK), otherwise whether a phone launch's app declares a projected activity (one whose
+   * {@code requiredDisplayCategory} is projected), so a launcher that does not
+   * inspect the APK, such as the service's, connects them the same.
+   */
+  public static boolean enabled(Context app) {
+    String explicit = System.getProperty(PROPERTY);
+    if (explicit != null) return Boolean.parseBoolean(explicit);
+    return FormFactor.current() == FormFactor.PHONE && declaresProjectedActivity(app);
+  }
+
+  /** {@code requiredDisplayCategory} values of a glasses app's projected activity. */
+  static final Set<String> DISPLAY_CATEGORIES =
+      Set.of("xr_projected", "android.hardware.display.category.XR_PROJECTED");
+
+  private static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
+
+  /**
+   * Whether the app's manifest has an activity with a projected {@code requiredDisplayCategory}.
+   * Read from the APK's own manifest: Robolectric's package parsing leaves that attribute unset.
+   */
+  private static boolean declaresProjectedActivity(Context app) {
+    try (XmlResourceParser parser = app.getAssets().openXmlResourceParser("AndroidManifest.xml")) {
+      for (int event = parser.next();
+          event != XmlPullParser.END_DOCUMENT;
+          event = parser.next()) {
+        if (event != XmlPullParser.START_TAG) continue;
+        String tag = parser.getName();
+        if (!"activity".equals(tag) && !"activity-alias".equals(tag)) continue;
+        String category = parser.getAttributeValue(ANDROID_NS, "requiredDisplayCategory");
+        if (category != null && DISPLAY_CATEGORIES.contains(category)) return true;
+      }
+    } catch (IOException | XmlPullParserException | RuntimeException e) {
+      System.err.println("glasses: cannot read " + app.getPackageName() + "'s manifest: " + e);
+    }
+    return false;
   }
 
   /** Connects the glasses; logs and does nothing where the platform cannot. */

@@ -43,7 +43,9 @@ Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `Simulat
 (apps kept on a repository's releases), `SimulatorControlPolicy.kt`
 (what a client may send), `SimulatorRuntime.kt` (the launcher and its jail), `SimulatorSessions.kt`
 (the pool: lifecycle, capacity, idle tiers, embed tokens), `ServeSimulatorRoutes.kt` (HTTP +
-socket), `ServeSimulatorPage.kt` (the viewer), `SimulatorServiceMain.kt` (the service).
+socket), `ServeSimulatorPage.kt` (the pages' HTML), `src/main/resources/simulator-web/` (their
+script and style: `viewer.js`, `favourites.js`, `viewer.css`, served by `SimulatorWebAssets.kt`
+under their content's hash), `SimulatorServiceMain.kt` (the service).
 
 ## How the server reaches the simulator
 
@@ -182,8 +184,10 @@ an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`
   `display`. `{"type":"view","device":"phone","display":1}` switches what the page shows of that
   device to another of its displays: its frames are that display's, and the input the page sends
   (`touch`, `tap`, `swipe`, `scroll`, `key`, `text`, `back`, and `find`, `hierarchy`, `nodeAt` and
-  `wait`) goes there unless it names a `display` of its own. The page offers it as a switch above
-  the device, Phone or Glasses. The first display returns to the device's own.
+  `wait`) goes there. The page offers it as a switch above the device, Phone or Glasses. The
+  first display returns to the device's own. On Glasses the page's wheel and its arrows, Enter and
+  Space send `touchpad` strokes (`{"cmd":"touchpad","gesture":"swipe_forward"}`; `swipe_backward`,
+  `swipe_up`, `swipe_down`, `tap`), a viewer command, rather than scrolling or typing.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
 
@@ -226,8 +230,8 @@ foldable, the page adds **Fold** (to the folded outer screen and back) and **Pos
 tabletop); the lane names each device's `profile` for it. Any other size stays the operator's:
 `resize` (with a density and a fold), `device` with a `density`, `display` with `size` / `density`
 (`wm size` / `wm density`) and raw `qualifiers`. A viewer's operator-only arguments are dropped.
-Secondary displays (`displays`) are not offered: the session streams each device's default display
-alone.
+Adding displays (`displays`) is not offered; a phone's connected AI glasses are the one display
+besides its own a session shows (`view`, above).
 
 ## From the command line
 

@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -736,6 +737,33 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `the pages' script and style come from this origin, cached for good under their hash`() {
+    start()
+    for (name in listOf("viewer.js", "favourites.js", "viewer.css")) {
+      val versioned = SimulatorWebAssets.url(name)
+      response(versioned).use {
+        assertEquals(200, it.code, name)
+        assertEquals("public, max-age=31536000, immutable", it.header("Cache-Control"), name)
+        assertContentEquals(SimulatorWebAssets.asset(name)!!.bytes, it.body.bytes(), name)
+      }
+      // An old page's version is still served, but not kept.
+      response("/simulator-web/$name?v=0").use {
+        assertEquals(200, it.code, name)
+        assertEquals("no-cache", it.header("Cache-Control"), name)
+      }
+    }
+    assertEquals(404, call("/simulator-web/nothing.js").first)
+    assertContains(
+      response(SimulatorWebAssets.url("viewer.js")).use { it.header("Content-Type") }!!,
+      "javascript",
+    )
+    assertContains(
+      response(SimulatorWebAssets.url("viewer.css")).use { it.header("Content-Type") }!!,
+      "text/css",
+    )
+  }
+
+  @Test
   fun `the index groups apps by repository, others last, each repository with a favourite star`() {
     start()
     registerPair("""{"label":"Demo","repository":"Example/Samples"}""")
@@ -766,9 +794,13 @@ class ServeSimulatorRoutesTest {
     )
     assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
     assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
-    assertContains(page, "sim-favourites")
-    assertContains(page, "sim-app-favourites")
-    assertContains(page, "sim-expanded")
+    // The index's script, from this origin under its content's hash: what it keeps in the browser.
+    val script = Regex("""<script src="(/simulator-web/favourites\.js\?v=[0-9a-f]+)">""")
+    val favourites = call(checkNotNull(script.find(page)) { "no favourites script" }.groupValues[1])
+    assertEquals(200, favourites.first)
+    assertContains(favourites.second, "sim-favourites")
+    assertContains(favourites.second, "sim-app-favourites")
+    assertContains(favourites.second, "sim-expanded")
     val listed = Json.parseToJsonElement(call("$SIMULATOR_API/apps", admin = true).second).jsonArray
     assertEquals(
       "Example/Samples",

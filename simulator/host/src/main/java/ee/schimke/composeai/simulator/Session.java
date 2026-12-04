@@ -264,9 +264,10 @@ public final class Session {
     SimulatorControls.register(new LocationControls(app, state));
     this.displays = new Displays(app, navigator, protocol);
     // A glasses app's phone half: its glasses are connected, for it to project onto.
-    if (ProjectedGlasses.enabled()) ProjectedGlasses.connect(app);
+    boolean glasses = ProjectedGlasses.enabled(app);
+    if (glasses) ProjectedGlasses.connect(app);
     // A glasses display's window plays its arrow keys as touchpad strokes.
-    if (ProjectedGlasses.enabled() || FormFactor.current() == FormFactor.GLIMMER) {
+    if (glasses || FormFactor.current() == FormFactor.GLIMMER) {
       GlassesTouchpad.installWindowKeys();
     }
     this.notifications = new NotificationStream(app, navigator, protocol);

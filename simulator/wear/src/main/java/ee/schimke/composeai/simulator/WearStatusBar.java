@@ -132,7 +132,7 @@ final class WearStatusBar {
     this.app = app;
     this.wear = wear;
     this.context = new ContextThemeWrapper(app, android.R.style.Theme_DeviceDefault);
-    this.windows = app.getSystemService(WindowManager.class);
+    this.windows = SystemWindows.of(app);
     this.platformEnabled = isPlatformEnabled();
     this.targetSdk = readTargetSdk(app);
     this.appOptIn = readManifestOptIn(app);
@@ -429,7 +429,7 @@ final class WearStatusBar {
   }
 
   /** 12 o'clock Wear OS 8 system status bar overlay: curved arc backplate, time, and icon. */
-  private final class WearStatusBarView extends View {
+  static final class WearStatusBarView extends View {
     String time = "";
     Indicator indicator;
 
