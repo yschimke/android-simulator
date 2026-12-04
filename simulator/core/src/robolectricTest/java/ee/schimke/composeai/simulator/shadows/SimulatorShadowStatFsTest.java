@@ -19,12 +19,15 @@ import org.robolectric.shadows.ShadowStatFs;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, shadows = {SimulatorShadowStatFs.class})
 public class SimulatorShadowStatFsTest {
+  /** 4 MB of 4 KB blocks. */
+  private static final long SLACK_BLOCKS = 1024;
 
   @Test
   public void anUnregisteredDirectoryReportsItsHostFilesystem() {
     File dir = RuntimeEnvironment.getApplication().getFilesDir();
     // Free space moves as anything on the host writes (in CI, the rest of the build), so the
-    // StatFs's figure is checked against the host's just before and just after it was taken.
+    // StatFs's figure is checked against the host's just before and just after it was taken, with
+    // a few megabytes either side for space taken and given back again in between.
     long before = dir.getUsableSpace();
     StatFs stat = new StatFs(dir.getPath());
     long after = dir.getUsableSpace();
@@ -35,8 +38,8 @@ public class SimulatorShadowStatFsTest {
     long available = stat.getAvailableBlocksLong();
     assertTrue(
         available + " blocks free, the host had " + before / block + " then " + after / block,
-        available >= Math.min(before, after) / block
-            && available <= Math.max(before, after) / block);
+        available >= Math.min(before, after) / block - SLACK_BLOCKS
+            && available <= Math.max(before, after) / block + SLACK_BLOCKS);
   }
 
   @Test
