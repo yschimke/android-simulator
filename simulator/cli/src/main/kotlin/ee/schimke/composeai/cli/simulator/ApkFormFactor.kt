@@ -76,6 +76,11 @@ internal enum class ApkFormFactor(
     val isWffWatchFace: Boolean = false,
     val minSdkVersion: Int? = null,
     val isWatchFacePushClient: Boolean = false,
+    /**
+     * A Wear app's complication data sources and Wear Widgets: a watch's system UI puts them on its
+     * face and in its carousel at launch, so a launch with any has that system UI.
+     */
+    val hasWearSurfaces: Boolean = false,
   )
 
   companion object {
@@ -121,7 +126,7 @@ internal enum class ApkFormFactor(
           return it
         }
       }
-      return decode(FileFacts.remember(apk, "form-factor-5") { encode(inspectNow(apk)) })
+      return decode(FileFacts.remember(apk, "form-factor-6") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
     }
 
@@ -133,6 +138,7 @@ internal enum class ApkFormFactor(
           "wff=${detected.isWffWatchFace}",
           detected.minSdkVersion?.let { "minSdk=$it" },
           "pushClient=${detected.isWatchFacePushClient}",
+          "wearSurfaces=${detected.hasWearSurfaces}",
         )
         .joinToString("\t")
 
@@ -154,6 +160,7 @@ internal enum class ApkFormFactor(
         isWffWatchFace = fields["wff"] == "true",
         minSdkVersion = fields["minSdk"]?.toIntOrNull(),
         isWatchFacePushClient = fields["pushClient"] == "true",
+        hasWearSurfaces = fields["wearSurfaces"] == "true",
       )
     }
 
@@ -177,10 +184,17 @@ internal enum class ApkFormFactor(
           isWffWatchFace = isWff,
           minSdkVersion = signals.minSdkVersion,
           isWatchFacePushClient = isPushClient,
+          hasWearSurfaces = hasWearSurfaces(signals),
         )
       }
     }
       .getOrDefault(Detected(PHONE, null))
+
+    /** Whether the app declares a complication data source or a Wear Widget service. */
+    internal fun hasWearSurfaces(signals: ManifestSignals): Boolean =
+      signals.components.any { component ->
+        component.kind == "service" && component.actions.any { it in WEAR_SURFACE_ACTIONS }
+      }
 
     private val DEX = Regex("""classes\d*\.dex""")
 
@@ -227,6 +241,16 @@ internal enum class ApkFormFactor(
 
     const val WATCH_FEATURE = "android.hardware.type.watch"
     const val WATCH_FACE_FORMAT_PROPERTY = "com.google.wear.watchface.format.version"
+    /**
+     * A complication data source's and a Wear Widget's service actions (Glance Wear's widget
+     * service also answers the tile action, which alone does not count: a tile stays on the
+     * carousel's add page).
+     */
+    val WEAR_SURFACE_ACTIONS =
+      setOf(
+        "android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST",
+        "androidx.glance.wear.action.BIND_WIDGET_PROVIDER",
+      )
     const val PUSH_WATCH_FACES_PERMISSION = "com.google.wear.permission.PUSH_WATCH_FACES"
     const val XR_FEATURE_PREFIX = "android.software.xr.api."
     const val AUTOMOTIVE_FEATURE = "android.hardware.type.automotive"

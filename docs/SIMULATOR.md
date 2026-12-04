@@ -2940,6 +2940,18 @@ on a watch: leaving the app stops it, coming back restarts it, and back from its
 watch face. `info` and `activities` report the `surface`: `watchface`, `launcher`,
 `notifications`, `tiles`, `quickSettings` or `app`.
 
+**What a watch adds of the app by default.** As a person would after installing it, the watch puts
+the app's Wear Widgets in its carousel and binds each of its complication data sources to a slot of
+the watch face as the session starts: on the built-in face each source takes a slot of its own (the
+face draws them in a row, three at most, those that supply text first), on the app's own face the first free slot that takes one of the source's
+`SUPPORTED_TYPES` (short text first, then ranged value, goal progress, long text and images). Tiles
+stay on the carousel's add page, as each is a whole page of its own. A Wear app with either gets
+this system UI without `--launcher` — from the CLI, the desktop launcher and sim.coo.ee alike.
+`--no-auto-surfaces` (the launch property `composeai.simulator.autoSurfaces=false`) adds neither
+and leaves the launch as it was; `--tile` chooses the carousel's contents itself. The
+`wear-watchface` and `wear-widgets` [control panels](#control-panels) change both while the app
+runs.
+
 | On a watch | Goes to | Command |
 | --- | --- | --- |
 | back from the app's root, Home | the watch face | `home`, `key HOME` |
@@ -2993,8 +3005,8 @@ integrates with:
 
 ![Wear OS global status bar: fallback, active, modes, suppression, scroll-away, and custom TimeText](design/evidence/simulator-launch/wear-global-status-bar.png)
 
-**The carousel** holds what the agent adds (`tiles op:add`, `--tile`, or the carousel's own add
-page): each tile is a whole page, and the Wear Widgets share one page, a scrolling list whose items
+**The carousel** holds the app's widgets and what the agent adds (`tiles op:add`, `--tile`, the
+`wear-widgets` panel, or the carousel's own add page): each tile is a whole page, and the Wear Widgets share one page, a scrolling list whose items
 shrink and fade toward the round screen's edges as a `TransformingLazyColumn`'s do. Tiles are
 bound by `BIND_TILE_PROVIDER` and spoken to over their AIDL (request, resources, add / enter /
 leave / remove), and drawn by the protolayout tile renderer the CLI stages in `lib-simulator/`
@@ -5117,7 +5129,9 @@ public void onSessionStart(PluginSessionContext context) {
   | `location` (10) | latitude, longitude, accuracy, altitude, speed, bearing | | | holds a location request, current-location request or geofence |
   | `fused-location` (15) | available, settings on, activity and confidence | requests, geofences | Reset | holds a fused location callback, listener, `PendingIntent` or geofence |
   | `whs` (20, watch) | heart rate, steps, distance, calories, floors | exercise state and type, laps, active time, the exercise's distance, steps and calories | Pause, Resume, Lap, End exercise | holds a Health Services callback, passive listener or exercise listener |
+  | `wear-watchface` (24, watch) | the face shown, each slot's complication source, the face's flavor and style options | the face and how many slots are filled | Show watch face | shows its own face or has a complication bound |
   | `wear-complications` (25) | | active slots, pushes, last push | | has a complication slot showing |
+  | `wear-widgets` (26, watch) | a switch per tile and Wear Widget the app offers: in the carousel or not | what the carousel holds | Show carousel | has a tile or widget in the carousel |
   | `gms-auth` (30) | signed in, email, display name, returning user, error code, FIDO available | signed-in account, SMS retriever | Reset | signs in, authorizes or waits for an SMS |
   | `play-billing` (35) | billing available, Play country, next purchase's outcome | products, purchases | Reset | connects a `BillingClient` |
   | `gms-pay` (40) | ready to pay, Pay API available, next payment's outcome, card network and last 4, next pass save | saved passes | Reset | asks whether it can pay, pays or saves a pass |
@@ -5133,6 +5147,14 @@ public void onSessionStart(PluginSessionContext context) {
   | `gms-blockstore` (90) | end-to-end encryption | entries, packages | Reset | stores or retrieves Block Store data |
   | `gms-restore-credential` (92) | asset links mode | credentials, last call | Clear app's key | creates or reads a restore credential |
   | `play-install-referrer` (95) | referrer, click and install-begin times, Google Play Instant, response code | | Reset | reads its install referrer |
+
+  The watch's two panels are built from the app: `wear-widgets` from the tiles and widgets its
+  manifest declares (and only when it has some), `wear-watchface` from the faces, sources, and the
+  showing face's slots and style settings, which an androidx face reports once it has started.
+- **Controls that change.** `controls()` is read once; a panel that offers other controls later
+  registers again with the same id (`wear-watchface` does when the face changes), and the next
+  poll sends it whole. sim.coo.ee and the desktop's Controls window play a new document for it
+  when its controls differ from those they drew.
 
   A panel that has been in use stays so for the session, except where the service has a live
   registration to lose (location, Health Services, Nearby, Cast, maps, complications).
@@ -5234,7 +5256,8 @@ each pull request; locally, `compose-render render --module :simulator-controls-
 Built-in plugin IDs: `firebase`, `gms-ads`, `gms-auth`, `gms-blockstore`, `gms-cast`, `gms-home`,
 `gms-location`, `gms-maps`, `gms-nearby`, `gms-pay`, `gms-provider-installer`,
 `gms-restore-credential`, `gms-scanner`, `gms-trusted-time`, `health-connect`, `play-billing`,
-`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`.
+`play-core`, `play-install-referrer`, `splash-screen`, `wear-complications`, and on a watch
+`wear-watchface` and `wear-widgets`.
 
 ## Constraints
 

@@ -90,6 +90,12 @@ public final class WatchFaceHost {
   private Integer highlightedSlot;
   private boolean rendering;
   private boolean pendingRender;
+
+  /**
+   * {@link #bindAppSources} ran before the app's face had read its slots (they arrive with its
+   * first frame), so it runs again then.
+   */
+  private boolean autoBindPending;
   private boolean themeFromWatchface =
       !"false".equalsIgnoreCase(System.getProperty(WatchFaceDynamicColors.PROPERTY, "true"));
   private WatchFaceDynamicColors.Palette lastPalette;
@@ -181,6 +187,177 @@ public final class WatchFaceHost {
             new Protocol.Json().put("kind", "watchface").put("message", e.getMessage()).object());
       }
     }
+  }
+
+  /** {@code ComplicationDataSourceService.METADATA_KEY_SUPPORTED_TYPES}. */
+  static final String METADATA_SUPPORTED_TYPES =
+      "android.support.wearable.complications.SUPPORTED_TYPES";
+
+  /**
+   * Wire types a source is put on a slot as when it names several, best first: what a watch's
+   * picker would show for a general purpose slot, text before images.
+   */
+  private static final int[] PREFERRED_TYPES = {3, 5, 13, 4, 6, 7, 14, 8};
+
+  /**
+   * Binds each of the app's complication data sources to a slot, as a person would pick them for
+   * the face after installing the app, unless {@code --no-auto-surfaces} turned that off or a
+   * complication is already bound. On the built-in face each source takes a slot of its own (the
+   * face draws them in a row), up to {@link WearSurfaces#BUILT_IN_SLOTS}, those that supply text
+   * first; on the app's face, the first free slot that takes one of its types.
+   */
+  void bindAppSources() {
+    autoBindPending = false;
+    if (!WearSurfaces.autoSurfaces() || !sources.isEmpty() || !fakeOnWireFace.isEmpty()) return;
+    if (hosting() && activeSlots().isEmpty()) {
+      // The face is still being created on its worker; its slots come with the first frame.
+      autoBindPending = true;
+      return;
+    }
+    Set<Integer> used = new LinkedHashSet<>();
+    int next = 0;
+    List<ComponentName> appSources = services(ComplicationSourceClient.UPDATE_ACTION);
+    if (!hosting()) {
+      // The built-in face has a row of WearSurfaces.BUILT_IN_SLOTS: the sources with text first.
+      List<ComponentName> ranked = new ArrayList<>(appSources);
+      ranked.sort(
+          java.util.Comparator.comparingInt(c -> rank(preferredType(supportedTypes(c), null))));
+      appSources = ranked.subList(0, Math.min(ranked.size(), WearSurfaces.BUILT_IN_SLOTS));
+    }
+    for (ComponentName source : appSources) {
+      int[] types = supportedTypes(source);
+      int slot = -1;
+      int type = -1;
+      if (hosting()) {
+        for (WatchFaceClient.Slot candidate : activeSlots()) {
+          if (!candidate.enabled || used.contains(candidate.id)) continue;
+          type = preferredType(types, candidate);
+          if (type >= 0) {
+            slot = candidate.id;
+            break;
+          }
+        }
+        if (slot < 0) continue;
+      } else {
+        slot = next++;
+        type = preferredType(types, null);
+      }
+      used.add(slot);
+      try {
+        complication(source, null, slot, type);
+      } catch (RuntimeException | JSONException e) {
+        protocol.event(
+            "error",
+            new Protocol.Json()
+                .put("kind", "complication")
+                .put("component", source.flattenToShortString())
+                .put("message", rootMessage(e))
+                .object());
+      }
+    }
+  }
+
+  /** Where [type] comes in {@link #PREFERRED_TYPES}: lower is better, types it lacks last. */
+  private static int rank(int type) {
+    for (int i = 0; i < PREFERRED_TYPES.length; i++) if (PREFERRED_TYPES[i] == type) return i;
+    return PREFERRED_TYPES.length;
+  }
+
+  /** The wire types [source]'s manifest says it supplies; short text when it names none. */
+  int[] supportedTypes(ComponentName source) {
+    try {
+      android.content.pm.ServiceInfo info =
+          app.getPackageManager()
+              .getServiceInfo(source, android.content.pm.PackageManager.GET_META_DATA);
+      Object raw = info.metaData == null ? null : info.metaData.get(METADATA_SUPPORTED_TYPES);
+      if (raw instanceof String && !((String) raw).trim().isEmpty()) {
+        String[] names = ((String) raw).split(",");
+        int[] types = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+          types[i] = DwfWatchFaceClient.parseWireComplicationType(names[i]);
+        }
+        return types;
+      }
+    } catch (Exception e) {
+      // Another package's source (--install), not found here: its own process knows its types.
+      // (Exception, not NameNotFoundException: tests load this class with no android.jar.)
+    }
+    return new int[] {3};
+  }
+
+  /** The best of [types] for [slot] (any slot when null), or -1 when it takes none of them. */
+  static int preferredType(int[] types, WatchFaceClient.Slot slot) {
+    for (int preferred : PREFERRED_TYPES) {
+      for (int type : types) {
+        if (type == preferred && (slot == null || slot.supports(type))) return type;
+      }
+    }
+    for (int type : types) {
+      if (slot == null || slot.supports(type)) return type;
+    }
+    return -1;
+  }
+
+  /** The app's complication data sources, and those of the device's other apps. */
+  List<ComponentName> complicationSources() {
+    return servicesAllPackages(ComplicationSourceClient.UPDATE_ACTION);
+  }
+
+  /** The watch faces the device can show, by the name {@code op:set} takes. */
+  List<String> watchFaceTargets() {
+    List<String> out = new ArrayList<>();
+    for (String wffPkg : WffWatchFaces.packages()) if (!out.contains(wffPkg)) out.add(wffPkg);
+    for (ComponentName c : services(WALLPAPER_ACTION)) {
+      String name = c.flattenToShortString();
+      if (!out.contains(name)) out.add(name);
+    }
+    for (DwfWatchFaceClient.Entry e : dwfEntries) if (!out.contains(e.id)) out.add(e.id);
+    return out;
+  }
+
+  /** The face showing, by the name {@link #watchFaceTargets} lists it, or null for built-in. */
+  String activeWatchFaceTarget() {
+    if (dwfFace != null) return dwfFace.id();
+    if (face == null) return null;
+    return face.component.getClassName().isEmpty()
+        ? face.component.getPackageName()
+        : face.component.flattenToShortString();
+  }
+
+  /** The showing face's slots: the app's face's, empty for the built-in face. */
+  List<WatchFaceClient.Slot> slots() {
+    return activeSlots();
+  }
+
+  /** The source bound to [slot] of the face showing, or null. */
+  ComponentName sourceAt(int slot) {
+    boolean appFace = hosting();
+    for (Source s : sources) {
+      if (s.slot == slot && s.appFace == appFace) return s.client.component;
+    }
+    return null;
+  }
+
+  /** The face's user style settings ({@code configurations}), or empty for the built-in face. */
+  JSONArray configurations() {
+    if (dwfFace != null) return dwfFace.describeConfigurations();
+    if (face != null) return face.describeConfigurations();
+    return new JSONArray();
+  }
+
+  /** The face's flavors and the active one, or null when it has none. */
+  JSONObject flavors() throws JSONException {
+    if (dwfFace != null && dwfFace.hasFlavors()) {
+      return new JSONObject()
+          .put("active", dwfFace.activeFlavorId())
+          .put("flavors", dwfFace.describeFlavors());
+    }
+    if (face != null && face.hasFlavors()) {
+      return new JSONObject()
+          .put("active", face.activeFlavorId())
+          .put("flavors", face.describeFlavors());
+    }
+    return null;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1164,6 +1341,7 @@ public final class WatchFaceHost {
 
   private void onFrameRendered(String componentId, int frameCount, Bitmap frame, String failure) {
     rendering = false;
+    if (autoBindPending && failure == null && !activeSlots().isEmpty()) bindAppSources();
     if (failure != null) {
       pendingRender = false;
       boolean first = error == null;
@@ -1270,6 +1448,7 @@ public final class WatchFaceHost {
       }
     }
     fakeOnWireFace.clear();
+    autoBindPending = false;
     if (face != null) {
       face.release();
       face = null;

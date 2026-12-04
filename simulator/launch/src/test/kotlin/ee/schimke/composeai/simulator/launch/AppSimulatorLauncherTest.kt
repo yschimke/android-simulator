@@ -77,6 +77,39 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `a watch app with complication sources gets the system UI only in its foreground JVM`() {
+    val apk =
+      BinaryManifests.apk(
+        tmp.newFile("watch.apk"),
+        BinaryManifests.manifest(
+          "com.example.watch",
+          extraStrings =
+            listOf("android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST"),
+        ),
+      )
+    val launch = AppSimulatorLaunch(mapOf(AppSimulatorDevice.WATCH to apk))
+    fun launcher(deviceProperties: Map<String, String>) =
+      properties(
+        AppSimulatorLauncher.command(
+          environment,
+          launch,
+          AppSimulatorDevice.WATCH,
+          apk,
+          File("/cache/w.jar"),
+          hubAddress = null,
+          robolectricProperties = emptyMap(),
+          deviceProperties = deviceProperties,
+          pluginJars = emptyList(),
+        ),
+      )[SimulatorJvm.PROPERTY_LAUNCHER]
+    assertEquals("true", launcher(emptyMap()))
+    assertNull(
+      launcher(mapOf(SimulatorJvm.PROPERTY_DEVICE_BACKGROUND to "true")),
+      "a background app or secondary process adds none of its widgets or sources",
+    )
+  }
+
+  @Test
   fun `a paired watch joins the hub as the watch node, round`() {
     val launch =
       AppSimulatorLaunch(

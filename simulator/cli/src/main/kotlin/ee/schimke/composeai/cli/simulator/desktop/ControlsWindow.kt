@@ -105,6 +105,10 @@ internal class ControlsWindow(
   fun update(panel: JsonObject) {
     val id = (panel["id"] as? JsonPrimitive)?.contentOrNull ?: return
     SwingUtilities.invokeLater {
+      // A panel registered again with other controls (a watch face's slots and options are the
+      // face's own) gets a new view, with a document written for them.
+      val stale = panels[id]?.takeIf { it.controlsJson != panel["controls"].toString() }
+      if (stale != null) panels.remove(id)
       val view =
         panels[id]
           ?: PanelView(id, panel).also {
@@ -157,6 +161,8 @@ internal class ControlsWindow(
 
   private inner class PanelView(val id: String, described: JsonObject) {
     val order = (described["order"] as? JsonPrimitive)?.intOrNull ?: 0
+    /** The controls this view was written for, as the simulator listed them. */
+    val controlsJson: String = described["controls"].toString()
     val root = JPanel(BorderLayout())
     private val controls = NativeControlPanelDocument.controls(described)
     /** The document's named values, as the simulator last reported the panel. */
