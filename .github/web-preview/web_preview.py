@@ -78,54 +78,42 @@ def _img(url, title, width):
 
 
 def comment(after, before, after_url, before_url, head):
-    """The comment's markdown. `after_url` and `before_url` are bases a state's `<id>.png` joins."""
+    """The comment's markdown: only the states this PR changes, as the `@Preview` diff shows them.
+
+    `after_url` and `before_url` are bases a state's `<id>.png` joins.
+    """
     changed, added, removed, unchanged = classify(after, before)
     titles = {state_id: title for state_id, title, _ in before + after}
     a = lambda state_id: "%s/%s.png" % (after_url.rstrip("/"), state_id)
     b = lambda state_id: "%s/%s.png" % (before_url.rstrip("/"), state_id)
-    lines = [MARKER, "## UI previews", ""]
+    name = lambda state_id: "**%s** (`%s`)" % (titles[state_id], state_id)
+    lines = [MARKER, "## UI Changes", ""]
+    footer = "_Rendered at `%s` on the fake runtime (`:simulator-service:webPreviews`, `:simulator-cli:desktopPreviews`)._" % head[:7]
     if not after:
-        lines.append("No pages were rendered.")
-        return "\n".join(lines) + "\n"
+        return "\n".join(lines + ["No pages or windows were rendered.", "", footer, ""])
     if not before:
-        summary = "No baseline from `main` yet: every state is new."
-    elif not (changed or added or removed):
-        summary = "No visual changes to the pages or windows."
-    else:
-        parts = []
-        for count, word in ((len(changed), "changed"), (len(added), "new"), (len(removed), "removed")):
-            if count:
-                parts.append("%d %s" % (count, word))
-        summary = ", ".join(parts) + "."
-    lines += [
-        "%s %d of %d states unchanged. Rendered at `%s` on the fake runtime"
-        " (`:simulator-service:webPreviews`, `:simulator-cli:desktopPreviews`)." % (summary, len(unchanged), len(after), head[:7]),
-        "",
-    ]
-    if changed:
-        lines += ["### Changed", ""]
-        for state_id in changed:
-            lines += [
-                "**%s** (`%s`)" % (titles[state_id], state_id),
-                "",
-                "| Before | After |",
-                "| --- | --- |",
-                "| %s | %s |" % (_img(b(state_id), "before", 420), _img(a(state_id), "after", 420)),
-                "",
-            ]
-    if added and before:
-        lines += ["### New", ""]
-        for state_id in added:
-            lines += ["**%s** (`%s`)" % (titles[state_id], state_id), "", _img(a(state_id), titles[state_id], 560), ""]
+        # Nothing to compare with until main records its renders: name the states, show none.
+        lines += ["No baseline from `main` yet, so nothing to compare. %d state(s) rendered:" % len(after), ""]
+        lines += ["- %s" % name(state_id) for state_id, _, _ in after]
+        return "\n".join(lines + ["", footer, ""])
+    if not (changed or added or removed):
+        lines += ["No visual changes detected.", ""]
+    for state_id in changed:
+        lines += [
+            "### %s" % name(state_id),
+            "",
+            "| Before | After |",
+            "| --- | --- |",
+            "| %s | %s |" % (_img(b(state_id), "before", 420), _img(a(state_id), "after", 420)),
+            "",
+        ]
+    for state_id in added:
+        lines += ["### %s (new)" % name(state_id), "", _img(a(state_id), titles[state_id], 420), ""]
     if removed:
         lines += ["### Removed", ""]
-        lines += ["- %s (`%s`)" % (titles[state_id], state_id) for state_id in removed]
+        lines += ["- %s" % name(state_id) for state_id in removed]
         lines.append("")
-    # Every state as this PR draws it, so a review sees the pages whatever changed.
-    lines += ["<details%s><summary>All %d states</summary>" % ("" if before else " open", len(after)), ""]
-    for state_id, title, _ in after:
-        lines += ["**%s** (`%s`)" % (title, state_id), "", _img(a(state_id), title, 560), ""]
-    lines += ["</details>", ""]
+    lines += ["_%d state(s) unchanged._" % len(unchanged), "", footer, ""]
     return "\n".join(lines)
 
 

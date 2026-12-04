@@ -4,18 +4,24 @@ name: UI Preview
 # (`:simulator-service:webPreviews` walks the index and the viewer, from the start screen to a
 # paired phone and watch, on the fake runtime) and the desktop shell's Swing windows under Xvfb
 # (`:simulator-cli:desktopPreviews`: the device window, logcat, the desk clock), a PNG of each
-# state. On a pull request, one comment shows each state the PR changes beside main's, and every
-# state as the PR draws it. A push to main records the baseline on branch `web-preview/main`; PR
+# state. On a pull request, one comment shows only the states the PR changes, beside main's, as the
+# `@Preview` diff does. A push to main records the baseline on branch `web-preview/main`; PR
 # renders go to `web-preview/pr` (.github/web-preview/publish.sh).
 #
 # compose-preview.yml does the same for the `@Preview`s.
+#
+# It runs only for what can change a render: the pages' and windows' code, what it runs on (the
+# launcher, the build files, the library versions) and the shots themselves; not for other tests.
 
 on:
   push:
     branches: [main]
     paths:
-      - 'simulator/service/**'
-      - 'simulator/launch/**'
+      - 'simulator/service/build.gradle.kts'
+      - 'simulator/service/src/main/**'
+      - 'simulator/service/src/test/kotlin/ee/schimke/composeai/simulator/service/WebPreviewShots.kt'
+      - 'simulator/service/src/test/kotlin/ee/schimke/composeai/simulator/service/SimulatorFixtures.kt'
+      - 'simulator/launch/src/main/**'
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
@@ -25,8 +31,11 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'simulator/service/**'
-      - 'simulator/launch/**'
+      - 'simulator/service/build.gradle.kts'
+      - 'simulator/service/src/main/**'
+      - 'simulator/service/src/test/kotlin/ee/schimke/composeai/simulator/service/WebPreviewShots.kt'
+      - 'simulator/service/src/test/kotlin/ee/schimke/composeai/simulator/service/SimulatorFixtures.kt'
+      - 'simulator/launch/src/main/**'
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'

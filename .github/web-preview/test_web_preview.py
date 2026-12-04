@@ -32,32 +32,32 @@ class WebPreviewTest(unittest.TestCase):
             web_preview.classify(after, before), (["b"], ["new"], ["gone"], ["a"])
         )
 
-    def test_comment_shows_changes_before_and_after(self):
-        before = self.dir("before", [("a", "A", b"1"), ("b", "B", b"2")])
-        after = self.dir("after", [("a", "A", b"1"), ("b", "B", b"changed")])
+    def test_comment_shows_only_changes_before_and_after(self):
+        before = self.dir("before", [("a", "A", b"1"), ("b", "B", b"2"), ("gone", "Gone", b"3")])
+        after = self.dir("after", [("a", "A", b"1"), ("b", "B", b"changed"), ("n", "N", b"4")])
         body = web_preview.comment(after, before, "https://x/after/", "https://x/before", "0123456789")
         self.assertTrue(body.startswith(web_preview.MARKER))
-        self.assertIn("1 changed.", body)
-        self.assertIn("1 of 2 states unchanged", body)
         self.assertIn("`0123456`", body)
         self.assertIn('<img src="https://x/before/b.png"', body)
         self.assertIn('<img src="https://x/after/b.png"', body)
-        self.assertNotIn("https://x/before/a.png", body, "an unchanged state is not shown twice")
-        self.assertIn("<details><summary>All 2 states</summary>", body)
+        self.assertIn('<img src="https://x/after/n.png"', body)
+        self.assertIn("**Gone** (`gone`)", body)
+        self.assertNotIn("a.png", body, "an unchanged state is not shown")
+        self.assertIn("_1 state(s) unchanged._", body)
 
-    def test_comment_without_a_baseline_opens_the_gallery(self):
-        after = self.dir("after", [("a", "A \"quoted\"", b"1")])
+    def test_comment_without_a_baseline_names_the_states(self):
+        after = self.dir("after", [("a", "A", b"1"), ("b", "B", b"2")])
         body = web_preview.comment(after, [], "https://x/after", "", "abc")
         self.assertIn("No baseline from `main` yet", body)
-        self.assertIn("<details open>", body)
-        self.assertIn('alt="A &quot;quoted&quot;"', body)
-        self.assertNotIn("### New", body)
+        self.assertIn("- **A** (`a`)", body)
+        self.assertNotIn("<img", body)
 
     def test_comment_says_when_nothing_changed(self):
         states = [("a", "A", b"1")]
         body = web_preview.comment(self.dir("after", states), self.dir("before", states), "u", "v", "abc")
-        self.assertIn("No visual changes to the pages or windows.", body)
-        self.assertNotIn("### Changed", body)
+        self.assertIn("No visual changes detected.", body)
+        self.assertIn("_1 state(s) unchanged._", body)
+        self.assertNotIn("<img", body)
 
     def test_merge_keeps_each_source_in_order(self):
         web = renders(os.path.join(self.tmp.name, "web"), [("b", "B", b"1"), ("a", "A", b"2")])
