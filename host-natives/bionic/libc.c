@@ -29,6 +29,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
+#include <stdint.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -161,6 +163,29 @@ size_t bionic___strlen_chk(const char* s, size_t len) { (void)len; return strlen
 ssize_t bionic___write_chk(int fd, const void* p, size_t n, size_t len) EXPORT(__write_chk);
 ssize_t bionic___write_chk(int fd, const void* p, size_t n, size_t len) { (void)len; return write(fd, p, n); }
 
+char* bionic___strncpy_chk2(char* d, const char* s, size_t n, size_t dlen, size_t slen) EXPORT(__strncpy_chk2);
+char* bionic___strncpy_chk2(char* d, const char* s, size_t n, size_t dlen, size_t slen) {
+  (void)dlen;
+  (void)slen;
+  return strncpy(d, s, n);
+}
+
+/* fd_set is 1024 bits in both. */
+void bionic___FD_SET_chk(int fd, fd_set* set, size_t len) EXPORT(__FD_SET_chk);
+void bionic___FD_SET_chk(int fd, fd_set* set, size_t len) { (void)len; FD_SET(fd, set); }
+
+void bionic___FD_CLR_chk(int fd, fd_set* set, size_t len) EXPORT(__FD_CLR_chk);
+void bionic___FD_CLR_chk(int fd, fd_set* set, size_t len) { (void)len; FD_CLR(fd, set); }
+
+int bionic___FD_ISSET_chk(int fd, const fd_set* set, size_t len) EXPORT(__FD_ISSET_chk);
+int bionic___FD_ISSET_chk(int fd, const fd_set* set, size_t len) { (void)len; return FD_ISSET(fd, set); }
+
+/*
+ * The stack protector's canary, which older NDK x86_64 code reads from here rather than from
+ * %fs:0x28. A fixed value: every frame stores and checks the same one.
+ */
+uintptr_t bionic___stack_chk_guard EXPORT(__stack_chk_guard) = 0x2a5f8c3e91d7b604UL;
+
 /* Bionic's own. */
 
 void bionic___assert2(const char* file, int line, const char* fn, const char* msg) EXPORT(__assert2);
@@ -192,6 +217,59 @@ int bionic___system_property_get(const char* name, char* value) {
   (void)name;
   value[0] = 0;
   return 0;
+}
+
+void* bionic___system_property_find(const char* name) EXPORT(__system_property_find);
+void* bionic___system_property_find(const char* name) {
+  (void)name;
+  return NULL;
+}
+
+/*
+ * glibc binds an import with no version to a symbol's oldest one, and for these that is an older
+ * implementation than the one a glibc program gets: pthread_cond_* at GLIBC_2.2.5 are the
+ * LinuxThreads-compatible ones, which reject a condattr with a clock (CLOCK_MONOTONIC, as WebRTC
+ * and Abseil set); realpath at GLIBC_2.2.5 rejects a NULL buffer; pthread_kill at GLIBC_2.2.5
+ * predates its ESRCH handling. Each forwards to the current version (dlsym's).
+ */
+int bionic_pthread_cond_init(pthread_cond_t* c, const pthread_condattr_t* a) EXPORT(pthread_cond_init);
+int bionic_pthread_cond_init(pthread_cond_t* c, const pthread_condattr_t* a) {
+  return HOST(int (*)(pthread_cond_t*, const pthread_condattr_t*), pthread_cond_init)(c, a);
+}
+
+int bionic_pthread_cond_destroy(pthread_cond_t* c) EXPORT(pthread_cond_destroy);
+int bionic_pthread_cond_destroy(pthread_cond_t* c) {
+  return HOST(int (*)(pthread_cond_t*), pthread_cond_destroy)(c);
+}
+
+int bionic_pthread_cond_signal(pthread_cond_t* c) EXPORT(pthread_cond_signal);
+int bionic_pthread_cond_signal(pthread_cond_t* c) {
+  return HOST(int (*)(pthread_cond_t*), pthread_cond_signal)(c);
+}
+
+int bionic_pthread_cond_broadcast(pthread_cond_t* c) EXPORT(pthread_cond_broadcast);
+int bionic_pthread_cond_broadcast(pthread_cond_t* c) {
+  return HOST(int (*)(pthread_cond_t*), pthread_cond_broadcast)(c);
+}
+
+int bionic_pthread_cond_wait(pthread_cond_t* c, pthread_mutex_t* m) EXPORT(pthread_cond_wait);
+int bionic_pthread_cond_wait(pthread_cond_t* c, pthread_mutex_t* m) {
+  return HOST(int (*)(pthread_cond_t*, pthread_mutex_t*), pthread_cond_wait)(c, m);
+}
+
+int bionic_pthread_cond_timedwait(pthread_cond_t* c, pthread_mutex_t* m, const struct timespec* t)
+    EXPORT(pthread_cond_timedwait);
+int bionic_pthread_cond_timedwait(pthread_cond_t* c, pthread_mutex_t* m, const struct timespec* t) {
+  typedef int (*fn)(pthread_cond_t*, pthread_mutex_t*, const struct timespec*);
+  return HOST(fn, pthread_cond_timedwait)(c, m, t);
+}
+
+int bionic_pthread_kill(pthread_t t, int s) EXPORT(pthread_kill);
+int bionic_pthread_kill(pthread_t t, int s) { return HOST(int (*)(pthread_t, int), pthread_kill)(t, s); }
+
+char* bionic_realpath(const char* path, char* resolved) EXPORT(realpath);
+char* bionic_realpath(const char* path, char* resolved) {
+  return HOST(char* (*)(const char*, char*), realpath)(path, resolved);
 }
 
 int bionic_strerror_r(int e, char* buf, size_t len) EXPORT(strerror_r);
