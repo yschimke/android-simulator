@@ -225,6 +225,21 @@ class WebPreviewShots {
     page.selectOption("#sim-controls .controls-bar select", "phone/battery")
     page.waitForTimeout(800.0)
     shot("viewer-controls-added", "Viewer: a control panel added from the menu")
+
+    // A watch joining is a new lane: the phone's panels stay as they are, not loaded again, and
+    // each panel now names its device.
+    page.evaluate(
+      "document.querySelector('#sim-controls details.active canvas.rc').dataset.kept = '1'",
+    )
+    page.selectOption("#sim-add select.add", "watch-small")
+    ready(SimulatorDevice.WATCH)
+    await(".device.live.watch")
+    await("#sim-controls details .badge.dev")
+    page.waitForTimeout(800.0)
+    assertTrue(
+      page.evaluate("!!document.querySelector('#sim-controls canvas.rc[data-kept]')") == true,
+      "the phone's panel was loaded again when the watch joined",
+    )
     controls.close()
     runtime.answers.remove("controls")
   }

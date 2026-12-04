@@ -259,6 +259,17 @@ internal data class SimulatorAppSummaryV1(
   val repository: String? = null,
   /** Whether this caller may download its APKs ([SimulatorAppConfig.download]). */
   val downloadable: Boolean = false,
+  /** The live pull request builds of it this caller may list, newest first: the version menu's. */
+  val builds: List<SimulatorAppBuildV1> = emptyList(),
+)
+
+/** A pull request build of an app, offered beside its releases; its page is [path]. */
+@Serializable
+internal data class SimulatorAppBuildV1(
+  val buildId: String,
+  val pr: Int? = null,
+  val sha: String? = null,
+  val path: String,
 )
 
 @Serializable
@@ -627,24 +638,64 @@ internal fun Route.installSimulatorRoutes(
 
   // --- Anyone: what is offered ---------------------------------------------------------------
 
-  get("$SIMULATOR_API/status") {
+  fun serviceStatus(): SimulatorServiceStatusV1 {
     val availability = if (enabled) sessions.runtime.availability() else null
     val unavailable = availability as? SimulatorRuntime.Availability.Unavailable
-    call.json(
-      HttpStatusCode.OK,
-      SIM_JSON.encodeToString(
-        SimulatorServiceStatusV1.serializer(),
-        SimulatorServiceStatusV1(
-          enabled = enabled,
-          available = availability == SimulatorRuntime.Availability.Ready,
-          code = if (!enabled) SIMULATOR_DISABLED else unavailable?.code,
-          reason = if (!enabled) "this server does not run the simulator" else unavailable?.reason,
-          maxSessions = sessions.maxSessions,
-          activeSessions = sessions.all().count { it.stage.holdsMemory },
-        ),
-      ),
+    return SimulatorServiceStatusV1(
+      enabled = enabled,
+      available = availability == SimulatorRuntime.Availability.Ready,
+      code = if (!enabled) SIMULATOR_DISABLED else unavailable?.code,
+      reason = if (!enabled) "this server does not run the simulator" else unavailable?.reason,
+      maxSessions = sessions.maxSessions,
+      activeSessions = sessions.all().count { it.stage.holdsMemory },
     )
   }
+
+  get("$SIMULATOR_API/status") {
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(SimulatorServiceStatusV1.serializer(), serviceStatus()),
+    )
+  }
+
+  // The whole service's health, for a person (`/status`) and a monitor (`/status.json`), like the
+  // preview server's: nothing in it names an app, a session or a visitor.
+  suspend fun status(): SimulatorStatusV1 {
+    val simulatorStatus = withContext(Dispatchers.IO) { serviceStatus() }
+    val live = sessions.all().filterNot { it.stage.ended }
+    return SimulatorStatusV1(
+      version = SimulatorServiceInfo.version,
+      status =
+        when {
+          !simulatorStatus.enabled -> "disabled"
+          simulatorStatus.available -> "ok"
+          else -> "degraded"
+        },
+      uptimeSeconds = SimulatorServiceInfo.uptimeSeconds,
+      simulator = simulatorStatus,
+      sessions =
+        SimulatorStage.entries
+          .associate { stage -> stage.id to live.count { it.stage == stage } }
+          .filterValues { it > 0 },
+      sdks = if (enabled) withContext(Dispatchers.IO) { sessions.runtime.sdks() } else emptyList(),
+      jvm = SimulatorJvmStatusV1.now(),
+    )
+  }
+
+  get("/status.json") {
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    call.json(HttpStatusCode.OK, SIM_JSON.encodeToString(SimulatorStatusV1.serializer(), status()))
+  }
+
+  get("/status") {
+    call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    call.respondText(
+      page("Server status", simulatorStatusBody(status())),
+      ContentType.Text.Html,
+    )
+  }
+
+  get("/version") { call.respondText(SimulatorServiceInfo.version + "\n", ContentType.Text.Plain) }
 
   /** The apps the operator, or a signed-in caller ([signedIn]), could start. */
   suspend fun startable(operator: Boolean, signedIn: Boolean): List<SimulatorAppV1> =
@@ -652,14 +703,31 @@ internal fun Route.installSimulatorRoutes(
       .filter { it.modes.isNotEmpty() }
       .filter { operator || (signedIn && it.config.access == SimulatorAppConfig.ACCESS_SIGNED_IN) }
 
+  /**
+   * The live pull request builds the operator, or the signed-in [login], may list, and whose page
+   * (`/b/{id}`) the browser can then open: that page knows the operator only by the admin header,
+   * which a page's navigation does not send, so it admits by the link or by [login] alone.
+   */
+  suspend fun listableBuilds(operator: Boolean, login: String?): List<SimulatorBuildRecord> {
+    val store = simulator.builds
+    if (!enabled || store == null || (!operator && login == null)) return emptyList()
+    return withContext(Dispatchers.IO) {
+      store.listLiveBuilds().filter {
+        store.canList(it, login, operator) && store.canView(it, login, isOperator = false)
+      }
+    }
+  }
+
   get("$SIMULATOR_API/apps") {
     val operator = isOperator(call)
-    val apps = startable(operator, signedIn = !operator && signedInActor(call) != null)
+    val actor = signedInActor(call)
+    val apps = startable(operator, signedIn = !operator && actor != null)
+    val builds = listableBuilds(operator, login = actor?.substringAfter(':'))
     call.json(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
         kotlinx.serialization.builtins.ListSerializer(SimulatorAppSummaryV1.serializer()),
-        apps.map { summary(it, operator) },
+        apps.map { app -> summary(app, operator, buildsOf(app, apps, builds)) },
       ),
     )
   }
@@ -1098,12 +1166,6 @@ internal fun Route.installSimulatorRoutes(
     val actor = account?.let { "github:${it.login}" }
     val login = account?.login
     val apps = if (enabled) startable(operator, signedIn = actor != null).map(::summary) else null
-    val visibleBuilds =
-      if (enabled && simulator.builds != null && (operator || login != null)) {
-        withContext(Dispatchers.IO) {
-          simulator.builds.listLiveBuilds().filter { simulator.builds.canList(it, login, operator) }
-        }
-      } else emptyList()
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
     val shots =
       apps?.associate { a -> a.appId to (simulator.startupShots?.taken(a.appId) ?: emptyMap()) }
@@ -1112,7 +1174,7 @@ internal fun Route.installSimulatorRoutes(
     call.respondText(
       page(
         "Android simulator",
-        simulatorIndexBody(login, apps, signIn, visibleBuilds, shots, guest),
+        simulatorIndexBody(login, apps, signIn, shots, guest),
       ),
       ContentType.Text.Html,
     )
@@ -1205,7 +1267,36 @@ internal fun embedPolicy(origins: List<String>): String =
     )
     .joinToString("; ")
 
-private fun summary(app: SimulatorAppV1, operator: Boolean = false) =
+/**
+ * The [builds] that are of [app]: of its repository, and, where that repository has several of
+ * [apps], installing one of its packages. A build none of them claims by package is offered on
+ * each.
+ */
+internal fun buildsOf(
+  app: SimulatorAppV1,
+  apps: List<SimulatorAppV1>,
+  builds: List<SimulatorBuildRecord>,
+): List<SimulatorBuildRecord> {
+  val repository = app.repository() ?: return emptyList()
+  val siblings = apps.filter { it.repository().equals(repository, ignoreCase = true) }
+  fun packages(a: SimulatorAppV1) = a.apks.map { it.packageName }.toSet()
+  return builds.filter { build ->
+    build.project.equals(repository, ignoreCase = true) &&
+      run {
+        val built = build.apks.map { it.packageName }.toSet()
+        val claimed = siblings.filter { (packages(it) intersect built).isNotEmpty() }
+        claimed.isEmpty() || app in claimed
+      }
+  }
+}
+
+private fun SimulatorAppV1.repository(): String? = config.repository ?: config.release?.repository
+
+private fun summary(
+  app: SimulatorAppV1,
+  operator: Boolean = false,
+  builds: List<SimulatorBuildRecord> = emptyList(),
+) =
   SimulatorAppSummaryV1(
     appId = app.appId,
     label = app.config.label ?: app.appId,
@@ -1215,8 +1306,12 @@ private fun summary(app: SimulatorAppV1, operator: Boolean = false) =
     embeddable = app.config.embed.enabled,
     version = app.apks.firstNotNullOfOrNull { it.version },
     versions = app.versions.map { it.version },
-    repository = app.config.repository ?: app.config.release?.repository,
+    repository = app.repository(),
     downloadable = operator || app.config.download,
+    builds =
+      builds.map {
+        SimulatorAppBuildV1(it.buildId, pr = it.pr, sha = it.shortSha(), path = "/b/${it.buildId}")
+      },
   )
 
 /**

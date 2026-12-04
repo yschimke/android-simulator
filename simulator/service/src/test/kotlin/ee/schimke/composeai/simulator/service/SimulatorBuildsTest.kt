@@ -580,6 +580,31 @@ class SimulatorBuildsTest {
         )
       }
     assertEquals(HttpStatusCode.OK, regResp.status)
+    // The repository's app, which signed-in visitors may run: its version menu offers the builds
+    // each may list.
+    val appResp =
+      client.put("/admin/simulator/apps/cadence") {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        contentType(ContentType.Application.Json)
+        setBody("""{"label":"Cadence","repository":"yschimke/cadence","access":"signed-in"}""")
+      }
+    assertEquals(HttpStatusCode.OK, appResp.status, appResp.bodyAsText())
+    val apkResp =
+      client.put("/admin/simulator/apps/cadence/apks/phone") {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        setBody(SimulatorFixtures.phoneApk("ee.schimke.cadence"))
+      }
+    assertEquals(HttpStatusCode.OK, apkResp.status, apkResp.bodyAsText())
+    suspend fun menuBuilds(user: String): List<String> =
+      Json.parseToJsonElement(
+          client.get("$SIMULATOR_API/apps") { header("X-Test-User", user) }.bodyAsText(),
+        )
+        .jsonArray
+        .single { it.jsonObject["appId"]!!.jsonPrimitive.content == "cadence" }
+        .jsonObject["builds"]
+        ?.jsonArray
+        .orEmpty()
+        .map { it.jsonObject["buildId"]!!.jsonPrimitive.content }
 
     val createResp =
       client.post(
@@ -609,7 +634,8 @@ class SimulatorBuildsTest {
         .status,
     )
 
-    // Discovery routes (GET /api/sim/v1/builds and GET /) hide link-only builds from accounts
+    // Discovery routes (GET /api/sim/v1/builds and the app's version menu) hide link-only builds
+    // from accounts
     // without publisher authorization (including READ, which GitHub returns for public repos).
     for (unauthorized in listOf("outsider", "reader", "reviewer")) {
       val apiList = client.get("/api/sim/v1/builds") { header("X-Test-User", unauthorized) }
@@ -619,10 +645,10 @@ class SimulatorBuildsTest {
         Json.parseToJsonElement(apiList.bodyAsText()).jsonArray.size,
         "$unauthorized must not discover link-only builds via /api/sim/v1/builds",
       )
-      val indexHtml = client.get("/") { header("X-Test-User", unauthorized) }.bodyAsText()
-      assertTrue(
-        !indexHtml.contains(buildId),
-        "$unauthorized must not discover link-only builds via GET /",
+      assertEquals(
+        emptyList(),
+        menuBuilds(unauthorized),
+        "$unauthorized must not discover link-only builds via the app's version menu",
       )
     }
 
@@ -631,12 +657,41 @@ class SimulatorBuildsTest {
       val apiList = client.get("/api/sim/v1/builds") { header("X-Test-User", authorized) }
       assertEquals(HttpStatusCode.OK, apiList.status)
       assertEquals(1, Json.parseToJsonElement(apiList.bodyAsText()).jsonArray.size)
+      assertEquals(listOf(buildId), menuBuilds(authorized))
+      // The index lists apps only: builds are offered in their app's version menu.
       val indexHtml = client.get("/") { header("X-Test-User", authorized) }.bodyAsText()
-      assertTrue(indexHtml.contains(buildId))
+      assertTrue(!indexHtml.contains(buildId))
     }
+    // The operator, by the admin header alone, is offered the link build: its page opens by the
+    // link. A build that only signed-in writers can open is not offered there, as its page
+    // would refuse a browser that the header does not follow; a maintainer signed in is offered it.
+    val restricted =
+      client.post(
+        "/api/sim/v1/builds?project=yschimke/cadence&pr=8&headSha=$headSha&visibility=write",
+      ) {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        setBody(SimulatorFixtures.phoneApk("ee.schimke.cadence"))
+      }
+    assertEquals(HttpStatusCode.Created, restricted.status, restricted.bodyAsText())
+    val restrictedId =
+      Json.parseToJsonElement(restricted.bodyAsText()).jsonObject["buildId"]!!.jsonPrimitive.content
+    val operatorMenu =
+      Json.parseToJsonElement(
+          client
+            .get("$SIMULATOR_API/apps") { header(SIMULATOR_ADMIN_HEADER, adminToken) }
+            .bodyAsText(),
+        )
+        .jsonArray
+        .single { it.jsonObject["appId"]!!.jsonPrimitive.content == "cadence" }
+        .jsonObject["builds"]!!
+        .jsonArray
+        .map { it.jsonObject["buildId"]!!.jsonPrimitive.content }
+    assertEquals(listOf(buildId), operatorMenu)
+    assertTrue(restrictedId in menuBuilds("maintainer"))
+
     val opList = client.get("/api/sim/v1/builds") { header(SIMULATOR_ADMIN_HEADER, adminToken) }
     assertEquals(HttpStatusCode.OK, opList.status)
-    assertEquals(1, Json.parseToJsonElement(opList.bodyAsText()).jsonArray.size)
+    assertEquals(2, Json.parseToJsonElement(opList.bodyAsText()).jsonArray.size)
 
     simulator.close()
   }

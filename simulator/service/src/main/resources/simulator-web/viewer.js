@@ -398,21 +398,63 @@
   }
 
 
-  // The app's releases, newest first; the first is what runs when none is asked for.
-  function setVersions(versions) {
+  // The app's releases, newest first (the first is what runs when none is asked for), then its pull
+  // request builds the visitor may run, each of which opens its own page. On a build's page
+  // (`cfg.appId` is `build:<id>`) that build is chosen, and a release opens the app's page.
+  const thisBuild = cfg.appId.startsWith('build:') ? cfg.appId.slice(6) : null;
+  let versionMenu = { versions: [], builds: [], appId: null };
+  function setVersions(versions, builds, appId) {
+    versionMenu = { versions, builds: builds || [], appId: appId || null };
     const sel = $('sim-version'); const was = sel.value; sel.innerHTML = '';
-    versions.forEach((v, i) => { const o = document.createElement('option'); o.value = v; o.textContent = i ? v : v + ' (latest)'; sel.appendChild(o); });
-    const wanted = was || params.get('version'); if (wanted && versions.includes(wanted)) sel.value = wanted;
-    $('sim-version-wrap').hidden = versions.length < 2;
+    const option = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); };
+    versions.forEach((v, i) => option(sel, v, i ? v : v + ' (latest)'));
+    // An app of uploaded APKs has no releases: what it runs is its current upload.
+    if (!versions.length && versionMenu.builds.length) option(sel, '', 'Current upload');
+    if (versionMenu.builds.length) {
+      const group = document.createElement('optgroup'); group.label = 'Pull requests';
+      versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : 'Build') + (b.sha ? ' (' + b.sha + ')' : '')));
+      sel.appendChild(group);
+    }
+    const values = Array.from(sel.options).map((o) => o.value);
+    const wanted = thisBuild ? 'build:' + thisBuild : (was || params.get('version'));
+    if (wanted && values.includes(wanted)) sel.value = wanted;
+    $('sim-version-wrap').hidden = values.length < 2;
+  }
+  $('sim-version').addEventListener('change', (e) => {
+    const v = e.target.value;
+    if (v.startsWith('build:')) {
+      const b = versionMenu.builds.find((x) => 'build:' + x.buildId === v);
+      if (b && b.buildId !== thisBuild) location.assign(b.path);
+    } else if (thisBuild && versionMenu.appId) {
+      location.assign('/simulator/' + encodeURIComponent(versionMenu.appId) + (v ? '?version=' + encodeURIComponent(v) : ''));
+    }
+  });
+  // The version the start asks for: none on a build's page, which runs that build.
+  function chosenVersion() {
+    const v = $('sim-version').value;
+    if (thisBuild || v.startsWith('build:')) return undefined;
+    return v || params.get('version') || undefined;
   }
 
   async function discover() {
-    if (cfg.modes.length) { setModes(cfg.modes); setVersions(cfg.versions || []); return; }
+    if (cfg.modes.length) {
+      setModes(cfg.modes); setVersions(cfg.versions || []);
+      if (thisBuild && !cfg.embed) {
+        // The app this build is of, if the visitor may run it: its releases and other builds.
+        try {
+          const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
+          const apps = r.ok ? await r.json() : [];
+          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild));
+          if (app && !session) setVersions(app.versions || [], app.builds, app.appId);
+        } catch (_) {}
+      }
+      return;
+    }
     try {
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || []); }
+      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
     } catch (_) {}
   }
 
@@ -423,7 +465,7 @@
     const devices = startBody();
     const mode = devices ? undefined : ($('sim-mode').value || params.get('mode') || undefined);
     renderPlan();
-    const version = $('sim-version').value || params.get('version') || undefined;
+    const version = chosenVersion();
     let r;
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
@@ -638,7 +680,8 @@
   // The panels the app has used this session, by key: kept when a new lane reloads the panels (a
   // device joining), forgotten when the session ends.
   const usedPanels = new Set();
-  function controlsReset(sessionEnded) { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  let controlsGen = 0;
+  function controlsReset(sessionEnded) { controlsGen++; panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; }
   const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
   function placePanel(e) {
     const shown = onPage(e);
@@ -733,13 +776,39 @@
     })();
   }
   window.addEventListener('resize', () => panels.forEach(fit));
+  // A new lane (a paired session's watch joining, a device's commands changing as it boots) lists
+  // each device's panels again and updates the page in place: a panel still offered keeps its
+  // player and is not loaded again; only panels of a device that left, or that it no longer offers,
+  // are taken off. A newer lane's listing supersedes an older one still in flight.
+  // With several devices, each panel's summary names its device: added to panels already shown
+  // when a second device joins.
+  function labelDevice(sum, device) {
+    if (sum.querySelector('.badge.dev')) return;
+    const on = document.createElement('span'); on.className = 'badge dev'; on.textContent = device;
+    const unpin = sum.querySelector('.unpin'); sum.insertBefore(on, unpin);
+  }
+  function dropPanel(key) {
+    const e = panels.get(key); if (!e) return;
+    e.gen++;
+    try { e.player && e.player.destroy(); } catch (_) {}
+    e.det.remove(); panels.delete(key);
+  }
   async function loadControls(m) {
-    controlsReset();
-    if (!m.commands || m.commands.indexOf('controls') < 0) return;
-    for (const d of m.devices) {
-      const r = await command('controls', { op: 'list' }, d.device);
-      if (r && r.ok && r.result && Array.isArray(r.result.panels)) r.result.panels.forEach((p) => showPanel(d.device, p));
+    const gen = ++controlsGen;
+    const devices = m.commands && m.commands.indexOf('controls') >= 0 ? m.devices.map((d) => d.device) : [];
+    Array.from(panels.values()).filter((e) => devices.indexOf(e.device) < 0).forEach((e) => dropPanel(e.key));
+    if (m.devices.length > 1) panels.forEach((e) => labelDevice(e.det.querySelector('summary'), e.device));
+    for (const device of devices) {
+      const r = await command('controls', { op: 'list' }, device);
+      if (gen !== controlsGen) return;
+      if (!r || !r.ok || !r.result || !Array.isArray(r.result.panels)) continue;
+      const listed = new Set(r.result.panels.filter((p) => p && p.id).map((p) => device + '/' + p.id));
+      Array.from(panels.values()).filter((e) => e.device === device && !listed.has(e.key)).forEach((e) => dropPanel(e.key));
+      r.result.panels.forEach((p) => showPanel(device, p));
     }
+    if (gen !== controlsGen) return;
+    if (!panels.size) $('sim-controls').hidden = true;
+    controlsBar();
   }
   // Each panel is a Remote Compose document that draws the whole panel, played by rc-players'
   // TypeScript player: the plugin's own, or one written from its controls. The simulator's values
@@ -882,7 +951,7 @@
       const title = document.createElement('strong'); title.textContent = p.title || p.id;
       const badge = document.createElement('span'); badge.className = 'badge';
       sum.append(title, badge);
-      if (lane && lane.devices && lane.devices.length > 1) { const on = document.createElement('span'); on.className = 'badge'; on.textContent = device; sum.appendChild(on); }
+      if (lane && lane.devices && lane.devices.length > 1) labelDevice(sum, device);
       const unpin = document.createElement('button'); unpin.type = 'button'; unpin.className = 'unpin'; unpin.textContent = '×';
       unpin.title = 'Remove this panel'; unpin.setAttribute('aria-label', 'Remove ' + (p.title || p.id)); unpin.hidden = true;
       unpin.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); removePanel(k); });
@@ -1286,7 +1355,7 @@
     lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
-    setVersions(Array.from($('sim-version').options).map((o) => o.value));
+    setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });

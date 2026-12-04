@@ -366,6 +366,18 @@ hibernation, many more can be *open*: the budget bounds the running ones, and an
 hibernated session's bookkeeping until touched. A popular public instance should size memory for its
 concurrently *active* users and let hibernation absorb the rest, at the cost of a ~6–9 s wake.
 
+**Pull request builds** stay off the index: each is offered in its app's version menu, under
+"Pull requests", to whoever may list it. A build belongs to the apps of its repository that install
+one of its packages, or to every app of that repository when none does (a debug build's suffixed
+package). Choosing one opens its page (`/b/{id}`), whose menu leads back to the app's releases.
+
+**Status**: `GET /status` is the service's health for a person, `GET /status.json`
+(`android-simulator/status/v1`) the same for a monitor: version, `ok` / `degraded` / `disabled`,
+uptime, the simulator's availability and session counts by stage, the API levels offered and the
+JVM's heap, threads and GC. Neither names an app, a session or a visitor. `GET /version` is the
+version alone and `GET /healthz` answers `ok`. Every page's footer shows the version, linked to its
+release, and the status page.
+
 **Startup screens on the index** are each app's first settled frame (`startup-shots/` in the state
 directory), taken from a session's first minute. Visitors' sessions supply them, and so does
 `SimulatorStartupShotFiller`: shortly after start, when an app's APKs change, and every

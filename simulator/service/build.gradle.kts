@@ -21,6 +21,11 @@ plugins {
   application
 }
 
+// The pages' footer and `/api/status` report this as the service's version.
+tasks.named<Jar>("jar") {
+  manifest { attributes("Implementation-Version" to project.version.toString()) }
+}
+
 application {
   mainClass.set("ee.schimke.composeai.simulator.service.SimulatorServiceMainKt")
   applicationName = "simulator-service"

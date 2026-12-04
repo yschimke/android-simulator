@@ -815,6 +815,72 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `status reports the service's health as a page and as JSON, and every page has a footer`() {
+    start()
+    val json = json(call("/status.json").second)
+    assertEquals("android-simulator/status/v1", json["schema"]!!.jsonPrimitive.content)
+    assertEquals(SimulatorServiceInfo.version, json["version"]!!.jsonPrimitive.content)
+    assertTrue(json["status"]!!.jsonPrimitive.content in setOf("ok", "degraded"))
+    assertEquals(4, json["simulator"]!!.jsonObject["maxSessions"]!!.jsonPrimitive.content.toInt())
+    assertTrue(json["jvm"]!!.jsonObject["heapUsedBytes"]!!.jsonPrimitive.content.toLong() > 0)
+    val (code, page) = call("/status")
+    assertEquals(200, code)
+    assertContains(page, "Server status")
+    assertContains(page, """<a href="/status.json">""")
+    assertEquals(SimulatorServiceInfo.version, call("/version").second.trim())
+    // The footer: on the index and on the status page itself.
+    for (path in listOf("/", "/status")) {
+      assertContains(call(path).second, """<footer class="sim-footer muted">Android simulator """)
+      assertContains(call(path).second, """<a href="/status">Status</a></footer>""")
+    }
+  }
+
+  @Test
+  fun `the status says disabled when the simulator is off`() {
+    start(enabled = false)
+    assertEquals("disabled", json(call("/status.json").second)["status"]!!.jsonPrimitive.content)
+  }
+
+  @Test
+  fun `a pull request build is offered on the apps it builds, by repository and package`() {
+    fun app(id: String, repo: String?, pkg: String) =
+      SimulatorAppV1(
+        appId = id,
+        config = SimulatorAppConfig(repository = repo),
+        apks = listOf(SimulatorApkV1("phone", pkg, "0".repeat(64), 1, 0)),
+        modes = listOf("phone"),
+      )
+    fun build(id: String, project: String, vararg pkgs: String) =
+      SimulatorBuildRecord(
+        buildId = id,
+        project = project,
+        pr = 7,
+        publisher = "someone",
+        visibility = "collaborators",
+        createdAtEpochMillis = 0,
+        expiresAtEpochMillis = 1,
+        apks = pkgs.map { SimulatorApkV1("phone", it, "0".repeat(64), 1, 0) },
+        archiveSha256 = "0".repeat(64),
+      )
+    val mobile = app("mobile", "o/r", "ee.example.mobile")
+    val wear = app("wear", "O/R", "ee.example.wear")
+    val other = app("other", "o/other", "ee.example.mobile")
+    val loose = app("loose", null, "ee.example.mobile")
+    val apps = listOf(mobile, wear, other, loose)
+    val builds =
+      listOf(
+        build("m", "o/r", "ee.example.mobile"),
+        build("w", "o/r", "ee.example.wear"),
+        build("debug", "o/r", "ee.example.mobile.debug"),
+        build("x", "o/elsewhere", "ee.example.mobile"),
+      )
+    assertEquals(listOf("m", "debug"), buildsOf(mobile, apps, builds).map { it.buildId })
+    assertEquals(listOf("w", "debug"), buildsOf(wear, apps, builds).map { it.buildId })
+    assertEquals(emptyList(), buildsOf(other, apps, builds).map { it.buildId })
+    assertEquals(emptyList(), buildsOf(loose, apps, builds).map { it.buildId })
+  }
+
+  @Test
   fun `the index says when the simulator is off`() {
     start(enabled = false)
     assertContains(call("/").second, "This server does not run the simulator.")

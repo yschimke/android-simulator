@@ -138,3 +138,15 @@ body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!importa
 .fs-nav[hidden]{display:none}.fs-nav.dim{opacity:.25}
 .fs-nav button{background:none;border:0;color:#fff;font-size:16px;line-height:1;padding:7px 14px}
 .details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.details code{font-size:11px}
+/* Every page's footer: the service's version and its status page. Not in an embed or full screen. */
+.sim-footer{max-width:1100px;margin:24px auto 0;padding:12px 16px;border-top:1px solid var(--edge);text-align:center}
+.sim-footer a{color:inherit}
+body:has(.sim.embed) .sim-footer,body.fs .sim-footer{display:none}
+/* /status */
+.status .badge{border:1px solid var(--edge);border-radius:999px;padding:2px 10px;font-size:12px}
+.status .badge.ok{color:#1e8e3e;border-color:currentColor}.status .badge.warn{color:#b06000;border-color:currentColor}
+.status .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:12px}
+.status .stat{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
+.status .stat .key{color:var(--muted);font-size:12px}.status .stat .val{font-size:15px;margin-top:2px}
+.status .meter{height:6px;border-radius:3px;background:var(--edge);margin-top:8px;overflow:hidden}
+.status .meter span{display:block;height:100%;background:var(--accent)}
