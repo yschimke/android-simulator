@@ -54,6 +54,9 @@ public final class SoLoaderHost {
    */
   private static final Set<String> ALL_INITIALIZED = new HashSet<>();
 
+  /** Logical names whose initializer is running now, left out of the sweep. Guarded by LOADED. */
+  private static final Set<String> RUNNING = new HashSet<>();
+
   private SoLoaderHost() {}
 
   /** Forgets which merged names have run. For tests. */
@@ -61,6 +64,7 @@ public final class SoLoaderHost {
     synchronized (LOADED) {
       INITIALIZED.clear();
       ALL_INITIALIZED.clear();
+      RUNNING.clear();
     }
   }
 
@@ -93,7 +97,7 @@ public final class SoLoaderHost {
         // touch of it ({@link #mergedNames} says why).
         if (ALL_INITIALIZED.add(mapped)) {
           for (String name : mergedNames(mapping, map, mapped)) {
-            if (INITIALIZED.contains(name)) continue;
+            if (INITIALIZED.contains(name) || RUNNING.contains(name)) continue;
             try {
               initialize(mapping, onLoad, name);
             } catch (LinkageError | RuntimeException e) {
@@ -109,7 +113,12 @@ public final class SoLoaderHost {
   }
 
   private static void initialize(Object mapping, Method onLoad, String name) {
-    call(onLoad, mapping, name);
+    boolean outermost = RUNNING.add(name);
+    try {
+      call(onLoad, mapping, name);
+    } finally {
+      if (outermost) RUNNING.remove(name);
+    }
     INITIALIZED.add(name);
   }
 
