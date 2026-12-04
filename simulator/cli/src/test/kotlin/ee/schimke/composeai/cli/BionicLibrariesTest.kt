@@ -114,7 +114,78 @@ class BionicLibrariesTest {
     )
   }
 
+  @Test
+  fun packedRelocationsBecomeAPlainTableInANewSegment() {
+    val data = packedLibrary()
+
+    val out = BionicLibraries.unpackRelocations(data)!!
+
+    val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+    // The note's header is now a read-only PT_LOAD of the table, past the other's 0x5000.
+    val note = 0x40 + 2 * 56
+    assertEquals(listOf(1, 4), listOf(buf.getInt(note), buf.getInt(note + 4)))
+    assertEquals(listOf(0x4000L, 0x8000L, 96L), listOf(8, 16, 32).map { buf.getLong(note + it) })
+    // DT_RELA at it, DT_RELASZ its size; DT_RELAENT untouched.
+    assertEquals(
+      listOf(7L, 0x8000L, 8L, 96L, 9L, 24L),
+      (0 until 6).map { buf.getLong(0x800 + it * 8) },
+    )
+    val relocations =
+      (0 until 4).map { i -> (0 until 3).map { buf.getLong(0x4000 + i * 24 + it * 8) } }
+    assertEquals(
+      listOf(
+        listOf(0x2008L, 8L, 0x100L),
+        listOf(0x2010L, 8L, 0x110L),
+        listOf(0x2018L, 8L, 0xf0L),
+        listOf(0x1f00L, (3L shl 32) or 6L, 0L),
+      ),
+      relocations,
+    )
+    assertNull(BionicLibraries.unpackRelocations(out))
+  }
+
   private companion object {
+    /**
+     * A library with a PT_LOAD of 0x5000 bytes, PT_DYNAMIC and PT_NOTE, whose dynamic section has
+     * APS2 relocations: a group of three relative ones by offset delta with addend deltas, then one
+     * GLOB_DAT of symbol 3 at a negative offset delta, without an addend.
+     */
+    fun packedLibrary(): ByteArray {
+      val buf = ByteBuffer.allocate(0x1000).order(ByteOrder.LITTLE_ENDIAN)
+      buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
+      buf.putLong(0x20, 0x40).putShort(0x36, 56).putShort(0x38, 3)
+      fun header(i: Int, type: Int, offset: Long, vaddr: Long, size: Long) {
+        val at = 0x40 + i * 56
+        buf.putInt(at, type).putLong(at + 8, offset).putLong(at + 16, vaddr)
+        buf.putLong(at + 32, size).putLong(at + 40, size)
+      }
+      header(0, 1, 0, 0, 0x5000)
+      header(1, 2, 0x800, 0x800, 64)
+      header(2, 4, 0x200, 0x200, 16)
+
+      fun sleb(v: Long): List<Int> {
+        val bytes = mutableListOf<Int>()
+        var value = v
+        while (true) {
+          val b = (value and 0x7f).toInt()
+          value = value shr 7
+          val done = (value == 0L && b and 0x40 == 0) || (value == -1L && b and 0x40 != 0)
+          bytes += if (done) b else b or 0x80
+          if (done) return bytes
+        }
+      }
+      val stream =
+        "APS2".map { it.code } +
+          listOf(4L, 0x2000L, 3L, 2L or 1L or 8L, 8L, 8L, 0x100L, 0x10L, -0x20L, 1L, 0L, -0x118L)
+            .flatMap(::sleb) +
+          sleb((3L shl 32) or 6L)
+      stream.forEachIndexed { i, b -> buf.put(0x400 + i, b.toByte()) }
+
+      listOf(0x60000011L, 0x400L, 0x60000012L, stream.size.toLong(), 9L, 24L, 0L, 0L)
+        .forEachIndexed { i, v -> buf.putLong(0x800 + i * 8, v) }
+      return buf.array()
+    }
+
     const val DYNSTR = 0x100
     const val DYNSYM = 0x200
     const val VERSYM = 0x300

@@ -120,6 +120,9 @@ public final class ApkAppLoader implements Runnable {
             .put(SQLiteMode.Mode.class, SQLiteMode.Mode.NATIVE)
             .put(Config.class, defaultConfig())
             .build();
+    // The APK's own native libraries, when the CLI readied them (BionicLibraries): loaded before
+    // the app's code, which may load one from its Application.
+    SoLoaderHost.preloadBionic();
     sandbox.getTestEnvironment().setUpApplicationState("simulator", configuration, manifest);
     manifest.getAppComponentFactory(); // Parses the APK, if setup did not: its target SDK.
 

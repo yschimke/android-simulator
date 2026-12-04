@@ -17,10 +17,10 @@ import java.util.zip.ZipFile
  * (`host-natives/bionic/build.sh <dir>`) for any APK, or turns the route off.
  *
  * [prepare] copies the stand-ins and the APK's `lib/x86_64/` libraries into a directory cached by
- * both, rewriting each library's symbol versions ([rewrite]) so that what the stand-in `libc.so`
- * defines binds to it and the rest to glibc. The simulator gets the directory as its
- * `java.library.path` and as [PROPERTY], which has `SoLoaderHost` load every library in it
- * `RTLD_DEEPBIND` and in dependency order.
+ * both, unpacking Android packed relocations ([unpackRelocations]) and rewriting each library's
+ * symbol versions ([rewrite]) so that what the stand-in `libc.so` defines binds to it and the rest
+ * to glibc. The simulator gets the directory as its `java.library.path` and as [PROPERTY], which
+ * has `SoLoaderHost` load every library in it `RTLD_DEEPBIND` and in dependency order.
  */
 object BionicLibraries {
   /**
@@ -39,7 +39,7 @@ object BionicLibraries {
   const val PROPERTY = "composeai.simulator.bionic.dir"
 
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
-  internal const val STAMP = "bionic-1"
+  internal const val STAMP = "bionic-2"
 
   private const val ABI_DIR = "lib/x86_64/"
   private const val SHT_DYNSYM = 11
@@ -47,6 +47,15 @@ object BionicLibraries {
   private const val SHT_GNU_VERSYM = 0x6FFFFFFF
   private const val VER_FLG_WEAK = 0x2
   private const val VER_NDX_GLOBAL = 1
+  private const val PT_LOAD = 1
+  private const val PT_DYNAMIC = 2
+  private const val PT_NOTE = 4
+  private const val PF_R = 4
+  private const val DT_RELA = 7L
+  private const val DT_RELASZ = 8L
+  private const val DT_RELAENT = 9L
+  private const val DT_ANDROID_RELA = 0x60000011L
+  private const val DT_ANDROID_RELASZ = 0x60000012L
   private val BIONIC = setOf("libc.so", "libm.so", "libdl.so")
 
   /** The glibc libraries an import that the shim does not define must be found in. */
@@ -127,10 +136,18 @@ object BionicLibraries {
         val glibc = glibcSymbols()
         val missing = sortedSetOf<String>()
         for (entry in libraries) {
-          val data = zip.getInputStream(entry).use { it.readBytes() }
+          val name = entry.name.removePrefix(ABI_DIR)
+          val packed = zip.getInputStream(entry).use { it.readBytes() }
+          val data =
+            try {
+              unpackRelocations(packed) ?: packed
+            } catch (e: IllegalStateException) {
+              log("bionic: $name: ${e.message}; it loads with its relocations unapplied")
+              packed
+            }
           val result = rewrite(data, keep)
           if (glibc != null) missing += result.cleared.filter { it !in glibc }
-          File(work, entry.name.removePrefix(ABI_DIR)).writeBytes(data)
+          File(work, name).writeBytes(data)
         }
         if (missing.isNotEmpty()) {
           log(
@@ -221,6 +238,102 @@ object BionicLibraries {
       }
     }
     return Rewrite(cleared, kept)
+  }
+
+  /**
+   * [data] with its Android packed relocations (`DT_ANDROID_RELA`, "APS2", which glibc's linker
+   * ignores) written out as a plain `DT_RELA` table, or null when it has none. The table is
+   * appended to the file in a new read-only `PT_LOAD`, made from the library's `PT_NOTE` header
+   * (which only carries build notes), and the two Android tags become `DT_RELA` and `DT_RELASZ`.
+   */
+  internal fun unpackRelocations(data: ByteArray): ByteArray? {
+    val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    val phoff = buf.getLong(0x20).toInt()
+    val phentsize = buf.getShort(0x36).toInt() and 0xffff
+    val headers = (0 until (buf.getShort(0x38).toInt() and 0xffff)).map { phoff + it * phentsize }
+    val loads = headers.filter { buf.getInt(it) == PT_LOAD }
+    fun fileOffset(vaddr: Long): Int {
+      val load =
+        loads.firstOrNull {
+          vaddr >= buf.getLong(it + 16) && vaddr < buf.getLong(it + 16) + buf.getLong(it + 32)
+        } ?: error("packed relocations at ${vaddr.toString(16)} are outside the file")
+      return (buf.getLong(load + 8) + vaddr - buf.getLong(load + 16)).toInt()
+    }
+    val dynamic = headers.firstOrNull { buf.getInt(it) == PT_DYNAMIC } ?: return null
+    val tags = HashMap<Long, Int>() // tag -> its entry's file offset
+    var at = buf.getLong(dynamic + 8).toInt()
+    while (buf.getLong(at) != 0L) {
+      tags.putIfAbsent(buf.getLong(at), at)
+      at += 16
+    }
+    val packed = tags[DT_ANDROID_RELA] ?: return null
+    val packedSize = tags[DT_ANDROID_RELASZ] ?: error("DT_ANDROID_RELA without its size")
+    if (DT_RELA in tags) error("both DT_RELA and DT_ANDROID_RELA")
+    if (DT_RELAENT !in tags) error("no DT_RELAENT")
+    // glibc sizes the mapping from the last PT_LOAD in the header table, so the new one, which maps
+    // past every other, must come after them.
+    val note =
+      headers.lastOrNull { buf.getInt(it) == PT_NOTE }?.takeIf { it > loads.last() }
+        ?: error("no PT_NOTE after the PT_LOADs to carry the relocations")
+
+    var p = fileOffset(buf.getLong(packed + 8))
+    val end = p + buf.getLong(packedSize + 8).toInt()
+    if (String(data, p, 4, Charsets.US_ASCII) != "APS2") error("packed relocations are not APS2")
+    p += 4
+    fun sleb(): Long {
+      var result = 0L
+      var shift = 0
+      var b: Int
+      do {
+        check(p < end) { "packed relocations end early" }
+        b = data[p++].toInt() and 0xff
+        result = result or ((b and 0x7f).toLong() shl shift)
+        shift += 7
+      } while (b and 0x80 != 0)
+      if (shift < 64 && b and 0x40 != 0) result = result or (-1L shl shift)
+      return result
+    }
+    val count = sleb().toInt()
+    var offset = sleb()
+    var info = 0L
+    var addend = 0L
+    val table = ByteBuffer.allocate(count * 24).order(ByteOrder.LITTLE_ENDIAN)
+    while (table.hasRemaining()) {
+      val size = sleb().toInt()
+      val flags = sleb().toInt()
+      val byOffsetDelta = flags and 2 != 0
+      val byInfo = flags and 1 != 0
+      val byAddend = flags and 4 != 0
+      val hasAddend = flags and 8 != 0
+      val delta = if (byOffsetDelta) sleb() else 0L
+      if (byInfo) info = sleb()
+      if (hasAddend && byAddend) addend += sleb() else if (!hasAddend) addend = 0
+      check(size > 0 && size * 24 <= table.remaining()) { "a packed relocation group overruns" }
+      repeat(size) {
+        offset += if (byOffsetDelta) delta else sleb()
+        if (!byInfo) info = sleb()
+        if (hasAddend && !byAddend) addend += sleb()
+        table.putLong(offset).putLong(info).putLong(addend)
+      }
+    }
+
+    val align = 0x4000L
+    fun alignUp(v: Long) = (v + align - 1) / align * align
+    val tableOffset = alignUp(data.size.toLong())
+    val tableAddress = alignUp(loads.maxOf { buf.getLong(it + 16) + buf.getLong(it + 40) })
+    val out = data.copyOf((tableOffset + table.capacity()).toInt())
+    System.arraycopy(table.array(), 0, out, tableOffset.toInt(), table.capacity())
+    ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).apply {
+      putInt(note, PT_LOAD).putInt(note + 4, PF_R)
+      putLong(note + 8, tableOffset)
+        .putLong(note + 16, tableAddress)
+        .putLong(note + 24, tableAddress)
+      putLong(note + 32, table.capacity().toLong()).putLong(note + 40, table.capacity().toLong())
+      putLong(note + 48, align)
+      putLong(packed, DT_RELA).putLong(packed + 8, tableAddress)
+      putLong(packedSize, DT_RELASZ).putLong(packedSize + 8, table.capacity().toLong())
+    }
+    return out
   }
 
   /** The names an ELF shared object defines (its exports). */

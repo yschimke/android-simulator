@@ -21,7 +21,8 @@ An x86_64 Android library is an x86_64 ELF shared object. glibc's own dynamic li
 once its imports resolve. In LNReader's 30 libraries:
 
 - Relocations are plain `RELA`, of four types (`RELATIVE`, `64`, `GLOB_DAT`, `JUMP_SLOT`).
-  There are no Android packed relocations, no `RELR` and no ELF TLS.
+  There is no `RELR` and no ELF TLS. Some other APKs' libraries pack them (Android's APS2,
+  below).
 - They import about 330 symbols from bionic, at version `LIBC` (a few at `LIBC_N`). glibc has
   all but 30 of them. The 30 are:
   - platform APIs: `__android_log_*`, `AAsset*`, `ATrace_*`, `AndroidBitmap_*`;
@@ -39,7 +40,14 @@ once its imports resolve. In LNReader's 30 libraries:
    - An import the shim defines is pointed at the `LIBC` need, so it binds to the shim.
    - Every version need on `libc.so`, `libm.so` and `libdl.so` is made weak, so versions the
      shim does not define (`LIBC_N` and others) are not an error.
-2. **`build.sh`** builds stand-ins for the libraries Android links against:
+2. **`BionicLibraries.unpackRelocations`** handles Android packed relocations
+   (`DT_ANDROID_RELA`, "APS2"), which glibc's linker ignores. A library loaded with them
+   unapplied has null pointers wherever a relocation belonged. Expo Go's `libexpo-modules-v2.so`
+   then jumped to address 0 from its fini array at exit. The relocations are decoded into a plain
+   `RELA` table appended to the file, mapped by a new read-only `PT_LOAD` made from the
+   library's `PT_NOTE` header. The two Android tags become `DT_RELA` and `DT_RELASZ`. Of the
+   APKs we test against, Expo Go (2 of 43 libraries) and an ARCore app (5 of 7) pack them.
+3. **`build.sh`** builds stand-ins for the libraries Android links against:
    - **`libc.so`** (`libc.c`) defines, at version `LIBC`, what bionic has and glibc lacks. It
      also defines what the two lay out or number differently on x86_64:
      - `sigset_t` is 8 bytes in bionic and 128 in glibc, so `sigemptyset` and friends are
@@ -62,14 +70,15 @@ once its imports resolve. In LNReader's 30 libraries:
      finds what it needs loaded.
    - At rewrite time, an import that neither glibc nor the stand-in `libc.so` defines is logged
      with the others like it: a call to one would fail.
-3. **`RTLD_DEEPBIND`** (`bionicloader.c`):
+4. **`RTLD_DEEPBIND`** (`bionicloader.c`):
    - `libjvm.so` links GNU's libstdc++ and libgcc_s, and the `java` launcher loads it into the
      global scope, which glibc searches first.
    - Without `RTLD_DEEPBIND`, the APK's imports of the C++ runtime (`__cxa_throw`,
      `__gxx_personality_v0`) bind there. The first C++ exception then crashed inside libstdc++'s
      personality routine, which was given an LLVM libunwind context.
-   - `SoLoaderHost` loads every library `RTLD_DEEPBIND` before the first load, so each looks in
-     its own dependencies (`libc++_shared.so`) first. The stand-ins load plainly.
+   - `SoLoaderHost` loads every library `RTLD_DEEPBIND` when the app starts, before its
+     `Application` is created (`ApkAppLoader`), so each looks in its own dependencies
+     (`libc++_shared.so`) first. The stand-ins load plainly.
    - The JVM's own `System.load` afterwards finds the library loaded. It still runs `JNI_OnLoad`
      and finds `Java_` symbols.
 
@@ -88,6 +97,40 @@ The distribution builds the stand-ins with `-Pandroid-simulator.bionic=true`
 pass it. They are built against the build host's glibc, so a host with an older glibc may not
 load them.
 
+## Beyond React Native
+
+With `ANDROID_SIMULATOR_BIONIC` set to the stand-ins, an app that is not React Native takes the
+route too. Of 37 APKs we test against, 35 ship native code and 34 import nothing the stand-ins
+and glibc lack. Run with host builds off:
+
+- Now in Android, JetNews and MeshCore render as with host builds, and the process maps only the
+  readied directory's copies.
+- MeshCore's DataStore loads `libdatastore_shared_counter.so` through `System.loadLibrary` and
+  binds its four `Java_androidx_datastore_core_NativeSharedCounter_*` methods
+  (`-Xlog:library=info`). The libraries load at startup, so this works without SoLoader.
+
+## Expo Go
+
+Expo Go 58.0.6 (React Native 0.88) takes the route by default. Its `HomeActivity` is created
+and resumed. The run needed two fixes beyond the route:
+
+- **Packed relocations** (above). Without them it crashed at exit.
+- **A string constant too long for a class file**, the embedded 73,751-character kernel
+  manifest. dex2jar's own fix (`DexFix.fixTooLongStringConstant`) builds the string in
+  registers it adds, which it then types wrongly, and `Application.onCreate` failed with a
+  `VerifyError`. The converter (`ApkClassConverter.LongStrings`) now builds such a string on
+  the operand stack instead.
+
+It does not reach its home screen yet:
+
+- Firebase Sessions sends to the `Messenger` of its in-app `SessionLifecycleService` and finds
+  its binder null. The uncaught exception ends the process, and fbjni aborts during that exit.
+- Its libraries import what neither the stand-ins nor glibc define: Crashlytics'
+  `__android_log_buf_write`, `__strncpy_chk2` and `_ctype_`. `libcrashlytics-trampoline.so` is
+  an executable, which `dlopen` refuses. GL, Skia and the camera's surface helpers need
+  `libGLESv3`, EGL and `ANativeWindow`. Those libraries are not loaded, and the rest are.
+- It needs `exp.host` for its home screen's data.
+
 ## Compared with host builds
 
 |                              | APK's own libraries (this)           | Host builds (`host-natives/react-native`) |
@@ -102,8 +145,6 @@ that ships x86_64 libraries, the day it ships.
 
 ## Not done
 
-- **Apps without SoLoader.** The libraries are loaded at the first SoLoader call. An app that
-  only calls `System.loadLibrary` would need the simulator to load them at startup instead.
 - **Shim coverage.** It is what LNReader's libraries import. What another APK imports and
   neither defines is logged at launch. Behaviour that differs under the same name is not
   caught. Candidates:
@@ -115,6 +156,6 @@ that ships x86_64 libraries, the day it ships.
   - `dlopen` of a name the rewritten directory lacks.
 - **Exit.** The process still aborts at JVM shutdown (fbjni on an unattached thread), as with
   host builds.
-- **Eager loading.** Every library in the directory is loaded at the first SoLoader call.
+- **Eager loading.** Every library in the directory is loaded when the app starts.
   Loading on demand would need the converter to route `System.loadLibrary` through
   `SoLoaderHost`.
