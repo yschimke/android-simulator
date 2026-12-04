@@ -46,6 +46,9 @@ public object SimulatorJvm {
     )
 
   public const val PROPERTY_QUALIFIERS: String = "composeai.simulator.qualifiers"
+
+  /** A display preset (`--device`: `phone`, `foldable`, …), which wins over the qualifiers. */
+  public const val PROPERTY_DEVICE_PRESET: String = "composeai.simulator.device"
   public const val PROPERTY_FORM_FACTOR: String = "composeai.simulator.formFactor"
   public const val PROPERTY_CONTROL: String = "composeai.simulator.control"
   public const val PROPERTY_NETWORK: String = "composeai.simulator.network"

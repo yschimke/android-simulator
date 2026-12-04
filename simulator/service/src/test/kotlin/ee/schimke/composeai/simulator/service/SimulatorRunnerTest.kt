@@ -314,4 +314,23 @@ class SimulatorRunnerTest {
     assertEquals(emptyList(), errors.map { it.message })
     assertEquals(2, fake.launches.size)
   }
+
+  @Test
+  fun `device setups cross the wire, and the runner checks them again`() {
+    val setups =
+      mapOf(
+        SimulatorDevice.PHONE to SimulatorDeviceSetup(profile = "tablet"),
+        SimulatorDevice.WATCH to SimulatorDeviceSetup(profile = "watch-small", sdk = 34),
+      )
+    assertEquals(setups, SimulatorRunner.setupsOf(SimulatorRunner.setupsJson(setups)))
+    fun refused(json: String) =
+      assertFailsWith<IllegalArgumentException> {
+        SimulatorRunner.setupsOf(
+          kotlinx.serialization.json.Json.parseToJsonElement(json).jsonObject,
+        )
+      }
+    refused("""{"phone":{"profile":"watch-small"}}""")
+    refused("""{"watch":{"sdk":21}}""")
+    refused("""{"tv":{}}""")
+  }
 }

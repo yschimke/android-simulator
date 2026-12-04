@@ -31,8 +31,26 @@ internal fun simulatorViewerBody(
   versions: List<String> = emptyList(),
   startPath: String? = null,
   banner: String? = null,
+  /** The API levels a device may run here, the default first ([SimulatorRuntime.sdks]). */
+  sdks: List<Int> = emptyList(),
 ): String {
   val config = buildJsonObject {
+    put("sdks", JsonArray(sdks.map(::JsonPrimitive)))
+    put(
+      "profiles",
+      JsonArray(
+        SimulatorDeviceProfile.ALL.map {
+          buildJsonObject {
+            put("id", it.id)
+            put("device", it.device.id)
+            put("label", it.label)
+            put("w", it.widthDp)
+            put("h", it.heightDp)
+            put("round", it.round)
+          }
+        },
+      ),
+    )
     put("appId", appId)
     put("embed", embed)
     put("parents", JsonArray(allowedParents.map(::JsonPrimitive)))
@@ -55,7 +73,7 @@ internal fun simulatorViewerBody(
     $home<strong id="sim-title">${html(label ?: appId)}</strong>
     <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
-    <button id="sim-start" type="button">Run</button>
+    <button id="sim-start" type="button" hidden>Start</button>
     <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <span id="sim-tools" class="tools" hidden>
       <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
@@ -76,6 +94,7 @@ internal fun simulatorViewerBody(
     <div class="muted" id="sim-stage-elapsed"></div>
   </section>
   <section id="sim-devices" class="devices" aria-live="polite"></section>
+  <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
   <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
   <p id="sim-message" class="message" role="status" hidden></p>
   <details id="sim-log-wrap" class="log"${if (embed) " hidden" else ""}><summary>Events</summary><ol id="sim-log"></ol></details>
@@ -450,6 +469,24 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
 .devices.asleep::after{content:attr(data-label);position:absolute;left:50%;transform:translateX(-50%);margin-top:-28px;background:var(--panel);border:1px solid var(--edge);border-radius:999px;padding:6px 14px;font-size:13px}
 .devices{position:relative}
+.device.phone{order:1}.device.watch{order:2}
+.device.watch .screen.square{border-radius:22px}
+.device.pending .screen{border-color:#2d3138}
+.device.pending .splash{position:absolute;inset:0;display:grid;place-items:center;font-size:56px;font-weight:600;color:#e8eaee;background:linear-gradient(160deg,#2b3a67,#121417)}
+.device.pending .shot{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.device.pending .scrim{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px;background:rgba(10,12,16,.66);color:#fff;text-align:center;backdrop-filter:grayscale(.6)}
+.device.pending .scrim .status{font-size:13px;max-width:92%;line-height:1.35}
+.device.pending .scrim .elapsed{font-size:11px;opacity:.7}
+.device.pending .scrim progress{width:70%;height:6px}
+.device.pending .scrim button.go{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:8px 18px;border-radius:999px;font-size:15px}
+.device.pending .scrim button.go::before{content:"▶ "}
+.device .opts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:380px}
+.device .opts select{font-size:12px;padding:4px 6px;max-width:240px}
+.device .opts select:disabled{opacity:.6;cursor:default}
+.device.pending{position:relative}
+.device.pending .dismiss{position:absolute;top:-8px;right:-8px;width:28px;height:28px;padding:0;border-radius:50%;font-size:16px;line-height:1;color:var(--muted);z-index:1}
+.add-devices{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.add-devices select.add{border-style:dashed;color:var(--accent);max-width:320px}
 .controls{columns:300px auto;column-gap:10px;margin-top:12px}
 .controls details{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:8px 12px;break-inside:avoid;margin:0 0 10px}
 .controls details.active{border-color:var(--accent)}
@@ -677,8 +714,232 @@ private const val SIMULATOR_JS =
     const names = { phone: 'Phone', watch: 'Watch', paired: 'Phone + watch (paired)' };
     modes.forEach((m) => { const o = document.createElement('option'); o.value = m; o.textContent = names[m] || m; sel.appendChild(o); });
     const wanted = params.get('mode'); if (wanted && modes.includes(wanted)) sel.value = wanted;
-    ${'$'}('sim-mode-wrap').hidden = modes.length < 2;
+    // The devices are on the page instead ([initPlan]); the menu stays for the embed's `mode`.
+    $('sim-mode-wrap').hidden = true;
+    if (!plan.size) initPlan(modes, wanted);
   }
+
+  // --- The start screen ---------------------------------------------------------------------------
+  // Each device is on the page before it runs: its frame at the size it will start with, the app's
+  // startup screen under a scrim, and its own Start. A paired app's session always holds both
+  // devices, the ones not started yet waiting off screen, so a watch added later pairs with the
+  // phone already running.
+  const PROFILES = cfg.profiles || [];
+  const SDKS = cfg.sdks || [];
+  const NAMES = { phone: 'Phone', watch: 'Watch' };
+  const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
+  let available = [], pairable = false, stageInfo = null, sessionDevices = null;
+  // device -> { shown, profile, sdk, state: idle | queued | starting | running, initial, since, error }
+  const plan = new Map();
+  const cards = new Map();
+  const profilesOf = (device) => PROFILES.filter((p) => p.device === device);
+  const profileOf = (id) => PROFILES.find((p) => p.id === id);
+  const sdkLabel = (l) => (ANDROID[l] ? 'Android ' + ANDROID[l] + ' (API ' + l + ')' : 'API ' + l);
+
+  function initPlan(modes, wanted) {
+    available = ['phone', 'watch'].filter((d) => modes.includes(d) || modes.includes('paired'));
+    pairable = modes.includes('paired');
+    const shown =
+      wanted === 'paired' && pairable ? ['phone', 'watch']
+        : wanted && available.includes(wanted) ? [wanted]
+        : available.slice(0, 1);
+    for (const d of available) {
+      const p = plan.get(d) || { profile: (profilesOf(d)[0] || {}).id, sdk: SDKS[0], state: 'idle', error: null };
+      p.shown = shown.includes(d);
+      plan.set(d, p);
+    }
+    renderPlan();
+  }
+
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  function progressText(device, p) {
+    if (p.state === 'starting' || (p.state === 'queued' && !p.initial && session)) {
+      return p.state === 'queued' ? 'Waiting for the session to go live' : 'Booting the ' + device + ', paired with the running devices';
+    }
+    return stageInfo ? stageInfo.label : 'Asking for a simulator';
+  }
+
+  function pendingCard(device, p) {
+    const prof = profileOf(p.profile) || { w: device === 'watch' ? 227 : 360, h: device === 'watch' ? 227 : 640, round: device === 'watch' };
+    const wrap = el('div', 'device pending ' + device);
+    const screen = el('div', 'screen' + (device === 'watch' && !prof.round ? ' square' : ''));
+    const scale = device === 'watch' ? Math.min(1.1, 240 / prof.w) : Math.min(440 / prof.h, 520 / prof.w);
+    screen.style.width = Math.round(prof.w * scale) + 'px';
+    screen.style.height = Math.round(prof.h * scale) + 'px';
+    screen.appendChild(el('div', 'splash', ((document.title || cfg.appId).trim().charAt(0) || '?').toUpperCase()));
+    // The app's startup screen, as the index shows it: there is none for a build, or before a first run.
+    if (cfg.appId.indexOf(':') < 0) {
+      const img = new Image(); img.alt = ''; img.className = 'shot';
+      img.onerror = () => img.remove();
+      img.src = '/simulator/' + encodeURIComponent(cfg.appId) + '/startup/' + device + '.png';
+      screen.appendChild(img);
+    }
+    const scrim = el('div', 'scrim');
+    const refs = { wrap };
+    if (p.state === 'idle') {
+      scrim.appendChild(el('div', 'status', p.error ? 'Could not start: ' + p.error : 'Not running'));
+      const go = el('button', 'go', session ? 'Start ' + device : 'Start');
+      go.type = 'button'; go.title = 'Start the ' + device;
+      go.onclick = () => startDevices([device]);
+      scrim.appendChild(go);
+    } else {
+      refs.status = el('div', 'status', progressText(device, p));
+      refs.bar = el('progress');
+      refs.elapsed = el('div', 'elapsed');
+      scrim.append(refs.status, refs.bar, refs.elapsed);
+    }
+    screen.appendChild(scrim);
+    const opts = el('div', 'opts');
+    const idle = p.state === 'idle';
+    const profiles = profilesOf(device);
+    if (profiles.length > 1) {
+      const sel = el('select'); sel.setAttribute('aria-label', NAMES[device] + ' display'); sel.disabled = !idle;
+      profiles.forEach((o) => { const opt = el('option', null, o.label); opt.value = o.id; sel.appendChild(opt); });
+      sel.value = p.profile; sel.onchange = () => { p.profile = sel.value; renderPlan(); };
+      opts.appendChild(sel);
+    }
+    if (SDKS.length > 1) {
+      const sel = el('select'); sel.setAttribute('aria-label', NAMES[device] + ' Android version'); sel.disabled = !idle;
+      SDKS.forEach((l) => { const opt = el('option', null, sdkLabel(l)); opt.value = String(l); sel.appendChild(opt); });
+      sel.value = String(p.sdk); sel.onchange = () => { p.sdk = Number(sel.value); };
+      opts.appendChild(sel);
+    }
+    const others = available.filter((d) => d !== device && plan.get(d).shown);
+    if (idle && (others.length || session)) {
+      const x = el('button', 'dismiss', '×'); x.type = 'button';
+      x.title = 'Remove the ' + device; x.setAttribute('aria-label', 'Remove the ' + device);
+      x.onclick = () => { p.shown = false; p.error = null; renderPlan(); };
+      wrap.appendChild(x);
+    }
+    wrap.append(screen, opts, el('div', 'name', NAMES[device] + (idle ? '' : ' · starting')));
+    return refs;
+  }
+
+  // The devices not on the page that can still join: each is added, and started, from its menu.
+  function renderAdd() {
+    const root = ${'$'}('sim-add'); root.innerHTML = '';
+    for (const d of available) {
+      const p = plan.get(d);
+      if (p.shown || p.state === 'running') continue;
+      if (sessionDevices && !sessionDevices.includes(d)) continue;
+      const sel = el('select', 'add'); sel.setAttribute('aria-label', 'Add a ' + d);
+      const head = el('option', null, '+ Add ' + d + '…'); head.value = ''; sel.appendChild(head);
+      profilesOf(d).forEach((o) => { const opt = el('option', null, o.label); opt.value = o.id; sel.appendChild(opt); });
+      sel.onchange = () => { if (!sel.value) return; p.profile = sel.value; startDevices([d]); };
+      root.appendChild(sel);
+    }
+    root.hidden = !root.children.length;
+  }
+
+  function renderPlan() {
+    const root = ${'$'}('sim-devices');
+    for (const d of available) {
+      const p = plan.get(d);
+      const want = p.shown && p.state !== 'running';
+      const key = [p.state, p.profile, p.sdk, p.error, !!session, available.filter((o) => plan.get(o).shown).join()].join('|');
+      const card = cards.get(d);
+      if (!want) { if (card) { card.wrap.remove(); cards.delete(d); } continue; }
+      if (!card || card.key !== key) {
+        if (card) card.wrap.remove();
+        const refs = pendingCard(d, p); refs.key = key;
+        root.appendChild(refs.wrap); cards.set(d, refs);
+      }
+      tickCard(d);
+    }
+    renderAdd();
+    const idle = available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle');
+    ${'$'}('sim-start').hidden = !!session || !idle.length;
+    ${'$'}('sim-start').textContent = idle.length > 1 ? 'Start both' : 'Start';
+  }
+
+  function tickCard(d) {
+    const p = plan.get(d), c = cards.get(d);
+    if (!c || !c.status) return;
+    c.status.textContent = progressText(d, p);
+    const boot = p.initial && stageInfo && p.state !== 'starting';
+    if (boot) { c.bar.max = stageInfo.steps; c.bar.value = stageInfo.step; } else c.bar.removeAttribute('value');
+    c.elapsed.textContent = Math.round((Date.now() - (p.since || Date.now())) / 1000) + ' s';
+  }
+  setInterval(() => available.forEach(tickCard), 1000);
+
+  // Start [list]: with no session, a session that starts them (and holds the app's other devices,
+  // waiting); with one, each joins it once it is live.
+  async function startDevices(list) {
+    list.forEach((d) => { const p = plan.get(d); p.shown = true; p.error = null; p.state = 'queued'; p.initial = false; p.since = Date.now(); });
+    renderPlan();
+    if (!session) { await start(); return; }
+    if (lane) flushQueued();
+  }
+
+  function startBody() {
+    let now = available.filter((d) => plan.get(d).state === 'queued');
+    if (!now.length) {
+      now = available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle');
+      now.forEach((d) => { const p = plan.get(d); p.state = 'queued'; p.initial = true; p.error = null; p.since = Date.now(); });
+    }
+    now.forEach((d) => { plan.get(d).initial = true; });
+    const devices = (pairable ? available : now).map((d) => {
+      const p = plan.get(d), entry = { device: d, start: now.includes(d) };
+      if (p.profile && p.profile !== (profilesOf(d)[0] || {}).id) entry.profile = p.profile;
+      if (p.sdk && p.sdk !== SDKS[0]) entry.sdk = p.sdk;
+      return entry;
+    });
+    return devices.length ? devices : undefined;
+  }
+
+  async function flushQueued() {
+    if (!session) return;
+    for (const d of available) {
+      const p = plan.get(d);
+      if (p.state !== 'queued' || p.initial) continue;
+      if (!sessionDevices || !sessionDevices.includes(d)) { p.state = 'idle'; p.error = 'this session cannot add a ' + d; continue; }
+      p.state = 'starting';
+      const body = {};
+      if (p.profile) body.profile = p.profile;
+      if (p.sdk && p.sdk !== SDKS[0]) body.sdk = p.sdk;
+      fetch(session.statusPath + '/devices/' + d + '/start', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Simulator-Session-Secret': session.secret },
+        body: JSON.stringify(body),
+      }).then(async (r) => {
+        if (r.ok) return;
+        const b = await r.json().catch(() => ({}));
+        p.state = 'idle'; p.error = b.reason || ('the server answered ' + r.status); renderPlan();
+      }).catch(() => { p.state = 'idle'; p.error = 'could not reach the server'; renderPlan(); });
+    }
+    renderPlan();
+  }
+
+  // A stage message: each device's own state, for a device asked for after the launch.
+  function onDeviceStates(m) {
+    stageInfo = m;
+    const states = m.deviceStates || {}, errors = m.deviceErrors || {};
+    for (const d of available) {
+      const p = plan.get(d), s = states[d];
+      if (s === 'starting' && p.state !== 'running') p.state = 'starting';
+      else if (s === 'waiting' && p.state === 'starting') { p.state = 'idle'; p.error = errors[d] || 'it did not start'; }
+    }
+    renderPlan();
+  }
+
+  // A lane: the devices on screen are running; the session's others wait to be added.
+  function onLanePlan(m) {
+    const live = m.devices.map((d) => d.device);
+    sessionDevices = live.concat(m.pending || []);
+    for (const d of available) {
+      const p = plan.get(d);
+      if (live.includes(d)) { p.state = 'running'; p.shown = true; p.initial = false; p.error = null; }
+    }
+    flushQueued();
+  }
+
+  function resetPlan() {
+    sessionDevices = null; stageInfo = null;
+    for (const d of available) { const p = plan.get(d); p.state = 'idle'; p.initial = false; }
+    renderPlan();
+  }
+
 
   // The app's releases, newest first; the first is what runs when none is asked for.
   function setVersions(versions) {
@@ -702,18 +963,21 @@ private const val SIMULATOR_JS =
     // One launch at a time: Run, `?run=1` and an embed's start can race while the app is discovered.
     if (session || ${'$'}('sim-start').disabled) return;
     say(''); ${'$'}('sim-start').disabled = true;
-    const mode = ${'$'}('sim-mode').value || params.get('mode') || undefined;
+    const devices = startBody();
+    const mode = devices ? undefined : (${'$'}('sim-mode').value || params.get('mode') || undefined);
+    renderPlan();
     const version = ${'$'}('sim-version').value || params.get('version') || undefined;
     let r;
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices }),
       });
-    } catch (e) { ${'$'}('sim-start').disabled = false; say('Could not reach the server.'); return; }
+    } catch (e) { ${'$'}('sim-start').disabled = false; resetPlan(); say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
       ${'$'}('sim-start').disabled = false;
+      resetPlan();
       if (body.code === 'simulator_sign_in_required' && cfg.signIn) {
         // Signed out: say so with the way in, which comes back to this page.
         say('Sign in to run this app. ');
@@ -771,7 +1035,8 @@ private const val SIMULATOR_JS =
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
     ${'$'}('sim-start').hidden = true; ${'$'}('sim-audio').hidden = false; ${'$'}('sim-stop').hidden = false; ${'$'}('sim-tools').hidden = false; ${'$'}('sim-mode-wrap').hidden = true; ${'$'}('sim-version-wrap').hidden = true;
-    ${'$'}('sim-stage').hidden = false;
+    sessionDevices = (body.devices || []).concat(body.pending || []);
+    renderPlan();
     connect();
   }
 
@@ -844,8 +1109,8 @@ private const val SIMULATOR_JS =
   function onMessage(m) {
     switch (m.type) {
       case 'stage': {
-        const waiting = ['queued', 'starting', 'converting', 'booting'].includes(m.stage);
-        ${'$'}('sim-stage').hidden = !waiting;
+        // Each device's card shows where it is; the old progress strip stays hidden.
+        onDeviceStates(m);
         ${'$'}('sim-devices').classList.toggle('asleep', m.stage === 'paused' || m.stage === 'hibernated');
         ${'$'}('sim-devices').dataset.label = m.label;
         asleep = m.stage === 'paused' || m.stage === 'hibernated';
@@ -857,7 +1122,7 @@ private const val SIMULATOR_JS =
         toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
         break;
       }
-      case 'lane': lane = m; ${'$'}('sim-stage').hidden = true; buildDevices(m); initDisplay(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'lane': lane = m; buildDevices(m); onLanePlan(m); initDisplay(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
         onAudioPacket(m, view);
@@ -1125,12 +1390,12 @@ private const val SIMULATOR_JS =
   function key(device, name) { return command('key', { key: name }, device); }
 
   function buildDevices(m) {
-    const root = ${'$'}('sim-devices'); root.innerHTML = ''; screens.clear();
+    const root = ${'$'}('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     const allowed = new Set(m.commands);
     for (const d of m.devices) {
       const device = d.device;
-      const wrap = document.createElement('div'); wrap.className = 'device ' + device; wrap.tabIndex = 0;
-      const screen = document.createElement('div'); screen.className = 'screen';
+      const wrap = document.createElement('div'); wrap.className = 'device live ' + device; wrap.tabIndex = 0;
+      const screen = document.createElement('div'); screen.className = 'screen' + (device === 'watch' && d.round === false ? ' square' : '');
       let canvas = null, ctx = null, img = null;
       if (canBitmap) {
         canvas = document.createElement('canvas');
@@ -1406,7 +1671,8 @@ private const val SIMULATOR_JS =
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;
     ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
-    ${'$'}('sim-start').textContent = 'Run again'; ${'$'}('sim-stage').hidden = true;
+    lane = null; ${'$'}('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
+    resetPlan();
     setModes(Array.from(${'$'}('sim-mode').options).map((o) => o.value));
     setVersions(Array.from(${'$'}('sim-version').options).map((o) => o.value));
     say(reason || 'The session ended.');
@@ -1448,7 +1714,7 @@ private const val SIMULATOR_JS =
     if (!parentOrigin || e.source !== window.parent || e.origin !== parentOrigin) return;
     const m = e.data || {};
     if (m.target !== 'compose-preview-simulator') return;
-    if (m.type === 'start') { if (!session) { if (m.mode) ${'$'}('sim-mode').value = m.mode; start(); } return; }
+    if (m.type === 'start') { if (!session) { if (m.mode) { ${'$'}('sim-mode').value = m.mode; initPlan(cfg.modes.length ? cfg.modes : Array.from(${'$'}('sim-mode').options).map((o) => o.value), m.mode); } start(); } return; }
     if (m.type === 'stop') { stop(); return; }
     if (m.type === 'command' && typeof m.cmd === 'string') {
       const args = Object.assign({}, m.args || {});

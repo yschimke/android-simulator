@@ -155,7 +155,62 @@ internal data class SimulatorStartRequestV1(
   val embedToken: String? = null,
   /** True when the request comes from `/simulator/embed/…`, so an anonymous embed is admitted. */
   val embed: Boolean = false,
+  /**
+   * The devices to run, each with its display and API level, and whether it starts now or waits to
+   * be started ([SimulatorStartDeviceV1.start]). With no [mode], the devices name it.
+   */
+  val devices: List<SimulatorStartDeviceV1> = emptyList(),
 )
+
+@Serializable
+internal data class SimulatorStartDeviceV1(
+  val device: String,
+  /** A [SimulatorDeviceProfile.id] of this device; absent for its default. */
+  val profile: String? = null,
+  /** An API level the server offers; absent for its default. */
+  val sdk: Int? = null,
+  /** False: the device is set up and paired, but boots only when asked (`…/devices/{d}/start`). */
+  val start: Boolean = true,
+)
+
+/** A deferred device's display and API level, chosen as it starts. */
+@Serializable
+internal data class SimulatorDeviceSetupV1(val profile: String? = null, val sdk: Int? = null)
+
+/** What a start request's [SimulatorStartRequestV1.devices] ask for. */
+internal data class SimulatorStartDevices(
+  val mode: SimulatorMode?,
+  val setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
+  val deferred: Set<SimulatorDevice>,
+)
+
+/** [request]'s devices, or why they are not valid (a bad request). */
+internal fun startDevices(request: SimulatorStartRequestV1): Result<SimulatorStartDevices> =
+  runCatching {
+    val devices =
+      request.devices.map {
+        requireNotNull(SimulatorDevice.of(it.device)) { "unknown device ${it.device}" } to it
+      }
+    require(devices.map { it.first }.toSet().size == devices.size) { "a device is named twice" }
+    val named = devices.map { it.first }.toSet()
+    val mode =
+      if (named.isEmpty()) null
+      else
+        requireNotNull(SimulatorMode.entries.firstOrNull { it.devices.toSet() == named }) {
+          "no mode runs ${named.map { it.id }}"
+        }
+    request.mode?.let { wanted ->
+      require(mode == null || mode.id == wanted) { "mode $wanted is not the devices named" }
+    }
+    SimulatorStartDevices(
+      mode = mode,
+      setups =
+        devices
+          .filter { (_, d) -> d.profile != null || d.sdk != null }
+          .associate { (device, d) -> device to SimulatorDeviceSetup(d.profile, d.sdk) },
+      deferred = devices.filter { (_, d) -> !d.start }.map { it.first }.toSet(),
+    )
+  }
 
 @Serializable
 internal data class SimulatorStartedV1(
@@ -176,6 +231,8 @@ internal data class SimulatorStartedV1(
   val expiresAtEpochMillis: Long,
   /** The release the session runs; absent for an uploaded APK. */
   val version: String? = null,
+  /** Devices set up but waiting to be started: `POST {statusPath}/devices/{device}/start`. */
+  val pending: List<String> = emptyList(),
 )
 
 /** What a visitor may know about an app: nothing about its files. */
@@ -715,15 +772,24 @@ internal fun Route.installSimulatorRoutes(
           }
         else -> return@post unknown()
       }
+    val asked =
+      startDevices(request).getOrElse {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_devices_invalid",
+          "${it.message}",
+        )
+      }
     val mode =
-      (request.mode?.let {
-        SimulatorMode.of(it)
-          ?: return@post call.problem(
-            HttpStatusCode.BadRequest,
-            "simulator_mode_unknown",
-            "mode is one of ${SimulatorMode.entries.map { m -> m.id }}",
-          )
-      })
+      asked.mode
+        ?: (request.mode?.let {
+          SimulatorMode.of(it)
+            ?: return@post call.problem(
+              HttpStatusCode.BadRequest,
+              "simulator_mode_unknown",
+              "mode is one of ${SimulatorMode.entries.map { m -> m.id }}",
+            )
+        })
         ?: app.modes.firstNotNullOfOrNull { SimulatorMode.of(it) }
         ?: return@post call.problem(
           HttpStatusCode.UnprocessableEntity,
@@ -744,7 +810,17 @@ internal fun Route.installSimulatorRoutes(
     when (
       val started =
         withContext(Dispatchers.IO) {
-            sessions.start(appId, mode, kind, tier, owner, request.version, guest = guest)
+            sessions.start(
+              appId,
+              mode,
+              kind,
+              tier,
+              owner,
+              request.version,
+              guest = guest,
+              setups = asked.setups,
+              deferred = asked.deferred,
+            )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
     ) {
@@ -767,6 +843,7 @@ internal fun Route.installSimulatorRoutes(
               screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
               expiresAtEpochMillis = s.deadlineMillis,
               version = s.version,
+              pending = s.launch.deferred.map { it.id },
             ),
           ),
         )
@@ -801,6 +878,61 @@ internal fun Route.installSimulatorRoutes(
     sessions.touch(session)
     call.json(
       HttpStatusCode.OK,
+      SIM_JSON.encodeToString(
+        SimulatorSessionStatusV1.serializer(),
+        session.status(System.currentTimeMillis(), sessions.queuePosition(session)),
+      ),
+    )
+  }
+  // Start a device the session deferred: it joins the running session, paired with the others.
+  post("$SIMULATOR_API/sessions/{sessionId}/devices/{device}/start") {
+    val session =
+      call.session()
+        ?: return@post call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_session_unknown",
+          "no such session",
+        )
+    val device =
+      call.device()
+        ?: return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_device_unknown",
+          "device is one of ${SimulatorDevice.entries.map { it.id }}",
+        )
+    // Optionally its display and API level, chosen as it starts: `{"profile":…,"sdk":…}`.
+    val body =
+      withContext(Dispatchers.IO) { call.receiveStream().use { readCapped(it, 1024) } }
+        ?: return@post call.problem(
+          HttpStatusCode.PayloadTooLarge,
+          "simulator_request_too_large",
+          "request too large",
+        )
+    val setup =
+      body
+        .decodeToString()
+        .takeIf { it.isNotBlank() }
+        ?.let { text ->
+          runCatching { SIM_JSON.decodeFromString(SimulatorDeviceSetupV1.serializer(), text) }
+            .getOrElse {
+              return@post call.problem(
+                HttpStatusCode.BadRequest,
+                "simulator_request_invalid",
+                "${it.message}",
+              )
+            }
+            .let { SimulatorDeviceSetup(it.profile, it.sdk) }
+        }
+    val problem = withContext(Dispatchers.IO) { sessions.startDevice(session, device, setup) }
+    if (problem != null) {
+      return@post call.problem(
+        HttpStatusCode.Conflict,
+        "simulator_device_not_started",
+        problem,
+      )
+    }
+    call.json(
+      HttpStatusCode.Accepted,
       SIM_JSON.encodeToString(
         SimulatorSessionStatusV1.serializer(),
         session.status(System.currentTimeMillis(), sessions.queuePosition(session)),
@@ -1010,6 +1142,7 @@ internal fun Route.installSimulatorRoutes(
           appId,
           embed = false,
           allowedParents = emptyList(),
+          sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
           signInPath = signIn?.startPath,
         ),
       ),
@@ -1036,6 +1169,7 @@ internal fun Route.installSimulatorRoutes(
           appId,
           embed = true,
           allowedParents = policy.origins,
+          sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
           label = app.config.label ?: appId,
           modes = app.modes,
           versions = app.versions.map { it.version },
@@ -1252,16 +1386,30 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
       }
       launch {
         var lastStage: SimulatorStage? = null
+        var lastLane = session.laneVersion.get()
         var sentAt = 0L
         val sent = HashMap<SimulatorDevice, Long>()
         val maxInFlight = session.devices.size.coerceAtLeast(1) + 1
         while (isActive) {
           val tickStart = System.currentTimeMillis()
           val stage = session.stage
+          // A device asked for later: its progress each second, and the new lane once it is up.
+          val lane = session.laneVersion.get()
+          if (
+            lane != lastLane && stage == SimulatorStage.LIVE && lastStage == SimulatorStage.LIVE
+          ) {
+            lastLane = lane
+            send(Frame.Text(stageMessage(sessions, session, tickStart)))
+            send(Frame.Text(laneMessage(session)))
+            wantFrame.set(true)
+            sentAt = tickStart
+          }
           if (
             stage != lastStage ||
-              (!stage.holdsMemory || stage.booting) && tickStart - sentAt >= 1_000
+              (!stage.holdsMemory || stage.booting || session.startingDevices.isNotEmpty()) &&
+                tickStart - sentAt >= 1_000
           ) {
+            lastLane = session.laneVersion.get()
             send(Frame.Text(stageMessage(sessions, session, tickStart)))
             if (stage == SimulatorStage.LIVE && lastStage != SimulatorStage.PAUSED) {
               send(Frame.Text(laneMessage(session)))
@@ -1618,6 +1766,12 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
   put("mode", session.mode.id)
   put("tier", session.tier.id)
   put("launcher", session.launch.launcher)
+  put(
+    "pending",
+    kotlinx.serialization.json.JsonArray(
+      session.deviceStates().filterValues { it != "running" }.keys.map { JsonPrimitive(it.id) },
+    ),
+  )
   put("remainingMillis", (session.deadlineMillis - System.currentTimeMillis()).coerceAtLeast(0))
   put(
     "devices",

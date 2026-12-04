@@ -53,6 +53,7 @@ class RemoteSimulatorRuntime(
   private val lock = Any()
   @Volatile private var link: Link? = null
   @Volatile private var roots: List<String> = emptyList()
+  @Volatile private var levels: List<Int> = emptyList()
 
   override fun availability(): SimulatorRuntime.Availability =
     try {
@@ -60,6 +61,10 @@ class RemoteSimulatorRuntime(
       roots =
         (hello?.get("hostRoots") as? JsonArray)
           ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+          .orEmpty()
+      levels =
+        (hello?.get("sdks") as? JsonArray)
+          ?.mapNotNull { it.jsonPrimitive.contentOrNull?.toIntOrNull() }
           .orEmpty()
       SimulatorRunner.availabilityOf(hello?.get("availability") as? JsonObject)
     } catch (e: Exception) {
@@ -70,6 +75,8 @@ class RemoteSimulatorRuntime(
     }
 
   override fun hostRoots(): List<String> = roots
+
+  override fun sdks(): List<Int> = levels.ifEmpty { super.sdks() }
 
   override fun start(
     launch: SimulatorLaunch,
@@ -97,6 +104,8 @@ class RemoteSimulatorRuntime(
           put("launcher", launch.launcher)
           put("allowHosts", buildJsonArray { launch.allowHosts.sorted().forEach { add(it) } })
           launch.memoryMb?.let { put("memoryMb", it) }
+          put("setups", SimulatorRunner.setupsJson(launch.setups))
+          put("deferred", buildJsonArray { launch.deferred.forEach { add(it.id) } })
         },
         startTimeoutMillis,
         current,
@@ -365,6 +374,20 @@ class RemoteSimulatorRuntime(
 
     override fun resume() {
       op("resume")
+    }
+
+    override fun startDevice(device: SimulatorDevice, setup: SimulatorDeviceSetup?) {
+      try {
+        // A start converts nothing (the launch did) but boots a JVM.
+        op("startDevice", startTimeoutMillis) {
+          put("device", device.id)
+          setup?.let { put("setups", SimulatorRunner.setupsJson(mapOf(device to it))) }
+        }
+      } catch (e: SimulatorCommandException) {
+        throw e
+      } catch (e: Exception) {
+        throw SimulatorCommandException(e.message ?: "$e")
+      }
     }
 
     override fun close() {

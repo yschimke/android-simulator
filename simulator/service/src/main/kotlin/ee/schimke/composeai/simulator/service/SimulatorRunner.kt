@@ -193,6 +193,7 @@ class SimulatorRunner(
               "hostRoots",
               buildJsonArray { runtime.hostRoots().forEach { add(JsonPrimitive(it)) } },
             )
+            put("sdks", buildJsonArray { runtime.sdks().forEach { add(JsonPrimitive(it)) } })
           }
         "hasApk" -> JsonPrimitive(storedApk(sha(string("sha"))).isFile)
         // Converted already? False for an APK this runner has never been sent.
@@ -266,6 +267,17 @@ class SimulatorRunner(
                     require(mb in SimulatorAppConfig.MEMORY_MB_RANGE) { "memoryMb: $mb" }
                     mb
                   },
+                setups =
+                  setupsOf(frame["setups"] as? JsonObject).also {
+                    require(it.keys.all { d -> d in apks }) { "setups name devices without an APK" }
+                  },
+                deferred =
+                  (frame["deferred"] as? kotlinx.serialization.json.JsonArray)
+                    ?.map {
+                      requireNotNull(SimulatorDevice.of(it.jsonPrimitive.content)) { "deferred" }
+                    }
+                    ?.toSet()
+                    .orEmpty(),
               ),
             ) { device, event ->
               send(
@@ -310,6 +322,13 @@ class SimulatorRunner(
               put("cpuSeconds", it.cpuSeconds)
             }
           }
+        }
+        "startDevice" -> {
+          val device = requireNotNull(SimulatorDevice.of(string("device"))) { "unknown device" }
+          val setup = setupsOf(frame["setups"] as? JsonObject)
+          require(setup.keys.all { it == device }) { "setups name another device" }
+          session().startDevice(device, setup[device])
+          null
         }
         "pause" -> session().pause().let { null }
         "resume" -> session().resume().let { null }
@@ -462,6 +481,41 @@ class SimulatorRunner(
     }
 
     private const val MAX_DEATH_REASON = 300
+
+    /** Each device's setup on the wire: `{"watch":{"profile":"watch-small","sdk":34}}`. */
+    internal fun setupsJson(setups: Map<SimulatorDevice, SimulatorDeviceSetup>): JsonObject =
+      buildJsonObject {
+        setups.forEach { (device, setup) ->
+          put(
+            device.id,
+            buildJsonObject {
+              setup.profile?.let { put("profile", it) }
+              setup.sdk?.let { put("sdk", it) }
+            },
+          )
+        }
+      }
+
+    /**
+     * [setupsJson] read back, checked again: a profile is one of [SimulatorDeviceProfile.ALL] for
+     * that device, and a level in [SimulatorDeviceSetup.SDK_RANGE].
+     */
+    internal fun setupsOf(json: JsonObject?): Map<SimulatorDevice, SimulatorDeviceSetup> =
+      json.orEmpty().entries.associate { (id, value) ->
+        val device = requireNotNull(SimulatorDevice.of(id)) { "setups: unknown device $id" }
+        val fields = value as? JsonObject ?: throw IllegalArgumentException("setups.$id")
+        val profile = fields["profile"]?.jsonPrimitive?.contentOrNull
+        require(profile == null || SimulatorDeviceProfile.of(profile)?.device == device) {
+          "setups.$id: unknown profile $profile"
+        }
+        val sdk =
+          fields["sdk"]?.jsonPrimitive?.contentOrNull?.let {
+            requireNotNull(it.toIntOrNull()?.takeIf { l -> l in SimulatorDeviceSetup.SDK_RANGE }) {
+              "setups.$id: sdk $it"
+            }
+          }
+        device to SimulatorDeviceSetup(profile, sdk)
+      }
 
     internal fun availabilityOf(json: JsonObject?): SimulatorRuntime.Availability =
       if (json?.get("ready")?.jsonPrimitive?.contentOrNull == "true") {

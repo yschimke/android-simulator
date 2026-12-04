@@ -36,6 +36,42 @@ public enum class AppSimulatorDevice(
 }
 
 /**
+ * How one device of a launch differs from its form factor's defaults: its API level and its
+ * display. Null keeps the launch's [AppSimulatorLaunch.sdk] and the form factor's
+ * [AppSimulatorDevice.qualifiers].
+ */
+public data class AppSimulatorDeviceSetup(
+  /** The device's API level, at least [AppSimulatorLaunch.MIN_SDK]; null is the launch's. */
+  public val sdk: Int? = null,
+  /** The display as Robolectric qualifiers (`w192dp-h192dp-round-watch-xhdpi`). */
+  public val qualifiers: String? = null,
+  /**
+   * A display preset the simulator knows (`--device`: `phone`, `foldable`, `foldable-folded`,
+   * `tablet`): its size and, for a foldable, its fold. It wins over [qualifiers].
+   */
+  public val preset: String? = null,
+) {
+  init {
+    require(sdk == null || sdk >= AppSimulatorLaunch.MIN_SDK) {
+      "sdk is at least ${AppSimulatorLaunch.MIN_SDK}, not $sdk"
+    }
+    require(qualifiers == null || QUALIFIERS.matches(qualifiers)) { "bad qualifiers $qualifiers" }
+    require(preset == null || preset in PRESETS) {
+      "preset is ${PRESETS.joinToString(", ")}, not $preset"
+    }
+  }
+
+  public companion object {
+    /** The presets the simulator's `DisplayGeometry` knows. */
+    public val PRESETS: List<String> =
+      listOf("phone", "foldable", "foldable-folded", "tablet", "desktop")
+
+    /** Qualifiers reach a JVM's command line: dash-separated words only. */
+    private val QUALIFIERS = Regex("[a-z0-9]+(-[a-z0-9]+)*")
+  }
+}
+
+/**
  * What to run: one app on a phone or a watch, or both, paired over the simulated Wearable Data
  * Layer (as `compose-preview android-simulator phone.apk --pair watch.apk`). The Data Layer
  * delivers only between apps of the same package, as on devices.
@@ -105,8 +141,19 @@ public data class AppSimulatorLaunch(
    * own copy, never one an app's uploader sent.
    */
   public val dwfRuntime: File? = null,
+  /** Each device's own API level and display, where it is not the launch's default. */
+  public val setups: Map<AppSimulatorDevice, AppSimulatorDeviceSetup> = emptyMap(),
+  /**
+   * Devices of [apks] that do not start with the launch: each is converted and paired (its Data
+   * Layer hub exists from the start) but runs no JVM until [AppSimulatorSession.startDevice]. At
+   * least one device starts with the launch.
+   */
+  public val deferred: Set<AppSimulatorDevice> = emptySet(),
 ) {
   init {
+    require(deferred.all { it in apks }) { "deferred ${deferred - apks.keys} has no entry in apks" }
+    require(apks.keys.any { it !in deferred }) { "a launch starts at least one device" }
+    require(setups.keys.all { it in apks }) { "setups ${setups.keys - apks.keys} has no apk" }
     require(apks.isNotEmpty()) { "an AppSimulatorLaunch needs an APK" }
     require(maxProcesses >= 1) { "maxProcesses is at least 1, not $maxProcesses" }
     require(webview == null || webview in WEBVIEW_MODES) {
@@ -116,6 +163,43 @@ public data class AppSimulatorLaunch(
       "installs go beside a device's app: ${installs.keys - apks.keys} has no entry in apks"
     }
   }
+
+  /** The launch as it was before [setups] and [deferred]: kept for binary compatibility. */
+  @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+  public constructor(
+    apks: Map<AppSimulatorDevice, File>,
+    network: String?,
+    launcher: Boolean,
+    maxHeap: String?,
+    sdk: Int,
+    properties: Map<String, String>,
+    installs: Map<AppSimulatorDevice, List<File>>,
+    lazyInstalls: Boolean,
+    oneProcess: Boolean,
+    webview: String?,
+    maxProcesses: Int,
+    plugins: List<File>,
+    dwfRuntime: File?,
+  ) : this(
+    apks,
+    network,
+    launcher,
+    maxHeap,
+    sdk,
+    properties,
+    installs,
+    lazyInstalls,
+    oneProcess,
+    webview,
+    maxProcesses,
+    plugins,
+    dwfRuntime,
+    emptyMap(),
+    emptySet(),
+  )
+
+  /** [device]'s API level: its own [setups] entry's, else the launch's. */
+  public fun sdkOf(device: AppSimulatorDevice): Int = setups[device]?.sdk ?: sdk
 
   /** Every app of the launch: each device's [apks] entry, then its [installs], device by device. */
   public val bundle: List<Pair<AppSimulatorDevice, File>>
@@ -243,8 +327,26 @@ public interface AppSimulatorSession : AutoCloseable {
    */
   public fun onScreen(device: AppSimulatorDevice): AppSimulatorApp
 
-  /** True while every device's JVM runs. */
+  /** True while every started device's JVM runs. */
   public val alive: Boolean
+
+  /**
+   * Whether [device] has started: always, unless the launch deferred it
+   * ([AppSimulatorLaunch.deferred]) and [startDevice] has not been called for it yet.
+   */
+  public fun isStarted(device: AppSimulatorDevice): Boolean = device in devices
+
+  /**
+   * Start a device the launch deferred ([AppSimulatorLaunch.deferred]): its apps' JVMs, which join
+   * the launch's Data Layer, so it pairs with the devices already running. Returns once its JVMs
+   * run; its `ready` event follows. Does nothing for a device already started. [setup], when given,
+   * replaces the launch's [AppSimulatorLaunch.setups] entry for it.
+   *
+   * @throws IllegalArgumentException when [device] is not one of the launch's.
+   */
+  public fun startDevice(device: AppSimulatorDevice, setup: AppSimulatorDeviceSetup? = null) {
+    require(device in devices) { "this session runs ${devices.map { it.id }}, not ${device.id}" }
+  }
 
   /**
    * Wait until every device has reported `ready` (its app's first activity is up).
@@ -364,6 +466,30 @@ public object AppSimulatorLauncher {
   public fun unavailableReason(host: AppSimulatorHost = AppSimulatorHost()): String? =
     resolveEnvironment(host = host).second
       ?: host.sandbox?.unavailableReason()?.let { "the simulator's sandbox cannot run here: $it" }
+
+  /**
+   * The API levels a launch on [host] can run, from [AppSimulatorLaunch.MIN_SDK] to
+   * [AppSimulatorLaunch.DEFAULT_SDK]: those whose `android-all` is in the provisioned directory or,
+   * for a sandboxed simulator (which cannot download one), in Robolectric's Maven repository. An
+   * unsandboxed simulator resolves any level through Maven. Always the default level, which a
+   * launch that names none runs.
+   */
+  public fun availableSdks(host: AppSimulatorHost = AppSimulatorHost()): List<Int> {
+    val levels = (AppSimulatorLaunch.MIN_SDK..AppSimulatorLaunch.DEFAULT_SDK).toList()
+    val environment =
+      resolveEnvironment(host = host).first ?: return listOf(AppSimulatorLaunch.DEFAULT_SDK)
+    if (host.sandbox == null) return levels
+    val deps =
+      host.robolectricDepsDir?.absoluteFile?.takeIf(File::isDirectory) ?: robolectricDepsDir()
+    val maven = robolectricMavenDir()
+    return levels.filter { level ->
+      level == AppSimulatorLaunch.DEFAULT_SDK ||
+        RobolectricAndroidAll.fileName(environment.robolectricJars, level)?.let { name ->
+          (deps != null && File(deps, name).isFile) ||
+            (maven != null && maven.walkTopDown().maxDepth(4).any { it.name == name })
+        } == true
+    }
+  }
 
   internal fun resolveEnvironment(
     env: (String) -> String? = System::getenv,
@@ -689,10 +815,12 @@ public object AppSimulatorLauncher {
         bundle.indices.filter { i -> bundle.indexOfFirst { it.first == bundle[i].first } == i }
       // Each device's launch app starts now; an install too, unless it waits to be needed. An app's
       // other processes start when something calls into them.
-      val eager =
+      val startsWithDevice =
         (if (launch.lazyInstalls) firsts else bundle.indices.toList()).filter {
           apps[it].process == null
         }
+      // A deferred device's apps start with the device, when it is asked for.
+      val eager = startsWithDevice.filter { bundle[it].first !in launch.deferred }
       val session = java.util.concurrent.atomic.AtomicReference<Session?>()
       // Set when the session closes: a lazy start still converting then takes no hold and starts no
       // JVM, since close() has already released what the session held.
@@ -740,7 +868,12 @@ public object AppSimulatorLauncher {
         apps0
           .filter { processes[it].orEmpty().isNotEmpty() }
           .associateWith { sharedDir("app-simulator-process-data") }
-      val robolectric = robolectricProperties(environment, host, launch.sdk)
+      // Robolectric's offline directory is checked per API level: each device may run its own.
+      val robolectricBySdk = ConcurrentHashMap<Int, Map<String, String>>()
+      fun robolectricFor(sdk: Int) =
+        robolectricBySdk.getOrPut(sdk) { robolectricProperties(environment, host, sdk) }
+      // A deferred device's setup may be given when it starts ([AppSimulatorSession.startDevice]).
+      val setups = ConcurrentHashMap(launch.setups)
       // Each conversion is held as soon as it is made, and for the session's life: converting the
       // next APK can take a minute, and an entry left unheld meanwhile can be pruned by another
       // conversion sharing the cache, leaving the simulator a deleted classes jar.
@@ -760,6 +893,8 @@ public object AppSimulatorLauncher {
         }
       fun launchApp(i: Int): DeviceProcess {
         val (device, apk) = bundle[i]
+        val launchNow = launch.copy(setups = setups.toMap())
+        val robolectric = robolectricFor(launchNow.sdkOf(device))
         val deviceProperties =
           (buses[device]?.let { bus ->
             deviceBusProperties(
@@ -803,7 +938,7 @@ public object AppSimulatorLauncher {
           val command =
             command(
               environment = environment,
-              launch = launch,
+              launch = launchNow,
               device = device,
               apk = apk,
               classes = classes,
@@ -855,6 +990,12 @@ public object AppSimulatorLauncher {
           apps = apps,
           launched = eager.map { apps[it] },
           launchApp = { app -> launchApp(apps.indexOf(app)) },
+          deferred = launch.deferred,
+          setSetup = { device, setup -> setups[device] = setup },
+          deviceStarts =
+            launch.deferred.associateWith { device ->
+              startsWithDevice.filter { bundle[it].first == device }.map { apps[it] }
+            },
           buses = buses,
           hubs = hubs.toList(),
           sdcards = sdcards.toList(),
@@ -933,17 +1074,23 @@ public object AppSimulatorLauncher {
     pluginJars: List<File> = SimulatorJvm.resolvePluginJars(launch.plugins),
   ): List<String> {
     val properties =
-      SimulatorJvm.baseProperties(launch.sdk, device.qualifiers, device.formFactor).apply {
-        put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
-        put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
-        launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
-        if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
-        launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
-        hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
-        putAll(deviceProperties)
-        putAll(launch.properties)
-        putAll(robolectricProperties)
-      }
+      SimulatorJvm.baseProperties(
+          launch.sdkOf(device),
+          launch.setups[device]?.qualifiers ?: device.qualifiers,
+          device.formFactor,
+        )
+        .apply {
+          launch.setups[device]?.preset?.let { put(SimulatorJvm.PROPERTY_DEVICE_PRESET, it) }
+          put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
+          put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
+          launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
+          if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+          launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
+          hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
+          putAll(deviceProperties)
+          putAll(launch.properties)
+          putAll(robolectricProperties)
+        }
     return SimulatorJvm.command(
       java = environment.java,
       classpath =
@@ -1204,9 +1351,15 @@ public object AppSimulatorLauncher {
   internal class Session(
     override val apps: List<AppSimulatorApp>,
     /** The apps started with the launch, by [ensure]: the session lives while they do. */
-    private val launched: List<AppSimulatorApp>,
+    launched: List<AppSimulatorApp>,
     /** Starts [AppSimulatorApp]'s JVM: an install that waited to be needed, or one that exited. */
     private val launchApp: (AppSimulatorApp) -> DeviceProcess,
+    /** Devices that start only when asked ([startDevice]). */
+    deferred: Set<AppSimulatorDevice> = emptySet(),
+    /** What starts with each deferred device: its launch app, and its eager installs. */
+    private val deviceStarts: Map<AppSimulatorDevice, List<AppSimulatorApp>> = emptyMap(),
+    /** Sets a deferred device's setup before it starts. */
+    private val setSetup: (AppSimulatorDevice, AppSimulatorDeviceSetup) -> Unit = { _, _ -> },
     private val buses: Map<AppSimulatorDevice, DataLayerHub>,
     private val hubs: List<DataLayerHub>,
     private val sdcards: List<File>,
@@ -1220,6 +1373,13 @@ public object AppSimulatorLauncher {
     private val maxStarts: Int = Int.MAX_VALUE,
   ) : AppSimulatorSession {
     private val starts = ConcurrentHashMap<AppSimulatorApp, Int>()
+
+    /** The apps the session lives while: the launch's, and each started device's. */
+    private val launched = java.util.concurrent.CopyOnWriteArrayList(launched)
+
+    /** Deferred devices not started yet. */
+    private val waiting: MutableSet<AppSimulatorDevice> =
+      ConcurrentHashMap.newKeySet<AppSimulatorDevice>().apply { addAll(deferred) }
     private val pendingStarts = ConcurrentHashMap.newKeySet<AppSimulatorApp>()
     private val ids = AtomicLong(1)
     @Volatile private var paused = false
@@ -1268,6 +1428,32 @@ public object AppSimulatorLauncher {
     }
 
     override fun isRunning(app: AppSimulatorApp): Boolean = processes[app]?.process?.isAlive == true
+
+    override fun isStarted(device: AppSimulatorDevice): Boolean =
+      device in devices && device !in waiting
+
+    override fun startDevice(device: AppSimulatorDevice, setup: AppSimulatorDeviceSetup?) {
+      require(device in devices) { "this session runs ${devices.map { it.id }}, not ${device.id}" }
+      synchronized(waiting) {
+        if (device !in waiting) return
+        check(!closed) { "the session is closed" }
+        setup?.let { setSetup(device, it) }
+        val starting = deviceStarts[device].orEmpty()
+        waiting -= device
+        try {
+          starting.forEach(::ensure)
+        } catch (e: Throwable) {
+          waiting += device
+          throw e
+        }
+        this.launched.addAll(starting)
+      }
+    }
+
+    /** [app], refused while its device waits to be started. */
+    private fun started(app: AppSimulatorApp): AppSimulatorApp = app.also {
+      check(it.device !in waiting) { "${it.device.id} has not been started" }
+    }
 
     /** [app]'s running JVM, starting it first when it has none or its last one exited. */
     internal fun ensure(app: AppSimulatorApp): DeviceProcess {
@@ -1318,7 +1504,7 @@ public object AppSimulatorLauncher {
      */
     fun startOnDemand(device: AppSimulatorDevice, pkg: String): Boolean {
       val app = apps.firstOrNull { it.device == device && it.address == pkg } ?: return false
-      if (closed) return false
+      if (closed || device in waiting) return false
       // One start in flight per app, however many calls ask for it meanwhile.
       if (!pendingStarts.add(app)) return true
       daemon("app-simulator-start-$pkg") {
@@ -1342,7 +1528,8 @@ public object AppSimulatorLauncher {
 
     /** Ready once each device's first app, the one it boots on screen, has its activity up. */
     override fun awaitReady(timeoutMillis: Long): Boolean = runCatching {
-      val firsts = devices.map { d -> processes.getValue(apps.first { it.device == d }) }
+      val firsts =
+        devices.filter(::isStarted).map { d -> processes.getValue(apps.first { it.device == d }) }
       CompletableFuture.allOf(*firsts.map { it.ready }.toTypedArray())
         .get(timeoutMillis, TimeUnit.MILLISECONDS)
       true
@@ -1359,7 +1546,7 @@ public object AppSimulatorLauncher {
       app: AppSimulatorApp,
       command: JsonObject,
       timeoutMillis: Long,
-    ): JsonElement? = ensure(app).command(ids.getAndIncrement(), command, timeoutMillis)
+    ): JsonElement? = ensure(started(app)).command(ids.getAndIncrement(), command, timeoutMillis)
 
     override fun pids(): List<Long> = processes.values.flatMap { it.pids() }
 
