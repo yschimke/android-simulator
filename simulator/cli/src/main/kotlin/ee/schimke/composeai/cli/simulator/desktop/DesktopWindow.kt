@@ -42,6 +42,9 @@ internal interface DesktopInput {
 
   fun resize(widthDp: Int, heightDp: Int, dpi: Int)
 
+  /** A stroke of AI glasses' touchpad ([GlassesInput]): a window onto the glasses' display. */
+  fun touchpad(gesture: String) {}
+
   fun focusGained()
 
   /** A person changed a control panel's value ([ControlsWindow]): `controls` `set`. */
@@ -165,6 +168,11 @@ internal class DesktopWindow(
   initialHeightDp: Int,
   private val input: DesktopInput,
   icons: List<java.awt.Image> = emptyList(),
+  /**
+   * The window is AI glasses' display (a Glimmer app's `--desktop`): a fixed size the window does
+   * not change, no rotation, and the wheel and arrows stroke the touchpad ([GlassesInput]).
+   */
+  private val glasses: Boolean = false,
 ) : ShellWindow {
   val frame = JFrame(title)
   override val owner: java.awt.Frame
@@ -186,6 +194,11 @@ internal class DesktopWindow(
   /** Host pixels per window point: the screen's scale factor. */
   override val scale: Double
     get() = frame.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
+
+  override val resizesDevice: Boolean
+    get() = !glasses
+
+  private val strokes = GlassesInput.Throttle()
 
   /** The device's density for this screen: 160 dpi a window point. */
   override val dpi: Int
@@ -233,7 +246,7 @@ internal class DesktopWindow(
       },
     )
     installInput()
-    installResize()
+    if (glasses) frame.isResizable = false else installResize()
     if (icons.isNotEmpty()) {
       frame.iconImages = icons
       // The Dock's (macOS) and taskbar's icon, where the platform lets an app set it.
@@ -442,12 +455,15 @@ internal class DesktopWindow(
         },
       )
       addSeparator()
-      add(
-        javax.swing.JMenuItem("Rotate").apply {
-          accelerator = shortcut(KeyEvent.VK_O)
-          addActionListener { rotate() }
-        },
-      )
+      // The glasses' display has one orientation.
+      if (!glasses) {
+        add(
+          javax.swing.JMenuItem("Rotate").apply {
+            accelerator = shortcut(KeyEvent.VK_O)
+            addActionListener { rotate() }
+          },
+        )
+      }
       add(nightItem.apply { addActionListener { input.nightMode(isSelected) } })
       add(
         javax.swing.JMenu("Font size").apply {
@@ -607,6 +623,11 @@ internal class DesktopWindow(
         }
 
         override fun mouseWheelMoved(e: MouseWheelEvent) {
+          if (glasses) {
+            val gesture = GlassesInput.gestureForWheel(e.wheelRotation) ?: return
+            if (strokes.pass()) input.touchpad(gesture)
+            return
+          }
           val (x, y) = devicePoint(e)
           // AWT's positive rotation scrolls down; Android's positive VSCROLL scrolls up.
           val notches = -e.preciseWheelRotation
@@ -620,6 +641,13 @@ internal class DesktopWindow(
     panel.addKeyListener(
       object : KeyAdapter() {
         override fun keyPressed(e: KeyEvent) {
+          if (glasses) {
+            GlassesInput.gestureForKey(e.keyCode, e.modifiersEx)?.let {
+              input.touchpad(it)
+              e.consume()
+              return
+            }
+          }
           val shortcut = e.modifiersEx and shortcutMask != 0
           KeyMapping.key(e.keyCode, shortcut, e.isShiftDown)?.let {
             input.key(it)
@@ -628,6 +656,8 @@ internal class DesktopWindow(
         }
 
         override fun keyTyped(e: KeyEvent) {
+          // Enter's and Space's characters, which tapped the touchpad.
+          if (glasses && (e.keyChar == ' ' || e.keyChar == '\n') && e.modifiersEx == 0) return
           val modifiers = e.modifiersEx and (shortcutMask or InputEvent.ALT_DOWN_MASK)
           if (modifiers != 0 && e.modifiersEx and InputEvent.ALT_GRAPH_DOWN_MASK == 0) return
           if (KeyMapping.typeable(e.keyChar)) input.text(e.keyChar.toString())

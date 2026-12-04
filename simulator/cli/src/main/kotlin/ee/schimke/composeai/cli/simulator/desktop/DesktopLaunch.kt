@@ -97,12 +97,19 @@ internal object DesktopLaunch {
   /**
    * The simulator JVM's properties: Robolectric hands each frame it captures to `FrameStream`,
    * which writes them into [frames]; `composeai.simulator.desktop` turns on the events the shell
-   * needs (the clipboard's).
+   * needs (the clipboard's); connected glasses' frames go to [glassesFrames].
    */
   fun properties(frames: File): Map<String, String> =
     mapOf(
       "robolectric.recordVideo" to "true",
       "robolectric.videoPath" to frames.absolutePath,
       "composeai.simulator.desktop" to "true",
+      "composeai.simulator.glassesFrames" to glassesFrames(frames).absolutePath,
     )
+
+  /**
+   * Where the simulator streams connected AI glasses' display, beside [frames]: written only when a
+   * glasses app's phone half has its glasses connected.
+   */
+  fun glassesFrames(frames: File): File = File(frames.parentFile, "glasses-frames")
 }

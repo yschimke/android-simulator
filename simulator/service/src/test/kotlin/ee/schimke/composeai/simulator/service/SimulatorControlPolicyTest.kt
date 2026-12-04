@@ -70,6 +70,16 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a viewer strokes AI glasses' touchpad by gesture alone`() {
+    val d =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"touchpad","gesture":"swipe_forward","x1":0,"y1":0,"x2":1,"y2":1}"""),
+      )
+    assertEquals(obj("""{"cmd":"touchpad","gesture":"swipe_forward"}"""), d.command)
+    assertIs<Decision.Refused>(check("""{"cmd":"touchpad","gesture":"pinch"}"""))
+  }
+
+  @Test
   fun `keys are an allowlist and are normalised`() {
     val d = assertIs<Decision.Allowed>(check("""{"cmd":"key","key":"keycode_back"}"""))
     assertEquals(obj("""{"cmd":"key","key":"BACK"}"""), d.command)
