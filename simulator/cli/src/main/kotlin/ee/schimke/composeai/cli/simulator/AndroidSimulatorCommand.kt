@@ -1279,6 +1279,11 @@ class AndroidSimulatorCommand(
             (watchface != null && formFactor == ApkFormFactor.WEAR) ||
             hasDwf ||
             detected.isWatchFacePushClient ||
+            // A watch puts the app's complication sources on its face and its Wear Widgets in its
+            // carousel, as a person would after installing it.
+            (formFactor == ApkFormFactor.WEAR &&
+              detected.hasWearSurfaces &&
+              "--no-auto-surfaces" !in args) ||
             args.flagValuesAll("--widget").isNotEmpty() ||
             args.flagValuesAll("--tile").isNotEmpty(),
         // As `am instrument`, which starts the app's process but none of its activities.
@@ -1303,6 +1308,11 @@ class AndroidSimulatorCommand(
             args.flagValuesAll("--jvm-opt"),
         properties =
           themeFromWatchfaceProp +
+            (if ("--no-auto-surfaces" in args) {
+              mapOf("composeai.simulator.autoSurfaces" to "false")
+            } else {
+              emptyMap()
+            }) +
             (desktopFrames?.let(DesktopLaunch::properties) ?: emptyMap()) +
             (if (deskClock) DeskClock.properties(DeskClock.DOZE_FRAME_MS) else emptyMap()) +
             sandboxProperties +
@@ -3646,6 +3656,18 @@ class AndroidSimulatorCommand(
       if (watch && own.watchface != null) {
         own = own.copy(launcher = true, noLaunch = true)
       }
+      // A paired watch puts its app's complication sources and Wear Widgets on its face and in
+      // its carousel, as a watch launched alone does.
+      if (
+        watch &&
+          !own.launcher &&
+          app.process == null &&
+          LaunchTopology.isFirstOnDevice(topology, app) &&
+          own.properties["composeai.simulator.autoSurfaces"] != "false" &&
+          ApkFormFactor.inspect(app.apk).hasWearSurfaces
+      ) {
+        own = own.copy(launcher = true)
+      }
       if (!LaunchTopology.isFirstOnDevice(topology, app)) {
         own =
           own.copy(
@@ -3887,6 +3909,9 @@ class AndroidSimulatorCommand(
                               short name) on the home screen (repeatable; implies --launcher).
         --tile <service>      Wear: a tile or Wear Widget in the carousel at launch
                               (repeatable; implies --launcher). With --pair, the watch's.
+        --no-auto-surfaces    Wear: don't put the app's Wear Widgets in the carousel or its
+                              complication data sources on the watch face at launch. By default
+                              both are added, and an app with either gets the watch's system UI.
         --watchface <face>    Wear: set an androidx watch face service, Declarative Watch Face
                               Format resource id, WFF package, or WFF .apk file at launch
                               (implies --launcher).

@@ -68,6 +68,8 @@ internal data class SimBuildCreatedV1(
   val visibility: String,
   val expiresAtEpochMillis: Long,
   val expiresAt: String,
+  /** The deep link its sessions open at ([SimulatorStartLink]); absent for the launcher. */
+  val startLink: String? = null,
 )
 
 private val BUILD_JSON = Json {
@@ -81,7 +83,7 @@ private val BUILD_JSON = Json {
  *
  * - `GET /api/sim/v1/info`
  * - `POST /api/sim/v1/token` (GitHub OIDC JWT -> single-use `cpsim_` upload token)
- * - `POST /api/sim/v1/builds` (`cpsim_` token or admin token -> creates build)
+ * - `POST /api/sim/v1/builds` (`cpsim_` token or admin token -> creates build; `?start=` deep link)
  * - `GET /api/sim/v1/builds` (signed-in or operator -> visible live builds)
  * - `GET /api/sim/v1/builds/{buildId}/ready` (anyone -> whether its APKs are converted yet)
  * - `DELETE /api/sim/v1/builds/{buildId}` (operator, publisher, or project publisher)
@@ -366,6 +368,11 @@ internal fun Route.installSimulatorBuildRoutes(
   // --- Upload & list builds ------------------------------------------------------------------
 
   post("$SIM_BUILDS_API/builds") {
+    // Checked before the upload token is spent, so a publisher can retry without the link.
+    val startLink =
+      SimulatorStartLink.parse(call.request.queryParameters["start"]).getOrElse {
+        return@post call.problem(HttpStatusCode.BadRequest, "sim_start_invalid", "${it.message}")
+      }
     val bearer =
       call.request.headers[HttpHeaders.Authorization]
         ?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
@@ -439,6 +446,7 @@ internal fun Route.installSimulatorBuildRoutes(
             runUrl = runUrl,
             requestedVisibility = requestedVisibility,
             body = stream,
+            startLink = startLink,
           )
         }
       }
@@ -462,6 +470,7 @@ internal fun Route.installSimulatorBuildRoutes(
               visibility = b.visibility,
               expiresAtEpochMillis = b.expiresAtEpochMillis,
               expiresAt = Instant.ofEpochMilli(b.expiresAtEpochMillis).toString(),
+              startLink = b.startLink,
             ),
           ),
         )
@@ -594,6 +603,11 @@ internal fun Route.installSimulatorBuildRoutes(
           "invalid body",
         )
       }
+    // `?start=` on the build's link opens that screen instead of the one the PR named.
+    val startLink =
+      SimulatorStartLink.parse(request.start).getOrElse {
+        return@post call.problem(HttpStatusCode.BadRequest, "sim_start_invalid", "${it.message}")
+      } ?: build.startLink
     val asked =
       startDevices(request).getOrElse {
         return@post call.problem(
@@ -653,6 +667,7 @@ internal fun Route.installSimulatorBuildRoutes(
               guest = guestAccount != null,
               setups = asked.setups,
               deferred = asked.deferred,
+              startLink = startLink,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }

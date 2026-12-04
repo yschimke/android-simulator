@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -40,6 +41,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
@@ -160,6 +162,11 @@ internal data class SimulatorStartRequestV1(
    * be started ([SimulatorStartDeviceV1.start]). With no [mode], the devices name it.
    */
   val devices: List<SimulatorStartDeviceV1> = emptyList(),
+  /**
+   * A PR build's session only: the deep link to open once it is live ([SimulatorStartLink]),
+   * instead of the one the build was published with. A registered app's session ignores it.
+   */
+  val start: String? = null,
 )
 
 @Serializable
@@ -1262,7 +1269,9 @@ internal fun runCommand(
  * device (`composeai-stream/1`'s frame plus `device`, only when the picture changed), `event`
  * (filtered by [SimulatorControlPolicy.event]), `result` for a command with an `id` or one refused,
  * and `ended`. Client → server: `{"type":"command", "cmd":…, "device"?:…, "id"?:…, …}`,
- * `{"type":"visibility","visible":false}`, `{"type":"requestFrame"}`, `{"type":"wake"}`.
+ * `{"type":"visibility","visible":false}`, `{"type":"requestFrame"}`, `{"type":"wake"}`,
+ * `{"type":"view","device":"phone","display":1}` (shows another of the device's displays, as the
+ * lane lists them, and sends its input there).
  *
  * Its loop is what keeps an open-but-unused page cheap: frames are pulled only while the session is
  * live and this page visible, at [SimulatorSessions.frameIntervalFor]'s rate (fast after input, a
@@ -1409,9 +1418,15 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               (!stage.holdsMemory || stage.booting || session.startingDevices.isNotEmpty()) &&
                 tickStart - sentAt >= 1_000
           ) {
-            lastLane = session.laneVersion.get()
             send(Frame.Text(stageMessage(sessions, session, tickStart)))
-            if (stage == SimulatorStage.LIVE && lastStage != SimulatorStage.PAUSED) {
+            // The lane only when the session comes up: a progress tick while a device starts
+            // would rebuild the screens of those running.
+            if (
+              stage != lastStage &&
+                stage == SimulatorStage.LIVE &&
+                lastStage != SimulatorStage.PAUSED
+            ) {
+              lastLane = session.laneVersion.get()
               send(Frame.Text(laneMessage(session)))
               wantFrame.set(true)
               audioWake.trySend(Unit)
@@ -1543,6 +1558,17 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
           "requestFrame" -> {
             wantFrame.set(true)
             frameWake.trySend(Unit)
+          }
+          "view" -> {
+            val device =
+              SimulatorDevice.of((message["device"] as? JsonPrimitive)?.contentOrNull)?.takeIf {
+                it in session.devices
+              } ?: continue
+            val display = (message["display"] as? JsonPrimitive)?.intOrNull ?: continue
+            if (withContext(Dispatchers.IO) { sessions.view(session, device, display) }) {
+              wantFrame.set(true)
+              frameWake.trySend(Unit)
+            }
           }
         }
       }
@@ -1765,7 +1791,14 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
   put("protocol", "composeai-simulator/1")
   put("mode", session.mode.id)
   put("tier", session.tier.id)
-  put("launcher", session.launch.launcher)
+  // A watch app with complication sources or Wear Widgets gets the watch's system UI by default.
+  put(
+    "launcher",
+    session.launch.launcher ||
+      session.launch.apks[SimulatorDevice.WATCH]?.let {
+        runCatching { AppSimulatorLauncher.hasWearSurfaces(it) }.getOrDefault(false)
+      } == true,
+  )
   put(
     "pending",
     kotlinx.serialization.json.JsonArray(
@@ -1780,10 +1813,30 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
         val display = session.displayOf(d)
         buildJsonObject {
           put("device", d.id)
+          // The display it started as, for the page to offer a foldable's fold controls.
+          (session.setupOverrides[d] ?: session.launch.setups[d])?.profile?.let {
+            put("profile", it)
+          }
           display?.let {
             put("widthPx", it.widthPx)
             put("heightPx", it.heightPx)
             put("round", it.round)
+          }
+          session.displayLists[d]?.let { listed ->
+            put("display", session.viewDisplay[d] ?: listed.first().id)
+            put(
+              "displays",
+              kotlinx.serialization.json.JsonArray(
+                listed.map { shown ->
+                  buildJsonObject {
+                    put("id", shown.id)
+                    put("name", shown.name)
+                    put("widthPx", shown.widthPx)
+                    put("heightPx", shown.heightPx)
+                  }
+                },
+              ),
+            )
           }
         }
       },

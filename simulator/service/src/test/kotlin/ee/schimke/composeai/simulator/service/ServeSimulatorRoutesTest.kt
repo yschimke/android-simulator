@@ -356,6 +356,77 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a device starting later sends progress, and the lane only once it is up`() {
+    start()
+    registerPair()
+    val (code, text) =
+      call(
+        "$SIMULATOR_API/apps/demo/sessions",
+        "POST",
+        """{"devices":[{"device":"phone"},{"device":"watch","start":false}]}""".toByteArray(),
+        admin = true,
+      )
+    assertEquals(201, code, text)
+    val started = json(text)
+    awaitLive(started)
+    val secret = started["secret"]!!.jsonPrimitive.content
+    val messages = LinkedBlockingQueue<JsonObject>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=$secret",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            messages += json(text)
+          }
+        },
+      )
+    try {
+      fun take(): JsonObject = messages.poll(10, TimeUnit.SECONDS) ?: error("the socket went quiet")
+      while (take()["type"]!!.jsonPrimitive.content != "lane") Unit
+      runtime.bootEvents = false
+      val statusPath = started["statusPath"]!!.jsonPrimitive.content
+      assertEquals(
+        202,
+        call(
+            "$statusPath/devices/watch/start",
+            "POST",
+            ByteArray(0),
+            headers = mapOf(SIMULATOR_SECRET_HEADER to secret),
+          )
+          .first,
+      )
+      val whileStarting = mutableListOf<String>()
+      val until = System.currentTimeMillis() + 2_500
+      while (System.currentTimeMillis() < until) {
+        messages.poll(100, TimeUnit.MILLISECONDS)?.let {
+          whileStarting += it["type"]!!.jsonPrimitive.content
+        }
+      }
+      assertTrue(whileStarting.count { it == "stage" } >= 2, "progress each second: $whileStarting")
+      assertTrue("lane" !in whileStarting, "the running phone is not rebuilt: $whileStarting")
+
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.WATCH,
+          kotlinx.serialization.json.buildJsonObject { put("event", JsonPrimitive("ready")) },
+        )
+      var lane: JsonObject
+      do lane = take() while (lane["type"]!!.jsonPrimitive.content != "lane")
+      assertEquals(
+        listOf("phone", "watch"),
+        lane["devices"]!!.jsonArray.map { it.jsonObject["device"]!!.jsonPrimitive.content },
+      )
+    } finally {
+      socket.close(1000, null)
+    }
+  }
+
+  @Test
   fun `a start names devices that make a mode, each once, with real profiles`() {
     start()
     registerPair()
@@ -370,6 +441,8 @@ class ServeSimulatorRoutesTest {
     assertEquals(400, refused("""[{"device":"tv"}]"""))
     assertEquals(400, refused("""[{"device":"phone"},{"device":"phone"}]"""))
     assertEquals(422, refused("""[{"device":"phone","profile":"watch-small"}]"""))
+    assertEquals(422, refused("""[{"device":"watch","profile":"fit-412x915-420"}]"""))
+    assertEquals(422, refused("""[{"device":"phone","profile":"fit-4120x915-420"}]"""))
     assertEquals(422, refused("""[{"device":"phone","start":false}]"""))
     assertEquals(422, refused("""[{"device":"watch","sdk":21}]"""))
   }
@@ -680,10 +753,17 @@ class ServeSimulatorRoutesTest {
     )
     val page = call("/", admin = true).second
     val repo = page.indexOf("""<section class="repo" data-repo="example/samples">""")
-    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps""")
+    val others =
+      page.indexOf(
+        """<section class="repo" data-repo=""><h2><span class="title"><span class="rname">Other apps""",
+      )
     assertTrue(repo >= 0 && others > repo, "the repository's group, then other apps")
     assertContains(page, """aria-label="Favourite Example/Samples"""")
-    assertContains(page, """<a href="https://github.com/Example/Samples">Example/Samples</a>""")
+    assertContains(
+      page,
+      """<a href="https://github.com/Example/Samples" title="Example/Samples">""" +
+        """<span class="owner">Example/</span><span class="rname">Samples</span></a>""",
+    )
     assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
     assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
     assertContains(page, "sim-favourites")

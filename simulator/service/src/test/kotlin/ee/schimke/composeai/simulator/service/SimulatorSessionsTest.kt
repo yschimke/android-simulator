@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -90,6 +91,46 @@ class SimulatorSessionsTest {
     now.addAndGet(SimulatorSessions.STARTUP_WINDOW_MILLIS)
     pool.frame(s, SimulatorDevice.WATCH, force = true)
     assertEquals(2, offered.size)
+  }
+
+  @Test
+  fun `a phone's view switches to its glasses' display, and its frames and input follow`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    runtime.answers["info"] =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+        """{"round":false,"width":540,"height":960,"displays":[
+             {"id":0,"name":"Built-in screen","width":540,"height":960},
+             {"id":1,"name":"ProjectionDisplay","width":450,"height":394}]}""",
+      )
+    val s = start()
+    boot(s)
+    repeat(300) { if (s.displayLists.isEmpty()) Thread.sleep(10) }
+    assertEquals(
+      listOf(0, 1),
+      s.displayLists.getValue(SimulatorDevice.PHONE).map { it.id },
+    )
+    assertFalse(pool.view(s, SimulatorDevice.PHONE, 7), "a display the phone does not have")
+    val lane = s.laneVersion.get()
+    assertTrue(pool.view(s, SimulatorDevice.PHONE, 1))
+    assertEquals(lane + 1, s.laneVersion.get(), "a viewer is sent the new lane")
+    assertEquals(SimulatorSessions.Display(450, 394, false), s.displayOf(SimulatorDevice.PHONE))
+    runtime.commands.clear()
+    pool.frame(s, SimulatorDevice.PHONE, force = true)
+    val shot = runtime.commands.single { it.command["cmd"]?.toString() == "\"screenshot\"" }
+    assertEquals("1", shot.command["display"].toString())
+    val tap =
+      SimulatorControlPolicy.check(
+        kotlinx.serialization.json.Json.parseToJsonElement("""{"cmd":"tap","x":1,"y":1}""")
+          .jsonObject(),
+        s.devices,
+        Tier.VIEWER,
+      )
+    pool.command(s, assertIs(tap))
+    assertEquals("1", runtime.commands.last().command["display"].toString())
+    assertTrue(pool.view(s, SimulatorDevice.PHONE, 0))
+    assertNull(s.viewDisplay[SimulatorDevice.PHONE], "back to the phone's own")
+    pool.command(s, assertIs(tap))
+    assertNull(runtime.commands.last().command["display"])
   }
 
   private fun awaitState(s: SimulatorSessions.Session, device: SimulatorDevice, state: String) {
@@ -1119,5 +1160,64 @@ class SimulatorSessionsTest {
     val countAfter =
       runtime.commands.count { (it.command["cmd"] as JsonPrimitive).content == "screenshot" }
     assertEquals(countBefore, countAfter)
+  }
+
+  private fun startBuild(startLink: String?): SimulatorSessions.Session {
+    val apk =
+      File(dir.toFile(), "phone.apk").apply { writeBytes(SimulatorFixtures.phoneApk("ee.demo")) }
+    val build =
+      SimulatorBuildRecord(
+        buildId = "B".repeat(22),
+        project = "yschimke/demo",
+        pr = 1,
+        publisher = "yschimke",
+        visibility = "write",
+        createdAtEpochMillis = now.get(),
+        expiresAtEpochMillis = now.get() + 3_600_000,
+        apks = listOf(SimulatorApkV1("phone", "ee.demo", "0".repeat(64), apk.length(), now.get())),
+        modes = listOf("phone"),
+        archiveSha256 = "0".repeat(64),
+        startLink = startLink,
+      )
+    return assertIs<SimulatorSessions.Started.Ok>(
+        pool.startBuild(
+          build = build,
+          project = SimulatorProjectConfig(repositoryId = 1, ownerId = 1),
+          mode = SimulatorMode.PHONE,
+          apks = mapOf(SimulatorDevice.PHONE to apk),
+          tier = Tier.VIEWER,
+          ownerKey = "github:yschimke",
+          startLink = startLink,
+        ),
+      )
+      .session
+  }
+
+  private fun startActivities() =
+    runtime.commands.filter { (it.command["cmd"] as JsonPrimitive).content == "startActivity" }
+
+  @Test
+  fun `a build's start link opens on first boot as a view limited to the app's package`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s = startBuild("demo://screen/settings")
+    boot(s)
+    val sent = startActivities().single()
+    assertEquals(SimulatorDevice.PHONE, sent.device)
+    assertEquals(
+      """{"action":"android.intent.action.VIEW","data":"demo://screen/settings","package":"ee.demo"}""",
+      sent.command["intent"].toString(),
+    )
+  }
+
+  @Test
+  fun `a build without a start link opens at its launcher, and a link the app refuses still goes live`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    boot(startBuild(null))
+    assertTrue(startActivities().isEmpty())
+
+    runtime.failing["startActivity"] = "no activity handles it"
+    val s = startBuild("demo://nowhere")
+    boot(s)
+    assertEquals(SimulatorStage.LIVE, s.stage)
   }
 }

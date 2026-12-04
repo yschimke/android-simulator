@@ -26,4 +26,10 @@ dependencies {
 // format prints just the exception's type.
 tasks.withType<Test>().configureEach {
   testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+  // `ChromiumTest` checks that a launch leaves no profile directory in the temp directory. Other
+  // modules' tests launch Chromium at the same time in the same build, into the shared temp
+  // directory, so these tests get a temp directory of their own.
+  val tmp = layout.buildDirectory.dir("test-tmp")
+  doFirst { tmp.get().asFile.mkdirs() }
+  systemProperty("java.io.tmpdir", tmp.get().asFile.absolutePath)
 }

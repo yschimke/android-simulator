@@ -106,6 +106,9 @@ final class PhoneSystemUi {
   private int height;
   private StatusBarView bar;
   private WindowManager.LayoutParams barParams;
+
+  /** The display's width in pixels when the bar was laid out, to lay it out again on a resize. */
+  private int barScreenWidth;
   private long lastTick;
 
   private ShadeRoot shade;
@@ -192,6 +195,7 @@ final class PhoneSystemUi {
     barParams.setFitInsetsTypes(0);
     barParams.setTitle("StatusBar");
     windows.addView(bar, barParams);
+    barScreenWidth = app.getResources().getDisplayMetrics().widthPixels;
     stream.onChange(this::streamChanged);
     navigationBar.start();
     lockScreen.start();
@@ -207,6 +211,7 @@ final class PhoneSystemUi {
       windows.removeViewImmediate(volumePanel);
       volumePanel = null;
     }
+    followDisplay();
     followApp();
     navigationBar.cycle();
     lockScreen.cycle();
@@ -535,6 +540,19 @@ final class PhoneSystemUi {
       }
       windows.updateViewLayout(bar, barParams);
     }
+  }
+
+  /**
+   * Lays the bar out again across the display after a resize, rotation or fold: Robolectric sizes
+   * a {@code MATCH_PARENT} window once, when it is added, so the clock and battery would stay where
+   * the old width put them.
+   */
+  private void followDisplay() {
+    int width = app.getResources().getDisplayMetrics().widthPixels;
+    if (width == barScreenWidth) return;
+    barScreenWidth = width;
+    windows.removeViewImmediate(bar);
+    windows.addView(bar, barParams);
   }
 
   @SuppressWarnings("deprecation")

@@ -133,6 +133,8 @@ data class SimulatorBuildRecord(
   val expired: Boolean = false,
   val expiredAtEpochMillis: Long? = null,
   val expiredReason: String? = null,
+  /** Where a session of it opens ([SimulatorStartLink]): a deep link into the app, or null. */
+  val startLink: String? = null,
 ) {
   fun shortSha(): String? = headSha?.take(7)
 
@@ -323,6 +325,7 @@ class SimulatorBuildRegistry(
     runUrl: String?,
     requestedVisibility: String?,
     body: InputStream,
+    startLink: String? = null,
   ): CreateResult {
     sweep()
     val config = project.config
@@ -409,6 +412,7 @@ class SimulatorBuildRegistry(
           modes = modes.map { it.id },
           totalBytes = apks.sumOf { it.sizeBytes },
           archiveSha256 = archiveSha256,
+          startLink = startLink,
         )
       writeBuildMeta(buildDir, record)
 

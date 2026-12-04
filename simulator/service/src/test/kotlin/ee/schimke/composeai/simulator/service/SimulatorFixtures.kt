@@ -26,10 +26,17 @@ internal object SimulatorFixtures {
 
   fun watchApk(pkg: String = "com.example.watch") = apk(pkg, watch = true)
 
+  /**
+   * A zip entry at a fixed time, so two [apk] calls give the same bytes: an entry's time is the
+   * clock's otherwise, and a test that compares an upload with a later [apk] failed whenever the
+   * two fell in different two-second zip time slots.
+   */
+  private fun entry(name: String) = ZipEntry(name).apply { time = 315_532_800_000L }
+
   fun apk(pkg: String, watch: Boolean, dex: Boolean = true): ByteArray {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
-      zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+      zip.putNextEntry(entry("AndroidManifest.xml"))
       zip.write(
         binaryManifest(
           pkg,
@@ -38,7 +45,7 @@ internal object SimulatorFixtures {
       )
       zip.closeEntry()
       if (dex) {
-        zip.putNextEntry(ZipEntry("classes.dex"))
+        zip.putNextEntry(entry("classes.dex"))
         zip.write("dex\n035\u0000".toByteArray())
         zip.closeEntry()
       }
@@ -101,6 +108,8 @@ internal class FakeSimulatorRuntime(
   var levels: List<Int> = listOf(36, 35, 34)
   /** Why a deferred device fails to start, or null to start it. */
   @Volatile var deviceStartFailure: String? = null
+  /** Each device's screen as PNG bytes, in place of the one-pixel PNG. */
+  @Volatile var screens: ((SimulatorDevice) -> ByteArray)? = null
   /** Commands the simulator refuses, by name, with its message. */
   val failing = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -141,7 +150,10 @@ internal class FakeSimulatorRuntime(
       return when (cmd) {
         "screenshot" ->
           buildJsonObject {
-            put("png", Base64.getEncoder().encodeToString(SimulatorFixtures.PNG))
+            put(
+              "png",
+              Base64.getEncoder().encodeToString(screens?.invoke(device) ?: SimulatorFixtures.PNG),
+            )
             put("width", if (device == SimulatorDevice.WATCH) 454 else 540)
             put("height", if (device == SimulatorDevice.WATCH) 454 else 960)
             put("path", "/srv/simulator/state/shot.png")

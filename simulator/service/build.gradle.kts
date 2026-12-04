@@ -42,6 +42,7 @@ dependencies {
   testImplementation(kotlin("test"))
   testImplementation(libs.okhttp)
   testImplementation(libs.ktor.server.test.host)
+  testImplementation(libs.playwright)
 }
 
 // rc-players' TypeScript Remote Compose player, which the page plays control panels with: its
@@ -160,6 +161,22 @@ val checkSimulatorServiceBoundary =
   }
 
 tasks.named("check") { dependsOn(checkSimulatorServiceBoundary) }
+
+// The pages as a browser draws them, a PNG for each state of a fixed walk through them
+// (`WebPreviewShots`, on the fake runtime), for the PR before/after comment
+// (`.github/workflows/web-preview.yml`). Needs Chromium, so `test` leaves it out.
+tasks.named<Test>("test") { useJUnitPlatform { excludeTags("web-previews") } }
+
+tasks.register<Test>("webPreviews") {
+  description = "Screenshots the simulator's pages into build/web-previews."
+  testClassesDirs = sourceSets.test.get().output.classesDirs
+  classpath = sourceSets.test.get().runtimeClasspath
+  useJUnitPlatform { includeTags("web-previews") }
+  val out = layout.buildDirectory.dir("web-previews")
+  outputs.dir(out)
+  outputs.upToDateWhen { false }
+  systemProperty("web.previews.out", out.get().asFile.absolutePath)
+}
 
 tasks.named<Tar>("distTar") {
   compression = Compression.GZIP

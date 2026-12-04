@@ -1718,7 +1718,13 @@ public final class LibraryRelocation {
   /** The class an array type's elements are, or [internal] itself; null for a primitive array. */
   static String element(String internal) {
     if (internal == null || !internal.startsWith("[")) return internal;
-    Type type = Type.getType(internal).getElementType();
+    Type type;
+    try {
+      type = Type.getType(internal).getElementType();
+    } catch (IllegalArgumentException | StringIndexOutOfBoundsException e) {
+      // Not a descriptor: a string constant that only starts like one ("[a-z]+", a regex).
+      return null;
+    }
     return type.getSort() == Type.OBJECT ? type.getInternalName() : null;
   }
 

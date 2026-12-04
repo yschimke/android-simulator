@@ -393,11 +393,25 @@ public final class Displays {
    * it is on.
    */
   static void placeOn(Activity activity, int id) {
+    synchronized (launchedOn) {
+      launchedOn.put(activity, id);
+    }
     if (id == Display.DEFAULT_DISPLAY) return;
     DisplayMetrics metrics = new DisplayMetrics();
     Configuration config = configurationOf(id, metrics);
     activity.getResources().updateConfiguration(config, metrics);
     ReflectionHelpers.setField(activity, "mCurrentConfig", new Configuration(config));
+  }
+
+  /** The display each activity was launched on, as {@link #placeOn} placed it. */
+  private static final java.util.Map<Activity, Integer> launchedOn = new java.util.WeakHashMap<>();
+
+  /** The display [activity] was launched on; the default display for one not placed. */
+  static int launchedOn(Activity activity) {
+    synchronized (launchedOn) {
+      Integer id = launchedOn.get(activity);
+      return id != null ? id : Display.DEFAULT_DISPLAY;
+    }
   }
 
   // ---------------------------------------------------------------------------------------------

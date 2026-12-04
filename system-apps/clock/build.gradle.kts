@@ -45,6 +45,10 @@ dependencies {
   implementation(libs.compose.foundation)
   implementation(libs.compose.material3)
   implementation(libs.activity.compose)
+  // Its screens' `@Preview`s (`Previews.kt`), which compose-preview renders on each pull request
+  // (`.github/workflows/compose-preview.yml`).
+  implementation(libs.compose.ui.tooling.preview)
+  debugImplementation(libs.compose.ui.tooling)
 }
 
 // The release APK, for `:simulator-cli:stageSystemApps` to bundle into the release's `lib-apps/`.

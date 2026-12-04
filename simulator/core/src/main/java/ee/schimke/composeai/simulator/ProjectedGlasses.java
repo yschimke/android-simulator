@@ -1,6 +1,9 @@
 package ee.schimke.composeai.simulator;
 
+import android.app.Activity;
 import android.app.Application;
+import android.content.Context;
+import android.os.Bundle;
 import android.companion.virtual.VirtualDeviceManager;
 import android.hardware.display.VirtualDisplayConfig;
 import android.os.Build;
@@ -16,7 +19,9 @@ import java.util.concurrent.Executor;
  * createProjectedActivityOptions} names the display, {@code getProjectedDeviceName} returns the
  * whole device name — so a glasses app's phone half can start its projected activity, which then
  * runs in the phone's process on that display beside the phone's (see {@code Displays}: {@code
- * screenshot} and {@code tap} take its {@code display} id).
+ * screenshot} and {@code tap} take its {@code display} id). An activity there is the projected
+ * device's, as on a device: its context's {@code getDeviceId()} is the glasses', so {@code
+ * ProjectedContext.isProjectedDeviceContext} reads true for it.
  *
  * <p>Connected on a phone launch of an APK that declares a projected activity ({@value #PROPERTY},
  * set by the CLI). Not simulated: the glasses' system UI display ({@code ProjectionDisplaySysui},
@@ -24,7 +29,7 @@ import java.util.concurrent.Executor;
  * display, the glasses' sensors, camera and microphone, and the projected device's own permissions
  * and system services ({@code createProjectedDeviceContext} gets the phone's).
  */
-final class ProjectedGlasses {
+public final class ProjectedGlasses {
 
   static final String PROPERTY = "composeai.simulator.projectedGlasses";
 
@@ -43,6 +48,9 @@ final class ProjectedGlasses {
   /** The connected glasses' {@code ProjectionDisplay}; -1 when no glasses are connected. */
   private static volatile int displayId = -1;
 
+  /** The connected glasses' virtual device; 0 ({@code DEVICE_ID_DEFAULT}) when none is. */
+  private static volatile int deviceId;
+
   /** The connected glasses' {@code ProjectionDisplay}, or -1. */
   public static int displayId() {
     return displayId;
@@ -50,7 +58,7 @@ final class ProjectedGlasses {
 
   private ProjectedGlasses() {}
 
-  static boolean enabled() {
+  public static boolean enabled() {
     return Boolean.getBoolean(PROPERTY);
   }
 
@@ -73,6 +81,7 @@ final class ProjectedGlasses {
               int.class,
               Class.forName("android.companion.virtual.VirtualDeviceParams"));
       Object device = create.invoke(manager, 1, params);
+      int deviceId = (int) device.getClass().getMethod("getDeviceId").invoke(device);
       VirtualDisplayConfig config =
           new VirtualDisplayConfig.Builder(DISPLAY_NAME, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_DPI)
               .build();
@@ -89,10 +98,52 @@ final class ProjectedGlasses {
       int displayId =
           ((android.hardware.display.VirtualDisplay) display).getDisplay().getDisplayId();
       ProjectedGlasses.displayId = displayId;
+      ProjectedGlasses.deviceId = deviceId;
+      app.registerActivityLifecycleCallbacks(new DeviceAssociation());
       System.err.println("glasses: connected " + DEVICE_NAME + ", " + DISPLAY_NAME + " is display " + displayId);
     } catch (ReflectiveOperationException | RuntimeException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;
       System.err.println("glasses: cannot connect the projected device: " + cause);
     }
+  }
+
+  /**
+   * Associates each activity launched on the glasses' display with their virtual device before its
+   * {@code onCreate}, as the system does for an activity on a virtual device's display.
+   */
+  private static final class DeviceAssociation implements Application.ActivityLifecycleCallbacks {
+    @Override
+    public void onActivityPreCreated(Activity activity, Bundle savedInstanceState) {
+      int display = displayId;
+      if (display < 0 || Displays.launchedOn(activity) != display) return;
+      Context base = activity.getBaseContext();
+      try {
+        // Context.updateDeviceId is hidden: ContextImpl checks the id names a virtual device.
+        Context.class.getMethod("updateDeviceId", int.class).invoke(base, deviceId);
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        System.err.println("glasses: cannot put " + activity + " on the glasses' device: " + e);
+      }
+    }
+
+    @Override
+    public void onActivityCreated(Activity activity, Bundle savedInstanceState) {}
+
+    @Override
+    public void onActivityStarted(Activity activity) {}
+
+    @Override
+    public void onActivityResumed(Activity activity) {}
+
+    @Override
+    public void onActivityPaused(Activity activity) {}
+
+    @Override
+    public void onActivityStopped(Activity activity) {}
+
+    @Override
+    public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
+
+    @Override
+    public void onActivityDestroyed(Activity activity) {}
   }
 }

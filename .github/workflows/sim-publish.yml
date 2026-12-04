@@ -191,6 +191,7 @@ jobs:
       short_sha: ${{ steps.resolve.outputs.short_sha }}
       actor: ${{ steps.resolve.outputs.actor }}
       comment_id: ${{ steps.resolve.outputs.comment_id }}
+      start_link: ${{ steps.resolve.outputs.start_link }}
     steps:
       - id: resolve
         env:
@@ -317,6 +318,10 @@ jobs:
           fi
 
           short_sha="${head_sha:0:7}"
+          # A "Simulator: <link>" line in the PR description opens the app at that link after boot,
+          # e.g. "Simulator: myapp://screen/settings" for the screen this PR changes.
+          start_link="$(printf '%s' "$pr_json" | jq -r '.body // ""' | tr -d '\r' \
+            | sed -nE 's/^[[:space:]]*Simulator:[[:space:]]*`?([^[:space:]`]+)`?[[:space:]]*$/\1/p' | head -n 1)"
           if [ -z "$sticky_id" ]; then
             sticky_id="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" --paginate \
               --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- sim-build -->"))) | .id' \
@@ -341,6 +346,7 @@ jobs:
           echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
           echo "actor=$ACTOR" >> "$GITHUB_OUTPUT"
           echo "comment_id=$sticky_id" >> "$GITHUB_OUTPUT"
+          echo "start_link=$start_link" >> "$GITHUB_OUTPUT"
           echo "Resolved PR #$pr at $short_sha for @$ACTOR (comment $sticky_id)"
 
   build:
@@ -425,6 +431,7 @@ jobs:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           SHORT_SHA: ${{ needs.resolve.outputs.short_sha }}
           ACTOR: ${{ needs.resolve.outputs.actor }}
+          START_LINK: ${{ needs.resolve.outputs.start_link }}
         run: |
           set -euo pipefail
           server="${SERVER%/}"
@@ -469,14 +476,26 @@ jobs:
           echo "::add-mask::$upload_token"
 
           # Upload the APK(s) with the single-use token.
-          vis_enc="$(python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$VISIBILITY")"
-          build_resp="$(curl -sS -w '\n%{http_code}' -X POST \
-            -H "Authorization: Bearer $upload_token" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary "@$payload" \
-            "$server/api/sim/v1/builds?visibility=${vis_enc}")"
+          enc() { python3 -c 'import urllib.parse, sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
+          upload() {
+            curl -sS -w '\n%{http_code}' -X POST \
+              -H "Authorization: Bearer $upload_token" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$payload" \
+              "$server/api/sim/v1/builds?visibility=$(enc "$VISIBILITY")$1"
+          }
+          start_query=""
+          if [ -n "$START_LINK" ]; then start_query="&start=$(enc "$START_LINK")"; fi
+          build_resp="$(upload "$start_query")"
           build_code="$(printf '%s' "$build_resp" | tail -n 1)"
           build_body="$(printf '%s' "$build_resp" | sed '$d')"
+          # The server refuses a bad start link before spending the token: publish without it.
+          if [ "$build_code" = "400" ] && printf '%s' "$build_body" | grep -q sim_start_invalid; then
+            echo "::warning::Ignoring the PR's Simulator: link: $build_body"
+            build_resp="$(upload "")"
+            build_code="$(printf '%s' "$build_resp" | tail -n 1)"
+            build_body="$(printf '%s' "$build_resp" | sed '$d')"
+          fi
           if [ "$build_code" != "201" ]; then
             echo "::error::Build upload failed (HTTP $build_code): $build_body"
             exit 1
@@ -489,6 +508,7 @@ jobs:
           sha256="$(printf '%s' "$build_body" | jq -r '.sha256')"
           visibility="$(printf '%s' "$build_body" | jq -r '.visibility')"
           expires_at="$(printf '%s' "$build_body" | jq -r '.expiresAt')"
+          start_link="$(printf '%s' "$build_body" | jq -r '.startLink // ""')"
           mb="$(python3 -c 'import sys; print(f"{int(sys.argv[1]) / (1024*1024):.1f} MB")' "$bytes")"
 
           {
@@ -499,6 +519,7 @@ jobs:
             echo "sha256_short=${sha256:0:12}"
             echo "visibility=$visibility"
             echo "expires_at=$expires_at"
+            echo "start_link=$start_link"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -509,6 +530,7 @@ jobs:
             echo "- Commit: \`$SHORT_SHA\` (PR #$PR)"
             echo "- Modes: $modes · $mb · sha256 \`${sha256:0:12}\`"
             echo "- Visibility: \`$visibility\` · Expires: $expires_at"
+            if [ -n "$start_link" ]; then echo "- Opens at: \`$start_link\`"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       # The server converts a new build's APKs (dex2jar, up to a minute each) as soon as they land.
@@ -557,6 +579,7 @@ jobs:
           SHA256_SHORT: ${{ steps.upload.outputs.sha256_short }}
           VISIBILITY: ${{ steps.upload.outputs.visibility }}
           EXPIRES_AT: ${{ steps.upload.outputs.expires_at }}
+          START_LINK: ${{ steps.upload.outputs.start_link }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -567,11 +590,13 @@ jobs:
             link) vis_text="anyone with the link" ;;
             *) vis_text="$VISIBILITY" ;;
           esac
+          opens_text=""
+          if [ -n "$START_LINK" ]; then opens_text=" · opens at \`$START_LINK\`"; fi
 
           body="$(cat <<EOF
           <!-- sim-build -->
           **Simulator build** for \`$SHORT_SHA\` — published by @$ACTOR · [workflow run]($RUN_URL)
-          ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`
+          ▶ Run on sim.coo.ee: $BUILD_URL · $MODES · $SIZE · sha256 \`$SHA256_SHORT\`${opens_text}
           Visible to: $vis_text
           Expires: 1 hour after this PR merges or closes (at the latest $EXPIRES_AT)
 

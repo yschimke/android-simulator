@@ -36,8 +36,10 @@ class PanelPreviewsTest {
     val expected =
       mapOf(
         "fused-location" to 7,
-        "gms-auth" to 9,
+        "gms-auth" to 14,
         "wear-complications" to 3,
+        "wear-watchface" to 7,
+        "wear-widgets" to 4,
         "play-billing" to 6,
         "gms-pay" to 8,
         "gms-ads" to 8,
@@ -52,6 +54,7 @@ class PanelPreviewsTest {
         "gms-blockstore" to 4,
         "gms-restore-credential" to 4,
         "play-install-referrer" to 6,
+        "glasses" to 20,
         "whs" to 13,
         "location" to 6,
       )

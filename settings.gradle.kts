@@ -56,6 +56,10 @@ include(":simulator-wear-complications")
 
 project(":simulator-wear-complications").projectDir = file("simulator/wear-complications")
 
+include(":simulator-wear-surfaces")
+
+project(":simulator-wear-surfaces").projectDir = file("simulator/wear-surfaces")
+
 include(":simulator-gms-ads")
 
 project(":simulator-gms-ads").projectDir = file("simulator/gms-ads")
@@ -95,6 +99,10 @@ project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")
 include(":simulator-gms-utilities")
 
 project(":simulator-gms-utilities").projectDir = file("simulator/gms-utilities")
+
+include(":simulator-glasses")
+
+project(":simulator-glasses").projectDir = file("simulator/glasses")
 
 include(":simulator-play-billing")
 
@@ -193,6 +201,11 @@ include(":samples:network")
 // A Car App Library app for the car form factor (`--form-factor car`), not part of the published
 // simulator.
 include(":samples:car")
+
+// Jetpack Compose Glimmer's demo app, ported from AndroidX to the published artifacts: a phone app
+// that projects the demos onto the AI glasses (sim.coo.ee's `glimmer-demos`), not part of the
+// published simulator.
+include(":samples:glimmer")
 
 // A Google Maps app (a MapView with markers, a polyline and a circle) for the simulator's maps and
 // `--map-tiles`, not part of the published simulator.

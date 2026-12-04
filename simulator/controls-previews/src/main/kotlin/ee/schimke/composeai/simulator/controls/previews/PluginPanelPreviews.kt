@@ -13,7 +13,9 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
   listOf(
     ee.schimke.composeai.simulator.gms.location.GmsLocationControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.auth.GmsAuthControlsSpec.SPEC,
+    WATCH_FACE_EXAMPLE,
     ee.schimke.composeai.simulator.wear.complications.WearComplicationsControlsSpec.SPEC,
+    WIDGETS_EXAMPLE,
     ee.schimke.composeai.simulator.play.billing.PlayBillingControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.pay.GmsPayControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.ads.GmsAdsControlsSpec.SPEC,
@@ -28,6 +30,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
     ee.schimke.composeai.simulator.gms.utilities.BlockStoreControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
   )
 
 @Preview(name = "Fused location", widthDp = 360, heightDp = 464, showBackground = true)
@@ -48,7 +51,7 @@ fun FusedLocationPanelPreview() {
   )
 }
 
-@Preview(name = "Google sign-in", widthDp = 360, heightDp = 592, showBackground = true)
+@Preview(name = "Google sign-in", widthDp = 360, heightDp = 912, showBackground = true)
 @Composable
 fun GoogleSignInPanelPreview() {
   Played(
@@ -58,10 +61,13 @@ fun GoogleSignInPanelPreview() {
         "signedIn" to true,
         "email" to "ada@example.com",
         "displayName" to "Ada Lovelace",
+        "appSignedIn" to true,
         "authorized" to true,
+        "picker" to "ask",
         "errorCode" to 0,
         "fidoAvailable" to true,
         "account" to "Ada Lovelace <ada@example.com>",
+        "accounts" to "ada@example.com, bob@example.com",
         "sms" to "waiting for an SMS",
       ),
     ),
@@ -325,6 +331,92 @@ fun InstallReferrerPanelPreview() {
         "instantParam" to false,
         "responseCode" to "ok",
       ),
+    ),
+  )
+}
+
+/** The watch face panel as a media app's session builds it: its source on an androidx face. */
+internal val WATCH_FACE_EXAMPLE
+  get() =
+    ee.schimke.composeai.simulator.wear.surfaces.WearWatchFaceControlsSpec.spec(
+      ee.schimke.composeai.simulator.wear.surfaces.WearWatchFaceControlsSpec.Model(
+        listOf("Analog"),
+        listOf("Slot 100", "Slot 101"),
+        listOf("Media status", "Steps"),
+        emptyList(),
+        listOf(
+          ee.schimke.composeai.simulator.wear.surfaces.WearWatchFaceControlsSpec.Style(
+            "Color",
+            false,
+            listOf("Red", "Blue", "Green"),
+          ),
+          ee.schimke.composeai.simulator.wear.surfaces.WearWatchFaceControlsSpec.Style(
+            "Show ticks",
+            true,
+            emptyList(),
+          ),
+        ),
+      ),
+    )
+
+@Preview(name = "Watch face", widthDp = 360, heightDp = 464, showBackground = true)
+@Composable
+fun WatchFacePanelPreview() {
+  Played(
+    builtIn(
+      WATCH_FACE_EXAMPLE,
+      mapOf(
+        "face" to "Analog",
+        "summary" to "Analog, 1 of 2 complications",
+        "slot0" to "Media status",
+        "slot1" to "None",
+        "style0" to "Blue",
+        "style1" to true,
+      ),
+    ),
+  )
+}
+
+@Preview(name = "AI glasses", widthDp = 360, heightDp = 1296, showBackground = true)
+@Composable
+fun GlassesPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
+      mapOf(
+        "display" to "display 1, 450×394",
+        "active" to true,
+        "visualsOn" to true,
+        "audioOn" to true,
+        "batteryLevel" to 80,
+        "charging" to false,
+        "app" to "connected (battery 1, state 1, input 0, engagement 0)",
+        "lastInput" to "swipe_forward",
+      ),
+    ),
+  )
+}
+
+/** The tiles and widgets panel as a media app's session builds it: a widget and a tile. */
+internal val WIDGETS_EXAMPLE
+  get() =
+    ee.schimke.composeai.simulator.wear.surfaces.WearWidgetsControlsSpec.spec(
+      listOf(
+        ee.schimke.composeai.simulator.wear.surfaces.WearWidgetsControlsSpec.Item(
+          "Media collections",
+          "widget",
+        ),
+        ee.schimke.composeai.simulator.wear.surfaces.WearWidgetsControlsSpec.Item("Media", "tile"),
+      ),
+    )
+
+@Preview(name = "Tiles & widgets", widthDp = 360, heightDp = 272, showBackground = true)
+@Composable
+fun WidgetsPanelPreview() {
+  Played(
+    builtIn(
+      WIDGETS_EXAMPLE,
+      mapOf("item0" to true, "item1" to false, "carousel" to "1 widget"),
     ),
   )
 }

@@ -70,6 +70,32 @@ class ApkPackageTest {
   }
 
   @Test
+  fun `complication sources and wear widgets are read from the manifest`() {
+    fun apk(name: String, vararg strings: String) =
+      BinaryManifests.apk(
+        File(dir, name),
+        BinaryManifests.manifest("com.example.watch", extraStrings = strings.toList()),
+      )
+    assertTrue(
+      ApkPackage.hasWearSurfaces(
+        apk(
+          "complication.apk",
+          "android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST",
+        ),
+      ),
+    )
+    assertTrue(
+      ApkPackage.hasWearSurfaces(
+        apk("widget.apk", "androidx.glance.wear.action.BIND_WIDGET_PROVIDER"),
+      ),
+    )
+    assertFalse(
+      ApkPackage.hasWearSurfaces(apk("tile.apk", "androidx.wear.tiles.action.BIND_TILE_PROVIDER")),
+    )
+    assertFalse(ApkPackage.hasWearSurfaces(File(dir, "missing.apk")))
+  }
+
+  @Test
   fun `a manifest that expands past the cap is refused, not read`() {
     // A few kilobytes of deflate, megabytes once read (audit H5).
     val bomb = BinaryManifests.manifest("com.bomb") + ByteArray(ApkPackage.MAX_MANIFEST_BYTES)
