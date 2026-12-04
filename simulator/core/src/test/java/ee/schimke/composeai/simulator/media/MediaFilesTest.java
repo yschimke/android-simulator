@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.media;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.Test;
 
@@ -116,6 +118,23 @@ public class MediaFilesTest {
     file.deleteOnExit();
     Files.write(file.toPath(), "just some text, no media here".getBytes());
     assertNull(MediaFiles.read(file.toPath()));
+  }
+
+  @Test
+  public void streamsAreSniffedFromTheirFirstBytes() throws Exception {
+    for (String name : new String[] {"tone-1s.mp3", "tone-1s.m4a", "tone-0.5s.wav"}) {
+      byte[] head = Arrays.copyOf(Files.readAllBytes(fixture(name)), 12);
+      assertTrue(name, MediaFiles.mayRead(head, head.length));
+    }
+    assertTrue(MediaFiles.mayRead(Arrays.copyOf(mpeg1LayerIiiMono64k(), 12), 12));
+    // An MPEG-TS packet, a Matroska header and an HLS playlist are not fetched to be read.
+    byte[] ts = new byte[12];
+    ts[0] = 0x47;
+    assertFalse(MediaFiles.mayRead(ts, 12));
+    byte[] mkv = {0x1a, 0x45, (byte) 0xdf, (byte) 0xa3, 0, 0, 0, 0, 0, 0, 0, 0};
+    assertFalse(MediaFiles.mayRead(mkv, 12));
+    assertFalse(MediaFiles.mayRead("#EXTM3U\n#EXT-X".getBytes(), 12));
+    assertFalse(MediaFiles.mayRead(new byte[4], 4));
   }
 
   /** A silent MPEG-1 layer III frame header: 64 kbps, 44.1 kHz, mono, no padding. */

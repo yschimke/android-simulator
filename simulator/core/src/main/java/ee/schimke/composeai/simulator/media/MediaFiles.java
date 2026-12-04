@@ -67,6 +67,22 @@ public final class MediaFiles {
     };
   }
 
+  /**
+   * Whether a stream starting with [head] (its first 12 bytes or more) may be a container {@link
+   * #read} reads: an MP4 ({@code ftyp}), a WAV, or an MP3 (an ID3 tag or a frame header). An MPEG-TS,
+   * Matroska or HLS stream is not, so it need not be fetched to find that out.
+   */
+  public static boolean mayRead(byte[] head, int length) {
+    if (length < 12) return false;
+    if (head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') return true;
+    if (head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
+        && head[8] == 'W' && head[9] == 'A' && head[10] == 'V' && head[11] == 'E') {
+      return true;
+    }
+    if (head[0] == 'I' && head[1] == 'D' && head[2] == '3') return true;
+    return mp3Frame(head, 0) != null;
+  }
+
   /** The tracks of [file], or null when it is not a container this reads. */
   public static List<Track> read(Path file) throws IOException {
     long length = Files.size(file);
