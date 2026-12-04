@@ -585,7 +585,12 @@ body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!importa
  * The viewer's script. Vanilla and inline: the embed's CSP allows this origin's script only, and
  * nothing here needs a bundle.
  */
-private const val SIMULATOR_JS =
+private val SIMULATOR_JS: String =
+  // Two constants, joined at run time: a class file holds no string constant over 64 KB.
+  listOf(SIMULATOR_JS_START, SIMULATOR_JS_CONTROLS).joinToString("")
+
+/** The viewer's script up to its control panels. */
+private const val SIMULATOR_JS_START =
   """
 (() => {
   const cfg = JSON.parse(document.getElementById('sim-config').textContent);
@@ -1206,7 +1211,11 @@ private const val SIMULATOR_JS =
     }
   }
 
-  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
+"""
+
+/** The rest of the viewer's script, from its control panels on. */
+private const val SIMULATOR_JS_CONTROLS =
+  """  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
   // Services' steps or the device's location. Each opens by itself when the app starts using it.
   const panels = new Map();
   function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; root.classList.remove('show-idle'); }
