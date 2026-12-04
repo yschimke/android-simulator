@@ -106,6 +106,21 @@ public class SimulatorPluginsTest {
   }
 
   @Test
+  public void aWatchAddsItsSystemUisPanels() {
+    PluginEnvironment watch =
+        SimulatorPlugins.environment(
+            SystemImageProfile.GOOGLE_APIS_PLAYSTORE,
+            36,
+            k -> k.equals("composeai.simulator.formFactor") ? "wear" : null);
+    Set<String> expected = new TreeSet<>(ALL_BUILTIN_IDS);
+    expected.add("wear-watchface");
+    expected.add("wear-widgets");
+    assertEquals(
+        expected,
+        ids(SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), watch)));
+  }
+
+  @Test
   public void gatesBuiltinPluginsBySystemImageProfileAndApiLevel() {
     PluginEnvironment aosp33 =
         SimulatorPlugins.environment(SystemImageProfile.AOSP, 33, k -> null);

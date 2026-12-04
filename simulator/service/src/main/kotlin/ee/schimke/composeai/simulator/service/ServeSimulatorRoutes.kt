@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -1765,7 +1766,14 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
   put("protocol", "composeai-simulator/1")
   put("mode", session.mode.id)
   put("tier", session.tier.id)
-  put("launcher", session.launch.launcher)
+  // A watch app with complication sources or Wear Widgets gets the watch's system UI by default.
+  put(
+    "launcher",
+    session.launch.launcher ||
+      session.launch.apks[SimulatorDevice.WATCH]?.let {
+        runCatching { AppSimulatorLauncher.hasWearSurfaces(it) }.getOrDefault(false)
+      } == true,
+  )
   put(
     "pending",
     kotlinx.serialization.json.JsonArray(

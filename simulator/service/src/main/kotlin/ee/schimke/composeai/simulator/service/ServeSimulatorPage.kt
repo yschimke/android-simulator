@@ -1288,9 +1288,11 @@ private const val SIMULATOR_JS =
     return undefined;
   }
   async function playPanel(device, p, entry) {
+    const gen = entry.gen;
     try {
       const RC = await loadRcPlayer();
       const r = await command('controls', { op: 'document', panel: p.id }, device);
+      if (entry.gen !== gen) return;
       if (!r || !r.ok || !r.result || typeof r.result.document !== 'string') throw new Error((r && r.error) || 'no document');
       const bytes = RC.base64ToArrayBuffer(r.result.document);
       const canvas = entry.canvas;
@@ -1319,6 +1321,7 @@ private const val SIMULATOR_JS =
       stage.addEventListener('change', commitAll, true);
       stage.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitAll(); }, true);
       const doc = await player.loadFromArrayBuffer(bytes);
+      if (entry.gen !== gen) { try { player.destroy(); } catch (_) {} return; }
       // The page's own light or dark: the player's surface and text, as the stage's CSS sets its
       // inputs' (opaque in the panel's colour, over the player's own drawing of each control).
       player.setTheme(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -1335,6 +1338,7 @@ private const val SIMULATOR_JS =
       player.play();
       void doc;
     } catch (e) {
+      if (entry.gen !== gen) return;
       const note = document.createElement('p'); note.className = 'muted'; note.textContent = 'These controls could not be shown: ' + (e && e.message || e);
       entry.canvas.replaceWith(note);
     }
@@ -1355,12 +1359,25 @@ private const val SIMULATOR_JS =
       const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
-      entry = { det, badge, canvas, title: p.title || p.id, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
+      entry = { det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
       det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
       root.insertBefore(det, after ? after.det : null);
       root.hidden = false;
+      playPanel(device, p, entry);
+    } else if (p.controls && JSON.stringify(p.controls) !== entry.controlsKey) {
+      // The panel was registered again with other controls (a watch face's slots and options are
+      // the face's own): a new document, played in a new stage.
+      entry.gen++;
+      try { entry.player && entry.player.destroy(); } catch (_) {}
+      entry.player = null; entry.host = null; entry.drafts = new Map(); entry.pending = new Map();
+      entry.controls = p.controls; entry.controlsKey = JSON.stringify(p.controls);
+      const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
+      const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
+      const old = entry.det.querySelector('.rc-stage') || entry.det.querySelector('p.muted');
+      if (old) old.replaceWith(stage); else entry.det.appendChild(stage);
+      entry.canvas = canvas;
       playPanel(device, p, entry);
     }
     entry.values = p.values || {};
