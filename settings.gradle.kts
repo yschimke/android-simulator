@@ -16,7 +16,13 @@ pluginManagement {
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
   repositories {
-    google()
+    google {
+      mavenContent {
+        includeGroupAndSubgroups("androidx")
+        includeGroupAndSubgroups("com.android")
+        includeGroupAndSubgroups("com.google")
+      }
+    }
     mavenCentral()
     // The tooling API is only on Gradle's repository. Asked of it alone: Maven Central does not have
     // it, and a 429 from Central on the way there failed the build instead of moving on.

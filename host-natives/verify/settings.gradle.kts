@@ -4,7 +4,13 @@ rootProject.name = "host-natives-verify"
 
 dependencyResolutionManagement {
   repositories {
-    google()
+    google {
+      mavenContent {
+        includeGroupAndSubgroups("androidx")
+        includeGroupAndSubgroups("com.android")
+        includeGroupAndSubgroups("com.google")
+      }
+    }
     mavenCentral()
   }
   // Robolectric's native runtime is what the binaries run against, so verify at the simulator's
