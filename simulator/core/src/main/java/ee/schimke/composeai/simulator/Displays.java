@@ -115,6 +115,12 @@ public final class Displays {
     for (DisplaySpec spec : DisplaySpec.parseAll(System.getProperty(DisplaySpec.PROPERTY))) {
       add(spec);
     }
+    // The connected glasses' display is the app's (a virtual device's), not one added here: it
+    // gets a window all the same, as the AI glasses emulator shows its own beside the phone's.
+    int glasses = ProjectedGlasses.displayId();
+    if (glasses >= 0 && !windows.containsKey(glasses)) {
+      openWindow(glasses, "Glasses — display " + glasses, () -> closeWindow(glasses));
+    }
   }
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
@@ -935,12 +941,25 @@ public final class Displays {
   // ---------------------------------------------------------------------------------------------
   // A window per secondary display
 
+  /**
+   * Where the connected glasses' frames go for a desktop shell in another process ({@code
+   * android-simulator --desktop}, whose simulator has no windows of its own): a {@link
+   * FrameStream} file, as the default display's are. Null for none.
+   */
+  static final String GLASSES_FRAMES_PROPERTY = "composeai.simulator.glassesFrames";
+
+  private FrameStream glassesFrames;
+  private int[] lastGlassesPixels;
+
   /** One simulator cycle: repaints each secondary display's window, a few times a second. */
   void cycle() {
-    if (windows.isEmpty()) return;
+    String glassesPath = System.getProperty(GLASSES_FRAMES_PROPERTY);
+    boolean streaming = glassesPath != null && ProjectedGlasses.displayId() >= 0;
+    if (windows.isEmpty() && !streaming) return;
     long now = System.nanoTime() / 1_000_000;
     if (now - lastFrame < WINDOW_FRAME_MS) return;
     lastFrame = now;
+    if (streaming) streamGlasses(glassesPath);
     for (Map.Entry<Integer, DisplayWindow> e : windows.entrySet()) {
       try {
         Bitmap bitmap = capture(e.getKey());
@@ -958,15 +977,43 @@ public final class Displays {
     }
   }
 
+  /** Writes the glasses' display to [path] when its picture changed since the last frame. */
+  private void streamGlasses(String path) {
+    int id = ProjectedGlasses.displayId();
+    try {
+      Bitmap bitmap = capture(id);
+      if (bitmap == null) return;
+      int[] pixels = new int[bitmap.getWidth() * bitmap.getHeight()];
+      bitmap.getPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
+      if (java.util.Arrays.equals(pixels, lastGlassesPixels)) {
+        bitmap.recycle();
+        return;
+      }
+      lastGlassesPixels = pixels;
+      if (glassesFrames == null) {
+        glassesFrames = new FrameStream();
+        glassesFrames.start(
+            java.nio.file.Path.of(path), bitmap.getWidth(), bitmap.getHeight(), null);
+      }
+      glassesFrames.recordFrame(bitmap);
+      bitmap.recycle();
+    } catch (Exception e) {
+      // The glasses disconnected mid-frame: the next cycle no longer streams them.
+    }
+  }
+
   private void openWindow(int id) {
+    openWindow(id, display(id).getName() + " — display " + id, () -> unplug(id));
+  }
+
+  /** Opens display [id]'s window, titled [title]; closing it runs [onClose]. */
+  private void openWindow(int id, String title, Runnable onClose) {
     if (headless) return;
-    Display d = display(id);
     Point size = new Point();
-    d.getRealSize(size);
-    String title = d.getName() + " — display " + id;
+    display(id).getRealSize(size);
     DisplayWindow window = new DisplayWindow(id);
     windows.put(id, window);
-    SwingUtilities.invokeLater(() -> window.open(title, size.x, size.y, () -> unplug(id)));
+    SwingUtilities.invokeLater(() -> window.open(title, size.x, size.y, onClose));
   }
 
   /** The person closed a display's window: the display goes, as if its cable were pulled. */
@@ -1069,7 +1116,11 @@ public final class Displays {
   }
 
   private static final class Panel extends JPanel {
+    /** The shortest time between two touchpad strokes the wheel sends. */
+    private static final long STROKE_MS = 150;
+
     private final int display;
+    private long lastStroke;
     private BufferedImage image;
     private long downTime;
     private boolean pressed;
@@ -1107,6 +1158,20 @@ public final class Displays {
           };
       addMouseListener(mouse);
       addMouseMotionListener(mouse);
+      // The glasses have no wheel: on their display it strokes the touchpad, forward or back.
+      addMouseWheelListener(
+          e -> {
+            if (!GlassesTouchpad.isGlassesDisplay(display) || e.getWheelRotation() == 0) return;
+            e.consume();
+            // One stroke per notch, at most one a stroke's length apart: a trackpad's flood of
+            // small notches would otherwise queue strokes long after the hand has stopped.
+            long now = System.nanoTime() / 1_000_000;
+            if (now - lastStroke < STROKE_MS) return;
+            lastStroke = now;
+            String gesture = e.getWheelRotation() > 0 ? "swipe_forward" : "swipe_backward";
+            new Handler(Looper.getMainLooper())
+                .post(() -> SimulatorHooks.touchpad(display, gesture));
+          });
     }
 
     private void post(MouseEvent e, int action) {

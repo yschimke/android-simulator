@@ -14,6 +14,7 @@ import ee.schimke.composeai.cli.simulator.desktop.DesktopInput
 import ee.schimke.composeai.cli.simulator.desktop.DesktopLaunch
 import ee.schimke.composeai.cli.simulator.desktop.DesktopProfile
 import ee.schimke.composeai.cli.simulator.desktop.DesktopSession
+import ee.schimke.composeai.cli.simulator.desktop.GlassesInput
 import ee.schimke.composeai.cli.simulator.desktop.HostData
 import ee.schimke.composeai.cli.simulator.desktop.OpenCommand
 import ee.schimke.composeai.cli.simulator.desktop.OpenMeteo
@@ -1216,6 +1217,9 @@ class AndroidSimulatorCommand(
                       if ("--screensaver" in args) SCREENSAVER_SIZE else deskClockSize,
                       DesktopLaunch.hostScale(),
                     )
+                // AI glasses' display is the size the glasses have, not the window's.
+                desktop && device == null && formFactor == ApkFormFactor.GLIMMER ->
+                  GlassesInput.qualifiers(DesktopLaunch.hostScale())
                 desktop && device == null -> DesktopLaunch.qualifiers(DesktopLaunch.hostScale())
                 else -> formFactor.qualifiers
               })
@@ -2147,6 +2151,8 @@ class AndroidSimulatorCommand(
             ?: fail("--ambient-after takes seconds, 0 for never")
         }
       val title = launcherInfo?.label ?: desktopPackage
+      // A Glimmer app's own display is the glasses': fixed in size, played with the touchpad.
+      val glassesApp = formFactor == ApkFormFactor.GLIMMER && device == null
       val icons = launcherInfo?.let(DesktopLaunch::windowIcons).orEmpty()
       val windowFactory: ((DesktopInput) -> ShellWindow)? =
         when {
@@ -2207,9 +2213,12 @@ class AndroidSimulatorCommand(
           links = args.flagValue("--links") ?: "ask",
           icons = icons,
           initialTitle = title,
-          initialWidthDp = DesktopLaunch.WIDTH_DP,
+          initialWidthDp = if (glassesApp) GlassesInput.WIDTH_DP else DesktopLaunch.WIDTH_DP,
           blockers = blockers,
-          initialHeightDp = DesktopLaunch.HEIGHT_DP,
+          initialHeightDp = if (glassesApp) GlassesInput.HEIGHT_DP else DesktopLaunch.HEIGHT_DP,
+          glasses = glassesApp,
+          glassesFrames =
+            if (projectedGlasses) DesktopLaunch.glassesFrames(desktopFrames!!) else null,
           agentOutput = if (agentControl != null) PairedLaunch::emit else null,
           log = PairedLaunch::log,
           browser =

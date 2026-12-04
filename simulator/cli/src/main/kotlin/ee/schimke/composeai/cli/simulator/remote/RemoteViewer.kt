@@ -24,6 +24,7 @@ import javax.swing.JButton
 import javax.swing.JFrame
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import kotlinx.serialization.json.JsonObject
@@ -34,13 +35,70 @@ import kotlinx.serialization.json.put
  * A desktop window onto a remote session: each device's frames as the service streams them, and the
  * mouse, wheel and keyboard sent back as the browser viewer sends them (`touch`, `scroll` or
  * `rotary`, `text`, `key`), with Back, Home and the watch's crown and side button.
+ *
+ * A device with more than its own display (a phone with AI glasses connected) gets a switch, as the
+ * page has: the service's `view` message picks the display the device's frames and input are.
+ * Showing the glasses, the wheel and the arrows stroke their touchpad (`touchpad`) and Enter or
+ * Space taps it, as on the glasses.
  */
 internal class RemoteViewer
 private constructor(
   private val frame: JFrame,
   private val panels: Map<String, ScreenPanel>,
+  private val switches: Map<String, JPanel>,
+  private val send: (JsonObject) -> Unit,
 ) {
-  data class Screen(val device: String, val widthPx: Int, val heightPx: Int, val round: Boolean)
+  data class Screen(
+    val device: String,
+    val widthPx: Int,
+    val heightPx: Int,
+    val round: Boolean,
+    /** The device's displays, its own first, when it has more than one; else empty. */
+    val displays: List<ShownDisplay> = emptyList(),
+    /** The display the device's frames are now, of [displays]. */
+    val display: Int? = null,
+  )
+
+  data class ShownDisplay(val id: Int, val name: String, val widthPx: Int, val heightPx: Int)
+
+  /** A lane from the service: each device's displays and the one it shows now. */
+  fun lane(devices: List<Screen>) = SwingUtilities.invokeLater {
+    var changed = false
+    for (d in devices) {
+      val panel = panels[d.device] ?: continue
+      val shown = d.displays.firstOrNull { it.id == d.display }
+      panel.glasses = shown?.name == GLASSES_DISPLAY
+      val row = switches[d.device] ?: continue
+      row.removeAll()
+      d.displays.forEachIndexed { i, display ->
+        row.add(
+          JToggleButton(label(d.device, display, i)).apply {
+            toolTipText = "${display.name} (${display.widthPx}×${display.heightPx})"
+            isFocusable = false
+            isSelected = display.id == d.display
+            addActionListener {
+              isSelected = display.id == d.display
+              if (display.id != d.display) {
+                val message = buildJsonObject {
+                  put("type", "view")
+                  put("device", d.device)
+                  put("display", display.id)
+                }
+                SENDER.execute { send(message) }
+              }
+              panel.requestFocusInWindow()
+            }
+          },
+        )
+      }
+      row.isVisible = d.displays.size > 1
+      changed = true
+    }
+    if (changed) {
+      frame.contentPane.revalidate()
+      frame.pack()
+    }
+  }
 
   /** A frame from the service for [device], PNG or JPEG. */
   fun frame(device: String, bytes: ByteArray) {
@@ -57,6 +115,9 @@ private constructor(
     private val commands: Set<String>,
   ) : JPanel() {
     @Volatile private var image: BufferedImage? = null
+    /** The device shows AI glasses' display: the wheel and the arrows stroke the touchpad. */
+    @Volatile var glasses = false
+    private var lastStroke = 0L
     private var deviceW = screen.widthPx.coerceAtLeast(1)
     private var deviceH = screen.heightPx.coerceAtLeast(1)
     private var pendingMove: Pair<Double, Double>? = null
@@ -103,7 +164,9 @@ private constructor(
           override fun mouseWheelMoved(e: MouseWheelEvent) {
             val notches = e.preciseWheelRotation
             if (notches == 0.0) return
-            if (screen.device == "watch") {
+            if (glasses && "touchpad" in commands) {
+              stroke(if (notches > 0) "swipe_forward" else "swipe_backward")
+            } else if (screen.device == "watch") {
               fire("rotary") {
                 put("delta", (-notches).coerceIn(-20.0, 20.0))
                 put("count", 1)
@@ -134,7 +197,13 @@ private constructor(
           override fun keyPressed(e: KeyEvent) {
             if (e.isControlDown || e.isMetaDown || e.isAltDown) return
             val key = KEYS[e.keyCode]
+            val gesture = STROKES[e.keyCode].takeIf { glasses && !e.isShiftDown }
             when {
+              gesture != null && "touchpad" in commands -> {
+                flushText()
+                stroke(gesture)
+                e.consume()
+              }
               e.keyCode == KeyEvent.VK_ESCAPE -> {
                 flushText()
                 fire("back") {}
@@ -149,6 +218,8 @@ private constructor(
           override fun keyTyped(e: KeyEvent) {
             if (e.isControlDown || e.isMetaDown || e.isAltDown) return
             val c = e.keyChar
+            // Space taps the glasses' touchpad rather than typing.
+            if (glasses && c == ' ' && "touchpad" in commands) return
             if (c == KeyEvent.CHAR_UNDEFINED || c.code < 0x20 || c.code == 0x7f) return
             typed.append(c)
             if (!textTimer.isRunning) textTimer.start()
@@ -187,6 +258,14 @@ private constructor(
       return Math.round(x * 10) / 10.0 to Math.round(y * 10) / 10.0
     }
 
+    /** A touchpad stroke, at most one a stroke's length (150 ms) apart. */
+    private fun stroke(gesture: String) {
+      val now = System.nanoTime() / 1_000_000
+      if (now - lastStroke < STROKE_MS) return
+      lastStroke = now
+      fire("touchpad") { put("gesture", gesture) }
+    }
+
     private fun flushMove() {
       val (x, y) = pendingMove ?: return
       pendingMove = null
@@ -222,6 +301,31 @@ private constructor(
     private val SENDER = Executors.newSingleThreadExecutor {
       Thread(it, "remote-viewer-send").apply { isDaemon = true }
     }
+
+    /** The display AI glasses connect, as Glasses Core names it. */
+    private const val GLASSES_DISPLAY = "ProjectionDisplay"
+    private const val STROKE_MS = 150L
+
+    /** The keys that stroke the glasses' touchpad while the device shows them. */
+    private val STROKES =
+      mapOf(
+        KeyEvent.VK_RIGHT to "swipe_forward",
+        KeyEvent.VK_LEFT to "swipe_backward",
+        KeyEvent.VK_UP to "swipe_up",
+        KeyEvent.VK_DOWN to "swipe_down",
+        KeyEvent.VK_ENTER to "tap",
+        KeyEvent.VK_SPACE to "tap",
+      )
+
+    /**
+     * A display's switch label: the device for its own, Glasses for the glasses', else its name.
+     */
+    private fun label(device: String, display: ShownDisplay, index: Int): String =
+      when {
+        index == 0 -> device.replaceFirstChar(Char::uppercase)
+        display.name == GLASSES_DISPLAY -> "Glasses"
+        else -> display.name
+      }
 
     private val KEYS =
       mapOf(
@@ -262,13 +366,20 @@ private constructor(
         frame.defaultCloseOperation = JFrame.DISPOSE_ON_CLOSE
         val row = JPanel(FlowLayout(FlowLayout.CENTER, 16, 8))
         val panels = LinkedHashMap<String, ScreenPanel>()
+        val switches = LinkedHashMap<String, JPanel>()
         for (d in devices) {
           val maxH = (screenH * 0.8).coerceAtMost(if (d.device == "watch") 454.0 else 960.0)
           val scale = (maxH / d.heightPx.coerceAtLeast(1)).coerceAtMost(1.0)
           val panel = ScreenPanel(d, scale, send, commands)
           panels[d.device] = panel
           val column = JPanel(BorderLayout(0, 6))
-          column.add(JLabel(d.device), BorderLayout.NORTH)
+          val head = JPanel(FlowLayout(FlowLayout.LEFT, 8, 0))
+          head.add(JLabel(d.device))
+          // Filled by [lane]: the device's displays, for one with more than its own.
+          val views = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply { isVisible = false }
+          head.add(views)
+          switches[d.device] = views
+          column.add(head, BorderLayout.NORTH)
           panel.border = BorderFactory.createLineBorder(Color.DARK_GRAY)
           column.add(panel, BorderLayout.CENTER)
           val keys = JPanel(FlowLayout(FlowLayout.CENTER, 4, 0))
@@ -326,7 +437,7 @@ private constructor(
         frame.setLocationRelativeTo(null)
         frame.isVisible = true
         panels.values.firstOrNull()?.requestFocusInWindow()
-        viewer = RemoteViewer(frame, panels)
+        viewer = RemoteViewer(frame, panels, switches, send).also { it.lane(devices) }
       }
       return viewer
     }

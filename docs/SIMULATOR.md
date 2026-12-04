@@ -553,7 +553,8 @@ activity for the projected display, as a glasses app beside its phone launcher d
 is started instead of the launcher (on a device the phone app sends it to the glasses); otherwise,
 as with `--form-factor glimmer` on an app without one, the launcher is. Launched as a phone
 (`--form-factor phone`), an app that declares a projected activity gets a pair of glasses
-connected, as the AI glasses emulator's companion (Glasses Core) connects them: a virtual device
+connected (the simulator reads the APK's manifest for it, so every launcher, the service's
+included, connects them alike), as the AI glasses emulator's companion (Glasses Core) connects them: a virtual device
 named `ProjectionDevice-Glasses Simulator` with a display, `ProjectionDisplay` (450×394 at
 160 dpi). Jetpack XR's `ProjectedContext` matches the device by its `ProjectionDevice` prefix and
 the display by its exact name, and `getProjectedDeviceName` returns the whole device name. So
@@ -585,7 +586,20 @@ touchnavigation tap|swipe` sends the same.
 In the glasses display's window (display 1 on a phone launch, the window itself on a `glimmer`
 launch) the keyboard stands in for the touchpad: → and ← swipe forward and backward, ↑ and ↓ swipe
 up and down, and Enter or Space taps. A key held down repeats at the strokes' pace. With a
-modifier held, a key is the window's own (zoom) or goes to the app as before.
+modifier held, a key is the window's own (zoom) or goes to the app as before. The mouse wheel
+strokes it too, down forward and up backward, at most one stroke every 150 ms.
+
+**Seeing the glasses.** Each way of running an app shows the glasses' display beside the phone's:
+
+- A windowed launch (and `--adb`) opens a window for the glasses as soon as they connect, titled
+  `Glasses — display 1`. Closing it leaves the glasses connected.
+- `--desktop` on a `glimmer` launch sizes the app's window to the glasses' display (450×394 dp,
+  `small-land-night`, at the screen's density) and fixes it there: no resizing, no rotation. Its
+  wheel, arrows, Enter and Space stroke the touchpad. On a phone launch whose app declares a
+  projected activity, a second window shows the glasses' display beside the app's, on its left;
+  it takes clicks, the wheel and the keys above, and Escape or Backspace goes back on the glasses.
+- `remote run --window` puts a Phone / Glasses switch above a device with the glasses connected,
+  as the service's page does; on Glasses the wheel and the keys above stroke the touchpad.
 
 **The glasses' D-pad.** Glasses Core also gives each glasses display a virtual D-pad,
 `projection-dpad-N` (`KEYBOARD | DPAD`). A D-pad key sent there by `key` (or `adb shell input -d

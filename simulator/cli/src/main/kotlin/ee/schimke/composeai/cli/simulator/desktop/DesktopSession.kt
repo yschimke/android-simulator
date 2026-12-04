@@ -78,6 +78,13 @@ internal class DesktopSession(
   private val deskClockStyle:
     ((send: (JsonObject) -> CompletableFuture<JsonObject>) -> DeskClockStyle)? =
     null,
+  /** The app's display is AI glasses' (a Glimmer app): [DesktopWindow]'s `glasses`. */
+  private val glasses: Boolean = false,
+  /**
+   * Where the simulator streams the connected glasses' display (a glasses app's phone half), for a
+   * [GlassesWindow] beside the app's; null for no glasses.
+   */
+  private val glassesFrames: File? = null,
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -93,7 +100,44 @@ internal class DesktopSession(
   @Volatile private var title = initialTitle
   private val window: ShellWindow =
     windowFactory?.invoke(this)
-      ?: DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons)
+      ?: DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons, glasses)
+
+  /** The glasses' display, once the simulator has said which it is. */
+  @Volatile private var glassesDisplay: Int? = null
+  private val glassesWindow = glassesFrames?.let {
+    GlassesWindow(
+      it,
+      "Glasses — $initialTitle",
+      scale = { window.scale },
+      input =
+        object : GlassesWindow.Input {
+          override fun touch(action: String, x: Int, y: Int) {
+            val display = glassesDisplay ?: return
+            fire(
+              buildJsonObject {
+                put("cmd", "touch")
+                put("action", action)
+                put("x", x)
+                put("y", y)
+                put("display", display)
+              },
+            )
+          }
+
+          override fun touchpad(gesture: String) = this@DesktopSession.touchpad(gesture)
+
+          override fun back() {
+            val display = glassesDisplay ?: return
+            fire(
+              buildJsonObject {
+                put("cmd", "back")
+                put("display", display)
+              },
+            )
+          }
+        },
+    )
+  }
   private val broker =
     DesktopBroker(
       AwtDesktopHost({ window.owner }, window::notice),
@@ -131,6 +175,7 @@ internal class DesktopSession(
 
   fun start() {
     window.show()
+    glassesWindow?.show(window.owner)
     if (profile != null && saveIntervalMs > 0) {
       saver.scheduleWithFixedDelay(
         { if (ready && !closing.get()) save() },
@@ -172,6 +217,7 @@ internal class DesktopSession(
           resize(size.width, size.height, window.dpi)
         }
         readDisplay()
+        if (glassesWindow != null) findGlasses()
         // The control panels there are: each shows in the Controls window, which opens by itself
         // once the app uses one. Off this thread, which carries the reply.
         send(buildJsonObject { put("cmd", "controls") }).whenComplete { result, _ ->
@@ -537,6 +583,32 @@ internal class DesktopSession(
     )
   }
 
+  /**
+   * A touchpad stroke on the glasses: the simulator plays it on the glasses' display, the connected
+   * glasses' or (a Glimmer app's) the app's own.
+   */
+  override fun touchpad(gesture: String) =
+    fire(
+      buildJsonObject {
+        put("cmd", "touchpad")
+        put("gesture", gesture)
+      },
+    )
+
+  /** Which display the connected glasses are, by the name the glasses connect it with. */
+  private fun findGlasses() {
+    send(buildJsonObject { put("cmd", "displays") }).whenComplete { result, _ ->
+      val displays = result?.get("displays") as? kotlinx.serialization.json.JsonArray
+      glassesDisplay =
+        displays
+          ?.mapNotNull { it as? JsonObject }
+          ?.firstOrNull { (it["name"] as? JsonPrimitive)?.contentOrNull == GLASSES_DISPLAY_NAME }
+          ?.get("id")
+          ?.jsonPrimitive
+          ?.intOrNull
+    }
+  }
+
   override fun nightMode(on: Boolean) =
     fire(
       buildJsonObject {
@@ -579,6 +651,7 @@ internal class DesktopSession(
           style?.close()
           network?.close()
           saver.shutdownNow()
+          glassesWindow?.close()
           window.close()
           end()
         },
@@ -657,6 +730,10 @@ internal class DesktopSession(
 
   companion object {
     const val DEFAULT_SAVE_INTERVAL_MS = 60_000L
+    /**
+     * The display the simulator's glasses connect (`ProjectedGlasses`), as Glasses Core names it.
+     */
+    private const val GLASSES_DISPLAY_NAME = "ProjectionDisplay"
     private const val SAVE_TIMEOUT_MS = 60_000L
     private const val COMMAND_TIMEOUT_MS = 30_000L
     private const val REPLY_MARKER = "\"id\":\"desktop-"

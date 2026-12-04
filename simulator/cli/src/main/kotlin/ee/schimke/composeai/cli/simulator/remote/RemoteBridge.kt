@@ -341,8 +341,31 @@ internal class RemoteBridge(
     flush.forEach(::forward)
   }
 
+  /** A lane's device, as the viewer draws it: its size, and its displays when it has several. */
+  private fun screenOf(d: JsonObject): RemoteViewer.Screen? {
+    val name = d.string("device") ?: return null
+    return RemoteViewer.Screen(
+      name,
+      d["widthPx"]?.jsonPrimitive?.intOrNull ?: 0,
+      d["heightPx"]?.jsonPrimitive?.intOrNull ?: 0,
+      d.bool("round") == true,
+      displays =
+        d["displays"]?.jsonArray.orEmpty().mapNotNull { e ->
+          val o = e as? JsonObject ?: return@mapNotNull null
+          RemoteViewer.ShownDisplay(
+            o["id"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null,
+            o.string("name").orEmpty(),
+            o["widthPx"]?.jsonPrimitive?.intOrNull ?: 0,
+            o["heightPx"]?.jsonPrimitive?.intOrNull ?: 0,
+          )
+        },
+      display = d["display"]?.jsonPrimitive?.intOrNull,
+    )
+  }
+
   private fun onLane(message: JsonObject) {
     val devices = message["devices"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
+    viewer?.lane(devices.mapNotNull(::screenOf))
     if (announced.compareAndSet(false, true)) {
       val names = devices.mapNotNull { it.string("device") }
       emit(
@@ -371,16 +394,7 @@ internal class RemoteBridge(
         viewer =
           RemoteViewer.open(
             title = "${session?.appId} - ${server.baseUrl.substringAfter("://")}",
-            devices =
-              devices.mapNotNull { d ->
-                val name = d.string("device") ?: return@mapNotNull null
-                RemoteViewer.Screen(
-                  name,
-                  d["widthPx"]?.jsonPrimitive?.intOrNull ?: 0,
-                  d["heightPx"]?.jsonPrimitive?.intOrNull ?: 0,
-                  d.bool("round") == true,
-                )
-              },
+            devices = devices.mapNotNull(::screenOf),
             launcher = message.bool("launcher") == true,
             commands =
               message["commands"]
