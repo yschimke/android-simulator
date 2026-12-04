@@ -15,7 +15,7 @@
  * - __sF: bionic's stdin/stdout/stderr before API 23 (`stderr` is `&__sF[2]`), so every stdio
  *   function taking a FILE* maps those three to glibc's streams;
  * - strerror_r: bionic's is the POSIX one; glibc's of that name is the GNU one;
- * - struct addrinfo: bionic has ai_canonname before ai_addr, glibc the other way round.
+ * - struct addrinfo: bionic's has ai_canonname before ai_addr, glibc's after.
  *
  * Calls to glibc's own go through `host`, looked up in libc.so.6 itself: a call by name here
  * would reach this library's definition.
@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <wchar.h>
@@ -291,41 +292,6 @@ char* bionic_realpath(const char* path, char* resolved) {
   return HOST(char* (*)(const char*, char*), realpath)(path, resolved);
 }
 
-/*
- * getaddrinfo: the same struct, but bionic's ai_canonname and ai_addr are each where glibc keeps
- * the other. Status's Go backend (net.cgoLookupHostIP) read glibc's NULL ai_canonname as ai_addr
- * once DNS answered. Each node is swapped on the way out, and back before glibc frees the list.
- */
-static void swap_addrinfo(struct addrinfo* ai) {
-  for (; ai; ai = ai->ai_next) {
-    void* addr = ai->ai_addr;
-    ai->ai_addr = (struct sockaddr*)ai->ai_canonname;
-    ai->ai_canonname = (char*)addr;
-  }
-}
-
-int bionic_getaddrinfo(const char* node, const char* service, const struct addrinfo* hints,
-                       struct addrinfo** res) EXPORT(getaddrinfo);
-int bionic_getaddrinfo(const char* node, const char* service, const struct addrinfo* hints,
-                       struct addrinfo** res) {
-  struct addrinfo host_hints;
-  if (hints) {
-    host_hints = *hints;
-    host_hints.ai_next = NULL;
-    swap_addrinfo(&host_hints);
-  }
-  int rc = HOST(int (*)(const char*, const char*, const struct addrinfo*, struct addrinfo**),
-                getaddrinfo)(node, service, hints ? &host_hints : NULL, res);
-  if (rc == 0 && res) swap_addrinfo(*res);
-  return rc;
-}
-
-void bionic_freeaddrinfo(struct addrinfo* ai) EXPORT(freeaddrinfo);
-void bionic_freeaddrinfo(struct addrinfo* ai) {
-  swap_addrinfo(ai);
-  HOST(void (*)(struct addrinfo*), freeaddrinfo)(ai);
-}
-
 int bionic_strerror_r(int e, char* buf, size_t len) EXPORT(strerror_r);
 int bionic_strerror_r(int e, char* buf, size_t len) {
   return HOST(int (*)(int, char*, size_t), __xpg_strerror_r)(e, buf, len);
@@ -473,3 +439,56 @@ __asm__(
     "setjmp:\n"
     "  jmp _setjmp@PLT\n"
     ".size setjmp, .-setjmp\n");
+
+/*
+ * getaddrinfo(3): bionic's struct addrinfo has ai_canonname before ai_addr; glibc's has them the
+ * other way round (same size, both pointers), so a bionic caller of glibc's reads the name where it
+ * wants the address (Go's cgo resolver, in gomobile libraries, then dereferences NULL). Each list
+ * glibc returns is swapped to bionic's order in place, and swapped back before glibc frees it.
+ */
+struct bionic_addrinfo {
+  int ai_flags;
+  int ai_family;
+  int ai_socktype;
+  int ai_protocol;
+  socklen_t ai_addrlen;
+  char* ai_canonname;
+  struct sockaddr* ai_addr;
+  struct bionic_addrinfo* ai_next;
+};
+
+_Static_assert(sizeof(struct bionic_addrinfo) == sizeof(struct addrinfo), "addrinfo size");
+
+static void swap_addrinfo(struct addrinfo* list) {
+  for (struct addrinfo* ai = list; ai; ai = ai->ai_next) {
+    char* name = ai->ai_canonname;
+    ai->ai_canonname = (char*)ai->ai_addr;
+    ai->ai_addr = (struct sockaddr*)name;
+  }
+}
+
+int bionic_getaddrinfo(const char* node, const char* service, const struct bionic_addrinfo* hints,
+                       struct bionic_addrinfo** res) EXPORT(getaddrinfo);
+int bionic_getaddrinfo(const char* node, const char* service, const struct bionic_addrinfo* hints,
+                       struct bionic_addrinfo** res) {
+  typedef int (*fn)(const char*, const char*, const struct addrinfo*, struct addrinfo**);
+  struct addrinfo h, *glibc = NULL;
+  if (hints) {
+    memset(&h, 0, sizeof h);
+    h.ai_flags = hints->ai_flags;
+    h.ai_family = hints->ai_family;
+    h.ai_socktype = hints->ai_socktype;
+    h.ai_protocol = hints->ai_protocol;
+  }
+  int rc = HOST(fn, getaddrinfo)(node, service, hints ? &h : NULL, &glibc);
+  swap_addrinfo(glibc);
+  *res = (struct bionic_addrinfo*)glibc;
+  return rc;
+}
+
+void bionic_freeaddrinfo(struct bionic_addrinfo* list) EXPORT(freeaddrinfo);
+void bionic_freeaddrinfo(struct bionic_addrinfo* list) {
+  if (!list) return;
+  swap_addrinfo((struct addrinfo*)list);
+  HOST(void (*)(struct addrinfo*), freeaddrinfo)((struct addrinfo*)list);
+}

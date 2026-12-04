@@ -149,6 +149,8 @@ class SimulatorControlPolicyTest {
       check("""{"cmd":"tiles","op":"add","component":"${"a".repeat(301)}"}""", watch),
     )
     assertIs<Decision.Refused>(check("""{"cmd":"tiles","op":"clear"}""", watch))
+    assertIs<Decision.Allowed>(check("""{"cmd":"tiles","op":"layout","value":"tiles"}""", watch))
+    assertIs<Decision.Refused>(check("""{"cmd":"tiles","op":"layout","value":"grid"}""", watch))
     assertIs<Decision.Refused>(
       check("""{"cmd":"tiles","op":"add","component":"com.example/.T"}""", phone),
     )
