@@ -1437,6 +1437,7 @@ private const val SIMULATOR_JS =
 
   function key(device, name) { return command('key', { key: name }, device); }
 
+  const foldState = new Map();
   function buildDevices(m) {
     const root = ${'$'}('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     const allowed = new Set(m.commands);
@@ -1463,6 +1464,26 @@ private const val SIMULATOR_JS =
       button('◁', 'Back', () => command('back', {}, device));
       if (m.launcher) button('○', 'Home', () => command('home', {}, device));
       if (device === 'phone' && allowed.has('rotate')) button('⟳', 'Rotate', () => command('rotate', {}, device));
+      // A foldable: close it to its outer screen and open it again, and turn its fold through
+      // flat, half open like a book, and half open on a table.
+      // The fold as last set here, kept across a new lane of the same session (a reconnect, a
+      // device added), which names the profile the device started with, not what it has been
+      // folded to since. A new session starts from its own profile.
+      if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
+        const foldKey = (session ? session.sessionId : '') + '/' + device;
+        const fold = foldState.get(foldKey) || { open: d.profile === 'foldable', posture: 0 };
+        foldState.set(foldKey, fold);
+        const postures = ['flat', 'book', 'tabletop'];
+        if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
+          fold.open = !fold.open; fold.posture = 0;
+          command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
+        });
+        if (allowed.has('posture')) button('⌳', 'Posture: flat, book, tabletop', () => {
+          if (!fold.open) return;
+          fold.posture = (fold.posture + 1) % postures.length;
+          command('posture', { value: postures[fold.posture] }, device);
+        });
+      }
       if (device === 'watch') {
         button('▲', 'Crown up', () => command('rotary', { delta: 1, count: 3 }, device));
         button('▼', 'Crown down', () => command('rotary', { delta: -1, count: 3 }, device));

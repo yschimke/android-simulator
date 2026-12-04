@@ -212,7 +212,15 @@ browser's `MediaRecorder`, as an MP4 where the browser can write one and WebM ot
 10 minutes. Neither asks anything of the server. **Theme** (light or dark, `uimode night`) and
 **Font** (`fontScale`) change the device's display settings as its own Settings would. They apply to
 every device of the session, and start from what `display` reports. A viewer may send `uimode`,
-`fontScale` and a bare `display`. Resizing the display and raw `qualifiers` stay the operator's.
+`fontScale` and a bare `display`, and, on a phone, `posture` (the fold: `none`, `flat`,
+`half-opened`, `book`, `tabletop`, with `orientation` and `hingeDp`) and `device` (one of the
+reference devices, whose sizes the start profiles already offer). On a session started as a
+foldable, the page adds **Fold** (to the folded outer screen and back) and **Posture** (flat, book,
+tabletop); the lane names each device's `profile` for it. Any other size stays the operator's:
+`resize` (with a density and a fold), `device` with a `density`, `display` with `size` / `density`
+(`wm size` / `wm density`) and raw `qualifiers`. A viewer's operator-only arguments are dropped.
+Secondary displays (`displays`) are not offered: the session streams each device's default display
+alone.
 
 ## From the command line
 

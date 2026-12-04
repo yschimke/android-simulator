@@ -56,8 +56,13 @@ final class DeviceDisplay {
           int width = c.getInt("widthDp");
           int height = c.getInt("heightDp");
           preset = null;
+          // A window dragged to a new size has no fold, unless the command gives it one.
+          if (c.has("posture")) {
+            setPosture(c);
+          } else {
+            folds.set(Foldables.NONE, null, 0f);
+          }
           resize(width, height, density(c));
-          if (c.has("posture")) setPosture(c);
           return describe();
         }
       case "device":
@@ -131,9 +136,22 @@ final class DeviceDisplay {
     return rotation;
   }
 
-  /** Applies resource qualifiers (Robolectric syntax; a leading {@code +} merges) as a change. */
+  /**
+   * Applies resource qualifiers (Robolectric syntax; a leading {@code +} merges) as a change. One
+   * that changes the display's size is a new display, as {@code wm size} is: upright, with no
+   * preset and no fold.
+   */
   JSONObject qualifiers(String value) {
+    Configuration before = app.getResources().getConfiguration();
+    int width = before.screenWidthDp;
+    int height = before.screenHeightDp;
     RuntimeEnvironment.setQualifiers(value);
+    Configuration after = app.getResources().getConfiguration();
+    if (after.screenWidthDp != width || after.screenHeightDp != height) {
+      preset = null;
+      rotation = 0;
+      folds.set(Foldables.NONE, null, 0f);
+    }
     configurationChanged();
     return describe();
   }
@@ -142,7 +160,8 @@ final class DeviceDisplay {
     DisplayGeometry.Preset p = DisplayGeometry.preset(name);
     // Presets are given in their natural orientation; a device starts upright.
     rotation = 0;
-    folds.set(p.posture, Foldables.NONE.equals(p.posture) ? null : "vertical", null);
+    // The preset's own fold: a zero-width one, whatever hinge or axis was set before.
+    folds.set(p.posture, Foldables.NONE.equals(p.posture) ? null : "vertical", 0f);
     String d = density != null ? density : p.density != null ? p.density : launchDensity;
     resize(p.widthDp, p.heightDp, d);
     preset = p.name;
