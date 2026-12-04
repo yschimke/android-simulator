@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.26.0](https://github.com/yschimke/android-simulator/compare/v0.25.0...v0.26.0) (2026-12-04)
+
+
+### Features
+
+* glasses plugin, Projected service and Glimmer samples ([#304](https://github.com/yschimke/android-simulator/issues/304)) ([6b26ffd](https://github.com/yschimke/android-simulator/commit/6b26ffdf01d0927238ab8812c4a1169d3e2bfbaa))
+* **gms-auth:** an account picker for legacy Google Sign-In, with several accounts ([#297](https://github.com/yschimke/android-simulator/issues/297)) ([80d7d18](https://github.com/yschimke/android-simulator/commit/80d7d183106be9f621740b9d9ab6098ba7cf06e1))
+* **mcp:** name every control-channel command in simulator_command and accept plugins' own ([#314](https://github.com/yschimke/android-simulator/issues/314)) ([a9e80de](https://github.com/yschimke/android-simulator/commit/a9e80de9acb4fd956597062e15e8e92d74052669))
+* **service:** flow the index's repositories as cards so one-app repositories share a line ([#298](https://github.com/yschimke/android-simulator/issues/298)) ([cf7beeb](https://github.com/yschimke/android-simulator/commit/cf7beeb208974412bf52722543ad4f0a50fcfe48))
+* **service:** let a session fold, unfold and resize its phone, and keep folds consistent ([#303](https://github.com/yschimke/android-simulator/issues/303)) ([d7e5205](https://github.com/yschimke/android-simulator/commit/d7e5205838e5842e215dfca9086cbf7755516f20))
+* **service:** open a PR build at the screen its description names ([#300](https://github.com/yschimke/android-simulator/issues/300)) ([d078b9d](https://github.com/yschimke/android-simulator/commit/d078b9d4b9e80828f53415180d4e367d3f64d18a))
+* **service:** show the control panels in use, and add the others from a menu ([#306](https://github.com/yschimke/android-simulator/issues/306)) ([38861a9](https://github.com/yschimke/android-simulator/commit/38861a9498f8d6cca856ecd0d4a048d9ebe34af9))
+* **service:** start each device from the page, with its own display and Android version ([#294](https://github.com/yschimke/android-simulator/issues/294)) ([8341619](https://github.com/yschimke/android-simulator/commit/8341619e6da2b003f6a23cb11ace1873dd856a64))
+* **simulator:** closer-to-Pixel system UI and launcher widgets, with system UI previews ([#308](https://github.com/yschimke/android-simulator/issues/308)) ([3294e70](https://github.com/yschimke/android-simulator/commit/3294e70dd57182e7da98f7f578ce38d72f684ae1))
+* **simulator:** load an APK's own libraries at startup and unpack packed relocations ([#290](https://github.com/yschimke/android-simulator/issues/290)) ([d7ea0c8](https://github.com/yschimke/android-simulator/commit/d7ea0c8578f51aa6a572f80e03d9ebc3168d901b))
+* **simulator:** Wear OS 6/7 system UI, Wear previews, and system UI on by default in the service ([#322](https://github.com/yschimke/android-simulator/issues/322)) ([77bd349](https://github.com/yschimke/android-simulator/commit/77bd3491d2024e92aa553fac12eb663756350537))
+* **system-apps:** preview the Clock and Settings screens ([#301](https://github.com/yschimke/android-simulator/issues/301)) ([0dc816e](https://github.com/yschimke/android-simulator/commit/0dc816ef4627b9fe21dee4e4b166cc307be1b581))
+* **wear:** add a watch app's widgets and complications by default, with watch face and widgets panels ([#302](https://github.com/yschimke/android-simulator/issues/302)) ([242e86e](https://github.com/yschimke/android-simulator/commit/242e86ed88b0a1174d8f5569777b3a03175dfac6))
+* **wear:** curve the carousel's page indicator, and lay widgets out as tiles ([#316](https://github.com/yschimke/android-simulator/issues/316)) ([55ee3da](https://github.com/yschimke/android-simulator/commit/55ee3da56874a743b058602d0e9c852fdf9e148e))
+
+
+### Bug Fixes
+
+* **bionic:** give getaddrinfo's results bionic's struct addrinfo layout ([#324](https://github.com/yschimke/android-simulator/issues/324)) ([9997eb2](https://github.com/yschimke/android-simulator/commit/9997eb2e8ef0a2990e6eb60082d2fa2086d27338))
+* get main's CI green (system UI sample lint, and its capture's cache) ([#318](https://github.com/yschimke/android-simulator/issues/318)) ([f0e260f](https://github.com/yschimke/android-simulator/commit/f0e260f261db377b0c86dda2734c80b6cd9c5325))
+* **host-natives:** run Mattermost and Joplin's own libraries on the bionic route ([#299](https://github.com/yschimke/android-simulator/issues/299)) ([8fd8125](https://github.com/yschimke/android-simulator/commit/8fd81258bebbec89b5728e567f24ed4cc8add392))
+* **host-natives:** run no static destructors of an APK's own libraries at exit ([#293](https://github.com/yschimke/android-simulator/issues/293)) ([cf9fc08](https://github.com/yschimke/android-simulator/commit/cf9fc08ceae8e7c216b66fe0ae70c52e14a1c240))
+* **host-natives:** stand in for libstdc++.so and libEGL.so on the bionic route ([#315](https://github.com/yschimke/android-simulator/issues/315)) ([d163f44](https://github.com/yschimke/android-simulator/commit/d163f44b4090d15c53d3b4d2cabb866f7d2cf716))
+* **mcp:** let simulator_command's shared arguments carry the new commands' values ([#317](https://github.com/yschimke/android-simulator/issues/317)) ([eb32ad6](https://github.com/yschimke/android-simulator/commit/eb32ad6ee160bfb6d24523a79436113387c8267b))
+* **service:** lay control panel documents out at the panel's size and density ([#310](https://github.com/yschimke/android-simulator/issues/310)) ([da06dc6](https://github.com/yschimke/android-simulator/commit/da06dc6e681cebbe0bae26d74d5b3544eaf16796))
+* **service:** send a starting device's progress without rebuilding the running screens ([#295](https://github.com/yschimke/android-simulator/issues/295)) ([219da07](https://github.com/yschimke/android-simulator/commit/219da07d52d1f21d679f41a0a6f780643719d44b))
+* **simulator-service:** keep the viewer script under the class file's 64 KB string limit ([#307](https://github.com/yschimke/android-simulator/issues/307)) ([04b9dbb](https://github.com/yschimke/android-simulator/commit/04b9dbbd371af5d9a6e098b4fa41ab254cf765c4))
+* **simulator:** connect a bind made before the session once it starts ([#292](https://github.com/yschimke/android-simulator/issues/292)) ([da315ed](https://github.com/yschimke/android-simulator/commit/da315ed0d54e3bdcb1f7f878e8fb0f93f9973fd2))
+* **simulator:** log android.os.Trace misuse instead of throwing, as a device does ([#311](https://github.com/yschimke/android-simulator/issues/311)) ([dfac58e](https://github.com/yschimke/android-simulator/commit/dfac58e806478edea5946f1b378581da21b30366))
+* **simulator:** run Joplin, Standard Notes and Status, and test five RN apps nightly ([#309](https://github.com/yschimke/android-simulator/issues/309)) ([12d6422](https://github.com/yschimke/android-simulator/commit/12d64220352e673c8c7452d5157d0f34b6ecf501))
+
 ## [0.25.0](https://github.com/yschimke/android-simulator/compare/v0.24.0...v0.25.0) (2026-12-03)
 
 
