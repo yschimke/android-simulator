@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-feature android:name="android.hardware.type.watch" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+  <application android:label="Tasks" android:icon="@drawable/ic_app"
+      android:theme="@android:style/Theme.DeviceDefault">
+    <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
+
+    <activity android:name=".MainActivity" android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+
+    <service android:name=".TasksTile" android:exported="true" android:label="Tasks"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.wear.tiles.PREVIEW" android:resource="@drawable/ic_app" />
+    </service>
+
+    <service android:name=".NextTaskWidget" android:exported="true" android:label="Next task"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/next_task_widget_provider" />
+    </service>
+
+    <service android:name=".ProgressWidget" android:exported="true" android:label="Progress"
+        android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
+      <intent-filter>
+        <action android:name="androidx.glance.wear.action.BIND_WIDGET_PROVIDER" />
+      </intent-filter>
+      <meta-data android:name="androidx.glance.wear.widget.provider"
+          android:resource="@xml/progress_widget_provider" />
+    </service>
+  </application>
+</manifest>

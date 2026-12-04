@@ -63,8 +63,12 @@ data class SimulatorAppConfig(
    * a simulated app's connections are real sockets from this host.
    */
   val network: String = "offline",
-  /** `--launcher`: a home screen (phone) or watch face and system UI (watch) under the app. */
-  val launcher: Boolean = false,
+  /**
+   * `--launcher`: the system UI around the app, a home screen, notification shade and quick
+   * settings on a phone, a watch face, tiles and quick settings on a watch. On by default: without
+   * it the app is alone on a blank device, Home and the shade go nowhere. False for a bare app.
+   */
+  val launcher: Boolean = true,
   /** The longest a session may live, in minutes, however active. */
   val maxSessionMinutes: Int = 15,
   val embed: SimulatorEmbedPolicy = SimulatorEmbedPolicy(),

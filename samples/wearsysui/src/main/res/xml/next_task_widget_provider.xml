@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<wearwidget-provider label="@string/next_label" description="@string/next_description"
+    preferredType="@integer/glance_wear_container_type_large">
+  <container type="@integer/glance_wear_container_type_large" />
+  <container type="@integer/glance_wear_container_type_small" />
+</wearwidget-provider>

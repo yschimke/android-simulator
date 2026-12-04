@@ -118,6 +118,12 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
   /** The carousel page's list (widgets or the add page), which the crown scrolls; else null. */
   private ScrollView carouselScroll;
   private ScrollView quickSettings;
+
+  /**
+   * The curved time at 12 o'clock over the launcher, the stream and quick settings, as Wear's
+   * {@code TimeText} draws it there: the global status bar's own view, fixed while the list scrolls.
+   */
+  private WearStatusBar.WearStatusBarView timeText;
   private LinearLayout quickSettingsList;
   private final Set<String> expanded = new HashSet<>();
   private final Set<String> seen = new HashSet<>();
@@ -244,6 +250,13 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     notifications.setVisibility(target == Surface.NOTIFICATIONS ? View.VISIBLE : View.GONE);
     carousel.setVisibility(target == Surface.TILES ? View.VISIBLE : View.GONE);
     quickSettings.setVisibility(target == Surface.QUICK_SETTINGS ? View.VISIBLE : View.GONE);
+    boolean timed =
+        target == Surface.LAUNCHER
+            || target == Surface.NOTIFICATIONS
+            || target == Surface.QUICK_SETTINGS;
+    timeText.time = WatchFaceView.timeText();
+    timeText.setVisibility(timed ? View.VISIBLE : View.GONE);
+    timeText.invalidate();
     switch (target) {
       case WATCHFACE:
         refreshChip();
@@ -275,6 +288,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
       notifications.setVisibility(View.GONE);
       carousel.setVisibility(View.GONE);
       quickSettings.setVisibility(View.GONE);
+      timeText.setVisibility(View.GONE);
       refreshChip();
     }
   }
@@ -601,6 +615,11 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     quickSettings = scroller(activity, quickSettingsList);
     root.addView(quickSettings, matchParent());
 
+    timeText = new WearStatusBar.WearStatusBarView(activity);
+    timeText.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    timeText.setVisibility(View.GONE);
+    root.addView(timeText, new FrameLayout.LayoutParams(-1, dp(36), Gravity.TOP));
+
     surface = Surface.WATCHFACE;
     launcher.setVisibility(View.GONE);
     notifications.setVisibility(View.GONE);
@@ -675,7 +694,6 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
 
   private void buildLauncher() {
     launcherList.removeAllViews();
-    launcherList.addView(heading("Apps"));
     List<OngoingActivities.Item> ongoing = stream.ongoing.items();
     for (int i = 0; i < ongoing.size(); i++) {
       OngoingActivities.Item item = ongoing.get(i);
@@ -710,7 +728,6 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
 
   private void buildNotifications() {
     notificationList.removeAllViews();
-    notificationList.addView(heading("Notifications"));
     List<NotificationStream.Item> shown = stream.shown();
     int cards = 0;
     for (NotificationStream.Item item : shown) {
@@ -755,13 +772,26 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     }
   }
 
+  /** How long ago [n] was posted, as the stream's header shows it ("now", "5m", "2h"), or null. */
+  private static String age(Notification n) {
+    if (n.when <= 0 || (n.extras != null && !n.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true))) {
+      return null;
+    }
+    long minutes = (System.currentTimeMillis() - n.when) / 60_000;
+    if (minutes < 1) return "now";
+    if (minutes < 60) return minutes + "m";
+    if (minutes < 24 * 60) return (minutes / 60) + "h";
+    return (minutes / (24 * 60)) + "d";
+  }
+
   private View notificationCard(NotificationStream.Item item, boolean open) {
     Notification n = item.notification;
     Bundle extras = n.extras;
     LinearLayout card = new LinearLayout(context);
     card.setOrientation(LinearLayout.VERTICAL);
-    card.setPadding(dp(12), dp(10), dp(12), dp(10));
-    card.setBackground(rounded(0xFF202124, 22));
+    // Wear OS 6/7's card: surface container, large corners; the title in the theme's primary.
+    card.setPadding(dp(14), dp(12), dp(14), dp(12));
+    card.setBackground(rounded(0xFF2F3036, 26));
     tag(card, "notification_card", item.key);
     card.setOnClickListener(
         v -> {
@@ -778,17 +808,30 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     if (small != null) {
       ImageView icon = new ImageView(context);
       small = small.mutate();
-      small.setTint(n.color != 0 ? n.color : 0xFFA8C7FA);
+      small.setTint(0xFF381E72);
       icon.setImageDrawable(small);
-      header.addView(icon, new LinearLayout.LayoutParams(dp(14), dp(14)));
+      GradientDrawable badge = new GradientDrawable();
+      badge.setShape(GradientDrawable.OVAL);
+      badge.setColor(n.color != 0 ? n.color | 0xFF000000 : 0xFFD0BCFF);
+      icon.setBackground(badge);
+      icon.setPadding(dp(4), dp(4), dp(4), dp(4));
+      header.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
     }
-    TextView appName = text(appLabel(), 11, 0xFFBDC1C6, false);
-    appName.setPadding(dp(6), 0, 0, 0);
-    header.addView(appName);
+    TextView appName = text(appLabel(), 12, 0xFFC4C7C5, false);
+    appName.setPadding(dp(8), 0, 0, 0);
+    appName.setSingleLine(true);
+    header.addView(appName, new LinearLayout.LayoutParams(0, -2, 1f));
+    String when = age(n);
+    if (when != null) header.addView(text(when, 12, 0xFFC4C7C5, false));
     card.addView(header);
 
     String title = NotificationStream.text(extras, Notification.EXTRA_TITLE);
-    if (title != null) card.addView(text(title, 14, Color.WHITE, true));
+    if (title != null) {
+      TextView titleView = text(title, 15, 0xFFD0BCFF, false);
+      titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      titleView.setPadding(0, dp(4), 0, 0);
+      card.addView(titleView);
+    }
     String bigText = NotificationStream.text(extras, Notification.EXTRA_BIG_TEXT);
     String body = NotificationStream.text(extras, Notification.EXTRA_TEXT);
     JSONArray messages = NotificationStream.messages(n);
@@ -797,16 +840,17 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
       for (int i = from; i < messages.length(); i++) {
         JSONObject m = messages.optJSONObject(i);
         String sender = m.isNull("sender") ? "" : m.optString("sender", "");
+        // A one-to-one thread's title is the sender: then the lines need no name.
+        boolean named = !sender.isEmpty() && !sender.equals(title);
         TextView line =
-            text((sender.isEmpty() ? "" : sender + ": ") + m.optString("text", ""), 13,
-                0xFFE8EAED, false);
+            text((named ? sender + ": " : "") + m.optString("text", ""), 13, 0xFFC4C7C5, false);
         if (!open) line.setMaxLines(1);
         card.addView(line);
       }
     } else {
       String shownText = open && bigText != null ? bigText : body != null ? body : bigText;
       if (shownText != null) {
-        TextView line = text(shownText, 13, 0xFFE8EAED, false);
+        TextView line = text(shownText, 13, 0xFFC4C7C5, false);
         if (!open) {
           line.setMaxLines(2);
           line.setEllipsize(TextUtils.TruncateAt.END);
@@ -1064,7 +1108,8 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
   /** What the app offers and is not in the carousel yet; a tap adds it and shows its page. */
   private View addPage() {
     LinearLayout list = column(context);
-    list.addView(heading("Add tile or widget"));
+    // Wear OS 7 calls tiles and widgets alike widgets here.
+    list.addView(heading("Add widgets"));
     List<TileHost.Item> available = tiles.notAdded();
     if (available.isEmpty()) {
       TextView none = text("Everything is added", 13, 0xFFBDC1C6, false);
@@ -1166,39 +1211,170 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     QuickSettings.radios(wifi, airplane, null);
   }
 
+  /**
+   * Quick settings as Wear OS 5 and 6 draw them: the time and the battery at the top, then round
+   * toggles, each an icon on the accent fill while it is on.
+   */
   private void buildQuickSettings() {
     quickSettingsList.removeAllViews();
     JSONObject state = quickSettingsState();
-    quickSettingsList.addView(heading("Quick settings"));
+    int level = state.optInt("battery");
+    boolean charging = state.optBoolean("charging");
     TextView battery =
-        chip(
-            "Battery " + state.optInt("battery") + "%"
-                + (state.optBoolean("charging") ? " ⚡" : ""),
-            null);
+        text(level + "%" + (charging ? " · Charging" : ""), 13, 0xFFC4C7C5, false);
+    battery.setGravity(Gravity.CENTER);
+    battery.setPadding(0, dp(8), 0, dp(10));
     tag(battery, "qs_battery", null);
-    quickSettingsList.addView(battery, wide());
+    quickSettingsList.addView(battery, new LinearLayout.LayoutParams(-1, -2));
     boolean airplane = state.optBoolean("airplane");
-    TextView airplaneChip =
-        chip(
-            "Airplane mode: " + (airplane ? "on" : "off"),
-            v -> run(() -> {
-              radios(null, !airplane);
-              buildQuickSettings();
-              return null;
-            }));
-    tag(airplaneChip, "qs_airplane", airplane ? "on" : "off");
-    quickSettingsList.addView(airplaneChip, wide());
     boolean wifi = state.optBoolean("wifi");
-    TextView wifiChip =
-        chip(
-            "Wi-Fi: " + (wifi ? "on" : "off"),
+    LinearLayout row = new LinearLayout(context);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setGravity(Gravity.CENTER_HORIZONTAL);
+    View wifiToggle =
+        toggle(
+            "wifi",
+            wifi,
+            "Wi-Fi",
             v -> run(() -> {
               radios(!wifi, null);
               buildQuickSettings();
               return null;
             }));
-    tag(wifiChip, "qs_wifi", wifi ? "on" : "off");
-    quickSettingsList.addView(wifiChip, wide());
+    tag(wifiToggle, "qs_wifi", wifi ? "on" : "off");
+    row.addView(wifiToggle);
+    View airplaneToggle =
+        toggle(
+            "airplane",
+            airplane,
+            "Airplane mode",
+            v -> run(() -> {
+              radios(null, !airplane);
+              buildQuickSettings();
+              return null;
+            }));
+    tag(airplaneToggle, "qs_airplane", airplane ? "on" : "off");
+    row.addView(airplaneToggle);
+    quickSettingsList.addView(row, new LinearLayout.LayoutParams(-1, -2));
+  }
+
+  /**
+   * A quick-settings toggle as Wear OS 6 draws one: a pill on the surface colour while off, a
+   * rounded rectangle on the primary colour while on, its icon centred.
+   */
+  private View toggle(String glyph, boolean on, String label, View.OnClickListener click) {
+    Glyph view = new Glyph(context, glyph, on ? 0xFF381E72 : 0xFFE6E0E9);
+    view.setBackground(rounded(on ? 0xFFD0BCFF : 0xFF2F3036, on ? 16 : 26));
+    view.setPadding(dp(26), dp(14), dp(26), dp(14));
+    view.setContentDescription(label + (click == null ? "" : on ? ": on" : ": off"));
+    if (click != null) view.setOnClickListener(click);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(76), dp(52));
+    params.setMargins(dp(3), 0, dp(3), 0);
+    view.setLayoutParams(params);
+    return view;
+  }
+
+  /** A quick-settings icon, drawn with paths: Wi-Fi's fan, an aeroplane, a battery. */
+  private static final class Glyph extends View {
+    private final String kind;
+    private final android.graphics.Paint paint =
+        new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+    Glyph(Context context, String kind, int color) {
+      super(context);
+      this.kind = kind;
+      paint.setColor(color);
+    }
+
+    @Override
+    protected void onDraw(android.graphics.Canvas canvas) {
+      float left = getPaddingLeft();
+      float top = getPaddingTop();
+      float w = getWidth() - left - getPaddingRight();
+      float h = getHeight() - top - getPaddingBottom();
+      float size = Math.min(w, h);
+      left += (w - size) / 2f;
+      top += (h - size) / 2f;
+      float cx = left + size / 2f;
+      paint.setStyle(android.graphics.Paint.Style.FILL);
+      switch (kind) {
+        case "wifi":
+          canvas.drawArc(
+              new android.graphics.RectF(left, top + size * 0.15f, left + size, top + size * 1.85f),
+              225,
+              90,
+              true,
+              paint);
+          break;
+        case "airplane":
+          {
+            float body = size * 0.09f;
+            canvas.drawRoundRect(
+                new android.graphics.RectF(cx - body, top, cx + body, top + size), body, body, paint);
+            android.graphics.Path wings = new android.graphics.Path();
+            wings.moveTo(cx, top + size * 0.3f);
+            wings.lineTo(left, top + size * 0.62f);
+            wings.lineTo(left + size, top + size * 0.62f);
+            wings.close();
+            canvas.drawPath(wings, paint);
+            android.graphics.Path tail = new android.graphics.Path();
+            tail.moveTo(cx, top + size * 0.78f);
+            tail.lineTo(cx - size * 0.25f, top + size);
+            tail.lineTo(cx + size * 0.25f, top + size);
+            tail.close();
+            canvas.drawPath(tail, paint);
+            break;
+          }
+        case "battery":
+          {
+            float bw = size * 0.5f;
+            float cap = size * 0.1f;
+            canvas.drawRect(cx - bw * 0.2f, top, cx + bw * 0.2f, top + cap, paint);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(size * 0.08f);
+            canvas.drawRoundRect(
+                new android.graphics.RectF(cx - bw / 2f, top + cap, cx + bw / 2f, top + size),
+                size * 0.08f,
+                size * 0.08f,
+                paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            float inset = size * 0.12f;
+            canvas.drawRect(
+                cx - bw / 2f + inset, top + cap + inset, cx + bw / 2f - inset, top + size - inset, paint);
+            break;
+          }
+        default:
+          break;
+      }
+    }
+  }
+
+  /** An adaptive icon in the circle Wear masks app icons to. */
+  private static final class CircleIcon extends android.graphics.drawable.DrawableWrapper {
+    private final android.graphics.Path clip = new android.graphics.Path();
+
+    CircleIcon(Drawable icon) {
+      super(icon);
+    }
+
+    @Override
+    protected void onBoundsChange(android.graphics.Rect bounds) {
+      super.onBoundsChange(bounds);
+      clip.reset();
+      clip.addCircle(
+          bounds.exactCenterX(),
+          bounds.exactCenterY(),
+          Math.min(bounds.width(), bounds.height()) / 2f,
+          android.graphics.Path.Direction.CW);
+    }
+
+    @Override
+    public void draw(android.graphics.Canvas canvas) {
+      int save = canvas.save();
+      canvas.clipPath(clip);
+      super.draw(canvas);
+      canvas.restoreToCount(save);
+    }
   }
 
   // -- Gestures and the crown
@@ -1465,6 +1641,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     row.setGravity(Gravity.CENTER_VERTICAL);
     row.setPadding(dp(10), dp(8), dp(12), dp(8));
     row.setBackground(pill(background));
+    if (icon instanceof android.graphics.drawable.AdaptiveIconDrawable) icon = new CircleIcon(icon);
     if (icon != null) {
       ImageView image = new ImageView(context);
       image.setImageDrawable(icon);
