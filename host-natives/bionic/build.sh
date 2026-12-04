@@ -9,6 +9,9 @@
 # - liblog.so, libandroid.so, libjnigraphics.so: the platform libraries, from the React Native
 #   host builds' shims (logging, AAsset, ATrace, AHardwareBuffer, AndroidBitmap);
 # - libz.so: glibc's zlib (libz.so.1), under the name Android links it by;
+# - libstdc++.so: empty; bionic's is operator new/delete and __cxa_*, which glibc and libc++
+#   already give, but libraries (Facebook Conceal, uCrop) still list it;
+# - libEGL.so: an EGL with no display (egl.c), for libraries that link EGL for an optional GPU path;
 # - libbionicloader.so: not one of Android's; SoLoaderHost's loader (bionicloader.c).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -27,6 +30,8 @@ printf 'LIBC {\n  global: *;\n};\n' > "$work/libc.map"
 echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libdl.so -o "$out/libdl.so" "$work/empty.c" -ldl
 "$cc" -shared -fPIC -Wl,-soname,libm.so -o "$out/libm.so" "$work/empty.c" -lm
+"$cc" -shared -fPIC -Wl,-soname,libstdc++.so -o "$out/libstdc++.so" "$work/empty.c"
+"$cc" -shared -fPIC -O2 -fvisibility=hidden -Wall -Wl,-soname,libEGL.so -o "$out/libEGL.so" "$here/egl.c"
 "$cc" -shared -fPIC -Wl,-soname,libz.so -Wl,--no-as-needed -o "$out/libz.so" "$work/empty.c" -l:libz.so.1
 
 inc=(-I"$shim/jni" -I"$shim/include")
