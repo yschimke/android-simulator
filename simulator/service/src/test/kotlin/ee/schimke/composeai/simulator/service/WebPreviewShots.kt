@@ -143,8 +143,8 @@ class WebPreviewShots {
           .setFullPage(true)
           .setAnimations(ScreenshotAnimations.DISABLED)
           .setCaret(ScreenshotCaret.HIDE)
-          // Counted down from the server's own clock: a box, so it draws the same each run.
-          .setMask(listOf(page.locator("#sim-remaining"))),
+          // Counted down from the server's own clock: left out, so it draws the same each run.
+          .setStyle("#sim-remaining { visibility: hidden; }"),
       )
       shots += Shot(id, title)
     }
