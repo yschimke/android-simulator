@@ -1008,6 +1008,13 @@ public final class GmsAuth {
           || "allow".equals(answer)
           || "account".equals(answer)
           || Boolean.TRUE.equals(answer)) {
+        if (!consentAccountIsCurrent(request)) {
+          finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+          throw new IllegalArgumentException(
+              "the account asking for consent, "
+                  + request.consentFor.optString("email")
+                  + ", is no longer on the device: the sign-in was cancelled");
+        }
         appSignIn();
         finish(request, 0, "account");
       } else {
@@ -1077,6 +1084,21 @@ public final class GmsAuth {
     return true;
   }
 
+  /**
+   * Makes the account [request]'s consent step shows the current one again, as it is the one the
+   * person agreed for even if another was selected meanwhile; false when it has left the device.
+   */
+  private boolean consentAccountIsCurrent(PickerRequest request) {
+    String address = request.consentFor.optString("email");
+    if (!hasAccount(address)) return false;
+    try {
+      selectAccount(address);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return true;
+  }
+
   /** The person tapped [address] on the picker screen for [requestId]. */
   synchronized void pickOnScreen(int requestId, String address) {
     PickerRequest request = takeWaiting(requestId);
@@ -1095,7 +1117,7 @@ public final class GmsAuth {
   synchronized void consentOnScreen(int requestId, boolean allow) {
     PickerRequest request = takeWaiting(requestId);
     if (request == null) return;
-    if (allow) {
+    if (allow && consentAccountIsCurrent(request)) {
       appSignIn();
       finish(request, 0, "account");
     } else {

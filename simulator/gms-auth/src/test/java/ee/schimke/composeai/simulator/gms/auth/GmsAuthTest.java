@@ -369,6 +369,32 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void consentSignsInTheAccountItWasShownFor() throws Exception {
+    auth.command(new JSONObject().put("picker", "ask").put("addAccount", "bob@example.com"));
+    auth.showPicker(null, 1, sink);
+    auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    auth.command(new JSONObject().put("selectAccount", "simulator@example.com"));
+    JSONObject reply = auth.command(new JSONObject().put("answer", "continue"));
+    assertEquals("bob@example.com", reply.getString("appAccount"));
+    assertEquals("bob@example.com", reply.getString("email"));
+
+    // Removed while its consent waited: the sign-in is cancelled.
+    auth.appSignOut();
+    auth.command(new JSONObject().put("addAccount", "carol@example.com"));
+    auth.showPicker(null, 2, sink);
+    auth.command(new JSONObject().put("answer", "account").put("email", "carol@example.com"));
+    auth.command(new JSONObject().put("removeAccount", "carol@example.com"));
+    try {
+      auth.command(new JSONObject().put("answer", "continue"));
+      org.junit.Assert.fail("expected the removed account to fail the consent");
+    } catch (IllegalArgumentException expected) {
+      // reported to the agent
+    }
+    assertEquals(GmsAuth.STATUS_SIGN_IN_CANCELLED, (int) delivered.get(1));
+    assertFalse(auth.isAppSignedIn());
+  }
+
+  @Test
   public void theOnScreenPickerShowsConsentThenSignsIn() throws Exception {
     java.util.List<Object> screen = new java.util.ArrayList<>();
     GmsAuth.PickerSink onScreen =
