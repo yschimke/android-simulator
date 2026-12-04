@@ -1,13 +1,14 @@
 name: App Integration
 
-# Real-world React Native release APKs from F-Droid, each on its own x86_64 native libraries
-# (docs/design/SIMULATOR_BIONIC.md), run through a scenario in samples/scenarios/react-native/
-# that waits for the app's first real screen. CI's `react-native` job already gates every PR on
-# LNReader; these are the wider set, which a regression anywhere in the bionic route, the
-# React Native shims, WebView or Robolectric's setup tends to show up in.
+# Real-world React Native release APKs (LNReader from its GitHub release, the rest from F-Droid),
+# each on its own x86_64 native libraries (docs/design/SIMULATOR_BIONIC.md), run through a
+# scenario in samples/scenarios/react-native/ that waits for the app's first real screen. CI's
+# `react-native` job gates every PR on LNReader alone; this is the wider set, which a regression
+# anywhere in the bionic route, the React Native shims, WebView or Robolectric's setup tends to
+# show up in.
 #
 # Every APK is pinned by version and SHA-256, so the apps cannot drift: a failure here is a
-# change in this repository (or F-Droid being unreachable), not an app update.
+# change in this repository (or the download being unreachable), not an app update.
 #
 # One job per app (`fail-fast: false`), so one broken app does not mask the others, and the
 # nightly run turns each failing job into an issue (see `report-nightly-failures`). Pull requests
@@ -89,6 +90,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Also gates every PR in ci.yml's `react-native` job; here it reports nightly like the rest.
+          - name: LNReader
+            scenario: lnreader
+            apk: LNReader-v2.1.4-universal.apk
+            url: https://github.com/lnreader/lnreader/releases/download/v2.1.4/LNReader-v2.1.4-universal.apk
+            sha256: 0618c21dd7593aada0e046f2d71df0615f418cd94f15b3add95a1ea81fbf19e0
           - name: Joplin
             scenario: joplin
             apk: net.cozic.joplin_2097823.apk
@@ -115,6 +122,7 @@ jobs:
             force-bionic: true
     env:
       APK: ${{ matrix.apk }}
+      APK_URL: ${{ matrix.url }}
       APK_SHA256: ${{ matrix.sha256 }}
       SCENARIO: ${{ matrix.scenario }}
       FORCE_BIONIC: ${{ matrix.force-bionic && '1' || '' }}
@@ -136,13 +144,15 @@ jobs:
           path: ${{ runner.temp }}/apk
           key: app-integration-apk-${{ matrix.sha256 }}
 
-      # F-Droid moves a version to its archive once newer ones replace it.
+      # From `url`, else F-Droid, which moves a version to its archive once newer ones replace it.
       - name: Download the APK
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/apk"
           file="$RUNNER_TEMP/apk/$APK"
-          if [ ! -f "$file" ]; then
+          if [ ! -f "$file" ] && [ -n "$APK_URL" ]; then
+            curl -fsSL --proto '=https' --retry 3 -o "$file" "$APK_URL"
+          elif [ ! -f "$file" ]; then
             curl -fsSL --proto '=https' --retry 3 -o "$file" "https://f-droid.org/repo/$APK" \
               || curl -fsSL --proto '=https' --retry 3 -o "$file" "https://f-droid.org/archive/$APK"
           fi
