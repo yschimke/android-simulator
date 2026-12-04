@@ -68,6 +68,15 @@ public final class GmsAuthClients {
       return GmsAuthTasks.immediateFailure(
           loader, GmsAuthTasks.apiException(loader, status, statusMessage(status)));
     }
+    // The picker signed the app in with the account picked: read that one, not whichever account
+    // is current by the time the app reads its result.
+    Object picked = engine.buildAppSignInAccount(loader);
+    if (picked != null) return GmsAuthTasks.immediateResult(loader, picked);
+    if (status == 0) {
+      return GmsAuthTasks.immediateFailure(
+          loader,
+          GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Sign-in required"));
+    }
     Object account = engine.buildGoogleSignInAccount(loader);
     if (account == null) {
       return GmsAuthTasks.immediateFailure(

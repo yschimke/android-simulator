@@ -465,6 +465,21 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void thePickersResultIsTheAccountPickedEvenAfterAnotherIsSelected() throws Exception {
+    auth.command(
+        new JSONObject()
+            .put("picker", "ask")
+            .put("addAccount", new JSONObject().put("email", "bob@example.com").put("authorized", true)));
+    auth.showPicker(null, 1, sink);
+    auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    auth.command(new JSONObject().put("selectAccount", "simulator@example.com"));
+    // The app reads its result now, as a retained intent would be read later.
+    Task<?> result = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, null, loader);
+    assertEquals("bob@example.com", ((GoogleSignInAccount) result.getResult()).getEmail());
+    assertEquals("bob@example.com", auth.describe().getString("appAccount"));
+  }
+
+  @Test
   public void aNewAccountNeverInheritsADepartedAccountsSignIn() throws Exception {
     auth.command(new JSONObject().put("appSignedIn", true));
     auth.command(new JSONObject().put("action", "signOut"));
