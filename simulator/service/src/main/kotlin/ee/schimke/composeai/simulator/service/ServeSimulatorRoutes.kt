@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -1754,6 +1755,26 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
       (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
         (m["action"] as? JsonPrimitive)?.contentOrNull == "up"
 
+    /**
+     * One move for two: the later position, carrying the earlier's samples in its `history` when
+     * both are timed, so the simulator still sees the path and speed the finger took.
+     */
+    fun mergeMoves(prev: JsonObject, next: JsonObject): JsonObject {
+      val t = prev["t"] as? JsonPrimitive ?: return next
+      val x = prev["x"] as? JsonPrimitive ?: return next
+      val y = prev["y"] as? JsonPrimitive ?: return next
+      if (next["t"] == null) return next
+      val samples =
+        buildList<JsonElement> {
+          addAll((prev["history"] as? JsonArray).orEmpty())
+          add(JsonArray(listOf(x, y, t)))
+          addAll((next["history"] as? JsonArray).orEmpty())
+        }
+      return JsonObject(
+        next + ("history" to JsonArray(samples.takeLast(SimulatorControlPolicy.TOUCH_HISTORY))),
+      )
+    }
+
     fun coalesce(prev: JsonObject, next: JsonObject): JsonObject? {
       if (prev["id"] != null || next["id"] != null) return null
       val cmd = (prev["cmd"] as? JsonPrimitive)?.contentOrNull ?: return null
@@ -1770,7 +1791,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
             (prev["action"] as? JsonPrimitive)?.contentOrNull == "move" &&
               (next["action"] as? JsonPrimitive)?.contentOrNull == "move"
           ) {
-            next
+            mergeMoves(prev, next)
           } else null
         "scroll" -> {
           val v1 = (prev["vscroll"] as? JsonPrimitive)?.doubleOrNull ?: 0.0

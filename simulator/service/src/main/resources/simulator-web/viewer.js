@@ -1108,8 +1108,20 @@
       const y = Math.max(0, Math.min(h, (e.clientY - r.top - bh) / ch * h));
       return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
     };
-    let activePointerId = null, move = null, raf = 0;
-    const flush = () => { raf = 0; if (move) { fire('touch', Object.assign({ action: 'move' }, move), s.device); move = null; } };
+    // Each sample carries when the browser saw it (`t`), and a move carries the samples the frame
+    // coalesced (`history`): the simulator spaces them as the finger moved, not as they arrived,
+    // so its velocity trackers see a fling's real speed.
+    const HISTORY = 32;
+    const sample = (e) => Object.assign(point(e), { t: Math.round(e.timeStamp * 10) / 10 });
+    let activePointerId = null, move = null, history = [], raf = 0;
+    const flush = () => {
+      raf = 0;
+      if (!move) return;
+      const m = Object.assign({ action: 'move' }, move);
+      if (history.length) m.history = history.map((p) => [p.x, p.y, p.t]);
+      fire('touch', m, s.device);
+      move = null; history = [];
+    };
     s.screen.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault(); s.wrap.focus();
@@ -1117,17 +1129,24 @@
       if (asleep) { send({ type: 'wake' }); return; }
       if (activePointerId !== null) return;
       s.screen.setPointerCapture(e.pointerId); activePointerId = e.pointerId;
-      fire('touch', Object.assign({ action: 'down' }, point(e)), s.device);
+      move = null; history = [];
+      fire('touch', Object.assign({ action: 'down' }, sample(e)), s.device);
     });
     s.screen.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== activePointerId) return; move = point(e); if (!raf) raf = requestAnimationFrame(flush);
+      if (e.pointerId !== activePointerId) return;
+      const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      for (const c of all.length ? all : [e]) {
+        if (move) { history.push(move); if (history.length > HISTORY) history.shift(); }
+        move = sample(c);
+      }
+      if (!raf) raf = requestAnimationFrame(flush);
     });
     const up = (e) => {
       if (e.pointerId !== activePointerId) return;
       activePointerId = null;
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       flush();
-      fire('touch', Object.assign({ action: 'up' }, point(e)), s.device);
+      fire('touch', Object.assign({ action: 'up' }, sample(e)), s.device);
       setTimeout(() => send({ type: 'requestFrame' }), 120);
     };
     s.screen.addEventListener('pointerup', up);

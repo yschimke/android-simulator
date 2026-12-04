@@ -36,6 +36,27 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a touch may say when it was seen and what a move stands for`() {
+    val d =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"touch","action":"move","x":10,"y":20,"t":1234.5,"history":[[10,30,1220]]}""",
+        ),
+      )
+    assertEquals(
+      obj(
+        """{"cmd":"touch","action":"move","x":10.0,"y":20.0,"t":1234.5,"history":[[10.0,30.0,1220.0]]}""",
+      ),
+      d.command,
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"touch","action":"move","x":1,"y":1,"t":-5}"""))
+    val tooMany = (0..32).joinToString(",") { "[1,1,$it]" }
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"touch","action":"move","x":1,"y":1,"t":40,"history":[$tooMany]}"""),
+    )
+  }
+
+  @Test
   fun `host path arguments never reach the simulator`() {
     // screenshot is the server's to take, not the client's
     assertIs<Decision.Refused>(check("""{"cmd":"screenshot","path":"/etc/passwd"}"""))

@@ -1439,6 +1439,41 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `coalesced timed moves keep the samples they replace`() {
+    val queue = SocketCommandQueue()
+    queue.enqueue(
+      json("""{"type":"command","cmd":"touch","action":"down","x":10,"y":100,"t":1000}"""),
+    )
+    queue.enqueue(
+      json("""{"type":"command","cmd":"touch","action":"move","x":10,"y":90,"t":1016}"""),
+    )
+    queue.enqueue(
+      json(
+        """{"type":"command","cmd":"touch","action":"move","x":10,"y":70,"t":1032,"history":[[10,80,1024]]}""",
+      ),
+    )
+    queue.enqueue(
+      json("""{"type":"command","cmd":"touch","action":"move","x":10,"y":60,"t":1048}"""),
+    )
+    val moved = queue.snapshot()[1]
+    assertEquals(
+      json(
+        """{"type":"command","cmd":"touch","action":"move","x":10,"y":60,"t":1048,"history":[[10,90,1016],[10,80,1024],[10,70,1032]]}""",
+      ),
+      moved,
+    )
+    // Untimed moves (an older client) keep only the newest position.
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"up","x":10,"y":60}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"move","x":1,"y":1}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"touch","action":"move","x":2,"y":2}"""))
+    assertEquals(
+      json("""{"type":"command","cmd":"touch","action":"move","x":2,"y":2}"""),
+      queue.snapshot().last(),
+    )
+    queue.close()
+  }
+
+  @Test
   fun `socket command queue reports overflow for non-coalescible commands while preserving touch up`() {
     val queue = SocketCommandQueue(maxSize = 2)
     assertTrue(queue.enqueue(json("""{"type":"command","id":1,"cmd":"tap","x":1,"y":1}""")))
