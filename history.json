@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "4641037c7c6f92ac48ffd28b26d44a04fa3ebdc9",
+    "generatedFrom": "63bcfac220ecd271a40b54c74de32848ac1b53ea",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -419,6 +419,36 @@
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
                     "date": "2026-12-03T00:03:26Z",
                     "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.WatchFacePanelPreview_Watch face": {
+            "path": "renders/simulator-controls-previews/WatchFacePanelPreview_Watch_face-6f68aae1.png",
+            "versions": [
+                {
+                    "blob": "50246111cb93bac7d9c93e52719e0d91726797d5",
+                    "commit": "63bcfac220ecd271a40b54c74de32848ac1b53ea",
+                    "date": "2026-12-04T09:33:33Z",
+                    "sourceSha": "242e86ed",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.WidgetsPanelPreview_Tiles & widgets": {
+            "path": "renders/simulator-controls-previews/WidgetsPanelPreview_Tiles_widgets-340bf425.png",
+            "versions": [
+                {
+                    "blob": "1b0f594c4dc94e5ac517f8131c5f7b3ab370e686",
+                    "commit": "63bcfac220ecd271a40b54c74de32848ac1b53ea",
+                    "date": "2026-12-04T09:33:33Z",
+                    "sourceSha": "242e86ed",
                     "commits": 1
                 }
             ],
