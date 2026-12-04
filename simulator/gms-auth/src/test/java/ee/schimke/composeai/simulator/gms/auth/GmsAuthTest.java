@@ -465,6 +465,22 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void aNewAccountNeverInheritsADepartedAccountsSignIn() throws Exception {
+    auth.command(new JSONObject().put("appSignedIn", true));
+    auth.command(new JSONObject().put("action", "signOut"));
+    JSONObject bob = auth.command(new JSONObject().put("addAccount", "bob@example.com"));
+    assertFalse(bob.getBoolean("appSignedIn"));
+
+    // Signed out by the field, which keeps the app's saved account for when it returns.
+    auth.command(new JSONObject().put("appSignedIn", true));
+    String before = auth.describe().getString("userId");
+    auth.command(new JSONObject().put("signedIn", false));
+    JSONObject carol = auth.command(new JSONObject().put("addAccount", "carol@example.com"));
+    assertFalse(before.equals(carol.getString("userId")));
+    assertFalse(carol.getBoolean("appSignedIn"));
+  }
+
+  @Test
   public void silentSignInAndRevokeFollowTheAppsAccountNotTheCurrentOne() throws Exception {
     auth.command(new JSONObject().put("addAccount", "bob@example.com"));
     auth.command(new JSONObject().put("appSignedIn", "bob@example.com"));

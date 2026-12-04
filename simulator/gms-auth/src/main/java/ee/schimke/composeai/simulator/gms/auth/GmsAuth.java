@@ -729,6 +729,9 @@ public final class GmsAuth {
   /** A user id no account on the device has. */
   private String newUserId() {
     java.util.Set<String> taken = new java.util.HashSet<>(retiredIds);
+    // The app's saved account, even one that left the device, so no new account inherits it.
+    String appId = appAccountId();
+    if (appId != null) taken.add(appId);
     if (signedIn) taken.add(userId);
     for (JSONObject other : others) taken.add(other.optString("userId"));
     for (int n = 1; ; n++) {
@@ -1472,6 +1475,7 @@ public final class GmsAuth {
         break;
       case "signOut":
         configure(c);
+        clearAppSignIn();
         signedIn = false;
         authorized = false;
         others.clear();
