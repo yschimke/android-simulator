@@ -60,6 +60,10 @@ once its imports resolve. In LNReader's 30 libraries:
      - Libraries built for API levels below 23 pass `&__sF[i]` for stdin, stdout and stderr.
        Every stdio function maps these to glibc's streams.
      - `strerror_r` is the POSIX variant in bionic and the GNU variant in glibc.
+     - `__cxa_atexit` registers nothing. glibc would run the libraries' static destructors at
+       the JVM's exit, on its VM thread, which is not attached, and fbjni's then aborted the
+       process ("Unable to retrieve jni environment"). An app's process is killed on Android,
+       not exited.
    - **`liblog.so`, `libandroid.so`, `libjnigraphics.so`** reuse the React Native host builds'
      shims.
    - **`libdl.so`, `libm.so`, `libz.so`** are empty, or forward to glibc's.
@@ -156,8 +160,7 @@ that ships x86_64 libraries, the day it ships.
   - the `__system_property_*` family beyond `get`;
   - `AHardwareBuffer` from the C side;
   - `dlopen` of a name the rewritten directory lacks.
-- **Exit.** The process still aborts at JVM shutdown (fbjni on an unattached thread), as with
-  host builds.
+
 - **Eager loading.** Every library in the directory is loaded when the app starts.
   Loading on demand would need the converter to route `System.loadLibrary` through
   `SoLoaderHost`.
