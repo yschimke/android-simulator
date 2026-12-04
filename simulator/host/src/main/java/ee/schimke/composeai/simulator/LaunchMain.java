@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.stdio.ProcessStreams;
 import java.io.File;
 import java.lang.reflect.Constructor;
 import java.nio.file.Path;
@@ -27,8 +28,11 @@ import org.robolectric.internal.AndroidSandbox;
 public final class LaunchMain {
 
   public static void main(String[] args) {
+    // Before any app library loads and can move file descriptors 1 and 2 (gomobile does).
+    ProcessStreams.capture();
+    System.setErr(ProcessStreams.ERR);
     if ("stdio".equals(System.getProperty(Protocol.CONTROL_PROPERTY))) {
-      System.setOut(System.err);
+      System.setOut(ProcessStreams.ERR);
     }
     System.setProperty("robolectric.useContextStartActivity", "true");
     // Size and position non-fullscreen windows (dialogs, popups) by their measured size and

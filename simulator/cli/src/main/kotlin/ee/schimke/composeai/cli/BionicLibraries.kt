@@ -39,7 +39,7 @@ object BionicLibraries {
   const val PROPERTY = "composeai.simulator.bionic.dir"
 
   /** Bumped when [rewrite] changes what it writes, so cached directories are rebuilt. */
-  internal const val STAMP = "bionic-2"
+  internal const val STAMP = "bionic-3"
 
   private const val ABI_DIR = "lib/x86_64/"
   private const val SHT_DYNSYM = 11
@@ -54,6 +54,10 @@ object BionicLibraries {
   private const val DT_RELA = 7L
   private const val DT_RELASZ = 8L
   private const val DT_RELAENT = 9L
+  private const val DT_INIT_ARRAY = 25L
+  private const val DT_FINI_ARRAY = 26L
+  private const val DT_INIT_ARRAYSZ = 27L
+  private const val DT_FINI_ARRAYSZ = 28L
   private const val DT_ANDROID_RELA = 0x60000011L
   private const val DT_ANDROID_RELASZ = 0x60000012L
   private val BIONIC = setOf("libc.so", "libm.so", "libdl.so")
@@ -145,6 +149,7 @@ object BionicLibraries {
               log("bionic: $name: ${e.message}; it loads with its relocations unapplied")
               packed
             }
+          dropNullConstructors(data)
           val result = rewrite(data, keep)
           if (glibc != null) missing += result.cleared.filter { it !in glibc }
           File(work, name).writeBytes(data)
@@ -334,6 +339,63 @@ object BionicLibraries {
       putLong(packedSize, DT_RELASZ).putLong(packedSize + 8, table.capacity().toLong())
     }
     return out
+  }
+
+  /**
+   * Shortens [data]'s `DT_INIT_ARRAY` and `DT_FINI_ARRAY` past their trailing entries that are 0 or
+   * -1 and that no `DT_RELA` relocation fills, in place, and returns whether it did. Bionic's
+   * linker skips such entries; glibc's calls them, and jumped to address 0 in the constructors of
+   * libraries older NDKs built (Status' `libucrop.so` ends both arrays with a 0). Runs after
+   * [unpackRelocations], whose table the relocated entries are then in.
+   */
+  internal fun dropNullConstructors(data: ByteArray): Boolean {
+    val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    val phoff = buf.getLong(0x20).toInt()
+    val phentsize = buf.getShort(0x36).toInt() and 0xffff
+    val headers = (0 until (buf.getShort(0x38).toInt() and 0xffff)).map { phoff + it * phentsize }
+    val loads = headers.filter { buf.getInt(it) == PT_LOAD }
+    fun fileOffset(vaddr: Long): Int? {
+      val load =
+        loads.firstOrNull {
+          vaddr >= buf.getLong(it + 16) && vaddr < buf.getLong(it + 16) + buf.getLong(it + 32)
+        } ?: return null
+      return (buf.getLong(load + 8) + vaddr - buf.getLong(load + 16)).toInt()
+    }
+    val dynamic = headers.firstOrNull { buf.getInt(it) == PT_DYNAMIC } ?: return false
+    val tags = HashMap<Long, Int>() // tag -> its entry's file offset
+    var at = buf.getLong(dynamic + 8).toInt()
+    while (buf.getLong(at) != 0L) {
+      tags.putIfAbsent(buf.getLong(at), at)
+      at += 16
+    }
+    val relocated = HashSet<Long>()
+    val rela = tags[DT_RELA]
+    val relaSize = tags[DT_RELASZ]
+    if (rela != null && relaSize != null) {
+      val table = fileOffset(buf.getLong(rela + 8)) ?: return false
+      val count = buf.getLong(relaSize + 8) / 24
+      for (i in 0 until count) relocated += buf.getLong(table + (i * 24).toInt())
+    }
+    var changed = false
+    for ((array, size) in
+      listOf(DT_INIT_ARRAY to DT_INIT_ARRAYSZ, DT_FINI_ARRAY to DT_FINI_ARRAYSZ)) {
+      val arrayTag = tags[array] ?: continue
+      val sizeTag = tags[size] ?: continue
+      val address = buf.getLong(arrayTag + 8)
+      val start = fileOffset(address) ?: continue
+      var bytes = buf.getLong(sizeTag + 8)
+      while (bytes >= 8) {
+        val entry = address + bytes - 8
+        val value = buf.getLong(start + (bytes - 8).toInt())
+        if ((value != 0L && value != -1L) || entry in relocated) break
+        bytes -= 8
+      }
+      if (bytes != buf.getLong(sizeTag + 8)) {
+        buf.putLong(sizeTag + 8, bytes)
+        changed = true
+      }
+    }
+    return changed
   }
 
   /** The names an ELF shared object defines (its exports). */

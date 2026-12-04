@@ -9,6 +9,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -142,6 +143,34 @@ class BionicLibrariesTest {
       relocations,
     )
     assertNull(BionicLibraries.unpackRelocations(out))
+  }
+
+  @Test
+  fun trailingNullConstructorsNoRelocationFillsAreDropped() {
+    // INIT_ARRAY at 0x2000: [0x1000, 0 filled by a relocation, 0, -1]; FINI_ARRAY at 0x2100: [0].
+    val buf = ByteBuffer.allocate(0x3000).order(ByteOrder.LITTLE_ENDIAN)
+    buf.putInt(0, 0x464c457f).put(4, 2).put(5, 1)
+    buf.putLong(0x20, 0x40).putShort(0x36, 56).putShort(0x38, 2)
+    buf
+      .putInt(0x40, 1)
+      .putLong(0x48, 0)
+      .putLong(0x50, 0)
+      .putLong(0x60, 0x3000)
+      .putLong(0x68, 0x3000)
+    buf.putInt(0x78, 2).putLong(0x80, 0x800).putLong(0x88, 0x800).putLong(0x98, 112)
+    listOf(25L, 0x2000L, 27L, 32L, 26L, 0x2100L, 28L, 8L, 7L, 0x1800L, 8L, 24L, 0L, 0L)
+      .forEachIndexed { i, v -> buf.putLong(0x800 + i * 8, v) }
+    buf.putLong(0x2000, 0x1000).putLong(0x2008, 0).putLong(0x2010, 0).putLong(0x2018, -1)
+    buf.putLong(0x1800, 0x2008).putLong(0x1808, 8).putLong(0x1810, 0x1010)
+    val data = buf.array()
+
+    assertTrue(BionicLibraries.dropNullConstructors(data))
+
+    val out = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+    // The relocated 0 stays, and the entry before it; the 0 and -1 after it go. FINI_ARRAY empties.
+    assertEquals(16L, out.getLong(0x800 + 3 * 8))
+    assertEquals(0L, out.getLong(0x800 + 7 * 8))
+    assertFalse(BionicLibraries.dropNullConstructors(data))
   }
 
   private companion object {

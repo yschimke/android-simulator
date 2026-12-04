@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.shadows.ShadowDisplayControlLock;
 import ee.schimke.composeai.simulator.shadows.ShadowDisplayOffloadManager;
+import ee.schimke.composeai.simulator.shadows.ShadowReactSystemClock;
 import ee.schimke.composeai.simulator.shadows.ShadowSoLoader;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleApiAvailability;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowGooglePlayServicesUtilLight;
@@ -312,6 +313,15 @@ public final class SimulatorSandbox {
         ClassParameter.from(
             String.class, SimulatorSandbox.class.getPackageName() + ".shadows.ShadowSoLoader"),
         ClassParameter.from(boolean.class, false));
+    // React Native's timers, on the clock its frames are timed by (see ShadowReactSystemClock).
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, ShadowReactSystemClock.SYSTEM_CLOCK),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.ShadowReactSystemClock"),
+        ClassParameter.from(boolean.class, false));
     // Wear SDK API version and global status bar settings (instrumented under com.google.wear.).
     ReflectionHelpers.callInstanceMethod(
         shadows,
@@ -504,6 +514,8 @@ public final class SimulatorSandbox {
         .doNotAcquirePackage("ee.schimke.composeai.simulator.net.")
         // One HotSwap: the agent and the sandbox class loader set it up outside, Session drives it.
         .doNotAcquirePackage("ee.schimke.composeai.simulator.hotswap.")
+        // One copy of the startup stdout and stderr, opened by the launcher (ProcessStreams).
+        .doNotAcquirePackage("ee.schimke.composeai.simulator.stdio.")
         .doNotAcquirePackage("org.bouncycastle.")
         .doNotAcquirePackage("org.conscrypt.")
         // Mockito's InlineByteBuddyMockMaker (and MockK's JVM agent) inject their dispatcher
@@ -540,6 +552,7 @@ public final class SimulatorSandbox {
       pluginContributions.applyInstrumentation(builder);
     }
     builder.addInstrumentedClass(ShadowSoLoader.SO_LOADER);
+    builder.addInstrumentedClass(ShadowReactSystemClock.SYSTEM_CLOCK);
     builder.addInstrumentedClass(ShadowLocalStorage.LOCAL_STORAGE);
     builder.addInstrumentedClass(ShadowPlatformStorage.PLATFORM_STORAGE);
     builder.addInstrumentedClass(ShadowDisplayOffloadManager.TARGET);

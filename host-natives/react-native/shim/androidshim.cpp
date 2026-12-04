@@ -7,14 +7,27 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 #include <vector>
 
 extern "C" {
 static const char kLevels[] = "??VDIWEFS";
 
+// The log goes to a copy of stderr taken when this library loads, before an app's own libraries run:
+// gomobile's runtime (libgojni.so) points file descriptors 1 and 2 at pipes and forwards what it
+// reads there to __android_log_write, so a log written to fd 2 would come back to the reader that
+// is writing it, and once the pipe filled every write to stderr in the process would block.
+static int log_fd = 2;
+__attribute__((constructor)) static void keep_stderr() {
+  int fd = fcntl(2, F_DUPFD_CLOEXEC, 3);
+  if (fd >= 0) log_fd = fd;
+}
+
 int __android_log_write(int prio, const char* tag, const char* text) {
   char level = prio >= 0 && prio <= 8 ? kLevels[prio] : '?';
-  return std::fprintf(stderr, "%c/%s: %s\n", level, tag ? tag : "", text ? text : "");
+  std::fflush(stderr);
+  return dprintf(log_fd, "%c/%s: %s\n", level, tag ? tag : "", text ? text : "");
 }
 int __android_log_vprint(int prio, const char* tag, const char* fmt, va_list ap) {
   char buffer[4096];
