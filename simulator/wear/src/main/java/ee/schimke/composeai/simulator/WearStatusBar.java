@@ -132,7 +132,7 @@ final class WearStatusBar {
     this.app = app;
     this.wear = wear;
     this.context = new ContextThemeWrapper(app, android.R.style.Theme_DeviceDefault);
-    this.windows = app.getSystemService(WindowManager.class);
+    this.windows = SystemWindows.of(app);
     this.platformEnabled = isPlatformEnabled();
     this.targetSdk = readTargetSdk(app);
     this.appOptIn = readManifestOptIn(app);

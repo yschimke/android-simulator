@@ -197,7 +197,43 @@ public final class ApkAppLoader implements Runnable {
       }
       throw new IllegalArgumentException("Could not find a launcher Activity in provided manifest");
     }
-    return found.get(0).activityInfo;
+    return firstInManifestOrder(application, found);
+  }
+
+  /**
+   * The launcher activity a device starts for the app: of several {@code MAIN}/{@code LAUNCHER}
+   * activities (Home Assistant's watch app has its own and Assist's), the highest priority, then
+   * the first declared, as the package manager orders them and {@code getLaunchIntentForPackage}
+   * (Android Studio's default activity, {@code monkey}) picks. Robolectric's {@code
+   * queryIntentActivities} sorts them by name instead.
+   */
+  static ActivityInfo firstInManifestOrder(Application application, List<ResolveInfo> found) {
+    List<String> declared = new java.util.ArrayList<>();
+    try {
+      ActivityInfo[] activities =
+          application
+              .getPackageManager()
+              .getPackageInfo(application.getPackageName(), PackageManager.GET_ACTIVITIES)
+              .activities;
+      if (activities != null) {
+        for (ActivityInfo a : activities) declared.add(a.name);
+      }
+    } catch (PackageManager.NameNotFoundException e) {
+      return found.get(0).activityInfo;
+    }
+    ResolveInfo best = null;
+    int bestIndex = Integer.MAX_VALUE;
+    for (ResolveInfo r : found) {
+      int index = declared.indexOf(r.activityInfo.name);
+      if (index < 0) index = Integer.MAX_VALUE - 1;
+      if (best == null
+          || r.priority > best.priority
+          || (r.priority == best.priority && index < bestIndex)) {
+        best = r;
+        bestIndex = index;
+      }
+    }
+    return best.activityInfo;
   }
 
   /**
