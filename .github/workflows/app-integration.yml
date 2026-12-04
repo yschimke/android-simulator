@@ -18,6 +18,14 @@ on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
+    inputs:
+      strace:
+        description: >
+          Run each app under strace (its writes), for a native crash whose message never reaches
+          the log: an app that relays stderr to logcat through a pipe (Status's libstatus-logs.so)
+          loses what a dying process writes last. The trace goes in the app's artifact.
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -126,6 +134,7 @@ jobs:
       APK_SHA256: ${{ matrix.sha256 }}
       SCENARIO: ${{ matrix.scenario }}
       FORCE_BIONIC: ${{ matrix.force-bionic && '1' || '' }}
+      STRACE: ${{ inputs.strace && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,9 +174,14 @@ jobs:
           dist="$RUNNER_TEMP/android-simulator"
           if [ -n "$FORCE_BIONIC" ]; then export ANDROID_SIMULATOR_BIONIC="$dist/lib-bionic"; fi
           mkdir -p build/app
+          trace=()
+          if [ -n "$STRACE" ]; then
+            sudo apt-get install -y -qq strace >/dev/null
+            trace=(strace -f -qq -e trace=write -s 8192 -o "build/app/$SCENARIO.strace")
+          fi
           rc=0
           COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
-            "$dist/bin/android-simulator" "$RUNNER_TEMP/apk/$APK" \
+            "${trace[@]}" "$dist/bin/android-simulator" "$RUNNER_TEMP/apk/$APK" \
             --scenario "samples/scenarios/react-native/$SCENARIO.yaml" \
             --report-dir "build/app/$SCENARIO" > "build/app/$SCENARIO.log" 2>&1 || rc=$?
           grep -E '^(bionic|SoLoaderHost):' "build/app/$SCENARIO.log" | sort -u \
@@ -175,6 +189,11 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             echo "::error::the $SCENARIO scenario failed (exit $rc); its report and log are in the artifact"
             tail -n 80 "build/app/$SCENARIO.log"
+          fi
+          if [ -f "build/app/$SCENARIO.strace" ]; then
+            grep -n -A40 -E 'panic:|fatal error:|SIGSEGV|SIGABRT|Abort' "build/app/$SCENARIO.strace" \
+              | head -n 200 || true
+            gzip "build/app/$SCENARIO.strace"
           fi
           exit "$rc"
 
