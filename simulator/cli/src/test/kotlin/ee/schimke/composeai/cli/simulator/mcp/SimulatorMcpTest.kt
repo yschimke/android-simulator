@@ -54,6 +54,10 @@ class SimulatorMcpTest {
         restart|update|reload)
           echo '{"event":"restarted","reason":"restart"}'
           echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"totalMs\":5,\"sent\":${'$'}line}}" ;;
+        plugins)
+          echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"plugins\":[{\"id\":\"acme\",\"order\":0,\"commands\":[\"acme\",\"acmeReset\"],\"usage\":{\"acme\":\"{msg} echoes msg\"}}]}}" ;;
+        nosuch)
+          echo "{\"id\":${'$'}id,\"ok\":false,\"error\":\"java.lang.IllegalArgumentException: unknown command: nosuch\"}" ;;
         explode)
           echo "app threw" >&2
           echo "{\"id\":${'$'}id,\"ok\":false,\"error\":\"java.lang.IllegalStateException: boom\"}" ;;
@@ -82,6 +86,18 @@ class SimulatorMcpTest {
   }
 
   private fun apk(): File = tmp.newFile("app.apk").apply { writeText("not really an apk") }
+
+  /** The values a shared argument documents: its own enum, or its `anyOf`'s first branch's. */
+  private fun documentedValues(property: JsonObject): List<String> =
+    (property["enum"] ?: property["anyOf"]!!.jsonArray[0].jsonObject["enum"])!!.jsonArray.map {
+      it.jsonPrimitive.content
+    }
+
+  /** The `cmd` enum: the first branch of its `anyOf` (the second lets a plugin's command by). */
+  private fun commandNames(properties: JsonObject): List<String> =
+    properties["cmd"]!!.jsonObject["anyOf"]!!.jsonArray[0].jsonObject["enum"]!!.jsonArray.map {
+      it.jsonPrimitive.content
+    }
 
   @Test
   fun `launch starts the cli on the apk with the control channel and returns ready info`() {
@@ -230,7 +246,7 @@ class SimulatorMcpTest {
   fun `the command schema has the Wear system UI's commands and arguments`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds)
       .containsAtLeast(
         "launcher",
@@ -250,11 +266,10 @@ class SimulatorMcpTest {
   fun `the command schema has the home screen's commands and widget actions`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds)
       .containsAtLeast("home", "drawer", "shortcuts", "shortcut", "widgets", "widget", "picker")
-    val actions =
-      properties["action"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val actions = documentedValues(properties["action"]!!.jsonObject)
     assertThat(actions)
       .containsAtLeast("add", "remove", "resize", "update", "reconfigure", "pin", "open", "close")
     assertThat(actions).containsAtLeast("connect", "reply")
@@ -266,7 +281,7 @@ class SimulatorMcpTest {
   fun `the command schema has the app settings command and its arguments`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds).contains("appSettings")
     assertThat(properties.keys).containsAtLeast("set", "channels")
   }
@@ -275,10 +290,9 @@ class SimulatorMcpTest {
   fun `the command schema accepts the screen and Play services states`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds).containsAtLeast("screen", "playServices")
-    val states =
-      properties["state"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val states = documentedValues(properties["state"]!!.jsonObject)
     assertThat(states)
       .containsExactly(
         "on",
@@ -322,6 +336,31 @@ class SimulatorMcpTest {
     val result = call(SimulatorMcp.COMMAND, buildJsonObject { put("cmd", "explode") })
     assertThat(result.isError).isTrue()
     assertThat((result.content.first() as ContentBlock.Text).text).contains("boom")
+  }
+
+  @Test
+  fun `a plugin's command the schema does not name is forwarded with its arguments`() {
+    call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    val result =
+      call(
+        SimulatorMcp.COMMAND,
+        buildJsonObject {
+          put("cmd", "acme")
+          put("msg", "hi")
+        },
+      )
+    assertThat(result.isError).isNull()
+    assertThat(result.structuredContent!!["result"]!!.jsonObject["cmd"]!!.jsonPrimitive.content)
+      .isEqualTo("acme")
+  }
+
+  @Test
+  fun `an unknown command's error names the commands the loaded plugins add`() {
+    call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    val result = call(SimulatorMcp.COMMAND, buildJsonObject { put("cmd", "nosuch") })
+    assertThat(result.isError).isTrue()
+    assertThat((result.content.first() as ContentBlock.Text).text)
+      .contains("The loaded plugins add: acme, acmeReset")
   }
 
   @Test
@@ -1144,7 +1183,7 @@ class SimulatorMcpTest {
   fun `the command schema has the watch face scenario commands and arguments`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds)
       .containsAtLeast("watchface", "clock", "health", "weather", "accel", "battery", "timezone")
     assertThat(properties.keys)
@@ -1549,7 +1588,7 @@ class SimulatorMcpTest {
   fun `command schema includes synced commands, lng, and screenshot options`() {
     val command = mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
-    val cmds = properties["cmd"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val cmds = commandNames(properties)
     assertThat(cmds)
       .containsAtLeast(
         "biometric",

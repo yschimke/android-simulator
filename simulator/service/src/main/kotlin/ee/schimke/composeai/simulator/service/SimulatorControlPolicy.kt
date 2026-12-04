@@ -346,6 +346,12 @@ object SimulatorControlPolicy {
       "policy" to Arg.Text(6, setOf("accept", "reject", "ask")),
     )
 
+  /**
+   * A component as `ComponentName.unflattenFromString` reads it (`pkg/.Cls`, `pkg/pkg.Cls`) or a
+   * class name alone: Java identifiers, dots and `$`, nothing an intent or a path could carry.
+   */
+  private val COMPONENT = Regex("[A-Za-z0-9_.$]+(/[A-Za-z0-9_.$]+)?")
+
   /** A control panel's id and a control's key, as `ControlPanel` and `ControlSpec` define them. */
   private val CONTROL_PANEL = Arg.Matching(Regex("[A-Za-z][A-Za-z0-9_-]{0,39}"), 40)
   private val CONTROL_KEY_PATTERN = Regex("[A-Za-z][A-Za-z0-9_]{0,39}")
@@ -482,8 +488,16 @@ object SimulatorControlPolicy {
         Spec(
           Tier.VIEWER,
           mapOf(
-            "op" to Arg.Text(6, setOf("list", "show", "next", "prev", "refresh")),
+            "op" to
+              Arg.Text(
+                6,
+                setOf("list", "add", "remove", "show", "next", "prev", "refresh", "layout"),
+              ),
             "index" to Arg.Whole(0, 50),
+            "value" to Arg.Text(5, setOf("list", "tiles")),
+            // The carousel's own: a tile or widget service the installed app declares, which
+            // the simulator looks up by class name, never an arbitrary intent.
+            "component" to Arg.Matching(COMPONENT, 300),
           ),
           devices = setOf(SimulatorDevice.WATCH),
         ),

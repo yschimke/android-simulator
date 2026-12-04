@@ -18,7 +18,12 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
-    maven("https://repo.gradle.org/gradle/libs-releases")
+    // The tooling API is only on Gradle's repository. Asked of it alone: Maven Central does not have
+    // it, and a 429 from Central on the way there failed the build instead of moving on.
+    exclusiveContent {
+      forRepository { maven("https://repo.gradle.org/gradle/libs-releases") }
+      filter { includeModule("org.gradle", "gradle-tooling-api") }
+    }
   }
 }
 
@@ -245,6 +250,7 @@ include(":samples:usb")
 
 // An app with widgets, shortcuts and notifications, for the system UI screenshots.
 include(":samples:sysui")
+include(":samples:wearsysui")
 
 // Real apps standing in for those an emulator comes with, bundled into the release's `lib-apps/`
 // (`:simulator-cli:stageSystemApps`) and installed on a phone in place of the code-less

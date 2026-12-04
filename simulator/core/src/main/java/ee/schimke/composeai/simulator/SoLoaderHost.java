@@ -102,6 +102,8 @@ public final class SoLoaderHost {
           "libandroid.so",
           "libjnigraphics.so",
           "libz.so",
+          "libstdc++.so",
+          "libEGL.so",
           "libbionicloader.so");
 
   private static boolean bionicBound;

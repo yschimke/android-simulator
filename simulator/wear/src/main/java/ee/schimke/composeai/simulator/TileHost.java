@@ -49,6 +49,15 @@ final class TileHost {
   static final String WIDGETS_PAGE = "widgets";
   static final String ADD_PAGE = "add";
 
+  /**
+   * How Wear Widgets are laid out: {@link #LAYOUT_LIST} gathers them on one scrolling page, as
+   * Samsung's watches do; {@link #LAYOUT_TILES} gives each its own carousel page, as Wear OS shows
+   * a widget in tiles' place (the compatibility mode).
+   */
+  static final String LAYOUT_LIST = "list";
+
+  static final String LAYOUT_TILES = "tiles";
+
   /** One tile or widget the app provides. */
   static final class Item {
     final ComponentName component;
@@ -88,6 +97,7 @@ final class TileHost {
   private final Map<String, TileClient> clients = new LinkedHashMap<>();
   private int nextTileId = 1;
   private int index;
+  private String widgetLayout = LAYOUT_LIST;
 
   TileHost(
       Application app,
@@ -345,11 +355,18 @@ final class TileHost {
     return items;
   }
 
-  /** The pages: {@link #WIDGETS_PAGE}, each tile's component key, then {@link #ADD_PAGE}. */
+  /**
+   * The pages: {@link #WIDGETS_PAGE} and each tile's component key, or in the tiles layout every
+   * added tile's and widget's, then {@link #ADD_PAGE}.
+   */
   List<String> pages() {
     List<String> pages = new ArrayList<>();
-    if (!widgets().isEmpty()) pages.add(WIDGETS_PAGE);
-    for (Item item : added.values()) if (item.tile()) pages.add(item.key());
+    if (tilesLayout()) {
+      for (Item item : added.values()) pages.add(item.key());
+    } else {
+      if (!widgets().isEmpty()) pages.add(WIDGETS_PAGE);
+      for (Item item : added.values()) if (item.tile()) pages.add(item.key());
+    }
     pages.add(ADD_PAGE);
     return pages;
   }
@@ -398,7 +415,7 @@ final class TileHost {
                 app, navigator, systemData, item.component, nextTileId++, widgetListener));
       }
     }
-    index = pages().indexOf(item.tile() ? item.key() : WIDGETS_PAGE);
+    index = pages().indexOf(pageOf(item));
     return item;
   }
 
@@ -415,6 +432,44 @@ final class TileHost {
     return item;
   }
 
+  private boolean tilesLayout() {
+    return LAYOUT_TILES.equals(widgetLayout);
+  }
+
+  /** The page [item] is shown on: its own, or the widgets list. */
+  private String pageOf(Item item) {
+    return item.tile() || tilesLayout() ? item.key() : WIDGETS_PAGE;
+  }
+
+  private static String layout(String value) {
+    if (LAYOUT_LIST.equals(value) || LAYOUT_TILES.equals(value)) return value;
+    throw new IllegalArgumentException("the widget layout is list or tiles, not " + value);
+  }
+
+  String widgetLayout() {
+    return widgetLayout;
+  }
+
+  /**
+   * Lays widgets out as a list or as tiles, staying on what was showing: a widget's own page
+   * becomes the list, and the list the first widget's page.
+   */
+  void widgetLayout(String value) {
+    String layout = layout(value);
+    String page = page();
+    Item showing = added.get(page);
+    widgetLayout = layout;
+    String target = page;
+    if (showing != null) {
+      target = pageOf(showing);
+    } else if (page.equals(WIDGETS_PAGE)) {
+      List<Item> widgets = widgets();
+      if (!widgets.isEmpty()) target = widgets.get(0).key();
+    }
+    int i = pages().indexOf(target);
+    index = i >= 0 ? i : 0;
+  }
+
   /** Moves to page [i], or the page holding [component]. */
   void show(int i) {
     List<String> pages = pages();
@@ -429,7 +484,7 @@ final class TileHost {
     if (!added.containsKey(item.key())) {
       throw new IllegalArgumentException(component + " is not in the carousel: tiles op:add first");
     }
-    index = pages().indexOf(item.tile() ? item.key() : WIDGETS_PAGE);
+    index = pages().indexOf(pageOf(item));
   }
 
   /** Re-requests every added tile and Wear Widget (for example when dynamic theme colors change). */
@@ -511,6 +566,7 @@ final class TileHost {
         .put("pages", pages)
         .put("index", index())
         .put("page", pages.opt(index()))
+        .put("widgetLayout", widgetLayout)
         .put("available", all)
         .put("systemData", systemData.describe())
         .object();

@@ -92,7 +92,7 @@ final class WatchFaceView extends View {
     return cal;
   }
 
-  private static String timeText() {
+  static String timeText() {
     Calendar now = currentCalendar();
     WatchState ws = WatchState.current();
     boolean is24 = ws == null || ws.is24Hour();
