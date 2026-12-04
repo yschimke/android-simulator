@@ -48,6 +48,13 @@ public final class GmsCast {
   public static final int PLAYER_STATE_BUFFERING = 4;
   public static final int PLAYER_STATE_LOADING = 5;
 
+  // com.google.android.gms.cast.MediaStatus idle reason constants
+  public static final int IDLE_REASON_NONE = 0;
+  public static final int IDLE_REASON_FINISHED = 1;
+  public static final int IDLE_REASON_CANCELED = 2;
+  public static final int IDLE_REASON_INTERRUPTED = 3;
+  public static final int IDLE_REASON_ERROR = 4;
+
   // com.google.android.gms.cast.MediaSeekOptions resume state constants
   public static final int RESUME_STATE_UNCHANGED = 0;
   public static final int RESUME_STATE_PLAY = 1;
@@ -119,6 +126,18 @@ public final class GmsCast {
   }
 
   public static final long DEFAULT_PROGRESS_INTERVAL_MS = 1000L;
+
+  /** The app's {@code MediaRouter} routes for the receivers ({@link CastMediaRoutes}). */
+  interface RouteBridge {
+    /** The receivers, the session or the volume changed. */
+    void changed();
+  }
+
+  /** {@code CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID}. */
+  static final String DEFAULT_RECEIVER_APP_ID = "CC1AD845";
+
+  private static final String OPTIONS_PROVIDER_KEY =
+      "com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME";
 
   interface Cancellable {
     void cancel();
@@ -199,6 +218,9 @@ public final class GmsCast {
   private volatile Object activeCastSession = null;
   private volatile Object activeCastDeviceObject = null;
 
+  private volatile RouteBridge routes;
+  private volatile String receiverAppId;
+
   private volatile double volume = 0.5;
   private volatile boolean mute = false;
 
@@ -206,6 +228,7 @@ public final class GmsCast {
   private volatile String contentId = null;
   private volatile String mediaTitle = null;
   private volatile int playerState = PLAYER_STATE_IDLE;
+  private volatile int idleReason = IDLE_REASON_NONE;
   private volatile long streamPositionMs = 0L;
   private volatile long streamDurationMs = 0L;
   private volatile long playbackAnchorMs = -1L;
@@ -349,7 +372,77 @@ public final class GmsCast {
       instance = allocateInstance(CAST_CONTEXT_CLASS, resolved);
       castContextInstance = instance;
     }
+    attachRoutes(resolved);
     return instance;
+  }
+
+  /**
+   * {@code CastContext.getMergedSelector()}: the {@code MediaRouteSelector} for receivers running
+   * the app's receiver app, or null when the app has no {@code androidx.mediarouter}.
+   */
+  public Object getMergedSelector(ClassLoader loader) {
+    ClassLoader resolved = resolveLoader(loader);
+    if (!hasMediaRouter(resolved)) return null;
+    return CastMediaRoutes.selector(receiverAppId(resolved));
+  }
+
+  /** The receiver app id the app's {@code OptionsProvider} names, or the Default Media Receiver. */
+  String receiverAppId(ClassLoader loader) {
+    String id = receiverAppId;
+    if (id != null) return id;
+    id = DEFAULT_RECEIVER_APP_ID;
+    if (app != null) {
+      try {
+        android.content.pm.ApplicationInfo info =
+            app.getPackageManager()
+                .getApplicationInfo(
+                    app.getPackageName(), android.content.pm.PackageManager.GET_META_DATA);
+        String provider = info.metaData == null ? null : info.metaData.getString(OPTIONS_PROVIDER_KEY);
+        if (provider != null) {
+          Object instance = Class.forName(provider, true, loader).getDeclaredConstructor().newInstance();
+          Object options =
+              instance
+                  .getClass()
+                  .getMethod("getCastOptions", android.content.Context.class)
+                  .invoke(instance, app);
+          Object named = invokeNoArg(options, "getReceiverApplicationId");
+          if (named instanceof String s && !s.isEmpty()) id = s;
+        }
+      } catch (ReflectiveOperationException
+          | android.content.pm.PackageManager.NameNotFoundException
+          | RuntimeException
+          | LinkageError ignored) {
+        // No options provider to read, or one that needs more than the simulator has.
+      }
+    }
+    receiverAppId = id;
+    return id;
+  }
+
+  /** Whether [loader] has the app's {@code androidx.mediarouter}, which the routes extend. */
+  static boolean hasMediaRouter(ClassLoader loader) {
+    try {
+      Class.forName("androidx.mediarouter.media.MediaRouteProvider", false, loader);
+      return true;
+    } catch (ClassNotFoundException | LinkageError e) {
+      return false;
+    }
+  }
+
+  /** Publishes the receivers as the app's {@code MediaRouter} routes, once, when it can. */
+  private synchronized void attachRoutes(ClassLoader loader) {
+    if (routes != null || app == null || !hasMediaRouter(loader)) return;
+    try {
+      routes = CastMediaRoutes.attach(app, this, receiverAppId(loader));
+    } catch (RuntimeException | LinkageError e) {
+      // An app whose androidx.mediarouter differs from the one the routes were written for.
+      routes = () -> {};
+    }
+  }
+
+  private void routesChanged() {
+    RouteBridge bridge = routes;
+    if (bridge != null) bridge.changed();
   }
 
   public Object getSharedInstanceAsync(ClassLoader loader) {
@@ -425,7 +518,9 @@ public final class GmsCast {
 
   public void setVolume(double newVolume) {
     double clamped = Math.max(0.0, Math.min(1.0, newVolume));
+    if (clamped == this.volume) return;
     this.volume = clamped;
+    routesChanged();
   }
 
   public boolean isMute() {
@@ -588,6 +683,7 @@ public final class GmsCast {
     if (!connected && !connecting) {
       setCastState(CAST_STATE_NOT_CONNECTED);
     }
+    routesChanged();
     return dev;
   }
 
@@ -610,6 +706,7 @@ public final class GmsCast {
     } else if (!connected && !connecting && devices.isEmpty()) {
       setCastState(CAST_STATE_NO_DEVICES_AVAILABLE);
     }
+    routesChanged();
     return true;
   }
 
@@ -619,6 +716,7 @@ public final class GmsCast {
     }
     devices.clear();
     setCastState(CAST_STATE_NO_DEVICES_AVAILABLE);
+    routesChanged();
   }
 
   public void connect(String deviceQuery, ClassLoader loader) {
@@ -650,6 +748,7 @@ public final class GmsCast {
     connected = true;
     setCastState(CAST_STATE_CONNECTED);
     notifySessionLifecycle("onSessionStarted", session, sessionId);
+    routesChanged();
   }
 
   public void disconnect(boolean stopCasting, ClassLoader loader) {
@@ -670,6 +769,7 @@ public final class GmsCast {
     synchronized (progressLock) {
       if (stopCasting) {
         playerState = PLAYER_STATE_IDLE;
+        idleReason = IDLE_REASON_NONE;
         streamPositionMs = 0L;
         currentMediaInfo = null;
         contentId = null;
@@ -684,6 +784,7 @@ public final class GmsCast {
 
     setCastState(devices.isEmpty() ? CAST_STATE_NO_DEVICES_AVAILABLE : CAST_STATE_NOT_CONNECTED);
     notifySessionLifecycle("onSessionEnded", prevSession, 0);
+    routesChanged();
   }
 
   public void suspendSession(int reason) {
@@ -831,6 +932,7 @@ public final class GmsCast {
     synchronized (progressLock) {
       this.playbackAnchorMs = -1L;
       this.playerState = PLAYER_STATE_IDLE;
+      this.idleReason = IDLE_REASON_CANCELED;
       this.streamPositionMs = 0L;
       cancelAllProgressTimersLocked();
     }
@@ -902,6 +1004,26 @@ public final class GmsCast {
 
   public int getPlayerState() {
     return playerState;
+  }
+
+  /** {@code RemoteMediaClient.getIdleReason()}: why the player is idle, while it is. */
+  public int getIdleReason() {
+    return playerState == PLAYER_STATE_IDLE ? idleReason : IDLE_REASON_NONE;
+  }
+
+  /**
+   * The receiver failing to play what it was given, as a missing or undecodable stream makes it:
+   * idle, with {@code IDLE_REASON_ERROR}.
+   */
+  public void failMedia() {
+    synchronized (progressLock) {
+      if (playerState != PLAYER_STATE_IDLE) streamPositionMs = currentStreamPositionMsLocked();
+      playbackAnchorMs = -1L;
+      playerState = PLAYER_STATE_IDLE;
+      idleReason = IDLE_REASON_ERROR;
+      cancelAllProgressTimersLocked();
+    }
+    notifyMediaCallbacks("onStatusUpdated");
   }
 
   public Object getMediaInfo() {
@@ -1032,6 +1154,7 @@ public final class GmsCast {
       reachedEnd = dur > 0L && pos >= dur;
       if (reachedEnd) {
         playerState = PLAYER_STATE_IDLE;
+        idleReason = IDLE_REASON_FINISHED;
         playbackAnchorMs = -1L;
         cancelAllProgressTimersLocked();
       }
@@ -1127,6 +1250,8 @@ public final class GmsCast {
    *   <li>{@code action: "clearDevices"}
    *   <li>{@code action: "play"} / {@code "pause"} / {@code "stop"} / {@code "seek"} ({@code
    *       position}/{@code positionMs})
+   *   <li>{@code action: "error"}: the receiver fails to play the media (idle, {@code
+   *       IDLE_REASON_ERROR})
    *   <li>{@code action: "volume"} ({@code volume}) / {@code action: "mute"} ({@code mute})
    *   <li>{@code action: "clear"} resets defaults and restores {@code "Living Room TV"}
    *   <li>{@code action: "state"} returns current state snapshot
@@ -1183,6 +1308,9 @@ public final class GmsCast {
       case "stop":
         stopMedia(null);
         return describe();
+      case "error":
+        failMedia();
+        return describe();
       case "seek":
         long pos = c.has("positionMs") ? c.getLong("positionMs") : c.optLong("position", 0L);
         seekMedia(pos, RESUME_STATE_UNCHANGED, null);
@@ -1233,12 +1361,14 @@ public final class GmsCast {
       contentId = null;
       mediaTitle = null;
       playerState = PLAYER_STATE_IDLE;
+      idleReason = IDLE_REASON_NONE;
       streamPositionMs = 0L;
       streamDurationMs = 0L;
       playbackAnchorMs = -1L;
       cancelAllProgressTimersLocked();
     }
     setCastState(CAST_STATE_NOT_CONNECTED);
+    routesChanged();
   }
 
   public JSONObject describe() throws JSONException {
@@ -1261,6 +1391,7 @@ public final class GmsCast {
         .put("mute", mute)
         .put("playerState", playerState)
         .put("playerStateName", playerStateName(playerState))
+        .put("idleReason", idleReasonName(getIdleReason()))
         .put("streamPositionMs", getApproximateStreamPosition())
         .put("streamDurationMs", streamDurationMs)
         .put("contentId", contentId == null ? JSONObject.NULL : contentId)
@@ -1279,6 +1410,21 @@ public final class GmsCast {
         return "CONNECTED";
       default:
         return "UNKNOWN";
+    }
+  }
+
+  private static String idleReasonName(int reason) {
+    switch (reason) {
+      case IDLE_REASON_FINISHED:
+        return "FINISHED";
+      case IDLE_REASON_CANCELED:
+        return "CANCELED";
+      case IDLE_REASON_INTERRUPTED:
+        return "INTERRUPTED";
+      case IDLE_REASON_ERROR:
+        return "ERROR";
+      default:
+        return "NONE";
     }
   }
 

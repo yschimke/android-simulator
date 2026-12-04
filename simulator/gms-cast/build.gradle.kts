@@ -37,7 +37,13 @@ val androidJar: Provider<File> =
         )
     }
 
+// Compile-only stand-ins for the androidx.mediarouter types `CastMediaRoutes` extends. The APK
+// supplies the real classes at run time.
+val androidxStubs: SourceSet = sourceSets.create("androidxStubs")
+
 dependencies {
+  compileOnly(androidxStubs.output)
+  "androidxStubsCompileOnly"(files(androidJar))
   api(project(":simulator-core"))
   api(project(":simulator-wearable"))
 

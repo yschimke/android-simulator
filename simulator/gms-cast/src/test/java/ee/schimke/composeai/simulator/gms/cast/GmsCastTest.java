@@ -394,6 +394,7 @@ public class GmsCastTest {
     assertEquals(5, updates.size());
     assertEquals("3000/3000", updates.get(4));
     assertEquals(GmsCast.PLAYER_STATE_IDLE, timedCast.getPlayerState());
+    assertEquals(GmsCast.IDLE_REASON_FINISHED, timedCast.getIdleReason());
 
     // No further updates after playback ends.
     fakeScheduler.advanceBy(2_000L);
@@ -403,6 +404,7 @@ public class GmsCastTest {
     updates.clear();
     timedCast.loadMedia(info, true, 0L, loader);
     fakeScheduler.drainPosted();
+    assertEquals(GmsCast.IDLE_REASON_NONE, timedCast.getIdleReason());
     fakeScheduler.advanceBy(500L);
     assertEquals(Arrays.asList("0/3000", "500/3000"), updates);
 
@@ -416,8 +418,39 @@ public class GmsCastTest {
     timedCast.stopMedia(loader);
     fakeScheduler.drainPosted();
     assertEquals(Arrays.asList("0/3000"), updates);
+    assertEquals(GmsCast.IDLE_REASON_CANCELED, timedCast.getIdleReason());
     fakeScheduler.advanceBy(2_000L);
     assertEquals(1, updates.size());
+  }
+
+  @Test
+  public void errorCommandLeavesThePlayerIdleWithAnErrorUntilTheNextLoad() throws Exception {
+    cast.connect("", loader);
+    drain();
+    List<String> calls = new ArrayList<>();
+    cast.registerMediaCallback(
+        new RemoteMediaClient.Callback() {
+          @Override
+          public void onStatusUpdated() {
+            calls.add("status");
+          }
+        });
+    MediaInfo info = new MediaInfo("https://example.com/clip.mp4", 3_000L, new MediaMetadata());
+    cast.loadMedia(info, true, 0L, loader);
+    drain();
+    calls.clear();
+
+    JSONObject state = cast.command(new JSONObject().put("action", "error"));
+    drain();
+    assertEquals("IDLE", state.getString("playerStateName"));
+    assertEquals("ERROR", state.getString("idleReason"));
+    assertEquals(GmsCast.IDLE_REASON_ERROR, cast.getIdleReason());
+    assertEquals(Arrays.asList("status"), calls);
+
+    cast.loadMedia(info, true, 0L, loader);
+    drain();
+    assertEquals(GmsCast.PLAYER_STATE_PLAYING, cast.getPlayerState());
+    assertEquals(GmsCast.IDLE_REASON_NONE, cast.getIdleReason());
   }
 
   @Test

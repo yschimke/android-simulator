@@ -7,7 +7,12 @@ import android.media.MediaFormat;
 import android.net.Uri;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,16 +24,25 @@ import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowMediaExtractor;
 
 /**
- * Robolectric's {@code MediaExtractor} shadow, reading real files: a path or {@code file:} URI
- * that {@link MediaFiles} reads (MP3, WAV, MP4 / M4A) has its own tracks, formats and samples, as
- * on a device. Anything else falls back to Robolectric's tracks registered in advance by a test.
- * Added to the shadow map by name, by {@link SimulatorSandbox}.
+ * Robolectric's {@code MediaExtractor} shadow, reading real files: a path, a {@code file:} or
+ * {@code content:} URI, or an {@code http(s)} URL, that {@link MediaFiles} reads (MP3, WAV, MP4 /
+ * M4A) has its own tracks, formats and samples, as on a device. A {@code content:} URI is read
+ * through the app's {@code ContentResolver}, and a URL is fetched with the request headers given,
+ * each into a temporary copy: only once its first bytes show a container {@link MediaFiles} reads,
+ * so a live stream is not fetched. Anything else falls back to Robolectric's tracks registered in
+ * advance by a test. Added to the shadow map by name, by {@link SimulatorSandbox}.
  */
 @Implements(className = "android.media.MediaExtractor")
 public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
 
+  /** The largest remote or {@code content:} source copied to read. */
+  private static final long MAX_COPY_BYTES = 512L << 20;
+
   /** The file read, or null when Robolectric's registered tracks serve this extractor. */
   private File file;
+
+  /** Whether [file] is this extractor's own copy of a URL or {@code content:} URI, to delete. */
+  private boolean copy;
 
   private List<MediaFiles.Track> tracks;
   private final TreeSet<Integer> selected = new TreeSet<>();
@@ -41,23 +55,84 @@ public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
   @Implementation
   @Override
   protected void setDataSource(String path) {
-    if (!open(path)) super.setDataSource(path);
+    if (!open(path) && !openUrl(path, null)) super.setDataSource(path);
   }
 
   @Implementation
   @Override
   protected void setDataSource(String path, Map<String, String> headers) {
-    if (!open(path)) super.setDataSource(path, headers);
+    if (!open(path) && !openUrl(path, headers)) super.setDataSource(path, headers);
   }
 
   @Implementation
   @Override
   protected void setDataSource(Context context, Uri uri, Map<String, String> headers) {
-    String path =
-        uri != null && ("file".equals(uri.getScheme()) || uri.getScheme() == null)
-            ? uri.getPath()
-            : null;
-    if (path == null || !open(path)) super.setDataSource(context, uri, headers);
+    String scheme = uri == null ? null : uri.getScheme();
+    boolean read;
+    if (uri == null) read = false;
+    else if (scheme == null || "file".equals(scheme)) read = open(uri.getPath());
+    else if ("http".equals(scheme) || "https".equals(scheme)) read = openUrl(uri.toString(), headers);
+    else read = openContent(context, uri);
+    if (!read) super.setDataSource(context, uri, headers);
+  }
+
+  /** Reads an {@code http(s)} URL from a copy, sending [headers] as the platform's does. */
+  private boolean openUrl(String url, Map<String, String> headers) {
+    if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return false;
+    try {
+      HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+      connection.setConnectTimeout(10_000);
+      connection.setReadTimeout(10_000);
+      if (headers != null) headers.forEach(connection::setRequestProperty);
+      try {
+        if (connection.getResponseCode() / 100 != 2) return false;
+        long length = connection.getContentLengthLong();
+        if (length > MAX_COPY_BYTES) return false;
+        try (InputStream in = connection.getInputStream()) {
+          return openCopy(in, url);
+        }
+      } finally {
+        connection.disconnect();
+      }
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** Reads a {@code content:} (or {@code android.resource:}) URI through the app's resolver. */
+  private boolean openContent(Context context, Uri uri) {
+    if (context == null) return false;
+    try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+      return in != null && openCopy(in, uri.toString());
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
+  }
+
+  /** Copies [in] to a temporary file and reads it, when its first bytes show it can be read. */
+  private boolean openCopy(InputStream in, String source) throws IOException {
+    byte[] head = in.readNBytes(12);
+    if (!MediaFiles.mayRead(head, head.length)) return false;
+    File temp = Files.createTempFile("simulator-extractor-", ".media").toFile();
+    temp.deleteOnExit();
+    boolean read = false;
+    try {
+      try (OutputStream out = Files.newOutputStream(temp.toPath())) {
+        out.write(head);
+        byte[] buffer = new byte[64 * 1024];
+        long total = head.length;
+        for (int n; (n = in.read(buffer)) > 0; ) {
+          total += n;
+          if (total > MAX_COPY_BYTES) return false;
+          out.write(buffer, 0, n);
+        }
+      }
+      read = open(temp.getPath());
+      copy = read;
+      return read;
+    } finally {
+      if (!read) temp.delete();
+    }
   }
 
   private boolean open(String path) {
@@ -199,6 +274,8 @@ public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
 
   @Implementation
   protected void release() {
+    if (copy && file != null) file.delete();
+    copy = false;
     file = null;
     tracks = null;
     selected.clear();

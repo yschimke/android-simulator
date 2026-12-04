@@ -1821,11 +1821,30 @@ public final class Navigator {
 
   private ComponentName resolveActivity(Intent intent) {
     if (intent.getComponent() != null) return intent.getComponent();
-    ResolveInfo info = app.getPackageManager().resolveActivity(intent, 0);
+    ResolveInfo info = ownOrFirst(app.getPackageManager().queryIntentActivities(intent, 0));
+    if (info == null) info = app.getPackageManager().resolveActivity(intent, 0);
     if (info == null || info.activityInfo == null) {
       throw new IllegalArgumentException("no activity handles " + intent);
     }
     return new ComponentName(info.activityInfo.packageName, info.activityInfo.name);
+  }
+
+  /**
+   * The activity an implicit intent starts when several take it: the app's own, as {@link
+   * SystemApps#standInFor} has it, rather than a code-less stand-in that happens to come first (a
+   * {@code file:} video's {@code VIEW} matches the gallery's filter too). Null when none does.
+   */
+  private ResolveInfo ownOrFirst(List<ResolveInfo> matches) {
+    ResolveInfo first = null;
+    ResolveInfo real = null;
+    for (ResolveInfo match : matches) {
+      if (match.activityInfo == null) continue;
+      String pkg = match.activityInfo.packageName;
+      if (pkg.equals(app.getPackageName())) return match;
+      if (first == null) first = match;
+      if (real == null && !SystemApps.isSystemApp(pkg)) real = match;
+    }
+    return real != null ? real : first;
   }
 
   JSONObject describe(Entry entry, String state) {

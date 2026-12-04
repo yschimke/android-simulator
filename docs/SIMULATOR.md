@@ -2189,6 +2189,24 @@ alone for ten minutes, queued tiles included. The map credits the server in its 
 network (`--network offline` stops them; cached tiles still draw), and a tile not loaded yet leaves
 its square blank until it arrives and the map redraws.
 
+#### Cast
+
+The `cast` client is a network with one receiver, "Living Room TV" (a `Chromecast`); `addDevice`
+(`name`, `model`, `deviceId`?), `removeDevice` and `clearDevices` change it. `CastContext`,
+`SessionManager`, `CastSession`, `CastDevice` and `RemoteMediaClient` are simulated. When the app
+has `androidx.mediarouter`, each receiver is also a route of the app's own `MediaRouter`, as Play
+services' Cast provider publishes it: `CastContext.getMergedSelector()` selects the receivers
+running the receiver app the app's `OptionsProvider` names (the Default Media Receiver without
+one), so a `MediaRouteButton`, a `MediaRouteChooserDialog` or the app's own list of
+`MediaRouter.getRoutes()` shows them. Selecting a route starts the Cast session and unselecting it
+ends it; a session started or ended any other way (`SessionManager`, the `cast` command's `connect`
+and `disconnect`, the control panel) selects or unselects its route.
+
+The receiver plays what it is loaded with in real time: `PLAYING` until the end of the stream, then
+idle with `IDLE_REASON_FINISHED` (with a progress listener registered); `stop` leaves it idle with
+`IDLE_REASON_CANCELED`, and `{"cmd":"cast","action":"error"}` with `IDLE_REASON_ERROR`, as a stream
+the receiver cannot fetch or decode does. The receiver does not fetch the media.
+
 ### Device state
 
 Defaults are a starting point, not behaviour: the simulator signs in as `simulator@example.com`,
@@ -4934,9 +4952,11 @@ answers all three:
     Optional fields toggle mute (`"mute":true|false`), set media volume (`"volume":10`), or start and
     stop WAV recording (`"record":"/path/to/out.wav"` / `"record":false`; or `--audio-record <path>`
     at launch).
-- **`MediaExtractor`** reads a path or `file:` URI that is an MP3, WAV, or MP4 / M4A (not
-  fragmented): each track's format (`mime`, sample rate, channels, `durationUs`, `csd-0` for AAC,
-  width and height for video) and its samples (`readSampleData`, `advance`, `getSampleTime`,
+- **`MediaExtractor`** reads a path, a `file:` or `content:` URI, or an `http(s)` URL (with the
+  request headers given) that is an MP3, WAV, or MP4 / M4A (not fragmented). A URL or `content:`
+  source is copied to read once its first bytes show one of those, so an HLS, MPEG-TS or Matroska
+  stream is not fetched. It reports each track's format (`mime`, sample rate, channels,
+  `durationUs`, `csd-0` for AAC, width and height for video) and its samples (`readSampleData`, `advance`, `getSampleTime`,
   `getSampleFlags`, `seekTo`). Anything else falls back to Robolectric's registered tracks.
 - **Codecs.** `c2.simulator.mp3.decoder` (`audio/mpeg`), `c2.simulator.aac.decoder`
   (`audio/mp4a-latm`), `c2.simulator.flac.decoder` (`audio/flac`), `c2.simulator.opus.decoder`
