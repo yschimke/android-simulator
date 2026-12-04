@@ -212,7 +212,7 @@
     "functionName": "WidgetsPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "WidgetsPanelPreview_Tiles_widgets-340bf425.png",
-    "sha256": "56d1a55d0de23e8702d27fe6c3d4aa77de1caea67f83bf8ed575bd4fa47a646b",
+    "sha256": "4e4a3ab003d801ad7e4cd26f8efc6309fae02707a114b4d2f2e33163a1feff33",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "system-apps:clock/activity__ClockActivity": {
