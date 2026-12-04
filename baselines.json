@@ -111,6 +111,14 @@
     "sha256": "f716aa594aa9d42de6fe1e489f24296beaee7ed69b55db4fbdf4c2ed0488219f",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GlassesPanelPreview_AI glasses": {
+    "captureLabel": "",
+    "functionName": "GlassesPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "GlassesPanelPreview_AI_glasses-3339efb1.png",
+    "sha256": "77a56d1798c3e1b5a48ea820cee23e357103c754e02cb7c8ef97c8f58aeffa16",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleHomePanelPreview_Google Home": {
     "captureLabel": "",
     "functionName": "GoogleHomePanelPreview",
@@ -140,7 +148,7 @@
     "functionName": "GoogleSignInPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "GoogleSignInPanelPreview_Google_sign_in-f6a5d1a9.png",
-    "sha256": "25ec7731d6748c809fed7e7500aaf8fabaf3c5320b59ebfd4aae2e8046d928eb",
+    "sha256": "5154a79ee1738cda194c746ab366d773ef2af28ecd7fe360e2a6290a953f23e0",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.HealthConnectPanelPreview_Health Connect": {
