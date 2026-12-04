@@ -3,9 +3,18 @@ package ee.schimke.composeai.cli.simulator.mcp
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.junit.Test
 
 /**
@@ -75,6 +84,118 @@ class SimulatorCommandSchemaTest {
     assertThat(anyOf[1].jsonObject.keys).doesNotContain("enum")
     assertThat(cmd["description"]!!.jsonPrimitive.content).contains("plugins")
   }
+
+  @Test
+  fun `the schema accepts the arguments of the commands it names`() {
+    val mcp = SimulatorMcp(start = { _, _ -> error("not started") }, bridgeFile = null)
+    val schema =
+      try {
+        mcp.toolDefs().single { it.name == SimulatorMcp.COMMAND }.inputSchema.jsonObject
+      } finally {
+        mcp.shutdown()
+      }
+    // One representative call each, with the arguments docs/SIMULATOR.md gives them; the shared
+    // argument names (action, mode, state, answer, size, command) must not hold them back.
+    val calls =
+      listOf(
+        """{"cmd":"configure","state":{"battery":{"level":20}}}""",
+        """{"cmd":"navigationBar","mode":"buttons"}""",
+        """{"cmd":"auth","action":"signIn","email":"a@example.com"}""",
+        """{"cmd":"billing","action":"addProduct","productId":"pro"}""",
+        """{"cmd":"maps","action":"tapMarker","markerId":"m1"}""",
+        """{"cmd":"cast","action":"addDevice","deviceId":"tv"}""",
+        """{"cmd":"blockstore","action":"put","key":"token","value":"v","cloud":true}""",
+        """{"cmd":"restoreCredential","action":"state"}""",
+        """{"cmd":"browser","answer":"next","url":"https://example.com/cb"}""",
+        """{"cmd":"peer","op":"start","name":"watch","command":["sh","-c","true"]}""",
+        """{"cmd":"desktop","size":{"widthDp":1000,"heightDp":640}}""",
+        """{"cmd":"lockScreen","op":"unlock","pin":"1234"}""",
+        """{"cmd":"keyboard","op":"show"}""",
+        """{"cmd":"pip","op":"expand"}""",
+        """{"cmd":"statusBar"}""",
+        """{"cmd":"whs","op":"exerciseUpdate","heartRate":120,"steps":10}""",
+        """{"cmd":"splash","op":"show"}""",
+        """{"cmd":"touchpad","gesture":"swipe_forward"}""",
+        """{"cmd":"scroll","x":100,"y":200,"vscroll":-1}""",
+        """{"cmd":"nodeAt","x":10,"y":20}""",
+        """{"cmd":"controls","op":"set","panel":"location","key":"lat","value":51.5}""",
+        """{"cmd":"usb","op":"attach","vendorId":4660,"productId":22136}""",
+        """{"cmd":"http","record":true}""",
+        """{"cmd":"pcap","path":"/tmp/app.pcap"}""",
+        """{"cmd":"inspector","open":"layout"}""",
+        """{"cmd":"webview","eval":"document.title"}""",
+        """{"cmd":"backup","to":"/tmp/backup","transport":"cloud"}""",
+        """{"cmd":"restore","from":"/tmp/backup"}""",
+        """{"cmd":"glasses"}""",
+        """{"cmd":"wearComplications"}""",
+        """{"cmd":"plugins"}""",
+        """{"cmd":"quit"}""",
+        // A plugin the server does not know, with its own arguments.
+        """{"cmd":"acmePay","action":"charge","mode":"sandbox","state":"pending"}""",
+      )
+    for (call in calls) {
+      val errors = SchemaCheck.errors(schema, Json.parseToJsonElement(call))
+      assertWithMessage(call).that(errors).isEmpty()
+    }
+    // The checker itself: a value outside a closed enum is still refused.
+    assertThat(
+        SchemaCheck.errors(schema, Json.parseToJsonElement("""{"cmd":"wait","until":"never"}""")),
+      )
+      .isNotEmpty()
+  }
+}
+
+/**
+ * The part of JSON Schema `simulator_command`'s input uses (`type`, `enum`, `anyOf`, `properties`,
+ * `required`, `items`), as a validating MCP host applies it.
+ */
+internal object SchemaCheck {
+  fun errors(schema: JsonElement, value: JsonElement, at: String = "$"): List<String> {
+    val s = schema.jsonObject
+    val errors = mutableListOf<String>()
+    s["type"]?.let { type ->
+      val types =
+        if (type is JsonArray) type.map { it.jsonPrimitive.content }
+        else listOf(type.jsonPrimitive.content)
+      if (types.none { matches(it, value) }) errors += "$at: not ${types.joinToString("|")}"
+    }
+    s["enum"]?.let { values ->
+      if (value !in values.jsonArray) errors += "$at: $value not in ${values}"
+    }
+    s["anyOf"]?.let { branches ->
+      if (branches.jsonArray.none { errors(it, value, at).isEmpty() }) {
+        errors += "$at: matches no anyOf branch"
+      }
+    }
+    if (value is JsonObject) {
+      s["required"]?.jsonArray?.forEach {
+        if (it.jsonPrimitive.content !in value) errors += "$at: missing ${it.jsonPrimitive.content}"
+      }
+      val properties = s["properties"]?.jsonObject
+      if (properties != null) {
+        for ((key, child) in value) {
+          properties[key]?.let { errors += errors(it, child, "$at.$key") }
+        }
+      }
+    }
+    if (value is JsonArray)
+      s["items"]?.let { items ->
+        value.forEachIndexed { i, child -> errors += errors(items, child, "$at[$i]") }
+      }
+    return errors
+  }
+
+  private fun matches(type: String, value: JsonElement): Boolean =
+    when (type) {
+      "object" -> value is JsonObject
+      "array" -> value is JsonArray
+      "null" -> value is JsonNull
+      "string" -> value is JsonPrimitive && value.isString
+      "boolean" -> value is JsonPrimitive && !value.isString && value.booleanOrNull != null
+      "integer" -> value is JsonPrimitive && !value.isString && value.longOrNull != null
+      "number" -> value is JsonPrimitive && !value.isString && value.doubleOrNull != null
+      else -> true
+    }
 }
 
 /** The control-channel commands the simulator's sources dispatch, each with the files that do. */
