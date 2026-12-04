@@ -120,6 +120,17 @@ public class SoLoaderHostTest {
   }
 
   @Test
+  public void anInitializerThatLoadsAnotherNameIsNotRunAgainBySweep() {
+    MergedMapping mapping = new MergedMapping();
+    // eager_featureflags' JNI_OnLoad asks for eager_common, whose first ask starts the sweep.
+    mapping.loads = "eager_common";
+    SoLoader.o = mapping;
+    assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
+    assertEquals(
+        List.of("eager_featureflags", "eager_common", "eager_jni"), mapping.initialized);
+  }
+
+  @Test
   public void aMergedNameThatCannotInitializeYetIsLeftForItsOwnAsk() {
     MergedMapping mapping = new MergedMapping();
     mapping.missing = "eager_jni"; // As jsinspector: in the mapping, not in the host build.
@@ -137,6 +148,7 @@ public class SoLoaderHostTest {
   public static final class MergedMapping implements ExternalSoMapping {
     final List<String> initialized = Collections.synchronizedList(new ArrayList<>());
     String missing;
+    String loads;
 
     @Override
     public String mapLibName(String name) {
@@ -147,6 +159,7 @@ public class SoLoaderHostTest {
     public void invokeJniOnload(String name) {
       if (name.equals(missing)) throw new UnsatisfiedLinkError("lib" + name + "_so");
       initialized.add(name);
+      if (loads != null && name.equals("eager_featureflags")) SoLoaderHost.loadLibrary(loads, 0);
     }
 
     public native int libeager_common_so();
