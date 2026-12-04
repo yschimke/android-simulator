@@ -119,7 +119,11 @@ public final class Displays {
     // gets a window all the same, as the AI glasses emulator shows its own beside the phone's.
     int glasses = ProjectedGlasses.displayId();
     if (glasses >= 0 && !windows.containsKey(glasses)) {
-      openWindow(glasses, "Glasses — display " + glasses, () -> closeWindow(glasses));
+      // Closed on Swing's thread: the window map is the simulator thread's, as unplug() keeps it.
+      openWindow(
+          glasses,
+          "Glasses — display " + glasses,
+          () -> new Handler(Looper.getMainLooper()).post(() -> closeWindow(glasses)));
     }
   }
 
