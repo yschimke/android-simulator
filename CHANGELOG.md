@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.0](https://github.com/yschimke/android-simulator/compare/v0.26.0...v0.27.0) (2026-12-04)
+
+
+### Features
+
+* show AI glasses' display in the CLI, desktop, remote and service windows ([#325](https://github.com/yschimke/android-simulator/issues/325)) ([ea7791d](https://github.com/yschimke/android-simulator/commit/ea7791db1a119a421947406525f07d960fa5d23c))
+
+
+### Bug Fixes
+
+* **simulator:** close the glasses' window on the simulator thread ([#328](https://github.com/yschimke/android-simulator/issues/328)) ([536a890](https://github.com/yschimke/android-simulator/commit/536a890e6159b140fcc2bb29ba5d4f47b5adaeb1))
+* **simulator:** start the first-declared launcher activity, and keep system UI out of the app's StrictMode ([#323](https://github.com/yschimke/android-simulator/issues/323)) ([5a38f4e](https://github.com/yschimke/android-simulator/commit/5a38f4ee8cd5315fbb3336b75a3bef11d2abaaf0))
+
 ## [0.26.0](https://github.com/yschimke/android-simulator/compare/v0.25.0...v0.26.0) (2026-12-04)
 
 
