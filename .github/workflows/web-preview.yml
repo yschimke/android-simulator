@@ -28,6 +28,11 @@ on:
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
       - 'simulator/mobile/src/main/**'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WearSystemUi.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileHost.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileClient.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WidgetClient.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WatchFaceView.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/QuickSettings.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/NotificationStream.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/SystemBars.java'
@@ -35,6 +40,7 @@ on:
       - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/SimulatorSandbox.java'
       - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/WallTimeInterceptor.java'
       - 'samples/sysui/**'
+      - 'samples/wearsysui/**'
       - '.github/sysui/**'
       - '.github/scripts/simulator_smoke.py'
       - 'gradle/libs.versions.toml'
@@ -52,6 +58,11 @@ on:
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
       - 'simulator/mobile/src/main/**'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WearSystemUi.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileHost.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileClient.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WidgetClient.java'
+      - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WatchFaceView.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/QuickSettings.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/NotificationStream.java'
       - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/SystemBars.java'
@@ -59,6 +70,7 @@ on:
       - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/SimulatorSandbox.java'
       - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/WallTimeInterceptor.java'
       - 'samples/sysui/**'
+      - 'samples/wearsysui/**'
       - '.github/sysui/**'
       - '.github/scripts/simulator_smoke.py'
       - 'gradle/libs.versions.toml'
@@ -133,23 +145,32 @@ jobs:
 
       # The clock stopped (libfaketime), so the status bar, the date and notification times draw
       # the same on every run.
-      - name: Capture the phone's system UI
+      - name: Capture the phone's and the watch's system UI
         env:
           JDK21: ${{ steps.jdk21.outputs.path }}
         run: |
           set -euo pipefail
           command -v faketime >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq faketime; }
-          ./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug
-          python3 .github/sysui/sysui_shots.py \
-            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+          ./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug :samples:wearsysui:assembleDebug
+          cli=simulator/cli/build/install/android-simulator/bin/android-simulator
+          # One shot on the real clock first, so the simulator downloads and caches android-all.
+          # Under the stopped clock, Maven Central's certificate is not yet valid and that download
+          # fails before the simulator is ready. The watch runs on the same android-all.
+          python3 .github/sysui/sysui_shots.py --cli "$cli" \
+            --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk \
+            --java "$JDK21" --only sysui-app --out build/sysui-warmup
+          python3 .github/sysui/sysui_shots.py --cli "$cli" \
             --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk \
             --java "$JDK21" --faketime "2026-06-01 09:30:00" --out build/sysui-previews
+          python3 .github/sysui/wear_shots.py --cli "$cli" \
+            --apk samples/wearsysui/build/outputs/apk/debug/wearsysui-debug.apk \
+            --java "$JDK21" --faketime "2026-06-01 09:30:00" --out build/wear-previews
 
       - name: Put them together
         run: |
           python3 .github/web-preview/web_preview.py merge --out build/ui-previews \
             simulator/service/build/web-previews simulator/cli/build/desktop-previews \
-            build/sysui-previews
+            build/sysui-previews build/wear-previews
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -160,6 +181,7 @@ jobs:
             simulator/service/build/web-previews
             simulator/cli/build/desktop-previews
             build/sysui-previews
+            build/wear-previews
           if-no-files-found: ignore
 
       # Only main's renders become the baseline. A fork's PR has no token that can push or

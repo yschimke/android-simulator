@@ -38,17 +38,21 @@ python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
 python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jsonschema
 ```
 
-PRs that touch the service's pages, the desktop windows or the phone's system UI get a `UI previews`
+PRs that touch the service's pages, the desktop windows or the phone's and watch's system UI get a `UI previews`
 comment (`.github/workflows/web-preview.yml`): each state the PR changes, before and after. To
-render them locally (`build/web-previews`, `build/desktop-previews`, `build/sysui-previews`):
+render them locally (`build/web-previews`, `build/desktop-previews`, `build/sysui-previews`,
+`build/wear-previews`):
 
 ```sh
 ./gradlew :simulator-service:webPreviews                 # needs Playwright's Chromium
 xvfb-run -a ./gradlew :simulator-cli:desktopPreviews     # needs a display
-./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug
+./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug :samples:wearsysui:assembleDebug
 python3 .github/sysui/sysui_shots.py --java <JDK 21> --faketime "2026-06-01 09:30:00" \
   --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
   --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk --out build/sysui-previews
+python3 .github/sysui/wear_shots.py --java <JDK 21> --faketime "2026-06-01 09:30:00" \
+  --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+  --apk samples/wearsysui/build/outputs/apk/debug/wearsysui-debug.apk --out build/wear-previews
 ```
 
 ## Releasing

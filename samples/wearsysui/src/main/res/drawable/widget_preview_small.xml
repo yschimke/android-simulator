@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A widget in its small container: a bold line over a caption. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="48dp"
+    android:viewportWidth="96" android:viewportHeight="48">
+  <path android:fillColor="#2B2930"
+      android:pathData="M24,0h48a24,24 0,0 1,0 48h-48a24,24 0,0 1,0 -48z" />
+  <path android:fillColor="#E6E0E9" android:pathData="M22,14h52a5,5 0,0 1,0 10h-52a5,5 0,0 1,0 -10z" />
+  <path android:fillColor="#CAC4D0" android:pathData="M34,29h28a3,3 0,0 1,0 6h-28a3,3 0,0 1,0 -6z" />
+</vector>

@@ -87,6 +87,12 @@ class SimulatorMcpTest {
 
   private fun apk(): File = tmp.newFile("app.apk").apply { writeText("not really an apk") }
 
+  /** The values a shared argument documents: its own enum, or its `anyOf`'s first branch's. */
+  private fun documentedValues(property: JsonObject): List<String> =
+    (property["enum"] ?: property["anyOf"]!!.jsonArray[0].jsonObject["enum"])!!.jsonArray.map {
+      it.jsonPrimitive.content
+    }
+
   /** The `cmd` enum: the first branch of its `anyOf` (the second lets a plugin's command by). */
   private fun commandNames(properties: JsonObject): List<String> =
     properties["cmd"]!!.jsonObject["anyOf"]!!.jsonArray[0].jsonObject["enum"]!!.jsonArray.map {
@@ -263,8 +269,7 @@ class SimulatorMcpTest {
     val cmds = commandNames(properties)
     assertThat(cmds)
       .containsAtLeast("home", "drawer", "shortcuts", "shortcut", "widgets", "widget", "picker")
-    val actions =
-      properties["action"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val actions = documentedValues(properties["action"]!!.jsonObject)
     assertThat(actions)
       .containsAtLeast("add", "remove", "resize", "update", "reconfigure", "pin", "open", "close")
     assertThat(actions).containsAtLeast("connect", "reply")
@@ -287,8 +292,7 @@ class SimulatorMcpTest {
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
     val cmds = commandNames(properties)
     assertThat(cmds).containsAtLeast("screen", "playServices")
-    val states =
-      properties["state"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val states = documentedValues(properties["state"]!!.jsonObject)
     assertThat(states)
       .containsExactly(
         "on",

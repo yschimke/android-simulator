@@ -39,7 +39,7 @@ class PanelPreviewsTest {
         "gms-auth" to 14,
         "wear-complications" to 3,
         "wear-watchface" to 7,
-        "wear-widgets" to 4,
+        "wear-widgets" to 5,
         "play-billing" to 6,
         "gms-pay" to 8,
         "gms-ads" to 8,

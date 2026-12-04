@@ -7,7 +7,8 @@ import java.util.List;
 
 /**
  * The tiles and widgets panel's controls: a switch per tile and Wear Widget the app offers, on when
- * it is in the watch's carousel, a line saying what the carousel holds, and a button that shows it.
+ * it is in the watch's carousel, how widgets are laid out (when the app has any), a line saying
+ * what the carousel holds, and a button that shows it.
  * The switches are the app's own, so the panel is built per session from what its manifest
  * declares. No Android here: the panel previews describe it from this.
  */
@@ -20,6 +21,15 @@ public final class WearWidgetsControlsSpec {
   public static final String CAROUSEL = "carousel";
 
   public static final String SHOW = "show";
+
+  /**
+   * How widgets are laid out: {@code list}, one scrolling page as Samsung's watches show them, or
+   * {@code tiles}, a carousel page each as Wear OS shows widgets in tiles' place.
+   */
+  public static final String LAYOUT = "layout";
+
+  public static final String LAYOUT_LIST = "list";
+  public static final String LAYOUT_TILES = "tiles";
 
   /** One tile or widget, as the app's manifest labels it. */
   public static final class Item {
@@ -59,6 +69,9 @@ public final class WearWidgetsControlsSpec {
       boolean tile = items.get(i).tile();
       String label = tile ? tileLabels.get(tiles++) : widgetLabels.get(widgets++);
       controls.add(ControlSpec.toggle(key(i), label).inGroup(tile ? "Tiles" : "Widgets"));
+    }
+    if (widgets > 0) {
+      controls.add(ControlSpec.choice(LAYOUT, "Widgets as", LAYOUT_LIST, LAYOUT_TILES));
     }
     controls.add(ControlSpec.status(CAROUSEL, "Carousel"));
     controls.add(ControlSpec.action(SHOW, "Show carousel"));
