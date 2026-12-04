@@ -429,7 +429,7 @@ final class WearStatusBar {
   }
 
   /** 12 o'clock Wear OS 8 system status bar overlay: curved arc backplate, time, and icon. */
-  private final class WearStatusBarView extends View {
+  static final class WearStatusBarView extends View {
     String time = "";
     Indicator indicator;
 
