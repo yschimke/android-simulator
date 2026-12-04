@@ -415,6 +415,47 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void replacingTheAccountsEndsTheAppsSignInWhenItsAccountLeaves() throws Exception {
+    auth.command(new JSONObject().put("appSignedIn", true));
+    String before = auth.describe().getString("userId");
+    JSONObject replaced =
+        auth.command(
+            new JSONObject().put("accounts", new org.json.JSONArray().put("bob@example.com")));
+    assertFalse(before.equals(replaced.getString("userId")));
+    assertFalse(replaced.getBoolean("appSignedIn"));
+    assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+
+    // An account that stays keeps its id, its grant and the app's sign-in.
+    auth.command(new JSONObject().put("appSignedIn", "bob@example.com"));
+    String bob = auth.describe().getString("userId");
+    JSONObject kept =
+        auth.command(
+            new JSONObject()
+                .put("accounts", new org.json.JSONArray().put("ada@example.com").put("bob@example.com")));
+    assertEquals("bob@example.com", kept.getString("appAccount"));
+    org.json.JSONObject keptBob = kept.getJSONArray("accounts").getJSONObject(1);
+    assertEquals(bob, keptBob.getString("userId"));
+    assertTrue(keptBob.getBoolean("authorized"));
+  }
+
+  @Test
+  public void silentSignInAndRevokeFollowTheAppsAccountNotTheCurrentOne() throws Exception {
+    auth.command(new JSONObject().put("addAccount", "bob@example.com"));
+    auth.command(new JSONObject().put("appSignedIn", "bob@example.com"));
+    auth.command(new JSONObject().put("selectAccount", "simulator@example.com"));
+
+    assertTrue(auth.silentSignIn());
+    assertEquals("bob@example.com", auth.describe().getString("appAccount"));
+    assertFalse("the current account was not granted", auth.describe().getBoolean("authorized"));
+
+    auth.revokeAccess();
+    assertFalse(auth.isAppSignedIn());
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    assertFalse("Bob's grant is gone", auth.describe().getBoolean("authorized"));
+    assertFalse(auth.silentSignIn());
+  }
+
+  @Test
   public void otherAccountsMoveWithTheAppsData() throws Exception {
     auth.command(new JSONObject().put("addAccount", "bob@example.com"));
     JSONObject saved = auth.store().save(ee.schimke.composeai.simulator.PlayServicesData.Move.CLOUD);

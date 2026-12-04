@@ -48,7 +48,7 @@ fun FusedLocationPanelPreview() {
   )
 }
 
-@Preview(name = "Google sign-in", widthDp = 360, heightDp = 592, showBackground = true)
+@Preview(name = "Google sign-in", widthDp = 360, heightDp = 912, showBackground = true)
 @Composable
 fun GoogleSignInPanelPreview() {
   Played(

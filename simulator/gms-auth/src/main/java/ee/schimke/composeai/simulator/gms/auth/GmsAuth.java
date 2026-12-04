@@ -545,10 +545,22 @@ public final class GmsAuth {
     clearAppSignIn();
   }
 
-  /** {@code GoogleSignInClient.revokeAccess}: signs the app out and forgets its grant. */
-  public void revokeAccess() {
+  /**
+   * {@code GoogleSignInClient.revokeAccess}: signs the app out and forgets the grant of the account
+   * it signed in with (the current account's, when it is signed out).
+   */
+  public synchronized void revokeAccess() {
+    JSONObject app = appAccount();
     clearAppSignIn();
-    this.authorized = false;
+    if (app == null || app.optString("userId").equals(userId)) {
+      this.authorized = false;
+      return;
+    }
+    try {
+      app.put("authorized", false);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   // ---- The app's own sign-in (legacy GoogleSignIn) ----
@@ -660,8 +672,9 @@ public final class GmsAuth {
    * {@code GoogleSignInClient.silentSignIn}: an app with an earlier grant gets the account again
    * without a picker, as Play services signs a returning user back in.
    */
-  boolean silentSignIn() {
-    if (!signedIn || (!isAppSignedIn() && !authorized)) return false;
+  synchronized boolean silentSignIn() {
+    if (isAppSignedIn()) return true; // the app keeps the account it signed in with
+    if (!signedIn || !authorized) return false;
     appSignIn();
     return true;
   }
@@ -715,7 +728,7 @@ public final class GmsAuth {
 
   /** A user id no account on the device has. */
   private String newUserId() {
-    java.util.Set<String> taken = new java.util.HashSet<>();
+    java.util.Set<String> taken = new java.util.HashSet<>(retiredIds);
     if (signedIn) taken.add(userId);
     for (JSONObject other : others) taken.add(other.optString("userId"));
     for (int n = 1; ; n++) {
@@ -808,16 +821,44 @@ public final class GmsAuth {
     becomeCurrent(next);
   }
 
-  /** Replaces every account: the first is the current one; none signs the device out. */
+  /**
+   * Replaces every account: the first is the current one; none signs the device out. An account
+   * the device already had keeps its user id and grant; the app's sign-in ends if its account is
+   * not among them, and no new account takes the id of one that left.
+   */
   private void setAccounts(JSONArray accounts) throws JSONException {
+    JSONObject app = appAccount();
+    java.util.Map<String, JSONObject> before = new java.util.HashMap<>();
+    if (signedIn) before.put(email.toLowerCase(java.util.Locale.ROOT), currentAccount());
+    for (JSONObject other : others) {
+      before.put(other.optString("email").toLowerCase(java.util.Locale.ROOT), other);
+    }
+    for (JSONObject old : before.values()) retiredIds.add(old.optString("userId"));
+    String appId = appAccountId();
+    if (appId != null) retiredIds.add(appId);
     others.clear();
     signedIn = false;
     authorized = false;
-    for (int i = 0; i < accounts.length(); i++) {
-      Object entry = accounts.get(i);
-      addAccount(accountArg(entry));
+    try {
+      for (int i = 0; i < accounts.length(); i++) {
+        JSONObject account = accountArg(accounts.get(i));
+        JSONObject old = before.get(account.getString("email").toLowerCase(java.util.Locale.ROOT));
+        if (old != null) {
+          if (!account.has("userId")) account.put("userId", old.optString("userId"));
+          if (!account.has("authorized")) {
+            account.put("authorized", old.optBoolean("authorized", false));
+          }
+        }
+        addAccount(account);
+      }
+    } finally {
+      retiredIds.clear();
     }
+    if (app != null && !hasAccount(app.optString("email"))) clearAppSignIn();
   }
+
+  /** While {@link #setAccounts} runs: ids of the accounts being replaced, which new ones avoid. */
+  private final java.util.Set<String> retiredIds = new java.util.HashSet<>();
 
   private JSONObject currentAccount() throws JSONException {
     return new JSONObject()
