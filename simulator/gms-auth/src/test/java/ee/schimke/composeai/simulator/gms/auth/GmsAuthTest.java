@@ -465,6 +465,17 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void tappingAnAccountRemovedMeanwhileCancels() throws Exception {
+    auth.command(new JSONObject().put("picker", "ask").put("addAccount", "bob@example.com"));
+    auth.showPicker(null, 1, sink);
+    int id = prompts.get(0).getInt("requestId");
+    auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    auth.pickOnScreen(id, "bob@example.com");
+    assertEquals(java.util.List.of(GmsAuth.STATUS_SIGN_IN_CANCELLED), delivered);
+    assertFalse(auth.describe().has("waiting"));
+  }
+
+  @Test
   public void thePickersResultIsTheAccountPickedEvenAfterAnotherIsSelected() throws Exception {
     auth.command(
         new JSONObject()

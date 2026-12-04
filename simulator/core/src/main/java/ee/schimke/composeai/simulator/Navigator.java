@@ -895,6 +895,7 @@ public final class Navigator {
     ActivityController<? extends Activity> controller = ActivityController.of(activity, intent);
     ReflectionHelpers.setField(Activity.class, activity, "mApplication", systemApplication());
     controller.setup();
+    handlesEveryConfigurationChange(activity.getComponentName());
     if (coverBelow) stopCovered(below);
     Entry caller = null;
     for (Entry entry : stack) if (entry.activity() == requester) caller = entry;
@@ -911,6 +912,21 @@ public final class Navigator {
     stack.push(entry);
     protocol.event("activity", describe(entry, "resumed"));
     return entry;
+  }
+
+  /**
+   * A foreign screen lays itself out again on a rotation or resize rather than being re-created: it
+   * was built by the simulator, with its own state, not by the app's component factory or a
+   * no-argument constructor.
+   */
+  private void handlesEveryConfigurationChange(android.content.ComponentName component) {
+    if (component == null) return;
+    org.robolectric.shadows.ShadowPackageManager packages =
+        org.robolectric.shadow.api.Shadow.extract(app.getPackageManager());
+    android.content.pm.ActivityInfo info = packages.addActivityIfNotPresent(component);
+    if (info.configChanges == ~0) return;
+    info.configChanges = ~0;
+    packages.addOrUpdateActivity(info);
   }
 
   /** Whether [activity] is a foreign screen still on the stack ({@link #startForeign}). */

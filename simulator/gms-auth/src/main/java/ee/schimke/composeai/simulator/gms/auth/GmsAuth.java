@@ -1106,6 +1106,11 @@ public final class GmsAuth {
   synchronized void pickOnScreen(int requestId, String address) {
     PickerRequest request = takeWaiting(requestId);
     if (request == null) return;
+    if (!hasAccount(address)) {
+      // Removed while the chooser still showed it: backs out, as the chooser would.
+      finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+      return;
+    }
     try {
       selectAccount(address);
       if (needsConsent(request, false)) return;
