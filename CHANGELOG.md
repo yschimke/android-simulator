@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.0](https://github.com/yschimke/android-simulator/compare/v0.28.0...v0.29.0) (2026-12-04)
+
+
+### Features
+
+* **viewer:** operator Logcat panel, and the add-panel menu grouped by device ([#335](https://github.com/yschimke/android-simulator/issues/335)) ([017f6ef](https://github.com/yschimke/android-simulator/commit/017f6efa5cada091f847929424f3f4030e3764e7))
+
+
+### Bug Fixes
+
+* **web:** keep a finger fling's speed from the browser to the simulator ([#336](https://github.com/yschimke/android-simulator/issues/336)) ([e111258](https://github.com/yschimke/android-simulator/commit/e11125831d2cbb65d3ac966edcfb5b12046f8448))
+
 ## [0.28.0](https://github.com/yschimke/android-simulator/compare/v0.27.0...v0.28.0) (2026-12-04)
 
 
