@@ -254,6 +254,10 @@ include(":samples:accessibility")
 // `:simulator-device`'s SimulatorDevice rule, not part of the published simulator.
 include(":samples:usb")
 
+// A video player for other apps' "Open with" that casts to a Google Cast device on the LAN,
+// transcoding to what the receiver decodes; not part of the published simulator.
+include(":samples:castplayer")
+
 // An app with widgets, shortcuts and notifications, for the system UI screenshots.
 include(":samples:sysui")
 include(":samples:wearsysui")

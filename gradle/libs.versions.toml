@@ -4,6 +4,8 @@ androidx-collection = "1.7.0"
 android-emulator-proto = "32.5.2"
 # samples/adaptive only.
 androidx-window = "1.5.1"
+# samples/castplayer only: Media3 Transformer for the transcode to what the cast receiver decodes.
+media3 = "1.11.1"
 compose-remote = "1.0.0-alpha24"
 # rc-players: the CMP Remote Compose creation API (control panel documents) and player (desktop).
 rc-players = "4.5.2"
@@ -57,6 +59,13 @@ androidx-activity = { module = "androidx.activity:activity", version.ref = "acti
 car-app = { module = "androidx.car.app:app", version = "1.7.0" }
 play-services-wearable = { module = "com.google.android.gms:play-services-wearable", version = "19.0.0" }
 play-services-maps = { module = "com.google.android.gms:play-services-maps", version = "19.2.0" }
+play-services-cast-framework = { module = "com.google.android.gms:play-services-cast-framework", version = "22.3.1" }
+androidx-mediarouter = { module = "androidx.mediarouter:mediarouter", version = "1.9.0" }
+media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
+media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }
+media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-play-services = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-play-services", version.ref = "kotlinx-coroutines" }
 compose-bom-stable = { module = "androidx.compose:compose-bom", version.ref = "compose-bom-stable" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 androidx-window = { module = "androidx.window:window", version.ref = "androidx-window" }
