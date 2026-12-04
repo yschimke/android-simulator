@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "08b664c3293e6be11fc863cd4296915e14b15507",
+    "generatedFrom": "c633e723671f28d8045ba76228048069ad507172",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -397,6 +397,246 @@
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
                     "date": "2026-12-03T00:03:26Z",
                     "sourceSha": "c26b5bb4",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/activity__ClockActivity": {
+            "path": "renders/system-apps:clock/activity__ClockActivity.png",
+            "versions": [
+                {
+                    "blob": "f9b101e36f96268119846b94b3839c38bcfdae09",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/activity__HandleApiCalls": {
+            "path": "renders/system-apps:clock/activity__HandleApiCalls.png",
+            "versions": [
+                {
+                    "blob": "f9b101e36f96268119846b94b3839c38bcfdae09",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/ee.schimke.composeai.systemapps.clock.PreviewsKt.AddAlarmPreview_Add alarm": {
+            "path": "renders/system-apps:clock/AddAlarmPreview_Add_alarm-e91716be.png",
+            "versions": [
+                {
+                    "blob": "1dc26b6403031c5fecfe4f8ef861502c1d1433e8",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/ee.schimke.composeai.systemapps.clock.PreviewsKt.AlarmsPreview_Alarms": {
+            "path": "renders/system-apps:clock/AlarmsPreview_Alarms-71a69f63.png",
+            "versions": [
+                {
+                    "blob": "306ec4438a07493347154b1779febd2e1e3ad835",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/ee.schimke.composeai.systemapps.clock.PreviewsKt.NoAlarmsPreview_No alarms": {
+            "path": "renders/system-apps:clock/NoAlarmsPreview_No_alarms-084d5231.png",
+            "versions": [
+                {
+                    "blob": "4ffb78ee713c5cf16dbbb3298db97d31229fb9a9",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/ee.schimke.composeai.systemapps.clock.PreviewsKt.NoTimersPreview_No timers": {
+            "path": "renders/system-apps:clock/NoTimersPreview_No_timers-96fa8fca.png",
+            "versions": [
+                {
+                    "blob": "efe28422ca897e62dc30352168f7f9fd364b694f",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:clock/ee.schimke.composeai.systemapps.clock.PreviewsKt.TimersPreview_Timers": {
+            "path": "renders/system-apps:clock/TimersPreview_Timers-952c23c4.png",
+            "versions": [
+                {
+                    "blob": "675ad8d7b8083e14a2afab4b38c1995c0d566be1",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/activity__SettingsActivity": {
+            "path": "renders/system-apps:settings/activity__SettingsActivity.png",
+            "versions": [
+                {
+                    "blob": "d762af000524949d77b4b42c10e2059e5940e71b",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.AppInfoMissingPreview_App info, not installed": {
+            "path": "renders/system-apps:settings/AppInfoMissingPreview_App_info_not_installed-9e959719.png",
+            "versions": [
+                {
+                    "blob": "8bcc74b71f4da1bce0624492ca3b2e545bf4f849",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.AppInfoPreview_App info": {
+            "path": "renders/system-apps:settings/AppInfoPreview_App_info-c1e238b3.png",
+            "versions": [
+                {
+                    "blob": "b3fea568b0cd5ed7d6cb5966b3dab849b74449b2",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.AppsPreview_Apps": {
+            "path": "renders/system-apps:settings/AppsPreview_Apps-508e335f.png",
+            "versions": [
+                {
+                    "blob": "8c1b9b0505bd2ea7d3e37392793f95af32b8cb6a",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.ChannelPreview_Notification category": {
+            "path": "renders/system-apps:settings/ChannelPreview_Notification_category-0e4dedb6.png",
+            "versions": [
+                {
+                    "blob": "02b0f4e436daa251576f95a0c76056b165a4d0dc",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.HomePreview_Home": {
+            "path": "renders/system-apps:settings/HomePreview_Home-496aea32.png",
+            "versions": [
+                {
+                    "blob": "397589338c09a6bc15598d095d9b3dc33e576674",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.NamedPreview_Other screen": {
+            "path": "renders/system-apps:settings/NamedPreview_Other_screen-8d6b86bc.png",
+            "versions": [
+                {
+                    "blob": "1733fc96cc4b8afcedf2e79ffb07eb8da001db44",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.NotificationsPreview_App notifications": {
+            "path": "renders/system-apps:settings/NotificationsPreview_App_notifications-fc4e7a70.png",
+            "versions": [
+                {
+                    "blob": "9bd33dee7e0fb27f98c28e51e5a9db5730329e40",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "system-apps:settings/ee.schimke.composeai.systemapps.settings.PreviewsKt.RequestPreview_Request_ exact alarms": {
+            "path": "renders/system-apps:settings/RequestPreview_Request_exact_alarms-ef86d675.png",
+            "versions": [
+                {
+                    "blob": "776745bcd54d8a3ea751e6488b99792f2b1fe41f",
+                    "commit": "c633e723671f28d8045ba76228048069ad507172",
+                    "date": "2026-12-04T09:05:34Z",
+                    "sourceSha": "0dc816ef",
                     "commits": 1
                 }
             ],
