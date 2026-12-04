@@ -36,3 +36,29 @@ Auto-generated from `main`. Browse inline or compare against PR branches.
 | `PlayUpdatesPanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/PlayUpdatesPanelPreview_Play_updates_review-515f4216.png" width="150" /> |
 | `RestoreCredentialsPanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/RestoreCredentialsPanelPreview_Restore_credentials-6e8c5d59.png" width="150" /> |
 
+## system-apps:clock
+
+| Preview | Image |
+|---------|-------|
+| `ClockActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/activity__ClockActivity.png" width="150" /> |
+| `HandleApiCalls` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/activity__HandleApiCalls.png" width="150" /> |
+| `AddAlarmPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/AddAlarmPreview_Add_alarm-e91716be.png" width="150" /> |
+| `AlarmsPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/AlarmsPreview_Alarms-71a69f63.png" width="150" /> |
+| `NoAlarmsPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/NoAlarmsPreview_No_alarms-084d5231.png" width="150" /> |
+| `NoTimersPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/NoTimersPreview_No_timers-96fa8fca.png" width="150" /> |
+| `TimersPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:clock/TimersPreview_Timers-952c23c4.png" width="150" /> |
+
+## system-apps:settings
+
+| Preview | Image |
+|---------|-------|
+| `SettingsActivity` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/activity__SettingsActivity.png" width="150" /> |
+| `AppInfoMissingPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/AppInfoMissingPreview_App_info_not_installed-9e959719.png" width="150" /> |
+| `AppInfoPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/AppInfoPreview_App_info-c1e238b3.png" width="150" /> |
+| `AppsPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/AppsPreview_Apps-508e335f.png" width="150" /> |
+| `ChannelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/ChannelPreview_Notification_category-0e4dedb6.png" width="150" /> |
+| `HomePreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/HomePreview_Home-496aea32.png" width="150" /> |
+| `NamedPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/NamedPreview_Other_screen-8d6b86bc.png" width="150" /> |
+| `NotificationsPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/NotificationsPreview_App_notifications-fc4e7a70.png" width="150" /> |
+| `RequestPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/system-apps:settings/RequestPreview_Request_exact_alarms-ef86d675.png" width="150" /> |
+
