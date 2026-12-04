@@ -1271,14 +1271,44 @@ private const val SIMULATOR_JS_CONTROLS =
     off.forEach((e) => { const o = document.createElement('option'); o.value = e.key; o.textContent = e.title + (several ? ' · ' + e.device : ''); sel.appendChild(o); });
     bar.hidden = off.length === 0;
   }
-  // The player lays the document out at the panel's width, in its own pixels at the screen's density.
-  function fit(entry) {
-    if (!entry.player || !entry.natural) return;
-    const w = entry.canvas.parentElement.clientWidth;
-    if (!w) return;
+  // The player lays a document out, once, at the canvas's size and density as it loads it: a later
+  // resize or density moves the canvas but not the layout (each was laid out at the canvas's
+  // default 300×150, so it drew small and cut off after its first row). So the canvas is sized to
+  // the panel's width, in its own pixels at the screen's density, and the document's height, before
+  // the document loads, and the document loads again when the panel's width or the density changes.
+  function sizeCanvas(entry, player) {
+    const w = entry.canvas.parentElement.clientWidth || entry.laidOut?.w || 320;
     const dpr = window.devicePixelRatio || 1;
-    entry.player.setDensity(dpr);
-    entry.player.resize(Math.round(w * dpr), Math.round(entry.natural.height * dpr));
+    const h = entry.natural ? entry.natural.height : 64;
+    player.setDensity(dpr);
+    entry.canvas.width = Math.round(w * dpr); entry.canvas.height = Math.round(h * dpr);
+    entry.canvas.style.width = w + 'px'; entry.canvas.style.height = h + 'px';
+    return { w, h, dpr };
+  }
+  async function layOut(entry, player) {
+    for (let i = 0; i < 2; i++) {
+      const at = sizeCanvas(entry, player);
+      await player.loadFromArrayBuffer(entry.bytes);
+      entry.natural = player.getNaturalSize() || { width: 360, height: 64 };
+      entry.laidOut = at;
+      // Its height is the document's own, known once it is loaded: lay it out again if it differs.
+      if (entry.natural.height === at.h) break;
+    }
+  }
+  function fit(entry) {
+    if (!entry.player || !entry.laidOut || entry.fitting) return;
+    const w = entry.canvas.parentElement.clientWidth;
+    const dpr = window.devicePixelRatio || 1;
+    if (!w || (w === entry.laidOut.w && dpr === entry.laidOut.dpr)) return;
+    const gen = entry.gen;
+    entry.fitting = (async () => {
+      try { await layOut(entry, entry.player); } catch (_) {}
+      entry.fitting = null;
+      if (entry.gen !== gen) return;
+      pushValues(entry, entry.values || {});
+      entry.player.play();
+      fit(entry);
+    })();
   }
   window.addEventListener('resize', () => panels.forEach(fit));
   async function loadControls(m) {
@@ -1397,14 +1427,13 @@ private const val SIMULATOR_JS_CONTROLS =
       // typed field as it is left.
       stage.addEventListener('change', commitAll, true);
       stage.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitAll(); }, true);
-      const doc = await player.loadFromArrayBuffer(bytes);
+      entry.bytes = bytes; entry.natural = null; entry.laidOut = null;
+      await layOut(entry, player);
       if (entry.gen !== gen) { try { player.destroy(); } catch (_) {} return; }
       // The page's own light or dark: the player's surface and text, as the stage's CSS sets its
       // inputs' (opaque in the panel's colour, over the player's own drawing of each control).
       player.setTheme(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      entry.natural = player.getNaturalSize() || { width: 360, height: 64 };
       entry.player = player;
-      fit(entry);
       entry.host = RC.createHostApi(player);
       entry.host.onAction('*', (value, name) => {
         const c = byKey.get(name); if (!c) return;
@@ -1413,7 +1442,7 @@ private const val SIMULATOR_JS_CONTROLS =
       });
       pushValues(entry, entry.values || {});
       player.play();
-      void doc;
+      fit(entry);
     } catch (e) {
       if (entry.gen !== gen) return;
       const note = document.createElement('p'); note.className = 'muted'; note.textContent = 'These controls could not be shown: ' + (e && e.message || e);
