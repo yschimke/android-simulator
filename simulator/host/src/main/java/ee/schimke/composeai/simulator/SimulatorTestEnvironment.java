@@ -301,6 +301,18 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
     ShadowBuild.setSupportedAbis(new String[] {hostAbi(), "armeabi-v7a"});
   }
 
+  /**
+   * {@code android.os.Trace} never throws on a device, whatever the app does with it. Robolectric's
+   * throws when an async section starts twice, or a section ends that never began, to catch a
+   * test's mistakes: Horologist's network listener begins a section per connection, so an OkHttp
+   * retry on a fresh connection threw, OkHttp 5 cancelled the call, and Coil 2 waited for it
+   * forever (the media sample's tile stayed on "Loading"). As on a device, the call goes on; the
+   * misuse is only logged.
+   */
+  static void lenientTracing() {
+    org.robolectric.shadows.ShadowTrace.doNotUseSetCrashOnIncorrectUsage(false);
+  }
+
   static String hostAbi() {
     String arch = System.getProperty("os.arch", "");
     if ("aarch64".equals(arch) || "arm64".equals(arch)) return "arm64-v8a";
@@ -630,6 +642,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
         app.getApplicationInfo().processName = app.getPackageName();
       }
       hostAbis();
+      lenientTracing();
       nativeLibraryDir(app);
       // Which of the app's processes this is, and their shared data directory, before a file opens.
       AppProcesses.install(app);
