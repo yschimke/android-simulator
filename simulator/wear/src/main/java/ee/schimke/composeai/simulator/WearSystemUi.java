@@ -196,7 +196,21 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
             .setComponent(new ComponentName(app.getPackageName(), WearHome.class.getName()));
     home = navigator.startHome(new WearHome(), intent);
     tiles.addFromLaunch(protocol);
+    tiles.addDefaultWidgets(protocol);
     watchFaces.setFromLaunch();
+    watchFaces.bindAppSources();
+  }
+
+  Application app() {
+    return app;
+  }
+
+  TileHost tiles() {
+    return tiles;
+  }
+
+  WatchFaceHost watchFaces() {
+    return watchFaces;
   }
 
   /** One cycle: the clock, timers in ongoing activities, and the heads-up card's timeout. */

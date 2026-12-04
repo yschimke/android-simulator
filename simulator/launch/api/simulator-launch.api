@@ -191,6 +191,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLauncher {
 	public static final field MIN_JAVA I
 	public final fun availableSdks (Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Ljava/util/List;
 	public static synthetic fun availableSdks$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;ILjava/lang/Object;)Ljava/util/List;
+	public final fun hasWearSurfaces (Ljava/io/File;)Z
 	public final fun hostApk (Ljava/io/File;Ljava/io/File;)Ljava/io/File;
 	public final fun isPrepared (Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;)Z
 	public static synthetic fun isPrepared$default (Lee/schimke/composeai/simulator/launch/AppSimulatorLauncher;Ljava/io/File;Lee/schimke/composeai/simulator/launch/AppSimulatorHost;ILjava/lang/Object;)Z
