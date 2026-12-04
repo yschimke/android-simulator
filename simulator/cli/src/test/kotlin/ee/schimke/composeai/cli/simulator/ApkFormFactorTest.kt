@@ -197,6 +197,40 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `complication sources and wear widgets are wear surfaces, a tile alone is not`() {
+    fun service(vararg actions: String) =
+      ManifestSignals(
+        components =
+          listOf(ManifestSignals.Component("service", "com.example.S", actions.toList())),
+      )
+    assertTrue(
+      ApkFormFactor.hasWearSurfaces(
+        service("android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST"),
+      ),
+    )
+    assertTrue(
+      ApkFormFactor.hasWearSurfaces(
+        service(
+          "androidx.glance.wear.action.BIND_WIDGET_PROVIDER",
+          "androidx.wear.tiles.action.BIND_TILE_PROVIDER",
+        ),
+      ),
+    )
+    assertFalse(
+      ApkFormFactor.hasWearSurfaces(service("androidx.wear.tiles.action.BIND_TILE_PROVIDER")),
+    )
+    assertFalse(ApkFormFactor.hasWearSurfaces(ManifestSignals()))
+
+    val detected =
+      ApkFormFactor.Detected(ApkFormFactor.WEAR, null, minSdkVersion = 30, hasWearSurfaces = true)
+    assertEquals(detected, ApkFormFactor.decode(ApkFormFactor.encode(detected)))
+    assertFalse(
+      ApkFormFactor.decode("formFactor=wear\twff=false\tpushClient=false")!!.hasWearSurfaces,
+      "a record from before surfaces were read has none",
+    )
+  }
+
+  @Test
   fun `glimmer and xr displays are the emulators'`() {
     // The AI glasses emulator's projected display, as a projected activity's configuration reads
     // it: sw394dp w450dp h394dp 160dpi smll land night finger dpad.

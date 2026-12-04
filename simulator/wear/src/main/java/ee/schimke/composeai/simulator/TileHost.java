@@ -118,6 +118,33 @@ final class TileHost {
     index = 0;
   }
 
+  /**
+   * Adds each of the app's Wear Widgets, as a watch lists an installed app's widgets in its
+   * carousel, unless {@code --no-auto-surfaces} turned that off or {@code --tile} chose the
+   * carousel's contents. Tiles stay on the add page: each is a whole page of its own.
+   */
+  void addDefaultWidgets(Protocol protocol) {
+    if (!WearSurfaces.autoSurfaces()) return;
+    String chosen = System.getProperty(PROPERTY);
+    if (chosen != null && !chosen.isEmpty()) return;
+    for (Item item : available()) {
+      if (item.tile() || added.containsKey(item.key())) continue;
+      try {
+        add(item.key());
+      } catch (RuntimeException e) {
+        protocol.event(
+            "error",
+            new Protocol.Json().put("kind", "widget").put("message", e.getMessage()).object());
+      }
+    }
+    index = 0;
+  }
+
+  /** Whether [key] (a component, flattened) is in the carousel. */
+  boolean isAdded(String key) {
+    return added.containsKey(key);
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Discovery
 

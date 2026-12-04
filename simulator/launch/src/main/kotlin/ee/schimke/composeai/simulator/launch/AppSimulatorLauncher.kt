@@ -678,6 +678,13 @@ public object AppSimulatorLauncher {
    * face and there is a runtime, else [apk] itself. A host converts this one ahead ([prepare]), not
    * the face, which has no code of its own.
    */
+  /**
+   * Whether [apk] has complication data sources or Wear Widgets: run on a watch, it gets the
+   * watch's system UI, which puts them on its face and in its carousel (unless the launch sets
+   * `composeai.simulator.autoSurfaces` to `false`).
+   */
+  public fun hasWearSurfaces(apk: File): Boolean = ApkPackage.hasWearSurfaces(apk)
+
   public fun hostApk(apk: File, dwfRuntime: File?): File =
     if (dwfRuntime != null && ApkPackage.isWatchFaceFormat(apk)) dwfRuntime else apk
 
@@ -1060,6 +1067,23 @@ public object AppSimulatorLauncher {
       emptyMap()
     }
 
+  /** `composeai.simulator.autoSurfaces`: `false` adds none of a Wear app's widgets or sources. */
+  internal const val PROPERTY_AUTO_SURFACES: String = "composeai.simulator.autoSurfaces"
+
+  /**
+   * Whether [device] is a watch whose [apk] has complication data sources or Wear Widgets, which
+   * its system UI puts on the face and in the carousel at launch: it gets that system UI, as
+   * `android-simulator` gives it, unless [launch] turned the default off.
+   */
+  internal fun showsWearSurfaces(
+    launch: AppSimulatorLaunch,
+    device: AppSimulatorDevice,
+    apk: File,
+  ) =
+    device.formFactor == "wear" &&
+      launch.properties[PROPERTY_AUTO_SURFACES] != "false" &&
+      ApkPackage.hasWearSurfaces(apk)
+
   /** [device]'s JVM command line. Pure, for tests. */
   internal fun command(
     environment: Environment,
@@ -1084,7 +1108,12 @@ public object AppSimulatorLauncher {
           put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
           put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
           launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
-          if (launch.launcher) put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+          // A background app or secondary process has no screen of its own: the app on screen
+          // is the one whose widgets and sources the watch shows.
+          val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
+          if (launch.launcher || (!background && showsWearSurfaces(launch, device, apk))) {
+            put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+          }
           launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
           hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }
           putAll(deviceProperties)

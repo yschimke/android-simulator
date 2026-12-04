@@ -60,6 +60,25 @@ internal object ApkPackage {
   }
     .getOrDefault(false)
 
+  /**
+   * The service actions of a Wear app's complication data sources and Wear Widgets, which a watch's
+   * system UI puts on its face and in its carousel at launch (the CLI's `ApkFormFactor` reads them
+   * as `hasWearSurfaces`).
+   */
+  private val WEAR_SURFACE_ACTIONS =
+    listOf(
+      "android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST",
+      "androidx.glance.wear.action.BIND_WIDGET_PROVIDER",
+    )
+
+  /**
+   * Whether [apk] declares a complication data source or a Wear Widget: its manifest holds one of
+   * their actions. False when it cannot be read.
+   */
+  fun hasWearSurfaces(apk: File): Boolean =
+    withManifest(apk) { manifest -> WEAR_SURFACE_ACTIONS.any { containsString(manifest, it) } }
+      ?: false
+
   /** Whether a binary manifest's string pool holds [s], in UTF-8 or UTF-16 as aapt2 writes it. */
   private fun containsString(bytes: ByteArray, s: String): Boolean =
     indexOf(bytes, s.toByteArray(Charsets.UTF_8)) >= 0 ||
