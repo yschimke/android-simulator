@@ -1,8 +1,7 @@
 package ee.schimke.composeai.simulator;
 
+import ee.schimke.composeai.simulator.stdio.ProcessStreams;
 import java.io.ByteArrayOutputStream;
-import java.io.FileDescriptor;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -37,8 +36,7 @@ final class Standby {
     synchronized (Standby.class) {
       if (released) return;
       Startup.mark("standby");
-      PrintStream out =
-          new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+      PrintStream out = ProcessStreams.OUT;
       out.println("{\"event\":\"standby\"}");
       String line = readLine(System.in);
       if (line == null) System.exit(0);

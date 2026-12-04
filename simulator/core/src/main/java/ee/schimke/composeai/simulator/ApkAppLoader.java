@@ -123,6 +123,12 @@ public final class ApkAppLoader implements Runnable {
     // The APK's own native libraries, when the CLI readied them (BionicLibraries): loaded before
     // the app's code, which may load one from its Application.
     SoLoaderHost.preloadBionic();
+    // Before the Application: its onCreate may call WebView's statics (Status turns on
+    // setWebContentsDebuggingEnabled there), which otherwise go looking for a WebView package.
+    if (WebViews.enabled()) WebViews.installFactory();
+    // Android ignores a trace section begun twice or ended unbegun; Robolectric throws, which
+    // stopped Status ("Section is already running") before its first screen.
+    org.robolectric.shadows.ShadowTrace.doNotUseSetCrashOnIncorrectUsage(false);
     sandbox.getTestEnvironment().setUpApplicationState("simulator", configuration, manifest);
     manifest.getAppComponentFactory(); // Parses the APK, if setup did not: its target SDK.
 

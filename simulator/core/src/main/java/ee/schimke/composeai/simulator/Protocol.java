@@ -1,9 +1,7 @@
 package ee.schimke.composeai.simulator;
 
-import java.io.FileDescriptor;
-import java.io.FileOutputStream;
+import ee.schimke.composeai.simulator.stdio.ProcessStreams;
 import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -38,8 +36,7 @@ public final class Protocol {
 
   static Protocol create() {
     if (!"stdio".equals(System.getProperty(CONTROL_PROPERTY))) return new Protocol(null);
-    return new Protocol(
-        new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8));
+    return new Protocol(ProcessStreams.OUT);
   }
 
   boolean enabled() {
@@ -65,8 +62,7 @@ public final class Protocol {
    */
   static void startupError(String kind, String message) {
     if (!"stdio".equals(System.getProperty(CONTROL_PROPERTY))) return;
-    PrintStream stream =
-        new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+    PrintStream stream = ProcessStreams.OUT;
     stream.println(startupErrorLine(kind, message));
     stream.flush();
   }

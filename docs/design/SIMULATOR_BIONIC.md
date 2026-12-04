@@ -140,7 +140,7 @@ Expo Go 58.0.6 (React Native 0.88) takes the route by default and shows its home
 What it does not have:
 
 - Its libraries import what neither the stand-ins nor glibc define: Crashlytics'
-  `__android_log_buf_write` and `_ctype_`. `libcrashlytics-trampoline.so` is an executable,
+  `__android_log_buf_write`. `libcrashlytics-trampoline.so` is an executable,
   which `dlopen` refuses. GL and Skia need `libGLESv3` and EGL. Those libraries are not loaded,
   and the rest are. `ANativeWindow_*` are stubs that give no window, so the camera's surface
   helpers load.
@@ -148,15 +148,17 @@ What it does not have:
 
 ## Open-source React Native apps
 
-Five React Native apps from F-Droid, run with their x86_64 libraries:
+Five React Native apps from F-Droid, run with their x86_64 libraries. Each has a scenario in `samples/scenarios/react-native/`, which the nightly
+[App Integration](../../.github/workflows/app-integration.yml) workflow runs against the pinned
+APK. A failing app gets an `app-integration-failure` issue, which closes itself once it passes again.
 
 | App | React Native | Result |
 | --- | --- | --- |
 | Paperless Mobile 1.4.0 | `libreactnative.so` | Login screen. |
 | Mattermost 2.46.2 | `libreactnative.so` | "Connect to your server" screen. It needed `__FD_SET_chk`, the current `pthread_cond_init` (above) and an empty bundle from `RestrictionsManager.getApplicationRestrictions()` (`SimulatorShadowRestrictionsManager`), which Robolectric reports as null. |
-| Joplin 3.7.14 | `libreactnative.so` | JavaScript starts and runs its migrations, then stops at "SearchEngine: Updating FTS table": the screen stays blank. Its OpenSSL loads once `__strncpy_chk2` is defined. |
-| Standard Notes 3.203.3 | `libreactnative.so` | Black: its UI is a WebView page, which never attaches to the host Chromium. |
-| Status 2.34.4 | `libreactnativejni.so` (JavaScriptCore) | Ships no x86_64 `libjsc.so`, so there is no JavaScript engine to load. |
+| Joplin 3.7.14 | `libreactnative.so` | "Welcome to Joplin!" and its notes. Its OpenSSL loads once `__strncpy_chk2` is defined. It waited forever at "SearchEngine: Updating FTS table": React Native's timers compare `com.facebook.react.common.SystemClock` with the Choreographer's frame time, and only the second ran on Robolectric's clock, so a timer was always in the future. `ShadowReactSystemClock` puts both on the same clock. |
+| Standard Notes 3.203.3 | `libreactnative.so` | Its UI, a WebView page. It was black: `Page.startScreencast`, sent while the page was still navigating, failed with "Not attached to an active page", and no frame ever came. `WebViewTab` sends it again once the main frame has navigated or loaded. |
+| Status 2.34.4 | `libreactnativejni.so` (Hermes) | "Own your crypto" onboarding, with Create profile and Log in. Four fixes, in the order it met them: `libucrop.so` ends its `.init_array` with a 0, which bionic skips and glibc calls (`BionicLibraries` drops such trailing entries); gomobile's runtime (`libgojni.so`) points file descriptors 1 and 2 at pipes it forwards to `__android_log_write`, which wrote them back to fd 2 and blocked once the pipe filled (the log now goes to a copy of stderr taken at load, and the control channel to `ProcessStreams`, opened before any app library); `WebView.setWebContentsDebuggingEnabled` in `Application.onCreate` needs the WebView factory installed first; and Robolectric's `Trace` throws on a section begun twice, which Android ignores. `libpdfium.cr.so` needs `_ctype_`, now in `libc.c`. |
 
 ## Compared with host builds
 

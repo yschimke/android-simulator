@@ -1,0 +1,258 @@
+name: App Integration
+
+# Real-world React Native release APKs from F-Droid, each on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md), run through a scenario in samples/scenarios/react-native/
+# that waits for the app's first real screen. CI's `react-native` job already gates every PR on
+# LNReader; these are the wider set, which a regression anywhere in the bionic route, the
+# React Native shims, WebView or Robolectric's setup tends to show up in.
+#
+# Every APK is pinned by version and SHA-256, so the apps cannot drift: a failure here is a
+# change in this repository (or F-Droid being unreachable), not an app update.
+#
+# One job per app (`fail-fast: false`), so one broken app does not mask the others, and the
+# nightly run turns each failing job into an issue (see `report-nightly-failures`). Pull requests
+# run the matrix only when they touch the route itself.
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/app-integration.yml
+      - samples/scenarios/react-native/**
+      - host-natives/bionic/**
+      - host-natives/react-native/shim/**
+      - simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/BionicLibraries.kt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17.0.21+100000002
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK/platforms/android-36/android.jar" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null
+          fi
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+      # Maven Central through Google's mirror: repo.maven.apache.org rate-limits CI runners (429).
+      - name: Resolve Maven Central through its mirror
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp .github/gradle/maven-central-mirror.init.gradle "$HOME/.gradle/init.d/"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
+      - name: Build the simulator with the bionic stand-ins
+        run: ./gradlew :simulator-cli:installDist -Pandroid-simulator.bionic=true
+
+      # A tar keeps the launcher's executable bit, which an artifact alone drops.
+      - name: Pack the distribution
+        run: tar -C simulator/cli/build/install -cf "$RUNNER_TEMP/android-simulator.tar" android-simulator
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-simulator-dist
+          path: ${{ runner.temp }}/android-simulator.tar
+          retention-days: 3
+
+  app:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Joplin
+            scenario: joplin
+            apk: net.cozic.joplin_2097823.apk
+            sha256: e5139520d9d7d735389f2c85fc0f527ac2b9f2c7e9abfa59a66b1021cccb8e1f
+          - name: Mattermost
+            scenario: mattermost
+            apk: com.mattermost.rnbeta_84104.apk
+            sha256: fcd4154c4f057704ad5b44fda19672c1df072b0b552a20ee0c1d3238c6e1b23e
+          - name: Paperless Mobile
+            scenario: paperless
+            apk: com.paperlessnative.mobile_254.apk
+            sha256: 9366b7e946b931cb43497566e24c96c5d9e10ab338254f644be1373fb3ed02f4
+          # Its UI is a WebView page: the runner image's Google Chrome draws it.
+          - name: Standard Notes
+            scenario: standardnotes
+            apk: com.standardnotes_3005241.apk
+            sha256: 0faa04ed5357ab7f099f736ed3a0e936aeec0d1f9bf45bf8bdcb17d68a481f65
+          # Older React Native (libreactnativejni.so, no libreactnative.so) takes the route only
+          # when ANDROID_SIMULATOR_BIONIC names the stand-ins.
+          - name: Status
+            scenario: status
+            apk: im.status.ethereum_2025102415.apk
+            sha256: 8c5401b330a41dbecd00d1694fdc1ea1ce8dd9f1da8f3be6782fa8d1602cde56
+            force-bionic: true
+    env:
+      APK: ${{ matrix.apk }}
+      APK_SHA256: ${{ matrix.sha256 }}
+      SCENARIO: ${{ matrix.scenario }}
+      FORCE_BIONIC: ${{ matrix.force-bionic && '1' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-simulator-dist
+          path: ${{ runner.temp }}
+
+      - name: Unpack the distribution
+        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/android-simulator.tar"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apk
+          key: app-integration-apk-${{ matrix.sha256 }}
+
+      # F-Droid moves a version to its archive once newer ones replace it.
+      - name: Download the APK
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/apk"
+          file="$RUNNER_TEMP/apk/$APK"
+          if [ ! -f "$file" ]; then
+            curl -fsSL --proto '=https' --retry 3 -o "$file" "https://f-droid.org/repo/$APK" \
+              || curl -fsSL --proto '=https' --retry 3 -o "$file" "https://f-droid.org/archive/$APK"
+          fi
+          echo "$APK_SHA256  $file" | sha256sum -c -
+
+      # The simulator runs on Java 21; the runner image has one.
+      - name: Run the scenario
+        run: |
+          set -euo pipefail
+          dist="$RUNNER_TEMP/android-simulator"
+          if [ -n "$FORCE_BIONIC" ]; then export ANDROID_SIMULATOR_BIONIC="$dist/lib-bionic"; fi
+          mkdir -p build/app
+          rc=0
+          COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
+            "$dist/bin/android-simulator" "$RUNNER_TEMP/apk/$APK" \
+            --scenario "samples/scenarios/react-native/$SCENARIO.yaml" \
+            --report-dir "build/app/$SCENARIO" > "build/app/$SCENARIO.log" 2>&1 || rc=$?
+          grep -E '^(bionic|SoLoaderHost):' "build/app/$SCENARIO.log" | sort -u \
+            | sed 's/^/::warning::/' || true
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::the $SCENARIO scenario failed (exit $rc); its report and log are in the artifact"
+            tail -n 80 "build/app/$SCENARIO.log"
+          fi
+          exit "$rc"
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.scenario }}
+          path: build/app
+          if-no-files-found: ignore
+
+  # A nightly failure becomes an issue rather than a red run nobody opens, as compose-ai-tools'
+  # Integration workflow does. Schedule only: a PR's failure is already a red check on that PR, and
+  # a manual run has someone watching it.
+  #
+  # One issue per failing job, titled by the app. A repeat failure comments on the open issue, and
+  # the issue closes itself when the app passes again, so the open `app-integration-failure` issues
+  # are exactly the apps broken on main.
+  report-nightly-failures:
+    name: File bugs for nightly failures
+    needs: [build, app]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - name: Ensure the app-integration-failure label exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create app-integration-failure --color B60205 \
+            --description "A nightly App Integration job is failing" 2>/dev/null || true
+
+      - name: Reconcile issues against this run's job results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SELF_JOB: File bugs for nightly failures
+        run: |
+          set -euo pipefail
+
+          jobs_json="$RUNNER_TEMP/jobs.json"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | {name, conclusion, html_url}]' > "$jobs_json"
+
+          open_json="$RUNNER_TEMP/open.json"
+          gh issue list --label app-integration-failure --state open --limit 200 \
+            --json number,title > "$open_json"
+
+          issue_for() {
+            jq -r --arg t "$1" '.[] | select(.title == $t) | .number' "$open_json" | head -n1
+          }
+
+          # `cancelled` and `skipped` are not failures: an app job is skipped when the build failed,
+          # which its own issue reports.
+          while IFS=$'\t' read -r name conclusion url; do
+            if [ "$name" = "$SELF_JOB" ]; then continue; fi
+            title="App integration failure: ${name}"
+            existing="$(issue_for "$title")"
+            case "$conclusion" in
+              failure|timed_out)
+                if [ -n "$existing" ]; then
+                  gh issue comment "$existing" \
+                    --body "Still failing on the nightly run of $(date -u +%Y-%m-%d): [job log](${url}) · [run](${RUN_URL})."
+                else
+                  body="$RUNNER_TEMP/body.md"
+                  {
+                    printf 'The nightly `App Integration` run failed in **%s**.\n\n' "$name"
+                    printf -- '- **Job log**: %s\n' "$url"
+                    printf -- '- **Run**: %s (the `app-*` artifact has the scenario report, snapshots and log)\n' "$RUN_URL"
+                    printf -- '- **Commit**: %s\n' "$GITHUB_SHA"
+                    printf -- '- **First seen**: %s (UTC)\n\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                    printf 'The APK is pinned by SHA-256, so the app did not change: look for a change\n'
+                    printf 'on main since the last green nightly run, or a failed F-Droid download.\n\n'
+                    printf 'This issue closes itself once the job passes on a later nightly run.\n'
+                  } > "$body"
+                  gh issue create --title "$title" --label app-integration-failure --body-file "$body"
+                fi
+                ;;
+              success)
+                if [ -n "$existing" ]; then
+                  gh issue close "$existing" --reason completed \
+                    --comment "Passing again on the nightly run of $(date -u +%Y-%m-%d): [job log](${url}) · [run](${RUN_URL})."
+                fi
+                ;;
+            esac
+          done < <(jq -r '.[] | [.name, (.conclusion // ""), .html_url] | @tsv' "$jobs_json")

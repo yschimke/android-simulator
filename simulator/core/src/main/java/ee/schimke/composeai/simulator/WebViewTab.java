@@ -315,7 +315,13 @@ final class WebViewTab implements AutoCloseable {
   private int width;
   private int height;
   private double scale;
-  private boolean painting;
+  private volatile boolean painting;
+  /**
+   * Whether the screencast the view asked for failed to start: Chromium refuses it while the tab
+   * is between documents ("Not attached to an active page"), and it is started again once the main
+   * frame has a document.
+   */
+  private volatile boolean screencastFailed;
 
   private WebViewTab(Chromium browser, String targetId, String session, Client client) {
     this.browser = browser;
@@ -722,11 +728,28 @@ final class WebViewTab implements AutoCloseable {
   }
 
   private void startScreencast() {
-    cdp.call(session, "Page.stopScreencast", null);
-    cdp.call(
-        session,
-        "Page.startScreencast",
-        json(
+    try {
+      cdp.call(session, "Page.stopScreencast", null);
+      cdp.call(session, "Page.startScreencast", screencastParams());
+      screencastFailed = false;
+    } catch (Cdp.CdpException e) {
+      screencastFailed = true;
+      throw e;
+    }
+  }
+
+  /** Starts the screencast a failed start left off, without waiting: called on the events thread. */
+  private void retryScreencast() {
+    if (!painting || !screencastFailed) return;
+    screencastFailed = false;
+    cdp.send(session, "Page.startScreencast", screencastParams())
+        .whenComplete((result, e) -> {
+          if (e != null) screencastFailed = true;
+        });
+  }
+
+  private JSONObject screencastParams() {
+    return json(
             "format",
             "jpeg",
             "quality",
@@ -736,7 +759,7 @@ final class WebViewTab implements AutoCloseable {
             "maxHeight",
             (int) Math.round(height * scale),
             "everyNthFrame",
-            1));
+            1);
   }
 
   /** The viewport now, as a JPEG at the device's scale. */
@@ -1000,6 +1023,7 @@ final class WebViewTab implements AutoCloseable {
         JSONObject frame = params.optJSONObject("frame");
         if (frame != null && frame.optString("parentId", "").isEmpty()) {
           mainFrame = frame.optString("id");
+          retryScreencast();
           String committed = toApp(frame.optString("url") + frame.optString("urlFragment", ""));
           url = committed;
           title = "";
@@ -1024,6 +1048,7 @@ final class WebViewTab implements AutoCloseable {
       }
       case "Page.domContentEventFired" -> client.progress(70);
       case "Page.loadEventFired" -> {
+        retryScreencast();
         client.progress(100);
         finished(url);
       }

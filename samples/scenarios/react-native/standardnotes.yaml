@@ -1,0 +1,8 @@
+# Standard Notes (standardnotes/app) from F-Droid, on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md). Its UI is a WebView page, drawn by the host's Chromium, so
+# the run needs one on PATH. Nightly in app-integration.yml:
+#   android-simulator com.standardnotes_3005241.apk --scenario samples/scenarios/react-native/standardnotes.yaml
+name: standardnotes-notes
+steps:
+  - waitFor: { label: Archived, timeoutMs: 180000 }
+    snapshot: notes

@@ -1,0 +1,10 @@
+# Status (status-im/status-mobile) from F-Droid, on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md): Hermes, and status-go through gomobile (libgojni.so).
+# Nightly in app-integration.yml:
+#   android-simulator im.status.ethereum_2025102415.apk --scenario samples/scenarios/react-native/status.yaml
+name: status-onboarding
+steps:
+  - waitFor: { label: Create profile, timeoutMs: 180000 }
+    snapshot: onboarding
+    expect:
+      shown: [Log in]

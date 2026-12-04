@@ -1,0 +1,9 @@
+# Paperless Mobile (paperless-native) from F-Droid, on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md). Nightly in app-integration.yml:
+#   android-simulator com.paperlessnative.mobile_254.apk --scenario samples/scenarios/react-native/paperless.yaml
+name: paperless-login
+steps:
+  - waitFor: { label: Server URL, timeoutMs: 180000 }
+    snapshot: login
+    expect:
+      shown: [Password, Login]

@@ -1,0 +1,9 @@
+# Mattermost (mattermost/mattermost-mobile) from F-Droid, on its own x86_64 native libraries
+# (docs/design/SIMULATOR_BIONIC.md). Nightly in app-integration.yml:
+#   android-simulator com.mattermost.rnbeta_84104.apk --scenario samples/scenarios/react-native/mattermost.yaml
+name: mattermost-connect
+steps:
+  - waitFor: { label: Connect to your server, timeoutMs: 180000 }
+    snapshot: connect
+    expect:
+      shown: [Advanced Options]
