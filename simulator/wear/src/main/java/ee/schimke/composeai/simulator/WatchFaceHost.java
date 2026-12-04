@@ -90,6 +90,12 @@ public final class WatchFaceHost {
   private Integer highlightedSlot;
   private boolean rendering;
   private boolean pendingRender;
+
+  /**
+   * {@link #bindAppSources} ran before the app's face had read its slots (they arrive with its
+   * first frame), so it runs again then.
+   */
+  private boolean autoBindPending;
   private boolean themeFromWatchface =
       !"false".equalsIgnoreCase(System.getProperty(WatchFaceDynamicColors.PROPERTY, "true"));
   private WatchFaceDynamicColors.Palette lastPalette;
@@ -201,7 +207,13 @@ public final class WatchFaceHost {
    * first; on the app's face, the first free slot that takes one of its types.
    */
   void bindAppSources() {
+    autoBindPending = false;
     if (!WearSurfaces.autoSurfaces() || !sources.isEmpty() || !fakeOnWireFace.isEmpty()) return;
+    if (hosting() && activeSlots().isEmpty()) {
+      // The face is still being created on its worker; its slots come with the first frame.
+      autoBindPending = true;
+      return;
+    }
     Set<Integer> used = new LinkedHashSet<>();
     int next = 0;
     List<ComponentName> appSources = services(ComplicationSourceClient.UPDATE_ACTION);
@@ -1329,6 +1341,7 @@ public final class WatchFaceHost {
 
   private void onFrameRendered(String componentId, int frameCount, Bitmap frame, String failure) {
     rendering = false;
+    if (autoBindPending && failure == null && !activeSlots().isEmpty()) bindAppSources();
     if (failure != null) {
       pendingRender = false;
       boolean first = error == null;
@@ -1435,6 +1448,7 @@ public final class WatchFaceHost {
       }
     }
     fakeOnWireFace.clear();
+    autoBindPending = false;
     if (face != null) {
       face.release();
       face = null;
