@@ -1,0 +1,294 @@
+package ee.schimke.composeai.simulator.service
+
+import com.microsoft.playwright.Browser
+import com.microsoft.playwright.BrowserType
+import com.microsoft.playwright.Page
+import com.microsoft.playwright.Playwright
+import com.microsoft.playwright.options.ScreenshotAnimations
+import com.microsoft.playwright.options.ScreenshotCaret
+import com.microsoft.playwright.options.WaitForSelectorState
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import java.awt.BasicStroke
+import java.awt.Color
+import java.awt.Font
+import java.awt.RenderingHints
+import java.awt.geom.Ellipse2D
+import java.awt.geom.RoundRectangle2D
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Path
+import java.util.Base64
+import javax.imageio.ImageIO
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.io.TempDir
+
+/**
+ * The simulator's pages as a browser draws them: a walk through the index and the viewer (start
+ * screen, display picked, booting, live, a watch added) on [FakeSimulatorRuntime], a PNG of each
+ * state in `web.previews.out` with an `index.json` naming them. `.github/workflows/web-preview.yml`
+ * posts the ones a pull request changes, before and after.
+ *
+ * Run with `./gradlew :simulator-service:webPreviews`; it needs Chromium (Playwright's, at the
+ * version `gradle/libs.versions.toml` pins). Each state is reached by waiting for what the page
+ * shows, not for time, so the same code draws the same pixels.
+ */
+@Tag("web-previews")
+class WebPreviewShots {
+  @TempDir lateinit var dir: Path
+
+  @Serializable data class Shot(val id: String, val title: String)
+
+  private val runtime = FakeSimulatorRuntime().apply { screens = ::screen }
+  private val shots = mutableListOf<Shot>()
+  private val errors = mutableListOf<String>()
+
+  @Test
+  fun `walk the pages`() {
+    val out =
+      File(
+        System.getProperty("web.previews.out") ?: error("run me as :simulator-service:webPreviews"),
+      )
+    out.deleteRecursively()
+    out.mkdirs()
+    val registry = SimulatorAppRegistry(File(dir.toFile(), "apps"), onLog = {})
+    val startupShots =
+      SimulatorStartupShots(File(dir.toFile(), "shots"), clock = { 0L }, onLog = {})
+    val sim =
+      ServeSimulator(
+        registry = registry,
+        sessions =
+          SimulatorSessions(
+            registry,
+            runtime,
+            capacity = SimulatorSessions.Capacity(memoryBudgetMb = 100_000, maxConcurrentBoots = 4),
+            frameIntervalMillis = 50,
+            onLog = {},
+          ),
+        embedTokens = SimulatorEmbedTokens("k".repeat(32).toByteArray()),
+        startupShots = startupShots,
+      )
+    registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk())
+    registry.installApk("demo", SimulatorDevice.WATCH, SimulatorFixtures.watchApk())
+    registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))
+    for (device in SimulatorDevice.entries) {
+      startupShots.store("demo", null, frame(device, splash(device)))
+    }
+    val engine =
+      embeddedServer(CIO, host = "127.0.0.1", port = 0) {
+        install(WebSockets)
+        routing {
+          installSimulatorRoutes(
+            sim,
+            isOperator = { it.request.headers[SIMULATOR_ADMIN_HEADER] == TOKEN },
+            signedInActor = { null },
+            enabled = true,
+          )
+        }
+      }
+    engine.start(wait = false)
+    val port = runBlocking { engine.engine.resolvedConnectors().first().port }
+    try {
+      Playwright.create().use { pw ->
+        val browser =
+          pw
+            .chromium()
+            .launch(
+              // Without a library path the build's JVM was given: Playwright's Chromium brings
+              // its own, and another glib or libmount stops it starting.
+              BrowserType.LaunchOptions().setEnv(System.getenv() - "LD_LIBRARY_PATH"),
+            )
+        walk(browser, "http://127.0.0.1:$port", out)
+        browser.close()
+      }
+    } finally {
+      sim.close()
+      engine.stop(100, 500)
+    }
+    File(out, "index.json")
+      .writeText(Json { prettyPrint = true }.encodeToString(shots.toList()) + "\n")
+    assertTrue(errors.isEmpty(), "the pages reported errors: $errors")
+  }
+
+  private fun walk(browser: Browser, base: String, out: File) {
+    val context =
+      browser.newContext(
+        Browser.NewContextOptions()
+          .setViewportSize(1100, 820)
+          .setDeviceScaleFactor(2.0)
+          .setExtraHTTPHeaders(mapOf(SIMULATOR_ADMIN_HEADER to TOKEN))
+          .setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE),
+      )
+    val page = context.newPage()
+    // The cards count seconds since a start: frozen, so each run draws the same "0 s".
+    page.clock().setFixedTime(FIXED_TIME)
+    page.onPageError { errors += "${page.url()}: $it" }
+    page.onConsoleMessage { if (it.type() == "error") errors += "${page.url()}: ${it.text()}" }
+    fun shot(id: String, title: String) {
+      page.waitForLoadState()
+      page.screenshot(
+        Page.ScreenshotOptions()
+          .setPath(File(out, "$id.png").toPath())
+          .setFullPage(true)
+          .setAnimations(ScreenshotAnimations.DISABLED)
+          .setCaret(ScreenshotCaret.HIDE)
+          // Counted down from the server's own clock: a box, so it draws the same each run.
+          .setMask(listOf(page.locator("#sim-remaining"))),
+      )
+      shots += Shot(id, title)
+    }
+    fun await(selector: String) {
+      try {
+        page.waitForSelector(
+          selector,
+          Page.WaitForSelectorOptions().setState(WaitForSelectorState.VISIBLE).setTimeout(15_000.0),
+        )
+      } catch (e: com.microsoft.playwright.PlaywrightException) {
+        // What the page showed instead, to see why.
+        page.screenshot(
+          Page.ScreenshotOptions().setPath(File(out, "failed.png").toPath()).setFullPage(true),
+        )
+        throw AssertionError("never showed $selector: ${page.innerText("body").take(600)}", e)
+      }
+    }
+    fun ready(device: SimulatorDevice) =
+      runtime.processes.last().emit(device, buildJsonObject { put("event", "ready") })
+
+    page.navigate("$base/")
+    await("text=Demo")
+    shot("index", "Index: the apps an operator can start")
+
+    page.navigate("$base/simulator/demo")
+    await(".device.pending.phone button.go")
+    shot("viewer-start", "Viewer: the phone, not yet started")
+
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
+    shot("viewer-start-foldable", "Viewer: the phone switched to a foldable before it starts")
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "phone")
+
+    runtime.bootEvents = false
+    page.click(".device.pending.phone button.go")
+    await(".device.pending.phone .status:has-text(\"Starting the simulator\")")
+    shot("viewer-booting", "Viewer: the phone starting")
+
+    ready(SimulatorDevice.PHONE)
+    await(".device.live.phone")
+    page.waitForTimeout(500.0)
+    shot("viewer-live", "Viewer: the phone running")
+
+    page.selectOption("#sim-add select.add", "watch-small")
+    await(".device.pending.watch .status:has-text(\"Booting the watch\")")
+    shot("viewer-watch-starting", "Viewer: a small watch added to the running phone, booting")
+
+    ready(SimulatorDevice.WATCH)
+    await(".device.live.watch")
+    page.waitForTimeout(500.0)
+    shot("viewer-paired-live", "Viewer: phone and watch running, paired")
+
+    runtime.bootEvents = true
+    page.navigate("$base/simulator/demo?mode=paired")
+    await(".device.pending.watch button.dismiss")
+    shot("viewer-paired-start", "Viewer: a paired app's phone and watch, not yet started")
+
+    page.click(".device.pending.watch button.dismiss")
+    await("#sim-add")
+    shot("viewer-paired-dismissed", "Viewer: the watch dismissed, to add later")
+    context.close()
+  }
+
+  private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
+    val image = ImageIO.read(png.inputStream())
+    return SimulatorSessions.Frame(
+      device,
+      seq = 1,
+      pngBase64 = Base64.getEncoder().encodeToString(png),
+      widthPx = image.width,
+      heightPx = image.height,
+      digest = device.id,
+      takenAtMillis = 0,
+    )
+  }
+
+  /** The app's first screen on [device], as its startup shot. */
+  private fun splash(device: SimulatorDevice): ByteArray =
+    draw(device) { g, w, h ->
+      g.color = ACCENT
+      g.fillRect(0, 0, w, h)
+      val r = w / 5
+      g.color = Color.WHITE
+      g.fill(Ellipse2D.Double(w / 2.0 - r, h / 2.0 - r * 1.4, 2.0 * r, 2.0 * r))
+      g.font = Font(Font.SANS_SERIF, Font.BOLD, w / 12)
+      centered(g, "Demo", w, (h / 2 + r * 1.2).toInt())
+    }
+
+  /** The app running on [device]. */
+  private fun screen(device: SimulatorDevice): ByteArray =
+    draw(device) { g, w, h ->
+      g.color = Color(0xF7, 0xF2, 0xFA)
+      g.fillRect(0, 0, w, h)
+      if (device == SimulatorDevice.WATCH) {
+        g.color = Color(0x10, 0x10, 0x14)
+        g.fillRect(0, 0, w, h)
+        g.color = ACCENT
+        g.stroke = BasicStroke(w / 30f)
+        g.draw(Ellipse2D.Double(w * 0.08, h * 0.08, w * 0.84, h * 0.84))
+        g.color = Color.WHITE
+        g.font = Font(Font.SANS_SERIF, Font.BOLD, w / 6)
+        centered(g, "10:09", w, h / 2)
+        g.font = Font(Font.SANS_SERIF, Font.PLAIN, w / 16)
+        centered(g, "4 tasks today", w, h / 2 + w / 8)
+        return@draw
+      }
+      g.color = ACCENT
+      g.fillRect(0, 0, w, h / 9)
+      g.color = Color.WHITE
+      g.font = Font(Font.SANS_SERIF, Font.BOLD, w / 16)
+      g.drawString("Demo", w / 20, h / 15)
+      g.font = Font(Font.SANS_SERIF, Font.PLAIN, w / 24)
+      listOf("Buy milk", "Call the bank", "Book a table", "Water the plants").forEachIndexed { i, s
+        ->
+        val y = h / 9 + w / 20 + i * (w / 5)
+        g.color = Color.WHITE
+        g.fill(RoundRectangle2D.Double(w / 20.0, y.toDouble(), w * 0.9, w / 6.0, 24.0, 24.0))
+        g.color = Color(0x1D, 0x1B, 0x20)
+        g.drawString(s, w / 10, y + w / 10)
+      }
+      g.color = ACCENT
+      g.fill(Ellipse2D.Double(w * 0.78, h * 0.86, w * 0.16, w * 0.16))
+    }
+
+  private fun draw(
+    device: SimulatorDevice,
+    paint: (java.awt.Graphics2D, Int, Int) -> Unit,
+  ): ByteArray {
+    val (w, h) = if (device == SimulatorDevice.WATCH) 454 to 454 else 540 to 960
+    val image = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
+    val g = image.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+    paint(g, w, h)
+    g.dispose()
+    return ByteArrayOutputStream().also { ImageIO.write(image, "png", it) }.toByteArray()
+  }
+
+  private fun centered(g: java.awt.Graphics2D, text: String, w: Int, y: Int) {
+    g.drawString(text, (w - g.fontMetrics.stringWidth(text)) / 2, y)
+  }
+
+  private companion object {
+    const val TOKEN = "web-previews"
+    const val FIXED_TIME = 1_767_225_600_000L // 2026-01-01T00:00:00Z
+    val ACCENT = Color(0x67, 0x50, 0xA4)
+  }
+}

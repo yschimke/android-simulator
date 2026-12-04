@@ -101,6 +101,8 @@ internal class FakeSimulatorRuntime(
   var levels: List<Int> = listOf(36, 35, 34)
   /** Why a deferred device fails to start, or null to start it. */
   @Volatile var deviceStartFailure: String? = null
+  /** Each device's screen as PNG bytes, in place of the one-pixel PNG. */
+  @Volatile var screens: ((SimulatorDevice) -> ByteArray)? = null
   /** Commands the simulator refuses, by name, with its message. */
   val failing = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -141,7 +143,10 @@ internal class FakeSimulatorRuntime(
       return when (cmd) {
         "screenshot" ->
           buildJsonObject {
-            put("png", Base64.getEncoder().encodeToString(SimulatorFixtures.PNG))
+            put(
+              "png",
+              Base64.getEncoder().encodeToString(screens?.invoke(device) ?: SimulatorFixtures.PNG),
+            )
             put("width", if (device == SimulatorDevice.WATCH) 454 else 540)
             put("height", if (device == SimulatorDevice.WATCH) 454 else 960)
             put("path", "/srv/simulator/state/shot.png")
