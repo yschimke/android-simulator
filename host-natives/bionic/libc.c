@@ -172,6 +172,20 @@ void bionic___assert2(const char* file, int line, const char* fn, const char* ms
 void bionic_android_set_abort_message(const char* msg) EXPORT(android_set_abort_message);
 void bionic_android_set_abort_message(const char* msg) { bionic_fprintf(stderr, "abort message: %s\n", msg); }
 
+/*
+ * Static destructors are never registered. glibc would run them at the JVM's exit, on a thread
+ * the JVM has not attached (its VM thread), and fbjni's destructors then abort the process
+ * ("Unable to retrieve jni environment"). An Android app's process is killed, not exited, so its
+ * libraries do not count on them.
+ */
+int bionic___cxa_atexit(void (*fn)(void*), void* arg, void* dso) EXPORT(__cxa_atexit);
+int bionic___cxa_atexit(void (*fn)(void*), void* arg, void* dso) {
+  (void)fn;
+  (void)arg;
+  (void)dso;
+  return 0;
+}
+
 /* No system properties: every one reads as unset, as an unknown one does on a device. */
 int bionic___system_property_get(const char* name, char* value) EXPORT(__system_property_get);
 int bionic___system_property_get(const char* name, char* value) {
