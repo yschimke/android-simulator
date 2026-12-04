@@ -98,6 +98,9 @@ jobs:
       - name: Test the Python client
         run: python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
 
+      - name: Test the web previews' comment
+        run: python3 -m unittest discover -s .github/web-preview -p 'test_*.py'
+
       - name: Check the shared fixtures against the state schema
         run: |
           python3 -m pip install --user --break-system-packages jsonschema pyyaml

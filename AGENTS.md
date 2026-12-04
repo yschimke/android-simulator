@@ -38,6 +38,15 @@ python3 -m unittest discover -s clients/python/tests -p 'test_*.py'
 python3 -m unittest discover -s fixtures -p 'test_*.py'   # needs PyYAML and jsonschema
 ```
 
+PRs that touch the service's pages or the desktop windows get a `UI previews` comment
+(`.github/workflows/web-preview.yml`): each state the PR changes, before and after. To render them
+locally (`build/web-previews`, `build/desktop-previews`):
+
+```sh
+./gradlew :simulator-service:webPreviews                 # needs Playwright's Chromium
+xvfb-run -a ./gradlew :simulator-cli:desktopPreviews     # needs a display
+```
+
 ## Releasing
 
 `release-please` cuts a draft release from the PR titles; `release.yml` builds and attaches

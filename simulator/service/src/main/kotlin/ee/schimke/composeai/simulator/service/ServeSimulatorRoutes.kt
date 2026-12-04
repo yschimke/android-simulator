@@ -1410,9 +1410,15 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
               (!stage.holdsMemory || stage.booting || session.startingDevices.isNotEmpty()) &&
                 tickStart - sentAt >= 1_000
           ) {
-            lastLane = session.laneVersion.get()
             send(Frame.Text(stageMessage(sessions, session, tickStart)))
-            if (stage == SimulatorStage.LIVE && lastStage != SimulatorStage.PAUSED) {
+            // The lane only when the session comes up: a progress tick while a device starts
+            // would rebuild the screens of those running.
+            if (
+              stage != lastStage &&
+                stage == SimulatorStage.LIVE &&
+                lastStage != SimulatorStage.PAUSED
+            ) {
+              lastLane = session.laneVersion.get()
               send(Frame.Text(laneMessage(session)))
               wantFrame.set(true)
               audioWake.trySend(Unit)
