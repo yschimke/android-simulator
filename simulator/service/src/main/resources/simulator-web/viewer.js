@@ -408,6 +408,8 @@
     const sel = $('sim-version'); const was = sel.value; sel.innerHTML = '';
     const option = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); };
     versions.forEach((v, i) => option(sel, v, i ? v : v + ' (latest)'));
+    // An app of uploaded APKs has no releases: what it runs is its current upload.
+    if (!versions.length && versionMenu.builds.length) option(sel, '', 'Current upload');
     if (versionMenu.builds.length) {
       const group = document.createElement('optgroup'); group.label = 'Pull requests';
       versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : 'Build') + (b.sha ? ' (' + b.sha + ')' : '')));
@@ -424,7 +426,7 @@
       const b = versionMenu.builds.find((x) => 'build:' + x.buildId === v);
       if (b && b.buildId !== thisBuild) location.assign(b.path);
     } else if (thisBuild && versionMenu.appId) {
-      location.assign('/simulator/' + encodeURIComponent(versionMenu.appId) + '?version=' + encodeURIComponent(v));
+      location.assign('/simulator/' + encodeURIComponent(versionMenu.appId) + (v ? '?version=' + encodeURIComponent(v) : ''));
     }
   });
   // The version the start asks for: none on a build's page, which runs that build.

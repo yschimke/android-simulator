@@ -3,12 +3,14 @@ package ee.schimke.composeai.simulator.service
 import java.lang.management.ManagementFactory
 import kotlinx.serialization.Serializable
 
-/** This service's own build: its version, from the jar's manifest, and when it started. */
+/** This service's own build: its version, from the jar's manifest, and how long it has run. */
 internal object SimulatorServiceInfo {
   /** The release this service was built as, or `dev` when run from classes (tests, IDE). */
   val version: String = SimulatorServiceInfo::class.java.`package`?.implementationVersion ?: "dev"
 
-  val startedAtEpochMillis: Long = System.currentTimeMillis()
+  /** How long this JVM has run, from its start rather than from this object's first use. */
+  val uptimeSeconds: Long
+    get() = ManagementFactory.getRuntimeMXBean().uptime / 1000
 
   /** The release's page on GitHub; null for a snapshot or a local build. */
   val releaseUrl: String? =

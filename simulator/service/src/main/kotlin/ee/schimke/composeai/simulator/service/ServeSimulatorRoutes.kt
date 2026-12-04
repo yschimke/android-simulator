@@ -671,8 +671,7 @@ internal fun Route.installSimulatorRoutes(
           simulatorStatus.available -> "ok"
           else -> "degraded"
         },
-      uptimeSeconds =
-        (System.currentTimeMillis() - SimulatorServiceInfo.startedAtEpochMillis) / 1000,
+      uptimeSeconds = SimulatorServiceInfo.uptimeSeconds,
       simulator = simulatorStatus,
       sessions =
         SimulatorStage.entries
