@@ -584,14 +584,14 @@ body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!importa
 
 /**
  * The viewer's script. Vanilla and inline: the embed's CSP allows this origin's script only, and
- * nothing here needs a bundle. Two constants joined when first used ([SIMULATOR_JS_START], then
- * [SIMULATOR_JS_REST], one function's body split at a line): a class file holds a string constant
- * of at most 64 KiB, and the compiler folds constants joined with `+` back into one.
+ * nothing here needs a bundle. Two constants joined at run time ([SIMULATOR_JS_START], then
+ * [SIMULATOR_JS_CONTROLS], one function's body split at a line): a class file holds a string
+ * constant of at most 64 KiB, and the compiler folds constants joined with `+` back into one.
  */
-private val SIMULATOR_JS: String by lazy {
-  listOf(SIMULATOR_JS_START, SIMULATOR_JS_REST).joinToString("")
-}
+private val SIMULATOR_JS: String =
+  listOf(SIMULATOR_JS_START, SIMULATOR_JS_CONTROLS).joinToString("")
 
+/** The viewer's script up to its control panels. */
 private const val SIMULATOR_JS_START =
   """
 (() => {
@@ -1215,10 +1215,9 @@ private const val SIMULATOR_JS_START =
 
 """
 
-/** The rest of [SIMULATOR_JS]: control panels, device screens and input, onwards. */
-private const val SIMULATOR_JS_REST =
-  """
-  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
+/** The rest of the viewer's script, from its control panels on. */
+private const val SIMULATOR_JS_CONTROLS =
+  """  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
   // Services' steps or the device's location. On the page are the panels the app is using (each
   // opens by itself when the app starts using it), those it has used this session, and those the
   // person added from the menu; the menu lists the rest. Added panels are kept for the app in this
