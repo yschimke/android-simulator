@@ -121,6 +121,40 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `the watch's carousel takes tiles and widgets by component`() {
+    val add =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"tiles","op":"add","component":"com.example/.media.MediaTileService"}""",
+          watch,
+        ),
+      )
+    assertEquals(
+      obj("""{"cmd":"tiles","op":"add","component":"com.example/.media.MediaTileService"}"""),
+      add.command,
+    )
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"tiles","op":"remove","component":"MediaTileService"}""", watch),
+    )
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"tiles","op":"show","component":"com.example.Outer${'$'}Tile"}""", watch),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"tiles","op":"add","component":"com.example/../../etc"}""", watch),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"tiles","op":"add","component":"a b"}""", watch),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"tiles","op":"add","component":"${"a".repeat(301)}"}""", watch),
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"tiles","op":"clear"}""", watch))
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"tiles","op":"add","component":"com.example/.T"}""", phone),
+    )
+  }
+
+  @Test
   fun `start activity keeps only the intent's plain fields`() {
     val d =
       assertIs<Decision.Allowed>(
