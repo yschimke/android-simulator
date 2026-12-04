@@ -169,11 +169,13 @@ internal fun simulatorIndexBody(
 
 /**
  * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
- * known repository last under "Other apps". Each repository starts collapsed to one row of its
- * apps' startup screens ([shots]: when each device's was taken, by app id); expanding it shows each
- * app's launch buttons and details. Repositories and apps can be starred; the visitor's stars and
- * which repositories are open are kept in this browser (`localStorage`). Starred repositories go
- * first, and starred apps also appear in a "Favourite apps" row at the top.
+ * known repository last under "Other apps". The repositories flow as cards, each as wide as its
+ * apps, so repositories of one app share a line. Each starts collapsed to one row of its apps'
+ * startup screens ([shots]: when each device's was taken, by app id); expanding it shows each app's
+ * launch buttons and details. Repositories and apps can be starred; the visitor's stars and which
+ * repositories are open are kept in this browser (`localStorage`). Starred repositories go first,
+ * and starred apps also appear in a "Favourite apps" card at the top. An expanded repository takes
+ * a whole line.
  */
 private fun simulatorRepoGroups(
   apps: List<SimulatorAppSummaryV1>,
@@ -195,17 +197,26 @@ private fun simulatorRepoGroups(
   val sections =
     sorted.joinToString("") { (key, g) ->
       val count = g.apps.size + g.builds.size
+      val countNote = if (count > 1) """ <span class="muted">$count apps</span>""" else ""
       val title =
-        if (g.name == null) "Other apps"
-        else """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a>"""
+        if (g.name == null) {
+          """<span class="title"><span class="rname">Other apps</span>$countNote</span>"""
+        } else {
+          val owner = g.name.substringBefore('/', "")
+          val repo = g.name.substringAfter('/')
+          val ownerLine =
+            if (owner.isEmpty()) "" else """<span class="owner">${html(owner)}/</span>"""
+          """<span class="title"><a href="https://github.com/${html(g.name)}" title="${html(g.name)}">""" +
+            """$ownerLine<span class="rname">${html(repo)}</span></a>$countNote</span>"""
+        }
       val star =
         if (g.name == null) ""
         else
           """<button class="fav" type="button" aria-pressed="false" """ +
             """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>"""
       val heading =
-        """<h2>$star$title<span class="muted">$count ${if (count == 1) "app" else "apps"}</span>""" +
-          """<button class="toggle" type="button" aria-expanded="false">Details</button></h2>"""
+        """<h2>$star$title<button class="toggle" type="button" aria-expanded="false" """ +
+          """aria-label="Details" title="Details">▾</button></h2>"""
       val tiles =
         g.apps.joinToString("") { simulatorAppTile(it, shots[it.appId].orEmpty()) } +
           g.builds.joinToString("", transform = ::simulatorBuildTile)
@@ -217,7 +228,7 @@ private fun simulatorRepoGroups(
     }
   val favourites =
     """<section class="repo favs" id="sim-fav-apps" hidden><h2><span class="star">★</span>""" +
-      """Favourite apps</h2><ul class="strip"></ul></section>"""
+      """<span class="title"><span class="rname">Favourite apps</span></span></h2><ul class="strip"></ul></section>"""
   return """<div id="sim-repos">$favourites$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
 }
 
@@ -369,7 +380,8 @@ private const val SIMULATOR_FAVOURITES_JS =
       s.querySelector('ul.strip').hidden = expanded;
       const t = s.querySelector('button.toggle');
       t.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      t.textContent = expanded ? 'Collapse' : 'Details';
+      t.textContent = expanded ? '▴' : '▾';
+      t.title = expanded ? 'Collapse' : 'Details'; t.setAttribute('aria-label', t.title);
     });
     root.querySelectorAll('button.app-fav').forEach((b) => star(b, appFavs.includes(b.dataset.app)));
     const rank = (s) => { const i = favs.indexOf(s.dataset.repo); return i < 0 ? favs.length + sections.indexOf(s) : i; };
@@ -509,10 +521,19 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 a{color:var(--accent)}
 a.button{display:inline-block;text-decoration:none;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 12px}
 a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.repo{margin-bottom:18px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
-.repo h2 a{color:var(--fg);text-decoration:none}.repo h2 a:hover{color:var(--accent)}
-.repo h2 .toggle{margin-left:auto;font-size:12px;padding:3px 10px}
+/* The index flows: each repository is a card as wide as its row of apps (up to the page), so repositories of one app share a line; an open one takes a whole line. */
+#sim-repos{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.repo{flex:0 1 auto;min-width:0;max-width:100%;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:8px 10px 4px}
+.repo.open{flex-basis:100%;background:none;border-color:transparent;padding:0}
+/* The heading never widens its card (width:0;min-width:100%): the row of apps sets the width, and a long name wraps. */
+.repo h2{display:flex;align-items:flex-start;gap:6px;font-size:14px;margin:0 0 8px;width:0;min-width:100%}
+.repo h2 .title{flex:1;min-width:0;line-height:1.25;overflow-wrap:anywhere}
+.repo h2 .title a{color:var(--fg);text-decoration:none}.repo h2 .title a:hover{color:var(--accent)}
+.repo h2 .title .muted{font-weight:400}
+.repo h2 .owner{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.repo h2 .toggle{flex:none;font-size:12px;line-height:1;padding:3px 7px;color:var(--muted)}
 .repo h2 .star{color:#e8a400;font-size:18px;line-height:1}
+.repo h2 button.fav{margin-top:1px}
 button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
 button.fav[aria-pressed=true]{color:#e8a400}
 .strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;gap:12px;overflow-x:auto}
