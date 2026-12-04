@@ -2696,17 +2696,19 @@ actions are offered, not its `WearableExtender` ones. Commands:
 | --- | --- | --- |
 | `notifications` | `op`? (`open` / `close` / `clear`) | opens or closes the shade, or clears every dismissible notification the shade shows (not those it hides); without `op`, the list ([Wear system UI](#wear-system-ui)) |
 | `notification` | `key`, `op`: `expand` / `collapse`, or the Wear ops | expands or collapses one in the shade |
-| `quickSettings` | `wifi`?, `data`?, `airplane`? | switches those radios, opens the shade, and returns the battery, radios and default network |
+| `quickSettings` | `wifi`?, `data`?, `airplane`? | switches those radios, opens the shade with quick settings expanded (the brightness slider over the tiles, no notifications), and returns the battery, radios and default network |
 | `statusBar` | | `surface`, and the bar: `visible`, `heightPx`, `time`, `notifications` (keys, in the bar's order), `wifi`, `cellular`, `airplane`, `battery`, `charging`, `darkIcons`, `background`; `shade`, `headsUp` |
 
 `info`'s `surface` is `notificationShade` while the shade is open, and a `surface` event follows it
 opening and closing; a `headsUp` event names the key a card shows. The views carry ids for `find`
 and `tap`: `status_bar` (its description reads out the clock, notifications, radios and battery),
 `notification_shade`, `shade_clock`, `qs_wifi`, `qs_data`, `qs_airplane`, `qs_battery`,
+`qs_brightness` (expanded quick settings only),
 `notification_card` (description: the key), `notification_expand` (the key),
 `notification_action` (`<key>/<index>`, with the button's text), `notification_reply`
 (`<key>/<index>/<choice>`), `notification_reply_text` and `notification_reply_send`
-(`<key>/<index>`), `notifications_clear_all`, `notifications_empty` and `heads_up`. The sample app
+(`<key>/<index>`), `notifications_manage` (opens Settings' notifications page),
+`notifications_clear_all`, `notifications_empty` and `heads_up`. The sample app
 posts a set to try it with:
 
 ```
@@ -5073,7 +5075,9 @@ picker (`GoogleAccountPickerActivity`) is one.
 A plugin can also give people controls for the state it simulates: a fitness SDK's step count, a
 sensor's reading, a fake server's mode. Implement `ControlPanel` and register it from
 `onSessionStart`; sim.coo.ee shows it under the device and the desktop simulator in its Controls
-window (View › Controls). Each panel is a Remote Compose document, written by default from the
+window (View › Controls). On sim.coo.ee the panels the app is using, and those it has used this
+session, are on the page; an **Add a control panel** menu lists the rest, and a panel added from it
+stays (for that app, in that browser) until its × takes it off. Each panel is a Remote Compose document, written by default from the
 panel's controls, so a plugin writes no UI:
 
 ```java

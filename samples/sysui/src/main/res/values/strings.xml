@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="today_description">Today\'s next task and how many are left</string>
+  <string name="list_description">Your tasks, ticked off from the home screen</string>
+  <string name="progress_description">How far through the week you are</string>
+  <string name="shortcut_new">New task</string>
+  <string name="shortcut_search">Search tasks</string>
+</resources>

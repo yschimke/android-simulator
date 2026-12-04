@@ -189,7 +189,12 @@ class Simulator:
         assert self.process.stdin is not None
         self.process.stdin.write(json.dumps({"id": request_id, "cmd": cmd, **fields}) + "\n")
         self.process.stdin.flush()
-        reply = self.wait_for(lambda o: o.get("id") == request_id, timeout, f"the reply to {cmd}")
+        # Events carry fields of their own (a notification's `id`): only a reply has no `event`.
+        reply = self.wait_for(
+            lambda o: "event" not in o and o.get("id") == request_id,
+            timeout,
+            f"the reply to {cmd}",
+        )
         if not reply.get("ok"):
             raise SmokeFailure(f"{cmd} failed: {reply.get('error')}")
         return reply.get("result") or {}

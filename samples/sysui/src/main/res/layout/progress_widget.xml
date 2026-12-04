@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="vertical"
+    android:padding="16dp" android:gravity="center_vertical">
+  <TextView android:id="@+id/label" android:layout_width="wrap_content"
+      android:layout_height="wrap_content" android:text="This week: 4 of 7 days" android:textColor="@color/on_surface" android:textSize="14sp" />
+  <ProgressBar android:id="@+id/progress" style="@android:style/Widget.Material.ProgressBar.Horizontal"
+      android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:layout_marginTop="8dp" android:max="7" android:progress="4" android:progressTint="@color/accent" />
+</LinearLayout>

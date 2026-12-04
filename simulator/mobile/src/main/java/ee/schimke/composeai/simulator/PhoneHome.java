@@ -173,6 +173,9 @@ public class PhoneHome extends Activity {
           icon.icon.getConstantState() != null
               ? icon.icon.getConstantState().newDrawable().mutate()
               : icon.icon;
+      if (drawable instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+        drawable = new CircleIcon(drawable);
+      }
       drawable.setBounds(0, 0, dp(48), dp(48));
       view.setCompoundDrawables(null, drawable, null, null);
     }
@@ -191,6 +194,37 @@ public class PhoneHome extends Activity {
           return true;
         });
     return view;
+  }
+
+  /**
+   * An adaptive icon in the circle Pixel's launcher masks it to by default, where the framework's
+   * own mask would leave it a rounded square.
+   */
+  static final class CircleIcon extends android.graphics.drawable.DrawableWrapper {
+    private final android.graphics.Path clip = new android.graphics.Path();
+
+    CircleIcon(Drawable icon) {
+      super(icon);
+    }
+
+    @Override
+    protected void onBoundsChange(android.graphics.Rect bounds) {
+      super.onBoundsChange(bounds);
+      clip.reset();
+      clip.addCircle(
+          bounds.exactCenterX(),
+          bounds.exactCenterY(),
+          Math.min(bounds.width(), bounds.height()) / 2f,
+          android.graphics.Path.Direction.CW);
+    }
+
+    @Override
+    public void draw(android.graphics.Canvas canvas) {
+      int save = canvas.save();
+      canvas.clipPath(clip);
+      super.draw(canvas);
+      canvas.restoreToCount(save);
+    }
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -236,31 +270,37 @@ public class PhoneHome extends Activity {
     resizing = null;
   }
 
+  /**
+   * The app drawer, as Pixel's launcher shows it: an opaque sheet with a search pill on top and the
+   * apps in fixed columns from the start edge, so a short last row is not centred.
+   */
   private View drawer() {
     FrameLayout sheet = new FrameLayout(this);
-    sheet.setBackgroundColor(0xF2202124);
+    sheet.setBackgroundColor(SHEET_COLOR);
     sheet.setClickable(true);
     simId(sheet, "drawer");
     LinearLayout list = new LinearLayout(this);
     list.setOrientation(LinearLayout.VERTICAL);
-    list.setPadding(dp(8), dp(40), dp(8), dp(16));
-    TextView title = text(this, "Apps", 22, Color.WHITE);
-    title.setPadding(dp(8), 0, 0, dp(16));
-    list.addView(title);
+    list.setPadding(dp(8), dp(48), dp(8), dp(16));
+    TextView search = text(this, "Search apps", 16, 0xFFC4C7C5);
+    search.setGravity(Gravity.CENTER_VERTICAL);
+    search.setPadding(dp(20), 0, dp(20), 0);
+    search.setContentDescription("Apps");
+    search.setBackground(rounded(0xFF303034, 28));
+    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(56));
+    slp.setMargins(dp(8), 0, dp(8), dp(24));
+    list.addView(search, slp);
     LauncherGrid grid = home.grid();
     LinearLayout row = null;
     int i = 0;
     for (android.content.pm.ResolveInfo info : home.deviceLaunchables()) {
       if (i % grid.columns == 0) {
         row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_HORIZONTAL);
-        list.addView(row);
+        row.setWeightSum(grid.columns);
+        list.addView(row, new LinearLayout.LayoutParams(-1, -2));
       }
       HomeScreen.Icon icon = home.iconOf(info);
-      LinearLayout.LayoutParams lp =
-          new LinearLayout.LayoutParams(dp(LauncherGrid.CELL_DP), dp(LauncherGrid.CELL_DP + 16));
-      lp.leftMargin = dp(LauncherGrid.GAP_DP / 2f);
-      lp.rightMargin = dp(LauncherGrid.GAP_DP / 2f);
+      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(LauncherGrid.CELL_DP + 16), 1);
       row.addView(iconView(icon, true), lp);
       i++;
     }
@@ -268,6 +308,16 @@ public class PhoneHome extends Activity {
     scroll.addView(list);
     sheet.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
     return sheet;
+  }
+
+  /** The drawer's and widget picker's sheet: Material 3's dark surface, opaque as on a device. */
+  static final int SHEET_COLOR = 0xFF1B1B1F;
+
+  private GradientDrawable rounded(int color, float radiusDp) {
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(color);
+    d.setCornerRadius(dp(radiusDp));
+    return d;
   }
 
   /**

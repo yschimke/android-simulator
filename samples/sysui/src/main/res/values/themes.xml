@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Edge to edge on a light window: dark status and navigation bar icons, as an app sets them. -->
+  <style name="Theme.Tasks" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowLightStatusBar">true</item>
+    <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:colorAccent">@color/accent</item>
+  </style>
+</resources>
