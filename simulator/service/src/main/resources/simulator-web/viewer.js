@@ -680,7 +680,8 @@
   // The panels the app has used this session, by key: kept when a new lane reloads the panels (a
   // device joining), forgotten when the session ends.
   const usedPanels = new Set();
-  function controlsReset(sessionEnded) { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  let controlsGen = 0;
+  function controlsReset(sessionEnded) { controlsGen++; panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = $('sim-controls'); root.innerHTML = ''; root.hidden = true; }
   const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
   function placePanel(e) {
     const shown = onPage(e);
@@ -775,13 +776,39 @@
     })();
   }
   window.addEventListener('resize', () => panels.forEach(fit));
+  // A new lane (a paired session's watch joining, a device's commands changing as it boots) lists
+  // each device's panels again and updates the page in place: a panel still offered keeps its
+  // player and is not loaded again; only panels of a device that left, or that it no longer offers,
+  // are taken off. A newer lane's listing supersedes an older one still in flight.
+  // With several devices, each panel's summary names its device: added to panels already shown
+  // when a second device joins.
+  function labelDevice(sum, device) {
+    if (sum.querySelector('.badge.dev')) return;
+    const on = document.createElement('span'); on.className = 'badge dev'; on.textContent = device;
+    const unpin = sum.querySelector('.unpin'); sum.insertBefore(on, unpin);
+  }
+  function dropPanel(key) {
+    const e = panels.get(key); if (!e) return;
+    e.gen++;
+    try { e.player && e.player.destroy(); } catch (_) {}
+    e.det.remove(); panels.delete(key);
+  }
   async function loadControls(m) {
-    controlsReset();
-    if (!m.commands || m.commands.indexOf('controls') < 0) return;
-    for (const d of m.devices) {
-      const r = await command('controls', { op: 'list' }, d.device);
-      if (r && r.ok && r.result && Array.isArray(r.result.panels)) r.result.panels.forEach((p) => showPanel(d.device, p));
+    const gen = ++controlsGen;
+    const devices = m.commands && m.commands.indexOf('controls') >= 0 ? m.devices.map((d) => d.device) : [];
+    Array.from(panels.values()).filter((e) => devices.indexOf(e.device) < 0).forEach((e) => dropPanel(e.key));
+    if (m.devices.length > 1) panels.forEach((e) => labelDevice(e.det.querySelector('summary'), e.device));
+    for (const device of devices) {
+      const r = await command('controls', { op: 'list' }, device);
+      if (gen !== controlsGen) return;
+      if (!r || !r.ok || !r.result || !Array.isArray(r.result.panels)) continue;
+      const listed = new Set(r.result.panels.filter((p) => p && p.id).map((p) => device + '/' + p.id));
+      Array.from(panels.values()).filter((e) => e.device === device && !listed.has(e.key)).forEach((e) => dropPanel(e.key));
+      r.result.panels.forEach((p) => showPanel(device, p));
     }
+    if (gen !== controlsGen) return;
+    if (!panels.size) $('sim-controls').hidden = true;
+    controlsBar();
   }
   // Each panel is a Remote Compose document that draws the whole panel, played by rc-players'
   // TypeScript player: the plugin's own, or one written from its controls. The simulator's values
@@ -924,7 +951,7 @@
       const title = document.createElement('strong'); title.textContent = p.title || p.id;
       const badge = document.createElement('span'); badge.className = 'badge';
       sum.append(title, badge);
-      if (lane && lane.devices && lane.devices.length > 1) { const on = document.createElement('span'); on.className = 'badge'; on.textContent = device; sum.appendChild(on); }
+      if (lane && lane.devices && lane.devices.length > 1) labelDevice(sum, device);
       const unpin = document.createElement('button'); unpin.type = 'button'; unpin.className = 'unpin'; unpin.textContent = '×';
       unpin.title = 'Remove this panel'; unpin.setAttribute('aria-label', 'Remove ' + (p.title || p.id)); unpin.hidden = true;
       unpin.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); removePanel(k); });
