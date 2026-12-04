@@ -42,6 +42,16 @@ public class LibraryRelocationTest {
   @Rule public TemporaryFolder temp = new TemporaryFolder();
 
   @Test
+  public void aStringThatOnlyLooksLikeAnArrayDescriptorNamesNoClass() {
+    // A regex constant such as "[._+-]+" reached Type.getType and failed the whole relocation.
+    assertNull(LibraryRelocation.element("[._+-]+"));
+    assertNull(LibraryRelocation.element("[a-z]"));
+    assertNull(LibraryRelocation.element("[I"));
+    assertEquals("java/lang/String", LibraryRelocation.element("[Ljava/lang/String;"));
+    assertEquals("a/B", LibraryRelocation.element("a/B"));
+  }
+
+  @Test
   public void aCompatibleCopyIsLeftToTheRuntime() throws Exception {
     Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
     Path app =

@@ -221,6 +221,100 @@ public class GmsAuthTest {
     assertEquals(7, (int) delivered.get(3));
   }
 
+  private static java.util.List<String> emails(JSONObject described) throws Exception {
+    java.util.List<String> out = new java.util.ArrayList<>();
+    org.json.JSONArray accounts = described.optJSONArray("accounts");
+    for (int i = 0; accounts != null && i < accounts.length(); i++) {
+      out.add(accounts.getJSONObject(i).getString("email"));
+    }
+    return out;
+  }
+
+  @Test
+  public void accountsAreAddedSelectedAndRemoved() throws Exception {
+    JSONObject added =
+        auth.command(new JSONObject().put("action", "addAccount").put("email", "ada.lovelace@example.com"));
+    assertEquals(
+        java.util.List.of("simulator@example.com", "ada.lovelace@example.com"), emails(added));
+    JSONObject ada = added.getJSONArray("accounts").getJSONObject(1);
+    assertEquals("Ada Lovelace", ada.getString("displayName"));
+    assertEquals("sim-google-user-2", ada.getString("userId"));
+
+    // The control panel's form: an email in a field, and its empty boxes are ignored.
+    auth.command(new JSONObject().put("addAccount", "bob@example.com").put("removeAccount", ""));
+    JSONObject selected =
+        auth.command(new JSONObject().put("action", "selectAccount").put("email", "bob@example.com"));
+    assertEquals("bob@example.com", selected.getString("email"));
+    assertEquals(
+        java.util.List.of("bob@example.com", "simulator@example.com", "ada.lovelace@example.com"),
+        emails(selected));
+
+    JSONObject removed = auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    assertEquals("simulator@example.com", removed.getString("email"));
+    auth.command(new JSONObject().put("removeAccount", "simulator@example.com"));
+    JSONObject last =
+        auth.command(new JSONObject().put("action", "removeAccount").put("email", "ada.lovelace@example.com"));
+    assertFalse(last.getBoolean("signedIn"));
+
+    // Adding to a signed-out device makes it the current account.
+    JSONObject first = auth.command(new JSONObject().put("addAccount", "carol@example.com"));
+    assertTrue(first.getBoolean("signedIn"));
+    assertEquals("carol@example.com", first.getString("email"));
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void removingAnAccountTheDeviceDoesNotHaveIsAnError() throws Exception {
+    auth.command(new JSONObject().put("removeAccount", "nobody@example.com"));
+  }
+
+  @Test
+  public void theAppKeepsItsAccountWhileAnotherIsCurrentUntilItIsRemoved() throws Exception {
+    auth.command(new JSONObject().put("addAccount", "bob@example.com"));
+    JSONObject signedIn = auth.command(new JSONObject().put("appSignedIn", "bob@example.com"));
+    assertEquals("bob@example.com", signedIn.getString("appAccount"));
+
+    auth.command(new JSONObject().put("selectAccount", "simulator@example.com"));
+    GoogleSignInAccount last = (GoogleSignInAccount) GmsAuthClients.lastSignedInAccount(null, loader);
+    assertEquals("bob@example.com", last.getEmail());
+
+    auth.command(new JSONObject().put("removeAccount", "bob@example.com"));
+    assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+    assertFalse(auth.describe().getBoolean("appSignedIn"));
+  }
+
+  @Test
+  public void thePickerOffersEveryAccountAndAnAnswerPicksOne() throws Exception {
+    auth.command(
+        new JSONObject()
+            .put("picker", "ask")
+            .put(
+                "accounts",
+                new org.json.JSONArray()
+                    .put("ada@example.com")
+                    .put(new JSONObject().put("email", "bob@example.com").put("displayName", "Bob B"))));
+    auth.showPicker(null, 1, sink);
+    org.json.JSONArray offered = prompts.get(0).getJSONArray("accounts");
+    assertEquals(2, offered.length());
+    assertEquals("Bob B", offered.getJSONObject(1).getString("displayName"));
+
+    JSONObject reply = auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    assertEquals(java.util.List.of(0), delivered);
+    assertEquals("bob@example.com", reply.getString("appAccount"));
+    assertEquals("Bob B", reply.getString("displayName"));
+    assertEquals(java.util.List.of("bob@example.com", "ada@example.com"), emails(reply));
+  }
+
+  @Test
+  public void otherAccountsMoveWithTheAppsData() throws Exception {
+    auth.command(new JSONObject().put("addAccount", "bob@example.com"));
+    JSONObject saved = auth.store().save(ee.schimke.composeai.simulator.PlayServicesData.Move.CLOUD);
+    GmsAuth restored = GmsAuth.installForTest(null, queue::add);
+    restored.store().load(saved);
+    assertEquals(
+        java.util.List.of("simulator@example.com", "bob@example.com"),
+        emails(restored.describe()));
+  }
+
   @Test(expected = IllegalArgumentException.class)
   public void anAnswerWithNothingWaitingIsAnError() throws Exception {
     auth.command(new JSONObject().put("answer", "cancel"));

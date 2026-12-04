@@ -64,6 +64,7 @@ fun GoogleSignInPanelPreview() {
         "errorCode" to 0,
         "fidoAvailable" to true,
         "account" to "Ada Lovelace <ada@example.com>",
+        "accounts" to "ada@example.com, bob@example.com",
         "sms" to "waiting for an SMS",
       ),
     ),

@@ -291,6 +291,16 @@ final class SimulatorPluginHost {
     }
 
     @Override
+    public boolean startSystemScreen(
+        Activity screen, Intent request, Activity requester, int requestCode) {
+      if (navigator == null) return false;
+      // The screen runs with a copy: starting it makes its intent explicit, and the caller's
+      // result is matched to the intent as the app started it.
+      navigator.startForeign(screen, request, new Intent(request), requester, requestCode);
+      return true;
+    }
+
+    @Override
     public void addLocationObserver(Consumer<Location> observer) {
       SimulatorHooks.addLocationObserver(observer);
     }
