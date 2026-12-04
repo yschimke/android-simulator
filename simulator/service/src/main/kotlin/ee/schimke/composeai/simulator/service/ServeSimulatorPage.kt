@@ -98,6 +98,17 @@ internal fun simulatorViewerBody(
   <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
   <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
   <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
+  <details id="sim-logcat" class="logcat" hidden><summary>Logcat</summary>
+    <div class="logcat-bar">
+      <select id="sim-logcat-device" aria-label="Device"></select>
+      <select id="sim-logcat-level" aria-label="Lowest level"><option value="V">Verbose</option><option value="D" selected>Debug</option><option value="I">Info</option><option value="W">Warn</option><option value="E">Error</option></select>
+      <input id="sim-logcat-filter" type="search" placeholder="Filter tag or message" aria-label="Filter tag or message">
+      <button id="sim-logcat-pause" type="button" aria-pressed="false">Pause</button>
+      <button id="sim-logcat-clear" type="button" title="Clear what is shown">Clear</button>
+      <span id="sim-logcat-status" class="muted"></span>
+    </div>
+    <div id="sim-logcat-rows" class="logcat-rows" role="log" aria-live="off"></div>
+  </details>
   <p id="sim-message" class="message" role="status" hidden></p>
   <details id="sim-log-wrap" class="log"${if (embed) " hidden" else ""}><summary>Events</summary><ol id="sim-log"></ol></details>
 </main>

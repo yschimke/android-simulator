@@ -150,3 +150,9 @@ body:has(.sim.embed) .sim-footer,body.fs .sim-footer{display:none}
 .status .stat .key{color:var(--muted);font-size:12px}.status .stat .val{font-size:15px;margin-top:2px}
 .status .meter{height:6px;border-radius:3px;background:var(--edge);margin-top:8px;overflow:hidden}
 .status .meter span{display:block;height:100%;background:var(--accent)}
+/* Logcat: the operator's view of each device's log. */
+.logcat{margin-top:12px}.logcat summary{cursor:pointer;font-weight:600}
+.logcat-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.logcat-bar input{font:inherit;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 10px;min-width:200px;flex:1}
+.logcat-rows{max-height:360px;overflow:auto;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:6px 10px}
+.logcat-rows .l-V,.logcat-rows .l-D{color:var(--muted)}.logcat-rows .l-W{color:#b06000}.logcat-rows .l-E,.logcat-rows .l-F{color:#d93025}
