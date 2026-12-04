@@ -1,6 +1,6 @@
 // An app with what a phone's system UI shows of an app: home-screen widgets (a small one, a list,
 // a resizable one with a preview), static and dynamic shortcuts, and notifications of each style.
-// `.github/scripts/sysui_shots.py` drives it through every system UI state for the screenshots that
+// `.github/sysui/sysui_shots.py` drives it through every system UI state for the screenshots that
 // check the simulator's home screen, shade, quick settings and lock screen. It is not published.
 plugins {
   id("composeai.base-conventions")

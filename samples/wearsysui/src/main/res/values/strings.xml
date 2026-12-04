@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="next_label">Next task</string>
+  <string name="next_description">The task to do next</string>
+  <string name="progress_label">Progress</string>
+  <string name="progress_description">How many tasks are done today</string>
+</resources>

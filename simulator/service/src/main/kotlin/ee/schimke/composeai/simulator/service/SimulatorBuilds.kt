@@ -48,7 +48,10 @@ data class SimulatorProjectConfig(
   val hardTtlDays: Int = 14,
   val network: String = "offline",
   val allowHosts: List<String> = emptyList(),
-  val launcher: Boolean = false,
+  /**
+   * `--launcher`, as [SimulatorAppConfig.launcher]: the system UI around the app, on by default.
+   */
+  val launcher: Boolean = true,
   val maxSessionMinutes: Int = 15,
   val fixture: JsonObject? = null,
   val responders: JsonArray? = null,
