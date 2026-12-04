@@ -1559,16 +1559,24 @@ public final class Session {
   /** The down time of the pointer {@code touch} holds down, or -1. */
   private long touchDown = -1;
 
+  /** Where the held pointer's samples fall on the simulator's clock. */
+  private final TouchTimeline touchTimeline = new TouchTimeline();
+
   /**
    * One pointer event — {@code down}, {@code move} or {@code up} — as a touchscreen streams them:
    * for a client that relays a person's touches as they happen (the emulator gRPC endpoint of
    * {@code launch --adb}) rather than a whole gesture at once. Replies at once, without settling.
+   *
+   * <p>A client that says when it saw each event ({@code t}, its own milliseconds) and what a move
+   * stands for ({@code history}, {@code [x, y, t]} oldest first) has them spaced as the finger
+   * moved, not as they arrived: see {@link TouchTimeline}.
    */
   private JSONObject touch(JSONObject c) throws JSONException {
     int displayId = displays.target(c);
     float x = (float) c.getDouble("x");
     float y = (float) c.getDouble("y");
     String action = c.getString("action");
+    double t = c.has("t") ? c.getDouble("t") : Double.NaN;
     long now = SystemClock.uptimeMillis();
     int motion;
     switch (action) {
@@ -1579,7 +1587,7 @@ public final class Session {
         }
         JSONObject woke = onDefaultDisplay(c) ? screen.input("tap") : null;
         if (woke != null) return woke;
-        touchDown = now;
+        touchDown = touchTimeline.down(now, t);
         motion = MotionEvent.ACTION_DOWN;
         break;
       case "move":
@@ -1593,9 +1601,52 @@ public final class Session {
       default:
         throw new IllegalArgumentException("touch action is down, move or up, not " + action);
     }
-    inject(touch(touchDown, now, motion, x, y), displayId);
+    if (motion == MotionEvent.ACTION_DOWN) {
+      inject(touch(touchDown, now, motion, x, y), displayId);
+    } else {
+      inject(timedTouch(motion, c.optJSONArray("history"), x, y, t), displayId);
+    }
     if (motion == MotionEvent.ACTION_UP) touchDown = -1;
     return new Protocol.Json().put("x", x).put("y", y).put("action", action).object();
+  }
+
+  /**
+   * A move or up at ({@code x}, {@code y}), seen at client time [t], with the samples of [history]
+   * batched in front of it as a device's input reader batches a frame's moves.
+   */
+  private MotionEvent timedTouch(int motion, JSONArray history, float x, float y, double t) {
+    int extra = 0;
+    if (motion == MotionEvent.ACTION_MOVE && history != null && !Double.isNaN(t)) {
+      for (int i = 0; i < history.length(); i++) if (sample(history, i) != null) extra++;
+    }
+    float[] xs = new float[extra + 1];
+    float[] ys = new float[extra + 1];
+    double[] ts = new double[extra + 1];
+    int n = 0;
+    for (int i = 0; extra > 0 && i < history.length(); i++) {
+      double[] p = sample(history, i);
+      if (p == null) continue;
+      xs[n] = (float) p[0];
+      ys[n] = (float) p[1];
+      ts[n] = p[2];
+      n++;
+    }
+    xs[n] = x;
+    ys[n] = y;
+    ts[n] = t;
+    long[] times = touchTimeline.place(SystemClock.uptimeMillis(), ts);
+    MotionEvent event = touch(touchDown, times[0], motion, xs[0], ys[0]);
+    for (int i = 1; i < times.length; i++) event.addBatch(times[i], xs[i], ys[i], 1f, 1f, 0);
+    return event;
+  }
+
+  /** History entry [i] as {x, y, t}, or null if it isn't three finite numbers. */
+  private static double[] sample(JSONArray history, int i) {
+    JSONArray p = history.optJSONArray(i);
+    if (p == null || p.length() != 3) return null;
+    double[] out = {p.optDouble(0), p.optDouble(1), p.optDouble(2)};
+    for (double d : out) if (!Double.isFinite(d)) return null;
+    return out;
   }
 
   private JSONObject swipe(JSONObject c) throws JSONException {

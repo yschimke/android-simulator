@@ -189,6 +189,10 @@ object SimulatorControlPolicy {
 
   /** A coordinate in device pixels: generous, since a tablet or rotated display is wide. */
   private val COORD = Arg.Num(-1.0, 8192.0)
+  private val TOUCH_TIME = Arg.Num(0.0, 1e12)
+
+  /** The most samples one `touch` move carries in its `history`. */
+  internal const val TOUCH_HISTORY = 32
   private val DURATION = Arg.Whole(0, 5_000)
   /**
    * What finds a node, as the simulator's `find` and `tap` take it (and the scenario runner's label
@@ -363,7 +367,16 @@ object SimulatorControlPolicy {
       "touch" to
         Spec(
           Tier.VIEWER,
-          mapOf("action" to Arg.Text(4, setOf("down", "move", "up")), "x" to COORD, "y" to COORD),
+          mapOf(
+            "action" to Arg.Text(4, setOf("down", "move", "up")),
+            "x" to COORD,
+            "y" to COORD,
+            // When the client saw it, in its own milliseconds, and the samples a move stands for
+            // (`[x, y, t]`, oldest first): the simulator spaces the events as the finger moved,
+            // not as they arrived, so a fling keeps its speed.
+            "t" to TOUCH_TIME,
+            "history" to Arg.Many(Arg.Many(Arg.Num(-1.0, 1e12), 3), TOUCH_HISTORY),
+          ),
         ),
       "tap" to Spec(Tier.VIEWER, mapOf("x" to COORD, "y" to COORD) + SELECTOR),
       "longPress" to
