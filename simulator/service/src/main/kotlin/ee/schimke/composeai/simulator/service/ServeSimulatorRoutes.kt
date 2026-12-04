@@ -160,6 +160,11 @@ internal data class SimulatorStartRequestV1(
    * be started ([SimulatorStartDeviceV1.start]). With no [mode], the devices name it.
    */
   val devices: List<SimulatorStartDeviceV1> = emptyList(),
+  /**
+   * A PR build's session only: the deep link to open once it is live ([SimulatorStartLink]),
+   * instead of the one the build was published with. A registered app's session ignores it.
+   */
+  val start: String? = null,
 )
 
 @Serializable
