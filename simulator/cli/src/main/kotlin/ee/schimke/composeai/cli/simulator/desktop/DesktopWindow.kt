@@ -643,7 +643,8 @@ internal class DesktopWindow(
         override fun keyPressed(e: KeyEvent) {
           if (glasses) {
             GlassesInput.gestureForKey(e.keyCode, e.modifiersEx)?.let {
-              input.touchpad(it)
+              // A held key repeats faster than a stroke plays: at most one per stroke's length.
+              if (strokes.pass()) input.touchpad(it)
               e.consume()
               return
             }

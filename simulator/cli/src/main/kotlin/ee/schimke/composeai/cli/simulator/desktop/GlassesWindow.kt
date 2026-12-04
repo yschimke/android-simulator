@@ -165,7 +165,8 @@ internal class GlassesWindow(
         override fun keyPressed(e: KeyEvent) {
           val gesture = GlassesInput.gestureForKey(e.keyCode, e.modifiersEx)
           when {
-            gesture != null -> input.touchpad(gesture)
+            // A held key repeats faster than a stroke plays: at most one per stroke's length.
+            gesture != null -> if (throttle.pass()) input.touchpad(gesture)
             e.keyCode == KeyEvent.VK_ESCAPE || e.keyCode == KeyEvent.VK_BACK_SPACE -> input.back()
             else -> return
           }
