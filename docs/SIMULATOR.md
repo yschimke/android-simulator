@@ -3009,7 +3009,12 @@ integrates with:
 
 **The carousel** holds the app's widgets and what the agent adds (`tiles op:add`, `--tile`, the
 `wear-widgets` panel, or the carousel's own add page): each tile is a whole page, and the Wear Widgets share one page, a scrolling list whose items
-shrink and fade toward the round screen's edges as a `TransformingLazyColumn`'s do. Tiles are
+shrink and fade toward the round screen's edges as a `TransformingLazyColumn`'s do, as Samsung's
+watches show them. `tiles op:layout value:tiles` (or the panel's **Widgets as** choice) switches to
+Wear OS's compatibility mode instead: each widget is a carousel page of its own in a tile's place,
+its container centred; `value:list` switches back. A page indicator follows the bottom edge of a
+round screen, as Wear Compose's `HorizontalPageIndicator` curves it, the current page a wider white
+pill. Tiles are
 bound by `BIND_TILE_PROVIDER` and spoken to over their AIDL (request, resources, add / enter /
 leave / remove), and drawn by the protolayout tile renderer the CLI stages in `lib-simulator/`
 (apps do not ship it); a `LoadAction` requests the tile again with the clicked state and a
@@ -3101,7 +3106,7 @@ Declarative / Watch Face Format (`watch_face_info.xml`) watch face:
 | `notifications` | `op`? (`open` / `close` / `clear`) | without `op`, every active notification with its key, channel, category, extras, actions, `ongoingActivity`, and `shown: false` plus `hiddenBecause` for one a watch would drop (blocked channel, `POST_NOTIFICATIONS` denied) |
 | `notification` | `key`, `op` (`tap` / `action` / `reply` / `dismiss` / `snooze`), `index`?, `text`?, `ms`? | sends its content intent (auto-cancel honored), presses action `index`, fills the action's `RemoteInput` with `text` (the first reply action without `index`), sends the delete intent and cancels (not when ongoing), or snoozes for `ms`. Activities land on the back stack, broadcasts reach manifest receivers, services start; an immutable `PendingIntent` drops a reply as on a device (`fillInDropped`) |
 | `ongoing` | `op`? (`list` / `tap`), `index`? | the ongoing activities, or sends one's touch intent |
-| `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh`), `component`?, `index`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state; `show` takes a page index or a component |
+| `tiles` | `op` (`list` / `add` / `remove` / `show` / `next` / `prev` / `refresh` / `layout`), `component`?, `index`?, `value`? | the carousel: its pages, what the app offers (a widget with its `container`), each tile's and widget's render state, and `widgetLayout`; `show` takes a page index or a component; `layout` takes `value` `list` (the widgets on one scrolling page) or `tiles` (a page each) |
 | `watchface` | `op` (`status` / `set` / `unset` / `render` / `config` / `complication` / `uncomplication` / `tap` / `theme` / `push` / `pushed` / `removePush`), `component`?, `watchface`?, `slot`?, `type`?, `config`?, `flavor`?, `apk`?, `token`?, `slotId`?, `themeFromWatchface`? | hosts androidx and Declarative / WFF watch faces, binds local or `--install` cross-app complication providers or inline fake complications (`text`, `title`, `value`, `min`, `max`), updates user style / `ColorConfiguration` / `BooleanConfiguration` options and flavors, triggers complication tap actions, toggles dynamic Material 3 theming from the face's palette, and manages Watch Face Push slots |
 | `clock` | `time`? (ISO-8601 or `HH:mm[:ss]`), `timeMillis`?, `timeZone`?, `is24Hour`?, `frozen`?, `rate`?, `dstMode`?, `reset`? | pins, scales or resets the simulated watch clock, broadcasting `ACTION_TIME_CHANGED` / `ACTION_TIMEZONE_CHANGED` and redrawing the watch face |
 | `health` | `heartRate`?, `heartRateAccuracy`? (`unknown` … `high`), `steps`?, `stepGoal`?, `distanceMeters`?, `calories`?, `floors`? | sets the simulated health data, delivering `SensorManager` events (`TYPE_HEART_RATE`, `TYPE_STEP_COUNTER`), pushing updates to Wear Health Services (`PassiveMonitoringClient`, `MeasureClient`, active `ExerciseClient`), and redrawing watch faces, tiles and widgets |
