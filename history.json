@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "c633e723671f28d8045ba76228048069ad507172",
+    "generatedFrom": "4641037c7c6f92ac48ffd28b26d44a04fa3ebdc9",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -254,6 +254,21 @@
             "unstable": false,
             "flapCount": 0
         },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GlassesPanelPreview_AI glasses": {
+            "path": "renders/simulator-controls-previews/GlassesPanelPreview_AI_glasses-3339efb1.png",
+            "versions": [
+                {
+                    "blob": "d94dd7de822043c6f52d970c22dd43d6011299db",
+                    "commit": "4641037c7c6f92ac48ffd28b26d44a04fa3ebdc9",
+                    "date": "2026-12-04T09:26:12Z",
+                    "sourceSha": "21612624",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
+            "unstable": false,
+            "flapCount": 0
+        },
         "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.GoogleHomePanelPreview_Google Home": {
             "path": "renders/simulator-controls-previews/GoogleHomePanelPreview_Google_Home-9cebd5d4.png",
             "versions": [
@@ -303,6 +318,13 @@
             "path": "renders/simulator-controls-previews/GoogleSignInPanelPreview_Google_sign_in-f6a5d1a9.png",
             "versions": [
                 {
+                    "blob": "1a6abb6529907948f3a8dd4a163d536c1b4f222b",
+                    "commit": "4641037c7c6f92ac48ffd28b26d44a04fa3ebdc9",
+                    "date": "2026-12-04T09:26:12Z",
+                    "sourceSha": "21612624",
+                    "commits": 1
+                },
+                {
                     "blob": "00d14d3b97b4d1d9af2c85eaa98df7d1439c7a10",
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
                     "date": "2026-12-03T00:03:26Z",
@@ -310,7 +332,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
