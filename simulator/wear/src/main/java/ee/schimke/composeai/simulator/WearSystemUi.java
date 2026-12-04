@@ -9,7 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -536,6 +539,10 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         if (showing && !tiles.previous()) show(Surface.WATCHFACE);
         else show(Surface.TILES);
         break;
+      case "layout":
+        tiles.widgetLayout(c.getString("value"));
+        if (showing) buildCarousel();
+        break;
       case "refresh":
         {
           TileHost.Item item =
@@ -551,7 +558,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         }
       default:
         throw new IllegalArgumentException(
-            "tiles op is list, add, remove, show, next, prev or refresh, not " + op);
+            "tiles op is list, add, remove, show, next, prev, refresh or layout, not " + op);
     }
     JSONObject result = tiles.list();
     result.put("surface", surface());
@@ -918,11 +925,31 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     if (item != null && item.tile()) {
       carousel.addView(tilePage(item), matchParent());
       enterTile(item);
+    } else if (item != null) {
+      leaveTile();
+      carousel.addView(widgetTilePage(item), matchParent());
     } else {
       leaveTile();
       carousel.addView(page.equals(TileHost.WIDGETS_PAGE) ? widgetsPage() : addPage(), matchParent());
     }
-    carousel.addView(pageDots(), matchParent());
+    carousel.addView(
+        new PageIndicator(context, tiles.pages().size(), tiles.index()), matchParent());
+  }
+
+  /**
+   * One Wear Widget in a tile's place, as Wear OS shows widgets in the tiles carousel: its
+   * container centred on the page, the rest of the screen black.
+   */
+  private View widgetTilePage(TileHost.Item item) {
+    FrameLayout page = new FrameLayout(context);
+    WidgetClient.Container container = container(item);
+    FrameLayout frame = widgetFrame(item, container);
+    tag(frame, "widget", item.component.getClassName());
+    page.addView(
+        frame,
+        new FrameLayout.LayoutParams(
+            dp(container.widthDp), dp(container.heightDp), Gravity.CENTER));
+    return page;
   }
 
   /** [item]'s page: the renderer's view once it has drawn, a placeholder until then. */
@@ -1107,20 +1134,84 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     return scroll;
   }
 
-  /** The page dots along the bottom: one per page, the current one filled. */
-  private View pageDots() {
-    LinearLayout dots = new LinearLayout(context);
-    dots.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-    dots.setPadding(0, 0, 0, dp(10));
-    List<String> pages = tiles.pages();
-    for (int i = 0; i < pages.size(); i++) {
-      View dot = new View(context);
-      dot.setBackground(rounded(i == tiles.index() ? Color.WHITE : 0xFF5F6368, 3));
-      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(6), dp(6));
-      params.setMargins(dp(3), 0, dp(3), 0);
-      dots.addView(dot, params);
+  /**
+   * The carousel's page indicator, as Wear Compose's {@code HorizontalPageIndicator} draws it: a
+   * dot per page on a translucent track, the current one wider and white. On a round screen the
+   * dots follow the bottom edge's curve; on a square one they sit in a row.
+   */
+  static final class PageIndicator extends View {
+    private final int pages;
+    private final int selected;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF arc = new RectF();
+
+    PageIndicator(Context context, int pages, int selected) {
+      super(context);
+      this.pages = pages;
+      this.selected = selected;
+      paint.setStrokeCap(Paint.Cap.ROUND);
+      paint.setStyle(Paint.Style.STROKE);
+      setContentDescription("page " + (selected + 1) + " of " + pages);
     }
-    return dots;
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      if (pages < 2) return;
+      float density = getResources().getDisplayMetrics().density;
+      float dot = 6 * density;
+      float spacing = 4 * density;
+      float selectedLength = 2 * dot;
+      float pad = 2 * density;
+      float total = (pages - 1) * (dot + spacing) + selectedLength;
+      float w = getWidth();
+      float h = getHeight();
+      if (FormFactor.isRound()) {
+        // Measured along a circle just inside the screen's edge, centred on its bottom.
+        float radius = Math.min(w, h) / 2f - dot / 2f - pad - 2 * density;
+        float cx = w / 2f;
+        float cy = h / 2f;
+        arc.set(cx - radius, cy - radius, cx + radius, cy + radius);
+        float degreesPerPx = (float) (180 / (Math.PI * radius));
+        // Angles grow clockwise from 3 o'clock; the bottom is 90. Page 0 is on the left.
+        float start = 90 + total / 2f * degreesPerPx;
+        paint.setStrokeWidth(dot + 2 * pad);
+        paint.setColor(0x66000000);
+        float trackStart = start - dot / 2f * degreesPerPx;
+        canvas.drawArc(arc, trackStart, -(total - dot) * degreesPerPx, false, paint);
+        paint.setStrokeWidth(dot);
+        float at = start;
+        for (int i = 0; i < pages; i++) {
+          float length = i == selected ? selectedLength : dot;
+          float middle = at - length / 2f * degreesPerPx;
+          paint.setColor(i == selected ? Color.WHITE : 0xFF5F6368);
+          float sweep = (length - dot) * degreesPerPx;
+          if (sweep < 0.01f) {
+            float a = (float) Math.toRadians(middle);
+            paint.setStyle(Paint.Style.FILL);
+            float x = cx + radius * (float) Math.cos(a);
+            float y = cy + radius * (float) Math.sin(a);
+            canvas.drawCircle(x, y, dot / 2f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+          } else {
+            canvas.drawArc(arc, middle + sweep / 2f, -sweep, false, paint);
+          }
+          at -= (length + spacing) * degreesPerPx;
+        }
+      } else {
+        float y = h - 10 * density - dot / 2f;
+        float x = (w - total) / 2f;
+        paint.setStrokeWidth(dot + 2 * pad);
+        paint.setColor(0x66000000);
+        canvas.drawLine(x + dot / 2f, y, x + total - dot / 2f, y, paint);
+        paint.setStrokeWidth(dot);
+        for (int i = 0; i < pages; i++) {
+          float length = i == selected ? selectedLength : dot;
+          paint.setColor(i == selected ? Color.WHITE : 0xFF5F6368);
+          canvas.drawLine(x + dot / 2f, y, x + length - dot / 2f + 0.01f, y, paint);
+          x += length + spacing;
+        }
+      }
+    }
   }
 
   /**
