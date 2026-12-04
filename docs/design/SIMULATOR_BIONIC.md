@@ -148,7 +148,9 @@ What it does not have:
 
 ## Open-source React Native apps
 
-Five React Native apps from F-Droid, run with their x86_64 libraries:
+Five React Native apps from F-Droid, run with their x86_64 libraries. Each has a scenario in `samples/scenarios/react-native/`, which the nightly
+[App Integration](../../.github/workflows/app-integration.yml) workflow runs against the pinned
+APK. A failing app gets an `app-integration-failure` issue, which closes itself once it passes again.
 
 | App | React Native | Result |
 | --- | --- | --- |

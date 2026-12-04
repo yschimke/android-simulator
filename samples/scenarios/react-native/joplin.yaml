@@ -1,0 +1,10 @@
+# Joplin (laurent22/joplin) from F-Droid, a React Native release APK on its own x86_64 native
+# libraries (docs/design/SIMULATOR_BIONIC.md). Its notes list appears only once JavaScript's
+# timers fire on the simulator's clock (ShadowReactSystemClock). Nightly in app-integration.yml:
+#   android-simulator net.cozic.joplin_2097823.apk --scenario samples/scenarios/react-native/joplin.yaml
+name: joplin-welcome
+steps:
+  - waitFor: { label: 1. Welcome to Joplin!, timeoutMs: 180000 }
+    snapshot: notes
+    expect:
+      shown: [Welcome!]
