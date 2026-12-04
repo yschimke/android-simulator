@@ -5061,7 +5061,9 @@ picker (`GoogleAccountPickerActivity`) is one.
 A plugin can also give people controls for the state it simulates: a fitness SDK's step count, a
 sensor's reading, a fake server's mode. Implement `ControlPanel` and register it from
 `onSessionStart`; sim.coo.ee shows it under the device and the desktop simulator in its Controls
-window (View › Controls). Each panel is a Remote Compose document, written by default from the
+window (View › Controls). On sim.coo.ee the panels the app is using, and those it has used this
+session, are on the page; an **Add a control panel** menu lists the rest, and a panel added from it
+stays (for that app, in that browser) until its × takes it off. Each panel is a Remote Compose document, written by default from the
 panel's controls, so a plugin writes no UI:
 
 ```java
