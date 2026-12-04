@@ -85,7 +85,8 @@ public class GmsAuthTest {
             .put("action", "signIn")
             .put("email", "alice@example.com")
             .put("displayName", "Alice")
-            .put("accessToken", "ya29.alice"));
+            .put("accessToken", "ya29.alice")
+            .put("appSignedIn", true));
 
     GoogleSignInAccount account =
         (GoogleSignInAccount) GmsAuthClients.lastSignedInAccount(null, loader);
@@ -103,50 +104,140 @@ public class GmsAuthTest {
     assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
   }
 
+  /** What the picker delivered: the status per request, in order. */
+  private final java.util.List<Integer> delivered = new java.util.ArrayList<>();
+
+  private final java.util.List<JSONObject> prompts = new java.util.ArrayList<>();
+
+  private final GmsAuth.PickerSink sink =
+      new GmsAuth.PickerSink() {
+        @Override
+        public void deliver(android.app.Activity requester, int requestCode, int status) {
+          delivered.add(status);
+        }
+
+        @Override
+        public void event(JSONObject event) {
+          prompts.add(event);
+        }
+      };
+
   @Test
-  public void legacyGoogleSignInClientSignsInSignsOutAndRevokes() throws Exception {
+  public void aFreshInstallIsNotSignedInUntilThePickerSignsItIn() throws Exception {
+    // The device has its account; the app has not signed in with it yet.
+    assertTrue(auth.isSignedIn());
+    assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+    assertFalse(auth.describe().getBoolean("appSignedIn"));
+
+    auth.showPicker(null, 1, sink);
+    assertEquals(java.util.List.of(0), delivered);
+    assertEquals("answered", prompts.get(0).getString("state"));
+
     // Read at once by an ActivityResultContract's parseResult, as Play services' task is complete.
-    Task<?> fromIntent = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
+    Task<?> fromIntent = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, null, loader);
     assertTrue(fromIntent.isComplete());
     assertEquals(
         "simulator@example.com", ((GoogleSignInAccount) fromIntent.getResult()).getEmail());
-    assertTrue(auth.describe().getBoolean("authorized"));
+    assertEquals(
+        "simulator@example.com",
+        ((GoogleSignInAccount) GmsAuthClients.lastSignedInAccount(null, loader)).getEmail());
+    JSONObject described = auth.describe();
+    assertTrue(described.getBoolean("appSignedIn"));
+    assertTrue(described.getBoolean("authorized"));
+  }
 
-    Task<?> silent = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
-    drain();
-    assertTrue(silent.isSuccessful());
+  @Test
+  public void appSignOutKeepsTheDeviceAccountAndSilentSignInReturns() throws Exception {
+    auth.command(new JSONObject().put("appSignedIn", true));
+    assertNotNull(GmsAuthClients.lastSignedInAccount(null, loader));
 
     Task<?> signOut = (Task<?>) GmsAuthClients.googleSignOut(null, loader);
     assertFalse(signOut.isComplete());
     drain();
     assertTrue(signOut.isSuccessful());
-    assertFalse(auth.isSignedIn());
     assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+    assertTrue("the device keeps its account", auth.isSignedIn());
 
-    Task<?> signedOut = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
-    assertTrue(signedOut.isComplete());
-    assertEquals(
-        GmsAuth.STATUS_SIGN_IN_REQUIRED, ((ApiException) signedOut.getException()).getStatusCode());
-    Task<?> silentOut = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    // A returning user: silentSignIn signs the app back in without the picker.
+    Task<?> silent = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
     drain();
-    assertEquals(
-        GmsAuth.STATUS_SIGN_IN_REQUIRED, ((ApiException) silentOut.getException()).getStatusCode());
+    assertTrue(silent.isSuccessful());
+    assertNotNull(GmsAuthClients.lastSignedInAccount(null, loader));
 
-    auth.command(new JSONObject().put("action", "signIn").put("authorized", true));
     Task<?> revoke = (Task<?>) GmsAuthClients.googleRevokeAccess(null, loader);
     drain();
     assertTrue(revoke.isSuccessful());
-    assertFalse(auth.isSignedIn());
-    assertFalse(auth.describe(true).getBoolean("authorized"));
+    assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+    assertFalse(auth.describe().getBoolean("authorized"));
+    Task<?> silentAfterRevoke = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    drain();
+    assertEquals(
+        GmsAuth.STATUS_SIGN_IN_REQUIRED,
+        ((ApiException) silentAfterRevoke.getException()).getStatusCode());
+  }
+
+  @Test
+  public void askWaitsForTheAnswerAndCanAddAnAccount() throws Exception {
+    auth.command(new JSONObject().put("action", "signOut").put("picker", "ask"));
+    auth.showPicker(null, 7, sink);
+    assertTrue(delivered.isEmpty());
+    JSONObject prompt = prompts.get(0);
+    assertEquals("googleSignIn", prompt.getString("kind"));
+    assertEquals("waiting", prompt.getString("state"));
+    assertEquals(0, prompt.getJSONArray("accounts").length());
+    assertEquals(1, auth.describe().getJSONArray("waiting").length());
+
+    // Adding an account in the picker: the device signs in as it, and the app with it.
+    JSONObject reply =
+        auth.command(
+            new JSONObject()
+                .put("answer", "account")
+                .put("email", "alice@example.com")
+                .put("displayName", "Alice"));
+    assertEquals(java.util.List.of(0), delivered);
+    assertTrue(reply.getBoolean("signedIn"));
+    assertTrue(reply.getBoolean("appSignedIn"));
+    assertEquals("alice@example.com", reply.getString("email"));
+    assertFalse(reply.has("waiting"));
+  }
+
+  @Test
+  public void thePickerCancelsAndFails() throws Exception {
+    auth.command(new JSONObject().put("picker", "ask"));
+    auth.showPicker(null, 1, sink);
+    auth.showPicker(null, 2, sink);
+    int second = auth.describe().getJSONArray("waiting").getJSONObject(1).getInt("requestId");
+    auth.command(new JSONObject().put("answer", 7).put("requestId", second));
+    auth.command(new JSONObject().put("answer", "cancel"));
+    assertEquals(java.util.List.of(7, GmsAuth.STATUS_SIGN_IN_CANCELLED), delivered);
+    assertFalse(auth.isAppSignedIn());
+
+    auth.command(new JSONObject().put("picker", "auto").put("action", "signOut"));
+    auth.showPicker(null, 3, sink);
+    assertEquals(GmsAuth.STATUS_SIGN_IN_CANCELLED, (int) delivered.get(2));
+
+    auth.command(new JSONObject().put("action", "signIn").put("errorCode", 7));
+    auth.showPicker(null, 4, sink);
+    assertEquals(7, (int) delivered.get(3));
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void anAnswerWithNothingWaitingIsAnError() throws Exception {
+    auth.command(new JSONObject().put("answer", "cancel"));
   }
 
   @Test
   public void signedInAccountFromIntentFailsAtOnceWithTheErrorCode() throws Exception {
     auth.command(new JSONObject().put("errorCode", 7));
-    Task<?> t = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
+    Task<?> t = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, null, loader);
     assertTrue(t.isComplete());
     assertEquals(7, ((ApiException) t.getException()).getStatusCode());
-    assertFalse(auth.describe().getBoolean("authorized"));
+    assertFalse(auth.isAppSignedIn());
+
+    auth.command(new JSONObject().put("errorCode", 0).put("action", "signOut"));
+    Task<?> signedOut = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, null, loader);
+    assertEquals(
+        GmsAuth.STATUS_SIGN_IN_REQUIRED, ((ApiException) signedOut.getException()).getStatusCode());
   }
 
   @Test

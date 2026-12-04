@@ -791,7 +791,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `appSignedIn`?, `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `cancel` / a status), `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `peer` | `op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`? | a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
@@ -940,13 +940,28 @@ the one the `auth` command signs in and out (`simulator@example.com` by default)
 signed in to the app once (`auth` `authorized: true` makes it a returning user), and a signed-out
 device has none. Under `ask`, `"answer":"google"` answers with it.
 
-**Legacy `GoogleSignIn`** reads the same account: `getLastSignedInAccount` is it while signed in,
-and the `GoogleSignInClient` from `GoogleSignIn.getClient` is answered without Play services. Its
-`getSignInIntent` opens the simulator's sign-in, which returns `RESULT_OK` (`RESULT_CANCELED` under
-`auth` `errorCode: 16`). `getSignedInAccountFromIntent` returns an already complete task, as Play
-services does, with the account, `SIGN_IN_REQUIRED` while signed out, or the `errorCode`. A
-successful sign-in makes the account a returning user. `signOut` signs out, `revokeAccess` also
-forgets the returning user, and `silentSignIn` answers with the account or `SIGN_IN_REQUIRED`.
+**Legacy `GoogleSignIn`** separates the device's account from the app's sign-in, as a phone does.
+A fresh install has the device's account but `getLastSignedInAccount` is null until the app signs in
+with it. The sign-in is kept where Play services keeps it, in the app's own
+`com.google.android.gms.signin` shared preferences, so a `restart` keeps it and a
+[restore](#backup-restore-and-restore-credentials) brings it back only if the app's backup rules
+include that file. The `GoogleSignInClient` from `GoogleSignIn.getClient` is answered without Play
+services:
+
+- `getSignInIntent` opens the account picker. Under the `auth` `picker` policy `auto` (the
+  default) it picks the device's account, or is cancelled when the device has none; `cancel`
+  backs out every time. Under `ask` it raises a `prompt` event, `kind: googleSignIn`, with the
+  `accounts` it offers, and waits for `auth` `answer`. `account` picks the device's account, and
+  with `email`, `displayName` or the other account fields it first signs the device in as that
+  account, as adding an account in the picker does. `cancel` backs out, and a number fails with that
+  status. An `errorCode` fails the picker at once.
+- `getSignedInAccountFromIntent` returns an already complete task, as Play services does. It holds
+  the account the picker signed the app in with, `SIGN_IN_CANCELLED` (12501), or the error.
+- `signOut` signs the app out and leaves the device's account. `silentSignIn` signs a returning
+  user back in without the picker (`SIGN_IN_REQUIRED` otherwise). `revokeAccess` signs out and
+  forgets the returning user.
+- `auth` `appSignedIn: true` (also in a `--state` fixture) starts the app signed in, and `action:
+  appSignOut` signs it out. A signed-in app is also a returning user (`authorized`).
 
 **AndroidKeyStore** is a JCA provider of the simulator's: `KeyStore.getInstance("AndroidKeyStore")`,
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
@@ -1000,9 +1015,10 @@ the app's settings, as `play-services.json`: on `cloud`, Block Store entries sto
 `setShouldBackupToCloud(true)` and restore keys created with `isCloudBackupEnabled`, both only while
 E2EE is available; on `d2d`, all of them; on `reinstall` (Play restoring the cloud backup after an
 uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it. The
-device's Google account (the `auth` account, its sign-in and returning-user state) goes on every
-transport, since the new phone is signed in to the same account; `errorCode` and the other test
-switches do not.
+device's Google account (the `auth` account and whether it is a returning user) goes on every
+transport, since the new phone is signed in to the same account; `errorCode`, the picker policy
+and the other test switches do not. An app's legacy `GoogleSignIn` sign-in is the app's own data
+(`sharedpref:com.google.android.gms.signin.xml`) and goes by its backup rules.
 
 **Restore.** `{"cmd":"restore","from":"/tmp/set"}` starts the app on a new phone: a fresh simulator JVM
 (an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before

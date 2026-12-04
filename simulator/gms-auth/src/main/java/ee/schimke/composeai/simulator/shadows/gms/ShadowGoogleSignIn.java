@@ -21,7 +21,7 @@ public class ShadowGoogleSignIn {
   @Implementation
   protected static Object getSignedInAccountFromIntent(Intent data) {
     return GmsAuthClients.signedInAccountFromIntent(
-        null, Thread.currentThread().getContextClassLoader());
+        null, data, Thread.currentThread().getContextClassLoader());
   }
 
   private static ClassLoader loaderFor(Context context) {
