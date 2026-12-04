@@ -296,4 +296,81 @@ class SimulatorControlPolicyTest {
       )
     assertEquals(obj("""{"playing":true,"volume":10}"""), redacted)
   }
+
+  @Test
+  fun `a viewer folds a foldable and switches reference devices, an operator resizes`() {
+    val posture =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"posture","value":"tabletop","orientation":"horizontal","hingeDp":24}"""),
+      )
+    assertEquals(
+      obj("""{"cmd":"posture","value":"tabletop","orientation":"horizontal","hingeDp":24.0}"""),
+      posture.command,
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"posture","value":"twisted"}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"posture","value":"flat"}""", watch))
+
+    assertIs<Decision.Allowed>(check("""{"cmd":"device","value":"foldable-folded"}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"device","value":"wall"}"""))
+    // A density changes what the session costs: the operator's, and dropped for a viewer.
+    assertEquals(
+      obj("""{"cmd":"device","value":"tablet"}"""),
+      assertIs<Decision.Allowed>(
+          check("""{"cmd":"device","value":"tablet","density":"xxxhdpi"}"""),
+        )
+        .command,
+    )
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"device","value":"tablet","density":"xhdpi"}""", tier = Tier.OPERATOR),
+    )
+
+    assertIs<Decision.Refused>(check("""{"cmd":"resize","widthDp":673,"heightDp":841}"""))
+    val resize =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"resize","widthDp":1000,"heightDp":700,"density":"420dpi","posture":"book"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(
+      obj(
+        """{"cmd":"resize","widthDp":1000,"heightDp":700,"density":"420dpi","posture":"book"}""",
+      ),
+      resize.command,
+    )
+    assertIs<Decision.Allowed>(
+      check(
+        """{"cmd":"resize","widthDp":800,"heightDp":600,"density":320}""",
+        tier = Tier.OPERATOR,
+      ),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"resize","widthDp":99999,"heightDp":600}""", tier = Tier.OPERATOR),
+    )
+    assertIs<Decision.Refused>(
+      check(
+        """{"cmd":"resize","widthDp":800,"heightDp":600,"density":"/x"}""",
+        tier = Tier.OPERATOR,
+      ),
+    )
+  }
+
+  @Test
+  fun `an operator sends wm size and density through display`() {
+    assertIs<Decision.Allowed>(check("""{"cmd":"display"}"""))
+    val d =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"display","size":"1920x1200","density":320}""", tier = Tier.OPERATOR),
+      )
+    assertEquals(obj("""{"cmd":"display","size":"1920x1200","density":320}"""), d.command)
+    assertIs<Decision.Allowed>(
+      check("""{"cmd":"display","size":"reset","density":"reset"}""", tier = Tier.OPERATOR),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"display","size":"big"}""", tier = Tier.OPERATOR),
+    )
+    assertTrue("posture" in SimulatorControlPolicy.commands(Tier.VIEWER))
+    assertFalse("resize" in SimulatorControlPolicy.commands(Tier.VIEWER))
+    assertTrue("resize" in SimulatorControlPolicy.commands(Tier.OPERATOR))
+  }
 }

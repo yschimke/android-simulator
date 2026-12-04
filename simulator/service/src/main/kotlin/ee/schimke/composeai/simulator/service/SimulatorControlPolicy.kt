@@ -140,6 +140,13 @@ object SimulatorControlPolicy {
         Num(-1e12, 1e12).check(value) ?: Flag.check(value) ?: Text(200).check(value)
     }
 
+    /** The first of [options] the value passes. */
+    data class Either(val options: List<Arg>) : Arg {
+      override fun check(value: JsonElement): JsonElement? = options.firstNotNullOfOrNull {
+        it.check(value)
+      }
+    }
+
     data class Obj(val fields: Map<String, Arg>) : Arg {
       override fun check(value: JsonElement): JsonElement? {
         val obj = value as? JsonObject ?: return null
@@ -159,7 +166,26 @@ object SimulatorControlPolicy {
     val args: Map<String, Arg> = emptyMap(),
     /** Only on these devices; null means any. */
     val devices: Set<SimulatorDevice>? = null,
+    /** Arguments only the operator may add, such as a size that changes what a session costs. */
+    val operatorArgs: Map<String, Arg> = emptyMap(),
   )
+
+  /** A display density: a bucket (`hdpi`), `<n>dpi`, or a number of dpi. */
+  private val DENSITY =
+    Arg.Either(
+      listOf(
+        Arg.Whole(72, 800),
+        Arg.Matching(Regex("(ldpi|mdpi|tvdpi|hdpi|xhdpi|xxhdpi|xxxhdpi|[0-9]{2,3}dpi)"), 7),
+      ),
+    )
+
+  /** A fold, as `posture` (and `resize`) take it. */
+  private val FOLD =
+    mapOf(
+      "posture" to Arg.Text(11, setOf("none", "flat", "half-opened", "book", "tabletop")),
+      "orientation" to Arg.Text(10, setOf("vertical", "horizontal")),
+      "hingeDp" to Arg.Num(0.0, 100.0),
+    )
 
   /** A coordinate in device pixels: generous, since a tablet or rotated display is wide. */
   private val COORD = Arg.Num(-1.0, 8192.0)
@@ -384,7 +410,45 @@ object SimulatorControlPolicy {
       // device, and nothing outside it.
       "uimode" to Spec(Tier.VIEWER, mapOf("night" to Arg.Text(4, setOf("yes", "no", "auto")))),
       "fontScale" to Spec(Tier.VIEWER, mapOf("value" to Arg.Num(0.5, 3.0))),
-      "display" to Spec(Tier.VIEWER),
+      "display" to
+        Spec(
+          Tier.VIEWER,
+          operatorArgs =
+            mapOf(
+              // `wm size` / `wm density`: a size in pixels, as the simulator takes it.
+              "size" to Arg.Matching(Regex("[0-9]{2,4}x[0-9]{2,4}|reset"), 9),
+              "density" to Arg.Either(listOf(Arg.Whole(72, 800), Arg.Text(5, setOf("reset")))),
+            ),
+        ),
+      // A foldable's fold and the reference devices a session can start as: what a person does
+      // with the device in their hands, bounded to the sizes the start profiles already offer.
+      "posture" to
+        Spec(
+          Tier.VIEWER,
+          mapOf("value" to FOLD.getValue("posture")) + (FOLD - "posture"),
+          devices = setOf(SimulatorDevice.PHONE),
+        ),
+      "device" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "value" to
+              Arg.Text(15, setOf("phone", "foldable", "foldable-folded", "tablet", "desktop")),
+          ),
+          devices = setOf(SimulatorDevice.PHONE),
+          operatorArgs = mapOf("density" to DENSITY),
+        ),
+      // Any size: the operator's, since a bigger display costs more to run and stream.
+      "resize" to
+        Spec(
+          Tier.OPERATOR,
+          mapOf(
+            "widthDp" to Arg.Whole(120, 3840),
+            "heightDp" to Arg.Whole(120, 3840),
+            "density" to DENSITY,
+          ) + FOLD,
+          devices = setOf(SimulatorDevice.PHONE),
+        ),
       "launch" to Spec(Tier.VIEWER),
       // Reading what is on screen: nothing a person cannot already see.
       "info" to Spec(Tier.VIEWER),
@@ -582,7 +646,9 @@ object SimulatorControlPolicy {
     out["cmd"] = JsonPrimitive(cmd)
     for ((key, value) in message) {
       if (key == "cmd" || key == "device" || key == "id" || key == "type") continue
-      val arg = spec.args[key] ?: continue
+      // An operator's argument from a viewer is dropped, as an unknown one is.
+      val arg =
+        spec.args[key] ?: spec.operatorArgs[key]?.takeIf { tier == Tier.OPERATOR } ?: continue
       if (value is JsonNull) continue
       val normalised = if (cmd == "key" && key == "key") normaliseKeys(value) else value
       out[key] =

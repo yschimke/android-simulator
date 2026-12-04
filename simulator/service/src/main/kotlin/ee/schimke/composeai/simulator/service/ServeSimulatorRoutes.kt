@@ -1786,6 +1786,10 @@ private fun laneMessage(session: SimulatorSessions.Session): String = buildJsonO
         val display = session.displayOf(d)
         buildJsonObject {
           put("device", d.id)
+          // The display it started as, for the page to offer a foldable's fold controls.
+          (session.setupOverrides[d] ?: session.launch.setups[d])?.profile?.let {
+            put("profile", it)
+          }
           display?.let {
             put("widthPx", it.widthPx)
             put("heightPx", it.heightPx)

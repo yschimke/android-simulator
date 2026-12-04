@@ -1415,6 +1415,22 @@ private const val SIMULATOR_JS =
       button('◁', 'Back', () => command('back', {}, device));
       if (m.launcher) button('○', 'Home', () => command('home', {}, device));
       if (device === 'phone' && allowed.has('rotate')) button('⟳', 'Rotate', () => command('rotate', {}, device));
+      // A foldable: close it to its outer screen and open it again, and turn its fold through
+      // flat, half open like a book, and half open on a table.
+      if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
+        let open = d.profile === 'foldable';
+        const postures = ['flat', 'book', 'tabletop'];
+        let posture = 0;
+        if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
+          open = !open; posture = 0;
+          command('device', { value: open ? 'foldable' : 'foldable-folded' }, device);
+        });
+        if (allowed.has('posture')) button('⌳', 'Posture: flat, book, tabletop', () => {
+          if (!open) return;
+          posture = (posture + 1) % postures.length;
+          command('posture', { value: postures[posture] }, device);
+        });
+      }
       if (device === 'watch') {
         button('▲', 'Crown up', () => command('rotary', { delta: 1, count: 3 }, device));
         button('▼', 'Crown down', () => command('rotary', { delta: -1, count: 3 }, device));
