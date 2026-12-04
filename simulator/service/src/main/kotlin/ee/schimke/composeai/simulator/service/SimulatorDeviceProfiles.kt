@@ -89,7 +89,44 @@ data class SimulatorDeviceProfile(
         ),
       )
 
-    fun of(id: String?): SimulatorDeviceProfile? = ALL.firstOrNull { it.id == id }
+    /**
+     * One of [ALL], or a phone display sized to a page's own screen ([fitted]): what a phone
+     * browser asks for to run the app full screen at its own size.
+     */
+    fun of(id: String?): SimulatorDeviceProfile? =
+      ALL.firstOrNull { it.id == id } ?: id?.let(::fitted)
+
+    /** `fit-412x915-420`: a phone display [FIT_DP] wide and high, in dp, at [FIT_DPI] dpi. */
+    private val FIT = Regex("fit-(\\d{3,4})x(\\d{3,4})-(\\d{3})")
+    val FIT_DP: IntRange = 240..1600
+    val FIT_DPI: IntRange = 120..640
+
+    /** The display `fit-WxH-DPI` names, or null when it is not one or out of range. */
+    fun fitted(id: String): SimulatorDeviceProfile? {
+      val (w, h, dpi) =
+        FIT.matchEntire(id)?.destructured?.toList()?.map(String::toInt) ?: return null
+      if (w !in FIT_DP || h !in FIT_DP || dpi !in FIT_DPI) return null
+      val orientation = if (h >= w) "port" else "land"
+      return SimulatorDeviceProfile(
+        id,
+        SimulatorDevice.PHONE,
+        "This screen (${w}×$h dp)",
+        w,
+        h,
+        qualifiers = "w${w}dp-h${h}dp-$orientation-${densityQualifier(dpi)}",
+      )
+    }
+
+    /** [dpi] as a density qualifier: its bucket's name where it is one, else `NNNdpi`. */
+    private fun densityQualifier(dpi: Int): String =
+      mapOf(
+        120 to "ldpi",
+        160 to "mdpi",
+        240 to "hdpi",
+        320 to "xhdpi",
+        480 to "xxhdpi",
+        640 to "xxxhdpi",
+      )[dpi] ?: "${dpi}dpi"
 
     fun forDevice(device: SimulatorDevice): List<SimulatorDeviceProfile> = ALL.filter {
       it.device == device
