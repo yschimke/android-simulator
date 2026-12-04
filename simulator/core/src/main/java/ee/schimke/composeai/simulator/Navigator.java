@@ -207,7 +207,33 @@ public final class Navigator {
     this.shadowApp = Shadow.extract(app);
     this.protocol = protocol;
     this.permissions = new Permissions(app, protocol, this::deliverPermissions);
-    current = this;
+    List<Runnable> connections;
+    synchronized (PENDING_CONNECTIONS) {
+      current = this;
+      connections = new ArrayList<>(PENDING_CONNECTIONS);
+      PENDING_CONNECTIONS.clear();
+    }
+    android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    for (Runnable connect : connections) main.post(connect);
+  }
+
+  /** Connections to {@link LazyBinder}s that arrived before the session's navigator existed. */
+  private static final List<Runnable> PENDING_CONNECTIONS = new ArrayList<>();
+
+  /**
+   * Holds [connect], an {@code onServiceConnected} with [binder], until the session's navigator
+   * exists, when [binder] is a {@link LazyBinder} that could not yet create its service; returns
+   * whether it did. An app that binds in {@code Application.onCreate} (Expo Go's Firebase
+   * Sessions) can be connected before the session starts, and was handed a null binder. A device
+   * connects asynchronously too, so the connection comes a little later, on the main thread.
+   */
+  public static boolean connectOnceReady(IBinder binder, Runnable connect) {
+    if (!(binder instanceof LazyBinder)) return false;
+    synchronized (PENDING_CONNECTIONS) {
+      if (current != null) return false;
+      PENDING_CONNECTIONS.add(connect);
+      return true;
+    }
   }
 
   /** The top activity on the default display, which display and device changes go to. */

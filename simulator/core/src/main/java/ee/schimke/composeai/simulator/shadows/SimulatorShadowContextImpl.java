@@ -333,7 +333,16 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
         new ServiceConnection() {
           @Override
           public void onServiceConnected(android.content.ComponentName name, IBinder binder) {
-            connection.onServiceConnected(name, Navigator.materialize(binder));
+            Runnable connect =
+                () -> {
+                  // Unbound while it waited for the session (which unbinds every service bound
+                  // with this connection): never connected.
+                  synchronized (DEFERRED) {
+                    if (!DEFERRED.containsKey(connection)) return;
+                  }
+                  connection.onServiceConnected(name, Navigator.materialize(binder));
+                };
+            if (!Navigator.connectOnceReady(binder, connect)) connect.run();
           }
 
           @Override
