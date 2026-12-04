@@ -579,7 +579,13 @@
         toParent('stage', { stage: m.stage, label: m.label, step: m.step, steps: m.steps });
         break;
       }
-      case 'lane': lane = m; buildDevices(m); onLanePlan(m); initDisplay(m); loadControls(m); countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break;
+      case 'lane': {
+        // A lane that changes only what a device shows (a view switch) keeps the settings and
+        // control panels: reloading them queues a command per panel ahead of the next frame.
+        const same = lane && laneKey(lane) === laneKey(m);
+        lane = m; buildDevices(m); onLanePlan(m);
+        if (!same) { initDisplay(m); loadControls(m); }
+        countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
         onAudioPacket(m, view);
@@ -640,6 +646,17 @@
     e.det.classList.toggle('off', !shown);
     e.unpin.hidden = e.active || !shown;
     if (shown && wasOff) fit(e);
+  }
+  /** What a lane's settings and control panels depend on: its devices, mode and commands. */
+  function laneKey(m) {
+    return JSON.stringify([m.mode, (m.devices || []).map((d) => d.device), m.commands]);
+  }
+  /** Starts [entry]'s document the first time it is shown. */
+  function play(entry) {
+    const load = entry.load;
+    if (!load) return;
+    entry.load = null;
+    load();
   }
   function addPanel(key) {
     const e = panels.get(key); if (!e) return;
@@ -875,12 +892,15 @@
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
       entry = { key: k, device, unpin, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
-      det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
+      det.addEventListener('toggle', () => { if (det.open) play(entry); fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
       root.insertBefore(det, after ? after.det : null);
       root.hidden = false;
-      playPanel(device, p, entry);
+      // A panel's document is fetched when it is first shown (in use, or opened): one waiting in
+      // the menu costs nothing, so a session's start does not queue a command for every panel.
+      entry.load = () => playPanel(device, p, entry);
+      if (p.active) play(entry);
       // An added panel opens; one the app is not using waits in the menu (placed below).
       if (pins.includes(k)) { entry.programmatic = true; det.open = true; entry.touched = true; }
     } else if (p.controls && JSON.stringify(p.controls) !== entry.controlsKey) {
@@ -895,7 +915,8 @@
       const old = entry.det.querySelector('.rc-stage') || entry.det.querySelector('p.muted');
       if (old) old.replaceWith(stage); else entry.det.appendChild(stage);
       entry.canvas = canvas;
-      playPanel(device, p, entry);
+      entry.load = () => playPanel(device, p, entry);
+      if (p.active || entry.det.open) play(entry);
     }
     entry.values = p.values || {};
     const wasActive = entry.active;
@@ -908,7 +929,7 @@
       entry.badge.textContent = entry.active ? 'in use' : 'not in use';
       // Open when the app starts using it; leave it as the person left it after they toggled it.
       if (!entry.touched && entry.det.open !== entry.active) { entry.programmatic = true; entry.det.open = entry.active; }
-      if (entry.active) toParent('controls', { device: device, panel: p.id, active: true });
+      if (entry.active) { play(entry); toParent('controls', { device: device, panel: p.id, active: true }); }
       placePanel(entry);
       controlsBar();
     }
@@ -999,7 +1020,9 @@
         wrap.appendChild(views);
       }
       wrap.appendChild(name); root.appendChild(wrap);
-      const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0 };
+      // Showing AI glasses' display: the wheel and the arrows stroke its touchpad, as on the glasses.
+      const glasses = (d.displays || []).some((x) => x.id === d.display && x.name === 'ProjectionDisplay');
+      const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0, glasses };
       screens.set(device, s); size(s);
       wireInput(s, allowed);
     }
@@ -1040,13 +1063,22 @@
     };
     s.screen.addEventListener('pointerup', up);
     s.screen.addEventListener('pointercancel', up);
-    let wheelX = 0, wheelY = 0, wheelDx = 0, wheelDy = 0, wheelRaf = 0;
+    let wheelX = 0, wheelY = 0, wheelDx = 0, wheelDy = 0, wheelRaf = 0, lastStroke = 0;
+    // One touchpad stroke at a time, at most one a stroke's length apart (150 ms).
+    const stroke = (gesture) => {
+      const now = performance.now();
+      if (now - lastStroke < 150) return;
+      lastStroke = now;
+      fire('touchpad', { gesture }, s.device);
+    };
     const flushWheel = () => {
       wheelRaf = 0;
       const dx = wheelDx, dy = wheelDy;
       wheelDx = 0; wheelDy = 0;
       if (!dx && !dy) return;
-      if (s.device === 'watch') {
+      if (s.glasses && allowed.has('touchpad')) {
+        if (dy) stroke(dy > 0 ? 'swipe_forward' : 'swipe_backward');
+      } else if (s.device === 'watch') {
         const delta = Math.max(-20, Math.min(20, Math.round((-dy / 64) * 1000) / 1000));
         if (delta) fire('rotary', { delta, count: 1, settleMs: 0 }, s.device);
       } else if (allowed.has('scroll')) {
@@ -1073,9 +1105,11 @@
     let typed = '', typedTimer = 0;
     const flushText = () => { typedTimer = 0; if (typed) { fire('text', { text: typed }, s.device); typed = ''; } };
     const KEYS = { Backspace: 'DEL', Delete: 'FORWARD_DEL', Enter: 'ENTER', Tab: 'TAB', ArrowUp: 'DPAD_UP', ArrowDown: 'DPAD_DOWN', ArrowLeft: 'DPAD_LEFT', ArrowRight: 'DPAD_RIGHT', Home: 'MOVE_HOME', End: 'MOVE_END', PageUp: 'PAGE_UP', PageDown: 'PAGE_DOWN' };
+    const STROKES = { ArrowRight: 'swipe_forward', ArrowLeft: 'swipe_backward', ArrowUp: 'swipe_up', ArrowDown: 'swipe_down', Enter: 'tap', ' ': 'tap' };
     s.wrap.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') { e.preventDefault(); flushText(); fire('back', {}, s.device); return; }
+      if (s.glasses && STROKES[e.key] && !e.shiftKey && allowed.has('touchpad')) { e.preventDefault(); flushText(); stroke(STROKES[e.key]); return; }
       if (KEYS[e.key]) { e.preventDefault(); flushText(); fire('key', { key: KEYS[e.key] }, s.device); return; }
       if (e.key.length === 1) { e.preventDefault(); typed += e.key; if (!typedTimer) typedTimer = setTimeout(flushText, 60); }
     });
