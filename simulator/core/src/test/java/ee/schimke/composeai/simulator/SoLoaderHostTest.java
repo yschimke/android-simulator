@@ -27,6 +27,7 @@ public class SoLoaderHostTest {
     synchronized (SoLoaderHost.LOADED) {
       SoLoaderHost.LOADED.add(Mapping.HOST_LIBRARY);
     }
+    SoLoaderHost.forgetInitialized();
   }
 
   @After
@@ -101,6 +102,62 @@ public class SoLoaderHostTest {
     assertTrue(SoLoaderHost.loadLibrary("merged_flaky", 0));
     assertFalse(SoLoaderHost.loadLibrary("merged_flaky", 0));
     assertEquals(List.of("merged_flaky", "merged_flaky"), mapping.initialized);
+  }
+
+  @Test
+  public void everyNameMergedIntoALibraryIsInitializedWithTheFirst() {
+    // React Native's NativeMap and NativeArray each ask for reactnativejni_common from their
+    // <clinit>, on whichever thread first touches them; run lazily, the UI and JS threads raced.
+    MergedMapping mapping = new MergedMapping();
+    SoLoader.o = mapping;
+    assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
+    assertEquals(
+        List.of("eager_featureflags", "eager_common", "eager_jni"), mapping.initialized);
+    // Already run: the names asked for later load nothing more.
+    assertFalse(SoLoaderHost.loadLibrary("eager_common", 0));
+    assertFalse(SoLoaderHost.loadLibrary("eager_jni", 0));
+    assertEquals(3, mapping.initialized.size());
+  }
+
+  @Test
+  public void aMergedNameThatCannotInitializeYetIsLeftForItsOwnAsk() {
+    MergedMapping mapping = new MergedMapping();
+    mapping.missing = "eager_jni"; // As jsinspector: in the mapping, not in the host build.
+    SoLoader.o = mapping;
+    assertTrue(SoLoaderHost.loadLibrary("eager_featureflags", 0));
+    assertEquals(List.of("eager_featureflags", "eager_common"), mapping.initialized);
+    assertThrows(UnsatisfiedLinkError.class, () -> SoLoaderHost.loadLibrary("eager_jni", 0));
+  }
+
+  /**
+   * Like React Native's OpenSourceMergedSoMapping: jni_lib_merge's native {@code lib<name>_so()}
+   * per merged name (never called here), and ones for a library of its own and for the physical
+   * library itself, which are left alone.
+   */
+  public static final class MergedMapping implements ExternalSoMapping {
+    final List<String> initialized = Collections.synchronizedList(new ArrayList<>());
+    String missing;
+
+    @Override
+    public String mapLibName(String name) {
+      return name.startsWith("eager_") ? Mapping.HOST_LIBRARY : name;
+    }
+
+    @Override
+    public void invokeJniOnload(String name) {
+      if (name.equals(missing)) throw new UnsatisfiedLinkError("lib" + name + "_so");
+      initialized.add(name);
+    }
+
+    public native int libeager_common_so();
+
+    public native int libeager_jni_so();
+
+    public native int libeager_featureflags_so();
+
+    public native int libunmerged_so();
+
+    public native int libsimulator_test_merged_host_so();
   }
 
   /** Like React Native's ExternalSoMapping: every merged_* name lives in one host library. */
