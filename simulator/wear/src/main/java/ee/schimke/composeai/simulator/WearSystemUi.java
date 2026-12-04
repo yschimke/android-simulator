@@ -945,6 +945,10 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     WidgetClient.Container container = container(item);
     FrameLayout frame = widgetFrame(item, container);
     tag(frame, "widget", item.component.getClassName());
+    // The list shrinks and fades its items toward the screen's edges; a page of its own does not.
+    frame.setScaleX(1f);
+    frame.setScaleY(1f);
+    frame.setAlpha(1f);
     page.addView(
         frame,
         new FrameLayout.LayoutParams(
