@@ -58,6 +58,30 @@ int main(int argc, char** argv) {
 }
 """
 
+# A library that, like an APK's own (react-native-reanimated's libreanimated.so), takes the
+# unwinder's _Unwind_Resume from libc.so, loaded with every symbol bound up front by a process that
+# has not loaded libgcc_s (a JVM with its C++ runtime linked in statically, such as Temurin's).
+UNWIND_USER = r"""
+extern void _Unwind_Resume(void*);
+void* unwind_resume(void) { return (void*)&_Unwind_Resume; }
+"""
+
+LOADER = r"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+
+int main(int argc, char** argv) {
+  void* lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+  if (!lib) { printf("dlopen: %s\n", dlerror()); return 2; }
+  void* (*resume)(void) = (void* (*)(void))dlsym(lib, "unwind_resume");
+  Dl_info info;
+  if (!dladdr(resume(), &info)) { printf("dladdr failed\n"); return 3; }
+  printf("from=%s\n", info.dli_fname);
+  return 0;
+}
+"""
+
 
 @unittest.skipUnless(shutil.which("clang") and os.uname().sysname == "Linux", "needs clang on Linux")
 class BionicLibcTest(unittest.TestCase):
@@ -86,6 +110,22 @@ class BionicLibcTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("canonname=127.0.0.1", run.stdout)
         self.assertNotIn("entries=0", run.stdout)
+
+    def test_unwind_resume_resolves_through_libc(self) -> None:
+        lib_dir = self.out / "lib"
+        (self.out / "unwind.c").write_text(UNWIND_USER)
+        user = self.out / "libunwinduser.so"
+        subprocess.run(
+            ["clang", "-shared", "-fPIC", "-nostdlib", "-o", str(user), str(self.out / "unwind.c"),
+             f"-L{lib_dir}", "-l:libc.so", f"-Wl,-rpath,{lib_dir}"],
+            check=True,
+        )
+        (self.out / "loader.c").write_text(LOADER)
+        exe = self.out / "loader"
+        subprocess.run(["clang", "-o", str(exe), str(self.out / "loader.c"), "-ldl"], check=True)
+        run = subprocess.run([str(exe), str(user)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("libgcc_s.so.1", run.stdout)
 
 
 if __name__ == "__main__":
