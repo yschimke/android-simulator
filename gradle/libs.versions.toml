@@ -66,6 +66,8 @@ compose-material3-adaptive-layout = { module = "androidx.compose.material3.adapt
 compose-material3-adaptive-navigation = { module = "androidx.compose.material3.adaptive:adaptive-navigation" }
 compose-material3-adaptive-navigation-suite = { module = "androidx.compose.material3:material3-adaptive-navigation-suite" }
 compose-ui = { module = "androidx.compose.ui:ui" }
+compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 android-emulator-proto = { module = "com.android.tools.emulator:proto", version.ref = "android-emulator-proto" }
 # Signs the APKs of :simulator-core's signing-certificate tests; its version follows AGP's.
 apksig = { module = "com.android.tools.build:apksig", version.ref = "agp" }

@@ -28,7 +28,9 @@ once its imports resolve. In LNReader's 30 libraries:
   - platform APIs: `__android_log_*`, `AAsset*`, `ATrace_*`, `AndroidBitmap_*`;
   - bionic's own: `__errno`, `__sF`, `__system_property_get`, `__assert2`,
     `android_set_abort_message`;
-  - fortify checks glibc lacks: `__strlen_chk`, `__write_chk` and others.
+  - fortify checks glibc lacks: `__strlen_chk`, `__write_chk`, `__strncpy_chk2`,
+    `__FD_SET_chk` and others;
+  - older NDK code reads `__stack_chk_guard` from libc, not from `%fs:0x28`.
 - The JNI function tables are standard, so `JNIEnv` and `JavaVM` mean the same to the JVM.
 
 ## What makes it work
@@ -60,6 +62,12 @@ once its imports resolve. In LNReader's 30 libraries:
      - Libraries built for API levels below 23 pass `&__sF[i]` for stdin, stdout and stderr.
        Every stdio function maps these to glibc's streams.
      - `strerror_r` is the POSIX variant in bionic and the GNU variant in glibc.
+     - Imports with their version cleared bind to glibc's *oldest* version of a symbol, not the
+       one a glibc program gets. For most symbols the two are the same code. For
+       `pthread_cond_*` the oldest is the LinuxThreads-compatible implementation, which rejects
+       a condattr with a clock (WebRTC's `CLOCK_MONOTONIC` events aborted Mattermost). For
+       `realpath` the oldest rejects a NULL buffer. These, and `pthread_kill`, forward to the
+       current version.
      - `__cxa_atexit` registers nothing. glibc would run the libraries' static destructors at
        the JVM's exit, on its VM thread, which is not attached, and fbjni's then aborted the
        process ("Unable to retrieve jni environment"). An app's process is killed on Android,
@@ -132,10 +140,23 @@ Expo Go 58.0.6 (React Native 0.88) takes the route by default and shows its home
 What it does not have:
 
 - Its libraries import what neither the stand-ins nor glibc define: Crashlytics'
-  `__android_log_buf_write`, `__strncpy_chk2` and `_ctype_`. `libcrashlytics-trampoline.so` is
-  an executable, which `dlopen` refuses. GL, Skia and the camera's surface helpers need
-  `libGLESv3`, EGL and `ANativeWindow`. Those libraries are not loaded, and the rest are.
+  `__android_log_buf_write` and `_ctype_`. `libcrashlytics-trampoline.so` is an executable,
+  which `dlopen` refuses. GL and Skia need `libGLESv3` and EGL. Those libraries are not loaded,
+  and the rest are. `ANativeWindow_*` are stubs that give no window, so the camera's surface
+  helpers load.
 - Opening a project needs `exp.host` and the project's development server.
+
+## Open-source React Native apps
+
+Five React Native apps from F-Droid, run with their x86_64 libraries:
+
+| App | React Native | Result |
+| --- | --- | --- |
+| Paperless Mobile 1.4.0 | `libreactnative.so` | Login screen. |
+| Mattermost 2.46.2 | `libreactnative.so` | "Connect to your server" screen. It needed `__FD_SET_chk`, the current `pthread_cond_init` (above) and an empty bundle from `RestrictionsManager.getApplicationRestrictions()` (`SimulatorShadowRestrictionsManager`), which Robolectric reports as null. |
+| Joplin 3.7.14 | `libreactnative.so` | JavaScript starts and runs its migrations, then stops at "SearchEngine: Updating FTS table": the screen stays blank. Its OpenSSL loads once `__strncpy_chk2` is defined. |
+| Standard Notes 3.203.3 | `libreactnative.so` | Black: its UI is a WebView page, which never attaches to the host Chromium. |
+| Status 2.34.4 | `libreactnativejni.so` (JavaScriptCore) | Ships no x86_64 `libjsc.so`, so there is no JavaScript engine to load. |
 
 ## Compared with host builds
 
@@ -157,7 +178,7 @@ that ships x86_64 libraries, the day it ships.
   - `pthread` static initializers other than the default (bionic's recursive-mutex
     initializer is not glibc's);
   - `getauxval` details;
-  - the `__system_property_*` family beyond `get`;
+  - the `__system_property_*` family beyond `get` and `find` (which finds none);
   - `AHardwareBuffer` from the C side;
   - `dlopen` of a name the rewritten directory lacks.
 

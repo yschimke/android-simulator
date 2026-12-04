@@ -592,6 +592,38 @@ modifier held, a key is the window's own (zoom) or goes to the app as before.
 <id> keyevent`) comes from that device, with its sources, and the window first leaves touch mode,
 so Compose moves focus with it as on the glasses. Other keys go as they would anywhere else.
 
+**Glasses Core's Projected service.** Jetpack XR's `androidx.xr.projected` talks to the glasses
+through a system service of Glasses Core's: `ProjectedDeviceController`, the battery and device
+state, the camera button and the glasses' permission prompt all bind to it, and without one
+`ProjectedDeviceController.create` fails with "System doesn't include a service supporting
+Projected XR devices." With projected glasses (a phone launch of an app with a projected activity,
+or a `glimmer` launch) the glasses plugin (`simulator/glasses`) installs a stand-in for it: a
+platform-signed system package, `com.google.android.glasses.core`, with the two services Jetpack XR
+looks for (`androidx.xr.projected.ACTION_BIND`, found as the one system service for its action, and
+`ACTION_ENGAGEMENT_BIND`), speaking version 1 of `androidx.xr.projected.platform`'s stable AIDL.
+The glasses report a display, no audio devices, 80 % battery and the active state; visuals and
+audio are on; a permission request is allowed, with a pending intent for the glasses' prompt. An
+activity started on the glasses' display is that virtual device's context
+(`Context.getDeviceId()`), so `ProjectedContext.isProjectedDeviceContext` reads true there.
+
+**The glasses panel.** The plugin's control panel, **AI glasses**, drives that display from the
+desktop window or a page: the touchpad (swipe backward and forward, up and down, tap), the D-pad
+and back on the glasses' display, the camera button, and the glasses' state: active, visuals,
+audio, battery level and charging. It shows which display it drives, whether the app is connected
+to the glasses' service and the last camera or touchpad input. The same state is the `glasses`
+command:
+
+```
+→ {"id":1,"cmd":"glasses","batteryLevel":15,"charging":false}
+→ {"id":2,"cmd":"glasses","active":false}
+→ {"id":3,"cmd":"glasses","action":"camera"}
+← {"id":3,"ok":true,"result":{"display":1,"deviceName":"ProjectionDevice-Glasses Simulator","active":false,"batteryLevel":15,"charging":false,"visualsOn":true,"audioOn":true,…,"lastInput":"camera: 1 listener(s)"}}
+```
+
+Each change reaches the app's listeners as the real service sends it: battery and device state,
+the engagement mode's visuals and audio flags, and the camera button as `TOGGLE_APP_CAMERA` to an
+input listener, or else to the app's registered input receiver.
+
 Not simulated, beside what a real pair has:
 
 - the glasses' system UI display (`ProjectionDisplaySysui`, 450×450, private), and the display
@@ -788,15 +820,15 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
 | `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
-| `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity |
+| `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
-| `auth` | `action`? (`signIn` / `signOut` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the Google account One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
+| `auth` | `action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`? | the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply |
 | `peer` | `op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`? | a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started |
 | `configure` | `state` (a [device state](#device-state) document) | applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for) |
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
-| `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`? | resizes the display, as dragging a resizable emulator or a desktop window does |
-| `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold, upright |
+| `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`?, `orientation`?, `hingeDp`? | resizes the display, as dragging a resizable emulator or a desktop window does; the window has no fold unless `posture` gives it one |
+| `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold (a zero-width one, whatever hinge was set before), upright |
 | `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it |
 | `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports |
 | `fontScale` | `value` | the system font size, as a configuration change |
@@ -940,6 +972,64 @@ the one the `auth` command signs in and out (`simulator@example.com` by default)
 signed in to the app once (`auth` `authorized: true` makes it a returning user), and a signed-out
 device has none. Under `ask`, `"answer":"google"` answers with it.
 
+**Legacy `GoogleSignIn`** separates the device's account from the app's sign-in, as a phone does.
+A fresh install has the device's account but `getLastSignedInAccount` is null until the app signs in
+with it. The sign-in is kept where Play services keeps it, in the app's own
+`com.google.android.gms.signin` shared preferences, so a `restart` keeps it and a
+[restore](#backup-restore-and-restore-credentials) brings it back only if the app's backup rules
+include that file. The `GoogleSignInClient` from `GoogleSignIn.getClient` is answered without Play
+services:
+
+- `getSignInIntent` opens the account picker. Under the `auth` `picker` policy `auto` (the
+  default) it picks the device's current account, or is cancelled when the device has none;
+  `cancel` backs out every time. Under `ask` the picker is drawn over the app ("Choose an
+  account", a row per account, Cancel), so a person in the window or an agent's `tap` on an
+  account's email chooses, and Back cancels. It also raises a `prompt` event, `kind:
+  googleSignIn`, with the `accounts` it offers, which `auth` `answer` resolves without a tap:
+  `account` picks the current account, or the one `email` names (adding it first when the device
+  does not have it, as the picker's "add account" does), `cancel` backs out, and a number fails
+  with that status. An `errorCode` fails the picker at once. The account picked becomes the
+  current one.
+- The first time an account signs in to the app, Google asks for consent after the picker, and
+  the simulator does the same under `ask`. The screen reads "Sign in to <app>", shows the account
+  and says Google will share its name, email address, language preference and profile picture,
+  with Continue and Cancel. A returning account, one that granted the app before (`authorized`),
+  signs straight in from the picker, which makes a second sign-in one tap. The `prompt` event's
+  `step` is `chooseAccount` or `consent`, the consent step carries the `account` and what it
+  `shares`, and each of the picker's `accounts` says whether it is `authorized`. On the consent
+  step, `answer` `continue` signs in and `cancel` backs out with `SIGN_IN_CANCELLED`, granting
+  nothing, as does Back. `"answer":"account","consent":true` picks and consents in one command.
+  `revokeAccess`, or `auth` `authorized: false`, makes the account new to the app again, as
+  removing the app from the Google Account's third-party connections does. `auto` signs in
+  without asking.
+- `getSignedInAccountFromIntent` returns an already complete task, as Play services does. It holds
+  the account the picker signed the app in with, `SIGN_IN_CANCELLED` (12501), or the error.
+- `signOut` signs the app out and leaves the device's account. `silentSignIn` signs a returning
+  user back in without the picker (`SIGN_IN_REQUIRED` otherwise). `revokeAccess` signs out and
+  forgets the returning user.
+- `auth` `appSignedIn: true` (also in a `--state` fixture) starts the app signed in, with the
+  current account or, as `appSignedIn: "bob@example.com"`, with that one. `action: appSignOut`
+  signs it out. A signed-in app is also a returning user (`authorized`), and the reply's
+  `appAccount` is the email it signed in with.
+
+**The device's accounts.** The device can hold several Google accounts. The current one is what
+One Tap, Credential Manager and `AuthorizationClient` hand out, and what the reply's `email` and
+friends describe; the reply's `accounts` lists them all, the current one first.
+
+- `addAccount` adds one, as an email or `{email, displayName, givenName, familyName, userId}`,
+  the names made from the email when not given. It becomes current only on a device with none.
+- `removeAccount` (an email) removes one. Removing the app's account signs the app out, and
+  removing the current one makes the next current, or leaves the device signed out.
+- `selectAccount` (an email) makes another account current.
+- `accounts`, a list of emails or account objects, replaces them all, the first current. This is
+  the way to set them in a `--state` fixture:
+  `{"auth": {"picker": "ask", "accounts": ["ada@example.com", "bob@example.com"]}}`.
+- Each is also an `action` with `email`, as in `{"cmd":"auth","action":"addAccount","email":…}`.
+  `action: signOut` removes every account.
+
+The Google sign-in control panel lists the accounts, adds and removes one by email, and sets
+whether the app is signed in and the picker's policy.
+
 **AndroidKeyStore** is a JCA provider of the simulator's: `KeyStore.getInstance("AndroidKeyStore")`,
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
@@ -991,7 +1081,11 @@ with the reason when nothing of the app's was taken. Play services' own data goe
 the app's settings, as `play-services.json`: on `cloud`, Block Store entries stored with
 `setShouldBackupToCloud(true)` and restore keys created with `isCloudBackupEnabled`, both only while
 E2EE is available; on `d2d`, all of them; on `reinstall` (Play restoring the cloud backup after an
-uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it.
+uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it. The
+device's Google accounts (the `auth` accounts and whether each is a returning user) go on every
+transport, since the new phone is signed in to the same account; `errorCode`, the picker policy
+and the other test switches do not. An app's legacy `GoogleSignIn` sign-in is the app's own data
+(`sharedpref:com.google.android.gms.signin.xml`) and goes by its backup rules.
 
 **Restore.** `{"cmd":"restore","from":"/tmp/set"}` starts the app on a new phone: a fresh simulator JVM
 (an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before
@@ -4966,6 +5060,13 @@ Register the implementation class in
 ```text
 com.example.sim.ExampleSdkPlugin
 ```
+
+**System screens.** A plugin whose SDK opens a screen of Play services' or the system's (an
+account picker, a consent sheet) can catch the intent with `addSystemUiHandler` and draw that
+screen itself: `context.startSystemScreen(screen, request, requester, requestCode)` puts an
+`Activity` of the plugin's over the app as another process's screen, and what it passes to
+`setResult` before `finish()` reaches the app's `onActivityResult`. The legacy Google Sign-In
+picker (`GoogleAccountPickerActivity`) is one.
 
 ### Control panels
 

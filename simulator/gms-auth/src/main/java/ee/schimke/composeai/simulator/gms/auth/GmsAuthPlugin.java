@@ -8,6 +8,7 @@ import ee.schimke.composeai.simulator.plugin.SimulatorCapability;
 import ee.schimke.composeai.simulator.plugin.SimulatorPlugin;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowFido2ApiClient;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignIn;
+import ee.schimke.composeai.simulator.shadows.gms.ShadowGoogleSignInClient;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowIdentity;
 import ee.schimke.composeai.simulator.shadows.gms.ShadowSmsRetriever;
 import java.util.Set;
@@ -34,6 +35,8 @@ public final class GmsAuthPlugin implements SimulatorPlugin {
     sandbox
         .addShadow(ShadowIdentity.IDENTITY, SHADOW_PKG + "ShadowIdentity")
         .addShadow(ShadowGoogleSignIn.GOOGLE_SIGN_IN, SHADOW_PKG + "ShadowGoogleSignIn")
+        .addShadow(
+            ShadowGoogleSignInClient.GOOGLE_SIGN_IN_CLIENT, SHADOW_PKG + "ShadowGoogleSignInClient")
         .addShadow(ShadowSmsRetriever.SMS_RETRIEVER, SHADOW_PKG + "ShadowSmsRetriever")
         .addShadow(ShadowFido2ApiClient.FIDO2_API_CLIENT, SHADOW_PKG + "ShadowFido2ApiClient");
   }

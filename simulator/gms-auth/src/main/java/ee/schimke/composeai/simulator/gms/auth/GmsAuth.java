@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.gms.auth;
 
+import ee.schimke.composeai.simulator.PlayServicesData;
 import android.app.Application;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -33,8 +34,29 @@ public final class GmsAuth {
   public static final String ACTION_CREDENTIAL_SAVE_RESULT =
       "ee.schimke.composeai.simulator.gms.auth.CREDENTIAL_SAVE_RESULT";
 
+  /** The legacy {@code GoogleSignInClient}'s account picker, in place of Play services'. */
+  public static final String ACTION_GOOGLE_SIGN_IN =
+      "ee.schimke.composeai.simulator.gms.auth.GOOGLE_SIGN_IN";
+
+  /** The picker's outcome on its result intent: 0, or the status the app's task fails with. */
+  public static final String EXTRA_SIGN_IN_STATUS =
+      "ee.schimke.composeai.simulator.gms.auth.SIGN_IN_STATUS";
+
   public static final int STATUS_SIGN_IN_REQUIRED = 4;
+  public static final int STATUS_INTERNAL_ERROR = 8;
   public static final int STATUS_CANCELED = 16;
+
+  /** {@code GoogleSignInStatusCodes.SIGN_IN_CANCELLED}: the person backed out of the picker. */
+  public static final int STATUS_SIGN_IN_CANCELLED = 12501;
+
+  /**
+   * Where Play services keeps an app's legacy {@code GoogleSignIn} account: the app's own shared
+   * preferences, so the app's backup rules decide whether a restore brings it back.
+   */
+  static final String SIGN_IN_PREFS = "com.google.android.gms.signin";
+
+  static final String PREF_DEFAULT_ACCOUNT = "defaultGoogleSignInAccount";
+  static final String PREF_ACCOUNT_PREFIX = "googleSignInAccount:";
 
   private static volatile GmsAuth active;
 
@@ -76,6 +98,25 @@ public final class GmsAuth {
   /** The account has signed in to this app with Google before: {@code filterByAuthorizedAccounts}. */
   private volatile boolean authorized;
 
+  /**
+   * The device's other Google accounts, after the current one (the fields above): each {@code
+   * userId}, {@code email}, {@code displayName}, {@code givenName}, {@code familyName} and its own
+   * {@code authorized}. The picker offers them all; the one picked becomes the current account.
+   */
+  private final List<JSONObject> others = new java.util.ArrayList<>();
+
+  /** Without an app context (unit tests), the app's sign-in: the account id it signed in as. */
+  private volatile String appAccountMemory;
+
+  /** The picker's policy: {@code auto}, {@code ask} or {@code cancel}. */
+  private volatile String pickerPolicy;
+
+  /** Picker requests waiting for an {@code auth} {@code answer} under {@code ask}. */
+  private final List<PickerRequest> waiting = new java.util.ArrayList<>();
+
+  private int nextRequestId = 1;
+  private PickerSink pickerSink;
+
   /** The {@code auth} entries of the launch state; {@link #reset} applies them again. */
   private final List<JSONObject> baseline = new java.util.ArrayList<>();
 
@@ -103,6 +144,8 @@ public final class GmsAuth {
     smsRetrieverActive = false;
     lastSmsMessage = null;
     authorized = false;
+    pickerPolicy = "auto";
+    others.clear();
   }
 
   private void applyBaseline() {
@@ -118,6 +161,7 @@ public final class GmsAuth {
   /** Back to the defaults plus whatever the launch state set: what a fresh launch would show. */
   public synchronized void reset() {
     resetToDefaults();
+    clearAppSignIn();
     applyBaseline();
   }
 
@@ -162,16 +206,49 @@ public final class GmsAuth {
     if (c.has("fidoAvailable")) fidoAvailable = c.getBoolean("fidoAvailable");
     if (c.has("authorized")) authorized = c.getBoolean("authorized");
     if (c.has("signedIn") && !signedIn) authorized = false;
+    if (c.has("accounts")) setAccounts(c.getJSONArray("accounts"));
+    // A control panel sends its empty boxes back: nothing to add or remove.
+    if (given(c, "addAccount")) addAccount(accountArg(c.get("addAccount")));
+    if (given(c, "removeAccount")) removeAccount(emailArg(c.get("removeAccount")));
+    if (given(c, "selectAccount")) selectAccount(emailArg(c.get("selectAccount")));
+    if (c.has("picker")) {
+      String policy = c.getString("picker");
+      if (!policy.equals("auto") && !policy.equals("ask") && !policy.equals("cancel")) {
+        throw new IllegalArgumentException("auth picker must be auto, ask or cancel, not " + policy);
+      }
+      pickerPolicy = policy;
+    }
+    if (c.has("appSignedIn")) {
+      Object value = c.get("appSignedIn");
+      if (value instanceof String) {
+        // An account's email: the app signed in with that account, which becomes current.
+        String address = (String) value;
+        if (!hasAccount(address)) addAccount(new JSONObject().put("email", address));
+        selectAccount(address);
+        appSignIn();
+      } else if (c.getBoolean("appSignedIn")) {
+        if (!signedIn) {
+          throw new IllegalArgumentException(
+              "auth appSignedIn needs a signed-in device account: sign in first");
+        }
+        appSignIn();
+      } else {
+        clearAppSignIn();
+      }
+    }
   }
 
   /** The ID token: the configured one, else an unsigned-looking JWT for the current account. */
   String idToken() {
     String configured = idToken;
     if (configured != null) return configured;
+    return unsignedToken(userId, email, displayName);
+  }
+
+  private static String unsignedToken(String sub, String mail, String name) {
     try {
       java.util.Base64.Encoder b64 = java.util.Base64.getUrlEncoder().withoutPadding();
-      JSONObject claims =
-          new JSONObject().put("sub", userId).put("email", email).put("name", displayName);
+      JSONObject claims = new JSONObject().put("sub", sub).put("email", mail).put("name", name);
       return b64.encodeToString("{\"alg\":\"RS256\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
           + "."
           + b64.encodeToString(claims.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8))
@@ -197,6 +274,7 @@ public final class GmsAuth {
     Handler handler = new Handler(Looper.getMainLooper());
     GmsAuth instance = new GmsAuth(app, handler::post);
     active = instance;
+    ee.schimke.composeai.simulator.PlayServicesData.register(STORE, instance.store());
     ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
     return instance;
   }
@@ -225,6 +303,17 @@ public final class GmsAuth {
       Application app, ee.schimke.composeai.simulator.plugin.PluginSessionContext context) {
     GmsAuth instance = installEarly(app);
     if (context != null) {
+      instance.setPickerSink(
+          new PickerSink() {
+            @Override
+            public void deliver(android.app.Activity requester, int requestCode, int status) {}
+
+            @Override
+            public void event(JSONObject event) {
+              context.emitEvent("prompt", event);
+            }
+          });
+      instance.screenStarter = context::startSystemScreen;
       context.addSystemUiHandler(
           (intent, requestCode, requester) ->
               instance.handleSystemUi(
@@ -242,6 +331,40 @@ public final class GmsAuth {
       Intent intent, int requestCode, android.app.Activity requester, ResultDeliverer deliverer) {
     if (intent == null) return false;
     String action = intent.getAction();
+    if (ACTION_GOOGLE_SIGN_IN.equals(action)) {
+      showPicker(
+          requester,
+          requestCode,
+          new PickerSink() {
+            @Override
+            public void deliver(android.app.Activity activity, int code, int status) {
+              if (activity == null) return;
+              Intent data = new Intent(ACTION_GOOGLE_SIGN_IN);
+              data.putExtra(EXTRA_SIGN_IN_STATUS, status);
+              int resultCode =
+                  status == 0
+                      ? android.app.Activity.RESULT_OK
+                      : android.app.Activity.RESULT_CANCELED;
+              deliverer.deliver(activity, code, resultCode, data);
+            }
+
+            @Override
+            public void event(JSONObject event) {
+              PickerSink events = pickerSink;
+              if (events != null) events.event(event);
+            }
+
+            @Override
+            public PickerScreen showScreen(int requestId) {
+              ScreenStarter starter = screenStarter;
+              if (starter == null || requester == null) return null;
+              GoogleAccountPickerActivity screen =
+                  new GoogleAccountPickerActivity(GmsAuth.this, requestId);
+              return starter.start(screen, intent, requester, requestCode) ? screen : null;
+            }
+          });
+      return true;
+    }
     if (!ACTION_SIGN_IN_RESULT.equals(action) && !ACTION_CREDENTIAL_SAVE_RESULT.equals(action)) {
       return false;
     }
@@ -326,7 +449,68 @@ public final class GmsAuth {
     }
     GmsAuth created = new GmsAuth(context, exec);
     active = created;
+    ee.schimke.composeai.simulator.PlayServicesData.register(STORE, created.store());
     return created;
+  }
+
+  // ---- Moving with the app's data ----
+
+  /** This engine's name in {@code play-services.json}. */
+  static final String STORE = "auth";
+
+  /**
+   * The device's Google account goes with the app's data every way it moves: a {@code restart} is
+   * the same device, and a restore or reinstall is a phone the same person signs in to with the
+   * same account, where the app's earlier grant ({@code authorized}) is still on the account. What
+   * the test set to break sign-in ({@code errorCode}, FIDO, an SMS) is the old device's, not
+   * moved.
+   */
+  PlayServicesData.Store store() {
+    return new PlayServicesData.Store() {
+      @Override
+      public JSONObject save(PlayServicesData.Move move) throws JSONException {
+        return saveAccount();
+      }
+
+      @Override
+      public void load(JSONObject saved) throws JSONException {
+        loadAccount(saved);
+      }
+    };
+  }
+
+  synchronized JSONObject saveAccount() throws JSONException {
+    JSONObject out =
+        new JSONObject()
+            .put("signedIn", signedIn)
+            .put("userId", userId)
+            .put("email", email)
+            .put("displayName", displayName)
+            .put("givenName", givenName)
+            .put("familyName", familyName)
+            .put("accessToken", accessToken)
+            .put("serverAuthCode", serverAuthCode)
+            .put("scopes", new JSONArray(scopes))
+            .put("authorized", authorized);
+    if (idToken != null) out.put("idToken", idToken);
+    if (!others.isEmpty()) out.put("others", new JSONArray(others));
+    return out;
+  }
+
+  synchronized void loadAccount(JSONObject saved) throws JSONException {
+    JSONObject account = new JSONObject(saved.toString());
+    // configure() rebuilds the token from the account unless one is given: keep that when none
+    // was saved, and set signedIn last, since signing out also clears authorized.
+    boolean savedSignedIn = account.optBoolean("signedIn", true);
+    account.remove("signedIn");
+    JSONArray savedOthers = (JSONArray) account.remove("others");
+    configure(account);
+    others.clear();
+    if (savedOthers != null) {
+      for (int i = 0; i < savedOthers.length(); i++) others.add(savedOthers.getJSONObject(i));
+    }
+    signedIn = savedSignedIn;
+    if (!savedSignedIn) authorized = false;
   }
 
   Executor mainExecutor() {
@@ -351,6 +535,678 @@ public final class GmsAuth {
 
   public void signOut() {
     this.signedIn = false;
+  }
+
+  /**
+   * {@code GoogleSignInClient.signOut}: the app forgets its account; the device keeps it, so the
+   * next sign-in offers it in the picker.
+   */
+  public void appSignOut() {
+    clearAppSignIn();
+  }
+
+  /**
+   * {@code GoogleSignInClient.revokeAccess}: signs the app out and forgets the grant of the account
+   * it signed in with (the current account's, when it is signed out).
+   */
+  public synchronized void revokeAccess() {
+    JSONObject app = appAccount();
+    clearAppSignIn();
+    if (app == null || app.optString("userId").equals(userId)) {
+      this.authorized = false;
+      return;
+    }
+    try {
+      app.put("authorized", false);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  // ---- The app's own sign-in (legacy GoogleSignIn) ----
+
+  /** Whether the app has signed in with the device's account: {@code getLastSignedInAccount}. */
+  public boolean isAppSignedIn() {
+    return appAccount() != null;
+  }
+
+  /** The device account the app signed in with, while the device still has it; else null. */
+  synchronized JSONObject appAccount() {
+    if (!signedIn) return null;
+    String id = appAccountId();
+    if (id == null) return null;
+    try {
+      if (id.equals(userId)) return currentAccount();
+      for (JSONObject other : others) if (id.equals(other.optString("userId"))) return other;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return null;
+  }
+
+  private String appAccountId() {
+    if (context == null) return appAccountMemory;
+    return asPlayServices(
+        () -> {
+          android.content.SharedPreferences prefs = signInPrefs();
+          return prefs == null ? appAccountMemory : prefs.getString(PREF_DEFAULT_ACCOUNT, null);
+        });
+  }
+
+  /**
+   * Runs [io] as Play services' own work: outside the app's StrictMode policy, which a debug app
+   * often sets to {@code penaltyDeath} for disk access on its main thread.
+   */
+  private static <T> T asPlayServices(java.util.function.Supplier<T> io) {
+    android.os.StrictMode.ThreadPolicy policy = android.os.StrictMode.allowThreadDiskWrites();
+    android.os.StrictMode.allowThreadDiskReads();
+    try {
+      return io.get();
+    } finally {
+      android.os.StrictMode.setThreadPolicy(policy);
+    }
+  }
+
+  /** Records the device's account as the app's, where Play services' {@code Storage} keeps it. */
+  synchronized void appSignIn() {
+    authorized = true;
+    android.content.SharedPreferences prefs =
+        context == null ? null : asPlayServices(this::signInPrefs);
+    if (prefs == null) {
+      appAccountMemory = userId;
+      return;
+    }
+    String json;
+    try {
+      json = accountJson().toString();
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    asPlayServices(
+        () ->
+            prefs
+                .edit()
+                .putString(PREF_DEFAULT_ACCOUNT, userId)
+                .putString(PREF_ACCOUNT_PREFIX + userId, json)
+                .commit());
+  }
+
+  synchronized void clearAppSignIn() {
+    appAccountMemory = null;
+    if (context == null) return;
+    asPlayServices(
+        () -> {
+          android.content.SharedPreferences prefs = signInPrefs();
+          return prefs != null && prefs.edit().clear().commit();
+        });
+  }
+
+  private android.content.SharedPreferences signInPrefs() {
+    if (context == null) return null;
+    try {
+      return context.getSharedPreferences(SIGN_IN_PREFS, Context.MODE_PRIVATE);
+    } catch (RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** The app's account for {@code getLastSignedInAccount}: null until the app signed in. */
+  Object buildAppSignInAccount(ClassLoader loader) {
+    JSONObject account = appAccount();
+    if (account == null) return null;
+    if (account.optString("userId").equals(userId)) return buildGoogleSignInAccount(loader);
+    try {
+      return buildGoogleSignInAccount(
+          loader,
+          account,
+          unsignedToken(
+              account.getString("userId"),
+              account.getString("email"),
+              account.optString("displayName")));
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * {@code GoogleSignInClient.silentSignIn}: an app with an earlier grant gets the account again
+   * without a picker, as Play services signs a returning user back in.
+   */
+  synchronized boolean silentSignIn() {
+    if (isAppSignedIn()) return true; // the app keeps the account it signed in with
+    if (!signedIn || !authorized) return false;
+    appSignIn();
+    return true;
+  }
+
+  // ---- The device's accounts ----
+
+  private static final String[] ACCOUNT_KEYS = {
+    "userId", "email", "displayName", "givenName", "familyName"
+  };
+
+  /** An account's fields from a command: those of {@link #ACCOUNT_KEYS} that it has. */
+  private static JSONObject accountFields(JSONObject c) throws JSONException {
+    JSONObject out = new JSONObject();
+    for (String key : ACCOUNT_KEYS) if (c.has(key)) out.put(key, c.get(key));
+    if (c.has("authorized")) out.put("authorized", c.getBoolean("authorized"));
+    if (!out.has("email")) throw new IllegalArgumentException("an account needs an email");
+    return out;
+  }
+
+  /** {@code addAccount}'s value: an email, or an account object. */
+  private static JSONObject accountArg(Object value) throws JSONException {
+    if (value instanceof JSONObject) return accountFields((JSONObject) value);
+    return new JSONObject().put("email", String.valueOf(value));
+  }
+
+  private static boolean given(JSONObject c, String key) {
+    Object value = c.opt(key);
+    if (value == null || value == JSONObject.NULL) return false;
+    return !(value instanceof String) || !((String) value).trim().isEmpty();
+  }
+
+  private static String emailArg(Object value) throws JSONException {
+    if (value instanceof JSONObject) return ((JSONObject) value).getString("email");
+    return String.valueOf(value);
+  }
+
+  private boolean isCurrent(String address) {
+    return signedIn && address.equalsIgnoreCase(email);
+  }
+
+  private int otherIndex(String address) {
+    for (int i = 0; i < others.size(); i++) {
+      if (address.equalsIgnoreCase(others.get(i).optString("email"))) return i;
+    }
+    return -1;
+  }
+
+  boolean hasAccount(String address) {
+    return isCurrent(address) || otherIndex(address) >= 0;
+  }
+
+  /** A user id no account on the device has. */
+  private String newUserId() {
+    java.util.Set<String> taken = new java.util.HashSet<>(retiredIds);
+    // The app's saved account, even one that left the device, so no new account inherits it.
+    String appId = appAccountId();
+    if (appId != null) taken.add(appId);
+    if (signedIn) taken.add(userId);
+    for (JSONObject other : others) taken.add(other.optString("userId"));
+    for (int n = 1; ; n++) {
+      String id = "sim-google-user-" + n;
+      if (!taken.contains(id)) return id;
+    }
+  }
+
+  /** A name for an account given only its email: {@code ada.lovelace@…} is Ada Lovelace. */
+  private static String[] namesFor(String address) {
+    String local = address.contains("@") ? address.substring(0, address.indexOf('@')) : address;
+    String[] parts = local.split("[._+-]+");
+    StringBuilder display = new StringBuilder();
+    for (String part : parts) {
+      if (part.isEmpty()) continue;
+      if (display.length() > 0) display.append(' ');
+      display.append(Character.toUpperCase(part.charAt(0))).append(part.substring(1));
+    }
+    String name = display.length() == 0 ? address : display.toString();
+    int space = name.indexOf(' ');
+    return new String[] {
+      name, space < 0 ? name : name.substring(0, space), space < 0 ? "" : name.substring(space + 1)
+    };
+  }
+
+  /**
+   * Adds an account to the device, as Settings › Accounts or the picker's "add account" does: the
+   * current account when the device had none, else one more the picker offers. An email the
+   * device has already updates that account. Fields not given are made from the email.
+   */
+  synchronized void addAccount(JSONObject account) throws JSONException {
+    String address = account.getString("email");
+    int index = otherIndex(address);
+    if (isCurrent(address)) {
+      configure(account);
+      return;
+    }
+    if (index >= 0) {
+      JSONObject existing = others.get(index);
+      for (java.util.Iterator<String> keys = account.keys(); keys.hasNext(); ) {
+        String key = keys.next();
+        existing.put(key, account.get(key));
+      }
+      return;
+    }
+    String[] names = namesFor(address);
+    JSONObject full =
+        new JSONObject()
+            .put("userId", account.has("userId") ? account.getString("userId") : newUserId())
+            .put("email", address)
+            .put("displayName", account.optString("displayName", names[0]))
+            .put("givenName", account.optString("givenName", names[1]))
+            .put("familyName", account.optString("familyName", names[2]))
+            .put("authorized", account.optBoolean("authorized", false));
+    if (!signedIn) {
+      becomeCurrent(full);
+    } else {
+      others.add(full);
+    }
+  }
+
+  /**
+   * Removes an account from the device. Removing the current one signs the app out of it and makes
+   * the next account current, or leaves the device signed out when it was the last.
+   */
+  synchronized void removeAccount(String address) throws JSONException {
+    JSONObject app = appAccount();
+    if (app != null && address.equalsIgnoreCase(app.optString("email"))) clearAppSignIn();
+    if (isCurrent(address)) {
+      if (others.isEmpty()) {
+        signedIn = false;
+        authorized = false;
+      } else {
+        becomeCurrent(others.remove(0));
+      }
+      return;
+    }
+    int index = otherIndex(address);
+    if (index < 0) throw new IllegalArgumentException("the device has no account " + address);
+    others.remove(index);
+  }
+
+  /** Makes [address] the current account: the one sign-in hands out and the reply reports. */
+  synchronized void selectAccount(String address) throws JSONException {
+    if (isCurrent(address)) return;
+    int index = otherIndex(address);
+    if (index < 0) throw new IllegalArgumentException("the device has no account " + address);
+    JSONObject next = others.remove(index);
+    if (signedIn) others.add(0, currentAccount());
+    becomeCurrent(next);
+  }
+
+  /**
+   * Replaces every account: the first is the current one; none signs the device out. An account
+   * the device already had keeps its user id and grant; the app's sign-in ends if its account is
+   * not among them, and no new account takes the id of one that left.
+   */
+  private void setAccounts(JSONArray accounts) throws JSONException {
+    JSONObject app = appAccount();
+    java.util.Map<String, JSONObject> before = new java.util.HashMap<>();
+    if (signedIn) before.put(email.toLowerCase(java.util.Locale.ROOT), currentAccount());
+    for (JSONObject other : others) {
+      before.put(other.optString("email").toLowerCase(java.util.Locale.ROOT), other);
+    }
+    for (JSONObject old : before.values()) retiredIds.add(old.optString("userId"));
+    String appId = appAccountId();
+    if (appId != null) retiredIds.add(appId);
+    others.clear();
+    signedIn = false;
+    authorized = false;
+    try {
+      for (int i = 0; i < accounts.length(); i++) {
+        JSONObject account = accountArg(accounts.get(i));
+        JSONObject old = before.get(account.getString("email").toLowerCase(java.util.Locale.ROOT));
+        if (old != null) {
+          if (!account.has("userId")) account.put("userId", old.optString("userId"));
+          if (!account.has("authorized")) {
+            account.put("authorized", old.optBoolean("authorized", false));
+          }
+        }
+        addAccount(account);
+      }
+    } finally {
+      retiredIds.clear();
+    }
+    if (app != null && !hasAccount(app.optString("email"))) clearAppSignIn();
+  }
+
+  /** While {@link #setAccounts} runs: ids of the accounts being replaced, which new ones avoid. */
+  private final java.util.Set<String> retiredIds = new java.util.HashSet<>();
+
+  private JSONObject currentAccount() throws JSONException {
+    return new JSONObject()
+        .put("userId", userId)
+        .put("email", email)
+        .put("displayName", displayName)
+        .put("givenName", givenName)
+        .put("familyName", familyName)
+        .put("authorized", authorized);
+  }
+
+  private void becomeCurrent(JSONObject account) throws JSONException {
+    userId = account.getString("userId");
+    email = account.getString("email");
+    displayName = account.optString("displayName", email);
+    givenName = account.optString("givenName", "");
+    familyName = account.optString("familyName", "");
+    authorized = account.optBoolean("authorized", false);
+    idToken = null;
+    signedIn = true;
+  }
+
+  // ---- The account picker ----
+
+  /** Where a picker request's result goes: the requesting activity, through the navigator. */
+  interface PickerSink {
+    /** The picker's outcome for [requester]: 0 with the account, else the failure's status. */
+    void deliver(android.app.Activity requester, int requestCode, int status);
+
+    /**
+     * Shows the picker on the device for request [requestId], or returns null when there is no
+     * screen to show it on (the request then waits for {@code auth} {@code answer} alone).
+     */
+    default PickerScreen showScreen(int requestId) {
+      return null;
+    }
+
+    void event(JSONObject event);
+  }
+
+  /** The picker drawn on the device: it finishes with the outcome, which goes to the app. */
+  interface PickerScreen {
+    void complete(int status);
+
+    /**
+     * Turns the chooser into the consent step for [account] (its {@code email} and {@code
+     * displayName}): the account has not signed in to this app before.
+     */
+    default void showConsent(JSONObject account) {}
+  }
+
+  /** What Google tells the person it shares with the app on first sign-in, in its order. */
+  static final String[] CONSENT_SHARES = {
+    "name", "email address", "language preference", "profile picture"
+  };
+
+  private static final class PickerRequest {
+    final int id;
+    final android.app.Activity requester;
+    final int requestCode;
+    final PickerSink sink;
+    PickerScreen screen;
+
+    /** The account picked, waiting on the consent step; null while choosing. */
+    JSONObject consentFor;
+
+    PickerRequest(int id, android.app.Activity requester, int requestCode, PickerSink sink) {
+      this.id = id;
+      this.requester = requester;
+      this.requestCode = requestCode;
+      this.sink = sink;
+    }
+  }
+
+  void setPickerSink(PickerSink sink) {
+    this.pickerSink = sink;
+  }
+
+  /** Puts a screen of the simulator's over the app: {@code startSystemScreen}. */
+  interface ScreenStarter {
+    boolean start(
+        android.app.Activity screen,
+        Intent request,
+        android.app.Activity requester,
+        int requestCode);
+  }
+
+  private volatile ScreenStarter screenStarter;
+
+  /**
+   * The app started the sign-in intent: an error code answers at once, as does the {@code auto}
+   * policy (the device's account, or cancelled when it has none) and {@code cancel}; {@code ask}
+   * raises a {@code prompt} event, {@code kind: googleSignIn}, that {@code auth} {@code answer}
+   * resolves.
+   */
+  synchronized void showPicker(android.app.Activity requester, int requestCode, PickerSink sink) {
+    used = true;
+    PickerRequest request = new PickerRequest(nextRequestId++, requester, requestCode, sink);
+    if (errorCode != 0) {
+      finish(request, errorCode, "error " + errorCode);
+      return;
+    }
+    switch (pickerPolicy) {
+      case "ask":
+        waiting.add(request);
+        sink.event(promptEvent(request, "waiting", null));
+        request.screen = sink.showScreen(request.id);
+        return;
+      case "cancel":
+        finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+        return;
+      default:
+        if (signedIn) {
+          appSignIn();
+          finish(request, 0, "account");
+        } else {
+          finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+        }
+    }
+  }
+
+  /**
+   * Answers the waiting picker ({@code requestId}, else the oldest): {@code account} picks the
+   * device's account (signed in first as {@code email} and the other account fields, when given:
+   * adding an account in the picker), {@code cancel} backs out, a number fails with that status.
+   */
+  private synchronized JSONObject answer(JSONObject c) throws JSONException {
+    PickerRequest request = null;
+    int id = c.optInt("requestId", -1);
+    for (java.util.Iterator<PickerRequest> it = waiting.iterator(); it.hasNext(); ) {
+      PickerRequest r = it.next();
+      if (id < 0 || r.id == id) {
+        request = r;
+        it.remove();
+        break;
+      }
+    }
+    if (request == null) {
+      throw new IllegalArgumentException(
+          "no Google sign-in picker is waiting" + (id < 0 ? "" : " with requestId " + id));
+    }
+    Object answer = c.get("answer");
+    if (request.consentFor != null && !(answer instanceof Number)) {
+      if ("cancel".equals(answer) || "deny".equals(answer) || Boolean.FALSE.equals(answer)) {
+        finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+      } else if ("continue".equals(answer)
+          || "allow".equals(answer)
+          || "account".equals(answer)
+          || Boolean.TRUE.equals(answer)) {
+        if (!consentAccountIsCurrent(request)) {
+          finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+          throw new IllegalArgumentException(
+              "the account asking for consent, "
+                  + request.consentFor.optString("email")
+                  + ", is no longer on the device: the sign-in was cancelled");
+        }
+        appSignIn();
+        finish(request, 0, "account");
+      } else {
+        waiting.add(0, request);
+        throw new IllegalArgumentException(
+            "Google sign-in is asking for consent: answer continue or cancel, not " + answer);
+      }
+      return new JSONObject().put("requestId", request.id).put("answer", answer);
+    }
+    if (answer instanceof Number) {
+      finish(request, ((Number) answer).intValue(), "error " + answer);
+    } else if ("cancel".equals(answer)) {
+      finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+    } else if ("account".equals(answer) || "pick".equals(answer)) {
+      JSONObject account = new JSONObject(c.toString());
+      for (String key : new String[] {"answer", "requestId", "id", "cmd", "full"}) {
+        account.remove(key);
+      }
+      if (account.has("email") && !hasAccount(account.getString("email"))) {
+        addAccount(accountFields(account));
+      }
+      if (!signedIn) {
+        waiting.add(0, request);
+        throw new IllegalArgumentException(
+            "the device has no Google account to pick: answer with an email to add one");
+      }
+      if (account.has("email")) selectAccount(account.getString("email"));
+      if (needsConsent(request, c.optBoolean("consent", false))) {
+        return new JSONObject()
+            .put("requestId", request.id)
+            .put("answer", answer)
+            .put("step", "consent");
+      }
+      appSignIn();
+      finish(request, 0, "account");
+    } else {
+      waiting.add(0, request);
+      throw new IllegalArgumentException(
+          "auth answer must be account, cancel or a status code, not " + answer);
+    }
+    return new JSONObject().put("requestId", request.id).put("answer", answer);
+  }
+
+  private PickerRequest takeWaiting(int requestId) {
+    for (java.util.Iterator<PickerRequest> it = waiting.iterator(); it.hasNext(); ) {
+      PickerRequest r = it.next();
+      if (r.id == requestId) {
+        it.remove();
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The current account was picked for [request]: an account that has not signed in to this app
+   * before asks for consent first, as Google does on a first sign-in, unless [given] already. The
+   * request then waits again, on its consent step; returns whether it does.
+   */
+  private boolean needsConsent(PickerRequest request, boolean given) throws JSONException {
+    if (authorized || given) return false;
+    request.consentFor =
+        new JSONObject().put("email", email).put("displayName", displayName).put("userId", userId);
+    waiting.add(0, request);
+    request.sink.event(promptEvent(request, "waiting", null));
+    if (request.screen != null) request.screen.showConsent(request.consentFor);
+    return true;
+  }
+
+  /**
+   * Makes the account [request]'s consent step shows the current one again, as it is the one the
+   * person agreed for even if another was selected meanwhile; false when it has left the device.
+   */
+  private boolean consentAccountIsCurrent(PickerRequest request) {
+    String address = request.consentFor.optString("email");
+    if (!hasAccount(address)) return false;
+    try {
+      selectAccount(address);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    return true;
+  }
+
+  /** The person tapped [address] on the picker screen for [requestId]. */
+  synchronized void pickOnScreen(int requestId, String address) {
+    PickerRequest request = takeWaiting(requestId);
+    if (request == null) return;
+    if (!hasAccount(address)) {
+      // Removed while the chooser still showed it: backs out, as the chooser would.
+      finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+      return;
+    }
+    try {
+      selectAccount(address);
+      if (needsConsent(request, false)) return;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    appSignIn();
+    finish(request, 0, "account");
+  }
+
+  /** The person answered the consent step on screen for [requestId]: Continue, or Cancel. */
+  synchronized void consentOnScreen(int requestId, boolean allow) {
+    PickerRequest request = takeWaiting(requestId);
+    if (request == null) return;
+    if (allow && consentAccountIsCurrent(request)) {
+      appSignIn();
+      finish(request, 0, "account");
+    } else {
+      finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+    }
+  }
+
+  /** The person backed out of the picker screen for [requestId]. */
+  synchronized void cancelOnScreen(int requestId) {
+    PickerRequest request = takeWaiting(requestId);
+    if (request != null) finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+  }
+
+  private void finish(PickerRequest request, int status, String answer) {
+    if (request.screen != null) {
+      request.screen.complete(status);
+    } else {
+      request.sink.deliver(request.requester, request.requestCode, status);
+    }
+    request.sink.event(promptEvent(request, "answered", answer));
+  }
+
+  private JSONObject promptEvent(PickerRequest request, String state, String answer) {
+    try {
+      JSONObject event =
+          new JSONObject()
+              .put("kind", "googleSignIn")
+              .put("requestId", request.id)
+              .put("state", state)
+              .put("step", request.consentFor == null ? "chooseAccount" : "consent")
+              .put("accounts", accountsJson());
+      if (request.consentFor != null) {
+        event.put("account", request.consentFor);
+        event.put("shares", new JSONArray(java.util.Arrays.asList(CONSENT_SHARES)));
+      }
+      if (answer != null) event.put("answer", answer);
+      return event;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** The device's accounts, the current one first, as the picker lists them. */
+  synchronized JSONArray accountsJson() throws JSONException {
+    JSONArray accounts = new JSONArray();
+    if (!signedIn) return accounts;
+    accounts.put(
+        new JSONObject()
+            .put("email", email)
+            .put("displayName", displayName)
+            .put("userId", userId)
+            .put("authorized", authorized)
+            .put("current", true));
+    for (JSONObject other : others) {
+      accounts.put(
+          new JSONObject()
+              .put("email", other.optString("email"))
+              .put("displayName", other.optString("displayName"))
+              .put("userId", other.optString("userId"))
+              .put("authorized", other.optBoolean("authorized", false))
+              .put("current", false));
+    }
+    return accounts;
+  }
+
+  private JSONArray waitingJson() throws JSONException {
+    JSONArray out = new JSONArray();
+    for (PickerRequest request : waiting) {
+      out.put(
+          new JSONObject()
+              .put("requestId", request.id)
+              .put("kind", "googleSignIn")
+              .put("step", request.consentFor == null ? "chooseAccount" : "consent")
+              .put("accounts", accountsJson()));
+    }
+    return out;
+  }
+
+  /** The account has signed in to this app with Google: a returning user from now on. */
+  void markAuthorized() {
+    if (signedIn) authorized = true;
   }
 
   /** The app has asked for sign-in: a sign-in client, an account, a credential or FIDO. */
@@ -399,6 +1255,16 @@ public final class GmsAuth {
   Object buildGoogleSignInAccount(ClassLoader loader) {
     if (!signedIn) return null;
     try {
+      return buildGoogleSignInAccount(loader, currentAccount(), idToken());
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** A {@code GoogleSignInAccount} for [account], one of the device's, with [token]. */
+  private Object buildGoogleSignInAccount(ClassLoader loader, JSONObject account, String token) {
+    try {
+      String json = accountJson(account, token).toString();
       Class<?> cls =
           Class.forName(
               "com.google.android.gms.auth.api.signin.GoogleSignInAccount", false, loader);
@@ -406,19 +1272,23 @@ public final class GmsAuth {
       try {
         Method fromJson = cls.getDeclaredMethod("zab", String.class);
         fromJson.setAccessible(true);
-        return fromJson.invoke(null, accountJson().toString());
+        return fromJson.invoke(null, json);
       } catch (NoSuchMethodException ignored) {
       }
       try {
         Method fromJson = cls.getMethod("fromJsonString", String.class);
-        return fromJson.invoke(null, accountJson().toString());
+        return fromJson.invoke(null, json);
       } catch (NoSuchMethodException ignored) {
       }
       // Fallback: test mirror constructor(id, email, displayName, idToken)
       for (Constructor<?> ctor : cls.getDeclaredConstructors()) {
         if (ctor.getParameterCount() == 4) {
           ctor.setAccessible(true);
-          return ctor.newInstance(userId, email, displayName, idToken());
+          return ctor.newInstance(
+              account.getString("userId"),
+              account.getString("email"),
+              account.optString("displayName"),
+              token);
         }
       }
     } catch (ReflectiveOperationException | JSONException e) {
@@ -555,15 +1425,19 @@ public final class GmsAuth {
   }
 
   private JSONObject accountJson() throws JSONException {
+    return accountJson(currentAccount(), idToken());
+  }
+
+  private JSONObject accountJson(JSONObject account, String token) throws JSONException {
     JSONObject json = new JSONObject();
-    json.put("id", userId);
-    json.put("tokenId", idToken());
-    json.put("email", email);
-    json.put("displayName", displayName);
-    json.put("givenName", givenName);
-    json.put("familyName", familyName);
+    json.put("id", account.getString("userId"));
+    json.put("tokenId", token);
+    json.put("email", account.getString("email"));
+    json.put("displayName", account.optString("displayName"));
+    json.put("givenName", account.optString("givenName"));
+    json.put("familyName", account.optString("familyName"));
     json.put("expirationTime", System.currentTimeMillis() / 1000L + 3600L);
-    json.put("obfuscatedIdentifier", userId);
+    json.put("obfuscatedIdentifier", account.getString("userId"));
     json.put("grantedScopes", new JSONArray(scopes));
     return json;
   }
@@ -577,6 +1451,12 @@ public final class GmsAuth {
    * Every reply is {@link #describe}; {@code "full": true} adds the tokens and scopes.
    */
   public JSONObject command(JSONObject c) throws JSONException {
+    if (c.has("answer")) {
+      JSONObject answered = answer(c);
+      JSONObject out = describe(c.optBoolean("full", false));
+      out.put("answered", answered);
+      return out;
+    }
     apply(c, false);
     return describe(c.optBoolean("full", false));
   }
@@ -599,8 +1479,24 @@ public final class GmsAuth {
         configure(c);
         break;
       case "signOut":
+        configure(c);
+        clearAppSignIn();
         signedIn = false;
         authorized = false;
+        others.clear();
+        break;
+      case "addAccount":
+        addAccount(accountFields(c));
+        break;
+      case "removeAccount":
+        removeAccount(c.getString("email"));
+        break;
+      case "selectAccount":
+        selectAccount(c.getString("email"));
+        break;
+      case "appSignOut":
+        configure(c);
+        clearAppSignIn();
         break;
       case "sms":
         injectSms(c.getString("message"), null);
@@ -614,7 +1510,8 @@ public final class GmsAuth {
         break;
       default:
         throw new IllegalArgumentException(
-            "auth action must be signIn, signOut, sms, clear or empty, not '" + action + "'");
+            "auth action must be signIn, signOut, appSignOut, addAccount, removeAccount, selectAccount,"
+                + " sms, clear or empty, not '" + action + "'");
     }
   }
 
@@ -631,6 +1528,12 @@ public final class GmsAuth {
       out.put("displayName", displayName);
       out.put("authorized", authorized);
     }
+    if (signedIn) out.put("accounts", accountsJson());
+    JSONObject app = appAccount();
+    out.put("appSignedIn", app != null);
+    if (app != null) out.put("appAccount", app.optString("email"));
+    out.put("picker", pickerPolicy);
+    if (!waiting.isEmpty()) out.put("waiting", waitingJson());
     if (full) {
       out.put("givenName", givenName);
       out.put("familyName", familyName);

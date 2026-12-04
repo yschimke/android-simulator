@@ -74,6 +74,7 @@ internal fun simulatorViewerBody(
     <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button" hidden>Start</button>
+    <button id="sim-full" type="button" hidden title="Run the phone full screen, at this screen's own size">Full screen</button>
     <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <span id="sim-tools" class="tools" hidden>
       <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
@@ -94,6 +95,7 @@ internal fun simulatorViewerBody(
     <div class="muted" id="sim-stage-elapsed"></div>
   </section>
   <section id="sim-devices" class="devices" aria-live="polite"></section>
+  <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
   <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
   <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
   <p id="sim-message" class="message" role="status" hidden></p>
@@ -169,11 +171,13 @@ internal fun simulatorIndexBody(
 
 /**
  * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
- * known repository last under "Other apps". Each repository starts collapsed to one row of its
- * apps' startup screens ([shots]: when each device's was taken, by app id); expanding it shows each
- * app's launch buttons and details. Repositories and apps can be starred; the visitor's stars and
- * which repositories are open are kept in this browser (`localStorage`). Starred repositories go
- * first, and starred apps also appear in a "Favourite apps" row at the top.
+ * known repository last under "Other apps". The repositories flow as cards, each as wide as its
+ * apps, so repositories of one app share a line. Each starts collapsed to one row of its apps'
+ * startup screens ([shots]: when each device's was taken, by app id); expanding it shows each app's
+ * launch buttons and details. Repositories and apps can be starred; the visitor's stars and which
+ * repositories are open are kept in this browser (`localStorage`). Starred repositories go first,
+ * and starred apps also appear in a "Favourite apps" card at the top. An expanded repository takes
+ * a whole line.
  */
 private fun simulatorRepoGroups(
   apps: List<SimulatorAppSummaryV1>,
@@ -195,17 +199,26 @@ private fun simulatorRepoGroups(
   val sections =
     sorted.joinToString("") { (key, g) ->
       val count = g.apps.size + g.builds.size
+      val countNote = if (count > 1) """ <span class="muted">$count apps</span>""" else ""
       val title =
-        if (g.name == null) "Other apps"
-        else """<a href="https://github.com/${html(g.name)}">${html(g.name)}</a>"""
+        if (g.name == null) {
+          """<span class="title"><span class="rname">Other apps</span>$countNote</span>"""
+        } else {
+          val owner = g.name.substringBefore('/', "")
+          val repo = g.name.substringAfter('/')
+          val ownerLine =
+            if (owner.isEmpty()) "" else """<span class="owner">${html(owner)}/</span>"""
+          """<span class="title"><a href="https://github.com/${html(g.name)}" title="${html(g.name)}">""" +
+            """$ownerLine<span class="rname">${html(repo)}</span></a>$countNote</span>"""
+        }
       val star =
         if (g.name == null) ""
         else
           """<button class="fav" type="button" aria-pressed="false" """ +
             """aria-label="Favourite ${html(g.name)}" title="Favourite">☆</button>"""
       val heading =
-        """<h2>$star$title<span class="muted">$count ${if (count == 1) "app" else "apps"}</span>""" +
-          """<button class="toggle" type="button" aria-expanded="false">Details</button></h2>"""
+        """<h2>$star$title<button class="toggle" type="button" aria-expanded="false" """ +
+          """aria-label="Details" title="Details">▾</button></h2>"""
       val tiles =
         g.apps.joinToString("") { simulatorAppTile(it, shots[it.appId].orEmpty()) } +
           g.builds.joinToString("", transform = ::simulatorBuildTile)
@@ -217,7 +230,7 @@ private fun simulatorRepoGroups(
     }
   val favourites =
     """<section class="repo favs" id="sim-fav-apps" hidden><h2><span class="star">★</span>""" +
-      """Favourite apps</h2><ul class="strip"></ul></section>"""
+      """<span class="title"><span class="rname">Favourite apps</span></span></h2><ul class="strip"></ul></section>"""
   return """<div id="sim-repos">$favourites$sections</div><script>$SIMULATOR_FAVOURITES_JS</script>"""
 }
 
@@ -369,7 +382,8 @@ private const val SIMULATOR_FAVOURITES_JS =
       s.querySelector('ul.strip').hidden = expanded;
       const t = s.querySelector('button.toggle');
       t.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      t.textContent = expanded ? 'Collapse' : 'Details';
+      t.textContent = expanded ? '▴' : '▾';
+      t.title = expanded ? 'Collapse' : 'Details'; t.setAttribute('aria-label', t.title);
     });
     root.querySelectorAll('button.app-fav').forEach((b) => star(b, appFavs.includes(b.dataset.app)));
     const rank = (s) => { const i = favs.indexOf(s.dataset.repo); return i < 0 ? favs.length + sections.indexOf(s) : i; };
@@ -464,6 +478,7 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .screen .wait{position:absolute;inset:0;display:grid;place-items:center;color:#aaa;font-size:12px}
 .screen .wait[hidden],[hidden]{display:none}
 .keys{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}.keys button{padding:4px 10px}
+.views{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}.views button{border:0;border-radius:0;padding:4px 12px}.views button.on{background:var(--edge);font-weight:600}
 .name{font-size:12px;color:var(--muted);text-transform:capitalize}
 .message{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:10px 12px}
 .devices.asleep .screen canvas,.devices.asleep .screen img{filter:grayscale(.7) brightness(.6)}
@@ -509,10 +524,19 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 a{color:var(--accent)}
 a.button{display:inline-block;text-decoration:none;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 12px}
 a.button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.repo{margin-bottom:18px}.repo h2{display:flex;align-items:center;gap:8px;font-size:15px;margin:0 0 8px}
-.repo h2 a{color:var(--fg);text-decoration:none}.repo h2 a:hover{color:var(--accent)}
-.repo h2 .toggle{margin-left:auto;font-size:12px;padding:3px 10px}
+/* The index flows: each repository is a card as wide as its row of apps (up to the page), so repositories of one app share a line; an open one takes a whole line. */
+#sim-repos{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.repo{flex:0 1 auto;min-width:0;max-width:100%;background:var(--panel);border:1px solid var(--edge);border-radius:12px;padding:8px 10px 4px}
+.repo.open{flex-basis:100%;background:none;border-color:transparent;padding:0}
+/* The heading never widens its card (width:0;min-width:100%): the row of apps sets the width, and a long name wraps. */
+.repo h2{display:flex;align-items:flex-start;gap:6px;font-size:14px;margin:0 0 8px;width:0;min-width:100%}
+.repo h2 .title{flex:1;min-width:0;line-height:1.25;overflow-wrap:anywhere}
+.repo h2 .title a{color:var(--fg);text-decoration:none}.repo h2 .title a:hover{color:var(--accent)}
+.repo h2 .title .muted{font-weight:400}
+.repo h2 .owner{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.repo h2 .toggle{flex:none;font-size:12px;line-height:1;padding:3px 7px;color:var(--muted)}
 .repo h2 .star{color:#e8a400;font-size:18px;line-height:1}
+.repo h2 button.fav{margin-top:1px}
 button.fav{border:0;background:none;padding:0 2px;font-size:18px;line-height:1;color:var(--muted)}
 button.fav[aria-pressed=true]{color:#e8a400}
 .strip{list-style:none;margin:0;padding:2px 2px 6px;display:flex;gap:12px;overflow-x:auto}
@@ -540,6 +564,20 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .apps .launch{display:flex;gap:6px;margin-left:auto}
 a.button.icon{display:inline-grid;place-items:center;padding:5px 8px;color:var(--fg)}a.button.icon:hover{border-color:var(--accent);color:var(--accent)}
 .details{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0;font-size:12px}
+/* Full screen (body.fs): the phone alone, filling the screen without its bezel, and a small bar of back, home and leave. */
+body.fs{overflow:hidden;background:#000}body.fs .sim{max-width:none;padding:0}
+body.fs .sim>:not(#sim-devices):not(#sim-fs-nav):not(#sim-message){display:none!important}
+/* A launch's error, or its sign-in link, stays readable over the full-screen phone. */
+body.fs #sim-message:not([hidden]){position:fixed;z-index:12;left:12px;right:12px;top:max(12px,env(safe-area-inset-top))}
+body.fs #sim-devices{position:fixed;inset:0;z-index:10;background:#000;display:grid;place-items:center;gap:0}
+body.fs #sim-devices>.device:not(.phone){display:none}
+body.fs .device.phone{gap:0}
+body.fs .device.phone .keys,body.fs .device.phone .name,body.fs .device.phone .opts,body.fs .device.phone .dismiss{display:none}
+body.fs .device.phone .screen{border:0;border-radius:0}
+body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!important;height:100dvh!important}
+.fs-nav{position:fixed;z-index:11;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:999px;background:rgba(20,22,26,.72);transition:opacity .4s}
+.fs-nav[hidden]{display:none}.fs-nav.dim{opacity:.25}
+.fs-nav button{background:none;border:0;color:#fff;font-size:16px;line-height:1;padding:7px 14px}
 .details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.details code{font-size:11px}
 """
 
@@ -725,6 +763,9 @@ private const val SIMULATOR_JS =
   // devices, the ones not started yet waiting off screen, so a watch added later pairs with the
   // phone already running.
   const PROFILES = cfg.profiles || [];
+  // A touch screen, which is offered this screen's own display; and full screen's state (below).
+  const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  let fsOn = false, wakeLock = null, navTimer = 0;
   const SDKS = cfg.sdks || [];
   const NAMES = { phone: 'Phone', watch: 'Watch' };
   const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
@@ -748,6 +789,8 @@ private const val SIMULATOR_JS =
       p.shown = shown.includes(d);
       plan.set(d, p);
     }
+    if (available.includes('phone') && coarse) fitProfile();
+    ${'$'}('sim-full').hidden = !!cfg.embed || !available.includes('phone');
     renderPlan();
   }
 
@@ -971,7 +1014,7 @@ private const val SIMULATOR_JS =
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined }),
       });
     } catch (e) { ${'$'}('sim-start').disabled = false; resetPlan(); say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
@@ -1396,6 +1439,12 @@ private const val SIMULATOR_JS =
   }
   function size(s) {
     if (!s.w || !s.h) return;
+    if (fsOn && s.device === 'phone') {
+      const fill = Math.min(window.innerWidth / s.w, window.innerHeight / s.h);
+      s.screen.style.width = Math.round(s.w * fill) + 'px';
+      s.screen.style.height = Math.round(s.h * fill) + 'px';
+      return;
+    }
     const maxH = Math.min(window.innerHeight - 160, s.device === 'watch' ? 360 : 720);
     const maxW = s.device === 'watch' ? 360 : Math.max(240, (window.innerWidth - 64) / (screens.size || 1));
     const scale = Math.min(maxH / s.h, maxW / s.w, 1);
@@ -1406,6 +1455,7 @@ private const val SIMULATOR_JS =
 
   function key(device, name) { return command('key', { key: name }, device); }
 
+  const foldState = new Map();
   function buildDevices(m) {
     const root = ${'$'}('sim-devices'); root.querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     const allowed = new Set(m.commands);
@@ -1432,13 +1482,47 @@ private const val SIMULATOR_JS =
       button('◁', 'Back', () => command('back', {}, device));
       if (m.launcher) button('○', 'Home', () => command('home', {}, device));
       if (device === 'phone' && allowed.has('rotate')) button('⟳', 'Rotate', () => command('rotate', {}, device));
+      // A foldable: close it to its outer screen and open it again, and turn its fold through
+      // flat, half open like a book, and half open on a table.
+      // The fold as last set here, kept across a new lane of the same session (a reconnect, a
+      // device added), which names the profile the device started with, not what it has been
+      // folded to since. A new session starts from its own profile.
+      if (device === 'phone' && String(d.profile || '').startsWith('foldable')) {
+        const foldKey = (session ? session.sessionId : '') + '/' + device;
+        const fold = foldState.get(foldKey) || { open: d.profile === 'foldable', posture: 0 };
+        foldState.set(foldKey, fold);
+        const postures = ['flat', 'book', 'tabletop'];
+        if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
+          fold.open = !fold.open; fold.posture = 0;
+          command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
+        });
+        if (allowed.has('posture')) button('⌳', 'Posture: flat, book, tabletop', () => {
+          if (!fold.open) return;
+          fold.posture = (fold.posture + 1) % postures.length;
+          command('posture', { value: postures[fold.posture] }, device);
+        });
+      }
       if (device === 'watch') {
         button('▲', 'Crown up', () => command('rotary', { delta: 1, count: 3 }, device));
         button('▼', 'Crown down', () => command('rotary', { delta: -1, count: 3 }, device));
         button('●', 'Side button', () => key(device, 'STEM_PRIMARY'));
       }
       const name = document.createElement('div'); name.className = 'name'; name.textContent = device;
-      wrap.append(screen, keys, name); root.appendChild(wrap);
+      wrap.append(screen, keys);
+      // A device with more than its own display (a phone's AI glasses): which one this view shows.
+      if (d.displays && d.displays.length > 1) {
+        const views = document.createElement('div'); views.className = 'views'; views.setAttribute('role', 'group'); views.setAttribute('aria-label', device + ' display');
+        d.displays.forEach((shown, i) => {
+          const b = document.createElement('button'); b.type = 'button';
+          b.textContent = i === 0 ? device[0].toUpperCase() + device.slice(1) : shown.name === 'ProjectionDisplay' ? 'Glasses' : shown.name;
+          b.title = shown.name + ' (' + shown.widthPx + '×' + shown.heightPx + ')';
+          const on = shown.id === d.display; b.setAttribute('aria-pressed', on ? 'true' : 'false'); if (on) b.className = 'on';
+          b.onclick = () => { if (!on) send({ type: 'view', device, display: shown.id }); wrap.focus(); };
+          views.appendChild(b);
+        });
+        wrap.appendChild(views);
+      }
+      wrap.appendChild(name); root.appendChild(wrap);
       const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0 };
       screens.set(device, s); size(s);
       wireInput(s, allowed);
@@ -1686,6 +1770,7 @@ private const val SIMULATOR_JS =
     controlsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    if (fsOn) exitFull();
     stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;
     ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     lane = null; ${'$'}('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
@@ -1715,6 +1800,63 @@ private const val SIMULATOR_JS =
     // An embed's session ends with its page. A page's launch is left running: the server puts it to
     // sleep once nobody views it, and its ?launch= URL (a reload, a later visit) wakes it again.
     if (session && cfg.embed) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
+  });
+
+  // ---- full screen on a phone ----------------------------------------------------------------------
+  // A phone browser can run the app full screen at the phone's own size: the phone starts with a
+  // display of this screen's size in dp and its density (`fit-WxH-DPI`, a phone profile the server
+  // accepts), so a frame maps one to one onto the screen. A phone already running at another size
+  // is scaled to fit. Browsers without element full screen (an iPhone's) get the same layout,
+  // filling the page. A small bar keeps back, home and a way out over the app, faded once idle.
+
+  function fitProfile() {
+    const portrait = window.innerHeight >= window.innerWidth;
+    const a = Math.round(Math.min(screen.width, screen.height)), b = Math.round(Math.max(screen.width, screen.height));
+    const w = portrait ? a : b, h = portrait ? b : a;
+    const dpi = Math.round((window.devicePixelRatio || 1) * 160);
+    if (w < 240 || h < 240 || w > 1600 || h > 1600 || dpi < 120 || dpi > 640) return null;
+    const id = 'fit-' + w + 'x' + h + '-' + dpi;
+    let p = profileOf(id);
+    if (!p) { p = { id: id, device: 'phone', label: 'This screen (' + w + '×' + h + ' dp)', w: w, h: h, round: false }; PROFILES.push(p); }
+    return p;
+  }
+
+  function peekNav() {
+    const n = ${'$'}('sim-fs-nav'); n.classList.remove('dim');
+    clearTimeout(navTimer); navTimer = setTimeout(() => n.classList.add('dim'), 3000);
+  }
+
+  async function enterFull() {
+    const root = document.documentElement;
+    try {
+      if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    } catch (_) { /* Not offered here: the page is filled instead. */ }
+    fsOn = true; document.body.classList.add('fs'); ${'$'}('sim-fs-nav').hidden = false; peekNav();
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+    const p = plan.get('phone');
+    if (p && p.state === 'idle') {
+      const f = fitProfile(); if (f) p.profile = f.id;
+      // Full screen shows the phone alone: the other devices not started stay off the page.
+      available.forEach((d) => { const o = plan.get(d); if (d !== 'phone' && o.state === 'idle') o.shown = false; });
+      startDevices(['phone']);
+    }
+    screens.forEach(size);
+  }
+
+  function exitFull() {
+    fsOn = false; document.body.classList.remove('fs'); ${'$'}('sim-fs-nav').hidden = true; clearTimeout(navTimer);
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    screens.forEach(size);
+  }
+
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsOn) exitFull(); });
+  ${'$'}('sim-full').onclick = enterFull;
+  ${'$'}('sim-fs-nav').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    peekNav();
+    if (b.dataset.k === 'exit') exitFull(); else if (session) command(b.dataset.k, {}, 'phone');
   });
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;

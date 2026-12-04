@@ -176,7 +176,14 @@ an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`
   when the client opts in with `hello`), `event`, `result`, `ended`. Client → server: `hello`
   (`{"type":"hello","binary":true,"codecs":["jpeg","png"],"ack":true}`), `frameAck` (`{"type":"frameAck","seq":…}`),
   `command` (`{"type":"command","cmd":"touch","action":"down","x":…,"y":…,"device":"watch"}`; with
-  an `id` it is answered), `visibility`, `wake`, `requestFrame`.
+  an `id` it is answered), `visibility`, `wake`, `requestFrame`, `view`.
+- A device with more than one display (a phone with a pair of AI glasses connected) lists them in
+  its lane entry, `displays` (`id`, `name`, `widthPx`, `heightPx`), with the one it shows as
+  `display`. `{"type":"view","device":"phone","display":1}` switches what the page shows of that
+  device to another of its displays: its frames are that display's, and the input the page sends
+  (`touch`, `tap`, `swipe`, `scroll`, `key`, `text`, `back`, and `find`, `hierarchy`, `nodeAt` and
+  `wait`) goes there unless it names a `display` of its own. The page offers it as a switch above
+  the device, Phone or Glasses. The first display returns to the device's own.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
 
@@ -185,7 +192,11 @@ starts now:
 `{"devices":[{"device":"phone","profile":"foldable"},{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}`.
 The devices named make the mode. Profiles: `phone` (the default, 360×640 dp), `phone-large`,
 `foldable`, `foldable-folded` and `tablet`; `watch-large` (the default, 227 dp round),
-`watch-small` (192 dp round) and `watch-square`. `sdk` is one of the levels the server offers (its
+`watch-small` (192 dp round) and `watch-square`. A phone may also take `fit-WxH-DPI`, a display
+W×H dp at DPI dpi (240–1600 dp, 120–640 dpi), such as `fit-412x915-420`: the viewer's **Full
+screen** button on a phone browser starts the phone with its own screen's size and density this way,
+so the app fills the screen one to one, and a touch screen also offers it as "This screen" in the
+display menu. `sdk` is one of the levels the server offers (its
 default first; a jailed runner offers those whose `android-all` it has). A device with
 `"start":false` is set up and paired but runs no JVM: it is listed in `pending` and in the lane's
 `pending`, its `deviceStates` entry is `waiting`, and
@@ -208,7 +219,15 @@ browser's `MediaRecorder`, as an MP4 where the browser can write one and WebM ot
 10 minutes. Neither asks anything of the server. **Theme** (light or dark, `uimode night`) and
 **Font** (`fontScale`) change the device's display settings as its own Settings would. They apply to
 every device of the session, and start from what `display` reports. A viewer may send `uimode`,
-`fontScale` and a bare `display`. Resizing the display and raw `qualifiers` stay the operator's.
+`fontScale` and a bare `display`, and, on a phone, `posture` (the fold: `none`, `flat`,
+`half-opened`, `book`, `tabletop`, with `orientation` and `hingeDp`) and `device` (one of the
+reference devices, whose sizes the start profiles already offer). On a session started as a
+foldable, the page adds **Fold** (to the folded outer screen and back) and **Posture** (flat, book,
+tabletop); the lane names each device's `profile` for it. Any other size stays the operator's:
+`resize` (with a density and a fold), `device` with a `density`, `display` with `size` / `density`
+(`wm size` / `wm density`) and raw `qualifiers`. A viewer's operator-only arguments are dropped.
+Secondary displays (`displays`) are not offered: the session streams each device's default display
+alone.
 
 ## From the command line
 

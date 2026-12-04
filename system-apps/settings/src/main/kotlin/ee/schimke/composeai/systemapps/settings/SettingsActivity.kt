@@ -49,7 +49,7 @@ class SettingsActivity : ComponentActivity() {
       MaterialTheme {
         // Back pops a screen this activity opened itself; on the first, it finishes as usual.
         BackHandler(enabled = stack.size > 1) { stack = stack.dropLast(1) }
-        Settings(stack.last(), ::open, ::answer)
+        Settings(stack.last(), PackageManagerApps(packageManager), ::open, ::answer)
       }
     }
   }
@@ -177,8 +177,57 @@ sealed interface Screen {
   }
 }
 
+/** An installed app, as a list of apps shows it. */
+data class InstalledApp(val label: String, val packageName: String)
+
+/** What an app's details show of it. */
+data class AppDetails(val label: String, val versionName: String?, val permissions: List<String>)
+
+/** The device's installed apps, as Settings' screens show them. */
+interface InstalledApps {
+  /** The apps the launcher shows, by label. */
+  fun launchable(): List<InstalledApp>
+
+  /** [packageName]'s details, or null when it is not installed. */
+  fun details(packageName: String): AppDetails?
+
+  /** [packageName]'s label, or the package name when it is not installed. */
+  fun label(packageName: String): String = details(packageName)?.label ?: packageName
+}
+
+/** [InstalledApps] from the device's package manager. */
+class PackageManagerApps(private val pm: PackageManager) : InstalledApps {
+  override fun launchable(): List<InstalledApp> =
+    pm
+      .getInstalledPackages(0)
+      .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+      .map { InstalledApp(it.label(), it.packageName) }
+      .sortedBy { it.label.lowercase() }
+
+  override fun details(packageName: String): AppDetails? = runCatching {
+    pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+  }
+    .getOrNull()
+    ?.let { info ->
+      AppDetails(
+        info.label(),
+        info.versionName,
+        info.requestedPermissions.orEmpty().map { it.removePrefix("android.permission.") },
+      )
+    }
+
+  private fun PackageInfo.label(): String =
+    applicationInfo?.loadLabel(pm)?.toString() ?: packageName
+}
+
+/** [screen], its apps from [apps]; [open] goes to another screen, [answer] answers a request. */
 @Composable
-private fun Settings(screen: Screen, open: (Screen) -> Unit, answer: (Boolean) -> Unit) {
+internal fun Settings(
+  screen: Screen,
+  apps: InstalledApps,
+  open: (Screen) -> Unit = {},
+  answer: (Boolean) -> Unit = {},
+) {
   Scaffold { padding ->
     Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 16.dp)) {
       Text(
@@ -188,10 +237,10 @@ private fun Settings(screen: Screen, open: (Screen) -> Unit, answer: (Boolean) -
       )
       when (screen) {
         Screen.Home -> Home(open)
-        Screen.Apps -> Apps(open)
-        is Screen.AppInfo -> AppInfo(screen.packageName, open)
-        is Screen.Notifications -> Notifications(screen)
-        is Screen.Request -> Request(screen, answer)
+        Screen.Apps -> Apps(apps.launchable(), open)
+        is Screen.AppInfo -> AppInfo(screen.packageName, apps.details(screen.packageName), open)
+        is Screen.Notifications -> Notifications(screen, screen.packageName?.let(apps::label))
+        is Screen.Request -> Request(screen, screen.packageName?.let(apps::label), answer)
         is Screen.Named -> Text("Opened with ${screen.action}.")
       }
     }
@@ -210,31 +259,22 @@ private fun Home(open: (Screen) -> Unit) {
 }
 
 @Composable
-private fun Apps(open: (Screen) -> Unit) {
-  val context = androidx.compose.ui.platform.LocalContext.current
-  val packages = context.packageManager.installedApps()
+private fun Apps(apps: List<InstalledApp>, open: (Screen) -> Unit) {
   LazyColumn {
-    items(packages, key = { it.packageName }) { info ->
-      Entry(info.label(context.packageManager), info.packageName) {
-        open(Screen.AppInfo(info.packageName))
-      }
+    items(apps, key = { it.packageName }) { app ->
+      Entry(app.label, app.packageName) { open(Screen.AppInfo(app.packageName)) }
     }
   }
 }
 
 @Composable
-private fun AppInfo(packageName: String, open: (Screen) -> Unit) {
-  val pm = androidx.compose.ui.platform.LocalContext.current.packageManager
-  val info = runCatching {
-    pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
-  }
-    .getOrNull()
+private fun AppInfo(packageName: String, info: AppDetails?, open: (Screen) -> Unit) {
   if (info == null) {
     Text("$packageName is not installed.")
     return
   }
   Column {
-    Text(info.label(pm), style = MaterialTheme.typography.titleLarge)
+    Text(info.label, style = MaterialTheme.typography.titleLarge)
     Text(packageName)
     Text("Version ${info.versionName ?: "?"}")
     Entry("Notifications", "Notification settings") {
@@ -245,18 +285,12 @@ private fun AppInfo(packageName: String, open: (Screen) -> Unit) {
       style = MaterialTheme.typography.titleMedium,
       modifier = Modifier.padding(top = 16.dp),
     )
-    val asked = info.requestedPermissions.orEmpty().map { it.removePrefix("android.permission.") }
-    Text(if (asked.isEmpty()) "None" else asked.sorted().joinToString("\n"))
+    Text(if (info.permissions.isEmpty()) "None" else info.permissions.sorted().joinToString("\n"))
   }
 }
 
 @Composable
-private fun Notifications(screen: Screen.Notifications) {
-  val pm = androidx.compose.ui.platform.LocalContext.current.packageManager
-  val name =
-    screen.packageName?.let { pkg ->
-      runCatching { pm.getPackageInfo(pkg, 0).label(pm) }.getOrDefault(pkg)
-    }
+private fun Notifications(screen: Screen.Notifications, name: String?) {
   Column {
     Text(name?.let { "Notifications from $it" } ?: "Notifications from every app")
     screen.channel?.let { Text("Category: $it") }
@@ -264,12 +298,7 @@ private fun Notifications(screen: Screen.Notifications) {
 }
 
 @Composable
-private fun Request(screen: Screen.Request, answer: (Boolean) -> Unit) {
-  val pm = androidx.compose.ui.platform.LocalContext.current.packageManager
-  val name =
-    screen.packageName?.let { pkg ->
-      runCatching { pm.getPackageInfo(pkg, 0).label(pm) }.getOrDefault(pkg)
-    }
+private fun Request(screen: Screen.Request, name: String?, answer: (Boolean) -> Unit) {
   Column {
     name?.let { Text(it, style = MaterialTheme.typography.titleLarge) }
     Text(screen.question, modifier = Modifier.padding(vertical = 16.dp))
@@ -290,11 +319,3 @@ private fun Entry(title: String, summary: String, onClick: () -> Unit) {
   }
   HorizontalDivider()
 }
-
-private fun PackageManager.installedApps(): List<PackageInfo> =
-  getInstalledPackages(0)
-    .filter { getLaunchIntentForPackage(it.packageName) != null }
-    .sortedBy { it.label(this).lowercase() }
-
-private fun PackageInfo.label(pm: PackageManager): String =
-  applicationInfo?.loadLabel(pm)?.toString() ?: packageName

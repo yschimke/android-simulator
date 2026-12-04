@@ -26,10 +26,17 @@ internal object SimulatorFixtures {
 
   fun watchApk(pkg: String = "com.example.watch") = apk(pkg, watch = true)
 
+  /**
+   * A zip entry at a fixed time, so two [apk] calls give the same bytes: an entry's time is the
+   * clock's otherwise, and a test that compares an upload with a later [apk] failed whenever the
+   * two fell in different two-second zip time slots.
+   */
+  private fun entry(name: String) = ZipEntry(name).apply { time = 315_532_800_000L }
+
   fun apk(pkg: String, watch: Boolean, dex: Boolean = true): ByteArray {
     val out = ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
-      zip.putNextEntry(ZipEntry("AndroidManifest.xml"))
+      zip.putNextEntry(entry("AndroidManifest.xml"))
       zip.write(
         binaryManifest(
           pkg,
@@ -38,7 +45,7 @@ internal object SimulatorFixtures {
       )
       zip.closeEntry()
       if (dex) {
-        zip.putNextEntry(ZipEntry("classes.dex"))
+        zip.putNextEntry(entry("classes.dex"))
         zip.write("dex\n035\u0000".toByteArray())
         zip.closeEntry()
       }

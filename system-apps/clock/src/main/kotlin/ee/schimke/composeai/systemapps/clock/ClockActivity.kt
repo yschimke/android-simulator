@@ -88,6 +88,7 @@ class ClockActivity : ComponentActivity() {
   }
 }
 
+/** The clock's screen, kept in step with [store]. */
 @Composable
 private fun Clock(store: ClockStore, tab: Int, onTab: (Int) -> Unit) {
   var alarms by remember { mutableStateOf(store.alarms()) }
@@ -99,30 +100,30 @@ private fun Clock(store: ClockStore, tab: Int, onTab: (Int) -> Unit) {
     }
     onDispose { store.stop(handle) }
   }
-  var adding by remember { mutableStateOf(false) }
-  Scaffold { padding ->
-    Column(Modifier.padding(padding).fillMaxSize()) {
-      TabRow(selectedTabIndex = tab) {
-        Tab(
-          selected = tab == ClockActivity.TAB_ALARMS,
-          onClick = { onTab(ClockActivity.TAB_ALARMS) },
-        ) {
-          Text("Alarms", Modifier.padding(16.dp))
-        }
-        Tab(
-          selected = tab == ClockActivity.TAB_TIMERS,
-          onClick = { onTab(ClockActivity.TAB_TIMERS) },
-        ) {
-          Text("Timers", Modifier.padding(16.dp))
-        }
-      }
-      if (tab == ClockActivity.TAB_ALARMS) {
-        Alarms(alarms, store, onAdd = { adding = true })
-      } else {
-        Timers(timers, store)
-      }
+  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  // Ticks only while the timers count down on screen.
+  LaunchedEffect(tab) {
+    while (tab == ClockActivity.TAB_TIMERS) {
+      now = System.currentTimeMillis()
+      delay(TICK_MS)
     }
   }
+  var adding by remember { mutableStateOf(false) }
+  ClockScreen(
+    tab = tab,
+    alarms = alarms,
+    timers = timers,
+    now = now,
+    actions =
+      ClockActions(
+        onTab = onTab,
+        onAddAlarm = { adding = true },
+        onDeleteAlarm = store::delete,
+        onAlarmEnabled = store::setEnabled,
+        onDismissTimer = { timer -> store.dismissTimers { it.id == timer.id } },
+        onStartTimer = { store.startTimer(it, "") },
+      ),
+  )
   if (adding) {
     AddAlarm(
       onDone = { hour, minutes ->
@@ -134,8 +135,48 @@ private fun Clock(store: ClockStore, tab: Int, onTab: (Int) -> Unit) {
   }
 }
 
+/** What the clock's screen asks of the clock. */
+internal class ClockActions(
+  val onTab: (Int) -> Unit = {},
+  val onAddAlarm: () -> Unit = {},
+  val onDeleteAlarm: (Alarm) -> Unit = {},
+  val onAlarmEnabled: (Alarm, Boolean) -> Unit = { _, _ -> },
+  val onDismissTimer: (Timer) -> Unit = {},
+  val onStartTimer: (Int) -> Unit = {},
+)
+
+/** The clock's screen: [tab]'s list of [alarms] or [timers], the timers counting down to [now]. */
 @Composable
-private fun Alarms(alarms: List<Alarm>, store: ClockStore, onAdd: () -> Unit) {
+internal fun ClockScreen(
+  tab: Int,
+  alarms: List<Alarm>,
+  timers: List<Timer>,
+  now: Long,
+  actions: ClockActions = ClockActions(),
+) {
+  Scaffold { padding ->
+    Column(Modifier.padding(padding).fillMaxSize()) {
+      TabRow(selectedTabIndex = tab) {
+        Tab(
+          selected = tab == ClockActivity.TAB_ALARMS,
+          onClick = { actions.onTab(ClockActivity.TAB_ALARMS) },
+        ) {
+          Text("Alarms", Modifier.padding(16.dp))
+        }
+        Tab(
+          selected = tab == ClockActivity.TAB_TIMERS,
+          onClick = { actions.onTab(ClockActivity.TAB_TIMERS) },
+        ) {
+          Text("Timers", Modifier.padding(16.dp))
+        }
+      }
+      if (tab == ClockActivity.TAB_ALARMS) Alarms(alarms, actions) else Timers(timers, now, actions)
+    }
+  }
+}
+
+@Composable
+private fun Alarms(alarms: List<Alarm>, actions: ClockActions) {
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     if (alarms.isEmpty()) item { Text("No alarms", Modifier.padding(vertical = 24.dp)) }
     items(alarms, key = { it.id }) { alarm ->
@@ -147,11 +188,11 @@ private fun Alarms(alarms: List<Alarm>, store: ClockStore, onAdd: () -> Unit) {
           Text(alarm.time, style = MaterialTheme.typography.headlineMedium)
           Text(describe(alarm), style = MaterialTheme.typography.bodyMedium)
         }
-        TextButton(onClick = { store.delete(alarm) }) { Text("Delete") }
-        Switch(checked = alarm.enabled, onCheckedChange = { store.setEnabled(alarm, it) })
+        TextButton(onClick = { actions.onDeleteAlarm(alarm) }) { Text("Delete") }
+        Switch(checked = alarm.enabled, onCheckedChange = { actions.onAlarmEnabled(alarm, it) })
       }
     }
-    item { TextButton(onClick = onAdd) { Text("Add alarm") } }
+    item { TextButton(onClick = actions.onAddAlarm) { Text("Add alarm") } }
   }
 }
 
@@ -167,14 +208,7 @@ private fun describe(alarm: Alarm): String {
 }
 
 @Composable
-private fun Timers(timers: List<Timer>, store: ClockStore) {
-  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-  LaunchedEffect(Unit) {
-    while (true) {
-      now = System.currentTimeMillis()
-      delay(TICK_MS)
-    }
-  }
+private fun Timers(timers: List<Timer>, now: Long, actions: ClockActions) {
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
     if (timers.isEmpty()) item { Text("No timers", Modifier.padding(vertical = 24.dp)) }
     items(timers, key = { it.id }) { timer ->
@@ -191,13 +225,13 @@ private fun Timers(timers: List<Timer>, store: ClockStore) {
           )
           Text(timer.label.ifEmpty { "${timer.lengthSeconds} s timer" })
         }
-        TextButton(onClick = { store.dismissTimers { it.id == timer.id } }) { Text("Dismiss") }
+        TextButton(onClick = { actions.onDismissTimer(timer) }) { Text("Dismiss") }
       }
     }
     item {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((label, seconds) in listOf("1 min" to 60, "5 min" to 300, "10 min" to 600)) {
-          TextButton(onClick = { store.startTimer(seconds, "") }) { Text(label) }
+          TextButton(onClick = { actions.onStartTimer(seconds) }) { Text(label) }
         }
       }
     }
@@ -206,7 +240,7 @@ private fun Timers(timers: List<Timer>, store: ClockStore) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddAlarm(onDone: (Int, Int) -> Unit, onCancel: () -> Unit) {
+internal fun AddAlarm(onDone: (Int, Int) -> Unit, onCancel: () -> Unit) {
   val state = rememberTimePickerState(initialHour = 7, initialMinute = 0, is24Hour = true)
   AlertDialog(
     onDismissRequest = onCancel,
