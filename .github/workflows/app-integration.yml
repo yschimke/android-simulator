@@ -154,7 +154,7 @@ jobs:
           set -euo pipefail
           dist="$RUNNER_TEMP/android-simulator"
           if [ -n "$FORCE_BIONIC" ]; then export ANDROID_SIMULATOR_BIONIC="$dist/lib-bionic"; fi
-          mkdir -p build
+          mkdir -p build/app
           rc=0
           COMPOSE_PREVIEW_SIMULATOR_JAVA="$JAVA_HOME_21_X64" \
             "$dist/bin/android-simulator" "$RUNNER_TEMP/apk/$APK" \
