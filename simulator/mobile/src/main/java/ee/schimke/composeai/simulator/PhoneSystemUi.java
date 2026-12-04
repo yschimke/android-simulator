@@ -125,6 +125,12 @@ final class PhoneSystemUi {
   /** Notifications a person expanded (true) or collapsed (false); the rest take the default. */
   private final Map<String, Boolean> expanded = new HashMap<>();
 
+  /**
+   * Whether the shade shows quick settings fully expanded (the second pull down, or {@code
+   * quickSettings}): the brightness slider over the tiles, and no notifications under them.
+   */
+  private boolean quickSettingsExpanded;
+
   private FrameLayout headsUp;
   private String headsUpKey;
   private long headsUpUntil;
@@ -311,6 +317,7 @@ final class PhoneSystemUi {
           String op = c.optString("op", "");
           switch (op) {
             case "open":
+              quickSettingsExpanded = false;
               openShade();
               return describe();
             case "close":
@@ -348,6 +355,7 @@ final class PhoneSystemUi {
                 c.has("airplane") ? c.getBoolean("airplane") : null,
                 c.has("data") ? c.getBoolean("data") : null);
           }
+          quickSettingsExpanded = true;
           openShade();
           refresh();
           JSONObject state = QuickSettings.state(app);
@@ -445,8 +453,17 @@ final class PhoneSystemUi {
    * on a light background. Kept up to date until {@link #dropRow}.
    */
   View statusRow(boolean darkIcons) {
+    return statusRow(darkIcons, false);
+  }
+
+  /**
+   * As above; with [systemIconsOnly], only the radios and battery, as the shade's header row shows
+   * them beside its own large clock.
+   */
+  View statusRow(boolean darkIcons, boolean systemIconsOnly) {
     StatusBarView row = new StatusBarView(context);
     row.darkIcons = darkIcons;
+    row.systemIconsOnly = systemIconsOnly;
     row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     rows.add(row);
     refresh();
@@ -644,6 +661,12 @@ final class PhoneSystemUi {
     boolean charging;
     int background = Color.TRANSPARENT;
     boolean darkIcons;
+    boolean systemIconsOnly;
+
+    /** When set, this view draws only that quick settings glyph, centred, in [glyphColor]. */
+    String glyph;
+
+    int glyphColor;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int slop;
@@ -657,6 +680,10 @@ final class PhoneSystemUi {
 
     @Override
     protected void onDraw(Canvas canvas) {
+      if (glyph != null) {
+        drawGlyph(canvas);
+        return;
+      }
       if (Color.alpha(background) != 0) canvas.drawColor(background);
       int fg = darkIcons ? 0xFF1F1F1F : Color.WHITE;
       float h = getHeight();
@@ -671,10 +698,10 @@ final class PhoneSystemUi {
               TypedValue.COMPLEX_UNIT_SP, 14, getResources().getDisplayMetrics()));
       Paint.FontMetrics m = paint.getFontMetrics();
       float baseline = h / 2f - (m.ascent + m.descent) / 2f;
-      canvas.drawText(time, pad, baseline, paint);
+      if (!systemIconsOnly) canvas.drawText(time, pad, baseline, paint);
 
       float x = pad + paint.measureText(time) + dp(10);
-      int shown = Math.min(icons.size(), 4);
+      int shown = systemIconsOnly ? 0 : Math.min(icons.size(), 4);
       for (int i = 0; i < shown; i++) {
         Drawable d = icons.get(i);
         d.setTint(fg);
@@ -682,7 +709,9 @@ final class PhoneSystemUi {
         d.draw(canvas);
         x += icon + dp(6);
       }
-      if (icons.size() > shown) canvas.drawCircle(x + dp(2), h / 2f, dp(2), paint);
+      if (!systemIconsOnly && icons.size() > shown) {
+        canvas.drawCircle(x + dp(2), h / 2f, dp(2), paint);
+      }
 
       float right = getWidth() - pad;
       String percent = battery + "%";
@@ -704,6 +733,34 @@ final class PhoneSystemUi {
         right -= icon + dp(6);
       }
       if (wifi) drawWifi(canvas, right - icon, top, icon, fg);
+    }
+
+    /** A quick settings tile's icon, drawn with the bar's own glyphs at tile size. */
+    private void drawGlyph(Canvas canvas) {
+      float size = Math.min(getWidth(), getHeight());
+      float left = (getWidth() - size) / 2f;
+      float top = (getHeight() - size) / 2f;
+      switch (glyph) {
+        case "wifi":
+          drawWifi(canvas, left, top, size, glyphColor);
+          break;
+        case "signal":
+          drawSignal(canvas, left, top, size, glyphColor);
+          break;
+        case "airplane":
+          drawAirplane(canvas, left, top, size, glyphColor);
+          break;
+        case "battery":
+          canvas.save();
+          float scale = size / dp(16);
+          canvas.translate(getWidth() / 2f - dp(4.5f) * scale, top);
+          canvas.scale(scale, scale);
+          drawBattery(canvas, 0, 0, glyphColor);
+          canvas.restore();
+          break;
+        default:
+          break;
+      }
     }
 
     private void drawBattery(Canvas canvas, float left, float top, int fg) {
@@ -774,6 +831,8 @@ final class PhoneSystemUi {
     /** A drag down from the bar opens the shade, as a device's does. */
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+      // A tile's glyph leaves its touches to the tile.
+      if (glyph != null) return false;
       switch (event.getActionMasked()) {
         case MotionEvent.ACTION_DOWN:
           downY = event.getY();
@@ -815,7 +874,7 @@ final class PhoneSystemUi {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     scrollParams.topMargin = height;
     shade.addView(scroll, scrollParams);
-    shadeBar = statusRow(!night());
+    shadeBar = statusRow(!night(), true);
     shade.addView(
         shadeBar,
         new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, Gravity.TOP));
@@ -845,6 +904,7 @@ final class PhoneSystemUi {
     shadeList = null;
     shadeClock = null;
     replying = null;
+    quickSettingsExpanded = false;
     protocol.event("surface", new Protocol.Json().put("surface", surface()).object());
   }
 
@@ -852,6 +912,11 @@ final class PhoneSystemUi {
     if (shadeList == null) return;
     shadeList.removeAllViews();
     shadeList.addView(header());
+    if (quickSettingsExpanded) {
+      shadeList.addView(brightness(), wide());
+      shadeList.addView(tiles());
+      return;
+    }
     shadeList.addView(tiles());
     List<NotificationStream.Item> items = new ArrayList<>();
     boolean players = false;
@@ -887,15 +952,22 @@ final class PhoneSystemUi {
     boolean clearable = false;
     for (NotificationStream.Item item : items) clearable |= dismissible(item);
     if (!clearable) return;
+    // "Manage" and "Clear all" under the list, as Android 14+ shows them.
+    LinearLayout footer = new LinearLayout(context);
+    footer.setOrientation(LinearLayout.HORIZONTAL);
+    TextView manage = pill("Manage", false);
+    simId(manage, "notifications_manage");
+    manage.setOnClickListener(v -> run(this::openNotificationSettings));
+    footer.addView(manage);
+    View gap = new View(context);
+    footer.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
     TextView clear = pill("Clear all", false);
     simId(clear, "notifications_clear_all");
     clear.setOnClickListener(v -> run(this::clearShown));
-    LinearLayout.LayoutParams lp =
-        new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    lp.gravity = Gravity.END;
+    footer.addView(clear);
+    LinearLayout.LayoutParams lp = wide();
     lp.topMargin = dp(12);
-    shadeList.addView(clear, lp);
+    shadeList.addView(footer, lp);
   }
 
   private View header() {
@@ -913,6 +985,38 @@ final class PhoneSystemUi {
     return header;
   }
 
+  /** The shade's "Manage": the device's notification settings, as SystemUI opens them. */
+  private JSONObject openNotificationSettings() {
+    Intent intent =
+        new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    PendingIntent pending =
+        PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE);
+    return collapseFor(stream.send(pending, null));
+  }
+
+  /**
+   * The brightness slider at the top of expanded quick settings, at the screen's brightness setting.
+   */
+  private View brightness() {
+    int level =
+        android.provider.Settings.System.getInt(
+            app.getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+    float fraction = Math.max(0.1f, Math.min(1f, level / 255f));
+    FrameLayout slider = new FrameLayout(context);
+    slider.setPadding(0, dp(4), 0, dp(12));
+    View track = new View(context);
+    track.setBackground(rounded(night() ? 0xFF2D2F31 : 0xFFFFFFFF, 24));
+    slider.addView(track, new FrameLayout.LayoutParams(-1, dp(48)));
+    View fill = new View(context);
+    fill.setBackground(rounded(0xFFA8C7FA, 24));
+    int width = context.getResources().getDisplayMetrics().widthPixels - dp(24);
+    slider.addView(fill, new FrameLayout.LayoutParams(Math.round(width * fraction), dp(48)));
+    simId(slider, "qs_brightness");
+    slider.setContentDescription("Brightness: " + Math.round(fraction * 100) + "%");
+    return slider;
+  }
+
   private View tiles() {
     JSONObject state = QuickSettings.state(app);
     LinearLayout grid = new LinearLayout(context);
@@ -926,12 +1030,14 @@ final class PhoneSystemUi {
         row(
             tile(
                 "Internet",
+                "wifi",
                 wifi ? "Wi-Fi on" : "Wi-Fi off",
                 wifi,
                 "qs_wifi",
                 () -> QuickSettings.radios(!wifi, null, null)),
             tile(
                 "Mobile data",
+                "signal",
                 data ? "On" : "Off",
                 data && !airplane,
                 "qs_data",
@@ -940,12 +1046,14 @@ final class PhoneSystemUi {
         row(
             tile(
                 "Airplane mode",
+                "airplane",
                 airplane ? "On" : "Off",
                 airplane,
                 "qs_airplane",
                 () -> QuickSettings.radios(null, !airplane, null)),
             tile(
                 "Battery",
+                "battery",
                 battery + "%" + (charging ? " · Charging" : ""),
                 false,
                 "qs_battery",
@@ -966,18 +1074,38 @@ final class PhoneSystemUi {
     return row;
   }
 
-  private View tile(String label, String value, boolean on, String id, Runnable toggle) {
+  /**
+   * A large quick settings tile, as Android 14+ draws one: a pill, its icon on the start side, then
+   * its label over its state; the accent fill while it is on.
+   */
+  private View tile(
+      String label, String glyph, String value, boolean on, String id, Runnable toggle) {
     LinearLayout tile = new LinearLayout(context);
-    tile.setOrientation(LinearLayout.VERTICAL);
+    tile.setOrientation(LinearLayout.HORIZONTAL);
     tile.setGravity(Gravity.CENTER_VERTICAL);
     tile.setPadding(dp(16), 0, dp(12), 0);
     int fill = on ? 0xFFA8C7FA : night() ? 0xFF2D2F31 : 0xFFFFFFFF;
     int fg = on ? 0xFF062E6F : primaryText();
-    tile.setBackground(rounded(fill, 20));
+    tile.setBackground(rounded(fill, 32));
+    StatusBarView icon = new StatusBarView(context);
+    icon.glyph = glyph;
+    icon.glyphColor = fg;
+    icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(20), dp(20));
+    ilp.setMarginEnd(dp(12));
+    tile.addView(icon, ilp);
+    LinearLayout labels = new LinearLayout(context);
+    labels.setOrientation(LinearLayout.VERTICAL);
     TextView name = text(label, 14, fg);
     name.setTypeface(Typeface.DEFAULT_BOLD);
-    tile.addView(name);
-    tile.addView(text(value, 12, on ? 0xFF062E6F : secondaryText()));
+    name.setSingleLine(true);
+    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    labels.addView(name);
+    TextView state = text(value, 12, on ? 0xFF062E6F : secondaryText());
+    state.setSingleLine(true);
+    state.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    labels.addView(state);
+    tile.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
     simId(tile, id);
     tile.setContentDescription(label + ": " + value);
     if (toggle != null) {

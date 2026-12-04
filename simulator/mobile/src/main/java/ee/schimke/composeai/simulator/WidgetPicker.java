@@ -57,13 +57,15 @@ final class WidgetPicker {
     LinearLayout list = new LinearLayout(context);
     list.setOrientation(LinearLayout.VERTICAL);
     int pad = dp(context, 16);
-    list.setPadding(pad, dp(context, 40), pad, pad);
-    TextView title = PhoneHome.text(context, "Widgets", 22, Color.WHITE);
-    title.setTypeface(Typeface.DEFAULT_BOLD);
-    list.addView(title);
-    TextView hint = PhoneHome.text(context, "Touch & hold a widget to place it", 13, 0xCCFFFFFF);
-    hint.setPadding(0, dp(context, 4), 0, dp(context, 12));
-    list.addView(hint);
+    list.setPadding(pad, dp(context, 48), pad, pad);
+    TextView title = PhoneHome.text(context, "Widgets", 24, Color.WHITE);
+    title.setGravity(Gravity.CENTER_HORIZONTAL);
+    list.addView(title, new LinearLayout.LayoutParams(-1, -2));
+    TextView hint = PhoneHome.text(context, "Touch & hold a widget to place it", 14, 0xFFC4C7C5);
+    hint.setGravity(Gravity.CENTER_HORIZONTAL);
+    hint.setPadding(0, dp(context, 4), 0, dp(context, 20));
+    list.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+    list.addView(appHeader(context));
     int shown = 0;
     for (AppWidgetProviderInfo info : home.widgets.providers()) {
       if ((info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) != 0) {
@@ -80,25 +82,43 @@ final class WidgetPicker {
     scroll.addView(list);
     PhoneHome.simId(scroll, "picker");
     FrameLayout sheet = new FrameLayout(context);
-    sheet.setBackgroundColor(0xF2202124);
+    sheet.setBackgroundColor(PhoneHome.SHEET_COLOR);
     sheet.setClickable(true);
     sheet.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
     return sheet;
   }
 
+  /** The app's name and icon over its widgets, as the picker groups them. */
+  private View appHeader(Context context) {
+    android.content.pm.ApplicationInfo app = context.getApplicationInfo();
+    android.content.pm.PackageManager pm = context.getPackageManager();
+    TextView header = PhoneHome.text(context, String.valueOf(app.loadLabel(pm)), 16, Color.WHITE);
+    header.setTypeface(Typeface.DEFAULT_BOLD);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    Drawable icon = app.loadIcon(pm);
+    if (icon instanceof android.graphics.drawable.AdaptiveIconDrawable) {
+      icon = new PhoneHome.CircleIcon(icon);
+    }
+    if (icon != null) {
+      icon.setBounds(0, 0, dp(context, 32), dp(context, 32));
+      header.setCompoundDrawables(icon, null, null, null);
+      header.setCompoundDrawablePadding(dp(context, 12));
+    }
+    header.setPadding(0, 0, 0, dp(context, 8));
+    return header;
+  }
+
   private View row(Context context, AppWidgetProviderInfo info, int widthPx) {
     LinearLayout row = new LinearLayout(context);
     row.setOrientation(LinearLayout.VERTICAL);
-    row.setPadding(0, dp(context, 8), 0, dp(context, 16));
+    int pad = dp(context, 16);
+    row.setPadding(pad, pad, pad, pad);
+    GradientDrawable surface = new GradientDrawable();
+    surface.setColor(0xFF242428);
+    surface.setCornerRadius(24 * context.getResources().getDisplayMetrics().density);
+    row.setBackground(surface);
     int[] span = home.widgets.defaultSpan(info);
-    TextView label = PhoneHome.text(context, home.widgets.label(info), 16, Color.WHITE);
-    label.setTypeface(Typeface.DEFAULT_BOLD);
-    row.addView(label);
-    TextView size = PhoneHome.text(context, span[0] + " × " + span[1], 13, 0xCCFFFFFF);
-    row.addView(size);
-    String description = home.widgets.description(info);
-    if (description != null) row.addView(PhoneHome.text(context, description, 13, 0xCCFFFFFF));
-    View preview = preview(context, info, span[0], span[1], widthPx);
+    View preview = preview(context, info, span[0], span[1], widthPx - 2 * pad);
     preview.setContentDescription(home.widgets.label(info) + " widget preview");
     PhoneHome.simId(preview, "picker_preview");
     preview.setOnLongClickListener(
@@ -117,10 +137,30 @@ final class WidgetPicker {
           }
           return true;
         });
-    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+    LinearLayout.LayoutParams plp =
+        new LinearLayout.LayoutParams(
+            preview.getLayoutParams().width, preview.getLayoutParams().height);
+    plp.gravity = Gravity.CENTER_HORIZONTAL;
+    plp.bottomMargin = dp(context, 12);
+    row.addView(preview, plp);
+    TextView label = centred(PhoneHome.text(context, home.widgets.label(info), 15, Color.WHITE));
+    label.setTypeface(Typeface.DEFAULT_BOLD);
+    row.addView(label);
+    row.addView(centred(PhoneHome.text(context, span[0] + " × " + span[1], 13, 0xFFC4C7C5)));
+    String description = home.widgets.description(info);
+    if (description != null) {
+      row.addView(centred(PhoneHome.text(context, description, 13, 0xFFC4C7C5)));
+    }
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
     lp.topMargin = dp(context, 8);
-    row.addView(preview, lp);
+    row.setLayoutParams(lp);
     return row;
+  }
+
+  private static TextView centred(TextView text) {
+    text.setGravity(Gravity.CENTER_HORIZONTAL);
+    text.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+    return text;
   }
 
   /**
@@ -145,7 +185,7 @@ final class WidgetPicker {
     float scale = Math.min(1f, maxWidthPx / (float) w);
     FrameLayout card = new FrameLayout(context);
     GradientDrawable background = new GradientDrawable();
-    background.setColor(0x33FFFFFF);
+    background.setColor(0xFF303034);
     background.setCornerRadius(16 * density);
     card.setBackground(background);
     card.setClipToOutline(true);
