@@ -510,11 +510,12 @@ button:hover{border-color:var(--accent)}#sim-start{background:var(--accent);bord
 .controls .rc-stage{position:relative;margin-top:6px;--card-background-color:var(--panel);--primary-text-color:var(--fg);--secondary-text-color:var(--muted)}.controls canvas.rc{display:block;width:100%}
 /* The player's input overlays scroll (overflow:auto); a slider's default margin made each one a few px too wide, so every row grew scrollbars. Fit the inputs and clip the rest. */
 .controls .rc-stage>div{overflow:hidden!important}.controls .rc-stage input{box-sizing:border-box;max-width:100%}.controls .rc-stage input[type=range]{margin-left:0;margin-right:0}
-.controls details.idle{display:none}.controls.show-idle details.idle{display:block}.controls details.idle summary>span.badge:first-of-type{display:none}
+.controls details.off{display:none}.controls details.idle summary>span.badge:first-of-type{display:none}
+.controls summary .unpin{margin-left:auto;border:0;background:none;padding:0 4px;font-size:16px;line-height:1;color:var(--muted)}.controls summary .unpin:hover{color:var(--fg)}
 /* An open panel's document draws its own title and in-use badge: the summary keeps only its disclosure arrow (and the device, with several). */
 .controls details[open]>summary>strong,.controls details[open]>summary>span:first-of-type{display:none}
 .controls .controls-bar{column-span:all;margin-bottom:10px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
-.controls .controls-bar button{padding:2px 10px;font-size:12px}
+.controls .controls-bar select{font-size:12px;padding:3px 8px;border-style:dashed;color:var(--accent);max-width:100%}
 .controls .row{display:grid;grid-template-columns:7.5em 1fr 6em;gap:6px;align-items:center;margin-top:6px}
 .controls .row label{font-size:12px;color:var(--muted)}
 .controls .row input[type=range]{width:100%}
@@ -583,10 +584,11 @@ body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!importa
 
 /**
  * The viewer's script. Vanilla and inline: the embed's CSP allows this origin's script only, and
- * nothing here needs a bundle.
+ * nothing here needs a bundle. Two constants joined at run time ([SIMULATOR_JS_START], then
+ * [SIMULATOR_JS_CONTROLS], one function's body split at a line): a class file holds a string
+ * constant of at most 64 KiB, and the compiler folds constants joined with `+` back into one.
  */
 private val SIMULATOR_JS: String =
-  // Two constants, joined at run time: a class file holds no string constant over 64 KB.
   listOf(SIMULATOR_JS_START, SIMULATOR_JS_CONTROLS).joinToString("")
 
 /** The viewer's script up to its control panels. */
@@ -1216,35 +1218,58 @@ private const val SIMULATOR_JS_START =
 /** The rest of the viewer's script, from its control panels on. */
 private const val SIMULATOR_JS_CONTROLS =
   """  // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
-  // Services' steps or the device's location. Each opens by itself when the app starts using it.
+  // Services' steps or the device's location. On the page are the panels the app is using (each
+  // opens by itself when the app starts using it), those it has used this session, and those the
+  // person added from the menu; the menu lists the rest. Added panels are kept for the app in this
+  // browser (`localStorage`, `sim-panels:<appId>`), and each has a × to take it off again.
   const panels = new Map();
-  function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; root.classList.remove('show-idle'); }
-  // Panels the app is not using are hidden until the person asks for them: a bar says how many.
+  const PINS_KEY = 'sim-panels:' + cfg.appId;
+  let pins = (() => { try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } })();
+  function savePins() { try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch (_) {} }
+  // The panels the app has used this session, by key: kept when a new lane reloads the panels (a
+  // device joining), forgotten when the session ends.
+  const usedPanels = new Set();
+  function controlsReset(sessionEnded) { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
+  function placePanel(e) {
+    const shown = onPage(e);
+    const wasOff = e.det.classList.contains('off');
+    e.det.classList.toggle('off', !shown);
+    e.unpin.hidden = e.active || !shown;
+    if (shown && wasOff) fit(e);
+  }
+  function addPanel(key) {
+    const e = panels.get(key); if (!e) return;
+    if (!pins.includes(key)) { pins = pins.concat([key]); savePins(); }
+    placePanel(e);
+    if (!e.det.open) { e.programmatic = true; e.det.open = true; }
+    fit(e); controlsBar();
+    e.det.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function removePanel(key) {
+    const e = panels.get(key); if (!e) return;
+    pins = pins.filter((k) => k !== key); savePins();
+    usedPanels.delete(key); placePanel(e); controlsBar();
+  }
+  // The menu of the panels not on the page, by title (and device, with several).
   function controlsBar() {
     const root = ${'$'}('sim-controls');
     let bar = root.querySelector('.controls-bar');
     if (!bar) {
       bar = document.createElement('div'); bar.className = 'controls-bar';
-      const text = document.createElement('span');
-      const button = document.createElement('button'); button.type = 'button';
-      button.onclick = () => {
-        const show = !root.classList.contains('show-idle');
-        root.classList.toggle('show-idle', show);
-        panels.forEach((e) => {
-          if (e.active) return;
-          if (!e.touched && e.det.open !== show) { e.programmatic = true; e.det.open = show; }
-          fit(e);
-        });
-        controlsBar();
-      };
-      bar.append(text, button);
+      const sel = document.createElement('select'); sel.setAttribute('aria-label', 'Add a control panel');
+      sel.onchange = () => { const k = sel.value; sel.value = ''; if (k) addPanel(k); };
+      bar.appendChild(sel);
       root.insertBefore(bar, root.firstChild);
     }
-    const idle = Array.from(panels.values()).filter((e) => !e.active).length;
-    const shown = root.classList.contains('show-idle');
-    bar.hidden = idle === 0;
-    bar.querySelector('span').textContent = idle === 1 ? '1 control panel the app is not using' : idle + ' control panels the app is not using';
-    bar.querySelector('button').textContent = shown ? 'Hide' : 'Show';
+    const sel = bar.querySelector('select');
+    const off = Array.from(panels.values()).filter((e) => !onPage(e)).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    const several = !!(lane && lane.devices && lane.devices.length > 1);
+    sel.innerHTML = '';
+    const head = document.createElement('option'); head.value = '';
+    head.textContent = '+ Add a control panel (' + off.length + ')…'; sel.appendChild(head);
+    off.forEach((e) => { const o = document.createElement('option'); o.value = e.key; o.textContent = e.title + (several ? ' · ' + e.device : ''); sel.appendChild(o); });
+    bar.hidden = off.length === 0;
   }
   // The player lays the document out at the panel's width, in its own pixels at the screen's density.
   function fit(entry) {
@@ -1407,17 +1432,23 @@ private const val SIMULATOR_JS_CONTROLS =
       const badge = document.createElement('span'); badge.className = 'badge';
       sum.append(title, badge);
       if (lane && lane.devices && lane.devices.length > 1) { const on = document.createElement('span'); on.className = 'badge'; on.textContent = device; sum.appendChild(on); }
+      const unpin = document.createElement('button'); unpin.type = 'button'; unpin.className = 'unpin'; unpin.textContent = '×';
+      unpin.title = 'Remove this panel'; unpin.setAttribute('aria-label', 'Remove ' + (p.title || p.id)); unpin.hidden = true;
+      unpin.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); removePanel(k); });
+      sum.appendChild(unpin);
       det.appendChild(sum);
       const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
-      entry = { det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
+      entry = { key: k, device, unpin, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], controlsKey: JSON.stringify(p.controls || []), gen: 0, drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
       det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
       root.insertBefore(det, after ? after.det : null);
       root.hidden = false;
       playPanel(device, p, entry);
+      // An added panel opens; one the app is not using waits in the menu (placed below).
+      if (pins.includes(k)) { entry.programmatic = true; det.open = true; entry.touched = true; }
     } else if (p.controls && JSON.stringify(p.controls) !== entry.controlsKey) {
       // The panel was registered again with other controls (a watch face's slots and options are
       // the face's own): a new document, played in a new stage.
@@ -1437,12 +1468,14 @@ private const val SIMULATOR_JS_CONTROLS =
     entry.active = !!p.active;
     pushValues(entry, entry.values);
     if (wasActive !== entry.active) {
+      if (entry.active) usedPanels.add(k);
       entry.det.classList.toggle('active', entry.active);
       entry.det.classList.toggle('idle', !entry.active);
       entry.badge.textContent = entry.active ? 'in use' : 'not in use';
       // Open when the app starts using it; leave it as the person left it after they toggled it.
       if (!entry.touched && entry.det.open !== entry.active) { entry.programmatic = true; entry.det.open = entry.active; }
       if (entry.active) toParent('controls', { device: device, panel: p.id, active: true });
+      placePanel(entry);
       controlsBar();
     }
   }
@@ -1776,7 +1809,7 @@ private const val SIMULATOR_JS_CONTROLS =
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); ${'$'}('sim-remaining').textContent = '';
-    controlsReset();
+    controlsReset(true);
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();

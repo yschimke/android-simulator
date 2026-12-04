@@ -122,19 +122,21 @@ class WebPreviewShots {
   }
 
   private fun walk(browser: Browser, base: String, out: File) {
-    val context =
-      browser.newContext(
-        Browser.NewContextOptions()
-          .setViewportSize(1100, 820)
-          .setDeviceScaleFactor(2.0)
-          .setExtraHTTPHeaders(mapOf(SIMULATOR_ADMIN_HEADER to TOKEN))
-          .setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE),
-      )
-    val page = context.newPage()
-    // The cards count seconds since a start: frozen, so each run draws the same "0 s".
-    page.clock().setFixedTime(FIXED_TIME)
-    page.onPageError { errors += "${page.url()}: $it" }
-    page.onConsoleMessage { if (it.type() == "error") errors += "${page.url()}: ${it.text()}" }
+    fun contextOptions() =
+      Browser.NewContextOptions()
+        .setViewportSize(1100, 820)
+        .setDeviceScaleFactor(2.0)
+        .setExtraHTTPHeaders(mapOf(SIMULATOR_ADMIN_HEADER to TOKEN))
+        .setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE)
+    fun watch(page: Page) {
+      // The cards count seconds since a start: frozen, so each run draws the same "0 s".
+      page.clock().setFixedTime(FIXED_TIME)
+      page.onPageError { errors += "${page.url()}: $it" }
+      page.onConsoleMessage { if (it.type() == "error") errors += "${page.url()}: ${it.text()}" }
+    }
+    val context = browser.newContext(contextOptions())
+    var page = context.newPage()
+    watch(page)
     fun shot(id: String, title: String) {
       page.waitForLoadState()
       page.screenshot(
@@ -205,6 +207,26 @@ class WebPreviewShots {
     await("#sim-add")
     shot("viewer-paired-dismissed", "Viewer: the watch dismissed, to add later")
     context.close()
+
+    // Control panels: one the app uses, shown; the rest in the menu, one of them then added. A
+    // fresh context, so no earlier session is resumed and no panel was added before.
+    runtime.answers["controls"] = Json.parseToJsonElement(CONTROL_PANELS)
+    val controls = browser.newContext(contextOptions())
+    page = controls.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=phone")
+    await(".device.pending.phone button.go")
+    page.click(".device.pending.phone button.go")
+    await(".device.live.phone")
+    await("#sim-controls details.active canvas.rc")
+    page.waitForTimeout(800.0)
+    shot("viewer-controls", "Viewer: the control panel the app uses, the others in a menu")
+
+    page.selectOption("#sim-controls .controls-bar select", "phone/battery")
+    page.waitForTimeout(800.0)
+    shot("viewer-controls-added", "Viewer: a control panel added from the menu")
+    controls.close()
+    runtime.answers.remove("controls")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
@@ -290,5 +312,31 @@ class WebPreviewShots {
     const val TOKEN = "web-previews"
     const val FIXED_TIME = 1_767_225_600_000L // 2026-01-01T00:00:00Z
     val ACCENT = Color(0x67, 0x50, 0xA4)
+
+    /**
+     * The phone's control panels, as `controls` answers every op: the list, and a null document for
+     * each, which the service writes from the panel's controls. The app uses Location only.
+     */
+    const val CONTROL_PANELS =
+      """
+      {"document":null,"panels":[
+        {"id":"location","title":"Location","active":true,"order":1,"controls":[
+          {"key":"lat","label":"Latitude","type":"number","min":-90,"max":90,"step":0.0001},
+          {"key":"lng","label":"Longitude","type":"number","min":-180,"max":180,"step":0.0001},
+          {"key":"mock","label":"Mock location","type":"toggle"}],
+          "values":{"lat":51.5072,"lng":-0.1276,"mock":true}},
+        {"id":"battery","title":"Battery","active":false,"order":2,"controls":[
+          {"key":"level","label":"Level","type":"integer","min":0,"max":100,"step":1,"unit":"%"},
+          {"key":"charging","label":"Charging","type":"toggle"}],
+          "values":{"level":76,"charging":false}},
+        {"id":"network","title":"Network","active":false,"order":3,"controls":[
+          {"key":"online","label":"Online","type":"toggle"},
+          {"key":"metered","label":"Metered","type":"toggle"}],
+          "values":{"online":true,"metered":false}},
+        {"id":"whs","title":"Health Services","active":false,"order":4,"controls":[
+          {"key":"heartRate","label":"Heart rate","type":"integer","min":30,"max":220,"step":1,"unit":"bpm"},
+          {"key":"steps","label":"Steps today","type":"integer","min":0,"max":100000,"step":1}],
+          "values":{"heartRate":72,"steps":4200}}]}
+      """
   }
 }
