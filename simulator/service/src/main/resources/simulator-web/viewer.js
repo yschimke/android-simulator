@@ -851,7 +851,9 @@
     $('sim-logcat').hidden = true; $('sim-logcat-rows').textContent = ''; $('sim-logcat-status').textContent = '';
   }
   async function logcatPoll() {
-    if (logcat.busy || logcat.paused || !session || !logcat.device) return;
+    // Not while the page is hidden or the session asleep: a command wakes a paused or hibernated
+    // session and counts as activity, so an unattended tab would keep it from being suspended.
+    if (logcat.busy || logcat.paused || !session || !logcat.device || document.hidden || asleep) return;
     const device = logcat.device; const st = logcatOf(device);
     const args = { op: 'dump', since: st.since };
     if (st.since === 0) args.tail = LOGCAT_FIRST_TAIL;
