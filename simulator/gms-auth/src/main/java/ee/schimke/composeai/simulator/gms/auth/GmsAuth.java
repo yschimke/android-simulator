@@ -861,7 +861,18 @@ public final class GmsAuth {
   /** The picker drawn on the device: it finishes with the outcome, which goes to the app. */
   interface PickerScreen {
     void complete(int status);
+
+    /**
+     * Turns the chooser into the consent step for [account] (its {@code email} and {@code
+     * displayName}): the account has not signed in to this app before.
+     */
+    default void showConsent(JSONObject account) {}
   }
+
+  /** What Google tells the person it shares with the app on first sign-in, in its order. */
+  static final String[] CONSENT_SHARES = {
+    "name", "email address", "language preference", "profile picture"
+  };
 
   private static final class PickerRequest {
     final int id;
@@ -869,6 +880,9 @@ public final class GmsAuth {
     final int requestCode;
     final PickerSink sink;
     PickerScreen screen;
+
+    /** The account picked, waiting on the consent step; null while choosing. */
+    JSONObject consentFor;
 
     PickerRequest(int id, android.app.Activity requester, int requestCode, PickerSink sink) {
       this.id = id;
@@ -946,6 +960,22 @@ public final class GmsAuth {
           "no Google sign-in picker is waiting" + (id < 0 ? "" : " with requestId " + id));
     }
     Object answer = c.get("answer");
+    if (request.consentFor != null && !(answer instanceof Number)) {
+      if ("cancel".equals(answer) || "deny".equals(answer) || Boolean.FALSE.equals(answer)) {
+        finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+      } else if ("continue".equals(answer)
+          || "allow".equals(answer)
+          || "account".equals(answer)
+          || Boolean.TRUE.equals(answer)) {
+        appSignIn();
+        finish(request, 0, "account");
+      } else {
+        waiting.add(0, request);
+        throw new IllegalArgumentException(
+            "Google sign-in is asking for consent: answer continue or cancel, not " + answer);
+      }
+      return new JSONObject().put("requestId", request.id).put("answer", answer);
+    }
     if (answer instanceof Number) {
       finish(request, ((Number) answer).intValue(), "error " + answer);
     } else if ("cancel".equals(answer)) {
@@ -964,6 +994,12 @@ public final class GmsAuth {
             "the device has no Google account to pick: answer with an email to add one");
       }
       if (account.has("email")) selectAccount(account.getString("email"));
+      if (needsConsent(request, c.optBoolean("consent", false))) {
+        return new JSONObject()
+            .put("requestId", request.id)
+            .put("answer", answer)
+            .put("step", "consent");
+      }
       appSignIn();
       finish(request, 0, "account");
     } else {
@@ -985,17 +1021,45 @@ public final class GmsAuth {
     return null;
   }
 
+  /**
+   * The current account was picked for [request]: an account that has not signed in to this app
+   * before asks for consent first, as Google does on a first sign-in, unless [given] already. The
+   * request then waits again, on its consent step; returns whether it does.
+   */
+  private boolean needsConsent(PickerRequest request, boolean given) throws JSONException {
+    if (authorized || given) return false;
+    request.consentFor =
+        new JSONObject().put("email", email).put("displayName", displayName).put("userId", userId);
+    waiting.add(0, request);
+    request.sink.event(promptEvent(request, "waiting", null));
+    if (request.screen != null) request.screen.showConsent(request.consentFor);
+    return true;
+  }
+
   /** The person tapped [address] on the picker screen for [requestId]. */
   synchronized void pickOnScreen(int requestId, String address) {
     PickerRequest request = takeWaiting(requestId);
     if (request == null) return;
     try {
       selectAccount(address);
+      if (needsConsent(request, false)) return;
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
     appSignIn();
     finish(request, 0, "account");
+  }
+
+  /** The person answered the consent step on screen for [requestId]: Continue, or Cancel. */
+  synchronized void consentOnScreen(int requestId, boolean allow) {
+    PickerRequest request = takeWaiting(requestId);
+    if (request == null) return;
+    if (allow) {
+      appSignIn();
+      finish(request, 0, "account");
+    } else {
+      finish(request, STATUS_SIGN_IN_CANCELLED, "cancel");
+    }
   }
 
   /** The person backed out of the picker screen for [requestId]. */
@@ -1020,7 +1084,12 @@ public final class GmsAuth {
               .put("kind", "googleSignIn")
               .put("requestId", request.id)
               .put("state", state)
+              .put("step", request.consentFor == null ? "chooseAccount" : "consent")
               .put("accounts", accountsJson());
+      if (request.consentFor != null) {
+        event.put("account", request.consentFor);
+        event.put("shares", new JSONArray(java.util.Arrays.asList(CONSENT_SHARES)));
+      }
       if (answer != null) event.put("answer", answer);
       return event;
     } catch (JSONException e) {
@@ -1037,6 +1106,7 @@ public final class GmsAuth {
             .put("email", email)
             .put("displayName", displayName)
             .put("userId", userId)
+            .put("authorized", authorized)
             .put("current", true));
     for (JSONObject other : others) {
       accounts.put(
@@ -1044,6 +1114,7 @@ public final class GmsAuth {
               .put("email", other.optString("email"))
               .put("displayName", other.optString("displayName"))
               .put("userId", other.optString("userId"))
+              .put("authorized", other.optBoolean("authorized", false))
               .put("current", false));
     }
     return accounts;
@@ -1056,6 +1127,7 @@ public final class GmsAuth {
           new JSONObject()
               .put("requestId", request.id)
               .put("kind", "googleSignIn")
+              .put("step", request.consentFor == null ? "chooseAccount" : "consent")
               .put("accounts", accountsJson()));
     }
     return out;

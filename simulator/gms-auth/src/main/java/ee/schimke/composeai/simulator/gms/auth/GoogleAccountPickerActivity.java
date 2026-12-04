@@ -22,15 +22,23 @@ import org.json.JSONObject;
 /**
  * Play services' account picker for the legacy {@code GoogleSignInClient}, drawn by the simulator
  * over the app under the {@code auth} {@code picker: ask} policy: the device's accounts, each a row
- * to tap, and Cancel. A tap, Cancel, Back or the {@code auth} {@code answer} finishes it, and its
- * result is what {@code getSignedInAccountFromIntent} reads. A person in the simulator's window
- * and an agent's {@code tap} answer it the same way.
+ * to tap, and Cancel. An account that has not signed in to this app before then asks for consent,
+ * as Google does on a first sign-in: what Google will share with the app, Cancel and Continue. A
+ * returning account signs straight in. A tap, Cancel, Back or the {@code auth} {@code answer}
+ * finishes it, and its result is what {@code getSignedInAccountFromIntent} reads. A person in the
+ * simulator's window and an agent's {@code tap} answer it the same way.
  */
 public final class GoogleAccountPickerActivity extends Activity implements GmsAuth.PickerScreen {
 
   private final GmsAuth engine;
   private final int requestId;
   private boolean completed;
+  private boolean consent;
+  private boolean watch;
+  private int background;
+  private int text;
+  private int secondary;
+  private int row;
 
   GoogleAccountPickerActivity(GmsAuth engine, int requestId) {
     this.engine = engine;
@@ -40,20 +48,15 @@ public final class GoogleAccountPickerActivity extends Activity implements GmsAu
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    boolean watch =
+    watch =
         (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
             == Configuration.UI_MODE_TYPE_WATCH;
-    int background = watch ? Color.BLACK : Color.WHITE;
-    int text = watch ? Color.WHITE : 0xFF1F1F1F;
-    int secondary = watch ? 0xFFC4C7C5 : 0xFF444746;
-    int row = watch ? 0xFF2A2B2E : 0xFFF0F4F9;
+    background = watch ? Color.BLACK : Color.WHITE;
+    text = watch ? Color.WHITE : 0xFF1F1F1F;
+    secondary = watch ? 0xFFC4C7C5 : 0xFF444746;
+    row = watch ? 0xFF2A2B2E : 0xFFF0F4F9;
 
-    LinearLayout column = new LinearLayout(this);
-    column.setOrientation(LinearLayout.VERTICAL);
-    column.setGravity(Gravity.CENTER_HORIZONTAL);
-    int side = watch ? (int) (getResources().getDisplayMetrics().widthPixels * 0.12f) : dp(24);
-    column.setPadding(side, watch ? dp(28) : dp(32), side, watch ? dp(40) : dp(24));
-
+    LinearLayout column = column();
     TextView google = label("Google", watch ? 13 : 15, secondary, false);
     column.addView(google, wrap());
     TextView title = label("Choose an account", watch ? 16 : 22, text, true);
@@ -90,7 +93,98 @@ public final class GoogleAccountPickerActivity extends Activity implements GmsAu
     cancel.setContentDescription("Cancel");
     cancel.setOnClickListener(v -> engine.cancelOnScreen(requestId));
     column.addView(cancel, rowParams());
+    show(column);
+  }
 
+  /**
+   * The consent step for [account], on its first sign-in to this app: "Sign in to <app>", the
+   * account, what Google will share, then Cancel and Continue.
+   */
+  @Override
+  public void showConsent(JSONObject account) {
+    runOnUiThread(() -> buildConsent(account));
+  }
+
+  private void buildConsent(JSONObject account) {
+    if (completed) return;
+    consent = true;
+    String app = appLabel();
+    String name = app == null ? "this app" : app;
+    LinearLayout column = column();
+    column.addView(label("Google", watch ? 13 : 15, secondary, false), wrap());
+    TextView title = label("Sign in to " + name, watch ? 16 : 22, text, true);
+    title.setSingleLine(false);
+    title.setMaxLines(2);
+    title.setPadding(0, dp(4), 0, dp(watch ? 8 : 16));
+    column.addView(title, wrap());
+
+    View chip = accountRow(account, text, secondary, row, watch);
+    chip.setClickable(false);
+    chip.setOnClickListener(null);
+    column.addView(chip, rowParams());
+
+    StringBuilder shares = new StringBuilder();
+    for (int i = 0; i < GmsAuth.CONSENT_SHARES.length; i++) {
+      if (i > 0) shares.append(i == GmsAuth.CONSENT_SHARES.length - 1 ? ", and " : ", ");
+      shares.append(GmsAuth.CONSENT_SHARES[i]);
+    }
+    TextView body =
+        label(
+            "By continuing, Google will share your " + shares + " with " + name + ".",
+            watch ? 12 : 14,
+            secondary,
+            false);
+    body.setSingleLine(false);
+    body.setEllipsize(null);
+    body.setGravity(watch ? Gravity.CENTER : Gravity.START);
+    body.setPadding(0, dp(watch ? 8 : 16), 0, dp(watch ? 8 : 16));
+    column.addView(
+        body,
+        new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+    TextView cont = button("Continue", Color.WHITE, 0xFF0B57D0);
+    cont.setOnClickListener(v -> engine.consentOnScreen(requestId, true));
+    TextView cancel = button("Cancel", watch ? text : 0xFF0B57D0, row);
+    cancel.setOnClickListener(v -> engine.consentOnScreen(requestId, false));
+    if (watch) {
+      column.addView(cont, rowParams());
+      column.addView(cancel, rowParams());
+    } else {
+      LinearLayout buttons = new LinearLayout(this);
+      buttons.setOrientation(LinearLayout.HORIZONTAL);
+      buttons.setGravity(Gravity.END);
+      LinearLayout.LayoutParams gap = wrap();
+      gap.setMarginEnd(dp(8));
+      buttons.addView(cancel, gap);
+      buttons.addView(cont, wrap());
+      column.addView(
+          buttons,
+          new LinearLayout.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+    show(column);
+  }
+
+  private TextView button(String value, int color, int fill) {
+    TextView button = label(value, watch ? 14 : 15, color, true);
+    button.setPadding(dp(20), dp(10), dp(20), dp(10));
+    button.setBackground(rounded(fill));
+    button.setContentDescription(value);
+    button.setClickable(true);
+    return button;
+  }
+
+  private LinearLayout column() {
+    LinearLayout column = new LinearLayout(this);
+    column.setOrientation(LinearLayout.VERTICAL);
+    column.setGravity(Gravity.CENTER_HORIZONTAL);
+    int side = watch ? (int) (getResources().getDisplayMetrics().widthPixels * 0.12f) : dp(24);
+    column.setPadding(side, watch ? dp(28) : dp(32), side, watch ? dp(40) : dp(24));
+    return column;
+  }
+
+  private void show(View column) {
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(background);
     scroll.setFillViewport(true);
@@ -190,7 +284,11 @@ public final class GoogleAccountPickerActivity extends Activity implements GmsAu
 
   @Override
   public void onBackPressed() {
-    engine.cancelOnScreen(requestId);
+    if (consent) {
+      engine.consentOnScreen(requestId, false);
+    } else {
+      engine.cancelOnScreen(requestId);
+    }
   }
 
   /** The outcome, from a tap here, Cancel, Back or the {@code auth} {@code answer}. */

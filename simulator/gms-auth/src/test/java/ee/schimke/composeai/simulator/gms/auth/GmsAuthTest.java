@@ -187,13 +187,17 @@ public class GmsAuthTest {
     assertEquals(0, prompt.getJSONArray("accounts").length());
     assertEquals(1, auth.describe().getJSONArray("waiting").length());
 
-    // Adding an account in the picker: the device signs in as it, and the app with it.
-    JSONObject reply =
+    // Adding an account in the picker: the device signs in as it, and the app with it, once the
+    // first sign-in's consent is given.
+    JSONObject picked =
         auth.command(
             new JSONObject()
                 .put("answer", "account")
                 .put("email", "alice@example.com")
                 .put("displayName", "Alice"));
+    assertEquals("consent", picked.getJSONObject("answered").getString("step"));
+    assertTrue(delivered.isEmpty());
+    JSONObject reply = auth.command(new JSONObject().put("answer", "continue"));
     assertEquals(java.util.List.of(0), delivered);
     assertTrue(reply.getBoolean("signedIn"));
     assertTrue(reply.getBoolean("appSignedIn"));
@@ -297,11 +301,117 @@ public class GmsAuthTest {
     assertEquals(2, offered.length());
     assertEquals("Bob B", offered.getJSONObject(1).getString("displayName"));
 
-    JSONObject reply = auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    JSONObject reply =
+        auth.command(
+            new JSONObject()
+                .put("answer", "account")
+                .put("email", "bob@example.com")
+                .put("consent", true));
     assertEquals(java.util.List.of(0), delivered);
     assertEquals("bob@example.com", reply.getString("appAccount"));
     assertEquals("Bob B", reply.getString("displayName"));
     assertEquals(java.util.List.of("bob@example.com", "ada@example.com"), emails(reply));
+  }
+
+  @Test
+  public void aFirstSignInAsksForConsentAndAReturningOneDoesNot() throws Exception {
+    auth.command(new JSONObject().put("picker", "ask").put("addAccount", "bob@example.com"));
+    auth.showPicker(null, 1, sink);
+    assertEquals("chooseAccount", prompts.get(0).getString("step"));
+    assertFalse(
+        prompts.get(0).getJSONArray("accounts").getJSONObject(0).getBoolean("authorized"));
+
+    // Bob has not signed in to this app before: Google asks what it may share.
+    auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    JSONObject consent = prompts.get(1);
+    assertEquals("waiting", consent.getString("state"));
+    assertEquals("consent", consent.getString("step"));
+    assertEquals("bob@example.com", consent.getJSONObject("account").getString("email"));
+    assertEquals("name", consent.getJSONArray("shares").getString(0));
+    assertEquals(
+        "consent",
+        auth.describe().getJSONArray("waiting").getJSONObject(0).getString("step"));
+
+    // Cancelling the consent backs out, and grants nothing.
+    auth.command(new JSONObject().put("answer", "cancel"));
+    assertEquals(java.util.List.of(GmsAuth.STATUS_SIGN_IN_CANCELLED), delivered);
+    assertFalse(auth.isAppSignedIn());
+    assertFalse(auth.describe().getBoolean("authorized"));
+
+    // Continue grants it.
+    auth.showPicker(null, 2, sink);
+    auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    auth.command(new JSONObject().put("answer", "continue"));
+    assertEquals(0, (int) delivered.get(1));
+    assertTrue(auth.describe().getBoolean("authorized"));
+
+    // Signed out of the app, Bob is a returning user: picking him signs straight in.
+    auth.appSignOut();
+    auth.showPicker(null, 3, sink);
+    auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    assertEquals(0, (int) delivered.get(2));
+    assertTrue(auth.isAppSignedIn());
+
+    // Another account is still new to the app; revoking Bob's grant makes him new again.
+    auth.appSignOut();
+    auth.showPicker(null, 4, sink);
+    JSONObject other =
+        auth.command(
+            new JSONObject().put("answer", "account").put("email", "simulator@example.com"));
+    assertEquals("consent", other.getJSONObject("answered").getString("step"));
+    auth.command(new JSONObject().put("answer", "cancel"));
+    auth.command(new JSONObject().put("selectAccount", "bob@example.com"));
+    auth.revokeAccess();
+    auth.showPicker(null, 5, sink);
+    JSONObject revoked =
+        auth.command(new JSONObject().put("answer", "account").put("email", "bob@example.com"));
+    assertEquals("consent", revoked.getJSONObject("answered").getString("step"));
+  }
+
+  @Test
+  public void theOnScreenPickerShowsConsentThenSignsIn() throws Exception {
+    java.util.List<Object> screen = new java.util.ArrayList<>();
+    GmsAuth.PickerSink onScreen =
+        new GmsAuth.PickerSink() {
+          @Override
+          public void deliver(android.app.Activity requester, int requestCode, int status) {
+            delivered.add(status);
+          }
+
+          @Override
+          public void event(JSONObject event) {
+            prompts.add(event);
+          }
+
+          @Override
+          public GmsAuth.PickerScreen showScreen(int requestId) {
+            return new GmsAuth.PickerScreen() {
+              @Override
+              public void complete(int status) {
+                screen.add(status);
+              }
+
+              @Override
+              public void showConsent(JSONObject account) {
+                screen.add(account.optString("email"));
+              }
+            };
+          }
+        };
+    auth.command(new JSONObject().put("picker", "ask"));
+    auth.showPicker(null, 1, onScreen);
+    int id = prompts.get(0).getInt("requestId");
+    auth.pickOnScreen(id, "simulator@example.com");
+    assertEquals(java.util.List.of("simulator@example.com"), screen);
+    auth.consentOnScreen(id, true);
+    assertEquals(java.util.List.of("simulator@example.com", 0), screen);
+    assertTrue(auth.isAppSignedIn());
+
+    // The second time, the tap signs in at once.
+    auth.appSignOut();
+    auth.showPicker(null, 2, onScreen);
+    auth.pickOnScreen(prompts.get(prompts.size() - 1).getInt("requestId"), "simulator@example.com");
+    assertEquals(java.util.List.of("simulator@example.com", 0, 0), screen);
   }
 
   @Test
