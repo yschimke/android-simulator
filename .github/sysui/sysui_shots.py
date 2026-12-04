@@ -70,6 +70,13 @@ def main() -> int:
         command += ["--java", args.java]
     env = dict(os.environ)
     if args.faketime:
+        # A cold cache downloads Robolectric's android-all jar on first launch, and over TLS a
+        # stopped clock can predate the repository's certificate: launch once on the real clock.
+        warm = Simulator(command, out / "warm.stderr.log", dict(os.environ))
+        try:
+            warm.wait_for(lambda o: o.get("event") == "ready", 300, "ready (warming the cache)")
+        finally:
+            warm.close()
         env.update(faketime_env(args.faketime))
     sim = Simulator(command, out / "simulator.stderr.log", env)
     shots: list[dict] = []
