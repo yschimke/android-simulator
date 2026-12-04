@@ -1076,6 +1076,8 @@ internal fun Route.installSimulatorRoutes(
 
   // --- Pages -----------------------------------------------------------------------------------
 
+  with(SimulatorWebAssets) { simulatorWebAssets() }
+
   // rc-players' TypeScript Remote Compose player, which plays the page's control panels. From this
   // origin: the page's script policy allows nothing else.
   val rcPlayer =

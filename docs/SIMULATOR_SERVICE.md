@@ -43,7 +43,9 @@ Implementation, in `simulator/service/`: `SimulatorApps.kt` (registry), `Simulat
 (apps kept on a repository's releases), `SimulatorControlPolicy.kt`
 (what a client may send), `SimulatorRuntime.kt` (the launcher and its jail), `SimulatorSessions.kt`
 (the pool: lifecycle, capacity, idle tiers, embed tokens), `ServeSimulatorRoutes.kt` (HTTP +
-socket), `ServeSimulatorPage.kt` (the viewer), `SimulatorServiceMain.kt` (the service).
+socket), `ServeSimulatorPage.kt` (the pages' HTML), `src/main/resources/simulator-web/` (their
+script and style: `viewer.js`, `favourites.js`, `viewer.css`, served by `SimulatorWebAssets.kt`
+under their content's hash), `SimulatorServiceMain.kt` (the service).
 
 ## How the server reaches the simulator
 
