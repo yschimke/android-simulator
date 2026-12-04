@@ -34,6 +34,17 @@ public class ControlsSpecTest {
     assertEquals("Media (2)", spec.control("item2").label());
     assertTrue(spec.control(WearWidgetsControlsSpec.CAROUSEL).isReadOnly());
     assertEquals(ControlSpec.Type.ACTION, spec.control(WearWidgetsControlsSpec.SHOW).type());
+    ControlSpec layout = spec.control(WearWidgetsControlsSpec.LAYOUT);
+    assertEquals(ControlSpec.Type.CHOICE, layout.type());
+    assertEquals("tiles", layout.coerce("tiles"));
+  }
+
+  @Test
+  public void anAppWithOnlyTilesHasNoWidgetLayout() {
+    ControlPanelSpec spec =
+        WearWidgetsControlsSpec.spec(
+            Arrays.asList(new WearWidgetsControlsSpec.Item("Media", "tile")));
+    assertEquals(null, spec.control(WearWidgetsControlsSpec.LAYOUT));
   }
 
   @Test

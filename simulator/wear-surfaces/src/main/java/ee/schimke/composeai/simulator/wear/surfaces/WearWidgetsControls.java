@@ -63,6 +63,7 @@ final class WearWidgetsControls implements ControlPanel {
         if ("tile".equals(item.kind)) tiles++;
         else widgets++;
       }
+      out.put(WearWidgetsControlsSpec.LAYOUT, WearSurfaces.widgetLayout());
       out.put(WearWidgetsControlsSpec.CAROUSEL, WearWidgetsControlsSpec.carouselLine(widgets, tiles));
     } catch (JSONException | RuntimeException e) {
       // The system UI is going away with the session: nothing to report.
@@ -84,6 +85,10 @@ final class WearWidgetsControls implements ControlPanel {
       String key = keys.next();
       if (key.equals(WearWidgetsControlsSpec.SHOW)) {
         WearSurfaces.showCarousel();
+        continue;
+      }
+      if (key.equals(WearWidgetsControlsSpec.LAYOUT)) {
+        WearSurfaces.setWidgetLayout(values.getString(key));
         continue;
       }
       int index = components.indexOf(component(key));
