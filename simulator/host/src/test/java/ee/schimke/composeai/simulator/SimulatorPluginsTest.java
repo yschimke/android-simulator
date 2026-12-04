@@ -251,6 +251,11 @@ public class SimulatorPluginsTest {
           }
 
           @Override
+          public String commandUsage(String commandName) {
+            return "{msg} echoes msg";
+          }
+
+          @Override
           public JSONObject handleCommand(String commandName, JSONObject payload) throws Exception {
             events.add("cmd:" + commandName);
             return new JSONObject().put("echo", payload.optString("msg"));
@@ -306,6 +311,9 @@ public class SimulatorPluginsTest {
     assertEquals("acme-test", described.getJSONObject(0).getString("id"));
     assertEquals(-10, described.getJSONObject(0).getInt("order"));
     assertEquals("acme", described.getJSONObject(0).getJSONArray("commands").getString(0));
+    assertEquals(
+        "{msg} echoes msg",
+        described.getJSONObject(0).getJSONObject("usage").getString("acme"));
   }
 
   @Test

@@ -158,13 +158,23 @@ final class SimulatorPluginHost {
       List<String> commands = new ArrayList<>(plugin.commandNames());
       Collections.sort(commands);
       JSONArray cmdArray = new JSONArray();
-      for (String cmd : commands) cmdArray.put(cmd);
-      list.put(
+      Protocol.Json usage = new Protocol.Json();
+      boolean described = false;
+      for (String cmd : commands) {
+        cmdArray.put(cmd);
+        String line = plugin.commandUsage(cmd);
+        if (line != null) {
+          usage.put(cmd, line);
+          described = true;
+        }
+      }
+      Protocol.Json entry =
           new Protocol.Json()
               .put("id", plugin.id())
               .put("order", plugin.order())
-              .put("commands", cmdArray)
-              .object());
+              .put("commands", cmdArray);
+      if (described) entry.put("usage", usage.object());
+      list.put(entry.object());
     }
     return new Protocol.Json().put("plugins", list).object();
   }

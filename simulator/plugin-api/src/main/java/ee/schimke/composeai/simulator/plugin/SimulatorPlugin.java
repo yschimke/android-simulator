@@ -90,6 +90,16 @@ public interface SimulatorPlugin {
   }
 
   /**
+   * A short usage line for {@code commandName}: its arguments and what it answers, for example
+   * {@code "{op?: state|show|hide} the splash screen's state"}. The {@code plugins} command reports
+   * it, so an agent (over MCP, say) can drive a plugin's commands without knowing the plugin in
+   * advance. Null, the default, when the plugin gives none.
+   */
+  default String commandUsage(String commandName) {
+    return null;
+  }
+
+  /**
    * Whether this plugin handles the given control-channel command and payload. Override when a
    * plugin conditionally intercepts a shared command name based on payload fields.
    */
