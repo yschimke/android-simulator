@@ -253,6 +253,13 @@ class SimulatorSessions(
     internal val startingDevices: MutableSet<SimulatorDevice> =
       ConcurrentHashMap.newKeySet<SimulatorDevice>()
 
+    /**
+     * Of [startingDevices], those holding one of the pool's boot slots: each counts against
+     * [Capacity.maxConcurrentBoots] like a booting session.
+     */
+    internal val bootingDevices: MutableSet<SimulatorDevice> =
+      ConcurrentHashMap.newKeySet<SimulatorDevice>()
+
     /** Why a device asked for later could not start, by device, until it is asked again. */
     internal val deviceFailures = ConcurrentHashMap<SimulatorDevice, String>()
 
@@ -741,6 +748,31 @@ class SimulatorSessions(
    * paused sessions nobody is looking at when that frees enough. Head-of-line: a large session at
    * the front waits for room rather than being overtaken for ever.
    */
+  /** Boot slots in use: sessions booting, and devices started later that are booting. */
+  private fun bootsInUse(running: Collection<Session>): Int =
+    running.count { it.stage.booting } + running.sumOf { it.bootingDevices.size }
+
+  /**
+   * Wait for a boot slot for [device] of [session], then take it. A session waiting in the queue
+   * does not hold one back: it may be waiting on memory, which a running session's device has.
+   */
+  private fun awaitBootSlot(session: Session, device: SimulatorDevice, deadline: Long) {
+    while (true) {
+      synchronized(this) {
+        val running = sessions.values.filter { it.stage.holdsMemory }
+        if (bootsInUse(running) < capacity.maxConcurrentBoots) {
+          session.bootingDevices += device
+          return
+        }
+      }
+      if (session.stage.ended) error("the session ended")
+      check(clock() <= deadline) {
+        "${device.id} waited ${bootTimeoutMillis / 1000}s for a free boot slot"
+      }
+      Thread.sleep(BOOT_POLL_MILLIS)
+    }
+  }
+
   private fun pump() {
     val admitted = mutableListOf<Session>()
     val reclaim = mutableListOf<Session>()
@@ -757,7 +789,7 @@ class SimulatorSessions(
         // A session admitted earlier in this pass is already STARTING, so it is counted here and
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
-        if (running.count { it.stage.booting } >= capacity.maxConcurrentBoots) break
+        if (bootsInUse(running) >= capacity.maxConcurrentBoots) break
         val need = maxOf(estimateMb(next.appId, next.mode), next.launch.reservedMb)
         var used = running.sumOf(::chargeMb)
         var count = running.size
@@ -1114,8 +1146,12 @@ class SimulatorSessions(
     // In flight until it is up: the session is not paused or hibernated under a boot.
     starter.execute {
       try {
-        session.ready -= device
-        process.startDevice(device, setup)
+        // A device that reached its first frame on an earlier try (and failed after, in its
+        // fixture) is still running: its readiness stands, and this try runs the fixture again.
+        if (device !in session.ready) {
+          awaitBootSlot(session, device, clock() + bootTimeoutMillis)
+          process.startDevice(device, setup)
+        }
         val deadline = clock() + bootTimeoutMillis
         while (device !in session.ready) {
           if (session.stage.ended) return@execute
@@ -1125,6 +1161,7 @@ class SimulatorSessions(
           }
           Thread.sleep(BOOT_POLL_MILLIS)
         }
+        releaseBootSlot(session, device)
         applyFixture(session, process, listOf(device))?.let { error(it) }
         runCatching { learnDisplay(session, device) }
         session.startingDevices -= device
@@ -1141,11 +1178,16 @@ class SimulatorSessions(
         session.waiting += device
         session.laneVersion.incrementAndGet()
       } finally {
+        releaseBootSlot(session, device)
         session.inFlight.decrementAndGet()
         session.lastActivityMillis = clock()
       }
     }
     return null
+  }
+
+  private fun releaseBootSlot(session: Session, device: SimulatorDevice) {
+    if (session.bootingDevices.remove(device)) pump()
   }
 
   /**
