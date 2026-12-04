@@ -48,7 +48,7 @@ fun FusedLocationPanelPreview() {
   )
 }
 
-@Preview(name = "Google sign-in", widthDp = 360, heightDp = 592, showBackground = true)
+@Preview(name = "Google sign-in", widthDp = 360, heightDp = 912, showBackground = true)
 @Composable
 fun GoogleSignInPanelPreview() {
   Played(
@@ -58,10 +58,13 @@ fun GoogleSignInPanelPreview() {
         "signedIn" to true,
         "email" to "ada@example.com",
         "displayName" to "Ada Lovelace",
+        "appSignedIn" to true,
         "authorized" to true,
+        "picker" to "ask",
         "errorCode" to 0,
         "fidoAvailable" to true,
         "account" to "Ada Lovelace <ada@example.com>",
+        "accounts" to "ada@example.com, bob@example.com",
         "sms" to "waiting for an SMS",
       ),
     ),

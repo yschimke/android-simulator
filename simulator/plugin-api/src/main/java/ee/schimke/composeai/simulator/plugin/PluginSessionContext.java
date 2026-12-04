@@ -25,6 +25,20 @@ public interface PluginSessionContext extends PluginStartupContext {
   /** Delivers an activity result back to {@code requester} for {@code requestCode}. */
   void deliverActivityResult(Activity requester, int requestCode, int resultCode, Intent data);
 
+  /**
+   * Shows {@code screen}, a system or Play services screen the plugin draws itself (an account
+   * picker, a consent sheet), over the app as another process's activity: the app's top activity
+   * pauses under it, and when the screen finishes its {@code setResult} goes to {@code requester}
+   * for {@code requestCode}, as {@code onActivityResult}. {@code request} is the intent the app
+   * started; the screen runs with it.
+   *
+   * @return false when this simulator cannot show one (the caller answers without a screen)
+   */
+  default boolean startSystemScreen(
+      Activity screen, Intent request, Activity requester, int requestCode) {
+    return false;
+  }
+
   /** Registers an observer notified whenever the simulated device receives a location fix. */
   void addLocationObserver(Consumer<Location> observer);
 

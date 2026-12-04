@@ -36,7 +36,7 @@ class PanelPreviewsTest {
     val expected =
       mapOf(
         "fused-location" to 7,
-        "gms-auth" to 9,
+        "gms-auth" to 14,
         "wear-complications" to 3,
         "play-billing" to 6,
         "gms-pay" to 8,

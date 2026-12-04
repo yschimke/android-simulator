@@ -39,7 +39,19 @@ final class GmsAuthControls extends CommandControlPanel {
     } else {
       sms = "waiting for an SMS";
     }
-    return new JSONObject().put("account", account).put("sms", sms);
+    StringBuilder accounts = new StringBuilder();
+    org.json.JSONArray list = described.optJSONArray("accounts");
+    for (int i = 0; list != null && i < list.length(); i++) {
+      if (accounts.length() > 0) accounts.append(", ");
+      accounts.append(list.getJSONObject(i).optString("email"));
+    }
+    return new JSONObject()
+        .put("account", account)
+        .put("sms", sms)
+        .put("accounts", accounts.length() == 0 ? "none" : accounts.toString())
+        // Write-only fields: an empty box, not the last value sent.
+        .put("addAccount", "")
+        .put("removeAccount", "");
   }
 
   @Override

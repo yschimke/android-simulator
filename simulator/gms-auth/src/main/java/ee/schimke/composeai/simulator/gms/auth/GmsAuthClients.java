@@ -37,24 +37,117 @@ public final class GmsAuthClients {
     return newProxy(loader, CREDENTIAL_SAVING_CLIENT, new CredentialSavingHandler(engine, loader));
   }
 
+  /**
+   * {@code GoogleSignIn.getLastSignedInAccount}: the account once this app has signed in with it
+   * (the picker, {@code silentSignIn} or {@code auth} {@code appSignedIn}), null before that, after
+   * {@code GoogleSignInClient.signOut}, and while the device has no account.
+   */
   public static Object lastSignedInAccount(Context context, ClassLoader loader) {
-    return using(context).buildGoogleSignInAccount(loader);
+    return using(context).buildAppSignInAccount(loader);
   }
 
-  public static Object signedInAccountFromIntent(Context context, ClassLoader loader) {
+  /**
+   * {@code GoogleSignIn.getSignedInAccountFromIntent}: a task that is already complete, as Play
+   * services' is, since callers such as an {@code ActivityResultContract} read it at once. The
+   * picker's result intent carries its outcome: the account it signed the app in with, {@code
+   * SIGN_IN_CANCELLED} when the person backed out, or the error. Without one ({@code null}, or an
+   * intent the picker did not answer) it is the device's account, or {@code SIGN_IN_REQUIRED}.
+   */
+  public static Object signedInAccountFromIntent(
+      Context context, Intent data, ClassLoader loader) {
     GmsAuth engine = using(context);
-    Exception err = authError(engine, loader);
-    if (err != null) {
-      return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), err);
+    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    if (gmsErr != null) return GmsAuthTasks.immediateFailure(loader, gmsErr);
+    int status = -1;
+    if (data != null && data.hasExtra(GmsAuth.EXTRA_SIGN_IN_STATUS)) {
+      status = data.getIntExtra(GmsAuth.EXTRA_SIGN_IN_STATUS, GmsAuth.STATUS_INTERNAL_ERROR);
+    } else if (engine.errorCode() != 0) {
+      status = engine.errorCode();
+    }
+    if (status > 0) {
+      return GmsAuthTasks.immediateFailure(
+          loader, GmsAuthTasks.apiException(loader, status, statusMessage(status)));
+    }
+    // The picker signed the app in with the account picked: read that one, not whichever account
+    // is current by the time the app reads its result.
+    Object picked = engine.buildAppSignInAccount(loader);
+    if (picked != null) return GmsAuthTasks.immediateResult(loader, picked);
+    if (status == 0) {
+      return GmsAuthTasks.immediateFailure(
+          loader,
+          GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Sign-in required"));
     }
     Object account = engine.buildGoogleSignInAccount(loader);
     if (account == null) {
+      return GmsAuthTasks.immediateFailure(
+          loader,
+          GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Sign-in required"));
+    }
+    engine.appSignIn();
+    return GmsAuthTasks.immediateResult(loader, account);
+  }
+
+  private static String statusMessage(int status) {
+    switch (status) {
+      case GmsAuth.STATUS_SIGN_IN_CANCELLED:
+        return "Sign in cancelled";
+      case GmsAuth.STATUS_SIGN_IN_REQUIRED:
+        return "Sign-in required";
+      default:
+        return "Simulated auth failure: " + status;
+    }
+  }
+
+  /**
+   * {@code GoogleSignInClient.getSignInIntent}: the simulator's account picker ({@code auth}
+   * {@code picker}), in place of Play services', which no activity on the device handles.
+   */
+  public static Intent googleSignInIntent(Context context) {
+    using(context);
+    return new Intent(GmsAuth.ACTION_GOOGLE_SIGN_IN);
+  }
+
+  /**
+   * {@code GoogleSignInClient.signOut}: the app forgets its account, completing on the main thread;
+   * the device keeps it.
+   */
+  public static Object googleSignOut(Context context, ClassLoader loader) {
+    GmsAuth engine = using(context);
+    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    if (gmsErr != null) return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
+    engine.appSignOut();
+    return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), null);
+  }
+
+  /**
+   * {@code GoogleSignInClient.revokeAccess}: signs the app out and forgets its grant, so a later
+   * {@code silentSignIn} needs the picker again.
+   */
+  public static Object googleRevokeAccess(Context context, ClassLoader loader) {
+    GmsAuth engine = using(context);
+    Exception gmsErr = GmsAuthTasks.playServicesError(loader);
+    if (gmsErr != null) return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), gmsErr);
+    engine.revokeAccess();
+    return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), null);
+  }
+
+  /**
+   * {@code GoogleSignInClient.silentSignIn}: the account, without the picker, for an app that has
+   * signed in with it before (it stays a returning user after {@code signOut}, not after {@code
+   * revokeAccess}); else {@code SIGN_IN_REQUIRED}. An {@code errorCode} fails it.
+   */
+  public static Object googleSilentSignIn(Context context, ClassLoader loader) {
+    GmsAuth engine = using(context);
+    Exception err = authError(engine, loader);
+    if (err != null) return GmsAuthTasks.deferredFailure(loader, engine.mainExecutor(), err);
+    if (!engine.silentSignIn()) {
       return GmsAuthTasks.deferredFailure(
           loader,
           engine.mainExecutor(),
           GmsAuthTasks.apiException(loader, GmsAuth.STATUS_SIGN_IN_REQUIRED, "Sign-in required"));
     }
-    return GmsAuthTasks.deferredResult(loader, engine.mainExecutor(), account);
+    return GmsAuthTasks.deferredResult(
+        loader, engine.mainExecutor(), engine.buildGoogleSignInAccount(loader));
   }
 
   public static Object startSmsRetriever(Context context, ClassLoader loader) {
