@@ -104,6 +104,90 @@ public class GmsAuthTest {
   }
 
   @Test
+  public void legacyGoogleSignInClientSignsInSignsOutAndRevokes() throws Exception {
+    // Read at once by an ActivityResultContract's parseResult, as Play services' task is complete.
+    Task<?> fromIntent = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
+    assertTrue(fromIntent.isComplete());
+    assertEquals(
+        "simulator@example.com", ((GoogleSignInAccount) fromIntent.getResult()).getEmail());
+    assertTrue(auth.describe().getBoolean("authorized"));
+
+    Task<?> silent = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    drain();
+    assertTrue(silent.isSuccessful());
+
+    Task<?> signOut = (Task<?>) GmsAuthClients.googleSignOut(null, loader);
+    assertFalse(signOut.isComplete());
+    drain();
+    assertTrue(signOut.isSuccessful());
+    assertFalse(auth.isSignedIn());
+    assertNull(GmsAuthClients.lastSignedInAccount(null, loader));
+
+    Task<?> signedOut = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
+    assertTrue(signedOut.isComplete());
+    assertEquals(
+        GmsAuth.STATUS_SIGN_IN_REQUIRED, ((ApiException) signedOut.getException()).getStatusCode());
+    Task<?> silentOut = (Task<?>) GmsAuthClients.googleSilentSignIn(null, loader);
+    drain();
+    assertEquals(
+        GmsAuth.STATUS_SIGN_IN_REQUIRED, ((ApiException) silentOut.getException()).getStatusCode());
+
+    auth.command(new JSONObject().put("action", "signIn").put("authorized", true));
+    Task<?> revoke = (Task<?>) GmsAuthClients.googleRevokeAccess(null, loader);
+    drain();
+    assertTrue(revoke.isSuccessful());
+    assertFalse(auth.isSignedIn());
+    assertFalse(auth.describe(true).getBoolean("authorized"));
+  }
+
+  @Test
+  public void signedInAccountFromIntentFailsAtOnceWithTheErrorCode() throws Exception {
+    auth.command(new JSONObject().put("errorCode", 7));
+    Task<?> t = (Task<?>) GmsAuthClients.signedInAccountFromIntent(null, loader);
+    assertTrue(t.isComplete());
+    assertEquals(7, ((ApiException) t.getException()).getStatusCode());
+    assertFalse(auth.describe().getBoolean("authorized"));
+  }
+
+  @Test
+  public void theAccountMovesWithTheAppsData() throws Exception {
+    auth.command(
+        new JSONObject()
+            .put("action", "signIn")
+            .put("email", "alice@example.com")
+            .put("displayName", "Alice")
+            .put("authorized", true)
+            .put("errorCode", 7));
+    JSONObject saved = auth.store().save(ee.schimke.composeai.simulator.PlayServicesData.Move.CLOUD);
+    assertFalse(saved.has("errorCode"));
+
+    GmsAuth restored = GmsAuth.installForTest(null, queue::add);
+    assertEquals("simulator@example.com", restored.describe().getString("email"));
+    restored.store().load(saved);
+    JSONObject after = restored.describe(true);
+    assertTrue(after.getBoolean("signedIn"));
+    assertEquals("alice@example.com", after.getString("email"));
+    assertEquals("Alice", after.getString("displayName"));
+    assertTrue(after.getBoolean("authorized"));
+    assertEquals(0, after.getInt("errorCode"));
+    assertTrue(after.getString("idToken"), decodedClaims(after).contains("alice@example.com"));
+
+    restored.command(new JSONObject().put("action", "signOut"));
+    JSONObject signedOut =
+        restored.store().save(ee.schimke.composeai.simulator.PlayServicesData.Move.REINSTALL);
+    GmsAuth again = GmsAuth.installForTest(null, queue::add);
+    again.store().load(signedOut);
+    assertFalse(again.isSignedIn());
+    assertFalse(again.describe(true).getBoolean("authorized"));
+  }
+
+  private static String decodedClaims(JSONObject described) throws Exception {
+    return new String(
+        java.util.Base64.getUrlDecoder().decode(described.getString("idToken").split("\\.")[1]),
+        java.nio.charset.StandardCharsets.UTF_8);
+  }
+
+  @Test
   public void smsRetrieverAndFidoChecksWork() throws Exception {
     Task<?> smsTask = (Task<?>) GmsAuthClients.startSmsRetriever(null, loader);
     drain();

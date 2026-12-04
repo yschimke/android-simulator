@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.gms.auth;
 
+import ee.schimke.composeai.simulator.PlayServicesData;
 import android.app.Application;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -197,6 +198,7 @@ public final class GmsAuth {
     Handler handler = new Handler(Looper.getMainLooper());
     GmsAuth instance = new GmsAuth(app, handler::post);
     active = instance;
+    ee.schimke.composeai.simulator.PlayServicesData.register(STORE, instance.store());
     ee.schimke.composeai.simulator.Credentials.googleAccounts = instance.googleAccounts();
     return instance;
   }
@@ -326,7 +328,62 @@ public final class GmsAuth {
     }
     GmsAuth created = new GmsAuth(context, exec);
     active = created;
+    ee.schimke.composeai.simulator.PlayServicesData.register(STORE, created.store());
     return created;
+  }
+
+  // ---- Moving with the app's data ----
+
+  /** This engine's name in {@code play-services.json}. */
+  static final String STORE = "auth";
+
+  /**
+   * The device's Google account goes with the app's data every way it moves: a {@code restart} is
+   * the same device, and a restore or reinstall is a phone the same person signs in to with the
+   * same account, where the app's earlier grant ({@code authorized}) is still on the account. What
+   * the test set to break sign-in ({@code errorCode}, FIDO, an SMS) is the old device's, not
+   * moved.
+   */
+  PlayServicesData.Store store() {
+    return new PlayServicesData.Store() {
+      @Override
+      public JSONObject save(PlayServicesData.Move move) throws JSONException {
+        return saveAccount();
+      }
+
+      @Override
+      public void load(JSONObject saved) throws JSONException {
+        loadAccount(saved);
+      }
+    };
+  }
+
+  synchronized JSONObject saveAccount() throws JSONException {
+    JSONObject out =
+        new JSONObject()
+            .put("signedIn", signedIn)
+            .put("userId", userId)
+            .put("email", email)
+            .put("displayName", displayName)
+            .put("givenName", givenName)
+            .put("familyName", familyName)
+            .put("accessToken", accessToken)
+            .put("serverAuthCode", serverAuthCode)
+            .put("scopes", new JSONArray(scopes))
+            .put("authorized", authorized);
+    if (idToken != null) out.put("idToken", idToken);
+    return out;
+  }
+
+  synchronized void loadAccount(JSONObject saved) throws JSONException {
+    JSONObject account = new JSONObject(saved.toString());
+    // configure() rebuilds the token from the account unless one is given: keep that when none
+    // was saved, and set signedIn last, since signing out also clears authorized.
+    boolean savedSignedIn = account.optBoolean("signedIn", true);
+    account.remove("signedIn");
+    configure(account);
+    signedIn = savedSignedIn;
+    if (!savedSignedIn) authorized = false;
   }
 
   Executor mainExecutor() {
@@ -351,6 +408,17 @@ public final class GmsAuth {
 
   public void signOut() {
     this.signedIn = false;
+  }
+
+  /** Signs out and forgets the app's grant: {@code GoogleSignInClient.revokeAccess}. */
+  public void revokeAccess() {
+    this.signedIn = false;
+    this.authorized = false;
+  }
+
+  /** The account has signed in to this app with Google: a returning user from now on. */
+  void markAuthorized() {
+    if (signedIn) authorized = true;
   }
 
   /** The app has asked for sign-in: a sign-in client, an account, a credential or FIDO. */

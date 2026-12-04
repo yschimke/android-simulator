@@ -940,6 +940,14 @@ the one the `auth` command signs in and out (`simulator@example.com` by default)
 signed in to the app once (`auth` `authorized: true` makes it a returning user), and a signed-out
 device has none. Under `ask`, `"answer":"google"` answers with it.
 
+**Legacy `GoogleSignIn`** reads the same account: `getLastSignedInAccount` is it while signed in,
+and the `GoogleSignInClient` from `GoogleSignIn.getClient` is answered without Play services. Its
+`getSignInIntent` opens the simulator's sign-in, which returns `RESULT_OK` (`RESULT_CANCELED` under
+`auth` `errorCode: 16`). `getSignedInAccountFromIntent` returns an already complete task, as Play
+services does, with the account, `SIGN_IN_REQUIRED` while signed out, or the `errorCode`. A
+successful sign-in makes the account a returning user. `signOut` signs out, `revokeAccess` also
+forgets the returning user, and `silentSignIn` answers with the account or `SIGN_IN_REQUIRED`.
+
 **AndroidKeyStore** is a JCA provider of the simulator's: `KeyStore.getInstance("AndroidKeyStore")`,
 `KeyGenerator` (AES, HMAC) and `KeyPairGenerator` (EC, RSA, each with a self-signed `CN=fake`
 certificate) work from a `KeyGenParameterSpec`, so androidx.security's `MasterKey` and
@@ -991,7 +999,10 @@ with the reason when nothing of the app's was taken. Play services' own data goe
 the app's settings, as `play-services.json`: on `cloud`, Block Store entries stored with
 `setShouldBackupToCloud(true)` and restore keys created with `isCloudBackupEnabled`, both only while
 E2EE is available; on `d2d`, all of them; on `reinstall` (Play restoring the cloud backup after an
-uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it.
+uninstall), the cloud's Block Store entries and no restore key, since an uninstall deletes it. The
+device's Google account (the `auth` account, its sign-in and returning-user state) goes on every
+transport, since the new phone is signed in to the same account; `errorCode` and the other test
+switches do not.
 
 **Restore.** `{"cmd":"restore","from":"/tmp/set"}` starts the app on a new phone: a fresh simulator JVM
 (an empty keystore, no `noBackupFilesDir`), the set's files and Play services' data put back before
