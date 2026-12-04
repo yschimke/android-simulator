@@ -3,7 +3,9 @@ name: UI Preview
 # The UI that is not Compose, as it draws: the simulator service's pages in a browser
 # (`:simulator-service:webPreviews` walks the index and the viewer, from the start screen to a
 # paired phone and watch, on the fake runtime) and the desktop shell's Swing windows under Xvfb
-# (`:simulator-cli:desktopPreviews`: the device window, logcat, the desk clock), a PNG of each
+# (`:simulator-cli:desktopPreviews`: the device window, logcat, the desk clock), and the phone's
+# system UI in the simulator (.github/sysui/sysui_shots.py: the shade, quick settings, the
+# launcher and its widgets, the lock screen, on samples/sysui at a stopped clock), a PNG of each
 # state. On a pull request, one comment shows only the states the PR changes, beside main's, as the
 # `@Preview` diff does. A push to main records the baseline on branch `web-preview/main`; PR
 # renders go to `web-preview/pr` (.github/web-preview/publish.sh).
@@ -25,6 +27,16 @@ on:
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
+      - 'simulator/mobile/src/main/**'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/QuickSettings.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/NotificationStream.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/SystemBars.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/Wallpaper.java'
+      - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/SimulatorSandbox.java'
+      - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/WallTimeInterceptor.java'
+      - 'samples/sysui/**'
+      - '.github/sysui/**'
+      - '.github/scripts/simulator_smoke.py'
       - 'gradle/libs.versions.toml'
       - '.github/web-preview/**'
       - '.github/workflows/web-preview.yml'
@@ -39,6 +51,16 @@ on:
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
+      - 'simulator/mobile/src/main/**'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/QuickSettings.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/NotificationStream.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/SystemBars.java'
+      - 'simulator/core/src/main/java/ee/schimke/composeai/simulator/Wallpaper.java'
+      - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/SimulatorSandbox.java'
+      - 'simulator/host/src/main/java/ee/schimke/composeai/simulator/WallTimeInterceptor.java'
+      - 'samples/sysui/**'
+      - '.github/sysui/**'
+      - '.github/scripts/simulator_smoke.py'
       - 'gradle/libs.versions.toml'
       - '.github/web-preview/**'
       - '.github/workflows/web-preview.yml'
@@ -54,7 +76,7 @@ jobs:
   render:
     name: Render the pages and windows
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: write
       pull-requests: write
@@ -62,6 +84,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # The simulator runs SDK 36 on Java 21; Gradle itself runs on 17, set up after it.
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        id: jdk21
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -102,10 +131,25 @@ jobs:
           command -v xvfb-run >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq xvfb; }
           xvfb-run -a -s "-screen 0 1600x1200x24" ./gradlew :simulator-cli:desktopPreviews
 
+      # The clock stopped (libfaketime), so the status bar, the date and notification times draw
+      # the same on every run.
+      - name: Capture the phone's system UI
+        env:
+          JDK21: ${{ steps.jdk21.outputs.path }}
+        run: |
+          set -euo pipefail
+          command -v faketime >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq faketime; }
+          ./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug
+          python3 .github/sysui/sysui_shots.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk \
+            --java "$JDK21" --faketime "2026-06-01 09:30:00" --out build/sysui-previews
+
       - name: Put them together
         run: |
           python3 .github/web-preview/web_preview.py merge --out build/ui-previews \
-            simulator/service/build/web-previews simulator/cli/build/desktop-previews
+            simulator/service/build/web-previews simulator/cli/build/desktop-previews \
+            build/sysui-previews
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -115,6 +159,7 @@ jobs:
             build/ui-previews
             simulator/service/build/web-previews
             simulator/cli/build/desktop-previews
+            build/sysui-previews
           if-no-files-found: ignore
 
       # Only main's renders become the baseline. A fork's PR has no token that can push or

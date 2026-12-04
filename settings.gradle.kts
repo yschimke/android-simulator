@@ -239,6 +239,9 @@ include(":samples:accessibility")
 // `:simulator-device`'s SimulatorDevice rule, not part of the published simulator.
 include(":samples:usb")
 
+// An app with widgets, shortcuts and notifications, for the system UI screenshots.
+include(":samples:sysui")
+
 // Real apps standing in for those an emulator comes with, bundled into the release's `lib-apps/`
 // (`:simulator-cli:stageSystemApps`) and installed on a phone in place of the code-less
 // stand-ins of the same package (`docs/design/SIMULATOR_SYSTEM_APPS.md`).

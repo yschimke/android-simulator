@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:orientation="vertical" android:padding="12dp">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+      android:gravity="center_vertical" android:orientation="horizontal">
+    <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:text="Tasks" android:textColor="@color/on_surface" android:textSize="16sp"
+        android:textStyle="bold" android:paddingStart="4dp" />
+    <ImageView android:id="@+id/add" android:layout_width="32dp" android:layout_height="32dp"
+        android:padding="4dp" android:src="@drawable/ic_add" android:contentDescription="Add a task" />
+  </LinearLayout>
+  <ListView android:id="@+id/list" android:layout_width="match_parent"
+      android:layout_height="match_parent" android:divider="@null"
+      android:scrollbars="none" />
+</LinearLayout>

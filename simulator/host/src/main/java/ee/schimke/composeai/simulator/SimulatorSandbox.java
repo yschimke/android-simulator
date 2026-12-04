@@ -108,7 +108,8 @@ public final class SimulatorSandbox {
       throw new IllegalArgumentException("Robolectric has no Android SDK " + sdkVersion);
     }
 
-    Interceptors interceptors = new Interceptors(AndroidInterceptors.all());
+    Interceptors interceptors =
+        new Interceptors(WallTimeInterceptor.wrap(AndroidInterceptors.all()));
     SandboxManager.SandboxBuilder sandboxBuilder =
         injector.getInstance(SandboxManager.SandboxBuilder.class);
     SystemImageProfile imageProfile = SystemImageProfile.current();
