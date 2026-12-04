@@ -111,8 +111,8 @@ and glibc lack. Run with host builds off:
 
 ## Expo Go
 
-Expo Go 58.0.6 (React Native 0.88) takes the route by default. Its `HomeActivity` is created
-and resumed. The run needed two fixes beyond the route:
+Expo Go 58.0.6 (React Native 0.88) takes the route by default and shows its home screen
+("Development servers", Enter URL, Scan QR). It needed three fixes beyond the route:
 
 - **Packed relocations** (above). Without them it crashed at exit.
 - **A string constant too long for a class file**, the embedded 73,751-character kernel
@@ -120,16 +120,18 @@ and resumed. The run needed two fixes beyond the route:
   registers it adds, which it then types wrongly, and `Application.onCreate` failed with a
   `VerifyError`. The converter (`ApkClassConverter.LongStrings`) now builds such a string on
   the operand stack instead.
+- **A bind before the session.** Firebase Sessions binds its in-app `SessionLifecycleService`
+  from `Application.onCreate`, and the connection was delivered before the session's navigator
+  existed, with a null binder. The uncaught exception ended the process. Such a connection now
+  waits for the navigator (`Navigator.connectOnceReady`).
 
-It does not reach its home screen yet:
+What it does not have:
 
-- Firebase Sessions sends to the `Messenger` of its in-app `SessionLifecycleService` and finds
-  its binder null. The uncaught exception ends the process, and fbjni aborts during that exit.
 - Its libraries import what neither the stand-ins nor glibc define: Crashlytics'
   `__android_log_buf_write`, `__strncpy_chk2` and `_ctype_`. `libcrashlytics-trampoline.so` is
   an executable, which `dlopen` refuses. GL, Skia and the camera's surface helpers need
   `libGLESv3`, EGL and `ANativeWindow`. Those libraries are not loaded, and the rest are.
-- It needs `exp.host` for its home screen's data.
+- Opening a project needs `exp.host` and the project's development server.
 
 ## Compared with host builds
 
