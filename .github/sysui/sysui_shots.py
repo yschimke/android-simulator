@@ -8,6 +8,8 @@ phone with `--launcher`.
 
 `--faketime` stops the simulator's wall clock at that time (libfaketime, monotonic time left alone),
 so the status bar's clock, the date and notification times draw the same on every run.
+The simulator first starts once on the real clock, to fetch android-all: a TLS download fails under
+the stopped one.
 
 Writes `<state>.png` per state and an `index.json` naming them, in the order taken (the format
 .github/web-preview/web_preview.py merges and compares).
@@ -70,6 +72,13 @@ def main() -> int:
         command += ["--java", args.java]
     env = dict(os.environ)
     if args.faketime:
+        # Start the simulator once on the real clock first, so it fetches android-all: under the
+        # stopped one a download's TLS handshake fails, the server's certificate not yet valid.
+        warm = Simulator(command, out / "simulator.warmup.stderr.log", dict(os.environ))
+        try:
+            warm.wait_for(lambda o: o.get("event") == "ready", 600, "ready (warm-up)")
+        finally:
+            warm.close()
         env.update(faketime_env(args.faketime))
     sim = Simulator(command, out / "simulator.stderr.log", env)
     shots: list[dict] = []
