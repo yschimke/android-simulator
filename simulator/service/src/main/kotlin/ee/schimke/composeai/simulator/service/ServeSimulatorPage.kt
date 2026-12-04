@@ -1227,8 +1227,11 @@ private const val SIMULATOR_JS_REST =
   const PINS_KEY = 'sim-panels:' + cfg.appId;
   let pins = (() => { try { const v = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } })();
   function savePins() { try { localStorage.setItem(PINS_KEY, JSON.stringify(pins)); } catch (_) {} }
-  function controlsReset() { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
-  const onPage = (e) => e.active || e.seen || pins.includes(e.key);
+  // The panels the app has used this session, by key: kept when a new lane reloads the panels (a
+  // device joining), forgotten when the session ends.
+  const usedPanels = new Set();
+  function controlsReset(sessionEnded) { panels.forEach((e) => { try { e.player && e.player.destroy(); } catch (_) {} }); panels.clear(); if (sessionEnded) usedPanels.clear(); const root = ${'$'}('sim-controls'); root.innerHTML = ''; root.hidden = true; }
+  const onPage = (e) => e.active || usedPanels.has(e.key) || pins.includes(e.key);
   function placePanel(e) {
     const shown = onPage(e);
     const wasOff = e.det.classList.contains('off');
@@ -1247,7 +1250,7 @@ private const val SIMULATOR_JS_REST =
   function removePanel(key) {
     const e = panels.get(key); if (!e) return;
     pins = pins.filter((k) => k !== key); savePins();
-    e.seen = false; placePanel(e); controlsBar();
+    usedPanels.delete(key); placePanel(e); controlsBar();
   }
   // The menu of the panels not on the page, by title (and device, with several).
   function controlsBar() {
@@ -1434,7 +1437,7 @@ private const val SIMULATOR_JS_REST =
       const canvas = document.createElement('canvas'); canvas.className = 'rc'; canvas.setAttribute('aria-label', (p.title || p.id) + ' controls');
       const stage = document.createElement('div'); stage.className = 'rc-stage'; stage.appendChild(canvas);
       det.appendChild(stage);
-      entry = { key: k, device, unpin, seen: false, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
+      entry = { key: k, device, unpin, det, badge, canvas, title: p.title || p.id, controls: p.controls || [], drafts: new Map(), pending: new Map(), host: null, player: null, touched: false, active: null, order: p.order || 0 };
       det.addEventListener('toggle', () => { fit(entry); if (entry.programmatic) { entry.programmatic = false; return; } entry.touched = true; });
       panels.set(k, entry);
       const after = Array.from(panels.values()).filter((e) => e !== entry && e.det.isConnected && e.order > entry.order).sort((a, b) => a.order - b.order)[0];
@@ -1449,7 +1452,7 @@ private const val SIMULATOR_JS_REST =
     entry.active = !!p.active;
     pushValues(entry, entry.values);
     if (wasActive !== entry.active) {
-      if (entry.active) entry.seen = true;
+      if (entry.active) usedPanels.add(k);
       entry.det.classList.toggle('active', entry.active);
       entry.det.classList.toggle('idle', !entry.active);
       entry.badge.textContent = entry.active ? 'in use' : 'not in use';
@@ -1790,7 +1793,7 @@ private const val SIMULATOR_JS_REST =
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); ${'$'}('sim-remaining').textContent = '';
-    controlsReset();
+    controlsReset(true);
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();
