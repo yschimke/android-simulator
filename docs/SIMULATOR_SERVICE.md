@@ -185,7 +185,11 @@ starts now:
 `{"devices":[{"device":"phone","profile":"foldable"},{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}`.
 The devices named make the mode. Profiles: `phone` (the default, 360×640 dp), `phone-large`,
 `foldable`, `foldable-folded` and `tablet`; `watch-large` (the default, 227 dp round),
-`watch-small` (192 dp round) and `watch-square`. `sdk` is one of the levels the server offers (its
+`watch-small` (192 dp round) and `watch-square`. A phone may also take `fit-WxH-DPI`, a display
+W×H dp at DPI dpi (240–1600 dp, 120–640 dpi), such as `fit-412x915-420`: the viewer's **Full
+screen** button on a phone browser starts the phone with its own screen's size and density this way,
+so the app fills the screen one to one, and a touch screen also offers it as "This screen" in the
+display menu. `sdk` is one of the levels the server offers (its
 default first; a jailed runner offers those whose `android-all` it has). A device with
 `"start":false` is set up and paired but runs no JVM: it is listed in `pending` and in the lane's
 `pending`, its `deviceStates` entry is `waiting`, and

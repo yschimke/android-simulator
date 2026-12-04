@@ -74,6 +74,7 @@ internal fun simulatorViewerBody(
     <span id="sim-mode-wrap" hidden><select id="sim-mode" aria-label="Device"></select></span>
     <span id="sim-version-wrap" hidden><select id="sim-version" aria-label="Version"></select></span>
     <button id="sim-start" type="button" hidden>Start</button>
+    <button id="sim-full" type="button" hidden title="Run the phone full screen, at this screen's own size">Full screen</button>
     <button id="sim-audio" class="audio-btn" type="button" hidden aria-pressed="false" aria-label="Unmute sound" title="Sound muted — click to unmute"><svg class="ico ico-off" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="m11 6 3 4m0-4-3 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><svg class="ico ico-on" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8H5l3.5-3v10.4L5 10.2H2.5a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7Z" fill="currentColor"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2m2-7.2a6.4 6.4 0 0 1 0 9.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></button>
     <span id="sim-tools" class="tools" hidden>
       <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
@@ -94,6 +95,7 @@ internal fun simulatorViewerBody(
     <div class="muted" id="sim-stage-elapsed"></div>
   </section>
   <section id="sim-devices" class="devices" aria-live="polite"></section>
+  <div id="sim-fs-nav" class="fs-nav" role="toolbar" aria-label="Full screen" hidden><button type="button" data-k="back" title="Back" aria-label="Back">◁</button><button type="button" data-k="home" title="Home" aria-label="Home">○</button><button type="button" data-k="exit" title="Leave full screen" aria-label="Leave full screen">✕</button></div>
   <section id="sim-add" class="add-devices" aria-label="Add a device" hidden></section>
   <section id="sim-controls" class="controls" aria-label="Device controls" hidden></section>
   <p id="sim-message" class="message" role="status" hidden></p>
@@ -561,6 +563,18 @@ button.fav[aria-pressed=true]{color:#e8a400}
 .apps .launch{display:flex;gap:6px;margin-left:auto}
 a.button.icon{display:inline-grid;place-items:center;padding:5px 8px;color:var(--fg)}a.button.icon:hover{border-color:var(--accent);color:var(--accent)}
 .details{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0;font-size:12px}
+/* Full screen (body.fs): the phone alone, filling the screen without its bezel, and a small bar of back, home and leave. */
+body.fs{overflow:hidden;background:#000}body.fs .sim{max-width:none;padding:0}
+body.fs .sim>:not(#sim-devices):not(#sim-fs-nav){display:none!important}
+body.fs #sim-devices{position:fixed;inset:0;z-index:10;background:#000;display:grid;place-items:center;gap:0}
+body.fs #sim-devices>.device:not(.phone){display:none}
+body.fs .device.phone{gap:0}
+body.fs .device.phone .keys,body.fs .device.phone .name,body.fs .device.phone .opts,body.fs .device.phone .dismiss{display:none}
+body.fs .device.phone .screen{border:0;border-radius:0}
+body.fs .device.pending.phone .screen{width:100vw!important;height:100vh!important;height:100dvh!important}
+.fs-nav{position:fixed;z-index:11;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:2px;padding:3px;border-radius:999px;background:rgba(20,22,26,.72);transition:opacity .4s}
+.fs-nav[hidden]{display:none}.fs-nav.dim{opacity:.25}
+.fs-nav button{background:none;border:0;color:#fff;font-size:16px;line-height:1;padding:7px 14px}
 .details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.details code{font-size:11px}
 """
 
@@ -746,6 +760,9 @@ private const val SIMULATOR_JS =
   // devices, the ones not started yet waiting off screen, so a watch added later pairs with the
   // phone already running.
   const PROFILES = cfg.profiles || [];
+  // A touch screen, which is offered this screen's own display; and full screen's state (below).
+  const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+  let fsOn = false, wakeLock = null, navTimer = 0;
   const SDKS = cfg.sdks || [];
   const NAMES = { phone: 'Phone', watch: 'Watch' };
   const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
@@ -769,6 +786,8 @@ private const val SIMULATOR_JS =
       p.shown = shown.includes(d);
       plan.set(d, p);
     }
+    if (available.includes('phone') && coarse) fitProfile();
+    ${'$'}('sim-full').hidden = !!cfg.embed || !available.includes('phone');
     renderPlan();
   }
 
@@ -1400,6 +1419,12 @@ private const val SIMULATOR_JS =
   }
   function size(s) {
     if (!s.w || !s.h) return;
+    if (fsOn && s.device === 'phone') {
+      const fill = Math.min(window.innerWidth / s.w, window.innerHeight / s.h);
+      s.screen.style.width = Math.round(s.w * fill) + 'px';
+      s.screen.style.height = Math.round(s.h * fill) + 'px';
+      return;
+    }
     const maxH = Math.min(window.innerHeight - 160, s.device === 'watch' ? 360 : 720);
     const maxW = s.device === 'watch' ? 360 : Math.max(240, (window.innerWidth - 64) / (screens.size || 1));
     const scale = Math.min(maxH / s.h, maxW / s.w, 1);
@@ -1690,6 +1715,7 @@ private const val SIMULATOR_JS =
     controlsReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
+    if (fsOn) exitFull();
     stopRecording(); ${'$'}('sim-tools').hidden = true; ${'$'}('sim-display').hidden = true;
     ${'$'}('sim-audio').hidden = true; ${'$'}('sim-stop').hidden = true; ${'$'}('sim-start').hidden = false; ${'$'}('sim-start').disabled = false;
     lane = null; ${'$'}('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
@@ -1719,6 +1745,63 @@ private const val SIMULATOR_JS =
     // An embed's session ends with its page. A page's launch is left running: the server puts it to
     // sleep once nobody views it, and its ?launch= URL (a reload, a later visit) wakes it again.
     if (session && cfg.embed) fetch(cfg.api + '/sessions/' + session.sessionId, { method: 'DELETE', keepalive: true, headers: { 'X-Simulator-Session-Secret': session.secret } }).catch(() => {});
+  });
+
+  // ---- full screen on a phone ----------------------------------------------------------------------
+  // A phone browser can run the app full screen at the phone's own size: the phone starts with a
+  // display of this screen's size in dp and its density (`fit-WxH-DPI`, a phone profile the server
+  // accepts), so a frame maps one to one onto the screen. A phone already running at another size
+  // is scaled to fit. Browsers without element full screen (an iPhone's) get the same layout,
+  // filling the page. A small bar keeps back, home and a way out over the app, faded once idle.
+
+  function fitProfile() {
+    const portrait = window.innerHeight >= window.innerWidth;
+    const a = Math.round(Math.min(screen.width, screen.height)), b = Math.round(Math.max(screen.width, screen.height));
+    const w = portrait ? a : b, h = portrait ? b : a;
+    const dpi = Math.round((window.devicePixelRatio || 1) * 160);
+    if (w < 240 || h < 240 || w > 1600 || h > 1600 || dpi < 120 || dpi > 640) return null;
+    const id = 'fit-' + w + 'x' + h + '-' + dpi;
+    let p = profileOf(id);
+    if (!p) { p = { id: id, device: 'phone', label: 'This screen (' + w + '×' + h + ' dp)', w: w, h: h, round: false }; PROFILES.push(p); }
+    return p;
+  }
+
+  function peekNav() {
+    const n = ${'$'}('sim-fs-nav'); n.classList.remove('dim');
+    clearTimeout(navTimer); navTimer = setTimeout(() => n.classList.add('dim'), 3000);
+  }
+
+  async function enterFull() {
+    const root = document.documentElement;
+    try {
+      if (root.requestFullscreen) await root.requestFullscreen({ navigationUI: 'hide' });
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+    } catch (_) { /* Not offered here: the page is filled instead. */ }
+    fsOn = true; document.body.classList.add('fs'); ${'$'}('sim-fs-nav').hidden = false; peekNav();
+    try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+    const p = plan.get('phone');
+    if (p && p.state === 'idle') {
+      const f = fitProfile(); if (f) p.profile = f.id;
+      // Full screen shows the phone alone: the other devices not started stay off the page.
+      available.forEach((d) => { const o = plan.get(d); if (d !== 'phone' && o.state === 'idle') o.shown = false; });
+      startDevices(['phone']);
+    }
+    screens.forEach(size);
+  }
+
+  function exitFull() {
+    fsOn = false; document.body.classList.remove('fs'); ${'$'}('sim-fs-nav').hidden = true; clearTimeout(navTimer);
+    if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    screens.forEach(size);
+  }
+
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsOn) exitFull(); });
+  ${'$'}('sim-full').onclick = enterFull;
+  ${'$'}('sim-fs-nav').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    peekNav();
+    if (b.dataset.k === 'exit') exitFull(); else if (session) command(b.dataset.k, {}, 'phone');
   });
   ${'$'}('sim-start').onclick = start;
   ${'$'}('sim-audio').onclick = toggleAudio;

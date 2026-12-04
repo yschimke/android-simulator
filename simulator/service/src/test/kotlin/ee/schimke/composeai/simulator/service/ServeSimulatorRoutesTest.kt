@@ -370,6 +370,8 @@ class ServeSimulatorRoutesTest {
     assertEquals(400, refused("""[{"device":"tv"}]"""))
     assertEquals(400, refused("""[{"device":"phone"},{"device":"phone"}]"""))
     assertEquals(422, refused("""[{"device":"phone","profile":"watch-small"}]"""))
+    assertEquals(422, refused("""[{"device":"watch","profile":"fit-412x915-420"}]"""))
+    assertEquals(422, refused("""[{"device":"phone","profile":"fit-4120x915-420"}]"""))
     assertEquals(422, refused("""[{"device":"phone","start":false}]"""))
     assertEquals(422, refused("""[{"device":"watch","sdk":21}]"""))
   }
