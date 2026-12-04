@@ -140,6 +140,13 @@ jobs:
           set -euo pipefail
           command -v faketime >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq faketime; }
           ./gradlew :simulator-cli:installDist :samples:sysui:assembleDebug
+          # One shot on the real clock first, so the simulator downloads and caches android-all.
+          # Under the stopped clock, Maven Central's certificate is not yet valid and that download
+          # fails before the simulator is ready.
+          python3 .github/sysui/sysui_shots.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk \
+            --java "$JDK21" --only sysui-app --out build/sysui-warmup
           python3 .github/sysui/sysui_shots.py \
             --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
             --apk samples/sysui/build/outputs/apk/debug/sysui-debug.apk \
