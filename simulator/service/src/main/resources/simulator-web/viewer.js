@@ -398,21 +398,61 @@
   }
 
 
-  // The app's releases, newest first; the first is what runs when none is asked for.
-  function setVersions(versions) {
+  // The app's releases, newest first (the first is what runs when none is asked for), then its pull
+  // request builds the visitor may run, each of which opens its own page. On a build's page
+  // (`cfg.appId` is `build:<id>`) that build is chosen, and a release opens the app's page.
+  const thisBuild = cfg.appId.startsWith('build:') ? cfg.appId.slice(6) : null;
+  let versionMenu = { versions: [], builds: [], appId: null };
+  function setVersions(versions, builds, appId) {
+    versionMenu = { versions, builds: builds || [], appId: appId || null };
     const sel = $('sim-version'); const was = sel.value; sel.innerHTML = '';
-    versions.forEach((v, i) => { const o = document.createElement('option'); o.value = v; o.textContent = i ? v : v + ' (latest)'; sel.appendChild(o); });
-    const wanted = was || params.get('version'); if (wanted && versions.includes(wanted)) sel.value = wanted;
-    $('sim-version-wrap').hidden = versions.length < 2;
+    const option = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); };
+    versions.forEach((v, i) => option(sel, v, i ? v : v + ' (latest)'));
+    if (versionMenu.builds.length) {
+      const group = document.createElement('optgroup'); group.label = 'Pull requests';
+      versionMenu.builds.forEach((b) => option(group, 'build:' + b.buildId, (b.pr ? 'PR #' + b.pr : 'Build') + (b.sha ? ' (' + b.sha + ')' : '')));
+      sel.appendChild(group);
+    }
+    const values = Array.from(sel.options).map((o) => o.value);
+    const wanted = thisBuild ? 'build:' + thisBuild : (was || params.get('version'));
+    if (wanted && values.includes(wanted)) sel.value = wanted;
+    $('sim-version-wrap').hidden = values.length < 2;
+  }
+  $('sim-version').addEventListener('change', (e) => {
+    const v = e.target.value;
+    if (v.startsWith('build:')) {
+      const b = versionMenu.builds.find((x) => 'build:' + x.buildId === v);
+      if (b && b.buildId !== thisBuild) location.assign(b.path);
+    } else if (thisBuild && versionMenu.appId) {
+      location.assign('/simulator/' + encodeURIComponent(versionMenu.appId) + '?version=' + encodeURIComponent(v));
+    }
+  });
+  // The version the start asks for: none on a build's page, which runs that build.
+  function chosenVersion() {
+    const v = $('sim-version').value;
+    if (thisBuild || v.startsWith('build:')) return undefined;
+    return v || params.get('version') || undefined;
   }
 
   async function discover() {
-    if (cfg.modes.length) { setModes(cfg.modes); setVersions(cfg.versions || []); return; }
+    if (cfg.modes.length) {
+      setModes(cfg.modes); setVersions(cfg.versions || []);
+      if (thisBuild && !cfg.embed) {
+        // The app this build is of, if the visitor may run it: its releases and other builds.
+        try {
+          const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
+          const apps = r.ok ? await r.json() : [];
+          const app = apps.find((a) => (a.builds || []).some((b) => b.buildId === thisBuild));
+          if (app && !session) setVersions(app.versions || [], app.builds, app.appId);
+        } catch (_) {}
+      }
+      return;
+    }
     try {
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || []); }
+      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
     } catch (_) {}
   }
 
@@ -423,7 +463,7 @@
     const devices = startBody();
     const mode = devices ? undefined : ($('sim-mode').value || params.get('mode') || undefined);
     renderPlan();
-    const version = $('sim-version').value || params.get('version') || undefined;
+    const version = chosenVersion();
     let r;
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
@@ -1286,7 +1326,7 @@
     lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     resetPlan();
     setModes(Array.from($('sim-mode').options).map((o) => o.value));
-    setVersions(Array.from($('sim-version').options).map((o) => o.value));
+    setVersions(versionMenu.versions, versionMenu.builds, versionMenu.appId);
     say(reason || 'The session ended.');
     pending.forEach((resolve) => resolve({ ok: false, error: 'the session ended' })); pending.clear();
     toParent('ended', { stage: m.stage, code: m.code, reason });

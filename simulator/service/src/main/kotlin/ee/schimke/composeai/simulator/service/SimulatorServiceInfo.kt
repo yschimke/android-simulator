@@ -1,0 +1,148 @@
+package ee.schimke.composeai.simulator.service
+
+import java.lang.management.ManagementFactory
+import kotlinx.serialization.Serializable
+
+/** This service's own build: its version, from the jar's manifest, and when it started. */
+internal object SimulatorServiceInfo {
+  /** The release this service was built as, or `dev` when run from classes (tests, IDE). */
+  val version: String = SimulatorServiceInfo::class.java.`package`?.implementationVersion ?: "dev"
+
+  val startedAtEpochMillis: Long = System.currentTimeMillis()
+
+  /** The release's page on GitHub; null for a snapshot or a local build. */
+  val releaseUrl: String? =
+    if (Regex("""\d+\.\d+\.\d+""").matches(version)) {
+      "https://github.com/yschimke/android-simulator/releases/tag/v$version"
+    } else null
+}
+
+/** `GET /status.json`: what a monitor needs to know about this service, and nothing about apps. */
+@Serializable
+internal data class SimulatorStatusV1(
+  val schema: String = "android-simulator/status/v1",
+  val version: String,
+  /** `ok`, `degraded` (the simulator cannot start sessions now) or `disabled`. */
+  val status: String,
+  val uptimeSeconds: Long,
+  val simulator: SimulatorServiceStatusV1,
+  /** Sessions by stage ([SimulatorStage.id]), ended ones left out. */
+  val sessions: Map<String, Int>,
+  /** The Android API levels a device may run. */
+  val sdks: List<Int>,
+  val jvm: SimulatorJvmStatusV1,
+)
+
+@Serializable
+internal data class SimulatorJvmStatusV1(
+  val heapUsedBytes: Long,
+  val heapCommittedBytes: Long,
+  val heapMaxBytes: Long,
+  val nonHeapUsedBytes: Long,
+  val gcCount: Long,
+  val gcTimeMillis: Long,
+  val threads: Int,
+  val processors: Int,
+) {
+  companion object {
+    fun now(): SimulatorJvmStatusV1 {
+      val memory = ManagementFactory.getMemoryMXBean()
+      val gcs = ManagementFactory.getGarbageCollectorMXBeans()
+      return SimulatorJvmStatusV1(
+        heapUsedBytes = memory.heapMemoryUsage.used,
+        heapCommittedBytes = memory.heapMemoryUsage.committed,
+        heapMaxBytes = memory.heapMemoryUsage.max,
+        nonHeapUsedBytes = memory.nonHeapMemoryUsage.used,
+        gcCount = gcs.sumOf { it.collectionCount.coerceAtLeast(0) },
+        gcTimeMillis = gcs.sumOf { it.collectionTime.coerceAtLeast(0) },
+        threads = ManagementFactory.getThreadMXBean().threadCount,
+        processors = Runtime.getRuntime().availableProcessors(),
+      )
+    }
+  }
+}
+
+/** Every page's footer: the service's version, linked to its release, and its status page. */
+internal fun simulatorFooter(): String {
+  val version = SimulatorServiceInfo.version
+  val shown = if (version == "dev") "dev build" else "v${html(version)}"
+  val linked =
+    SimulatorServiceInfo.releaseUrl?.let { """<a href="${html(it)}">$shown</a>""" } ?: shown
+  return """<footer class="sim-footer muted">Android simulator $linked · <a href="/status">Status</a></footer>"""
+}
+
+/** `GET /status`: [status] for a person, with the JSON and health-check endpoints linked. */
+internal fun simulatorStatusBody(status: SimulatorStatusV1): String {
+  val sim = status.simulator
+  val badge =
+    when (status.status) {
+      "ok" -> """<span class="badge ok">● ok</span>"""
+      "disabled" -> """<span class="badge">○ disabled</span>"""
+      else ->
+        """<span class="badge warn" title="${html(sim.reason.orEmpty())}">⚠ ${html(status.status)}</span>"""
+    }
+  fun stat(key: String, value: String, meter: String = "") =
+    """<div class="stat"><div class="key">${html(key)}</div><div class="val">$value</div>$meter</div>"""
+  fun meter(used: Long, max: Long, label: String): String {
+    if (max <= 0) return ""
+    val pct = (used * 100.0 / max).coerceIn(0.0, 100.0)
+    return """<div class="meter" role="img" aria-label="${html(label)}"><span style="width:${"%.1f".format(java.util.Locale.ROOT, pct)}%"></span></div>"""
+  }
+  val sessionsLine =
+    if (status.sessions.isEmpty()) "none"
+    else status.sessions.entries.joinToString(" · ") { (stage, n) -> "$n ${html(stage)}" }
+  val jvm = status.jvm
+  val stats =
+    listOf(
+        stat(
+          "Simulator",
+          if (!sim.enabled) "disabled"
+          else if (sim.available) "ready"
+          else "unavailable" + (sim.reason?.let { ": ${html(it)}" } ?: ""),
+        ),
+        stat(
+          "Running sessions",
+          "${sim.activeSessions} / ${sim.maxSessions}",
+          meter(
+            sim.activeSessions.toLong(),
+            sim.maxSessions.toLong(),
+            "${sim.activeSessions} of ${sim.maxSessions}",
+          ),
+        ),
+        stat("Sessions", sessionsLine),
+        stat("Android API levels", html(status.sdks.joinToString(", ").ifEmpty { "none" })),
+        stat(
+          "Heap",
+          "${mb(jvm.heapUsedBytes)} / ${mb(jvm.heapMaxBytes)}",
+          meter(jvm.heapUsedBytes, jvm.heapMaxBytes, "heap in use"),
+        ),
+        stat("Threads", "${jvm.threads} · ${jvm.processors} CPUs"),
+        stat("GC", "${jvm.gcCount} collections · ${jvm.gcTimeMillis / 1000}s"),
+        stat("Uptime", uptime(status.uptimeSeconds)),
+      )
+      .joinToString("")
+  val version =
+    SimulatorServiceInfo.releaseUrl?.let {
+      """<a href="${html(it)}">v${html(status.version)}</a>"""
+    } ?: html(status.version)
+  return """
+<main class="sim page status">
+  <header class="bar"><a class="muted" href="/">All apps</a><strong>Server status</strong>$badge</header>
+  <p class="muted">Android simulator $version · <a href="/status.json">/status.json</a> · <a href="/version">/version</a> · <a href="/healthz">/healthz</a></p>
+  <div class="stats">$stats</div>
+</main>"""
+}
+
+private fun mb(bytes: Long): String =
+  if (bytes < 0) "?" else "%.0f MB".format(java.util.Locale.ROOT, bytes / (1024.0 * 1024.0))
+
+private fun uptime(seconds: Long): String {
+  val d = seconds / 86_400
+  val h = seconds % 86_400 / 3_600
+  val m = seconds % 3_600 / 60
+  return when {
+    d > 0 -> "${d}d ${h}h"
+    h > 0 -> "${h}h ${m}m"
+    else -> "${m}m ${seconds % 60}s"
+  }
+}

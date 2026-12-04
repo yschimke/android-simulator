@@ -12,7 +12,7 @@ internal fun simulatorPlainPage(title: String, body: String): String =
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${html(title)}</title>
 <link rel="stylesheet" href="${SimulatorWebAssets.url("viewer.css")}">
-</head><body>$body</body></html>"""
+</head><body>$body${simulatorFooter()}</body></html>"""
 
 /**
  * The viewer, for this server's page and for an embed alike. Its config names the app, whether it
@@ -124,7 +124,6 @@ internal fun simulatorIndexBody(
   viewer: String?,
   apps: List<SimulatorAppSummaryV1>?,
   signIn: SimulatorSignIn?,
-  builds: List<SimulatorBuildRecord> = emptyList(),
   /** When each app's startup screens were taken, by app id and then device id. */
   shots: Map<String, Map<String, Long>> = emptyMap(),
   /** The viewer's limits when they are signed in as a guest; null for a member or nobody. */
@@ -149,7 +148,7 @@ internal fun simulatorIndexBody(
   val list =
     when {
       apps == null -> """<p class="message">This server does not run the simulator.</p>"""
-      apps.isNotEmpty() || builds.isNotEmpty() -> simulatorRepoGroups(apps, builds, shots)
+      apps.isNotEmpty() -> simulatorRepoGroups(apps, shots)
       viewer == null && signIn != null ->
         """<p class="message">Sign in to see the apps you can run.</p>"""
       else -> """<p class="message">There are no apps you can run yet.</p>"""
@@ -170,23 +169,20 @@ internal fun simulatorIndexBody(
 }
 
 /**
- * [apps] and pull request [builds] grouped by GitHub repository, alphabetically, with apps of no
- * known repository last under "Other apps". The repositories flow as cards, each as wide as its
- * apps, so repositories of one app share a line. Each starts collapsed to one row of its apps'
- * startup screens ([shots]: when each device's was taken, by app id); expanding it shows each app's
- * launch buttons and details. Repositories and apps can be starred; the visitor's stars and which
- * repositories are open are kept in this browser (`localStorage`). Starred repositories go first,
- * and starred apps also appear in a "Favourite apps" card at the top. An expanded repository takes
- * a whole line.
+ * [apps] grouped by GitHub repository, alphabetically, with apps of no known repository last under
+ * "Other apps". The repositories flow as cards, each as wide as its apps, so repositories of one
+ * app share a line. Each starts collapsed to one row of its apps' startup screens ([shots]: when
+ * each device's was taken, by app id); expanding it shows each app's launch buttons and details.
+ * Repositories and apps can be starred; the visitor's stars and which repositories are open are
+ * kept in this browser (`localStorage`). Starred repositories go first, and starred apps also
+ * appear in a "Favourite apps" card at the top. An expanded repository takes a whole line.
  */
 private fun simulatorRepoGroups(
   apps: List<SimulatorAppSummaryV1>,
-  builds: List<SimulatorBuildRecord>,
   shots: Map<String, Map<String, Long>>,
 ): String {
   class Group(val name: String?) {
     val apps = mutableListOf<SimulatorAppSummaryV1>()
-    val builds = mutableListOf<SimulatorBuildRecord>()
   }
   val groups = linkedMapOf<String, Group>()
   fun group(repository: String?): Group {
@@ -194,11 +190,10 @@ private fun simulatorRepoGroups(
     return groups.getOrPut(key) { Group(repository) }
   }
   apps.forEach { group(it.repository).apps += it }
-  builds.forEach { group(it.project).builds += it }
   val sorted = groups.entries.sortedWith(compareBy({ it.key.isEmpty() }, { it.key }))
   val sections =
     sorted.joinToString("") { (key, g) ->
-      val count = g.apps.size + g.builds.size
+      val count = g.apps.size
       val countNote = if (count > 1) """ <span class="muted">$count apps</span>""" else ""
       val title =
         if (g.name == null) {
@@ -219,12 +214,8 @@ private fun simulatorRepoGroups(
       val heading =
         """<h2>$star$title<button class="toggle" type="button" aria-expanded="false" """ +
           """aria-label="Details" title="Details">▾</button></h2>"""
-      val tiles =
-        g.apps.joinToString("") { simulatorAppTile(it, shots[it.appId].orEmpty()) } +
-          g.builds.joinToString("", transform = ::simulatorBuildTile)
-      val items =
-        g.apps.joinToString("") { simulatorAppItem(it, shots[it.appId].orEmpty()) } +
-          g.builds.joinToString("", transform = ::simulatorBuildItem)
+      val tiles = g.apps.joinToString("") { simulatorAppTile(it, shots[it.appId].orEmpty()) }
+      val items = g.apps.joinToString("") { simulatorAppItem(it, shots[it.appId].orEmpty()) }
       """<section class="repo" data-repo="${html(key)}">$heading""" +
         """<ul class="strip">$tiles</ul><ul class="apps" hidden>$items</ul></section>"""
     }
@@ -259,12 +250,6 @@ private fun simulatorAppTile(app: SimulatorAppSummaryV1, taken: Map<String, Long
   """<li class="tile" data-app="${html(app.appId)}"><a href="/simulator/${html(app.appId)}" """ +
     """title="${html(app.description ?: app.label)}">${simulatorThumb(app, taken)}""" +
     """<span class="tname">${html(app.label)}</span></a>${simulatorAppStar(app)}</li>"""
-
-private fun simulatorBuildTile(build: SimulatorBuildRecord): String =
-  """<li class="tile build"><a href="/b/${html(build.buildId)}" title="${html(build.label())}">""" +
-    """<span class="thumb" aria-hidden="true"><span class="shot phone none">""" +
-    """${build.pr?.let { "#$it" } ?: "PR"}</span></span>""" +
-    """<span class="tname">${html(build.pr?.let { "PR #$it" } ?: build.label())}</span></a></li>"""
 
 private fun simulatorAppStar(app: SimulatorAppSummaryV1): String =
   """<button class="fav app-fav" type="button" aria-pressed="false" data-app="${html(app.appId)}" """ +
@@ -322,34 +307,6 @@ private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long
     """$launch</div>$description$dl</div></li>"""
 }
 
-/** One pull request build in an expanded repository: its page, its PR and commit, and expiry. */
-private fun simulatorBuildItem(b: SimulatorBuildRecord): String {
-  val expires = java.time.Instant.ofEpochMilli(b.expiresAtEpochMillis).toString()
-  val project = html(b.project)
-  val details = buildList {
-    b.pr?.let {
-      add("Pull request" to """<a href="https://github.com/$project/pull/$it">#$it</a>""")
-    }
-    b.headSha?.let {
-      add(
-        "Commit" to
-          """<a href="https://github.com/$project/commit/${html(it)}"><code>${html(b.shortSha() ?: it)}</code></a>""",
-      )
-    }
-    add("Devices" to html(b.modes.joinToString(" · ")))
-    add("Published by" to "@${html(b.publisher)}")
-    add("Expires" to html(expires))
-  }
-  val dl =
-    details.joinToString("", """<dl class="details">""", "</dl>") { (k, v) ->
-      "<dt>${html(k)}</dt><dd>$v</dd>"
-    }
-  return """<li class="app build"><a class="thumb-link" href="/b/${html(b.buildId)}" tabindex="-1">""" +
-    """<span class="thumb" aria-hidden="true"><span class="shot phone none">PR</span></span></a>""" +
-    """<div class="body"><div class="head"><a href="/b/${html(b.buildId)}"><strong>""" +
-    """${html(b.label())}</strong></a><span class="muted">pull request build</span></div>$dl</div></li>"""
-}
-
 /** The launch button label for each device mode. */
 private val SIMULATOR_MODE_BUTTONS =
   mapOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")
@@ -375,5 +332,5 @@ private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
 /** [text] as a JavaScript string literal that cannot close its `<script>` element. */
 private fun jsString(text: String): String = JsonPrimitive(text).toString().replace("<", "\\u003c")
 
-private fun html(text: String): String =
+internal fun html(text: String): String =
   text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
