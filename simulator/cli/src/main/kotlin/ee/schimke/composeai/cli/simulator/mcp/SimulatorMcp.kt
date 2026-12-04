@@ -679,8 +679,31 @@ class SimulatorMcp(
             device = args.string("device"),
           ),
         )
-      is Reply.Failed -> error("$cmd: ${reply.message}", simulator.drainEvents())
+      is Reply.Failed ->
+        error(
+          "$cmd: ${reply.message}" + unknownCommandHint(simulator, reply.message),
+          simulator.drainEvents(),
+        )
     }
+  }
+
+  /**
+   * For a command the simulator does not know: the commands its loaded plugins add, from the
+   * `plugins` command, since a plugin the schema does not name may be what the agent wanted.
+   */
+  private fun unknownCommandHint(simulator: Simulator, message: String): String {
+    if (!message.contains("unknown command: ")) return ""
+    val plugins =
+      (simulator.send(buildJsonObject { put("cmd", "plugins") }, commandTimeoutMs) as? Reply.Ok)
+        ?.result
+        ?.get("plugins") as? JsonArray ?: return ""
+    val commands =
+      plugins
+        .flatMap { (it as? JsonObject)?.get("commands") as? JsonArray ?: JsonArray(emptyList()) }
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        .sorted()
+    return if (commands.isEmpty()) ". No loaded plugin adds commands."
+    else ". The loaded plugins add: ${commands.joinToString(", ")} (`plugins` gives their usage)."
   }
 
   private fun screenshot(args: JsonObject): CallToolResult {
@@ -1552,6 +1575,32 @@ class SimulatorMcp(
           "ongoing_chip, tile, widget, qs_airplane, …) with the item's identity as desc; info " +
           "adds surface: watchface|launcher|notifications|tiles|quickSettings|app, and every " +
           "app gets notification events {state: posted|updated|removed, key}. " +
+          "Input and inspection: scroll {x, y, vscroll?, hscroll?} (a mouse wheel); nodeAt " +
+          "{x, y} (the node drawn at a pixel); touchpad {gesture?: tap|swipe_forward|" +
+          "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
+          "{record?, clear?, exchange?, har?, netlog?} (the network inspector's exchanges); pcap " +
+          "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
+          "(opens the window's tool). Phone system UI: statusBar; navigationBar {mode?: " +
+          "gesture|buttons|none}; lockScreen {op?: status|lock|unlock|pin, pin?}; keyboard {op?: " +
+          "status|show|hide} (the soft keyboard); pip {op?: status|expand|close}. browser {url?, " +
+          "answer?, cancel?, start?} (the pages the device's or host's browser opened); webview " +
+          "{eval?, tab?} (the app's WebViews, and JavaScript in one); usb {op: status|attach|" +
+          "detach|request, …}; whs {op, …} (Wear Health Services: exercises, availability, " +
+          "metrics); controls {op?: list|set, panel, key, value} (the control panels' values); " +
+          "systemImage (the simulated system image). State and lifecycle: configure {state} " +
+          "(applies a device state document); backup {to, transport?} (the app's backup set, as " +
+          "bmgr makes it); restore {from?, transport?} (the app on a new phone, from a backup " +
+          "set); peer {op?: start|stop|status, name, command} (a process playing a device); " +
+          "desktop {size?} (a --desktop launch's window); quit (exits the simulator). Bundled " +
+          "plugins, each with an action or op and the arguments docs/SIMULATOR.md lists: auth " +
+          "(Google sign-in and accounts), blockstore, restoreCredential (Block Store and Restore " +
+          "Credentials), gmsLocation (fused location), gmsHome (Matter and Thread), maps, billing, " +
+          "playCore (in-app updates and reviews), cast, nearby, pay, ads, scanner " +
+          "(code and document scanners), referrer (install referrer), healthConnect, firebase, " +
+          "splash {op?: state|show|hide} (the splash screen), glasses (AI glasses state), " +
+          "wearComplications (the complication slots apps pushed to). Plugins can add more: " +
+          "plugins lists each loaded plugin's id, its commands and, where it gives one, each " +
+          "command's usage; send any of them as cmd with its arguments beside it. " +
           "A selector is text/desc (exact), " +
           "textContains/" +
           "descContains, resourceId (a Compose testTag when exposed), cls, clickable. An intent " +
@@ -1564,7 +1613,7 @@ class SimulatorMcp(
           {"type":"object","required":["cmd"],"properties":{
             "simulator":{"type":"string","description":"Simulator id from simulator_launch; optional when only one runs."},
             "device":{"type":"string","description":"With a paired or multi-app (`install`) launch: which device or package runs the command (e.g. phone, watch, watch/<pkg>, or <pkg>)."},
-            "cmd":{"type":"string","enum":["info","hierarchy","find","tap","longPress","swipe","touch","key","back","text","launch","finish","activities","startActivity","startService","stopService","bindService","unbindService","services","broadcast","notifications","query","components","qualifiers","permissions","appSettings","biometric","speech","credentials","clipboard","alarms","jobs","downloads","pick","assistant","appfunctions","wait","ping","dataLayer","companion","shell","settings","logcat","files","content","network","wifi","bluetooth","audio","display","displays","resize","device","rotate","posture","fontScale","split","foreground","battery","location","timezone","forceStop","clearData","kill","recreate","savedState","snapshotData","getprop","package","packages","screen","ambient","tilt","wake","palm","sleep","playServices","home","drawer","shortcuts","shortcut","widgets","widget","picker","launcher","notification","ongoing","tiles","watchface","clock","health","weather","accel","quickSettings","rotary","zoom"]},
+            "cmd":{"type":"string","description":"A control-channel command. Plugins add more: `plugins` lists them, and any command it names is sent the same way.","anyOf":[{"enum":[${CONTROL_COMMANDS.joinToString(",") { "\"$it\"" }}]},{"type":"string","description":"A command a loaded plugin adds (see `plugins`)."}]},
             "text":{"type":"string"},"textContains":{"type":"string"},"desc":{"type":"string"},"descContains":{"type":"string"},
             "resourceId":{"type":"string"},"cls":{"type":"string"},"clickable":{"type":"boolean"},"index":{"type":"integer"},
             "x":{"type":"number"},"y":{"type":"number"},"z":{"type":"number"},"x1":{"type":"number"},"y1":{"type":"number"},"x2":{"type":"number"},"y2":{"type":"number"},
@@ -1883,6 +1932,173 @@ class SimulatorMcp(
         .bufferedReader()
         .use { it.readText() }
     }
+
+    /**
+     * The control-channel commands `simulator_command`'s schema names: each one the simulator (its
+     * host, the CLI's supervisor, or a bundled plugin) dispatches that an agent may send. A plugin
+     * that is not bundled adds its own; the schema lets any name through, and `plugins` lists them.
+     * `SimulatorMcpTest` fails when the host dispatches a command that is neither here nor in
+     * [INTERNAL_COMMANDS].
+     */
+    internal val CONTROL_COMMANDS: List<String> =
+      listOf(
+        "info",
+        "hierarchy",
+        "find",
+        "tap",
+        "longPress",
+        "swipe",
+        "touch",
+        "key",
+        "back",
+        "text",
+        "launch",
+        "finish",
+        "activities",
+        "startActivity",
+        "startService",
+        "stopService",
+        "bindService",
+        "unbindService",
+        "services",
+        "broadcast",
+        "notifications",
+        "query",
+        "components",
+        "qualifiers",
+        "permissions",
+        "appSettings",
+        "biometric",
+        "speech",
+        "credentials",
+        "clipboard",
+        "alarms",
+        "jobs",
+        "downloads",
+        "pick",
+        "assistant",
+        "appfunctions",
+        "wait",
+        "ping",
+        "dataLayer",
+        "companion",
+        "shell",
+        "settings",
+        "logcat",
+        "files",
+        "content",
+        "network",
+        "wifi",
+        "bluetooth",
+        "audio",
+        "display",
+        "displays",
+        "resize",
+        "device",
+        "rotate",
+        "posture",
+        "fontScale",
+        "split",
+        "foreground",
+        "battery",
+        "location",
+        "timezone",
+        "forceStop",
+        "clearData",
+        "kill",
+        "recreate",
+        "savedState",
+        "snapshotData",
+        "getprop",
+        "package",
+        "packages",
+        "screen",
+        "ambient",
+        "tilt",
+        "wake",
+        "palm",
+        "sleep",
+        "playServices",
+        "home",
+        "drawer",
+        "shortcuts",
+        "shortcut",
+        "widgets",
+        "widget",
+        "picker",
+        "launcher",
+        "notification",
+        "ongoing",
+        "tiles",
+        "watchface",
+        "clock",
+        "health",
+        "weather",
+        "accel",
+        "quickSettings",
+        "rotary",
+        "zoom",
+        "scroll",
+        "nodeAt",
+        "touchpad",
+        "keyboard",
+        "statusBar",
+        "navigationBar",
+        "lockScreen",
+        "pip",
+        "browser",
+        "webview",
+        "usb",
+        "http",
+        "pcap",
+        "inspector",
+        "controls",
+        "plugins",
+        "systemImage",
+        "configure",
+        "backup",
+        "restore",
+        "peer",
+        "desktop",
+        "quit",
+        "whs",
+        "auth",
+        "blockstore",
+        "restoreCredential",
+        "gmsLocation",
+        "gmsHome",
+        "maps",
+        "billing",
+        "playCore",
+        "cast",
+        "nearby",
+        "pay",
+        "ads",
+        "scanner",
+        "referrer",
+        "healthConnect",
+        "firebase",
+        "splash",
+        "glasses",
+        "wearComplications",
+      )
+
+    /** Commands the host dispatches that the schema leaves out on purpose, each with why. */
+    internal val INTERNAL_COMMANDS: Map<String, String> =
+      mapOf(
+        "screenshot" to "the simulator_screenshot tool",
+        "restart" to "the simulator_restart tool",
+        "update" to "the simulator_update tool",
+        "reload" to "the simulator_reload tool",
+        "hotswap" to "simulator_reload's hot swap",
+        "debugSurface" to "Android Studio's Wear surface broadcasts, as shell translates them",
+        "debugApp" to "am set-debug-app, as shell translates it",
+        "setprop" to "adb shell setprop, as shell translates it",
+        "sysprops" to "adb shell service call activity, as shell translates it",
+        "uimode" to "adb shell cmd uimode, as shell translates it",
+        "appops" to "adb shell appops, as shell translates it",
+        "accessibility" to "uiautomator dump, as shell translates it; hierarchy is the agent's",
+      )
 
     const val OPEN = "simulator_open"
     const val LAUNCH = "simulator_launch"
