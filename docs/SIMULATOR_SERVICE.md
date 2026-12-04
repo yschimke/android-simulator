@@ -167,7 +167,7 @@ An app's config may name where its APKs come from, instead of an upload:
 
 `POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` (and `"version"`, for
 an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`,
-`secret`, `socketPath`, `statusPath`, `commandPath`, `screenshotPath`. Then:
+`secret`, `socketPath`, `statusPath`, `commandPath`, `screenshotPath`, and `pending`. Then:
 
 - Socket `…/sessions/{id}/ws?secret=…`. Server → client: `stage` (queued with `queueAhead`,
   starting, converting, booting, live, paused, hibernated, failed), `lane` when live (devices with
@@ -179,6 +179,22 @@ an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`
   an `id` it is answered), `visibility`, `wake`, `requestFrame`.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
+
+In place of `mode`, a start may name each device with its display and API level, and whether it
+starts now:
+`{"devices":[{"device":"phone","profile":"foldable"},{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}`.
+The devices named make the mode. Profiles: `phone` (the default, 360×640 dp), `phone-large`,
+`foldable`, `foldable-folded` and `tablet`; `watch-large` (the default, 227 dp round),
+`watch-small` (192 dp round) and `watch-square`. `sdk` is one of the levels the server offers (its
+default first; a jailed runner offers those whose `android-all` it has). A device with
+`"start":false` is set up and paired but runs no JVM: it is listed in `pending` and in the lane's
+`pending`, its `deviceStates` entry is `waiting`, and
+`POST …/sessions/{id}/devices/{device}/start` (the session's secret; optionally
+`{"profile":…,"sdk":…}` to change its setup) boots it into the running session, paired with the
+others. Its state goes `starting`, then `running`, and the socket sends a new `lane`; if it fails,
+it is `waiting` again with the reason in `deviceErrors`. The viewer page uses this: each device is
+on the page before it runs, under a scrim with its own Start, display and Android version menus,
+and a paired app's watch can be removed before starting or added (and started) later.
 
 The viewer streams a drag as `touch down/move/up` (moves coalesced per animation frame and on the
 socket queue), turns the wheel into proportional, animation-frame-batched `scroll` events at the

@@ -298,6 +298,83 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a paired app starts its phone now and its watch later, each with its own display`() {
+    start()
+    registerPair()
+    val (code, text) =
+      call(
+        "$SIMULATOR_API/apps/demo/sessions",
+        "POST",
+        ("""{"devices":[{"device":"phone","profile":"foldable"},""" +
+            """{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}""")
+          .toByteArray(),
+        admin = true,
+      )
+    assertEquals(201, code, text)
+    val started = json(text)
+    assertEquals("paired", started["mode"]!!.jsonPrimitive.content)
+    assertEquals(listOf("watch"), started["pending"]!!.jsonArray.map { it.jsonPrimitive.content })
+    val live = awaitLive(started)
+    assertEquals(setOf("phone"), live["displays"]!!.jsonObject.keys)
+    assertEquals("waiting", live["deviceStates"]!!.jsonObject["watch"]!!.jsonPrimitive.content)
+    val launch = runtime.launches.last()
+    assertEquals(setOf(SimulatorDevice.WATCH), launch.deferred)
+    assertEquals(SimulatorDeviceSetup("foldable"), launch.setups[SimulatorDevice.PHONE])
+    assertEquals(SimulatorDeviceSetup("watch-small", 35), launch.setups[SimulatorDevice.WATCH])
+
+    val secret = mapOf(SIMULATOR_SECRET_HEADER to started["secret"]!!.jsonPrimitive.content)
+    val statusPath = started["statusPath"]!!.jsonPrimitive.content
+    val (startCode, startText) =
+      call(
+        "$statusPath/devices/watch/start",
+        "POST",
+        """{"profile":"watch-square"}""".toByteArray(),
+        headers = secret,
+      )
+    assertEquals(202, startCode, startText)
+    val running =
+      (1..200).firstNotNullOfOrNull {
+        json(call(statusPath, headers = secret).second).takeIf { s ->
+          s["deviceStates"]!!.jsonObject["watch"]!!.jsonPrimitive.content == "running"
+        }
+          ?: run {
+            Thread.sleep(25)
+            null
+          }
+      } ?: error("the watch never started")
+    assertEquals(setOf("phone", "watch"), running["displays"]!!.jsonObject.keys)
+    assertEquals(
+      SimulatorDeviceSetup("watch-square"),
+      runtime.processes.last().startSetups[SimulatorDevice.WATCH],
+      "the profile picked as it starts wins over the launch's",
+    )
+    assertEquals(
+      404,
+      call("$statusPath/devices/watch/start", "POST", ByteArray(0)).first,
+      "only with the session's secret",
+    )
+  }
+
+  @Test
+  fun `a start names devices that make a mode, each once, with real profiles`() {
+    start()
+    registerPair()
+    fun refused(devices: String): Int =
+      call(
+          "$SIMULATOR_API/apps/demo/sessions",
+          "POST",
+          """{"devices":$devices}""".toByteArray(),
+          admin = true,
+        )
+        .first
+    assertEquals(400, refused("""[{"device":"tv"}]"""))
+    assertEquals(400, refused("""[{"device":"phone"},{"device":"phone"}]"""))
+    assertEquals(422, refused("""[{"device":"phone","profile":"watch-small"}]"""))
+    assertEquals(422, refused("""[{"device":"phone","start":false}]"""))
+    assertEquals(422, refused("""[{"device":"watch","sdk":21}]"""))
+  }
+
+  @Test
   fun `an app fed by releases runs the newest, or the version a session asks for`() {
     start()
     releaseTags += listOf("v1", "v2", "v3")

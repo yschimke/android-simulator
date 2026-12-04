@@ -92,6 +92,207 @@ class SimulatorSessionsTest {
     assertEquals(2, offered.size)
   }
 
+  private fun awaitState(s: SimulatorSessions.Session, device: SimulatorDevice, state: String) {
+    repeat(300) {
+      if (s.deviceStates()[device] == state) return
+      Thread.sleep(10)
+    }
+    error("${device.id} is ${s.deviceStates()[device]}, never $state")
+  }
+
+  @Test
+  fun `a deferred watch waits off screen, then joins the live session with its fixture`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val fixture =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+          """{"devices":{"watch":{"bluetooth":
+             {"op":"connect","address":"00:11:22:33:44:55","name":"Buds"}}}}""",
+        )
+        .let { it as kotlinx.serialization.json.JsonObject }
+    registry.putConfig("demo", SimulatorAppConfig(fixture = fixture))
+    val s =
+      assertIs<SimulatorSessions.Started.Ok>(
+          pool.start(
+            "demo",
+            SimulatorMode.PAIRED,
+            Kind.PAGE,
+            Tier.OPERATOR,
+            null,
+            setups =
+              mapOf(
+                SimulatorDevice.WATCH to SimulatorDeviceSetup(profile = "watch-small", sdk = 34),
+              ),
+            deferred = setOf(SimulatorDevice.WATCH),
+          ),
+        )
+        .session
+    boot(s)
+    val launch = runtime.launches.single { it.sessionId == s.id }
+    assertEquals(setOf(SimulatorDevice.WATCH), launch.deferred)
+    assertEquals("watch-small", launch.setups.getValue(SimulatorDevice.WATCH).profile)
+    assertEquals(listOf(SimulatorDevice.PHONE), s.devices, "only the phone is on screen")
+    assertEquals("waiting", s.status(now.get()).deviceStates["watch"])
+    assertTrue(
+      runtime.commands.none { it.sessionId == s.id && it.device == SimulatorDevice.WATCH },
+      "nothing is sent to a watch that has not started",
+    )
+
+    val process = processOf(s)
+    assertNull(pool.startDevice(s, SimulatorDevice.WATCH))
+    awaitState(s, SimulatorDevice.WATCH, "starting")
+    repeat(300) { if (process.started.isEmpty()) Thread.sleep(10) }
+    assertEquals(listOf(SimulatorDevice.WATCH), process.started.toList())
+    val lane = s.laneVersion.get()
+    process.emit(
+      SimulatorDevice.WATCH,
+      kotlinx.serialization.json.buildJsonObject { put("event", JsonPrimitive("ready")) },
+    )
+    awaitState(s, SimulatorDevice.WATCH, "running")
+    assertEquals(listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH), s.devices)
+    assertTrue(s.laneVersion.get() > lane, "viewers are sent the new lane")
+    assertTrue(s.displayOf(SimulatorDevice.WATCH)!!.round)
+    assertTrue(
+      runtime.commands.any {
+        it.sessionId == s.id &&
+          it.device == SimulatorDevice.WATCH &&
+          it.command["cmd"] == JsonPrimitive("bluetooth")
+      },
+      "the watch's fixture runs when it starts",
+    )
+    assertNull(pool.startDevice(s, SimulatorDevice.WATCH), "a second ask changes nothing")
+    assertEquals(1, process.started.size)
+  }
+
+  @Test
+  fun `a deferred device that fails to start waits again, saying why`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val s =
+      assertIs<SimulatorSessions.Started.Ok>(
+          pool.start(
+            "demo",
+            SimulatorMode.PAIRED,
+            Kind.PAGE,
+            Tier.OPERATOR,
+            null,
+            deferred = setOf(SimulatorDevice.WATCH),
+          ),
+        )
+        .session
+    boot(s)
+    runtime.deviceStartFailure = "no room at /srv/simulator/state"
+    assertNull(pool.startDevice(s, SimulatorDevice.WATCH))
+    repeat(300) { if (s.deviceFailures.isEmpty()) Thread.sleep(10) }
+    awaitState(s, SimulatorDevice.WATCH, "waiting")
+    val reason = s.status(now.get()).deviceErrors.getValue("watch")
+    assertTrue("/srv/simulator" !in reason, reason)
+    assertEquals(SimulatorStage.LIVE, s.stage, "the phone runs on")
+  }
+
+  private fun deferredWatch(owner: String? = null) =
+    assertIs<SimulatorSessions.Started.Ok>(
+        pool.start(
+          "demo",
+          SimulatorMode.PAIRED,
+          Kind.PAGE,
+          Tier.OPERATOR,
+          owner,
+          deferred = setOf(SimulatorDevice.WATCH),
+        ),
+      )
+      .session
+
+  @Test
+  fun `a device started later takes a boot slot, and a queued session waits for it`() {
+    pool(SimulatorSessions.Capacity(maxConcurrentBoots = 1, memoryBudgetMb = 100_000))
+    val a = deferredWatch("a")
+    boot(a)
+    val process = processOf(a)
+    assertNull(pool.startDevice(a, SimulatorDevice.WATCH))
+    repeat(300) { if (process.started.isEmpty()) Thread.sleep(10) }
+    assertEquals(listOf(SimulatorDevice.WATCH), process.started.toList())
+
+    val b = start("b")
+    Thread.sleep(100)
+    assertEquals(SimulatorStage.QUEUED, b.stage, "the watch's boot holds the only slot")
+    process.emit(
+      SimulatorDevice.WATCH,
+      kotlinx.serialization.json.buildJsonObject { put("event", JsonPrimitive("ready")) },
+    )
+    awaitState(a, SimulatorDevice.WATCH, "running")
+    awaitStage(b, SimulatorStage.STARTING)
+  }
+
+  @Test
+  fun `a device whose fixture failed after its first frame starts again on retry`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    val fixture =
+      kotlinx.serialization.json.Json.parseToJsonElement(
+          """{"devices":{"watch":{"bluetooth":
+             {"op":"connect","address":"00:11:22:33:44:55","name":"Buds"}}}}""",
+        )
+        .let { it as kotlinx.serialization.json.JsonObject }
+    registry.putConfig("demo", SimulatorAppConfig(fixture = fixture))
+    val s = deferredWatch()
+    boot(s)
+    val process = processOf(s)
+    runtime.failing["bluetooth"] = "no adapter"
+    assertNull(pool.startDevice(s, SimulatorDevice.WATCH))
+    repeat(300) { if (process.started.isEmpty()) Thread.sleep(10) }
+    process.emit(
+      SimulatorDevice.WATCH,
+      kotlinx.serialization.json.buildJsonObject { put("event", JsonPrimitive("ready")) },
+    )
+    repeat(300) { if (s.deviceFailures.isEmpty()) Thread.sleep(10) }
+    awaitState(s, SimulatorDevice.WATCH, "waiting")
+
+    runtime.failing.clear()
+    assertNull(pool.startDevice(s, SimulatorDevice.WATCH))
+    awaitState(s, SimulatorDevice.WATCH, "running")
+    assertEquals(1, process.started.size, "the running watch is not started twice")
+    assertTrue(s.deviceFailures.isEmpty())
+  }
+
+  @Test
+  fun `device setups and deferrals are checked against the mode and the runtime`() {
+    pool(SimulatorSessions.Capacity(memoryBudgetMb = 100_000))
+    fun refused(
+      mode: SimulatorMode,
+      setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
+      deferred: Set<SimulatorDevice> = emptySet(),
+    ) =
+      assertIs<SimulatorSessions.Started.Invalid>(
+          pool.start(
+            "demo",
+            mode,
+            Kind.PAGE,
+            Tier.OPERATOR,
+            null,
+            setups = setups,
+            deferred = deferred,
+          ),
+        )
+        .code
+    assertEquals(
+      "simulator_devices_invalid",
+      refused(SimulatorMode.PHONE, deferred = setOf(SimulatorDevice.PHONE)),
+    )
+    assertEquals(
+      "simulator_devices_invalid",
+      refused(SimulatorMode.PHONE, deferred = setOf(SimulatorDevice.WATCH)),
+    )
+    assertEquals(
+      "simulator_devices_invalid",
+      refused(
+        SimulatorMode.PHONE,
+        mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup("watch-small")),
+      ),
+    )
+    assertEquals(
+      "simulator_devices_invalid",
+      refused(SimulatorMode.PHONE, mapOf(SimulatorDevice.PHONE to SimulatorDeviceSetup(sdk = 33))),
+    )
+  }
+
   @Test
   fun `boots wait their turn`() {
     pool(SimulatorSessions.Capacity(maxConcurrentBoots = 1, memoryBudgetMb = 100_000))

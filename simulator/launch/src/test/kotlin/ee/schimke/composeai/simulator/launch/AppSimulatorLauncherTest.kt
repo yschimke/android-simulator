@@ -1538,6 +1538,105 @@ class AppSimulatorLauncherTest {
   }
 
   @Test
+  fun `each device runs its own API level and display`() {
+    val launch =
+      AppSimulatorLaunch(
+        mapOf(
+          AppSimulatorDevice.PHONE to File("/apps/phone.apk"),
+          AppSimulatorDevice.WATCH to File("/apps/watch.apk"),
+        ),
+        sdk = 36,
+        setups =
+          mapOf(
+            AppSimulatorDevice.PHONE to AppSimulatorDeviceSetup(preset = "foldable"),
+            AppSimulatorDevice.WATCH to
+              AppSimulatorDeviceSetup(sdk = 34, qualifiers = "w192dp-h192dp-round-watch-xhdpi"),
+          ),
+      )
+    fun props(device: AppSimulatorDevice) =
+      properties(
+        AppSimulatorLauncher.command(
+          environment,
+          launch,
+          device,
+          File("/apps/${device.id}.apk"),
+          File("/cache/c.jar"),
+          hubAddress = "1",
+          robolectricProperties = emptyMap(),
+        ),
+      )
+    val phone = props(AppSimulatorDevice.PHONE)
+    assertEquals("36", phone["robolectric.deviceconfig.sdk"])
+    assertEquals("foldable", phone[SimulatorJvm.PROPERTY_DEVICE_PRESET])
+    val watch = props(AppSimulatorDevice.WATCH)
+    assertEquals("34", watch["robolectric.deviceconfig.sdk"])
+    assertEquals("w192dp-h192dp-round-watch-xhdpi", watch[SimulatorJvm.PROPERTY_QUALIFIERS])
+    assertNull(watch[SimulatorJvm.PROPERTY_DEVICE_PRESET])
+    assertEquals(34, launch.sdkOf(AppSimulatorDevice.WATCH))
+  }
+
+  @Test
+  fun `a device setup refuses what would reach a command line unchecked`() {
+    assertFailsWith<IllegalArgumentException> { AppSimulatorDeviceSetup(qualifiers = "w1dp -Dx=y") }
+    assertFailsWith<IllegalArgumentException> { AppSimulatorDeviceSetup(preset = "huge") }
+    assertFailsWith<IllegalArgumentException> { AppSimulatorDeviceSetup(sdk = 21) }
+  }
+
+  @Test
+  fun `a launch starts at least one device`() {
+    val apks =
+      mapOf(
+        AppSimulatorDevice.PHONE to File("/apps/phone.apk"),
+        AppSimulatorDevice.WATCH to File("/apps/watch.apk"),
+      )
+    assertFailsWith<IllegalArgumentException> { AppSimulatorLaunch(apks, deferred = apks.keys) }
+    assertFailsWith<IllegalArgumentException> {
+      AppSimulatorLaunch(
+        mapOf(AppSimulatorDevice.PHONE to File("/apps/phone.apk")),
+        deferred = setOf(AppSimulatorDevice.WATCH),
+      )
+    }
+  }
+
+  @Test
+  fun `a deferred device runs no JVM until it is started`() {
+    val watchApp = AppSimulatorApp(AppSimulatorDevice.WATCH, "com.example.a")
+    val launched = CopyOnWriteArrayList<AppSimulatorApp>()
+    val session =
+      AppSimulatorLauncher.Session(
+        apps = listOf(phoneApp, watchApp),
+        launched = listOf(phoneApp),
+        launchApp = { app ->
+          launched += app
+          AppSimulatorLauncher.DeviceProcess(app, FakeSimulator("""{"event":"ready"}"""))
+        },
+        deferred = setOf(AppSimulatorDevice.WATCH),
+        deviceStarts = mapOf(AppSimulatorDevice.WATCH to listOf(watchApp)),
+        buses = emptyMap(),
+        hubs = emptyList(),
+        sdcards = emptyList(),
+        held = emptyList(),
+        onEvent = { _, _ -> },
+        closedFlag = java.util.concurrent.atomic.AtomicBoolean(),
+      )
+    session.use {
+      it.ensure(phoneApp)
+      assertTrue(it.isStarted(AppSimulatorDevice.PHONE))
+      assertFalse(it.isStarted(AppSimulatorDevice.WATCH))
+      assertTrue(it.awaitReady(5_000), "ready without the deferred watch")
+      assertFailsWith<IllegalStateException> {
+        it.command(AppSimulatorDevice.WATCH, cmd("ping"), 1_000)
+      }
+      assertEquals(listOf(phoneApp), launched.toList(), "a command does not start the watch")
+      it.startDevice(AppSimulatorDevice.WATCH)
+      it.startDevice(AppSimulatorDevice.WATCH)
+      assertTrue(it.isStarted(AppSimulatorDevice.WATCH))
+      assertEquals(listOf(phoneApp, watchApp), launched.toList(), "started once")
+      assertTrue(it.isRunning(watchApp))
+    }
+  }
+
+  @Test
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
   }

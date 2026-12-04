@@ -245,8 +245,46 @@ class SimulatorSessions(
       java.util.concurrent.ConcurrentLinkedQueue<SimulatorResponders.Engine.Firing>()
     internal val draining = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** Deferred devices nobody has asked to start yet ([SimulatorSessions.startDevice]). */
+    internal val waiting: MutableSet<SimulatorDevice> =
+      ConcurrentHashMap.newKeySet<SimulatorDevice>().apply { addAll(launch.deferred) }
+
+    /** Devices asked for after the launch, booting: not yet on screen. */
+    internal val startingDevices: MutableSet<SimulatorDevice> =
+      ConcurrentHashMap.newKeySet<SimulatorDevice>()
+
+    /**
+     * Of [startingDevices], those holding one of the pool's boot slots: each counts against
+     * [Capacity.maxConcurrentBoots] like a booting session.
+     */
+    internal val bootingDevices: MutableSet<SimulatorDevice> =
+      ConcurrentHashMap.newKeySet<SimulatorDevice>()
+
+    /** Why a device asked for later could not start, by device, until it is asked again. */
+    internal val deviceFailures = ConcurrentHashMap<SimulatorDevice, String>()
+
+    /** Setups given as deferred devices started, in place of the launch's: kept for a wake. */
+    internal val setupOverrides = ConcurrentHashMap<SimulatorDevice, SimulatorDeviceSetup>()
+
+    /** Bumped when a device joins the screen: a viewer is sent the new lane. */
+    internal val laneVersion = AtomicInteger(0)
+
+    /** The devices on screen: the launch's, but for those deferred and not yet up. */
     val devices: List<SimulatorDevice>
-      get() = mode.devices
+      get() = mode.devices.filter { it !in waiting && it !in startingDevices }
+
+    /**
+     * Each of the mode's devices: `waiting` (deferred, not asked for), `starting` (asked for, not
+     * on screen yet) or `running` (on screen; the session's own stage says how it is).
+     */
+    fun deviceStates(): Map<SimulatorDevice, String> =
+      mode.devices.associateWith {
+        when (it) {
+          in waiting -> "waiting"
+          in startingDevices -> "starting"
+          else -> "running"
+        }
+      }
 
     fun displayOf(device: SimulatorDevice): Display? = displays[device]
   }
@@ -355,6 +393,40 @@ class SimulatorSessions(
   private fun chargeMb(s: Session): Long =
     maxOf(s.rssMb ?: estimateMb(s.appId, s.mode), s.launch.reservedMb)
 
+  /**
+   * Why [setups] and [deferred] do not fit [mode] on this runtime, or null when they do: each names
+   * one of the mode's devices, a profile of that device, an API level the runtime has, and at least
+   * one device starts at once.
+   */
+  internal fun invalidDevices(
+    mode: SimulatorMode,
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup>,
+    deferred: Set<SimulatorDevice>,
+  ): Started.Invalid? {
+    fun invalid(reason: String) = Started.Invalid(422, "simulator_devices_invalid", reason)
+    (setups.keys + deferred)
+      .firstOrNull { it !in mode.devices }
+      ?.let {
+        return invalid("${mode.id} has no ${it.id}")
+      }
+    if (deferred.containsAll(mode.devices)) return invalid("at least one device starts at once")
+    val sdks by lazy { runtime.sdks() }
+    for ((device, setup) in setups) {
+      setup.profile?.let { id ->
+        if (SimulatorDeviceProfile.of(id)?.device != device) {
+          return invalid(
+            "${device.id} has no profile $id: it has " +
+              SimulatorDeviceProfile.forDevice(device).map { it.id },
+          )
+        }
+      }
+      setup.sdk?.let { sdk ->
+        if (sdk !in sdks) return invalid("API level $sdk is not offered here: $sdks")
+      }
+    }
+    return null
+  }
+
   fun start(
     appId: String,
     mode: SimulatorMode,
@@ -365,6 +437,10 @@ class SimulatorSessions(
     version: String? = null,
     /** A guest's session ([Capacity.maxGuestUsers]); [ownerKey] then names the guest. */
     guest: Boolean = false,
+    /** Each device's display and API level, where not the defaults. */
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
+    /** Devices that start only when asked ([startDevice]). */
+    deferred: Set<SimulatorDevice> = emptySet(),
   ): Started {
     sweep()
     val app =
@@ -378,6 +454,9 @@ class SimulatorSessions(
         )
     }
     val installed = release?.apks ?: app.apks
+    invalidDevices(mode, setups, deferred)?.let {
+      return it
+    }
     if (mode.id !in (release?.modes ?: app.modes)) {
       return Started.Invalid(
         422,
@@ -477,6 +556,8 @@ class SimulatorSessions(
                 launcher = app.config.launcher,
                 allowHosts = app.config.allowHosts.toSet(),
                 memoryMb = app.config.memoryMb,
+                setups = setups,
+                deferred = deferred,
               ),
             fixture = fixture,
             responders = responders,
@@ -508,9 +589,14 @@ class SimulatorSessions(
     tier: SimulatorControlPolicy.Tier,
     ownerKey: String?,
     guest: Boolean = false,
+    setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
+    deferred: Set<SimulatorDevice> = emptySet(),
   ): Started {
     sweep()
     val appId = "build:${build.buildId}"
+    invalidDevices(mode, setups, deferred)?.let {
+      return it
+    }
     if (build.expired) {
       return Started.Invalid(410, "sim_build_expired", "build ${build.buildId} has expired")
     }
@@ -601,6 +687,8 @@ class SimulatorSessions(
                 network = project.network,
                 launcher = project.launcher,
                 allowHosts = project.allowHosts.toSet(),
+                setups = setups,
+                deferred = deferred,
               ),
             fixture = fixture,
             responders = responders,
@@ -660,6 +748,31 @@ class SimulatorSessions(
    * paused sessions nobody is looking at when that frees enough. Head-of-line: a large session at
    * the front waits for room rather than being overtaken for ever.
    */
+  /** Boot slots in use: sessions booting, and devices started later that are booting. */
+  private fun bootsInUse(running: Collection<Session>): Int =
+    running.count { it.stage.booting } + running.sumOf { it.bootingDevices.size }
+
+  /**
+   * Wait for a boot slot for [device] of [session], then take it. A session waiting in the queue
+   * does not hold one back: it may be waiting on memory, which a running session's device has.
+   */
+  private fun awaitBootSlot(session: Session, device: SimulatorDevice, deadline: Long) {
+    while (true) {
+      synchronized(this) {
+        val running = sessions.values.filter { it.stage.holdsMemory }
+        if (bootsInUse(running) < capacity.maxConcurrentBoots) {
+          session.bootingDevices += device
+          return
+        }
+      }
+      if (session.stage.ended) error("the session ended")
+      check(clock() <= deadline) {
+        "${device.id} waited ${bootTimeoutMillis / 1000}s for a free boot slot"
+      }
+      Thread.sleep(BOOT_POLL_MILLIS)
+    }
+  }
+
   private fun pump() {
     val admitted = mutableListOf<Session>()
     val reclaim = mutableListOf<Session>()
@@ -676,7 +789,7 @@ class SimulatorSessions(
         // A session admitted earlier in this pass is already STARTING, so it is counted here and
         // only here: `admitted` is not added again.
         val running = sessions.values.filter { it.stage.holdsMemory && it !in reclaim }
-        if (running.count { it.stage.booting } >= capacity.maxConcurrentBoots) break
+        if (bootsInUse(running) >= capacity.maxConcurrentBoots) break
         val need = maxOf(estimateMb(next.appId, next.mode), next.launch.reservedMb)
         var used = running.sumOf(::chargeMb)
         var count = running.size
@@ -735,7 +848,14 @@ class SimulatorSessions(
   private fun boot(session: Session) {
     val process =
       try {
-        runtime.start(session.launch.copy(sessionId = session.id)) { device, event ->
+        // A wake from hibernation starts the devices that were running; one still waiting waits.
+        runtime.start(
+          session.launch.copy(
+            sessionId = session.id,
+            deferred = session.waiting.toSet(),
+            setups = session.launch.setups + session.setupOverrides,
+          ),
+        ) { device, event ->
           onEvent(session, device, event)
         }
       } catch (e: Exception) {
@@ -797,8 +917,13 @@ class SimulatorSessions(
    * Runs [session]'s fixture steps in order; the first that fails stops it, and its reason (the
    * simulator's own, redacted) is returned, as `--state` stops a launch on a failing command.
    */
-  private fun applyFixture(session: Session, process: SimulatorProcess): String? {
+  private fun applyFixture(
+    session: Session,
+    process: SimulatorProcess,
+    devices: Collection<SimulatorDevice> = session.devices,
+  ): String? {
     for (step in session.fixture) {
+      if (step.device !in devices) continue
       if (session.stage.ended) return null
       val failure =
         runCatching {
@@ -981,6 +1106,88 @@ class SimulatorSessions(
     onLog("serve: simulator session ${session.id} failed: $code $reason")
     runCatching { session.process?.close() }
     pump()
+  }
+
+  /**
+   * Start [device], which [session]'s launch deferred: its JVM joins the running session (paired
+   * with the devices already there), gets the app's fixture steps for it, and comes on screen;
+   * viewers are sent a new lane. Returns at once; [Session.deviceStates] follows it. Null when it
+   * is starting (or already was); otherwise why it cannot.
+   */
+  fun startDevice(
+    session: Session,
+    device: SimulatorDevice,
+    /** Its display and API level, in place of what the launch named; null keeps that. */
+    setup: SimulatorDeviceSetup? = null,
+  ): String? {
+    if (device !in session.mode.devices) return "this session has no ${device.id}"
+    if (device !in session.waiting) return null
+    setup?.let {
+      invalidDevices(session.mode, mapOf(device to it), emptySet())?.let { invalid ->
+        return invalid.reason
+      }
+    }
+    if (!wake(session)) {
+      return if (session.stage == SimulatorStage.QUEUED || session.stage.booting)
+        "the session is starting; try again once it is live"
+      else "the session is ${session.stage.id}, not live"
+    }
+    val process = enter(session) ?: return "the session is ${session.stage.id}, not live"
+    synchronized(session) {
+      if (!session.waiting.remove(device)) {
+        session.inFlight.decrementAndGet()
+        return null
+      }
+      session.startingDevices += device
+      session.deviceFailures.remove(device)
+      setup?.let { session.setupOverrides[device] = it }
+    }
+    onLog("serve: simulator session ${session.id}: starting ${device.id}")
+    // In flight until it is up: the session is not paused or hibernated under a boot.
+    starter.execute {
+      try {
+        // A device that reached its first frame on an earlier try (and failed after, in its
+        // fixture) is still running: its readiness stands, and this try runs the fixture again.
+        if (device !in session.ready) {
+          awaitBootSlot(session, device, clock() + bootTimeoutMillis)
+          process.startDevice(device, setup)
+        }
+        val deadline = clock() + bootTimeoutMillis
+        while (device !in session.ready) {
+          if (session.stage.ended) return@execute
+          check(process.alive) { "the simulator exited before ${device.id}'s first frame" }
+          check(clock() <= deadline) {
+            "${device.id} did not reach its first frame in ${bootTimeoutMillis / 1000}s"
+          }
+          Thread.sleep(BOOT_POLL_MILLIS)
+        }
+        releaseBootSlot(session, device)
+        applyFixture(session, process, listOf(device))?.let { error(it) }
+        runCatching { learnDisplay(session, device) }
+        session.startingDevices -= device
+        session.laneVersion.incrementAndGet()
+        session.lastInputMillis = clock()
+      } catch (e: Exception) {
+        val reason =
+          SimulatorControlPolicy.redact(JsonPrimitive(e.message ?: "$e"), runtime.hostRoots()).let {
+            (it as JsonPrimitive).content
+          }
+        onLog("serve: simulator session ${session.id}: ${device.id} failed to start: $reason")
+        session.deviceFailures[device] = reason
+        session.startingDevices -= device
+        session.waiting += device
+        session.laneVersion.incrementAndGet()
+      } finally {
+        releaseBootSlot(session, device)
+        session.inFlight.decrementAndGet()
+        session.lastActivityMillis = clock()
+      }
+    }
+    return null
+  }
+
+  private fun releaseBootSlot(session: Session, device: SimulatorDevice) {
+    if (session.bootingDevices.remove(device)) pump()
   }
 
   /**
@@ -1652,6 +1859,13 @@ data class SimulatorSessionStatusV1(
   val cpuPercent: Double? = null,
   val pauses: Int = 0,
   val hibernations: Int = 0,
+  /**
+   * Each of the mode's devices: `waiting` (deferred, not asked for), `starting`, or `running` (on
+   * screen; [stage] says how). Every device is `running` in a session that deferred none.
+   */
+  val deviceStates: Map<String, String> = emptyMap(),
+  /** Why a device asked for later did not start, by device; it is `waiting` again. */
+  val deviceErrors: Map<String, String> = emptyMap(),
 )
 
 @kotlinx.serialization.Serializable
@@ -1682,8 +1896,8 @@ internal fun SimulatorSessions.Session.status(
         SimulatorStage.STARTING -> if (resuming) "Waking the app" else "Starting the simulator"
         SimulatorStage.CONVERTING -> "Converting the app (first launch of this build)"
         SimulatorStage.BOOTING ->
-          if (mode == SimulatorMode.PAIRED) "Booting the phone and the watch"
-          else "Booting the ${mode.id}"
+          if (devices.size > 1) "Booting the phone and the watch"
+          else "Booting the ${devices.firstOrNull()?.id ?: mode.id}"
         SimulatorStage.LIVE -> "Live"
         SimulatorStage.PAUSED -> "Paused while idle; touch to resume"
         SimulatorStage.HIBERNATED -> "Asleep; touch to wake it where it was"
@@ -1705,6 +1919,8 @@ internal fun SimulatorSessions.Session.status(
     cpuPercent = cpuPercent?.let { Math.round(it * 10) / 10.0 },
     pauses = pauses.get(),
     hibernations = hibernations.get(),
+    deviceStates = deviceStates().mapKeys { it.key.id },
+    deviceErrors = deviceFailures.mapKeys { it.key.id },
   )
 
 /**

@@ -97,6 +97,10 @@ internal class FakeSimulatorRuntime(
   val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
   @Volatile var onAudio: ((SimulatorDevice, JsonObject) -> JsonObject?)? = null
   var bootEvents: Boolean = true
+  /** What [sdks] offers. */
+  var levels: List<Int> = listOf(36, 35, 34)
+  /** Why a deferred device fails to start, or null to start it. */
+  @Volatile var deviceStartFailure: String? = null
   /** Commands the simulator refuses, by name, with its message. */
   val failing = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -159,6 +163,19 @@ internal class FakeSimulatorRuntime(
 
     fun emit(device: SimulatorDevice, event: JsonObject) = onEvent(device, event)
 
+    /** The deferred devices started, in order. */
+    val started = CopyOnWriteArrayList<SimulatorDevice>()
+    /** The setup each started device was given, if any. */
+    val startSetups =
+      java.util.concurrent.ConcurrentHashMap<SimulatorDevice, SimulatorDeviceSetup>()
+
+    override fun startDevice(device: SimulatorDevice, setup: SimulatorDeviceSetup?) {
+      setup?.let { startSetups[device] = it }
+      deviceStartFailure?.let { throw SimulatorCommandException(it) }
+      started += device
+      if (bootEvents) emit(device, buildJsonObject { put("event", "ready") })
+    }
+
     override fun stderrTail(): List<String> = listOf("boom at /srv/simulator/state/log")
 
     override fun pids(): List<Long> = listOf(4242L)
@@ -173,7 +190,9 @@ internal class FakeSimulatorRuntime(
     }
 
     fun ready() =
-      launch.mode.devices.forEach { emit(it, buildJsonObject { put("event", "ready") }) }
+      (launch.mode.devices - launch.deferred).forEach {
+        emit(it, buildJsonObject { put("event", "ready") })
+      }
 
     override fun close() {
       closed = true
@@ -184,6 +203,8 @@ internal class FakeSimulatorRuntime(
 
   override fun hostRoots(): List<String> = roots
 
+  override fun sdks(): List<Int> = levels
+
   override fun start(
     launch: SimulatorLaunch,
     onEvent: (SimulatorDevice, JsonObject) -> Unit,
@@ -192,7 +213,7 @@ internal class FakeSimulatorRuntime(
     val process = Process(launch, onEvent)
     processes += process
     if (bootEvents) {
-      for (device in launch.mode.devices) {
+      for (device in launch.mode.devices - launch.deferred) {
         onEvent(device, buildJsonObject { put("event", "ready") })
       }
     }

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator.service
 
 import ee.schimke.composeai.simulator.launch.AppSimulatorDevice
+import ee.schimke.composeai.simulator.launch.AppSimulatorDeviceSetup
 import ee.schimke.composeai.simulator.launch.AppSimulatorHost
 import ee.schimke.composeai.simulator.launch.AppSimulatorLaunch
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
@@ -33,6 +34,13 @@ data class SimulatorLaunch(
    * JVMs may use, MB. Null leaves the runner's default heap and the pool's measured charge.
    */
   val memoryMb: Int? = null,
+  /** Each device's display and API level, where the session asked for other than the defaults. */
+  val setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
+  /**
+   * Devices of [apks] that start only when asked ([SimulatorProcess.startDevice]); paired with the
+   * others from the start, so one started later joins them.
+   */
+  val deferred: Set<SimulatorDevice> = emptySet(),
 ) {
   /** What the pool holds back for this launch at least, MB: [memoryMb] for each device. */
   val reservedMb: Long
@@ -88,6 +96,17 @@ interface SimulatorProcess : AutoCloseable {
   fun pause() {}
 
   fun resume() {}
+
+  /**
+   * Start [device], which the launch deferred ([SimulatorLaunch.deferred]); its `ready` event
+   * follows. Nothing for a device already started. [setup], when given, replaces the launch's
+   * [SimulatorLaunch.setups] entry for it.
+   *
+   * @throws SimulatorCommandException when it cannot start.
+   */
+  fun startDevice(device: SimulatorDevice, setup: SimulatorDeviceSetup? = null) {
+    throw SimulatorCommandException("this simulator cannot start ${device.id} later")
+  }
 }
 
 /**
@@ -111,6 +130,12 @@ interface SimulatorRuntime {
     launch: SimulatorLaunch,
     onEvent: (SimulatorDevice, JsonObject) -> Unit,
   ): SimulatorProcess
+
+  /**
+   * The API levels a device may run here ([SimulatorDeviceSetup.sdk]); the first is what a session
+   * that names none runs.
+   */
+  fun sdks(): List<Int> = listOf(AppSimulatorLaunch.DEFAULT_SDK)
 
   /** Host directories whose paths must never reach a client ([SimulatorControlPolicy.redact]). */
   fun hostRoots(): List<String> = emptyList()
@@ -258,6 +283,13 @@ class LauncherSimulatorRuntime(
           // The app's own memory, where its config asks for more than the runner's default.
           maxHeap = launch.maxHeap ?: maxHeap,
           dwfRuntime = dwfRuntime,
+          setups =
+            launch.setups
+              .mapNotNull { (device, setup) ->
+                setup.launcherSetup()?.let { device.launcherDevice() to it }
+              }
+              .toMap(),
+          deferred = launch.deferred.map { it.launcherDevice() }.toSet(),
         ),
         host,
       ) { device, event ->
@@ -265,6 +297,19 @@ class LauncherSimulatorRuntime(
           .onFailure { onLog("serve: simulator event: $it") }
       }
     return LauncherProcess(session)
+  }
+
+  /** What [sdks] found: the provisioned levels do not change while the server runs. */
+  @Volatile private var levels: List<Int>? = null
+
+  override fun sdks(): List<Int> = levels ?: findSdks().also { if (home() != null) levels = it }
+
+  private fun findSdks(): List<Int> {
+    val homeDir = home() ?: return super.sdks()
+    val levels = runCatching { AppSimulatorLauncher.availableSdks(host(homeDir)) }.getOrNull()
+    // The default first: what a session that names no level runs.
+    return listOf(AppSimulatorLaunch.DEFAULT_SDK) +
+      levels.orEmpty().filter { it != AppSimulatorLaunch.DEFAULT_SDK }.sortedDescending()
   }
 
   override fun isPrepared(apk: File): Boolean {
@@ -391,6 +436,18 @@ class LauncherSimulatorRuntime(
     override fun pause() = session.pause()
 
     override fun resume() = session.resume()
+
+    override fun startDevice(device: SimulatorDevice, setup: SimulatorDeviceSetup?) =
+      try {
+        session.startDevice(
+          device.launcherDevice(),
+          setup?.let { it.launcherSetup() ?: AppSimulatorDeviceSetup() },
+        )
+      } catch (e: IllegalStateException) {
+        throw SimulatorCommandException(e.message ?: "$e")
+      } catch (e: IllegalArgumentException) {
+        throw SimulatorCommandException(e.message ?: "$e")
+      }
 
     override fun close() = session.close()
   }

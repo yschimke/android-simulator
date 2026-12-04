@@ -81,11 +81,13 @@ public final class ee/schimke/composeai/simulator/testing/CliSession : ee/schimk
 	public fun getApps ()Ljava/util/List;
 	public fun getDevices ()Ljava/util/List;
 	public fun isRunning (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;)Z
+	public fun isStarted (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Z
 	public fun onScreen (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Lee/schimke/composeai/simulator/launch/AppSimulatorApp;
 	public fun pause ()V
 	public fun pids ()Ljava/util/List;
 	public fun pids (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;)Ljava/util/List;
 	public fun resume ()V
+	public fun startDevice (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;Lee/schimke/composeai/simulator/launch/AppSimulatorDeviceSetup;)V
 	public fun stderrTail (Lee/schimke/composeai/simulator/launch/AppSimulatorApp;)Ljava/util/List;
 	public fun stderrTail (Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;)Ljava/util/List;
 }

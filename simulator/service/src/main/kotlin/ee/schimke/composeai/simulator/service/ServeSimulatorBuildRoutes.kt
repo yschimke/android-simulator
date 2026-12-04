@@ -594,15 +594,24 @@ internal fun Route.installSimulatorBuildRoutes(
           "invalid body",
         )
       }
+    val asked =
+      startDevices(request).getOrElse {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_devices_invalid",
+          "${it.message}",
+        )
+      }
     val mode =
-      (request.mode?.let {
-        SimulatorMode.of(it)
-          ?: return@post call.problem(
-            HttpStatusCode.BadRequest,
-            "simulator_mode_unknown",
-            "mode is one of ${SimulatorMode.entries.map { m -> m.id }}",
-          )
-      })
+      asked.mode
+        ?: (request.mode?.let {
+          SimulatorMode.of(it)
+            ?: return@post call.problem(
+              HttpStatusCode.BadRequest,
+              "simulator_mode_unknown",
+              "mode is one of ${SimulatorMode.entries.map { m -> m.id }}",
+            )
+        })
         ?: build.modes.firstNotNullOfOrNull { SimulatorMode.of(it) }
         ?: return@post call.problem(
           HttpStatusCode.UnprocessableEntity,
@@ -642,6 +651,8 @@ internal fun Route.installSimulatorBuildRoutes(
               tier = tier,
               ownerKey = ownerKey,
               guest = guestAccount != null,
+              setups = asked.setups,
+              deferred = asked.deferred,
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
@@ -665,6 +676,7 @@ internal fun Route.installSimulatorBuildRoutes(
               screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
               expiresAtEpochMillis = s.deadlineMillis,
               version = s.version,
+              pending = s.launch.deferred.map { it.id },
             ),
           ),
         )
@@ -746,6 +758,7 @@ internal fun Route.installSimulatorBuildRoutes(
           appId = "build:${build.buildId}",
           embed = false,
           allowedParents = emptyList(),
+          sdks = withContext(Dispatchers.IO) { sessions.runtime.sdks() },
           label = build.label(),
           modes = build.modes,
           signInPath = signIn?.startPath,
