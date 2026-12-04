@@ -160,6 +160,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
           protocol.event("watchState", watchState.toJson());
           watchFaces.onWatchStateChanged();
           if (faceView != null) faceView.invalidate();
+          refreshTimeText();
         });
     stream.onChange(this::streamChanged);
   }
@@ -228,9 +229,18 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
     lastTick = now;
     faceView.tick();
     int minute = (int) (watchState.nowMillis() / 60_000L);
-    watchFaces.tick(minute != lastMinute);
+    boolean newMinute = minute != lastMinute;
+    watchFaces.tick(newMinute);
     lastMinute = minute;
+    if (newMinute) refreshTimeText();
     if (surface == Surface.WATCHFACE) refreshChip();
+  }
+
+  /** The time at the top of the launcher, stream and quick settings, at the watch's current time. */
+  private void refreshTimeText() {
+    if (timeText == null || timeText.getVisibility() != View.VISIBLE) return;
+    timeText.time = WatchFaceView.timeText();
+    timeText.invalidate();
   }
 
   /** What is on the default display: a system surface, or {@code app}. */
@@ -1255,7 +1265,8 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
               buildQuickSettings();
               return null;
             }));
-    tag(wifiToggle, "qs_wifi", wifi ? "on" : "off");
+    // Its description stays the toggle's own ("Wi-Fi: on"): the glyph has no text to name it.
+    tag(wifiToggle, "qs_wifi", null);
     row.addView(wifiToggle);
     View airplaneToggle =
         toggle(
@@ -1267,7 +1278,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
               buildQuickSettings();
               return null;
             }));
-    tag(airplaneToggle, "qs_airplane", airplane ? "on" : "off");
+    tag(airplaneToggle, "qs_airplane", null);
     row.addView(airplaneToggle);
     quickSettingsList.addView(row, new LinearLayout.LayoutParams(-1, -2));
   }
