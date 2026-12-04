@@ -1302,9 +1302,11 @@ private const val SIMULATOR_JS_CONTROLS =
     if (!w || (w === entry.laidOut.w && dpr === entry.laidOut.dpr)) return;
     const gen = entry.gen;
     entry.fitting = (async () => {
-      try { await layOut(entry, entry.player); } catch (_) {}
+      let ok = true;
+      try { await layOut(entry, entry.player); } catch (_) { ok = false; }
       entry.fitting = null;
-      if (entry.gen !== gen) return;
+      // A failed load is tried again on the next resize, not at once: the size it missed is unchanged.
+      if (!ok || entry.gen !== gen) return;
       pushValues(entry, entry.values || {});
       entry.player.play();
       fit(entry);
