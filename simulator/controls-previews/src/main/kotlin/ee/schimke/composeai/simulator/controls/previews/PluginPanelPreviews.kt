@@ -410,7 +410,7 @@ internal val WIDGETS_EXAMPLE
       ),
     )
 
-@Preview(name = "Tiles & widgets", widthDp = 360, heightDp = 272, showBackground = true)
+@Preview(name = "Tiles & widgets", widthDp = 360, heightDp = 336, showBackground = true)
 @Composable
 fun WidgetsPanelPreview() {
   Played(
