@@ -62,8 +62,12 @@ object BionicLibraries {
   private const val DT_ANDROID_RELASZ = 0x60000012L
   private val BIONIC = setOf("libc.so", "libm.so", "libdl.so")
 
-  /** The glibc libraries an import that the shim does not define must be found in. */
-  private val GLIBC = listOf("libc.so.6", "libm.so.6")
+  /**
+   * The host libraries an import that the shim does not define must be found in: glibc, and
+   * libgcc_s for the unwinder (`_Unwind_Resume`), which bionic's libc exports and the stand-in
+   * libc.so links so that it is loaded whatever the JVM is linked against.
+   */
+  private val GLIBC = listOf("libc.so.6", "libm.so.6", "libgcc_s.so.1")
   private val GLIBC_DIRS =
     listOf("/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64")
 

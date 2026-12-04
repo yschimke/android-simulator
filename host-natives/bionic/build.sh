@@ -3,7 +3,9 @@
 #
 #   host-natives/bionic/build.sh <out>
 #
-# - libc.so: bionic's own and differing functions, at bionic's symbol version LIBC (libc.c);
+# - libc.so: bionic's own and differing functions, at bionic's symbol version LIBC (libc.c); it
+#   links libgcc_s.so.1, whose unwinder serves the `_Unwind_*` imports bionic's libc would (a JVM
+#   with its C++ runtime linked in statically, such as Temurin's, does not load it);
 # - libdl.so, libm.so: empty; glibc's libc.so.6 and libm.so.6 serve them once BionicLibraries has
 #   cleared their version;
 # - liblog.so, libandroid.so, libjnigraphics.so: the platform libraries, from the React Native
@@ -25,7 +27,7 @@ trap 'rm -rf "$work"' EXIT
 # Everything libc.c exports (its helpers are static) is at version LIBC.
 printf 'LIBC {\n  global: *;\n};\n' > "$work/libc.map"
 "$cc" -shared -fPIC -O2 -Wall -Wl,-soname,libc.so -Wl,--version-script="$work/libc.map" \
-  -o "$out/libc.so" "$here/libc.c" -ldl
+  -o "$out/libc.so" "$here/libc.c" -ldl -Wl,--no-as-needed -lgcc_s
 
 echo "" > "$work/empty.c"
 "$cc" -shared -fPIC -Wl,-soname,libdl.so -o "$out/libdl.so" "$work/empty.c" -ldl
