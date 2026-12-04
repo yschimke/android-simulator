@@ -160,7 +160,7 @@ final class PhoneSystemUi {
     this.stream = stream;
     this.keys = keys;
     this.context = new ContextThemeWrapper(app, android.R.style.Theme_DeviceDefault_DayNight);
-    this.windows = app.getSystemService(WindowManager.class);
+    this.windows = SystemWindows.of(app);
     this.insets = robolectricStatusBar();
     this.navigationBar = new NavigationBar(this, app, navigator, protocol);
     this.lockScreen = new LockScreen(this, app, navigator, protocol, stream);
