@@ -371,6 +371,12 @@ concurrently *active* users and let hibernation absorb the rest, at the cost of 
 one of its packages, or to every app of that repository when none does (a debug build's suffixed
 package). Choosing one opens its page (`/b/{id}`), whose menu leads back to the app's releases.
 
+**Logcat** is on the viewer for a session whose tier may read it (the operator's; its lane lists
+`logcat`), under the control panels: each device's log, asked for once a second while open, kept to
+the latest 3,000 lines per device, with a lowest level, a text filter, Pause and Clear (which empties
+the view, not the device's log). A visitor's session never offers it. With several devices, the
+"Add a control panel" menu groups each device's panels under its name.
+
 **Status**: `GET /status` is the service's health for a person, `GET /status.json`
 (`android-simulator/status/v1`) the same for a monitor: version, `ok` / `degraded` / `disabled`,
 uptime, the simulator's availability and session counts by stage, the API levels offered and the

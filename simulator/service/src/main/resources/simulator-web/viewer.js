@@ -626,7 +626,7 @@
         // control panels: reloading them queues a command per panel ahead of the next frame.
         const same = lane && laneKey(lane) === laneKey(m);
         lane = m; buildDevices(m); onLanePlan(m);
-        if (!same) { initDisplay(m); loadControls(m); }
+        if (!same) { initDisplay(m); loadControls(m); logcatLane(m); }
         countdown(m.remainingMillis); toParent('lane', { mode: m.mode, devices: m.devices, commands: m.commands }); break; }
       case 'audio': {
         const view = m.pcmBase64 ? base64ToDataView(m.pcmBase64) : null;
@@ -731,7 +731,16 @@
     sel.innerHTML = '';
     const head = document.createElement('option'); head.value = '';
     head.textContent = '+ Add a control panel (' + off.length + ')…'; sel.appendChild(head);
-    off.forEach((e) => { const o = document.createElement('option'); o.value = e.key; o.textContent = e.title + (several ? ' · ' + e.device : ''); sel.appendChild(o); });
+    // With several devices, the menu groups each device's panels under its name: a panel such as
+    // Location is offered once per device, and changes only the device it is added for.
+    const option = (parent, e) => { const o = document.createElement('option'); o.value = e.key; o.textContent = e.title; parent.appendChild(o); };
+    if (several) {
+      for (const d of lane.devices) {
+        const mine = off.filter((e) => e.device === d.device); if (!mine.length) continue;
+        const group = document.createElement('optgroup'); group.label = NAMES[d.device] || d.device;
+        mine.forEach((e) => option(group, e)); sel.appendChild(group);
+      }
+    } else off.forEach((e) => option(sel, e));
     bar.hidden = off.length === 0;
   }
   // The player lays a document out, once, at the canvas's size and density as it loads it: a later
@@ -784,7 +793,7 @@
   // when a second device joins.
   function labelDevice(sum, device) {
     if (sum.querySelector('.badge.dev')) return;
-    const on = document.createElement('span'); on.className = 'badge dev'; on.textContent = device;
+    const on = document.createElement('span'); on.className = 'badge dev'; on.textContent = NAMES[device] || device;
     const unpin = sum.querySelector('.unpin'); sum.insertBefore(on, unpin);
   }
   function dropPanel(key) {
@@ -810,6 +819,91 @@
     if (!panels.size) $('sim-controls').hidden = true;
     controlsBar();
   }
+  // Logcat: each device's log, for a session whose tier may read it (the operator's: its lane lists
+  // `logcat`). While open it asks the device for what was logged since its last answer, once a
+  // second, and keeps the latest LOGCAT_MAX lines per device; the level and filter only choose what
+  // is shown. Clear empties the view, not the device's log.
+  const LOGCAT_POLL_MS = 1000, LOGCAT_FIRST_TAIL = 500, LOGCAT_MAX = 3000, LOGCAT_SHOWN = 1000;
+  const LOG_LEVELS = 'VDIWEF';
+  const logcat = { devices: new Map(), device: null, timer: null, busy: false, paused: false };
+  function logcatOf(device) {
+    let st = logcat.devices.get(device);
+    if (!st) { st = { since: 0, generation: null, entries: [] }; logcat.devices.set(device, st); }
+    return st;
+  }
+  function logcatLane(m) {
+    const wrap = $('sim-logcat');
+    const allowed = (m.commands || []).indexOf('logcat') >= 0 && (m.devices || []).length > 0;
+    wrap.hidden = !allowed;
+    if (!allowed) { logcatStop(); return; }
+    const sel = $('sim-logcat-device'); const was = sel.value; sel.innerHTML = '';
+    m.devices.forEach((d) => { const o = document.createElement('option'); o.value = d.device; o.textContent = NAMES[d.device] || d.device; sel.appendChild(o); });
+    if (was && m.devices.some((d) => d.device === was)) sel.value = was;
+    sel.hidden = m.devices.length < 2;
+    logcat.device = sel.value;
+    renderLogcat();
+    if (wrap.open) logcatStart();
+  }
+  function logcatStart() { if (!logcat.timer) { logcat.timer = setInterval(logcatPoll, LOGCAT_POLL_MS); logcatPoll(); } }
+  function logcatStop() { clearInterval(logcat.timer); logcat.timer = null; }
+  function logcatReset() {
+    logcatStop(); logcat.devices.clear(); logcat.device = null;
+    $('sim-logcat').hidden = true; $('sim-logcat-rows').textContent = ''; $('sim-logcat-status').textContent = '';
+  }
+  async function logcatPoll() {
+    if (logcat.busy || logcat.paused || !session || !logcat.device) return;
+    const device = logcat.device; const st = logcatOf(device);
+    const args = { op: 'dump', since: st.since };
+    if (st.since === 0) args.tail = LOGCAT_FIRST_TAIL;
+    if (st.generation != null) args.generation = st.generation;
+    logcat.busy = true;
+    let r;
+    try { r = await command('logcat', args, device); } finally { logcat.busy = false; }
+    if (!r || !r.ok || !r.result) { $('sim-logcat-status').textContent = 'No log: ' + ((r && r.error) || 'no answer'); return; }
+    const res = r.result;
+    if (res.reset) st.entries = [];
+    if (typeof res.next === 'number') st.since = res.next;
+    if (typeof res.generation === 'number') st.generation = res.generation;
+    const added = Array.isArray(res.entries) ? res.entries : [];
+    if (added.length) {
+      st.entries.push(...added);
+      if (st.entries.length > LOGCAT_MAX) st.entries.splice(0, st.entries.length - LOGCAT_MAX);
+    }
+    if (device === logcat.device && (added.length || res.reset)) renderLogcat();
+  }
+  function renderLogcat() {
+    const rows = $('sim-logcat-rows');
+    const st = logcat.device ? logcatOf(logcat.device) : null;
+    const atBottom = rows.scrollTop + rows.clientHeight >= rows.scrollHeight - 24;
+    const min = LOG_LEVELS.indexOf($('sim-logcat-level').value);
+    const needle = $('sim-logcat-filter').value.trim().toLowerCase();
+    const shown = !st ? [] : st.entries.filter((e) => {
+      if (LOG_LEVELS.indexOf(String(e.level || 'V')[0]) < min) return false;
+      return !needle || String(e.tag || '').toLowerCase().includes(needle) || String(e.message || '').toLowerCase().includes(needle);
+    });
+    const frag = document.createDocumentFragment();
+    shown.slice(-LOGCAT_SHOWN).forEach((e) => {
+      const level = String(e.level || 'V')[0];
+      const line = document.createElement('div'); line.className = 'l-' + level;
+      line.textContent = (e.time || '') + ' ' + level + ' ' + (e.tag || '') + ': ' + (e.message || '');
+      frag.appendChild(line);
+    });
+    rows.replaceChildren(frag);
+    if (atBottom) rows.scrollTop = rows.scrollHeight;
+    $('sim-logcat-status').textContent = !st || !st.entries.length ? (logcat.paused ? 'paused' : '')
+      : shown.length + ' of ' + st.entries.length + (logcat.paused ? ' · paused' : '');
+  }
+  $('sim-logcat').addEventListener('toggle', () => { if ($('sim-logcat').open) logcatStart(); else logcatStop(); });
+  $('sim-logcat-device').addEventListener('change', (e) => { logcat.device = e.target.value; renderLogcat(); logcatPoll(); });
+  $('sim-logcat-level').addEventListener('change', renderLogcat);
+  $('sim-logcat-filter').addEventListener('input', renderLogcat);
+  $('sim-logcat-pause').addEventListener('click', (e) => {
+    logcat.paused = !logcat.paused;
+    e.target.setAttribute('aria-pressed', String(logcat.paused)); e.target.textContent = logcat.paused ? 'Resume' : 'Pause';
+    renderLogcat(); if (!logcat.paused) logcatPoll();
+  });
+  $('sim-logcat-clear').addEventListener('click', () => { if (logcat.device) logcatOf(logcat.device).entries = []; renderLogcat(); });
+
   // Each panel is a Remote Compose document that draws the whole panel, played by rc-players'
   // TypeScript player: the plugin's own, or one written from its controls. The simulator's values
   // are set as the document's named values; the document reports an edit as a host action named
@@ -1346,7 +1440,7 @@
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); $('sim-remaining').textContent = '';
-    controlsReset(true);
+    controlsReset(true); logcatReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();

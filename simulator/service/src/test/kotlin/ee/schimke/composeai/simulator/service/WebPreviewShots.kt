@@ -25,6 +25,7 @@ import java.nio.file.Path
 import java.util.Base64
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
@@ -240,6 +241,23 @@ class WebPreviewShots {
       page.evaluate("!!document.querySelector('#sim-controls canvas.rc[data-kept]')") == true,
       "the phone's panel was loaded again when the watch joined",
     )
+    // With two devices, the add-a-panel menu groups each device's panels under its name.
+    assertEquals(
+      "Phone,Watch",
+      page.evaluate(
+        "Array.from(document.querySelectorAll('#sim-controls .controls-bar optgroup'))" +
+          ".map((g) => g.label).join(',')",
+      ),
+    )
+
+    // Logcat, for the operator's session: each device's log, filtered by level and text. Every
+    // answer starts over (`reset`), so the repeated poll shows the same lines.
+    runtime.answers["logcat"] = Json.parseToJsonElement(LOGCAT)
+    page.click("#sim-logcat > summary")
+    await("#sim-logcat-rows .l-E")
+    page.waitForTimeout(300.0)
+    shot("viewer-logcat", "Viewer: the operator's Logcat, phone and watch")
+    runtime.answers.remove("logcat")
     controls.close()
     runtime.answers.remove("controls")
   }
@@ -332,6 +350,18 @@ class WebPreviewShots {
      * The phone's control panels, as `controls` answers every op: the list, and a null document for
      * each, which the service writes from the panel's controls. The app uses Location only.
      */
+    /** A `logcat` `dump` answer: a few lines of each level, starting over each time. */
+    const val LOGCAT =
+      """
+      {"reset":true,"next":5,"generation":1,"entries":[
+        {"time":"09:30:00.120","level":"I","tag":"ActivityManager","message":"Start proc 4242:com.example.demo/u0a1 for activity","pid":4242},
+        {"time":"09:30:00.410","level":"D","tag":"Demo","message":"Loaded 4 tasks","pid":4242},
+        {"time":"09:30:01.002","level":"W","tag":"Demo","message":"Location permission not granted; using last known","pid":4242},
+        {"time":"09:30:01.350","level":"E","tag":"Demo","message":"Sync failed: java.net.UnknownHostException: api.example.com","pid":4242},
+        {"time":"09:30:01.351","level":"V","tag":"Choreographer","message":"Skipped 2 frames","pid":4242}
+      ]}
+      """
+
     const val CONTROL_PANELS =
       """
       {"document":null,"panels":[
