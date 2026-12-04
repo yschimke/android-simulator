@@ -565,7 +565,9 @@ a.button.icon{display:inline-grid;place-items:center;padding:5px 8px;color:var(-
 .details{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:0;font-size:12px}
 /* Full screen (body.fs): the phone alone, filling the screen without its bezel, and a small bar of back, home and leave. */
 body.fs{overflow:hidden;background:#000}body.fs .sim{max-width:none;padding:0}
-body.fs .sim>:not(#sim-devices):not(#sim-fs-nav){display:none!important}
+body.fs .sim>:not(#sim-devices):not(#sim-fs-nav):not(#sim-message){display:none!important}
+/* A launch's error, or its sign-in link, stays readable over the full-screen phone. */
+body.fs #sim-message:not([hidden]){position:fixed;z-index:12;left:12px;right:12px;top:max(12px,env(safe-area-inset-top))}
 body.fs #sim-devices{position:fixed;inset:0;z-index:10;background:#000;display:grid;place-items:center;gap:0}
 body.fs #sim-devices>.device:not(.phone){display:none}
 body.fs .device.phone{gap:0}
