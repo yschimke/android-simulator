@@ -441,6 +441,8 @@ class ServeSimulatorRoutesTest {
     assertEquals(400, refused("""[{"device":"tv"}]"""))
     assertEquals(400, refused("""[{"device":"phone"},{"device":"phone"}]"""))
     assertEquals(422, refused("""[{"device":"phone","profile":"watch-small"}]"""))
+    assertEquals(422, refused("""[{"device":"watch","profile":"fit-412x915-420"}]"""))
+    assertEquals(422, refused("""[{"device":"phone","profile":"fit-4120x915-420"}]"""))
     assertEquals(422, refused("""[{"device":"phone","start":false}]"""))
     assertEquals(422, refused("""[{"device":"watch","sdk":21}]"""))
   }
@@ -751,10 +753,17 @@ class ServeSimulatorRoutesTest {
     )
     val page = call("/", admin = true).second
     val repo = page.indexOf("""<section class="repo" data-repo="example/samples">""")
-    val others = page.indexOf("""<section class="repo" data-repo=""><h2>Other apps""")
+    val others =
+      page.indexOf(
+        """<section class="repo" data-repo=""><h2><span class="title"><span class="rname">Other apps""",
+      )
     assertTrue(repo >= 0 && others > repo, "the repository's group, then other apps")
     assertContains(page, """aria-label="Favourite Example/Samples"""")
-    assertContains(page, """<a href="https://github.com/Example/Samples">Example/Samples</a>""")
+    assertContains(
+      page,
+      """<a href="https://github.com/Example/Samples" title="Example/Samples">""" +
+        """<span class="owner">Example/</span><span class="rname">Samples</span></a>""",
+    )
     assertTrue(page.indexOf("/simulator/demo") in repo until others, "demo is in its group")
     assertTrue(page.indexOf("/simulator/loose") > others, "loose is under other apps")
     assertContains(page, "sim-favourites")

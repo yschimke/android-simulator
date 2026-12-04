@@ -173,6 +173,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowNotificationManager.class,
                 // The volume list from the device's storage service (DeviceStorage).
                 SimulatorShadowStorageManager.class,
+                // No managed configuration reads as an empty bundle, not null.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowRestrictionsManager.class,
                 // Content changes tell the device's other apps (DeviceProviders).
                 SimulatorShadowContentResolver.class,
                 // No contrast scrim under gesture navigation, as a device's window manager says.

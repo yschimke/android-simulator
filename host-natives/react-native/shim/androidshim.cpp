@@ -121,6 +121,22 @@ extern "C" int AHardwareBuffer_unlock(AHardwareBuffer*, int32_t*) { return -ENOS
 extern "C" AHardwareBuffer* AHardwareBuffer_fromHardwareBuffer(JNIEnv*, jobject) { return nullptr; }
 extern "C" jobject AHardwareBuffer_toHardwareBuffer(JNIEnv*, AHardwareBuffer*) { return nullptr; }
 
+// ANativeWindow: no Surface is backed by a native window on the host, so none is ever returned,
+// and a library that only links these (CameraX's image utilities) still loads.
+struct ANativeWindow;
+struct ANativeWindow_Buffer;
+extern "C" ANativeWindow* ANativeWindow_fromSurface(JNIEnv*, jobject) { return nullptr; }
+extern "C" void ANativeWindow_acquire(ANativeWindow*) {}
+extern "C" void ANativeWindow_release(ANativeWindow*) {}
+extern "C" int32_t ANativeWindow_getWidth(ANativeWindow*) { return -EINVAL; }
+extern "C" int32_t ANativeWindow_getHeight(ANativeWindow*) { return -EINVAL; }
+extern "C" int32_t ANativeWindow_getFormat(ANativeWindow*) { return -EINVAL; }
+extern "C" int32_t ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int32_t, int32_t) {
+  return -EINVAL;
+}
+extern "C" int32_t ANativeWindow_lock(ANativeWindow*, ANativeWindow_Buffer*, ARect*) { return -EINVAL; }
+extern "C" int32_t ANativeWindow_unlockAndPost(ANativeWindow*) { return -EINVAL; }
+
 // ATrace: tracing is never enabled here.
 extern "C" bool ATrace_isEnabled() { return false; }
 extern "C" void ATrace_beginSection(const char*) {}
