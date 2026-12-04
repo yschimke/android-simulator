@@ -199,6 +199,22 @@
     "sha256": "57e0275c0f8fde3efc7d75501b28ed91c975ae25686c476e77fa805634e3c3f7",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.WatchFacePanelPreview_Watch face": {
+    "captureLabel": "",
+    "functionName": "WatchFacePanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "WatchFacePanelPreview_Watch_face-6f68aae1.png",
+    "sha256": "8d875937e032397a7d2e6961d7204efebad5fb0a6ced8f207df89935ca74edbf",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.WidgetsPanelPreview_Tiles & widgets": {
+    "captureLabel": "",
+    "functionName": "WidgetsPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "WidgetsPanelPreview_Tiles_widgets-340bf425.png",
+    "sha256": "56d1a55d0de23e8702d27fe6c3d4aa77de1caea67f83bf8ed575bd4fa47a646b",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "system-apps:clock/activity__ClockActivity": {
     "captureLabel": "",
     "functionName": "ClockActivity",
