@@ -662,9 +662,36 @@ class SimulatorBuildsTest {
       val indexHtml = client.get("/") { header("X-Test-User", authorized) }.bodyAsText()
       assertTrue(!indexHtml.contains(buildId))
     }
+    // The operator, by the admin header alone, is offered the link build: its page opens by the
+    // link. A build that only signed-in writers can open is not offered there, as its page
+    // would refuse a browser that the header does not follow; a maintainer signed in is offered it.
+    val restricted =
+      client.post(
+        "/api/sim/v1/builds?project=yschimke/cadence&pr=8&headSha=$headSha&visibility=write",
+      ) {
+        header(SIMULATOR_ADMIN_HEADER, adminToken)
+        setBody(SimulatorFixtures.phoneApk("ee.schimke.cadence"))
+      }
+    assertEquals(HttpStatusCode.Created, restricted.status, restricted.bodyAsText())
+    val restrictedId =
+      Json.parseToJsonElement(restricted.bodyAsText()).jsonObject["buildId"]!!.jsonPrimitive.content
+    val operatorMenu =
+      Json.parseToJsonElement(
+          client
+            .get("$SIMULATOR_API/apps") { header(SIMULATOR_ADMIN_HEADER, adminToken) }
+            .bodyAsText(),
+        )
+        .jsonArray
+        .single { it.jsonObject["appId"]!!.jsonPrimitive.content == "cadence" }
+        .jsonObject["builds"]!!
+        .jsonArray
+        .map { it.jsonObject["buildId"]!!.jsonPrimitive.content }
+    assertEquals(listOf(buildId), operatorMenu)
+    assertTrue(restrictedId in menuBuilds("maintainer"))
+
     val opList = client.get("/api/sim/v1/builds") { header(SIMULATOR_ADMIN_HEADER, adminToken) }
     assertEquals(HttpStatusCode.OK, opList.status)
-    assertEquals(1, Json.parseToJsonElement(opList.bodyAsText()).jsonArray.size)
+    assertEquals(2, Json.parseToJsonElement(opList.bodyAsText()).jsonArray.size)
 
     simulator.close()
   }

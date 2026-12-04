@@ -703,19 +703,25 @@ internal fun Route.installSimulatorRoutes(
       .filter { it.modes.isNotEmpty() }
       .filter { operator || (signedIn && it.config.access == SimulatorAppConfig.ACCESS_SIGNED_IN) }
 
-  /** The live pull request builds the operator, or the signed-in [login], may list. */
+  /**
+   * The live pull request builds the operator, or the signed-in [login], may list, and whose page
+   * (`/b/{id}`) the browser can then open: that page knows the operator only by the admin header,
+   * which a page's navigation does not send, so it admits by the link or by [login] alone.
+   */
   suspend fun listableBuilds(operator: Boolean, login: String?): List<SimulatorBuildRecord> {
     val store = simulator.builds
     if (!enabled || store == null || (!operator && login == null)) return emptyList()
     return withContext(Dispatchers.IO) {
-      store.listLiveBuilds().filter { store.canList(it, login, operator) }
+      store.listLiveBuilds().filter {
+        store.canList(it, login, operator) && store.canView(it, login, isOperator = false)
+      }
     }
   }
 
   get("$SIMULATOR_API/apps") {
     val operator = isOperator(call)
-    val actor = if (operator) null else signedInActor(call)
-    val apps = startable(operator, signedIn = actor != null)
+    val actor = signedInActor(call)
+    val apps = startable(operator, signedIn = !operator && actor != null)
     val builds = listableBuilds(operator, login = actor?.substringAfter(':'))
     call.json(
       HttpStatusCode.OK,
