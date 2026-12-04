@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "63bcfac220ecd271a40b54c74de32848ac1b53ea",
+    "generatedFrom": "77f4b532d73fa2b3aacd867b1ff58b0eb23b4bfd",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -445,6 +445,13 @@
             "path": "renders/simulator-controls-previews/WidgetsPanelPreview_Tiles_widgets-340bf425.png",
             "versions": [
                 {
+                    "blob": "2b1b533f0735f99fef9ab53611e1fcc41b99b156",
+                    "commit": "77f4b532d73fa2b3aacd867b1ff58b0eb23b4bfd",
+                    "date": "2026-12-04T11:19:16Z",
+                    "sourceSha": "55ee3da5",
+                    "commits": 1
+                },
+                {
                     "blob": "1b0f594c4dc94e5ac517f8131c5f7b3ab370e686",
                     "commit": "63bcfac220ecd271a40b54c74de32848ac1b53ea",
                     "date": "2026-12-04T09:33:33Z",
@@ -452,7 +459,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 1,
+            "observations": 2,
             "unstable": false,
             "flapCount": 0
         },
