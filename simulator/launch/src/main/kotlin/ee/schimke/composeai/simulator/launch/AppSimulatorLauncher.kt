@@ -1108,7 +1108,10 @@ public object AppSimulatorLauncher {
           put(SimulatorJvm.PROPERTY_CONTROL, "stdio")
           put(SimulatorJvm.PROPERTY_SHOW_AGENT, "false")
           launch.network?.let { put(SimulatorJvm.PROPERTY_NETWORK, it) }
-          if (launch.launcher || showsWearSurfaces(launch, device, apk)) {
+          // A background app or secondary process has no screen of its own: the app on screen
+          // is the one whose widgets and sources the watch shows.
+          val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
+          if (launch.launcher || (!background && showsWearSurfaces(launch, device, apk))) {
             put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
           }
           launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
