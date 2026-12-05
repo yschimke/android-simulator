@@ -1064,6 +1064,9 @@ public final class Session {
       case "roles":
         checkPackage(c);
         return DeviceHome.command(app, c);
+      case "sms":
+        checkPackage(c);
+        return SmsMessages.command(app, navigator, c);
       case "accessibility":
         return accessibilityDump();
       case "pick":
