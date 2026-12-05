@@ -770,7 +770,7 @@ needed and can exit while the session goes on; then `ready`
 `destroyed`, `stopped` when the app goes to the background, or `empty` when the last one
 finishes), `service`, `providers`, `permissions`, `notification` (`posted` / `updated` /
 `removed`), `log` (while `logcat` follows), `pick` and `handoff` ([below](#pickers-sharing-and-other-apps)),
-`http` (an exchange the [network inspector](#inspecting-traffic) saw end), `prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
+`http` (an exchange the [network inspector](#inspecting-traffic) saw end), `navigation` (a Jetpack Navigation destination change with `destination`, `backStackDepth`, `visited` and `total`), `prompt`, `credentials` and `speak` ([below](#prompts-sign-in-and-the-keystore)), `usb` and `storage` ([below](#usb-devices-and-removable-storage)), `rfcomm` ([below](#network-wi-fi-and-bluetooth)), `alarm`, `job`
 and `download` ([below](#alarms-jobs-and-downloads)), `error` for an intent the app sent that
 nothing handles (and for a foreground service that misses its deadline), and with `--launcher` `home`, `widget` and `shortcut` on a phone (see [Home screen and
 widgets](#home-screen-and-widgets)) or `surface`, `tile` and `widget` on a watch (see [Wear system
@@ -790,6 +790,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
 | `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
+| `navigation` | `clear`?, `display`? | live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |

@@ -1885,6 +1885,10 @@ public final class Navigator {
 
   JSONObject describe(Entry entry, String state) {
     Activity activity = entry.activity();
+    if ("resumed".equals(state) && entry.isApps()) {
+      ee.schimke.composeai.simulator.inspect.NavigationInspector.recordActivity(
+          activity.getClass().getName());
+    }
     Protocol.Json json =
         new Protocol.Json()
             .put("state", state)

@@ -1,6 +1,7 @@
 package ee.schimke.composeai.simulator;
 
 import ee.schimke.composeai.simulator.hotswap.HotSwap;
+import ee.schimke.composeai.simulator.inspect.NavigationHook;
 import ee.schimke.composeai.simulator.net.OkHttpHook;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -142,7 +143,8 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
     boolean wantOkHttp = OkHttpHook.wants(classResName);
     boolean wantDataStore =
         ee.schimke.composeai.simulator.net.DataStoreHook.wants(classResName);
-    if (!wantOkHttp && !wantDataStore) return app;
+    boolean wantNavigation = NavigationHook.wants(classResName);
+    if (!wantOkHttp && !wantDataStore && !wantNavigation) return app;
     try (InputStream in = app) {
       byte[] bytes = in.readAllBytes();
       if (wantOkHttp) {
@@ -151,6 +153,9 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
       }
       if (wantDataStore) {
         bytes = ee.schimke.composeai.simulator.net.DataStoreHook.rewrite(bytes);
+      }
+      if (wantNavigation) {
+        bytes = NavigationHook.rewrite(bytes);
       }
       return new ByteArrayInputStream(bytes);
     } catch (IOException e) {
