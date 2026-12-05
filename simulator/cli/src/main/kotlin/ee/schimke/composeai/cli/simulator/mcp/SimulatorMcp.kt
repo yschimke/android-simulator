@@ -453,6 +453,7 @@ class SimulatorMcp(
       if (args.boolean("showAgent") == false) add("--hide-agent")
       args.string("findings")?.let { addAll(listOf("--findings", it)) }
       args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
+      if (args.boolean("screenReader") == true) add("--screen-reader")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
@@ -1428,6 +1429,7 @@ class SimulatorMcp(
             "showAgent":{"type":"boolean","description":"Draw your taps, swipes and commands over the window. Default true."},
             "findings":{"type":"string","description":"Opt in to runtime findings: problems the simulator notices as the app runs (crashes, main-thread stalls and I/O, touch targets, missing labels, contrast, overlapping text, round-screen clipping, system-bar and keyboard overlap, stretched layouts, recomposition loops), each naming the Android skill (`android skills add <id>`) and section that fixes it. `all`, a group (crash, app, state, perm, anr, compose, back, a11y, text, wear, e2e, adaptive) or rule ids, comma-separated. Each arrives as a `finding` event (simulator_logs); simulator_command findings {since, scan, enable, ignore, rules} lists them and changes the selection. Off by default."},
             "findingsIgnore":{"type":"string","description":"With findings: rules to leave off, as for findings (e.g. a11y.contrast)."},
+            "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "sdk":{"type":"integer","description":"Android API level to simulate (default 35)."},
@@ -1583,7 +1585,12 @@ class SimulatorMcp(
           "adds surface: watchface|launcher|notifications|tiles|quickSettings|app, and every " +
           "app gets notification events {state: posted|updated|removed, key}. " +
           "Input and inspection: scroll {x, y, vscroll?, hscroll?} (a mouse wheel); nodeAt " +
-          "{x, y} (the node drawn at a pixel); touchpad {gesture?: tap|swipe_forward|" +
+          "{x, y} (the node drawn at a pixel); screenReader {op?: enable|disable|status|next|" +
+          "previous|nextHeading|previousHeading|to|activate|longClick|customAction|scroll|nodes|" +
+          "transcript|report|clearTranscript|scan, label?, switchAccess?, direction?} (simulated " +
+          "screen reader and switch-access scanner); focus {op?: current|next|previous|direction|" +
+          "to|activate|audit|report|clear, label?, direction?, maxSteps?} (keyboard and D-pad " +
+          "focus traversal, focus traps and invisible focus); touchpad {gesture?: tap|swipe_forward|" +
           "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
           "{record?, clear?, exchange?, har?, netlog?} (the network inspector's exchanges); pcap " +
           "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
@@ -1677,7 +1684,8 @@ class SimulatorMcp(
             "error":{"type":"string"},"result":{"type":"integer"},"responseUrl":{"type":"string"},"requestTimeoutMs":{"type":"integer"},
             "allowList":{"type":"array","items":{"type":"string"},"description":"localization: brand names or intentionally untranslated strings to allow"},
             "addCapability":{"type":"string"},"removeCapability":{"type":"string"},
-            "state":{"anyOf":[{"type":"string","enum":["on","ambient","off","installed","none","outdated","disabled","invalid"]},{"type":"string"},{"type":"object"}],"description":"screen: on / ambient / off. playServices: installed / none / outdated / disabled / invalid. configure: a device state document (an object)."},"timeoutMs":{"type":"integer"},"alwaysOn":{"type":"boolean"},"burnIn":{"type":"boolean"},"lowBit":{"type":"boolean"}
+            "state":{"anyOf":[{"type":"string","enum":["on","ambient","off","installed","none","outdated","disabled","invalid"]},{"type":"string"},{"type":"object"}],"description":"screen: on / ambient / off. playServices: installed / none / outdated / disabled / invalid. configure: a device state document (an object)."},"timeoutMs":{"type":"integer"},"alwaysOn":{"type":"boolean"},"burnIn":{"type":"boolean"},"lowBit":{"type":"boolean"},
+            "switchAccess":{"type":"boolean","description":"screenReader: restrict traversal to actionable controls (switch-access scanning)"},"direction":{"type":"string","description":"screenReader scroll / focus direction: forward|backward|up|down|left|right"},"maxSteps":{"type":"integer","description":"focus: maximum Tab steps for to/audit"},"forceKey":{"type":"boolean","description":"focus activate: press Enter even on an editable text field"}
           }}
           """,
         ),
@@ -2007,6 +2015,8 @@ class SimulatorMcp(
         "logcat",
         "findings",
         "localization",
+        "screenReader",
+        "focus",
         "files",
         "content",
         "network",

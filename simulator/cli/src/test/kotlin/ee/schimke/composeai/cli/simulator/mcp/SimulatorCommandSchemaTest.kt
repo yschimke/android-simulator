@@ -118,6 +118,8 @@ class SimulatorCommandSchemaTest {
         """{"cmd":"touchpad","gesture":"swipe_forward"}""",
         """{"cmd":"scroll","x":100,"y":200,"vscroll":-1}""",
         """{"cmd":"nodeAt","x":10,"y":20}""",
+        """{"cmd":"screenReader","op":"to","label":"Submit","switchAccess":false}""",
+        """{"cmd":"focus","op":"to","label":"Submit","maxSteps":32}""",
         """{"cmd":"controls","op":"set","panel":"location","key":"lat","value":51.5}""",
         """{"cmd":"usb","op":"attach","vendorId":4660,"productId":22136}""",
         """{"cmd":"http","record":true}""",

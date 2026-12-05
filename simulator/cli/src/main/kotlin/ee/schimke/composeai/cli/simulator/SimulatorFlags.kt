@@ -105,6 +105,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--grpc-port",
     "--home",
     "--image",
+    "--input-mode",
     "--install",
     "--instrument",
     "--jar",

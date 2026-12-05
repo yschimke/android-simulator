@@ -785,8 +785,7 @@ public final class Displays {
       if (glasses) key = GlassesTouchpad.fromDpad(RuntimeEnvironment.getApplication(), key, id);
       for (Root root : roots) {
         if (root.focusable()) {
-          if (glasses && root.view.isInTouchMode()) leaveTouchMode(root);
-          root.view.dispatchKeyEvent(key);
+          dispatchKey(root, key, glasses);
           break;
         }
       }
@@ -796,6 +795,94 @@ public final class Displays {
     if (!motion.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return toFocus(motion, roots);
     if (edgeBack != null && edgeBack.intercept(motion, id)) return true;
     return dispatchTouch(motion, id);
+  }
+
+  /**
+   * Dispatches [key] to [root], matching {@code ViewRootImpl.ViewPostImeInputStage}: navigation
+   * keys leave touch mode on any form factor, and an unhandled Tab or D-pad down moves focus
+   * through {@link android.view.FocusFinder}.
+   */
+  private static void dispatchKey(Root root, KeyEvent key, boolean glasses) {
+    int direction = focusDirection(key);
+    boolean navKey = direction != 0 || isConfirmKey(key.getKeyCode());
+    boolean leftTouchMode = false;
+    View beforeFocus = root.view.findFocus();
+    if ((glasses || (navKey && key.getAction() == KeyEvent.ACTION_DOWN))
+        && root.view.isInTouchMode()) {
+      leaveTouchMode(root);
+      leftTouchMode = true;
+    }
+    View afterTouchModeFocus = root.view.findFocus();
+    // Leaving touch mode on a plain view hierarchy already placed focus on the first focusable
+    // view; do not advance past it on the same Tab/D-pad press. A Compose host (which manages
+    // internal focus through its AccessibilityNodeProvider) still needs the key event.
+    if (leftTouchMode
+        && !glasses
+        && direction != 0
+        && beforeFocus == null
+        && afterTouchModeFocus != null
+        && afterTouchModeFocus.getAccessibilityNodeProvider() == null) {
+      return;
+    }
+    boolean handled = root.view.dispatchKeyEvent(key);
+    if (!handled && key.getAction() == KeyEvent.ACTION_DOWN && direction != 0) {
+      moveViewFocus(root.view, direction);
+    }
+  }
+
+  private static int focusDirection(KeyEvent key) {
+    switch (key.getKeyCode()) {
+      case KeyEvent.KEYCODE_TAB:
+        return key.isShiftPressed() ? View.FOCUS_BACKWARD : View.FOCUS_FORWARD;
+      case KeyEvent.KEYCODE_NAVIGATE_NEXT:
+        return View.FOCUS_FORWARD;
+      case KeyEvent.KEYCODE_NAVIGATE_PREVIOUS:
+        return View.FOCUS_BACKWARD;
+      case KeyEvent.KEYCODE_DPAD_UP:
+        return View.FOCUS_UP;
+      case KeyEvent.KEYCODE_DPAD_DOWN:
+        return View.FOCUS_DOWN;
+      case KeyEvent.KEYCODE_DPAD_LEFT:
+        return View.FOCUS_LEFT;
+      case KeyEvent.KEYCODE_DPAD_RIGHT:
+        return View.FOCUS_RIGHT;
+      default:
+        return 0;
+    }
+  }
+
+  private static boolean isConfirmKey(int keyCode) {
+    return keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+        || keyCode == KeyEvent.KEYCODE_ENTER
+        || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        || keyCode == KeyEvent.KEYCODE_SPACE;
+  }
+
+  /**
+   * Moves view focus inside [rootView] in [direction], as {@code ViewRootImpl} does when {@code
+   * dispatchKeyEvent} returns false.
+   */
+  static boolean moveViewFocus(View rootView, int direction) {
+    if (!(rootView instanceof android.view.ViewGroup)) return false;
+    android.view.ViewGroup root = (android.view.ViewGroup) rootView;
+    View focused = root.findFocus();
+    View next = null;
+    if (focused != null) {
+      next = focused.focusSearch(direction);
+    }
+    if (next == null) {
+      next = android.view.FocusFinder.getInstance().findNextFocus(root, focused, direction);
+    }
+    if (next == null
+        && focused != null
+        && (direction == View.FOCUS_FORWARD || direction == View.FOCUS_BACKWARD)) {
+      // Wrap around within the window for Tab / Shift+Tab, as ViewRootImpl does.
+      next = android.view.FocusFinder.getInstance().findNextFocus(root, null, direction);
+    }
+    if (next != null && next != focused) {
+      return next.requestFocus(direction);
+    }
+    return false;
   }
 
   /**
@@ -817,7 +904,7 @@ public final class Displays {
    * Takes [root]'s window out of touch mode, as a window on a display with no touchscreen is: its
    * {@code ViewRootImpl} then gives the window's default view focus, as it does for a key.
    */
-  private static void leaveTouchMode(Root root) {
+  static void leaveTouchMode(Root root) {
     try {
       ReflectionHelpers.callInstanceMethod(
           root.impl,

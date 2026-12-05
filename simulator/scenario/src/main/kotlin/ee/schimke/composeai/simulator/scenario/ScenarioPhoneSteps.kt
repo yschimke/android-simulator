@@ -26,6 +26,8 @@ class ScenarioPhoneSteps(
   private val clock: () -> Long = System::currentTimeMillis,
   /** The launch topology's device aliases, read as each event wait runs ([fromDevice]). */
   private val aliases: () -> Map<String, String> = { emptyMap() },
+  /** The input mode for label `tap` steps: `touch`, `screen-reader`, `keyboard`, or `switch`. */
+  private val inputMode: String = INPUT_MODE_TOUCH,
 ) {
 
   /** Where a step acts: its `device` and, when it gives a number, its `display`. */
@@ -62,11 +64,40 @@ class ScenarioPhoneSteps(
    * `tap: "Connect"` or `tap: { label: "Connect", index: -1, optional: true, settle: false }`.
    * Waits for the screen to settle afterwards (`settle: false` not to, a number for its most ms).
    * An `optional` tap on a label that isn't shown does nothing ("Grant permission" when shown).
+   *
+   * When [inputMode] is `screen-reader`, `keyboard`, or `switch`, a label tap is executed through
+   * that assistive-tech traversal and activation path instead of a direct touch tap.
    */
   fun tap(spec: JsonElement, target: Target): JsonObject? {
     val obj = spec as? JsonObject
     val index = (obj?.get("index") as? JsonPrimitive)?.intOrNull
     val optional = (obj?.get("optional") as? JsonPrimitive)?.booleanOrNull == true
+    when (inputMode) {
+      INPUT_MODE_SCREEN_READER,
+      INPUT_MODE_SWITCH -> {
+        val switchMode = inputMode == INPUT_MODE_SWITCH
+        val moved =
+          try {
+            a11yTo(spec, target, switchAccess = switchMode)
+          } catch (e: IllegalStateException) {
+            if (optional) return null
+            throw e
+          }
+        val activated = a11yActivate(obj?.get("settle"), target, switchAccess = switchMode)
+        return JsonObject(moved + activated)
+      }
+      INPUT_MODE_KEYBOARD -> {
+        val moved =
+          try {
+            focusTo(spec, target)
+          } catch (e: IllegalStateException) {
+            if (optional) return null
+            throw e
+          }
+        val activated = focusActivate(obj?.get("settle"), target)
+        return JsonObject(moved + activated)
+      }
+    }
     val found = find(spec, target)
     if (found == null) {
       if (optional) return null
@@ -78,6 +109,148 @@ class ScenarioPhoneSteps(
     settle(obj?.get("settle"), target)
     return reply
   }
+
+  /** Moves simulated screen-reader focus forward (or backward with [reverse]). */
+  fun a11yNext(
+    spec: JsonElement,
+    target: Target,
+    reverse: Boolean = false,
+    switchAccess: Boolean = inputMode == INPUT_MODE_SWITCH,
+  ): JsonObject {
+    val obj = spec as? JsonObject
+    val byHeading =
+      (spec as? JsonPrimitive)?.contentOrNull.equals("heading", ignoreCase = true) ||
+        (obj?.get("heading") as? JsonPrimitive)?.booleanOrNull == true
+    val count =
+      (spec as? JsonPrimitive)?.intOrNull ?: (obj?.get("count") as? JsonPrimitive)?.intOrNull ?: 1
+    val switchMode = (obj?.get("switchAccess") as? JsonPrimitive)?.booleanOrNull ?: switchAccess
+    val op =
+      when {
+        byHeading && reverse -> "previousHeading"
+        byHeading -> "nextHeading"
+        reverse -> "previous"
+        else -> "next"
+      }
+    val args = LinkedHashMap<String, JsonElement>()
+    args["op"] = JsonPrimitive(op)
+    if (count != 1) args["count"] = JsonPrimitive(count)
+    if (switchMode) args["switchAccess"] = JsonPrimitive(true)
+    return send("screenReader", args, target)
+  }
+
+  /** Traverses linearly via the simulated screen reader (or switch access) to [spec]. */
+  fun a11yTo(
+    spec: JsonElement,
+    target: Target,
+    switchAccess: Boolean = inputMode == INPUT_MODE_SWITCH,
+  ): JsonObject {
+    val args = LinkedHashMap<String, JsonElement>()
+    args["op"] = JsonPrimitive("to")
+    val obj = spec as? JsonObject
+    val switchMode = (obj?.get("switchAccess") as? JsonPrimitive)?.booleanOrNull ?: switchAccess
+    if (switchMode) args["switchAccess"] = JsonPrimitive(true)
+    when (spec) {
+      is JsonPrimitive -> args["label"] = JsonPrimitive(spec.content)
+      is JsonObject -> {
+        spec["label"]?.let { args["label"] = it }
+        for (k in SELECTOR_KEYS) spec[k]?.let { args[k] = it }
+        spec["index"]?.let { args["index"] = it }
+      }
+      else -> throw IllegalArgumentException("a11yTo takes a label or selector: $spec")
+    }
+    return send("screenReader", args, target)
+  }
+
+  /** Activates the currently focused screen-reader node through accessibility actions. */
+  fun a11yActivate(
+    spec: JsonElement?,
+    target: Target,
+    switchAccess: Boolean = inputMode == INPUT_MODE_SWITCH,
+  ): JsonObject {
+    val obj = spec as? JsonObject
+    val switchMode = (obj?.get("switchAccess") as? JsonPrimitive)?.booleanOrNull ?: switchAccess
+    val args = LinkedHashMap<String, JsonElement>()
+    val customLabel = (obj?.get("customAction") as? JsonPrimitive)?.contentOrNull
+    val longClick = (obj?.get("longClick") as? JsonPrimitive)?.booleanOrNull == true
+    when {
+      customLabel != null -> {
+        args["op"] = JsonPrimitive("customAction")
+        args["label"] = JsonPrimitive(customLabel)
+      }
+      longClick -> args["op"] = JsonPrimitive("longClick")
+      else -> args["op"] = JsonPrimitive("activate")
+    }
+    if (switchMode) args["switchAccess"] = JsonPrimitive(true)
+    val reply = send("screenReader", args, target)
+    settle(obj?.get("settle") ?: (spec as? JsonPrimitive), target)
+    return reply
+  }
+
+  /** Scrolls via screen-reader accessibility action (`forward` or `backward`). */
+  fun a11yScroll(spec: JsonElement, target: Target): JsonObject {
+    val obj = spec as? JsonObject
+    val dir =
+      (spec as? JsonPrimitive)?.contentOrNull
+        ?: (obj?.get("direction") as? JsonPrimitive)?.contentOrNull
+        ?: "forward"
+    val reply =
+      send(
+        "screenReader",
+        mapOf("op" to JsonPrimitive("scroll"), "direction" to JsonPrimitive(dir)),
+        target,
+      )
+    settle(obj?.get("settle"), target)
+    return reply
+  }
+
+  /** Moves keyboard Tab focus to [spec]. */
+  fun focusTo(spec: JsonElement, target: Target): JsonObject {
+    val args = LinkedHashMap<String, JsonElement>()
+    args["op"] = JsonPrimitive("to")
+    when (spec) {
+      is JsonPrimitive -> args["label"] = JsonPrimitive(spec.content)
+      is JsonObject -> {
+        spec["label"]?.let { args["label"] = it }
+        for (k in SELECTOR_KEYS) spec[k]?.let { args[k] = it }
+        spec["maxSteps"]?.let { args["maxSteps"] = it }
+      }
+      else -> throw IllegalArgumentException("focusTo takes a label or selector: $spec")
+    }
+    return send("focus", args, target)
+  }
+
+  /** Activates the currently keyboard-focused control via Enter/Space (or keeps edit box focus). */
+  fun focusActivate(spec: JsonElement?, target: Target): JsonObject {
+    val obj = spec as? JsonObject
+    val args = LinkedHashMap<String, JsonElement>()
+    args["op"] = JsonPrimitive("activate")
+    obj?.get("key")?.let { args["key"] = it }
+    obj?.get("forceKey")?.let { args["forceKey"] = it }
+    val reply = send("focus", args, target)
+    settle(obj?.get("settle") ?: (spec as? JsonPrimitive), target)
+    return reply
+  }
+
+  /** Fetches the combined screen-reader and keyboard-focus report for `report.json`. */
+  fun accessibilityReport(target: Target): JsonObject? = runCatching {
+    val sr = send("screenReader", mapOf("op" to JsonPrimitive("report")), target)
+    val focus = send("focus", mapOf("op" to JsonPrimitive("report")), target)
+    val combinedUnreachable = mutableListOf<JsonElement>()
+    (sr["unreachable"] as? JsonArray)?.let { combinedUnreachable.addAll(it) }
+    (focus["unreachable"] as? JsonArray)?.let { combinedUnreachable.addAll(it) }
+    JsonObject(
+      linkedMapOf(
+        "inputMode" to JsonPrimitive(inputMode),
+        "screenReaderEnabled" to (sr["enabled"] ?: JsonPrimitive(false)),
+        "transcript" to (sr["transcript"] ?: JsonArray(emptyList())),
+        "unlabelled" to (sr["unlabelled"] ?: JsonArray(emptyList())),
+        "unreachable" to JsonArray(combinedUnreachable),
+        "focusTraps" to (focus["focusTraps"] ?: JsonArray(emptyList())),
+        "invisibleFocus" to (focus["invisibleFocus"] ?: JsonArray(emptyList())),
+      ),
+    )
+  }
+    .getOrNull()
 
   /** After an action: `wait until:still`, unless [settle] is `false`; a number is its most ms. */
   fun settle(settle: JsonElement?, target: Target, defaultMs: Long = SETTLE_MS) {
