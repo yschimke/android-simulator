@@ -485,6 +485,33 @@ public final class SimulatorSandbox {
                   + ".shadows.SimulatorShadowMediaRouterRouteInfo"),
           ClassParameter.from(boolean.class, false));
     }
+    // The phone's microphone (VirtualMicrophone), in place of Robolectric's silent AudioRecord
+    // and its MediaRecorder that wrote nothing.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.media.AudioRecord"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowAudioRecord"),
+        ClassParameter.from(boolean.class, false));
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.media.MediaRecorder"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaRecorder"),
+        ClassParameter.from(boolean.class, false));
+    // MP4s from MediaMuxer that play, in place of Robolectric's samples with no container.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.media.MediaMuxer"),
+        ClassParameter.from(
+            String.class,
+            SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowMediaMuxer"),
+        ClassParameter.from(boolean.class, false));
     // Activity.recreate() through Navigator, as its `recreate` command does.
     ReflectionHelpers.callInstanceMethod(
         shadows,

@@ -836,6 +836,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `roles` | `grant`? / `revoke`? (a role or a list: `sms`, `dialer`, `browser`, `assistant`, `call_screening`, `call_redirection`, or `android.app.role.<NAME>`), `policy`? (`grant` \| `cancel`) | the app as the default for those roles, as the user picks one in Settings (`isRoleHeld`, `getRoleHolders`, and for SMS and the dialer `Telephony.Sms.getDefaultSmsPackage` and `TelecomManager.getDefaultDialerPackage`); `policy` is how the app's next `RoleManager.createRequestRoleIntent` is answered (`cancel` by default; never for the home role, which is `--home`'s). Replies `held`, `available` and `policy` |
 | `sms` | `from`? (a number; `+15550100` by default), `body`?, `clear`? | a text message from `from` arrives, as a network delivers one in 3GPP PDUs: `SMS_DELIVER` to the default SMS app (`roles`), which stores it itself, or straight into the inbox otherwise, and `SMS_RECEIVED` to an app that holds `RECEIVE_SMS`. Replies `received` and `sent`: what the app sent through `SmsManager`, each reported sent (`RESULT_OK`) and delivered (a status report) to its pending intents; `clear` empties the list. The Telephony provider (`content://sms`, `content://mms`, `content://mms-sms`: messages, parts, conversations and canonical addresses) is in memory |
 | `camera` | `image`? (a PNG or JPEG path; `null` or empty for the test card), `video`? (a video path, decoded by the host's `ffmpeg`: up to 60 s, its frame for each moment of the device's clock), `loop`? (with `video`; `false` holds its last frame), `frame`? (a JPEG or PNG as `{"base64": …}`: a live feed's next frame), `live`? (`false`: the feed stopped, back to the scene before it), `size`? (the scene's share of the frame, 0 to 1) | what the phone's cameras see. A phone has a back camera (`0`) and a front one (`1`, mirrored) for Camera2, CameraX and the old `Camera` API: a preview surface gets the scene at 15 frames a second, an `ImageReader` gets it as YUV, JPEG or RGBA images (a barcode scanner decodes a QR code shown here), autofocus locks, and a picture is the scene as a JPEG. The app starting to stream from a camera is a `camera` event (`state` `open`, `camera`, `facing`), and all of it stopping for a second is one with `state` `closed`: the browser viewer then asks the person whether to use their own camera (and the browser asks its permission), and the desktop app asks whether to use the computer's (through `ffmpeg`); either sends `frame`s only while the app streams. Replies `cameras`, `scene` (`live` for a feed), `video` (`frames`, `durationMs`, `loop`), `inUse`, `size`, `frames`, `images` (`acquired`, `released`) and `streaming` (each repeating request's targets). A code to scan should fill less of the frame (`size` 0.4) than an app's scan window |
+| `microphone` | `tone`? (a sine wave's frequency in Hz; `0` for silence), `audio`? (a sound file's path, decoded by the host's `ffmpeg`; `null` or empty for silence), `loop`? (with `audio`; `false` is silence after it), `samples`? (16-bit little-endian mono PCM as `{"base64": …}`: a live feed's next samples), `rate`? (`samples`' rate, 8000 to 192000; default 48000), `live`? (`false`: the feed stopped, back to the sound before it) | what the phone's microphone hears, on the device's clock: an `AudioRecord` reads it at its own rate, channels and encoding, and a `MediaRecorder` records it into its file. The app starting to record is a `microphone` event (`state` `open`), and all of it stopping for a second is one with `state` `closed`: the browser viewer then asks the person whether to use their own microphone (and the browser asks its permission), and the desktop app asks whether to use the computer's (through `ffmpeg`); either sends `samples` only while the app records. A live feed that falls behind is heard as silence. Replies `source` (`silence`, `tone`, `audio` or `live`), `tone`, `durationMs` and `loop` (for `audio`), `liveMs` and `bufferedMs` (for `live`), `inUse` and `recording` |
 | `toasts` | `clear`? | the toasts the app showed, oldest first, each with its `text` (null for a custom view), `duration` (`short` / `long`) and `time`; the last 50 are kept. Each is also a `toast` event as it shows. Robolectric draws no toast window, so neither a screenshot nor the hierarchy has one |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
@@ -3547,6 +3548,10 @@ channel as an agent does.
   camera the window asks (once a session) whether it may use this computer's camera, which
   `ffmpeg` on the `PATH` then reads (`v4l2`, `avfoundation` or DirectShow, whose own permission
   prompt the OS shows) until the app stops. Saying no, or no `ffmpeg`, leaves the test card.
+- **The microphone** is the computer's in the same way: when the app starts recording the window
+  asks (once a session) whether it may use this computer's microphone, which `ffmpeg` then reads
+  (PulseAudio, `avfoundation` or DirectShow) until the app stops. Saying no, or no `ffmpeg`, leaves
+  silence.
 - **The app's data** is kept between launches in a profile, `android-simulator/apps/<package>` in
   the platform's data directory (`$XDG_DATA_HOME`, `~/Library/Application Support`, `%APPDATA%`):
   restored before the app starts, as `restart` does, and saved every minute and when the window
@@ -5230,7 +5235,16 @@ answers all three:
   one, no codec is listed and media work fails as it did before. `ffmpeg` runs on the host's own
   loader (`LD_LIBRARY_PATH` dropped), not the simulator JVM's.
 
-Not yet: video codecs and `MediaMuxer` (Media3 writes MP4 with its own muxer).
+- **Muxer.** `MediaMuxer` writes a real MP4 or 3GPP file for AAC audio and H.264 video tracks
+  (`esds` and `avcC` from the tracks' `csd-*`, each sample timed from its presentation time), so a
+  recorder built on `AudioRecord`, `MediaCodec` and `MediaMuxer` saves a file that plays. Another
+  output format (WebM, Ogg) or track type is written as Robolectric did: the samples alone.
+- **Recording.** `AudioRecord` and `MediaRecorder` record the [`microphone`](#the-control-channel): a blocking
+  read waits as long as a device's does, `getMaxAmplitude` follows the sound, and `MediaRecorder`
+  encodes what it heard with the host's `ffmpeg` into the output format asked for (a WAV without
+  one). Its video sources are not recorded.
+
+Not yet: video codecs (Media3 writes MP4 with its own muxer).
 
 ## Firebase
 

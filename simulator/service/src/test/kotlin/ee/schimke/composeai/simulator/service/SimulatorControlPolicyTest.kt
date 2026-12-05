@@ -79,6 +79,27 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a viewer sends its own microphone's samples but never a host file`() {
+    val d =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"microphone","samples":{"base64":"AAAA"},"rate":48000,"audio":"/x.wav"}"""),
+      )
+    assertEquals(
+      obj("""{"cmd":"microphone","samples":{"base64":"AAAA"},"rate":48000}"""),
+      d.command,
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"microphone","rate":4}"""))
+    assertEquals(
+      obj("""{"event":"microphone","state":"open"}"""),
+      SimulatorControlPolicy.event(
+        obj("""{"event":"microphone","state":"open"}"""),
+        Tier.VIEWER,
+        emptyList(),
+      ),
+    )
+  }
+
+  @Test
   fun `host path arguments never reach the simulator`() {
     // screenshot is the server's to take, not the client's
     assertIs<Decision.Refused>(check("""{"cmd":"screenshot","path":"/etc/passwd"}"""))

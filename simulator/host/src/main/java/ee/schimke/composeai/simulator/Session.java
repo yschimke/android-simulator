@@ -418,6 +418,7 @@ public final class Session {
     if (WebViews.enabled()) WebViews.install(protocol);
     Toasts.install(protocol);
     VirtualCamera.install(protocol);
+    VirtualMicrophone.install(protocol);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);
@@ -1151,6 +1152,9 @@ public final class Session {
       case "camera":
         checkPackage(c);
         return VirtualCamera.command(c);
+      case "microphone":
+        checkPackage(c);
+        return VirtualMicrophone.command(c);
       case "toasts":
         checkPackage(c);
         return Toasts.command(c);
