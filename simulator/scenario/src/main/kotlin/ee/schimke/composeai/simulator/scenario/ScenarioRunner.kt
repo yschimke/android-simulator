@@ -217,6 +217,12 @@ object ScenarioRunner {
     storeDevice: String? = null,
     /** Base directory for `storeShot` output (e.g. the matrix's parent report directory). */
     storeOutBase: File? = null,
+    /** Optional CLI override for `store.layout` (`fastlane` or `gpp`). */
+    storeLayoutOverride: StoreLayout? = null,
+    /** Optional CLI override for `store.out` (the exact store root directory). */
+    storeOutOverride: File? = null,
+    /** Optional CLI override for `store.clean` (prune stale files in updated dirs on pass). */
+    storeCleanOverride: Boolean? = null,
     launchRunner: (input: java.io.Reader, output: (String) -> Unit) -> Int,
   ): Int {
     val parsed = parseScenarioFile(scenarioFile)
@@ -246,6 +252,9 @@ object ScenarioRunner {
           storeLocale = storeLocale,
           storeDevice = storeDevice,
           storeOutBase = storeOutBase,
+          storeLayoutOverride = storeLayoutOverride,
+          storeOutOverride = storeOutOverride,
+          storeCleanOverride = storeCleanOverride,
         )
       } finally {
         runCatching { transport.close() }
@@ -276,6 +285,12 @@ object ScenarioRunner {
     storeDevice: String? = null,
     /** Base directory for `storeShot` output (defaults to [reportDir]). */
     storeOutBase: File? = null,
+    /** Optional CLI override for `store.layout`. */
+    storeLayoutOverride: StoreLayout? = null,
+    /** Optional CLI override for `store.out`. */
+    storeOutOverride: File? = null,
+    /** Optional CLI override for `store.clean`. */
+    storeCleanOverride: Boolean? = null,
   ): ScenarioReport {
     reportDir.mkdirs()
     val phone =
@@ -283,6 +298,7 @@ object ScenarioRunner {
     val startNs = System.nanoTime()
     val snapshots = LinkedHashMap<String, SnapshotRecord>()
     val stepOutcomes = mutableListOf<StepOutcome>()
+    val storeFilesByDir = LinkedHashMap<File, MutableSet<File>>()
     var lastCommandResult: JsonObject? = null
     var latestFrame: SnapshotRecord? = null
     var demoStateApplied = false
@@ -463,7 +479,13 @@ object ScenarioRunner {
         // object).
         val storeShotEl = step["storeShot"]
         if (storeShotEl != null) {
-          val storeConfig = spec.store ?: StoreConfig()
+          val baseConfig = spec.store ?: StoreConfig()
+          val storeConfig =
+            baseConfig.copy(
+              layout = storeLayoutOverride ?: baseConfig.layout,
+              outDir = storeOutOverride ?: baseConfig.outDir,
+              clean = storeCleanOverride ?: baseConfig.clean,
+            )
           if (storeConfig.demoState && !demoStateApplied) {
             StoreScreenshots.applyDemoState(transport, device)
             demoStateApplied = true
@@ -502,7 +524,7 @@ object ScenarioRunner {
             StoreScreenshots.compose(
               screenshot = rawSnap.image,
               deviceClass = deviceClass,
-              frame = frameOverride ?: storeConfig.frame,
+              frame = storeConfig.effectiveFrame(deviceClass, frameOverride),
               caption = caption,
               background = storeConfig.background,
               captionColor = storeConfig.captionColor,
@@ -517,6 +539,9 @@ object ScenarioRunner {
               shotName,
             )
           StoreScreenshots.writePng(composed, outFile)
+          outFile.absoluteFile.parentFile?.let { parent ->
+            storeFilesByDir.getOrPut(parent) { LinkedHashSet() } += outFile.absoluteFile
+          }
           val record =
             SnapshotRecord(
               name = "store:$shotName",
@@ -620,6 +645,12 @@ object ScenarioRunner {
       else null
     val totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
     val allPassed = stepOutcomes.all { it.passed }
+    val effectiveClean = storeCleanOverride ?: spec.store?.clean ?: false
+    if (allPassed && effectiveClean && storeFilesByDir.isNotEmpty()) {
+      for ((dir, kept) in storeFilesByDir) {
+        StoreScreenshots.cleanStale(dir, kept)
+      }
+    }
     val reportFile = File(reportDir, "report.json")
     val report =
       ScenarioReport(
@@ -1438,7 +1469,7 @@ object ScenarioRunner {
     return JsonArray(steps)
   }
 
-  internal fun parseYamlObject(text: String): JsonObject = MiniYamlParser.parseObject(text)
+  fun parseYamlObject(text: String): JsonObject = MiniYamlParser.parseObject(text)
 
   /**
    * A JSON or YAML scenario: `name` and `steps`, and optionally `groups` (named step lists that an

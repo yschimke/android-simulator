@@ -1,0 +1,35 @@
+# Shared Fastfile for `import_from_git` in Android projects:
+#
+#   import_from_git(
+#     url: "https://github.com/yschimke/android-simulator",
+#     path: "fastlane/Fastfile"
+#   )
+#
+# Importing this file automatically registers the `android_simulator_screenshots`
+# action (from `fastlane/actions/android_simulator_screenshots.rb`) and provides
+# convenience lanes for capturing and uploading Play Store screenshots.
+
+platform :android do
+  desc "Capture and validate Play Store screenshots with android-simulator"
+  lane :simulator_screenshots do |options|
+    android_simulator_screenshots(
+      config: options[:config] || "store/screenshots.yaml",
+      apk: options[:apk],
+      out: options[:out] || "fastlane/metadata/android",
+      clean: options.key?(:clean) ? options[:clean] : true,
+      validate: options.key?(:validate) ? options[:validate] : true,
+      auto_install: options.key?(:auto_install) ? options[:auto_install] : true
+    )
+  end
+
+  desc "Capture, validate, and upload Play Store screenshots via supply"
+  lane :update_play_screenshots do |options|
+    simulator_screenshots(options)
+    upload_to_play_store(
+      skip_upload_apk: true,
+      skip_upload_aab: true,
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true
+    )
+  end
+end

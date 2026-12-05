@@ -43,6 +43,7 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SCREEN_READER
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
+import ee.schimke.composeai.simulator.scenario.StoreLayout
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
@@ -251,12 +252,26 @@ class AndroidSimulatorCommand(
           )
       }
     val scenarioPrologue = matrixCell?.let(ScenarioMatrix::prologue).orEmpty()
-    val scenarioStoreLocale = matrixCell?.values?.get("locale") ?: "en-US"
+    val scenarioStoreLocale =
+      matrixCell?.values?.get("locale") ?: args.flagValue("--store-locale") ?: "en-US"
     val scenarioStoreDevice =
-      matrixCell?.values?.get("device")
+      args.flagValue("--store-device")
+        ?: matrixCell?.values?.get("device")
         ?: args.flagValue("--device")
         ?: args.flagValue("--form-factor")
     val scenarioStoreOutBase = ScenarioMatrix.storeRoot() ?: reportDir
+    val scenarioStoreLayout =
+      args.flagValue("--store-layout")?.let { raw ->
+        runCatching { StoreLayout.parse(raw) }
+          .getOrElse { fail(it.message ?: "bad --store-layout") }
+      }
+    val scenarioStoreOut = args.flagValue("--store-out")?.let(::File)
+    val scenarioStoreClean =
+      when {
+        "--store-clean" in args -> true
+        "--no-store-clean" in args -> false
+        else -> null
+      }
     // `--project <dir> --android-test`: the module's androidTest suite from what the compiler
     // wrote, over APKs converted once (ProjectTests). Built and compiled here, before anything
     // below needs the APKs.
@@ -2007,6 +2022,9 @@ class AndroidSimulatorCommand(
             storeLocale = scenarioStoreLocale,
             storeDevice = scenarioStoreDevice,
             storeOutBase = scenarioStoreOutBase,
+            storeLayoutOverride = scenarioStoreLayout,
+            storeOutOverride = scenarioStoreOut,
+            storeCleanOverride = scenarioStoreClean,
           ) { input, output ->
             val supervisor =
               supervise(
@@ -2080,6 +2098,9 @@ class AndroidSimulatorCommand(
             storeLocale = scenarioStoreLocale,
             storeDevice = scenarioStoreDevice,
             storeOutBase = scenarioStoreOutBase,
+            storeLayoutOverride = scenarioStoreLayout,
+            storeOutOverride = scenarioStoreOut,
+            storeCleanOverride = scenarioStoreClean,
           ) { input, output ->
             launchTopology(
               topology,
@@ -2175,6 +2196,9 @@ class AndroidSimulatorCommand(
           storeLocale = scenarioStoreLocale,
           storeDevice = scenarioStoreDevice,
           storeOutBase = scenarioStoreOutBase,
+          storeLayoutOverride = scenarioStoreLayout,
+          storeOutOverride = scenarioStoreOut,
+          storeCleanOverride = scenarioStoreClean,
         ) { input, output ->
           // `--browser host`: the broker answers the `browser` command, and its events go to the
           // scenario with the simulator's.
