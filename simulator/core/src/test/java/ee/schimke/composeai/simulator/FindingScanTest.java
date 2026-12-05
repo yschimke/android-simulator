@@ -110,6 +110,23 @@ public class FindingScanTest {
   }
 
   @Test
+  public void overlappingViewsWhoseTextIsApartDoNotOverlap() {
+    Node root =
+        new Node("FrameLayout", 0, 0, 1080, 2400)
+            // Both fill the screen; gravity draws one's text at the top, the other's at the bottom.
+            .add(new Node("TextView", 0, 0, 1080, 2400).text("Top").textBox(0, 0, 200, 60))
+            .add(new Node("TextView", 0, 0, 1080, 2400).text("Bottom").textBox(0, 2340, 300, 2400))
+            // Two whose text does meet.
+            .add(new Node("TextView", 0, 1000, 1080, 1100).text("Left").textBox(0, 1000, 600, 1060))
+            .add(
+                new Node("TextView", 0, 1000, 1080, 1100)
+                    .text("Right")
+                    .textBox(300, 1010, 900, 1070));
+    assertEquals(
+        List.of("\"Left\" and \"Right\" overlap"), summaries(scan(root, phone(), "text.overlap")));
+  }
+
+  @Test
   public void aWideLabelNearTheTopOfARoundScreenIsCutOff() {
     Screen watch = new Screen(454, 454, 2f);
     watch.round = true;

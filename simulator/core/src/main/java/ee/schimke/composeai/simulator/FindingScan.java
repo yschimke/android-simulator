@@ -44,6 +44,11 @@ final class FindingScan {
 
     boolean bold;
 
+    /**
+     * Where its text is drawn (left, top, right, bottom) when known: a TextView's, by its layout.
+     */
+    int[] textBox;
+
     Node(String cls, int left, int top, int right, int bottom) {
       this.cls = cls;
       this.left = left;
@@ -71,6 +76,16 @@ final class FindingScan {
       this.textSizePx = px;
       this.bold = bold;
       return this;
+    }
+
+    Node textBox(int left, int top, int right, int bottom) {
+      this.textBox = new int[] {left, top, right, bottom};
+      return this;
+    }
+
+    /** Where its text is: its text box, else its bounds. */
+    int[] textArea() {
+      return textBox != null ? textBox : new int[] {left, top, right, bottom};
     }
 
     Node flag(String flag) {
@@ -348,11 +363,16 @@ final class FindingScan {
         // A dialog's text over the activity's is the dialog covering it, not an overlap.
         if (a.window != b.window) continue;
         if (a.descendantOf(b) || b.descendantOf(a) || a.text.equals(b.text)) continue;
-        int w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-        int h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        // Where the text is, not the view: two full-screen TextViews may draw at opposite ends.
+        int[] ta = a.textArea();
+        int[] tb = b.textArea();
+        int w = Math.min(ta[2], tb[2]) - Math.max(ta[0], tb[0]);
+        int h = Math.min(ta[3], tb[3]) - Math.max(ta[1], tb[1]);
         if (w <= 0 || h <= 0) continue;
         long overlap = (long) w * h;
-        long smaller = Math.min((long) a.width() * a.height(), (long) b.width() * b.height());
+        long smaller =
+            Math.min(
+                (long) (ta[2] - ta[0]) * (ta[3] - ta[1]), (long) (tb[2] - tb[0]) * (tb[3] - tb[1]));
         if (smaller <= 0 || overlap * 4 < smaller) continue;
         JSONObject evidence =
             new Protocol.Json()

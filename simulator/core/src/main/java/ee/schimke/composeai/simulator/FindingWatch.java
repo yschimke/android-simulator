@@ -247,6 +247,10 @@ final class FindingWatch {
     node.id = from.id;
     node.flags.addAll(from.flags);
     node.textSize(from.textSizePx, from.bold);
+    if (from.textBounds != null) {
+      node.textBox(
+          from.textBounds.left, from.textBounds.top, from.textBounds.right, from.textBounds.bottom);
+    }
     for (Hierarchy.Node child : from.children) node.add(convert(child));
     return node;
   }

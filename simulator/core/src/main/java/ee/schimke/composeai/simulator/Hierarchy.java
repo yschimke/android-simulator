@@ -58,6 +58,12 @@ final class Hierarchy {
 
     boolean bold;
 
+    /**
+     * Where a TextView's text is drawn on screen, inside its bounds (gravity and padding place it):
+     * null where not known. Not in the JSON; the findings' overlap rule reads it.
+     */
+    Rect textBounds;
+
     boolean has(String flag) {
       return flags.contains(flag);
     }
@@ -153,6 +159,7 @@ final class Hierarchy {
       node.textSizePx = text.getTextSize();
       android.graphics.Typeface face = text.getTypeface();
       node.bold = (face != null && face.isBold()) || text.getPaint().isFakeBoldText();
+      node.textBounds = textBounds(text);
     }
     AccessibilityNodeProvider provider = view.getAccessibilityNodeProvider();
     if (provider != null) {
@@ -241,6 +248,27 @@ final class Hierarchy {
       }
     }
     return null;
+  }
+
+  /** Where [view]'s laid-out text is on screen, or null before it is laid out or with no text. */
+  private static Rect textBounds(android.widget.TextView view) {
+    android.text.Layout layout = view.getLayout();
+    if (layout == null || layout.getLineCount() == 0 || view.length() == 0) return null;
+    float left = Float.MAX_VALUE;
+    float right = -Float.MAX_VALUE;
+    for (int i = 0; i < layout.getLineCount(); i++) {
+      left = Math.min(left, layout.getLineLeft(i));
+      right = Math.max(right, layout.getLineRight(i));
+    }
+    int[] at = new int[2];
+    view.getLocationOnScreen(at);
+    // The total padding includes gravity's offset: where the layout's first line starts.
+    int x = at[0] + view.getTotalPaddingLeft() - view.getScrollX();
+    int y = at[1] + view.getTotalPaddingTop() - view.getScrollY();
+    Rect bounds =
+        new Rect(x + (int) Math.floor(left), y, x + (int) Math.ceil(right), y + layout.getHeight());
+    Rect visible = new Rect(at[0], at[1], at[0] + view.getWidth(), at[1] + view.getHeight());
+    return bounds.intersect(visible) ? bounds : null;
   }
 
   private static Node describe(AccessibilityNodeInfo info, String fallbackClass) {
