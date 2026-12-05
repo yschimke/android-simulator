@@ -1,6 +1,13 @@
 # Runtime findings that point at Android skills
 
-Status: proposal. Nothing here is built yet.
+Status: partly built. `--findings` (docs/SIMULATOR.md, "Runtime findings") has the finding event,
+the registry, the `findings` command, the MCP and `check` integration, the passive rules (crashes,
+`error` events, ignored permissions, the main-thread watchdog, recomposition loops, predictive back)
+and the screen rules (touch targets, labels, contrast, overlapping text, round-screen clipping,
+system bars, the IME, stretched layouts). Still open: StrictMode (Robolectric's JVM has no BlockGuard,
+so the watchdog's stack sampling stands in for it), the Wear perturbations (rotary, swipe-to-dismiss,
+ambient), the state diff after `recreate` and `kill`, a dark-theme judgement, and the simulator's own
+`SKILL.md`.
 
 An agent building an Android app can now load Google's official **Android skills**: modular
 `SKILL.md` guides served by the `android` CLI. They are mostly checklists, such as "pass

@@ -451,6 +451,8 @@ class SimulatorMcp(
         !adbDevice -> add("--window")
       }
       if (args.boolean("showAgent") == false) add("--hide-agent")
+      args.string("findings")?.let { addAll(listOf("--findings", it)) }
+      args.string("findingsIgnore")?.let { addAll(listOf("--findings-ignore", it)) }
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
@@ -1424,6 +1426,8 @@ class SimulatorMcp(
             "standby":{"type":"boolean","description":"Keep a second simulator JVM prepared up to the app's own code, so simulator_restart and simulator_reload take seconds. Default on with project, off otherwise; it costs a second JVM's memory."},
             "headless":{"type":"boolean","description":"No window. Default false: the person can watch. A machine with no display always runs without one."},
             "showAgent":{"type":"boolean","description":"Draw your taps, swipes and commands over the window. Default true."},
+            "findings":{"type":"string","description":"Opt in to runtime findings: problems the simulator notices as the app runs (crashes, main-thread stalls and I/O, touch targets, missing labels, contrast, overlapping text, round-screen clipping, system-bar and keyboard overlap, stretched layouts, recomposition loops), each naming the Android skill (`android skills add <id>`) and section that fixes it. `all`, a group (crash, app, state, perm, anr, compose, back, a11y, text, wear, e2e, adaptive) or rule ids, comma-separated. Each arrives as a `finding` event (simulator_logs); simulator_command findings {since, scan, enable, ignore, rules} lists them and changes the selection. Off by default."},
+            "findingsIgnore":{"type":"string","description":"With findings: rules to leave off, as for findings (e.g. a11y.contrast)."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "sdk":{"type":"integer","description":"Android API level to simulate (default 35)."},
@@ -1985,6 +1989,7 @@ class SimulatorMcp(
         "shell",
         "settings",
         "logcat",
+        "findings",
         "files",
         "content",
         "network",

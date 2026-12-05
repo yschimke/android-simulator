@@ -96,6 +96,10 @@ internal class CheckCommand(private val args: List<String>) {
       ignoredPermissions. Writes a screenshot per step and check-results.xml (JUnit) to --out
       (default build/simulator-check) and exits 1 when a check fails. Launch options (--state,
       --form-factor, --browser, …) apply to the app's launch.
+
+      With --findings <rules> (all, a group such as a11y or wear, or rule ids), each step's screen is
+      also judged by those rules, and every rule is a result of its own (findings:<rule id>), failed
+      when a warning or error rule found something, naming the Android skill that fixes it.
       """
         .trimIndent()
   }

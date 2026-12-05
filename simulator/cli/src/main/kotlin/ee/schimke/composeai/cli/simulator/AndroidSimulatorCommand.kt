@@ -1263,6 +1263,8 @@ class AndroidSimulatorCommand(
         control = control != null || adb,
         installProviders = "--no-providers" !in args,
         showAgent = "--hide-agent" !in args,
+        findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
+        findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
@@ -2776,6 +2778,13 @@ class AndroidSimulatorCommand(
     val installProviders: Boolean,
     /** Draw the control channel's taps, swipes and commands over the window. */
     val showAgent: Boolean = true,
+    /**
+     * Runtime findings rules to turn on (`--findings`, comma-separated selectors: `all`, a group
+     * such as `a11y`, or a rule id); none when null. Off by default.
+     */
+    val findings: String? = null,
+    /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
+    val findingsIgnore: String? = null,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
@@ -3582,6 +3591,8 @@ class AndroidSimulatorCommand(
       if (options.control) properties["composeai.simulator.control"] = "stdio"
       if (!options.installProviders) properties["composeai.simulator.skipProviders"] = "true"
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
+      options.findings?.let { properties["composeai.simulator.findings"] = it }
+      options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -3807,6 +3818,14 @@ class AndroidSimulatorCommand(
                               display).
         --window              With --control stdio, show the window too.
         --hide-agent          Do not draw the control channel's actions over the window.
+        --findings <sel>      Opt in to runtime findings: problems the simulator notices as the
+                              app runs (crashes, main-thread stalls, touch targets, contrast,
+                              round-screen clipping, system-bar overlap, ...), each naming the
+                              Android skill that fixes it. <sel> is all, a group (a11y, anr,
+                              wear, e2e, ...) or a rule id, comma-separated; repeatable.
+                              `findings` events, and the `findings` command, list them.
+        --findings-ignore <sel>
+                              Rules to leave off, as for --findings (e.g. a11y.contrast).
         --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.

@@ -67,6 +67,8 @@ public final class Session {
   private final AppSettings appSettings;
   private final Device device;
   private final Logcat logcat;
+  /** Runtime findings ({@code --findings}): off until a rule is turned on. */
+  private final FindingWatch findings;
   private final AppFiles files;
   private final DeviceDisplay display;
   private final DeviceState state;
@@ -257,6 +259,16 @@ public final class Session {
     this.display = new DeviceDisplay(app, navigator);
     this.device = new Device(app, navigator, display);
     this.logcat = new Logcat(protocol);
+    this.findings =
+        FindingWatch.create(
+            app,
+            navigator,
+            protocol,
+            () -> {
+              Bitmap shot = ui.takeScreenshot();
+              if (shot == null) throw new IllegalStateException("nothing on screen");
+              return shot;
+            });
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
     // Control panels (location, Health Services, plugins') are this session's: start empty.
@@ -481,10 +493,20 @@ public final class Session {
   }
 
   void shutdown() {
+    findings.stop();
     plugins.onShutdown();
   }
 
   void cycle() {
+    findings.turnStarted();
+    try {
+      runCycle();
+    } finally {
+      findings.turnEnded();
+    }
+  }
+
+  private void runCycle() {
     navigator.pump();
     if (home != null) home.cycle();
     displays.cycle();
@@ -625,7 +647,9 @@ public final class Session {
             });
         return;
       }
+      if (changesUi(name)) findings.input();
       JSONObject ran = run(name, command);
+      findings.answered(name, ran);
       if (replies != channel()) {
         // A peer's command is a device acting, not a step of a script: it isn't held by the
         // control channel's settles and waits. Its own `wait` (or a `settleMs`) still delays its
@@ -1091,6 +1115,8 @@ public final class Session {
         return device.packages(c);
       case "logcat":
         return logcat.command(c);
+      case "findings":
+        return findings.command(c);
       case "files":
         checkPackage(c);
         return files.command(c);
