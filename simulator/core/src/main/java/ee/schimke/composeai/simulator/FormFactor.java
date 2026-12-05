@@ -7,13 +7,14 @@ import org.robolectric.RuntimeEnvironment;
 
 /**
  * The device the launched app is built for, as the CLI detected it from the APK ({@code
- * composeai.simulator.formFactor}): {@code phone}, {@code wear}, {@code glimmer}, {@code xr} or {@code car}.
- * The CLI picks the display's qualifiers from it; in here it decides what the simulator draws and
- * fakes for that device.
+ * composeai.simulator.formFactor}): {@code phone}, {@code wear}, {@code tv}, {@code glimmer},
+ * {@code xr} or {@code car}. The CLI picks the display's qualifiers from it; in here it decides
+ * what the simulator draws and fakes for that device.
  */
 enum FormFactor {
   PHONE,
   WEAR,
+  TV,
   GLIMMER,
   XR,
   CAR;

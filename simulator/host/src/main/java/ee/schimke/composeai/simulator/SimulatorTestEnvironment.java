@@ -124,10 +124,11 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
-   * The features a car or an XR headset reports, which Robolectric leaves out whatever the
-   * qualifiers say: {@code android.hardware.type.automotive} in the {@code car} UI mode (Android
-   * Automotive OS; the Car App Library and apps branch on it), and on an {@code xr} launch the
-   * features the Android XR emulator reports: the Jetpack XR APIs ({@code
+   * The features a TV, car or XR headset reports, which Robolectric leaves out whatever the
+   * qualifiers say: {@code android.software.leanback} and {@code android.hardware.type.television}
+   * in the {@code television} UI mode (Android TV), {@code android.hardware.type.automotive} in the
+   * {@code car} UI mode (Android Automotive OS; the Car App Library and apps branch on it), and on
+   * an {@code xr} launch the features the Android XR emulator reports: the Jetpack XR APIs ({@code
    * android.software.xr.api.spatial}, {@code openxr}), which {@code
    * LocalSpatialConfiguration.hasXrSpatialFeature} reads to offer full space, and the headset's
    * input ({@code android.hardware.xr.input.controller}, {@code hand_tracking}, {@code
@@ -137,6 +138,10 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   static void formFactorFeatures(Application app) {
     ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
     int type = app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+    if (type == Configuration.UI_MODE_TYPE_TELEVISION || FormFactor.current() == FormFactor.TV) {
+      shadow.setSystemFeature(PackageManager.FEATURE_LEANBACK, true);
+      shadow.setSystemFeature(PackageManager.FEATURE_TELEVISION, true);
+    }
     if (type == Configuration.UI_MODE_TYPE_CAR || FormFactor.current() == FormFactor.CAR) {
       shadow.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
     }

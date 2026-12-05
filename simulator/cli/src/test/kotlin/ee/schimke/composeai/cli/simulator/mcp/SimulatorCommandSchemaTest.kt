@@ -86,6 +86,30 @@ class SimulatorCommandSchemaTest {
   }
 
   @Test
+  fun `simulator_launch formFactor enum matches ApkFormFactor entries`() {
+    val mcp = SimulatorMcp(start = { _, _ -> error("not started") }, bridgeFile = null)
+    val values =
+      try {
+        mcp
+          .toolDefs()
+          .single { it.name == SimulatorMcp.LAUNCH }
+          .inputSchema
+          .jsonObject["properties"]!!
+          .jsonObject["formFactor"]!!
+          .jsonObject["enum"]!!
+          .jsonArray
+          .map { it.jsonPrimitive.content }
+      } finally {
+        mcp.shutdown()
+      }
+    assertThat(values)
+      .containsExactlyElementsIn(
+        ee.schimke.composeai.cli.simulator.ApkFormFactor.entries.map { it.id },
+      )
+      .inOrder()
+  }
+
+  @Test
   fun `the schema accepts the arguments of the commands it names`() {
     val mcp = SimulatorMcp(start = { _, _ -> error("not started") }, bridgeFile = null)
     val schema =

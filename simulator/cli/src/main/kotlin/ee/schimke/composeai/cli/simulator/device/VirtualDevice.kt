@@ -234,8 +234,20 @@ internal class VirtualDevice(
   /** `getprop`: what an emulator's system image reports, for this device. */
   fun properties(): Map<String, String> {
     val wear = config.formFactor == ApkFormFactor.WEAR
+    val tv = config.formFactor == ApkFormFactor.TV
     val abi = if (System.getProperty("os.arch").contains("aarch64")) "arm64-v8a" else "x86_64"
-    val model = if (wear) "Compose Preview Watch" else "Compose Preview Simulator"
+    val model =
+      when {
+        wear -> "Compose Preview Watch"
+        tv -> "Compose Preview TV"
+        else -> "Compose Preview Simulator"
+      }
+    val characteristics =
+      when {
+        wear -> "nosdcard,watch"
+        tv -> "tv,emulator"
+        else -> "emulator"
+      }
     return linkedMapOf(
       "dev.bootcomplete" to (if (booted) "1" else "0"),
       "init.svc.bootanim" to (if (booted) "stopped" else "running"),
@@ -244,7 +256,7 @@ internal class VirtualDevice(
       "ro.adb.secure" to "0",
       "ro.boot.qemu" to "1",
       "ro.boot.qemu.avd_name" to config.avdName,
-      "ro.build.characteristics" to (if (wear) "nosdcard,watch" else "emulator"),
+      "ro.build.characteristics" to characteristics,
       "ro.build.fingerprint" to
         (config.fingerprint
           ?: "composeai/simulator/simulator:${release()}/SIM/1:userdebug/dev-keys"),

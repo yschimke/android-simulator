@@ -169,7 +169,7 @@ final class SystemApps {
     installSettings(packages, manager);
     FormFactor form = FormFactor.current();
     if (form != FormFactor.CAR) installClock(packages, manager);
-    if (form == FormFactor.WEAR || form == FormFactor.CAR) return;
+    if (form == FormFactor.WEAR || form == FormFactor.CAR || form == FormFactor.TV) return;
     installContacts(packages, manager);
     installMessaging(packages, manager);
     installCalendar(packages, manager);

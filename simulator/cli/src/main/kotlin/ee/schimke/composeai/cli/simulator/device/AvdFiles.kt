@@ -18,22 +18,36 @@ internal object AvdFiles {
   /** `config.ini`'s hardware entries, also `EmulatorStatus.hardwareConfig`. */
   fun hardware(config: VirtualDevice.Config): List<Pair<String, String>> {
     val wear = config.formFactor == ApkFormFactor.WEAR
+    val tv = config.formFactor == ApkFormFactor.TV
+    val deviceName =
+      when {
+        wear -> "wearos_large_round"
+        tv -> "tv_1080p"
+        else -> "medium_phone"
+      }
+    val orientation = if (config.widthPx > config.heightPx) "landscape" else "portrait"
+    val (tagId, tagDisplay) =
+      when {
+        wear -> "android-wear" to "Wear OS"
+        tv -> "android-tv" to "Android TV"
+        else -> "google_apis" to "Google APIs"
+      }
     return listOf(
       "AvdId" to config.avdName,
       "avd.ini.displayname" to config.avdName.replace('_', ' '),
       "abi.type" to "x86_64",
       "hw.device.manufacturer" to "Compose Preview",
-      "hw.device.name" to if (wear) "wearos_large_round" else "medium_phone",
+      "hw.device.name" to deviceName,
       "hw.lcd.width" to config.widthPx.toString(),
       "hw.lcd.height" to config.heightPx.toString(),
       "hw.lcd.density" to config.densityDpi.toString(),
-      "hw.initialOrientation" to "portrait",
+      "hw.initialOrientation" to orientation,
       "hw.keyboard" to "yes",
       "hw.arc" to "false",
       "hw.sensor.hinge" to "no",
       "showDeviceFrame" to "no",
-      "tag.id" to if (wear) "android-wear" else "google_apis",
-      "tag.display" to if (wear) "Wear OS" else "Google APIs",
+      "tag.id" to tagId,
+      "tag.display" to tagDisplay,
       "target" to "android-${config.sdk}",
       "image.sysdir.1" to "$SYSTEM_IMAGE/",
     )
