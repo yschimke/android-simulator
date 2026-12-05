@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "82314874e52e04244f19ec3dda6d25af92ebdf1f",
+    "generatedFrom": "3357155773232d2849265485c1bf5fdbb822fc57",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -467,6 +467,21 @@
                 }
             ],
             "observations": 2,
+            "unstable": false,
+            "flapCount": 0
+        },
+        "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.XrPanelPreview_Android XR": {
+            "path": "renders/simulator-controls-previews/XrPanelPreview_Android_XR-d6dba7fd.png",
+            "versions": [
+                {
+                    "blob": "76e0d52056c6071dc2b5b13ed2c65c9fe30c16c7",
+                    "commit": "3357155773232d2849265485c1bf5fdbb822fc57",
+                    "date": "2026-12-05T19:51:49Z",
+                    "sourceSha": "2fff05eb",
+                    "commits": 1
+                }
+            ],
+            "observations": 1,
             "unstable": false,
             "flapCount": 0
         },
