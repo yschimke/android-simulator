@@ -483,10 +483,6 @@ public final class Session {
     }
     if (home != null) home.start();
     if (phoneUi != null) phoneUi.start();
-    // Default location (Mountain View, matching Android Emulator, or --location), before --state
-    // overrides it.
-    SimulatorLocations.reset();
-    state.seedDefaultLocation();
     // What --state set that no engine took when it installed (battery, network, location, ...).
     try {
       configure(LaunchState.remaining());

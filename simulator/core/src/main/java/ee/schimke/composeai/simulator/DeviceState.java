@@ -175,23 +175,17 @@ final class DeviceState {
    * View, CA) or the user-configured {@value SimulatorLocations#PROPERTY} (e.g. {@code London},
    * {@code 51.5074,-0.1278}, or {@code none} to leave location unset).
    *
-   * <p>When no explicit property is set and a fix is already present (for instance from {@link
-   * PrivacyAudit} canaries), the existing fix is preserved.
+   * <p>Called during early application setup before plugins apply their {@code --state} baselines,
+   * before privacy canaries, and before providers and {@code Application.onCreate()} run, so
+   * explicit {@code gmsLocation} baselines and privacy canaries win cleanly and startup reads see
+   * the configured location immediately.
    */
-  void seedDefaultLocation() {
-    String raw = System.getProperty(SimulatorLocations.PROPERTY);
-    boolean explicit = raw != null && !raw.trim().isEmpty();
-    LocationManager manager = app.getSystemService(LocationManager.class);
-    if (!explicit && manager != null) {
-      if (manager.getLastKnownLocation(LocationManager.GPS_PROVIDER) != null
-          || manager.getLastKnownLocation("fused") != null) {
-        return;
-      }
-    }
+  static void seedDefaultLocation(Application app) {
+    if (app == null) return;
     SimulatorLocations.Place place = SimulatorLocations.defaultPlace();
     if (place == null) return;
     try {
-      applyLocationFix(place.lat, place.lng, null, place);
+      applyLocationFix(app, place.lat, place.lng, null, place);
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
@@ -305,11 +299,11 @@ final class DeviceState {
       throw new IllegalArgumentException("location requires lat/lng or place");
     }
 
-    return applyLocationFix(lat, lng, c, resolved);
+    return applyLocationFix(app, lat, lng, c, resolved);
   }
 
-  private JSONObject applyLocationFix(
-      double lat, double lng, JSONObject extras, SimulatorLocations.Place place)
+  private static JSONObject applyLocationFix(
+      Application app, double lat, double lng, JSONObject extras, SimulatorLocations.Place place)
       throws JSONException {
     LocationManager manager = app.getSystemService(LocationManager.class);
     ShadowLocationManager shadow = Shadow.extract(manager);
