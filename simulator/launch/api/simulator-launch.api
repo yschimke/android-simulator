@@ -391,6 +391,7 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
 	public static final field PROPERTY_LAUNCH_ACTIVITY Ljava/lang/String;
+	public static final field PROPERTY_LOCATION Ljava/lang/String;
 	public static final field PROPERTY_NETWORK Ljava/lang/String;
 	public static final field PROPERTY_NO_LAUNCH Ljava/lang/String;
 	public static final field PROPERTY_PROCESS Ljava/lang/String;

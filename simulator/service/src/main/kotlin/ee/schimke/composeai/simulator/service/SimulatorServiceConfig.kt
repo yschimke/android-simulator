@@ -80,6 +80,11 @@ data class SimulatorServiceConfig(
    * on the index yet ([SimulatorStartupShotFiller]). 0 leaves them to visitors' sessions.
    */
   val startupShotFillMinutes: Long = DEFAULT_STARTUP_SHOT_FILL_MINUTES,
+  /**
+   * `SIM_LOCATION`: default startup location for every simulator session (a city name such as
+   * `London`, `lat,lng`, or `none`). Null uses the simulator's default (`Mountain View`).
+   */
+  val defaultLocation: String? = null,
 ) {
   override fun toString(): String =
     "SimulatorServiceConfig(host=$host, port=$port, stateDir=$stateDir, " +
@@ -280,6 +285,7 @@ data class SimulatorServiceConfig(
         startupShotFillMinutes =
           int("SIM_STARTUP_SHOT_FILL_MINUTES", 0..7 * 24 * 60)?.toLong()
             ?: DEFAULT_STARTUP_SHOT_FILL_MINUTES,
+        defaultLocation = value("SIM_LOCATION"),
       )
     }
 

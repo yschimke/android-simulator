@@ -216,6 +216,7 @@ private constructor(
         maxHeap = config.maxHeap,
         egress = config.egressProxy,
         dwfRuntime = config.dwfRuntimeApk,
+        defaultLocation = config.defaultLocation,
       )
     }
 

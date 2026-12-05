@@ -1016,6 +1016,10 @@ class AndroidSimulatorCommand(
         fail("unknown --network ${bad.joinToString(",")} (${NETWORK_MODES.joinToString(", ")})")
       }
     }
+    val location =
+      args.flagValue("--location")?.let { raw ->
+        raw.trim().ifEmpty { fail("--location takes a city name, \"lat,lng\", or \"none\"") }
+      } ?: System.getenv(LOCATION_ENV)?.trim()?.takeIf { it.isNotEmpty() }
     val image =
       args.flagValue("--image")?.let { raw ->
         IMAGE_PROFILE_ALIASES[raw.trim().lowercase().replace('-', '_')]
@@ -1283,6 +1287,7 @@ class AndroidSimulatorCommand(
         projectedGlasses = projectedGlasses,
         device = device,
         network = network,
+        location = location,
         image = image,
         playServices = playServices,
         disablePlugins =
@@ -2951,6 +2956,8 @@ class AndroidSimulatorCommand(
     val device: String? = null,
     /** [NETWORK_MODES], comma-separated (`cellular,airplane`); Wi-Fi when null. */
     val network: String? = null,
+    /** Default startup location (`Mountain View` when null): a city name, `lat,lng`, or `none`. */
+    val location: String? = null,
     /** One of [IMAGE_PROFILES]; `google_apis_playstore` when null. */
     val image: String? = null,
     /** One of [PLAY_SERVICES_STATES]; derived from [image] when null. */
@@ -3411,6 +3418,9 @@ class AndroidSimulatorCommand(
     /** Extra options for the simulator JVM, whitespace-separated. */
     const val JVM_OPTIONS_ENV = "COMPOSE_PREVIEW_SIMULATOR_JVM_OPTIONS"
 
+    /** Default startup location when `--location` is omitted (city name, `lat,lng`, or `none`). */
+    const val LOCATION_ENV = "COMPOSE_PREVIEW_SIMULATOR_LOCATION"
+
     /** Default path to DeclarativeWatchFaceRuntime.apk when `--dwf-runtime` is omitted. */
     const val DWF_RUNTIME_ENV = "COMPOSE_PREVIEW_DWF_RUNTIME_APK"
 
@@ -3727,6 +3737,7 @@ class AndroidSimulatorCommand(
       if (options.projectedGlasses) properties["composeai.simulator.projectedGlasses"] = "true"
       options.device?.let { properties["composeai.simulator.device"] = it }
       options.network?.let { properties["composeai.simulator.network"] = it }
+      options.location?.let { properties[SimulatorJvm.PROPERTY_LOCATION] = it }
       options.image?.let { properties["composeai.simulator.image"] = it }
       options.playServices?.let { properties["composeai.simulator.playServices"] = it }
       if (options.disablePlugins.isNotEmpty()) {
@@ -4045,6 +4056,11 @@ class AndroidSimulatorCommand(
                               captive (Wi-Fi without internet) or offline; add ,airplane
                               (or just airplane) for airplane mode. Offline, the app's
                               real connections fail as on a device.
+        --location <place>    Default startup location: a city name (e.g. London, New York,
+                              Tokyo), coordinates `lat,lng`, or `none` (default: Mountain View,
+                              matching the Android Emulator; or $LOCATION_ENV). Offline Geocoder
+                              resolves built-in cities and custom places set via the `location`
+                              command.
         --image <profile>     Emulator-style system image profile gating GMS, Play Store,
                               and ATD capabilities: google_apis_playstore (default; aliases
                               playstore, play), google_apis (google, gms), google_atd,

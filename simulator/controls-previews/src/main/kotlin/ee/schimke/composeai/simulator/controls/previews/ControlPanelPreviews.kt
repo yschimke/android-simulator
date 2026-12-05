@@ -66,13 +66,14 @@ internal fun Played(panel: JsonObject) {
 }
 
 /** The device's location: a fix at Westminster, walking east. */
-@Preview(name = "Location", widthDp = 360, heightDp = 400, showBackground = true)
+@Preview(name = "Location", widthDp = 360, heightDp = 464, showBackground = true)
 @Composable
 fun LocationPanelPreview() {
   Played(
     builtIn(
       BuiltInControlPanels.LOCATION,
       mapOf(
+        "place" to "London",
         "lat" to 51.5007,
         "lng" to -0.1246,
         "accuracy" to 5,

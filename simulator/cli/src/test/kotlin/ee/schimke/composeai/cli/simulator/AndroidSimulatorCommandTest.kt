@@ -1157,4 +1157,36 @@ class LaunchCommandTest {
     assertEquals(ApkFormFactor.QUEST.id, questOpts.formFactor)
     assertEquals(ApkFormFactor.QUEST.qualifiers, questOpts.qualifiers)
   }
+
+  @Test
+  fun `default location option forwards composeai simulator location property and is allowed in state launch`() {
+    val command =
+      AndroidSimulatorCommand.simulatorCommand(
+        java = File("java"),
+        classpath = emptyList(),
+        apk = File("app.apk"),
+        classes = listOf(File("classes.jar")),
+        options =
+          AndroidSimulatorCommand.Options(
+            sdk = 35,
+            qualifiers = ApkFormFactor.PHONE.qualifiers,
+            fontScale = null,
+            headless = true,
+            control = true,
+            installProviders = true,
+            location = "London",
+          ),
+        robolectricProperties = emptyMap(),
+        robolectricJvmArgs = emptyList(),
+      )
+    assertTrue("-Dcomposeai.simulator.location=London" in command)
+    val flags =
+      StateFiles.launchFlags(
+        kotlinx.serialization.json.buildJsonObject {
+          put("location", kotlinx.serialization.json.JsonPrimitive("London"))
+        },
+        "test",
+      )
+    assertEquals(listOf("London"), flags["--location"])
+  }
 }

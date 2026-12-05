@@ -483,4 +483,32 @@ class SimulatorControlPolicyTest {
     assertFalse("resize" in SimulatorControlPolicy.commands(Tier.VIEWER))
     assertTrue("resize" in SimulatorControlPolicy.commands(Tier.OPERATOR))
   }
+
+  @Test
+  fun `operator location commands accept place names and address metadata`() {
+    val byPlace =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"location","place":"London"}""", tier = Tier.OPERATOR),
+      )
+    assertEquals(obj("""{"cmd":"location","place":"London"}"""), byPlace.command)
+    val custom =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"location","lat":51.5,"lng":-0.1,"locality":"London","country":"United Kingdom","countryCode":"GB","address":"10 Whitehall, London"}""",
+          tier = Tier.OPERATOR,
+        ),
+      )
+    assertEquals(
+      obj(
+        """{"cmd":"location","lat":51.5,"lng":-0.1,"locality":"London","country":"United Kingdom","countryCode":"GB","address":"10 Whitehall, London"}""",
+      ),
+      custom.command,
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"location","place":123}""", tier = Tier.OPERATOR),
+    )
+    assertIs<Decision.Refused>(
+      check("""{"cmd":"location","place":"London"}""", tier = Tier.VIEWER),
+    )
+  }
 }

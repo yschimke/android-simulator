@@ -328,14 +328,24 @@
     },
     "locationEntry": {
       "type": "object",
-      "required": ["lat", "lng"],
+      "anyOf": [
+        { "required": ["lat", "lng"] },
+        { "required": ["place"] }
+      ],
       "properties": {
         "lat": { "type": "number" },
         "lng": { "type": "number" },
         "accuracy": { "type": "number" },
         "altitude": { "type": "number" },
         "bearing": { "type": "number" },
-        "speed": { "type": "number" }
+        "speed": { "type": "number" },
+        "place": { "type": "string", "minLength": 1 },
+        "locality": { "type": "string", "minLength": 1 },
+        "adminArea": { "type": "string", "minLength": 1 },
+        "country": { "type": "string", "minLength": 1 },
+        "countryCode": { "type": "string", "minLength": 1 },
+        "postalCode": { "type": "string", "minLength": 1 },
+        "address": { "type": "string", "minLength": 1 }
       },
       "additionalProperties": false
     },

@@ -14,6 +14,21 @@ import java.util.List;
  */
 public final class BuiltInControlPanels {
 
+  /** Quick-pick place names shown in the built-in {@code location} control panel. */
+  public static final List<String> LOCATION_PRESETS =
+      Collections.unmodifiableList(
+          Arrays.asList(
+              "Mountain View",
+              "London",
+              "New York",
+              "San Francisco",
+              "Paris",
+              "Berlin",
+              "Tokyo",
+              "Sydney",
+              "Tallinn",
+              "Custom"));
+
   /** The device's location fix, as the {@code location} command sets it. */
   public static final ControlPanelSpec LOCATION =
       new ControlPanelSpec(
@@ -21,6 +36,7 @@ public final class BuiltInControlPanels {
           "Location",
           10,
           Arrays.asList(
+              ControlSpec.choice("place", "Place", LOCATION_PRESETS.toArray(new String[0])),
               ControlSpec.number("lat", "Latitude", -90, 90, 0.0001).withUnit("°"),
               ControlSpec.number("lng", "Longitude", -180, 180, 0.0001).withUnit("°"),
               ControlSpec.number("accuracy", "Accuracy", 0, 5_000, 1).withUnit("m"),
