@@ -14,7 +14,11 @@ import kotlin.math.tan
  * down on the body), both in degrees; [zoom] above 1 moves it closer. Yaw 0 and pitch 0 face the
  * screen square on.
  */
-data class Orbit(val yaw: Float = DEFAULT_YAW, val pitch: Float = DEFAULT_PITCH, val zoom: Float = 1f) {
+data class Orbit(
+  val yaw: Float = DEFAULT_YAW,
+  val pitch: Float = DEFAULT_PITCH,
+  val zoom: Float = 1f,
+) {
 
   /** This orbit turned by [dYaw] and [dPitch] degrees; pitch stops short of straight up or down. */
   fun turned(dYaw: Float, dPitch: Float): Orbit =
@@ -61,7 +65,8 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
   fun camera(width: Int, height: Int): SceneCamera {
     val aspect = width.toDouble() / max(1, height)
     val radius =
-      0.5 * sqrt(body.width.toDouble().sq() + body.height.toDouble().sq() + body.depth.toDouble().sq())
+      0.5 *
+        sqrt(body.width.toDouble().sq() + body.height.toDouble().sq() + body.depth.toDouble().sq())
     val halfY = Math.toRadians(FOV_Y / 2)
     // The bounding sphere fits the narrower of the two fields, with a margin.
     val halfFit = if (aspect >= 1) halfY else kotlin.math.atan(tan(halfY) * aspect)
@@ -99,7 +104,12 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
     val aspect = width.toDouble() / max(1, height)
     val nx = (2 * (x + 0.5) / width - 1) * t * aspect
     val ny = (1 - 2 * (y + 0.5) / height) * t
-    val dir = doubleArrayOf(f[0] + r[0] * nx + u[0] * ny, f[1] + r[1] * nx + u[1] * ny, f[2] + r[2] * nx + u[2] * ny)
+    val dir =
+      doubleArrayOf(
+        f[0] + r[0] * nx + u[0] * ny,
+        f[1] + r[1] * nx + u[1] * ny,
+        f[2] + r[2] * nx + u[2] * ny,
+      )
     val screen = body.screen
     // The screen faces +z: a ray that reaches it travels towards -z from in front of it.
     if (dir[2] >= 0 || eye[2] <= screen.z) return null
@@ -122,7 +132,8 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
 
     private fun Double.sq() = this * this
 
-    private fun sub(a: DoubleArray, b: DoubleArray) = doubleArrayOf(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+    private fun sub(a: DoubleArray, b: DoubleArray) =
+      doubleArrayOf(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
     private fun cross(a: DoubleArray, b: DoubleArray) =
       doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])

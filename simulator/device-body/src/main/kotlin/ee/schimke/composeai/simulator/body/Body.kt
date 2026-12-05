@@ -92,7 +92,9 @@ enum class PartKind(val role: Role) {
   BACK(Role.BACK),
   /** A display's glass: its uvs map the device's frame upright. */
   SCREEN(Role.SCREEN),
-  /** A screen's cutout (a punch hole, a notch, the Dynamic Island), floating just off the screen. */
+  /**
+   * A screen's cutout (a punch hole, a notch, the Dynamic Island), floating just off the screen.
+   */
   CUTOUT(Role.DETAIL),
   /** The camera housing on the back (or a watch's crown guard): the frame's metal. */
   BUMP(Role.DETAIL),
@@ -171,7 +173,12 @@ data class Finish(
   companion object {
     /** Graphite satin aluminum with a glossy glass back: what a body with no known finish gets. */
     val GRAPHITE =
-      Finish(Surface.ALUMINUM, Rgb(0.105f, 0.108f, 0.115f), Surface.GLASS, Rgb(0.030f, 0.032f, 0.036f))
+      Finish(
+        Surface.ALUMINUM,
+        Rgb(0.105f, 0.108f, 0.115f),
+        Surface.GLASS,
+        Rgb(0.030f, 0.032f, 0.036f),
+      )
   }
 }
 
@@ -238,7 +245,9 @@ data class ScreenRect(
   val height: Float,
   /** The front face's z, where the screen's mesh lies, flush in the cover glass's opening. */
   val z: Float,
-  /** The corner radius as a circular corner reads, mm (the mesh draws it at the body's exponent). */
+  /**
+   * The corner radius as a circular corner reads, mm (the mesh draws it at the body's exponent).
+   */
   val cornerRadius: Float,
   /** A round watch face: a disk inscribed in the rect. */
   val round: Boolean,
@@ -338,8 +347,8 @@ data class Panel(
 )
 
 /**
- * A foldable's hinge: the axis panel 1 turns about relative to panel 0, and how far it turns. Angles
- * are 0 closed screen to screen, 180 flat, 360 folded back to back.
+ * A foldable's hinge: the axis panel 1 turns about relative to panel 0, and how far it turns.
+ * Angles are 0 closed screen to screen, 180 flat, 360 folded back to back.
  */
 data class HingeAxis(
   /** The axis runs along y (a book fold), else along x (a flip). */
@@ -376,14 +385,27 @@ data class HingeAxis(
       cols = arrayOf(floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, c, s), floatArrayOf(0f, -s, c))
       pivot = floatArrayOf(0f, at, z)
     }
-    val t = FloatArray(3) { i ->
-      pivot[i] - (cols[0][i] * pivot[0] + cols[1][i] * pivot[1] + cols[2][i] * pivot[2])
-    }
+    val t =
+      FloatArray(3) { i ->
+        pivot[i] - (cols[0][i] * pivot[0] + cols[1][i] * pivot[1] + cols[2][i] * pivot[2])
+      }
     return floatArrayOf(
-      cols[0][0], cols[0][1], cols[0][2], 0f,
-      cols[1][0], cols[1][1], cols[1][2], 0f,
-      cols[2][0], cols[2][1], cols[2][2], 0f,
-      t[0], t[1], t[2], 1f,
+      cols[0][0],
+      cols[0][1],
+      cols[0][2],
+      0f,
+      cols[1][0],
+      cols[1][1],
+      cols[1][2],
+      0f,
+      cols[2][0],
+      cols[2][1],
+      cols[2][2],
+      0f,
+      t[0],
+      t[1],
+      t[2],
+      1f,
     )
   }
 
@@ -506,8 +528,7 @@ data class Body(
 
   /** The rigid parts: a foldable's two panels, else the whole body. */
   fun panels(): List<Panel> =
-    fold?.panels
-      ?: listOf(Panel(0f, 0f, width, height, List(4) { corner.radius }))
+    fold?.panels ?: listOf(Panel(0f, 0f, width, height, List(4) { corner.radius }))
 
   /** The panel a point (body x, y) belongs to: the side of the hinge it is on. */
   fun panelAt(x: Float, y: Float): Int {
@@ -518,8 +539,7 @@ data class Body(
   fun screen(display: Display): Screen? = screens.firstOrNull { it.display == display }
 
   /** Whether one of the body's screens is [w] by [h] pixels (either orientation). */
-  fun shows(w: Int, h: Int): Boolean =
-    screens.any { it.px == (w to h) || it.px == (h to w) }
+  fun shows(w: Int, h: Int): Boolean = screens.any { it.px == (w to h) || it.px == (h to w) }
 
   override fun toString(): String = "Body($id, $name)"
 

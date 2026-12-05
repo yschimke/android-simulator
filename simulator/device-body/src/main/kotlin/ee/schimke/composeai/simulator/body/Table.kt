@@ -7,9 +7,9 @@ import kotlin.math.min
 
 /**
  * The body table: one row per device type, with published outer dimensions and display sizes where
- * the maker publishes them, and generic bodies derived from a screen otherwise. Corner radii, camera
- * housings, lens sizes and button positions are not published by anyone; they are estimates, and
- * each row's note says so. No row carries a logo or a vendor asset.
+ * the maker publishes them, and generic bodies derived from a screen otherwise. Corner radii,
+ * camera housings, lens sizes and button positions are not published by anyone; they are estimates,
+ * and each row's note says so. No row carries a logo or a vendor asset.
  */
 internal object Table {
   const val APPLE =
@@ -29,7 +29,10 @@ internal object Table {
   const val IPHONE_DUO =
     "no published dimensions: derived from its two screens as the simulator reports them at an assumed 460 ppi, with generic bezels; the camera plateau and colors follow the iPhone 17 Pro's (estimates)"
 
-  /** Every row, in the table's order: phones, tablets, watches, foldables, TVs, then the AVD reference screens. */
+  /**
+   * Every row, in the table's order: phones, tablets, watches, foldables, TVs, then the AVD
+   * reference screens.
+   */
   val rows: List<Body> by lazy {
     val out = mutableListOf<Body>()
     out += IPHONES.map(::iphone)
@@ -44,13 +47,29 @@ internal object Table {
     out += Tvs.rows()
     // The Android emulator's reference screens for each form factor.
     for ((ff, ref) in REFERENCE) {
-      out += generic(Platform.ANDROID, ff, ref.w, ref.h, ref.dpi.toFloat(), ref.shape, ref.folded, HingeSpec())
+      out +=
+        generic(
+          Platform.ANDROID,
+          ff,
+          ref.w,
+          ref.h,
+          ref.dpi.toFloat(),
+          ref.shape,
+          ref.folded,
+          HingeSpec(),
+        )
     }
     out
   }
 
   /** An AVD form factor's reference screen. */
-  class Reference(val w: Int, val h: Int, val dpi: Int, val shape: Shape, val folded: Pair<Int, Int>? = null)
+  class Reference(
+    val w: Int,
+    val h: Int,
+    val dpi: Int,
+    val shape: Shape,
+    val folded: Pair<Int, Int>? = null,
+  )
 
   val REFERENCE: List<Pair<FormFactor, Reference>> =
     listOf(
@@ -76,8 +95,8 @@ internal object Table {
     Finish(Surface.ALUMINUM, Rgb(0.74f, 0.74f, 0.75f), Surface.ALUMINUM, Rgb(0.74f, 0.74f, 0.75f))
 
   /**
-   * A camera lens on the back: a ring of the housing's metal standing [rim] proud of [z] (the face it
-   * sits on), and the lens glass inside it.
+   * A camera lens on the back: a ring of the housing's metal standing [rim] proud of [z] (the face
+   * it sits on), and the lens glass inside it.
    */
   private fun lens(x: Float, y: Float, z: Float, diameter: Float, rim: Float): List<Block> =
     listOf(
@@ -143,7 +162,8 @@ internal object Table {
         housing = Housing.Plateau(38f, 3),
         housingHeight = 2.0f,
         edge = 1.4f,
-        finish = fin(Surface.ALUMINUM, f(0.80f, 0.22f, 0.045f), Surface.ALUMINUM, f(0.80f, 0.22f, 0.045f)),
+        finish =
+          fin(Surface.ALUMINUM, f(0.80f, 0.22f, 0.045f), Surface.ALUMINUM, f(0.80f, 0.22f, 0.045f)),
       ),
       // The iPhone 18 Pro's published size is the 17 Pro's; its island is narrower. Deep blue.
       Phone(
@@ -156,7 +176,8 @@ internal object Table {
         housing = Housing.Plateau(38f, 3),
         housingHeight = 2.0f,
         edge = 1.4f,
-        finish = fin(Surface.ALUMINUM, f(0.14f, 0.20f, 0.36f), Surface.ALUMINUM, f(0.14f, 0.20f, 0.36f)),
+        finish =
+          fin(Surface.ALUMINUM, f(0.14f, 0.20f, 0.36f), Surface.ALUMINUM, f(0.14f, 0.20f, 0.36f)),
       ),
       Phone(
         "iPhone-17-Pro-Max",
@@ -177,7 +198,13 @@ internal object Table {
         1206 to 2622,
         460f,
         6.3f,
-        finish = fin(Surface.ALUMINUM, f(0.36f, 0.45f, 0.60f), Surface.MATTE_GLASS, f(0.30f, 0.40f, 0.58f)),
+        finish =
+          fin(
+            Surface.ALUMINUM,
+            f(0.36f, 0.45f, 0.60f),
+            Surface.MATTE_GLASS,
+            f(0.30f, 0.40f, 0.58f),
+          ),
       ),
       // Cloud white: a glass back in a polished titanium band.
       Phone(
@@ -190,7 +217,8 @@ internal object Table {
         housing = Housing.Plateau(21f, 1),
         housingHeight = 2.6f,
         edge = 1.5f,
-        finish = fin(Surface.POLISHED, f(0.78f, 0.78f, 0.77f), Surface.GLASS, f(0.80f, 0.80f, 0.79f)),
+        finish =
+          fin(Surface.POLISHED, f(0.78f, 0.78f, 0.77f), Surface.GLASS, f(0.80f, 0.80f, 0.79f)),
       ),
       Phone(
         "iPhone-16e",
@@ -204,7 +232,13 @@ internal object Table {
         housing = Housing.Single(14f),
         housingHeight = 1.4f,
         cameraControl = false,
-        finish = fin(Surface.ALUMINUM, f(0.76f, 0.76f, 0.76f), Surface.MATTE_GLASS, f(0.80f, 0.80f, 0.79f)),
+        finish =
+          fin(
+            Surface.ALUMINUM,
+            f(0.76f, 0.76f, 0.76f),
+            Surface.MATTE_GLASS,
+            f(0.80f, 0.80f, 0.79f),
+          ),
       ),
       // Ultramarine and teal: color-infused glass.
       Phone(
@@ -215,7 +249,13 @@ internal object Table {
         460f,
         6.1f,
         screenRadius = 9.1f,
-        finish = fin(Surface.ALUMINUM, f(0.22f, 0.27f, 0.62f), Surface.MATTE_GLASS, f(0.16f, 0.20f, 0.60f)),
+        finish =
+          fin(
+            Surface.ALUMINUM,
+            f(0.22f, 0.27f, 0.62f),
+            Surface.MATTE_GLASS,
+            f(0.16f, 0.20f, 0.60f),
+          ),
       ),
       Phone(
         "iPhone-16-Plus",
@@ -225,7 +265,13 @@ internal object Table {
         460f,
         6.7f,
         screenRadius = 9.1f,
-        finish = fin(Surface.ALUMINUM, f(0.30f, 0.50f, 0.48f), Surface.MATTE_GLASS, f(0.26f, 0.48f, 0.46f)),
+        finish =
+          fin(
+            Surface.ALUMINUM,
+            f(0.30f, 0.50f, 0.48f),
+            Surface.MATTE_GLASS,
+            f(0.26f, 0.48f, 0.46f),
+          ),
       ),
       // Natural and desert titanium over matte glass.
       Phone(
@@ -238,7 +284,13 @@ internal object Table {
         housing = Housing.Square(37f),
         housingHeight = 2.4f,
         edge = 1.1f,
-        finish = fin(Surface.TITANIUM, f(0.47f, 0.44f, 0.40f), Surface.MATTE_GLASS, f(0.50f, 0.47f, 0.43f)),
+        finish =
+          fin(
+            Surface.TITANIUM,
+            f(0.47f, 0.44f, 0.40f),
+            Surface.MATTE_GLASS,
+            f(0.50f, 0.47f, 0.43f),
+          ),
       ),
       Phone(
         "iPhone-16-Pro-Max",
@@ -250,7 +302,13 @@ internal object Table {
         housing = Housing.Square(39.5f),
         housingHeight = 2.4f,
         edge = 1.1f,
-        finish = fin(Surface.TITANIUM, f(0.56f, 0.45f, 0.36f), Surface.MATTE_GLASS, f(0.60f, 0.50f, 0.42f)),
+        finish =
+          fin(
+            Surface.TITANIUM,
+            f(0.56f, 0.45f, 0.36f),
+            Surface.MATTE_GLASS,
+            f(0.60f, 0.50f, 0.42f),
+          ),
       ),
       // Midnight: a glass back in a rounded aluminum band.
       Phone(
@@ -267,13 +325,14 @@ internal object Table {
         edge = 2.0f,
         action = false,
         cameraControl = false,
-        finish = fin(Surface.ALUMINUM, f(0.05f, 0.055f, 0.07f), Surface.GLASS, f(0.014f, 0.016f, 0.024f)),
+        finish =
+          fin(Surface.ALUMINUM, f(0.05f, 0.055f, 0.07f), Surface.GLASS, f(0.014f, 0.016f, 0.024f)),
       ),
     )
 
   /**
-   * The Dynamic Island as iOS keeps it out, per device type: the portrait screen in points, then the
-   * island's left, top, width and height in points (3 pixels a point).
+   * The Dynamic Island as iOS keeps it out, per device type: the portrait screen in points, then
+   * the island's left, top, width and height in points (3 pixels a point).
    */
   private val ISLANDS: Map<String, FloatArray> =
     mapOf(
@@ -288,7 +347,9 @@ internal object Table {
       "iPhone-18-Pro" to floatArrayOf(402f, 874f, 153.667f, 14f, 94.667f, 36.667f),
     )
 
-  /** The measured island of device type [id] on a screen of [ppi], mm, if iOS was asked about it. */
+  /**
+   * The measured island of device type [id] on a screen of [ppi], mm, if iOS was asked about it.
+   */
   fun measuredIsland(id: String, ppi: Float): Cutout? {
     val d = ISLANDS[id] ?: return null
     val mm = 3f * MM_PER_INCH / ppi
@@ -305,8 +366,8 @@ internal object Table {
   private operator fun FloatArray.component6() = this[5]
 
   /**
-   * The camera housing of an iPhone: its bump and the lenses, flash and sensor on it, placed as seen
-   * from the front, so the back's top left (where the lenses are) is at +x.
+   * The camera housing of an iPhone: its bump and the lenses, flash and sensor on it, placed as
+   * seen from the front, so the back's top left (where the lenses are) is at +x.
    */
   private fun iphoneCameras(p: Phone): Pair<Bump, List<Block>> {
     val (w, h, t) = p.size
@@ -329,7 +390,16 @@ internal object Table {
             parts += lens(x, cy - dy, top, d, 1f)
             parts += lens(x - 0.445f * tall, cy, top, d, 1f)
             parts += flash(-bw / 2f + 0.26f * tall, cy + dy, top, 6.2f)
-            parts += Block.onBack(PartKind.CAMERA, -bw / 2f + 0.26f * tall, cy - dy, top, 5.6f, 0.08f, 0.3f)
+            parts +=
+              Block.onBack(
+                PartKind.CAMERA,
+                -bw / 2f + 0.26f * tall,
+                cy - dy,
+                top,
+                5.6f,
+                0.08f,
+                0.3f,
+              )
           } else {
             parts += lens(bw / 2f - tall / 2f, cy, top, 0.66f * tall, 0.8f)
             parts += flash(-bw / 2f + tall / 2f, cy, top, 5.6f)
@@ -397,7 +467,7 @@ internal object Table {
               measuredIsland(p.id, p.ppi)
                 ?: Cutout(CutoutKind.ISLAND, 0f, top - 1.8f - 3.1f, 20.9f, 6.2f)
             else -> Cutout(p.cutout, 0f, top - 2.7f, 26f, 5.4f)
-          }
+          },
       )
     val bezel = min((w - screen.width) / 2f, (h - screen.height) / 2f)
     val (bump, extras) = iphoneCameras(p)
@@ -449,22 +519,75 @@ internal object Table {
     val colors: List<Colorway>,
   )
 
-  /** The ids are the SDK's hardware profile names (`hw.device.name` in an AVD made for the device). */
+  /**
+   * The ids are the SDK's hardware profile names (`hw.device.name` in an AVD made for the device).
+   */
   val PIXELS: List<Pixel> =
     listOf(
-      Pixel("pixel_9", "Pixel 9", floatArrayOf(72f, 152.8f, 8.5f), 1080 to 2424, 422f, 6.3f, true, 2, Colors.PIXEL_9),
-      Pixel("pixel_9_pro", "Pixel 9 Pro", floatArrayOf(72f, 152.8f, 8.5f), 1280 to 2856, 495f, 6.3f, true, 3, Colors.PIXEL_9_PRO),
-      Pixel("pixel_9_pro_xl", "Pixel 9 Pro XL", floatArrayOf(76.6f, 162.8f, 8.5f), 1344 to 2992, 486f, 6.8f, true, 3, Colors.PIXEL_9_PRO_XL),
-      Pixel("pixel_8", "Pixel 8", floatArrayOf(70.8f, 150.5f, 8.9f), 1080 to 2400, 428f, 6.2f, false, 2, Colors.PIXEL_8),
-      Pixel("pixel_8_pro", "Pixel 8 Pro", floatArrayOf(76.5f, 162.6f, 8.8f), 1344 to 2992, 489f, 6.7f, false, 3, Colors.PIXEL_8_PRO),
+      Pixel(
+        "pixel_9",
+        "Pixel 9",
+        floatArrayOf(72f, 152.8f, 8.5f),
+        1080 to 2424,
+        422f,
+        6.3f,
+        true,
+        2,
+        Colors.PIXEL_9,
+      ),
+      Pixel(
+        "pixel_9_pro",
+        "Pixel 9 Pro",
+        floatArrayOf(72f, 152.8f, 8.5f),
+        1280 to 2856,
+        495f,
+        6.3f,
+        true,
+        3,
+        Colors.PIXEL_9_PRO,
+      ),
+      Pixel(
+        "pixel_9_pro_xl",
+        "Pixel 9 Pro XL",
+        floatArrayOf(76.6f, 162.8f, 8.5f),
+        1344 to 2992,
+        486f,
+        6.8f,
+        true,
+        3,
+        Colors.PIXEL_9_PRO_XL,
+      ),
+      Pixel(
+        "pixel_8",
+        "Pixel 8",
+        floatArrayOf(70.8f, 150.5f, 8.9f),
+        1080 to 2400,
+        428f,
+        6.2f,
+        false,
+        2,
+        Colors.PIXEL_8,
+      ),
+      Pixel(
+        "pixel_8_pro",
+        "Pixel 8 Pro",
+        floatArrayOf(76.5f, 162.6f, 8.8f),
+        1344 to 2992,
+        489f,
+        6.7f,
+        false,
+        3,
+        Colors.PIXEL_8_PRO,
+      ),
     )
 
   /**
    * The Pixel camera visor across the back of a phone [w] wide whose back is at [back] (z), its
-   * centre line at [cy]. A visor ([island], Pixel 9) is a pill of the band's metal floating clear of
-   * the sides; a bar (Pixel 8) runs into the band on both sides. It stands [height] proud with a
-   * polished rim round a satin top; one black glass window holds the lenses, each in a dark machined
-   * ring, and the flash, the mic and (with three lenses) the temperature sensor sit beside it.
+   * centre line at [cy]. A visor ([island], Pixel 9) is a pill of the band's metal floating clear
+   * of the sides; a bar (Pixel 8) runs into the band on both sides. It stands [height] proud with a
+   * polished rim round a satin top; one black glass window holds the lenses, each in a dark
+   * machined ring, and the flash, the mic and (with three lenses) the temperature sensor sit beside
+   * it.
    */
   fun pixelVisor(
     w: Float,
@@ -492,7 +615,11 @@ internal object Table {
         outline(inset),
         bevel,
       )
-    val parts = mutableListOf(layer(PartKind.POLISH, 0.35f, 0.22f, 0.2f), layer(PartKind.SATIN, 1.15f, 0.27f, 0.06f))
+    val parts =
+      mutableListOf(
+        layer(PartKind.POLISH, 0.35f, 0.22f, 0.2f),
+        layer(PartKind.SATIN, 1.15f, 0.27f, 0.06f),
+      )
     val face = top - 0.27f
     // The black glass window, its round ends on the first and last lens.
     val gh = bh - 5f
@@ -501,7 +628,18 @@ internal object Table {
     val gw = gh + (n - 1f) * pitch
     val margin = if (island) (bh - gh) / 2f else 4f
     val gx = bw / 2f - margin - gw / 2f
-    parts += Block(PartKind.LENS, gx, cy, face + (0.2f - 0.12f) / 2f, gw, gh, 0.32f, Corner.round(gh / 2f), 0.08f)
+    parts +=
+      Block(
+        PartKind.LENS,
+        gx,
+        cy,
+        face + (0.2f - 0.12f) / 2f,
+        gw,
+        gh,
+        0.32f,
+        Corner.round(gh / 2f),
+        0.08f,
+      )
     val glass = face - 0.12f
     for (i in 0 until max(lenses, 1)) {
       val x = gx + gw / 2f - gh / 2f - i * pitch
@@ -524,8 +662,23 @@ internal object Table {
   }
 
   /** A Pixel phone's front: the screen under flat cover glass, its punch hole near the top. */
-  private fun pixelScreen(px: Pair<Int, Int>, ppi: Float, inches: Float?, shape: Shape, radius: Float): Screen {
-    val s = Screen(Display.MAIN, Face.FRONT, px, ppi, shape = shape, cornerRadius = radius, publishedDiagonal = inches)
+  private fun pixelScreen(
+    px: Pair<Int, Int>,
+    ppi: Float,
+    inches: Float?,
+    shape: Shape,
+    radius: Float,
+  ): Screen {
+    val s =
+      Screen(
+        Display.MAIN,
+        Face.FRONT,
+        px,
+        ppi,
+        shape = shape,
+        cornerRadius = radius,
+        publishedDiagonal = inches,
+      )
     return s.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, 0f, s.height / 2f - 4.4f, 3.7f, 3.7f))
   }
 
@@ -534,7 +687,8 @@ internal object Table {
     val screen = pixelScreen(p.px, p.ppi, p.inches, Shape.ROUNDED, 8.6f)
     val bezel = min((w - screen.width) / 2f, (h - screen.height) / 2f)
     // The visor's top edge about 10 mm below the top.
-    val (bump, extras) = pixelVisor(w, h / 2f - 19.5f, -t / 2f, p.island, p.lenses, if (p.island) 2.8f else 2.6f)
+    val (bump, extras) =
+      pixelVisor(w, h / 2f - 19.5f, -t / 2f, p.island, p.lenses, if (p.island) 2.8f else 2.6f)
     // Power above volume on the right side.
     fun key(name: String, fromTop: Float, length: Float) =
       Button(name, Side.RIGHT, h / 2f - fromTop, length, 0.5f, 2.6f)
@@ -660,7 +814,15 @@ internal object Table {
   private fun ipad(p: Tablet): Body {
     val (w, h, t) = p.size
     val screen =
-      Screen(Display.MAIN, Face.FRONT, p.px, p.ppi, shape = Shape.ROUNDED, cornerRadius = 3.5f, publishedDiagonal = p.inches)
+      Screen(
+        Display.MAIN,
+        Face.FRONT,
+        p.px,
+        p.ppi,
+        shape = Shape.ROUNDED,
+        cornerRadius = 3.5f,
+        publishedDiagonal = p.inches,
+      )
     val bezel = min((w - screen.width) / 2f, (h - screen.height) / 2f)
     val (bw, bh, height) = p.bump
     val round = kotlin.math.abs(bw - bh) < 0.01f
@@ -673,7 +835,8 @@ internal object Table {
         if (round) Corner.round(bw / 2f) else Corner.continuous(5.6f),
         height,
       )
-    // One lens in a round bump, its glass in a dark machined ring, the microphone beside it (and the
+    // One lens in a round bump, its glass in a dark machined ring, the microphone beside it (and
+    // the
     // mini's flash below it); the Pro's island holds the wide lens, the LiDAR scanner in its ring,
     // the flash, the ambient light sensor and a microphone.
     val back = -t / 2f
@@ -692,7 +855,8 @@ internal object Table {
       extras += Block.onBack(PartKind.CAMERA, cx, cy - 4.5f, top - 0.12f, 5f, 0.06f, 0.2f)
       extras += flash(cx, cy - bh / 2f + 5.5f, top, 4.6f)
       extras += Block.onBack(PartKind.TRIM, cx - bw / 2f + 2.6f, cy - 4.5f, top, 1.5f, 0.04f, 0.2f)
-      extras += Block.onBack(PartKind.TRIM, cx + bw / 2f - 2.4f, cy - bh / 2f + 5.5f, top, 1f, 0.04f, 0.2f)
+      extras +=
+        Block.onBack(PartKind.TRIM, cx + bw / 2f - 2.4f, cy - bh / 2f + 5.5f, top, 1f, 0.04f, 0.2f)
       // The Smart Connector's three contacts down the back's far long edge.
       for (dy in listOf(-5f, 0f, 5f)) {
         extras += Block.onBack(PartKind.POLISH, -w / 2f + 9f, dy, back, 1.8f, 0.06f, 0.2f)
@@ -701,8 +865,10 @@ internal object Table {
     // Along the bottom edge: the USB-C port between two speaker grilles.
     fun edge(x: Float, len: Float, across: Float) =
       Block(PartKind.TRIM, x, -h / 2f + 0.2f, 0f, len, 0.8f, across, Corner.round(0.3f), 0.05f)
-    extras += listOf(edge(0f, 8.4f, 2.4f), edge(-w / 2f + 30f, 24f, 1f), edge(w / 2f - 30f, 24f, 1f))
-    fun key(name: String, side: Side, at: Float, length: Float) = Button(name, side, at, length, 0.35f, 2.2f)
+    extras +=
+      listOf(edge(0f, 8.4f, 2.4f), edge(-w / 2f + 30f, 24f, 1f), edge(w / 2f - 30f, 24f, 1f))
+    fun key(name: String, side: Side, at: Float, length: Float) =
+      Button(name, side, at, length, 0.35f, 2.2f)
     val buttons = mutableListOf(key("top", Side.TOP, w / 2f - 22f, 15f))
     if (p.volumeOnTop) {
       buttons += key("volume-up", Side.TOP, -w / 2f + 48f, 12f)
@@ -731,19 +897,28 @@ internal object Table {
   }
 
   /**
-   * The Pixel Tablet, landscape as it docks: 258 x 169 x 8.1 mm round a 10.95 inch 2560x1600 display
-   * at 276 ppi, with one camera in the back's top corner.
+   * The Pixel Tablet, landscape as it docks: 258 x 169 x 8.1 mm round a 10.95 inch 2560x1600
+   * display at 276 ppi, with one camera in the back's top corner.
    */
   private fun pixelTablet(): Body {
     val w = 258f
     val h = 169f
     val t = 8.1f
     val screen =
-      Screen(Display.MAIN, Face.FRONT, 2560 to 1600, 276f, shape = Shape.ROUNDED, cornerRadius = 6f, publishedDiagonal = 10.95f)
+      Screen(
+        Display.MAIN,
+        Face.FRONT,
+        2560 to 1600,
+        276f,
+        shape = Shape.ROUNDED,
+        cornerRadius = 6f,
+        publishedDiagonal = 10.95f,
+      )
     val bezel = min((w - screen.width) / 2f, (h - screen.height) / 2f)
     val cx = w / 2f - 13f
     val cy = h / 2f - 13f
-    fun key(name: String, side: Side, at: Float, length: Float) = Button(name, side, at, length, 0.4f, 2.6f)
+    fun key(name: String, side: Side, at: Float, length: Float) =
+      Button(name, side, at, length, 0.4f, 2.6f)
     return Body.of(
       "pixel_tablet",
       "Pixel Tablet",
@@ -756,7 +931,11 @@ internal object Table {
       2.4f,
       listOf(screen),
       bump = Bump(cx, cy, 10f, 10f, Corner.round(5f), 0.5f),
-      buttons = listOf(key("power", Side.TOP, -w / 2f + 24f, 16f), key("volume", Side.LEFT, h / 2f - 32f, 26f)),
+      buttons =
+        listOf(
+          key("power", Side.TOP, -w / 2f + 24f, 16f),
+          key("volume", Side.LEFT, h / 2f - 32f, 26f),
+        ),
       extras = tabletBack(cx, cy, h, t),
       // Porcelain: a matte nano-ceramic coated aluminum shell.
       finish = Colors.PIXEL_TABLET[0].finish,
@@ -786,9 +965,9 @@ internal object Table {
   // --- Foldables ---
 
   /**
-   * How a foldable's hinge runs: the fold top to bottom ([vertical], a book) or across (a flip), the
-   * angles it turns through, and the width of the hinge between two real screens in pixels of the
-   * unfolded display (0 for one flexible screen).
+   * How a foldable's hinge runs: the fold top to bottom ([vertical], a book) or across (a flip),
+   * the angles it turns through, and the width of the hinge between two real screens in pixels of
+   * the unfolded display (0 for one flexible screen).
    */
   data class HingeSpec(
     val vertical: Boolean = true,
@@ -807,8 +986,8 @@ internal object Table {
 
   /**
    * A two-panel body folding about a hinge through its centre, the inner screen across both on the
-   * front, the outer screen (if any) on the back: of panel 0 for a book, of the lid (panel 1, on top)
-   * for a flip.
+   * front, the outer screen (if any) on the back: of panel 0 for a book, of the lid (panel 1, on
+   * top) for a flip.
    */
   private fun book(
     id: String,
@@ -861,10 +1040,29 @@ internal object Table {
     val h = 139.7f
     val t = 5.8f
     val inner =
-      Screen(Display.INNER, Face.FRONT, 2208 to 1840, 380f, shape = Shape.RECTANGLE, cornerRadius = 3.5f, publishedDiagonal = 7.6f)
+      Screen(
+        Display.INNER,
+        Face.FRONT,
+        2208 to 1840,
+        380f,
+        shape = Shape.RECTANGLE,
+        cornerRadius = 3.5f,
+        publishedDiagonal = 7.6f,
+      )
     var outer =
-      Screen(Display.OUTER, Face.BACK, 1080 to 2092, 408f, -w / 4f, 0f, Shape.ROUNDED, 5.5f, publishedDiagonal = 5.8f)
-    outer = outer.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, 0f, outer.height / 2f - 4f, 3.2f, 3.2f))
+      Screen(
+        Display.OUTER,
+        Face.BACK,
+        1080 to 2092,
+        408f,
+        -w / 4f,
+        0f,
+        Shape.ROUNDED,
+        5.5f,
+        publishedDiagonal = 5.8f,
+      )
+    outer =
+      outer.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, 0f, outer.height / 2f - 4f, 3.2f, 3.2f))
     val b =
       book(
         "pixel_fold",
@@ -882,7 +1080,8 @@ internal object Table {
     // The camera bar across the top of the other panel's back: a visor that floats clear of the
     // panel's edges, three lenses under one cover glass.
     val (bump, extras) = pixelVisor(w / 2f + 3f, h / 2f - 15.5f, -t / 2f, true, 3, 2.4f)
-    fun key(name: String, at: Float, length: Float) = Button(name, Side.RIGHT, at, length, 0.4f, 2.4f)
+    fun key(name: String, at: Float, length: Float) =
+      Button(name, Side.RIGHT, at, length, 0.4f, 2.4f)
     return b.copy(
       bump = bump.copy(centerX = w / 4f),
       extras = extras.map { it.copy(centerX = it.centerX + w / 4f) },
@@ -893,20 +1092,42 @@ internal object Table {
   }
 
   /**
-   * The Pixel 9 Pro Fold: 150.2 x 155.2 x 5.1 mm unfolded round its 8.0 inch 2076x2152 inner display
-   * at 373 ppi, the 6.3 inch 1080x2424 outer display at 422 ppi on the back of one half, and the
-   * camera block in the other half's top corner.
+   * The Pixel 9 Pro Fold: 150.2 x 155.2 x 5.1 mm unfolded round its 8.0 inch 2076x2152 inner
+   * display at 373 ppi, the 6.3 inch 1080x2424 outer display at 422 ppi on the back of one half,
+   * and the camera block in the other half's top corner.
    */
   private fun pixel9ProFold(): Body {
     val w = 150.2f
     val h = 155.2f
     val t = 5.1f
     var inner =
-      Screen(Display.INNER, Face.FRONT, 2076 to 2152, 373f, shape = Shape.RECTANGLE, cornerRadius = 4f, publishedDiagonal = 8f)
-    inner = inner.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, inner.width / 4f, inner.height / 2f - 4f, 3f, 3f))
+      Screen(
+        Display.INNER,
+        Face.FRONT,
+        2076 to 2152,
+        373f,
+        shape = Shape.RECTANGLE,
+        cornerRadius = 4f,
+        publishedDiagonal = 8f,
+      )
+    inner =
+      inner.copy(
+        cutout = Cutout(CutoutKind.PUNCH_HOLE, inner.width / 4f, inner.height / 2f - 4f, 3f, 3f),
+      )
     var outer =
-      Screen(Display.OUTER, Face.BACK, 1080 to 2424, 422f, -w / 4f, 0f, Shape.ROUNDED, 7f, publishedDiagonal = 6.3f)
-    outer = outer.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, 0f, outer.height / 2f - 4.2f, 3.2f, 3.2f))
+      Screen(
+        Display.OUTER,
+        Face.BACK,
+        1080 to 2424,
+        422f,
+        -w / 4f,
+        0f,
+        Shape.ROUNDED,
+        7f,
+        publishedDiagonal = 6.3f,
+      )
+    outer =
+      outer.copy(cutout = Cutout(CutoutKind.PUNCH_HOLE, 0f, outer.height / 2f - 4.2f, 3.2f, 3.2f))
     val b =
       book(
         "pixel_9_pro_fold",
@@ -922,7 +1143,8 @@ internal object Table {
         HingeSpec(),
       )
     val (bump, extras) = foldCameraBlock(w / 2f - 4.6f, h / 2f - 4.6f, -t / 2f)
-    fun key(name: String, at: Float, length: Float) = Button(name, Side.RIGHT, at, length, 0.45f, 2.2f)
+    fun key(name: String, at: Float, length: Float) =
+      Button(name, Side.RIGHT, at, length, 0.45f, 2.2f)
     return b.copy(
       bump = bump,
       extras = extras,
@@ -932,10 +1154,14 @@ internal object Table {
   }
 
   /**
-   * The Pixel 9 Pro Fold's camera block, its outer corner at ([cornerX], [cornerY]) as seen from the
-   * front (the back's top left), on a back at [back] (z).
+   * The Pixel 9 Pro Fold's camera block, its outer corner at ([cornerX], [cornerY]) as seen from
+   * the front (the back's top left), on a back at [back] (z).
    */
-  private fun foldCameraBlock(cornerX: Float, cornerY: Float, back: Float): Pair<Bump, List<Block>> {
+  private fun foldCameraBlock(
+    cornerX: Float,
+    cornerY: Float,
+    back: Float,
+  ): Pair<Bump, List<Block>> {
     val bw = 30f
     val bh = 24f
     val height = 2.6f
@@ -955,12 +1181,28 @@ internal object Table {
         Corner.round(radius - inset),
         bevel,
       )
-    val parts = mutableListOf(layer(PartKind.POLISH, 0.35f, 0.22f, 0.2f), layer(PartKind.SATIN, 1.15f, 0.27f, 0.06f))
+    val parts =
+      mutableListOf(
+        layer(PartKind.POLISH, 0.35f, 0.22f, 0.2f),
+        layer(PartKind.SATIN, 1.15f, 0.27f, 0.06f),
+      )
     val face = top - 0.27f
-    // The window over the lenses: two side by side along the top, the telephoto below the outer one.
+    // The window over the lenses: two side by side along the top, the telephoto below the outer
+    // one.
     val gw = bw - 4.4f
     val gh = bh - 4.4f
-    parts += Block(PartKind.LENS, cx, cy, face + (0.2f - 0.12f) / 2f, gw, gh, 0.32f, Corner.round(radius - 2.2f), 0.08f)
+    parts +=
+      Block(
+        PartKind.LENS,
+        cx,
+        cy,
+        face + (0.2f - 0.12f) / 2f,
+        gw,
+        gh,
+        0.32f,
+        Corner.round(radius - 2.2f),
+        0.08f,
+      )
     val glass = face - 0.12f
     val ring = 8.6f
     val dx = gw / 2f - ring / 2f - 1f
@@ -974,13 +1216,23 @@ internal object Table {
     return Bump(cx, cy, bw, bh, Corner.round(radius), height) to parts
   }
 
-  /** The two-screen book: two 1350x1800 screens with an 84 px hinge between them, turning to 360. */
+  /**
+   * The two-screen book: two 1350x1800 screens with an 84 px hinge between them, turning to 360.
+   */
   private fun surfaceDuo(): Body {
     val w = 186.9f
     val h = 145.2f
     val t = 4.8f
     val inner =
-      Screen(Display.INNER, Face.FRONT, 2784 to 1800, 401f, shape = Shape.RECTANGLE, cornerRadius = 1f, publishedDiagonal = 8.1f)
+      Screen(
+        Display.INNER,
+        Face.FRONT,
+        2784 to 1800,
+        401f,
+        shape = Shape.RECTANGLE,
+        cornerRadius = 1f,
+        publishedDiagonal = 8.1f,
+      )
     val b =
       book(
         "surface_duo",
@@ -995,16 +1247,37 @@ internal object Table {
         null,
         HingeSpec(true, 0f, 360f, 84),
       )
-    fun key(name: String, at: Float, length: Float) = Button(name, Side.RIGHT, at, length, 0.35f, 2f)
+    fun key(name: String, at: Float, length: Float) =
+      Button(name, Side.RIGHT, at, length, 0.35f, 2f)
     // The USB-C port in the right half's bottom edge, and its one camera in the right half's top
     // bezel on the inside, a lens in a dark ring.
     fun camera(kind: PartKind, d: Float, proud: Float) =
-      Block(kind, w / 2f - 12f, h / 2f - 7.5f, t / 2f + (proud - 0.2f) / 2f, d, d, proud + 0.2f, Corner.round(d / 2f), 0.05f)
+      Block(
+        kind,
+        w / 2f - 12f,
+        h / 2f - 7.5f,
+        t / 2f + (proud - 0.2f) / 2f,
+        d,
+        d,
+        proud + 0.2f,
+        Corner.round(d / 2f),
+        0.05f,
+      )
     return b.copy(
       buttons = listOf(key("power", h / 2f - 30f, 12f), key("volume", h / 2f - 52f, 20f)),
       extras =
         listOf(
-          Block(PartKind.TRIM, w / 4f, -h / 2f + 0.2f, 0f, 8.4f, 0.8f, 2.2f, Corner.round(0.3f), 0.05f),
+          Block(
+            PartKind.TRIM,
+            w / 4f,
+            -h / 2f + 0.2f,
+            0f,
+            8.4f,
+            0.8f,
+            2.2f,
+            Corner.round(0.3f),
+            0.05f,
+          ),
           camera(PartKind.LENS_RING, 3.6f, 0.06f),
           camera(PartKind.CAMERA, 2.4f, 0.1f),
         ),
@@ -1031,14 +1304,23 @@ internal object Table {
     val t = 5.6f
     val bevel = 1f
     val innerScreen =
-      Screen(Display.INNER, Face.FRONT, inner, ppi, shape = shape, cornerRadius = if (shape == Shape.ROUNDED) 4f else 0f)
+      Screen(
+        Display.INNER,
+        Face.FRONT,
+        inner,
+        ppi,
+        shape = shape,
+        cornerRadius = if (shape == Shape.ROUNDED) 4f else 0f,
+      )
     val iw = innerScreen.width
     val ih = innerScreen.height
-    fun outerScreen(cx: Float, cy: Float) =
-      outer?.let { Screen(Display.OUTER, Face.BACK, it, ppi, cx, cy, Shape.ROUNDED, 4f) }
+    fun outerScreen(cx: Float, cy: Float) = outer?.let {
+      Screen(Display.OUTER, Face.BACK, it, ppi, cx, cy, Shape.ROUNDED, 4f)
+    }
     val outerSize = outerScreen(0f, 0f)?.let { it.width to it.height }
     val corner = Corner(7f, exponent)
-    fun key(name: String, s: Side, at: Float, length: Float) = Button(name, s, at, length, 0.4f, 2.4f)
+    fun key(name: String, s: Side, at: Float, length: Float) =
+      Button(name, s, at, length, 0.4f, 2.4f)
     if (!hinge.vertical) {
       // A flip: the screen's top half is the lid, with the cover screen and the camera on its back.
       val panel = outerSize?.let { max(ih / 2f + top, it.second + 2f * top) } ?: (ih / 2f + top)
@@ -1046,7 +1328,20 @@ internal object Table {
       val h = 2f * panel
       val row = panel - top - (outerSize?.second ?: 12f) / 2f
       val o = outerScreen(-w / 2f + side + (outerSize?.first ?: 0f) / 2f, row)
-      val b = book(id, name, platform, note, false, floatArrayOf(w, h, t), corner, bevel, innerScreen, o, hinge)
+      val b =
+        book(
+          id,
+          name,
+          platform,
+          note,
+          false,
+          floatArrayOf(w, h, t),
+          corner,
+          bevel,
+          innerScreen,
+          o,
+          hinge,
+        )
       val free = w - 2f * side - (outerSize?.let { it.first + 2f } ?: 0f)
       val bump =
         if (free >= 8f) {
@@ -1055,20 +1350,46 @@ internal object Table {
         } else null
       return b.copy(
         bump = bump,
-        buttons = fitting(listOf(key("power", Side.RIGHT, 0.3f * h, 12f), key("volume", Side.RIGHT, 0.1f * h, 20f)), w, h, corner),
+        buttons =
+          fitting(
+            listOf(
+              key("power", Side.RIGHT, 0.3f * h, 12f),
+              key("volume", Side.RIGHT, 0.1f * h, 20f),
+            ),
+            w,
+            h,
+            corner,
+          ),
       )
     }
     val panel = outerSize?.let { max(iw / 2f + side, it.first + 2f * side) } ?: (iw / 2f + side)
     val h = max(ih, outerSize?.second ?: 0f) + 2f * top
     val b =
-      book(id, name, platform, note, false, floatArrayOf(2f * panel, h, t), corner, bevel, innerScreen, outerScreen(-panel / 2f, 0f), hinge)
+      book(
+        id,
+        name,
+        platform,
+        note,
+        false,
+        floatArrayOf(2f * panel, h, t),
+        corner,
+        bevel,
+        innerScreen,
+        outerScreen(-panel / 2f, 0f),
+        hinge,
+      )
     val bump =
-      if (panel - 10f >= 4f && h >= 24f) Bump(panel / 2f, h / 2f - 10f, panel - 10f, 12f, Corner(6f, 2f), 1.6f) else null
+      if (panel - 10f >= 4f && h >= 24f)
+        Bump(panel / 2f, h / 2f - 10f, panel - 10f, 12f, Corner(6f, 2f), 1.6f)
+      else null
     return b.copy(
       bump = bump,
       buttons =
         fitting(
-          listOf(key("power", Side.RIGHT, h / 2f - 0.2f * h, 12f), key("volume", Side.RIGHT, h / 2f - 0.4f * h, 20f)),
+          listOf(
+            key("power", Side.RIGHT, h / 2f - 0.2f * h, 12f),
+            key("volume", Side.RIGHT, h / 2f - 0.4f * h, 20f),
+          ),
           2f * panel,
           h,
           corner,
@@ -1148,7 +1469,8 @@ internal object Table {
     val f = folded?.let { "-folded-${it.first}x${it.second}" } ?: ""
     val hg =
       if (hinge == HingeSpec()) ""
-      else "-${if (hinge.vertical) "vertical" else "horizontal"}-hinge-${hinge.min}-${hinge.max}-gap${hinge.gapPx}"
+      else
+        "-${if (hinge.vertical) "vertical" else "horizontal"}-hinge-${hinge.min}-${hinge.max}-gap${hinge.gapPx}"
     return "$p-${ff.name.lowercase()}-${w}x$h-$dpi-${shape.name.lowercase()}$f$hg"
   }
 
@@ -1163,8 +1485,8 @@ internal object Table {
     val shape: Shape,
   ) {
     /**
-     * The main screen on the front face, centred: a round screen's corners are its radius, a rounded
-     * one's [radius], a rectangle's square.
+     * The main screen on the front face, centred: a round screen's corners are its radius, a
+     * rounded one's [radius], a rectangle's square.
      */
     fun screen(radius: Float): Screen {
       val s = Screen(Display.MAIN, Face.FRONT, px, ppi, shape = shape)
@@ -1174,12 +1496,14 @@ internal object Table {
             Shape.ROUND -> min(s.width, s.height) / 2f
             Shape.ROUNDED -> radius
             Shape.RECTANGLE -> 0f
-          }
+          },
       )
     }
   }
 
-  /** A body for a screen with no published dimensions: the screen at [ppi] inside generic bezels. */
+  /**
+   * A body for a screen with no published dimensions: the screen at [ppi] inside generic bezels.
+   */
   fun generic(
     platform: Platform,
     ff: FormFactor,
@@ -1195,7 +1519,8 @@ internal object Table {
     val name = "Generic $label ${ff.name.lowercase()} (${w}x$h)"
     val spec = Spec(id, name, platform, ff, w to h, ppi, shape)
     return when (ff) {
-      FormFactor.FOLDABLE -> genericBook(id, name, platform, GENERIC, w to h, folded, ppi, shape, hinge, 2f)
+      FormFactor.FOLDABLE ->
+        genericBook(id, name, platform, GENERIC, w to h, folded, ppi, shape, hinge, 2f)
       FormFactor.PHONE,
       FormFactor.TABLET -> genericSlab(spec)
       FormFactor.WATCH -> Watches.generic(spec)
@@ -1225,11 +1550,14 @@ internal object Table {
       corner = Corner.round(d / 2f)
     } else {
       // Continuous corners round a rounded screen; a square-cornered one keeps plain ones.
-      corner = if (g.shape == Shape.ROUNDED) Corner.continuous(radius + bezel) else Corner.round(2f + bezel)
+      corner =
+        if (g.shape == Shape.ROUNDED) Corner.continuous(radius + bezel)
+        else Corner.round(2f + bezel)
       size = floatArrayOf(sw + 2f * bezel, sh + 2f * bezel, t)
     }
     val (w, h, _) = size
-    fun key(name: String, side: Side, at: Float, length: Float) = Button(name, side, at, length, 0.4f, 2.5f)
+    fun key(name: String, side: Side, at: Float, length: Float) =
+      Button(name, side, at, length, 0.4f, 2.5f)
     var bump: Bump?
     var extras: List<Block>
     val keys: List<Button>
@@ -1237,10 +1565,18 @@ internal object Table {
       val cx = w / 2f - 12f
       val cy = h / 2f - 12f
       bump = Bump(cx, cy, 11f, 11f, Corner.round(5.5f), 0.6f)
-      keys = listOf(key("power", Side.TOP, -w / 2f + 30f, 14f), key("volume", Side.TOP, w / 2f - 40f, 25f))
+      keys =
+        listOf(
+          key("power", Side.TOP, -w / 2f + 30f, 14f),
+          key("volume", Side.TOP, w / 2f - 40f, 25f),
+        )
       extras = listOf(Block.onBack(PartKind.CAMERA, cx, cy, -t / 2f - 0.6f, 8.2f, 0.1f, 0.3f))
     } else {
-      keys = listOf(key("power", Side.RIGHT, 0.21f * h, 10.5f), key("volume", Side.RIGHT, 0.05f * h, 21f))
+      keys =
+        listOf(
+          key("power", Side.RIGHT, 0.21f * h, 10.5f),
+          key("volume", Side.RIGHT, 0.05f * h, 21f),
+        )
       if (w >= 56f && h >= 90f) {
         // An Android phone wears a Pixel's visor; any other a generic bar.
         val (b, x) =
@@ -1300,7 +1636,10 @@ internal object Table {
     val gh = bh - 4.6f
     val gw = bw - 4.6f
     val glass = top - 0.15f
-    val parts = mutableListOf(Block(PartKind.LENS, 0f, cy, top + 0.15f, gw, gh, 0.6f, Corner.round(gh / 2f), 0.1f))
+    val parts =
+      mutableListOf(
+        Block(PartKind.LENS, 0f, cy, top + 0.15f, gw, gh, 0.6f, Corner.round(gh / 2f), 0.1f),
+      )
     val first = gw / 2f - gh / 2f - 0.6f
     for (i in 0 until lenses) {
       parts += Block.onBack(PartKind.CAMERA, first - i * pitch, cy, glass, d, 0.08f, 0.2f)

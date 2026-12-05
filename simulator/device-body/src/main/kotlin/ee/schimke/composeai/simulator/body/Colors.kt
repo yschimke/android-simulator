@@ -14,7 +14,8 @@ object Colors {
   private fun rgb(r: Float, g: Float, b: Float) = Rgb(r, g, b)
 
   /** One metal for the band and the back (an aluminum unibody). */
-  private fun solid(name: String, metal: Surface, color: Rgb) = way(name, metal, color, metal, color)
+  private fun solid(name: String, metal: Surface, color: Rgb) =
+    way(name, metal, color, metal, color)
 
   /** A watch case: [solid] under a crystal that curves down to the case. */
   private fun case(name: String, metal: Surface, color: Rgb) =
@@ -23,19 +24,67 @@ object Colors {
   /** Pixel 9: a satin aluminum frame and a polished glass back, each in the color. */
   val PIXEL_9 =
     listOf(
-      way("Porcelain", Surface.ALUMINUM, rgb(0.70f, 0.66f, 0.58f), Surface.GLASS, rgb(0.80f, 0.76f, 0.67f)),
-      way("Obsidian", Surface.ALUMINUM, rgb(0.075f, 0.076f, 0.082f), Surface.GLASS, rgb(0.008f, 0.0085f, 0.010f)),
-      way("Wintergreen", Surface.ALUMINUM, rgb(0.48f, 0.58f, 0.48f), Surface.GLASS, rgb(0.56f, 0.69f, 0.54f)),
-      way("Peony", Surface.ALUMINUM, rgb(0.78f, 0.36f, 0.48f), Surface.GLASS, rgb(0.88f, 0.42f, 0.56f)),
+      way(
+        "Porcelain",
+        Surface.ALUMINUM,
+        rgb(0.70f, 0.66f, 0.58f),
+        Surface.GLASS,
+        rgb(0.80f, 0.76f, 0.67f),
+      ),
+      way(
+        "Obsidian",
+        Surface.ALUMINUM,
+        rgb(0.075f, 0.076f, 0.082f),
+        Surface.GLASS,
+        rgb(0.008f, 0.0085f, 0.010f),
+      ),
+      way(
+        "Wintergreen",
+        Surface.ALUMINUM,
+        rgb(0.48f, 0.58f, 0.48f),
+        Surface.GLASS,
+        rgb(0.56f, 0.69f, 0.54f),
+      ),
+      way(
+        "Peony",
+        Surface.ALUMINUM,
+        rgb(0.78f, 0.36f, 0.48f),
+        Surface.GLASS,
+        rgb(0.88f, 0.42f, 0.56f),
+      ),
     )
 
   /** Pixel 9 Pro: a polished aluminum frame and a matte glass back. */
   val PIXEL_9_PRO =
     listOf(
-      way("Hazel", Surface.POLISHED, rgb(0.34f, 0.37f, 0.32f), Surface.MATTE_GLASS, rgb(0.25f, 0.28f, 0.24f)),
-      way("Obsidian", Surface.POLISHED, rgb(0.11f, 0.11f, 0.115f), Surface.MATTE_GLASS, rgb(0.020f, 0.021f, 0.024f)),
-      way("Porcelain", Surface.POLISHED, rgb(0.74f, 0.70f, 0.62f), Surface.MATTE_GLASS, rgb(0.80f, 0.77f, 0.69f)),
-      way("Rose Quartz", Surface.POLISHED, rgb(0.78f, 0.55f, 0.50f), Surface.MATTE_GLASS, rgb(0.85f, 0.62f, 0.58f)),
+      way(
+        "Hazel",
+        Surface.POLISHED,
+        rgb(0.34f, 0.37f, 0.32f),
+        Surface.MATTE_GLASS,
+        rgb(0.25f, 0.28f, 0.24f),
+      ),
+      way(
+        "Obsidian",
+        Surface.POLISHED,
+        rgb(0.11f, 0.11f, 0.115f),
+        Surface.MATTE_GLASS,
+        rgb(0.020f, 0.021f, 0.024f),
+      ),
+      way(
+        "Porcelain",
+        Surface.POLISHED,
+        rgb(0.74f, 0.70f, 0.62f),
+        Surface.MATTE_GLASS,
+        rgb(0.80f, 0.77f, 0.69f),
+      ),
+      way(
+        "Rose Quartz",
+        Surface.POLISHED,
+        rgb(0.78f, 0.55f, 0.50f),
+        Surface.MATTE_GLASS,
+        rgb(0.85f, 0.62f, 0.58f),
+      ),
     )
 
   /** Pixel 9 Pro XL: the Pro's colors, Obsidian first. */
@@ -44,47 +93,138 @@ object Colors {
   /** Pixel 8: a satin aluminum frame and a glossy glass back. */
   val PIXEL_8 =
     listOf(
-      way("Obsidian", Surface.ALUMINUM, rgb(0.06f, 0.06f, 0.065f), Surface.GLASS, rgb(0.016f, 0.017f, 0.02f)),
-      way("Hazel", Surface.ALUMINUM, rgb(0.26f, 0.29f, 0.25f), Surface.GLASS, rgb(0.22f, 0.25f, 0.21f)),
-      way("Rose", Surface.ALUMINUM, rgb(0.80f, 0.58f, 0.52f), Surface.GLASS, rgb(0.86f, 0.64f, 0.58f)),
-      way("Mint", Surface.ALUMINUM, rgb(0.58f, 0.76f, 0.64f), Surface.GLASS, rgb(0.64f, 0.82f, 0.70f)),
+      way(
+        "Obsidian",
+        Surface.ALUMINUM,
+        rgb(0.06f, 0.06f, 0.065f),
+        Surface.GLASS,
+        rgb(0.016f, 0.017f, 0.02f),
+      ),
+      way(
+        "Hazel",
+        Surface.ALUMINUM,
+        rgb(0.26f, 0.29f, 0.25f),
+        Surface.GLASS,
+        rgb(0.22f, 0.25f, 0.21f),
+      ),
+      way(
+        "Rose",
+        Surface.ALUMINUM,
+        rgb(0.80f, 0.58f, 0.52f),
+        Surface.GLASS,
+        rgb(0.86f, 0.64f, 0.58f),
+      ),
+      way(
+        "Mint",
+        Surface.ALUMINUM,
+        rgb(0.58f, 0.76f, 0.64f),
+        Surface.GLASS,
+        rgb(0.64f, 0.82f, 0.70f),
+      ),
     )
 
   /** Pixel 8 Pro: a polished aluminum frame and a matte glass back. */
   val PIXEL_8_PRO =
     listOf(
-      way("Porcelain", Surface.POLISHED, rgb(0.66f, 0.64f, 0.60f), Surface.MATTE_GLASS, rgb(0.70f, 0.67f, 0.61f)),
-      way("Obsidian", Surface.POLISHED, rgb(0.10f, 0.10f, 0.105f), Surface.MATTE_GLASS, rgb(0.018f, 0.019f, 0.022f)),
-      way("Bay", Surface.POLISHED, rgb(0.36f, 0.52f, 0.72f), Surface.MATTE_GLASS, rgb(0.42f, 0.58f, 0.80f)),
-      way("Mint", Surface.POLISHED, rgb(0.58f, 0.76f, 0.64f), Surface.MATTE_GLASS, rgb(0.64f, 0.82f, 0.70f)),
+      way(
+        "Porcelain",
+        Surface.POLISHED,
+        rgb(0.66f, 0.64f, 0.60f),
+        Surface.MATTE_GLASS,
+        rgb(0.70f, 0.67f, 0.61f),
+      ),
+      way(
+        "Obsidian",
+        Surface.POLISHED,
+        rgb(0.10f, 0.10f, 0.105f),
+        Surface.MATTE_GLASS,
+        rgb(0.018f, 0.019f, 0.022f),
+      ),
+      way(
+        "Bay",
+        Surface.POLISHED,
+        rgb(0.36f, 0.52f, 0.72f),
+        Surface.MATTE_GLASS,
+        rgb(0.42f, 0.58f, 0.80f),
+      ),
+      way(
+        "Mint",
+        Surface.POLISHED,
+        rgb(0.58f, 0.76f, 0.64f),
+        Surface.MATTE_GLASS,
+        rgb(0.64f, 0.82f, 0.70f),
+      ),
     )
 
   /** Pixel Fold: a polished aluminum frame and a matte glass back. */
   val PIXEL_FOLD =
     listOf(
-      way("Porcelain", Surface.POLISHED, rgb(0.66f, 0.64f, 0.60f), Surface.MATTE_GLASS, rgb(0.74f, 0.71f, 0.64f)),
-      way("Obsidian", Surface.POLISHED, rgb(0.10f, 0.10f, 0.105f), Surface.MATTE_GLASS, rgb(0.018f, 0.019f, 0.022f)),
+      way(
+        "Porcelain",
+        Surface.POLISHED,
+        rgb(0.66f, 0.64f, 0.60f),
+        Surface.MATTE_GLASS,
+        rgb(0.74f, 0.71f, 0.64f),
+      ),
+      way(
+        "Obsidian",
+        Surface.POLISHED,
+        rgb(0.10f, 0.10f, 0.105f),
+        Surface.MATTE_GLASS,
+        rgb(0.018f, 0.019f, 0.022f),
+      ),
     )
 
   /** Pixel 9 Pro Fold: a polished aluminum frame and a matte glass back. */
   val PIXEL_9_PRO_FOLD =
     listOf(
-      way("Porcelain", Surface.POLISHED, rgb(0.74f, 0.70f, 0.62f), Surface.MATTE_GLASS, rgb(0.80f, 0.77f, 0.69f)),
-      way("Obsidian", Surface.POLISHED, rgb(0.11f, 0.11f, 0.115f), Surface.MATTE_GLASS, rgb(0.010f, 0.011f, 0.013f)),
+      way(
+        "Porcelain",
+        Surface.POLISHED,
+        rgb(0.74f, 0.70f, 0.62f),
+        Surface.MATTE_GLASS,
+        rgb(0.80f, 0.77f, 0.69f),
+      ),
+      way(
+        "Obsidian",
+        Surface.POLISHED,
+        rgb(0.11f, 0.11f, 0.115f),
+        Surface.MATTE_GLASS,
+        rgb(0.010f, 0.011f, 0.013f),
+      ),
     )
 
   /** Pixel Tablet: one aluminum shell under a matte nano-ceramic coating, frame and back alike. */
   val PIXEL_TABLET =
     listOf(
-      way("Porcelain", Surface.MATTE_GLASS, rgb(0.72f, 0.69f, 0.62f), Surface.MATTE_GLASS, rgb(0.74f, 0.71f, 0.64f)),
-      way("Hazel", Surface.MATTE_GLASS, rgb(0.22f, 0.25f, 0.22f), Surface.MATTE_GLASS, rgb(0.23f, 0.26f, 0.23f)),
-      way("Rose", Surface.MATTE_GLASS, rgb(0.80f, 0.60f, 0.55f), Surface.MATTE_GLASS, rgb(0.82f, 0.62f, 0.57f)),
+      way(
+        "Porcelain",
+        Surface.MATTE_GLASS,
+        rgb(0.72f, 0.69f, 0.62f),
+        Surface.MATTE_GLASS,
+        rgb(0.74f, 0.71f, 0.64f),
+      ),
+      way(
+        "Hazel",
+        Surface.MATTE_GLASS,
+        rgb(0.22f, 0.25f, 0.22f),
+        Surface.MATTE_GLASS,
+        rgb(0.23f, 0.26f, 0.23f),
+      ),
+      way(
+        "Rose",
+        Surface.MATTE_GLASS,
+        rgb(0.80f, 0.60f, 0.55f),
+        Surface.MATTE_GLASS,
+        rgb(0.82f, 0.62f, 0.57f),
+      ),
     )
 
   private val JET_BLACK = case("Jet Black", Surface.POLISHED, rgb(0.012f, 0.012f, 0.014f))
   private val ROSE_GOLD = case("Rose Gold", Surface.ALUMINUM, rgb(0.78f, 0.56f, 0.48f))
   private val WATCH_SILVER = case("Silver", Surface.ALUMINUM, rgb(0.70f, 0.70f, 0.71f))
-  private val NATURAL_TITANIUM = case("Natural Titanium", Surface.POLISHED, rgb(0.58f, 0.56f, 0.52f))
+  private val NATURAL_TITANIUM =
+    case("Natural Titanium", Surface.POLISHED, rgb(0.58f, 0.56f, 0.52f))
   private val GOLD_TITANIUM = case("Gold Titanium", Surface.POLISHED, rgb(0.72f, 0.56f, 0.34f))
   private val SLATE_TITANIUM = case("Slate Titanium", Surface.POLISHED, rgb(0.13f, 0.13f, 0.14f))
   private val STARLIGHT = case("Starlight", Surface.ALUMINUM, rgb(0.70f, 0.67f, 0.61f))
@@ -132,7 +272,11 @@ object Colors {
 
   /** A round Wear OS watch the size of a Pixel Watch 3 (45mm): its aluminum cases. */
   val PIXEL_WATCH_45 =
-    listOf(POLISHED_SILVER, MATTE_BLACK, case("Matte Hazel", Surface.ALUMINUM, rgb(0.22f, 0.25f, 0.22f)))
+    listOf(
+      POLISHED_SILVER,
+      MATTE_BLACK,
+      case("Matte Hazel", Surface.ALUMINUM, rgb(0.22f, 0.25f, 0.22f)),
+    )
 
   /** A square Wear OS watch: polished silver or matte black aluminum. */
   val WEAR_SQUARE = listOf(POLISHED_SILVER, MATTE_BLACK)
@@ -144,7 +288,8 @@ object Colors {
   private val IPAD_PURPLE = solid("Purple", Surface.ALUMINUM, rgb(0.50f, 0.45f, 0.58f))
 
   /** iPad Pro (M4): Space Black and Silver. */
-  val IPAD_PRO = listOf(solid("Space Black", Surface.ALUMINUM, rgb(0.055f, 0.055f, 0.06f)), IPAD_SILVER)
+  val IPAD_PRO =
+    listOf(solid("Space Black", Surface.ALUMINUM, rgb(0.055f, 0.055f, 0.06f)), IPAD_SILVER)
 
   /** iPad Pro 13-inch (M4): Silver first. */
   val IPAD_PRO_13 = listOf(IPAD_PRO[1], IPAD_PRO[0])
@@ -175,7 +320,15 @@ object Colors {
 
   /** Surface Duo: Glacier, white glass on both outer faces round a white band. */
   val SURFACE_DUO =
-    listOf(way("Glacier", Surface.PLASTIC, rgb(0.74f, 0.74f, 0.74f), Surface.GLASS, rgb(0.80f, 0.80f, 0.80f)))
+    listOf(
+      way(
+        "Glacier",
+        Surface.PLASTIC,
+        rgb(0.74f, 0.74f, 0.74f),
+        Surface.GLASS,
+        rgb(0.80f, 0.80f, 0.80f),
+      ),
+    )
 
   /** iPhone Duo (a simulator device type): an aluminum unibody in the iPhone 17 Pro's colors. */
   val IPHONE_DUO =

@@ -72,8 +72,9 @@ class Mesh(val parts: List<MeshPart>) {
   fun parts(role: Role): List<MeshPart> = parts.filter { it.role == role }
 
   /** The screen part showing [display], if the body has one. */
-  fun screen(display: Display = Display.MAIN): MeshPart? =
-    parts.firstOrNull { it.role == Role.SCREEN && it.display == display }
+  fun screen(display: Display = Display.MAIN): MeshPart? = parts.firstOrNull {
+    it.role == Role.SCREEN && it.display == display
+  }
 }
 
 /**
@@ -95,23 +96,35 @@ object Bodies {
   /** Every row of the table: phones, tablets, watches, foldables, TVs and the reference screens. */
   fun all(): List<Body> = Table.rows
 
-  /** The row named [name]: its name, its id or one of its aliases (case is ignored if no exact match). */
+  /**
+   * The row named [name]: its name, its id or one of its aliases (case is ignored if no exact
+   * match).
+   */
   fun named(name: String): Body? =
     all().firstOrNull { it.name == name || it.id == name || name in it.aliases }
       ?: all().firstOrNull {
-        it.name.equals(name, true) || it.id.equals(name, true) || it.aliases.any { a -> a.equals(name, true) }
+        it.name.equals(name, true) ||
+          it.id.equals(name, true) ||
+          it.aliases.any { a -> a.equals(name, true) }
       }
 
   /**
    * The table row whose screen matches widthPx x heightPx (either orientation, small tolerance) for
-   * the form factor, else a generic body built round that screen at dpi. round = a round watch face.
+   * the form factor, else a generic body built round that screen at dpi. round = a round watch
+   * face.
    *
-   * A row matched the other way round keeps its natural orientation: [quarterTurns] says how to turn
-   * it. A generic body is built in the screen's own orientation, so a landscape screen gets a
+   * A row matched the other way round keeps its natural orientation: [quarterTurns] says how to
+   * turn it. A generic body is built in the screen's own orientation, so a landscape screen gets a
    * landscape body. A screen too small or too large to draw at [dpi] is drawn at
    * [MIN_SCREEN_MM]..[MAX_SCREEN_MM] instead, at its own aspect.
    */
-  fun forScreen(widthPx: Int, heightPx: Int, dpi: Int, formFactor: FormFactor, round: Boolean = false): Body {
+  fun forScreen(
+    widthPx: Int,
+    heightPx: Int,
+    dpi: Int,
+    formFactor: FormFactor,
+    round: Boolean = false,
+  ): Body {
     val w = max(1, widthPx)
     val h = max(1, heightPx)
     row(w, h, formFactor, round)?.let {
@@ -129,7 +142,8 @@ object Bodies {
         formFactor == FormFactor.WATCH -> Shape.RECTANGLE
         else -> Table.referenceShape(Platform.ANDROID, formFactor)
       }
-    val id = Table.genericId(Platform.ANDROID, formFactor, w, h, ppi, shape, null, Table.HingeSpec())
+    val id =
+      Table.genericId(Platform.ANDROID, formFactor, w, h, ppi, shape, null, Table.HingeSpec())
     synchronized(generics) {
       return generics.getOrPut(id) {
         Table.generic(Platform.ANDROID, formFactor, w, h, ppi, shape, null, Table.HingeSpec())
@@ -137,18 +151,26 @@ object Bodies {
     }
   }
 
-  /** The row of [formFactor] showing a [w] by [h] screen: exact first, then within the tolerance. */
+  /**
+   * The row of [formFactor] showing a [w] by [h] screen: exact first, then within the tolerance.
+   */
   private fun row(w: Int, h: Int, formFactor: FormFactor, round: Boolean): Body? {
     val candidates =
       all().filter {
-        it.formFactor == formFactor && (formFactor != FormFactor.WATCH || (it.screen.round == round))
+        it.formFactor == formFactor &&
+          (formFactor != FormFactor.WATCH || (it.screen.round == round))
       }
-    candidates.firstOrNull { it.screenPx == (w to h) || it.screenPx == (h to w) }?.let {
-      return it
-    }
+    candidates
+      .firstOrNull { it.screenPx == (w to h) || it.screenPx == (h to w) }
+      ?.let {
+        return it
+      }
     fun off(b: Body): Int {
       val (bw, bh) = b.screenPx
-      return min(max(kotlin.math.abs(bw - w), kotlin.math.abs(bh - h)), max(kotlin.math.abs(bh - w), kotlin.math.abs(bw - h)))
+      return min(
+        max(kotlin.math.abs(bw - w), kotlin.math.abs(bh - h)),
+        max(kotlin.math.abs(bh - w), kotlin.math.abs(bw - h)),
+      )
     }
     return candidates.filter { off(it) <= SCREEN_TOLERANCE_PX }.minByOrNull(::off)
   }
@@ -193,17 +215,21 @@ object Bodies {
       }
     }
     // One part per display: a foldable's inner screen, a half on each panel, is joined into one.
-    val joined =
-      out.map { p ->
-        if (p.role == Role.SCREEN) {
-          val list = screens.getValue(p.display ?: Display.MAIN)
-          if (list.size == 1) p else join(list)
-        } else p
-      }
+    val joined = out.map { p ->
+      if (p.role == Role.SCREEN) {
+        val list = screens.getValue(p.display ?: Display.MAIN)
+        if (list.size == 1) p else join(list)
+      } else p
+    }
     return Mesh(joined)
   }
 
-  private fun extract(b: MeshBuilder, raw: MeshBuilder.RawPart, m: FloatArray?, finish: Finish): MeshPart {
+  private fun extract(
+    b: MeshBuilder,
+    raw: MeshBuilder.RawPart,
+    m: FloatArray?,
+    finish: Finish,
+  ): MeshPart {
     val remap = HashMap<Int, Int>()
     val order = ArrayList<Int>()
     val indices = IntArray(raw.count)
@@ -235,7 +261,12 @@ object Bodies {
           positions[3 * i + k] = m[k] * px + m[4 + k] * py + m[8 + k] * pz + m[12 + k]
           normals[3 * i + k] = m[k] * nx + m[4 + k] * ny + m[8 + k] * nz
         }
-        val l = sqrt(normals[3 * i] * normals[3 * i] + normals[3 * i + 1] * normals[3 * i + 1] + normals[3 * i + 2] * normals[3 * i + 2])
+        val l =
+          sqrt(
+            normals[3 * i] * normals[3 * i] +
+              normals[3 * i + 1] * normals[3 * i + 1] +
+              normals[3 * i + 2] * normals[3 * i + 2],
+          )
         for (k in 0..2) normals[3 * i + k] /= l
       }
       if (uvs != null) {
@@ -294,7 +325,8 @@ object Bodies {
 internal object Materials {
   class Look(val surface: Surface, val color: Rgb, val metallic: Float, val roughness: Float)
 
-  private fun of(surface: Surface, color: Rgb) = Look(surface, color, surface.metallic, surface.roughness)
+  private fun of(surface: Surface, color: Rgb) =
+    Look(surface, color, surface.metallic, surface.roughness)
 
   private val BLACK_GLASS = Look(Surface.GLASS, Rgb(0.003f, 0.003f, 0.004f), 0f, 0.03f)
 

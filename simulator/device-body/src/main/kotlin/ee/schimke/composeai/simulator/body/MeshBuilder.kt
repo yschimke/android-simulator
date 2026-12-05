@@ -53,7 +53,8 @@ internal class MeshBuilder {
     return vertexCount - 1
   }
 
-  private fun pos(i: Int) = floatArrayOf(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2])
+  private fun pos(i: Int) =
+    floatArrayOf(positions[3 * i], positions[3 * i + 1], positions[3 * i + 2])
 
   /** A triangle, unless it has no area (where an outline repeats a point). */
   fun tri(a: Int, b: Int, c: Int) {
@@ -78,7 +79,8 @@ internal class MeshBuilder {
   fun mark(): Int = indices.size
 
   fun cut(kind: PartKind, display: Display?, panel: Int, first: Int, end: Int, vertices: Int) {
-    if (end > first) parts += RawPart(kind, display, panel, first, end - first, vertices, vertexCount - vertices)
+    if (end > first)
+      parts += RawPart(kind, display, panel, first, end - first, vertices, vertexCount - vertices)
   }
 
   fun part(kind: PartKind, panel: Int, display: Display? = null, build: () -> Unit) {
@@ -107,7 +109,8 @@ internal class MeshBuilder {
   ): IntArray {
     val limit = min(outline0.hx, outline0.hy)
     val bevel = max(min(min(bevel0, depth / 2f), limit - MIN_RADIUS), 0f)
-    val outline = outline0.copy(radii = FloatArray(4) { max(outline0.radii[it], bevel + MIN_RADIUS) })
+    val outline =
+      outline0.copy(radii = FloatArray(4) { max(outline0.radii[it], bevel + MIN_RADIUS) })
     val ringLen = STEPS.points
     val bevelSteps = STEPS.bevel
     // Each ring: inset, z, and how much of its normal points out (xy) and along z.
@@ -195,7 +198,13 @@ internal class MeshBuilder {
         }
       }
     } else {
-      val c = vertex(frame.point(outline.cx, outline.cy, z), normal, outline.u(outline.cx), outline.v(outline.cy))
+      val c =
+        vertex(
+          frame.point(outline.cx, outline.cy, z),
+          normal,
+          outline.u(outline.cx),
+          outline.v(outline.cy),
+        )
       for (i in 0 until ringLen) {
         if (front) tri(c, o(i), o(i + 1)) else tri(c, o(i + 1), o(i))
       }
@@ -206,7 +215,13 @@ internal class MeshBuilder {
    * A flat face over [outline] at local [z], facing local +z ([front]) or -z, with uvs from [uv]
    * (given body positions).
    */
-  fun fill(frame: Frame, outline: RoundRect, z: Float, front: Boolean, uv: (FloatArray) -> FloatArray) {
+  fun fill(
+    frame: Frame,
+    outline: RoundRect,
+    z: Float,
+    front: Boolean,
+    uv: (FloatArray) -> FloatArray,
+  ) {
     val normal = frame.dir(0f, 0f, if (front) 1f else -1f)
     val center = frame.point(outline.cx, outline.cy, z)
     val cuv = uv(center)
@@ -234,9 +249,18 @@ internal class MeshBuilder {
       val cx = panel.centerX
       val cy = panel.centerY
       val frame = Frame.at(cx, cy, 0f)
-      val shell = RoundRect(0f, 0f, panel.width / 2f, panel.height / 2f, panel.radii.toFloatArray(), body.corner.exponent)
+      val shell =
+        RoundRect(
+          0f,
+          0f,
+          panel.width / 2f,
+          panel.height / 2f,
+          panel.radii.toFloatArray(),
+          body.corner.exponent,
+        )
       // The part of each face's screen on this panel, clear of the edges. A foldable's front screen
-      // runs to the hinge: right up to it for one flexible display, else stopping half the gap short.
+      // runs to the hinge: right up to it for one flexible display, else stopping half the gap
+      // short.
       val fold = body.fold
       val hingeSide = fold?.hingeSide(pi)
       val flexible = fold != null && fold.screenGap <= 0f
@@ -305,14 +329,23 @@ internal class MeshBuilder {
       val front = s.face == Face.FRONT
       val z = if (front) t / 2f + CUTOUT_LIFT else -t / 2f - CUTOUT_LIFT
       part(PartKind.CUTOUT, pi) {
-        fill(Frame.at(p.centerX, p.centerY, 0f), local, z, front) { q -> floatArrayOf(world.u(q[0]), world.v(q[1])) }
+        fill(Frame.at(p.centerX, p.centerY, 0f), local, z, front) { q ->
+          floatArrayOf(world.u(q[0]), world.v(q[1]))
+        }
       }
     }
     body.bump?.let { bump ->
       val pi = body.panelAt(bump.centerX, bump.centerY)
       val frame = Frame.back(bump.centerX, bump.centerY, -t / 2f + (EMBED - bump.proud) / 2f)
       val shape =
-        RoundRect(0f, 0f, bump.width / 2f, bump.height / 2f, FloatArray(4) { bump.corner.radius }, bump.corner.exponent)
+        RoundRect(
+          0f,
+          0f,
+          bump.width / 2f,
+          bump.height / 2f,
+          FloatArray(4) { bump.corner.radius },
+          bump.corner.exponent,
+        )
       val bevel = (0.3f * bump.proud).coerceIn(0.2f, 0.7f)
       part(PartKind.BUMP, pi) { slab(frame, shape, bump.proud + EMBED, bevel) }
     }
@@ -327,20 +360,32 @@ internal class MeshBuilder {
       val bevel: Float,
     )
     val keys =
-      body.buttons.map {
+      body.buttons
+        .map {
+          SideKey(
+            PartKind.BUTTON,
+            it.side,
+            it.at,
+            it.width,
+            it.length,
+            min(it.width, it.length) / 2f,
+            it.depth,
+            (0.5f * it.depth).coerceIn(0.05f, 0.2f),
+          )
+        }
+        .toMutableList()
+    body.crown?.let {
+      keys +=
         SideKey(
-          PartKind.BUTTON,
+          PartKind.CROWN,
           it.side,
           it.at,
-          it.width,
+          it.diameter,
+          it.diameter,
+          it.diameter / 2f,
           it.length,
-          min(it.width, it.length) / 2f,
-          it.depth,
-          (0.5f * it.depth).coerceIn(0.05f, 0.2f),
+          0.4f,
         )
-      }.toMutableList()
-    body.crown?.let {
-      keys += SideKey(PartKind.CROWN, it.side, it.at, it.diameter, it.diameter, it.diameter / 2f, it.length, 0.4f)
     }
     for (k in keys) {
       val (ox, oy) =
@@ -353,12 +398,27 @@ internal class MeshBuilder {
       val pi = body.panelAt(ox, oy)
       val p = panels[pi]
       val outline =
-        RoundRect(p.centerX, p.centerY, p.width / 2f, p.height / 2f, p.radii.toFloatArray(), body.corner.exponent)
-      // Where the band's outline is at the key's middle, and how far it falls away by the key's ends
+        RoundRect(
+          p.centerX,
+          p.centerY,
+          p.width / 2f,
+          p.height / 2f,
+          p.radii.toFloatArray(),
+          body.corner.exponent,
+        )
+      // Where the band's outline is at the key's middle, and how far it falls away by the key's
+      // ends
       // (a round case): the key is sunk that much deeper so its back stays inside.
       val edge = outline.edge(k.side, k.at)
       val sag =
-        max(edge - min(outline.edge(k.side, k.at - k.along / 2f), outline.edge(k.side, k.at + k.along / 2f)), 0f)
+        max(
+          edge -
+            min(
+              outline.edge(k.side, k.at - k.along / 2f),
+              outline.edge(k.side, k.at + k.along / 2f),
+            ),
+          0f,
+        )
       fun place(kind: PartKind, grow: Float, proud: Float, bevel: Float) {
         val depth = proud + EMBED + sag
         val mid = edge + (proud - EMBED - sag) / 2f
@@ -370,7 +430,14 @@ internal class MeshBuilder {
             Side.BOTTOM -> floatArrayOf(k.at, p.centerY - mid, 0f)
           }
         val shape =
-          RoundRect(0f, 0f, k.across / 2f + grow, k.along / 2f + grow, FloatArray(4) { k.radius + grow }, 2f)
+          RoundRect(
+            0f,
+            0f,
+            k.across / 2f + grow,
+            k.along / 2f + grow,
+            FloatArray(4) { k.radius + grow },
+            2f,
+          )
         part(kind, pi) { slab(Frame.side(k.side, origin), shape, depth, bevel) }
       }
       // The recess the key is machined into, a hair proud of the side so it shows round the key.
@@ -381,8 +448,17 @@ internal class MeshBuilder {
     for (x in body.extras) {
       val pi = body.panelAt(x.centerX, x.centerY)
       val shape =
-        RoundRect(0f, 0f, x.width / 2f, x.height / 2f, FloatArray(4) { x.corner.radius }, x.corner.exponent)
-      part(x.kind, pi) { slab(Frame.tilted(x.centerX, x.centerY, x.centerZ, x.tilt), shape, x.depth, x.bevel) }
+        RoundRect(
+          0f,
+          0f,
+          x.width / 2f,
+          x.height / 2f,
+          FloatArray(4) { x.corner.radius },
+          x.corner.exponent,
+        )
+      part(x.kind, pi) {
+        slab(Frame.tilted(x.centerX, x.centerY, x.centerZ, x.tilt), shape, x.depth, x.bevel)
+      }
     }
     return this
   }
@@ -392,7 +468,10 @@ internal class MeshBuilder {
     const val MIN_RADIUS = 0.3f
     /** How far a bump, button or crown sinks into the body, mm, so no seam shows where it sits. */
     const val EMBED = 0.3f
-    /** How much wider than its key a recess is on every side, mm, and how far it stands off the side. */
+    /**
+     * How much wider than its key a recess is on every side, mm, and how far it stands off the
+     * side.
+     */
     const val RECESS = 0.22f
     const val RECESS_LIFT = 0.03f
     /** How far a cutout floats off the screen it sits on, mm (draw it after the screen). */
@@ -407,7 +486,8 @@ internal class MeshBuilder {
 
     /**
      * The corner radius of the opening a screen is set into, mm, in a body whose outline's corner
-     * has [exponent]: a continuous corner reaches further along its edges than the circle it reads as.
+     * has [exponent]: a continuous corner reaches further along its edges than the circle it reads
+     * as.
      */
     fun openingRadius(s: Screen, exponent: Float): Float =
       when (s.shape) {
@@ -421,8 +501,8 @@ internal class MeshBuilder {
       if (exponent <= 2f) 1f else (1f - sqrt(0.5f)) / (1f - 0.5f.pow(1f / exponent))
 
     /**
-     * The part of screen [s] inside [bounds] (left, right, bottom, top), in body coordinates: its own
-     * corners where they fall inside, small corners where a hinge cuts it, and none on the side
+     * The part of screen [s] inside [bounds] (left, right, bottom, top), in body coordinates: its
+     * own corners where they fall inside, small corners where a hinge cuts it, and none on the side
      * [sharp] names where it is cut: there it meets the screen's other half.
      */
     fun screenPiece(body: Body, s: Screen, bounds: FloatArray, sharp: Side?): RoundRect? {
@@ -439,7 +519,13 @@ internal class MeshBuilder {
       val keepB = cb == b
       val keepT = ct == t
       fun corner(a: Boolean, c: Boolean) = if (a && c) radius else MIN_RADIUS
-      val radii = floatArrayOf(corner(keepR, keepT), corner(keepL, keepT), corner(keepL, keepB), corner(keepR, keepB))
+      val radii =
+        floatArrayOf(
+          corner(keepR, keepT),
+          corner(keepL, keepT),
+          corner(keepL, keepB),
+          corner(keepR, keepB),
+        )
       val cut =
         when (sharp) {
           Side.RIGHT -> !keepR
@@ -449,7 +535,14 @@ internal class MeshBuilder {
           null -> false
         }
       if (cut && sharp != null) for (k in sideQuadrants(sharp)) radii[k] = 0f
-      return RoundRect((cl + cr) / 2f, (cb + ct) / 2f, (cr - cl) / 2f, (ct - cb) / 2f, radii, exponent)
+      return RoundRect(
+        (cl + cr) / 2f,
+        (cb + ct) / 2f,
+        (cr - cl) / 2f,
+        (ct - cb) / 2f,
+        radii,
+        exponent,
+      )
     }
 
     /** The two corners (indices into [RoundRect.radii]) on a side. */
@@ -462,8 +555,8 @@ internal class MeshBuilder {
       }
 
     /**
-     * How square the front edge is at each outline point, 0 (rounded over) to 1 (square), for a slab
-     * whose front edge on [side] is flat: 1 along the side, easing to 0 round its two corners.
+     * How square the front edge is at each outline point, 0 (rounded over) to 1 (square), for a
+     * slab whose front edge on [side] is flat: 1 along the side, easing to 0 round its two corners.
      */
     private fun flatWeights(side: Side?): FloatArray {
       val w = FloatArray(STEPS.points)
@@ -492,7 +585,9 @@ internal class MeshBuilder {
   }
 }
 
-/** The meshing: points per rounded corner (ends included) and steps across each rounded-over edge. */
+/**
+ * The meshing: points per rounded corner (ends included) and steps across each rounded-over edge.
+ */
 internal class Steps(val corner: Int, val bevel: Int) {
   /** Points round an outline. */
   val points: Int
@@ -500,25 +595,42 @@ internal class Steps(val corner: Int, val bevel: Int) {
 }
 
 /** A local frame: an origin and a right-handed basis, local z the way the part extrudes. */
-internal class Frame(val origin: FloatArray, val ex: FloatArray, val ey: FloatArray, val ez: FloatArray) {
+internal class Frame(
+  val origin: FloatArray,
+  val ex: FloatArray,
+  val ey: FloatArray,
+  val ez: FloatArray,
+) {
   fun dir(x: Float, y: Float, z: Float) = FloatArray(3) { ex[it] * x + ey[it] * y + ez[it] * z }
 
-  fun point(x: Float, y: Float, z: Float) = FloatArray(3) { origin[it] + ex[it] * x + ey[it] * y + ez[it] * z }
+  fun point(x: Float, y: Float, z: Float) =
+    FloatArray(3) { origin[it] + ex[it] * x + ey[it] * y + ez[it] * z }
 
   companion object {
     fun at(x: Float, y: Float, z: Float) =
-      Frame(floatArrayOf(x, y, z), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, 1f, 0f), floatArrayOf(0f, 0f, 1f))
+      Frame(
+        floatArrayOf(x, y, z),
+        floatArrayOf(1f, 0f, 0f),
+        floatArrayOf(0f, 1f, 0f),
+        floatArrayOf(0f, 0f, 1f),
+      )
 
     /** As [at], leaning back about its x axis by [tilt] radians (local +y tips to -z). */
     fun tilted(x: Float, y: Float, z: Float, tilt: Float): Frame {
       if (tilt == 0f) return at(x, y, z)
       val s = sin(tilt)
       val c = cos(tilt)
-      return Frame(floatArrayOf(x, y, z), floatArrayOf(1f, 0f, 0f), floatArrayOf(0f, c, -s), floatArrayOf(0f, s, c))
+      return Frame(
+        floatArrayOf(x, y, z),
+        floatArrayOf(1f, 0f, 0f),
+        floatArrayOf(0f, c, -s),
+        floatArrayOf(0f, s, c),
+      )
     }
 
     /** Local z out of the back face. */
-    fun back(x: Float, y: Float, z: Float) = basis(floatArrayOf(x, y, z), floatArrayOf(0f, 1f, 0f), floatArrayOf(0f, 0f, -1f))
+    fun back(x: Float, y: Float, z: Float) =
+      basis(floatArrayOf(x, y, z), floatArrayOf(0f, 1f, 0f), floatArrayOf(0f, 0f, -1f))
 
     /** Local z out of a side, local y along it. */
     fun side(side: Side, origin: FloatArray) =
@@ -557,9 +669,9 @@ internal data class RoundRect(
   fun v(y: Float) = ((cy + hy) - y) / (2f * hy)
 
   /**
-   * The outline shrunk by [inset] about the same corner centres, counter-clockwise from the top-right
-   * corner's right end, each point with its outward normal. Corners that meet (a circle) repeat a
-   * point; the triangles that makes are dropped.
+   * The outline shrunk by [inset] about the same corner centres, counter-clockwise from the
+   * top-right corner's right end, each point with its outward normal. Corners that meet (a circle)
+   * repeat a point; the triangles that makes are dropped.
    */
   fun ring(inset: Float): Outline {
     val steps = MeshBuilder.STEPS
@@ -629,7 +741,13 @@ internal data class RoundRect(
 
   private companion object {
     /** The corners' quadrants, in the order [radii] lists them (counter-clockwise). */
-    val QUADRANTS = arrayOf(floatArrayOf(1f, 1f), floatArrayOf(-1f, 1f), floatArrayOf(-1f, -1f), floatArrayOf(1f, -1f))
+    val QUADRANTS =
+      arrayOf(
+        floatArrayOf(1f, 1f),
+        floatArrayOf(-1f, 1f),
+        floatArrayOf(-1f, -1f),
+        floatArrayOf(1f, -1f),
+      )
   }
 }
 

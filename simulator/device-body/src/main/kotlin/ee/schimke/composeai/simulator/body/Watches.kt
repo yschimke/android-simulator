@@ -52,8 +52,22 @@ internal object Watches {
 
   private val WATCHES =
     listOf(
-      Watch("Apple-Watch-Series-10-46mm", "Apple Watch Series 10 (46mm)", sz(39f, 46f, 9.7f), 416 to 496, 1220f, 12.5f),
-      Watch("Apple-Watch-Series-10-42mm", "Apple Watch Series 10 (42mm)", sz(36f, 42f, 9.7f), 374 to 446, 989f, 11.5f),
+      Watch(
+        "Apple-Watch-Series-10-46mm",
+        "Apple Watch Series 10 (46mm)",
+        sz(39f, 46f, 9.7f),
+        416 to 496,
+        1220f,
+        12.5f,
+      ),
+      Watch(
+        "Apple-Watch-Series-10-42mm",
+        "Apple Watch Series 10 (42mm)",
+        sz(36f, 42f, 9.7f),
+        374 to 446,
+        989f,
+        11.5f,
+      ),
       Watch(
         "Apple-Watch-Series-11-46mm",
         "Apple Watch Series 11 (46mm)",
@@ -141,7 +155,13 @@ internal object Watches {
     )
 
   /** An SDK Wear OS hardware profile: id, name, pixels, round, band width mm (an estimate). */
-  private class WearRow(val id: String, val name: String, val px: Pair<Int, Int>, val round: Boolean, val band: Float)
+  private class WearRow(
+    val id: String,
+    val name: String,
+    val px: Pair<Int, Int>,
+    val round: Boolean,
+    val band: Float,
+  )
 
   private val WEAR =
     listOf(
@@ -192,7 +212,8 @@ internal object Watches {
     // The side button lies nearly flush below the crown. An Ultra's crown and side button sit in a
     // guard that stands off the case's right side, and its Action button is on the left.
     val guard = if (p.action) 1.8f else 0f
-    val buttons = mutableListOf(Button("side", Side.RIGHT, -0.14f * h, 0.2f * h, guard + 0.25f, 0.34f * t))
+    val buttons =
+      mutableListOf(Button("side", Side.RIGHT, -0.14f * h, 0.2f * h, guard + 0.25f, 0.34f * t))
     if (p.action) buttons += Button("action", Side.LEFT, 0.02f * h, 0.27f * h, 0.5f, 0.3f * t)
     var body =
       Body.of(
@@ -231,15 +252,26 @@ internal object Watches {
       val crownLow = 0.16f * h - p.crown / 2f
       val buttonHigh = -0.14f * h + 0.1f * h
       extras +=
-        Block(PartKind.TRIM, w / 2f - 0.2f, (crownLow + buttonHigh) / 2f, 0f, 0.6f, 1f, 1f, Corner.round(0.3f), 0.1f)
+        Block(
+          PartKind.TRIM,
+          w / 2f - 0.2f,
+          (crownLow + buttonHigh) / 2f,
+          0f,
+          0.6f,
+          1f,
+          1f,
+          Corner.round(0.3f),
+          0.1f,
+        )
     }
     body = body.copy(extras = extras)
     return body.copy(extras = body.extras + speakerSlots(body))
   }
 
   /**
-   * An Apple Watch's back: the case's metal round the dark sensor crystal, the heart-rate sensors in
-   * a machined ring in its middle, and the two band-release buttons near the top and bottom edges.
+   * An Apple Watch's back: the case's metal round the dark sensor crystal, the heart-rate sensors
+   * in a machined ring in its middle, and the two band-release buttons near the top and bottom
+   * edges.
    */
   private fun appleBack(body: Body, dome: Float): List<Block> {
     val h = body.height
@@ -283,7 +315,17 @@ internal object Watches {
     proud: Float,
     sink: Float,
   ): Block =
-    Block(kind, x, y, z + (sink - proud) / 2f, w, h, proud + sink, Corner.round(min(w, h) / 2f), min(0.3f * proud, 0.1f))
+    Block(
+      kind,
+      x,
+      y,
+      z + (sink - proud) / 2f,
+      w,
+      h,
+      proud + sink,
+      Corner.round(min(w, h) / 2f),
+      min(0.3f * proud, 0.1f),
+    )
 
   /**
    * The speaker's two slots along the left side, on the side's straight and below an Action button
@@ -293,7 +335,8 @@ internal object Watches {
     val w = body.width
     val h = body.height
     val t = body.depth
-    val flat = if (body.corner.radius >= min(w, h) / 2f) 3.5f else max(h / 2f - body.corner.radius, 1.5f)
+    val flat =
+      if (body.corner.radius >= min(w, h) / 2f) 3.5f else max(h / 2f - body.corner.radius, 1.5f)
     val left = body.buttons.firstOrNull { it.side == Side.LEFT }
     val low = -flat + 0.5f
     val high = if (left != null) left.at - left.length / 2f - 1f else flat - 0.5f
@@ -340,7 +383,8 @@ internal object Watches {
     // Apple Watch bands by case height; a Wear OS band is about half the case's narrower side (an
     // estimate), 16 to 24 mm.
     val band =
-      if (g.platform == Platform.IOS) appleBand(h) else (min(w, h) * 0.5f).coerceIn(16f, 24f).roundToInt().toFloat()
+      if (g.platform == Platform.IOS) appleBand(h)
+      else (min(w, h) * 0.5f).coerceIn(16f, 24f).roundToInt().toFloat()
     return withBand(body, band)
   }
 
@@ -399,8 +443,8 @@ internal object Watches {
   }
 
   /**
-   * How far a case's outline stands in from its bounding box at a distance [x] from the centre line,
-   * at the top and bottom edges, mm (corners taken as circular arcs).
+   * How far a case's outline stands in from its bounding box at a distance [x] from the centre
+   * line, at the top and bottom edges, mm (corners taken as circular arcs).
    */
   fun edgeInset(w: Float, corner: Corner, x: Float): Float {
     val r = corner.radius
@@ -411,7 +455,8 @@ internal object Watches {
   }
 
   /** Puts the band's parts first among [body]'s extras. */
-  private fun withBand(body: Body, band: Float): Body = body.copy(extras = straps(body, band) + body.extras)
+  private fun withBand(body: Body, band: Float): Body =
+    body.copy(extras = straps(body, band) + body.extras)
 
   /**
    * The lugs and the band, above and below the case: for each end a lug that sinks into the case,
