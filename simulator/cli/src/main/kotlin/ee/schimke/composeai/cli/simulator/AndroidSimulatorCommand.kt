@@ -216,7 +216,11 @@ class AndroidSimulatorCommand(
       }
       exitProcess(
         ScenarioMatrix.run(cells, reportDir!!) { cell, dir ->
-          ScenarioMatrix.relaunch(ScenarioMatrix.childArgs(commandLine, dir), cell)
+          ScenarioMatrix.relaunch(
+            ScenarioMatrix.childArgs(commandLine, dir),
+            cell,
+            storeRoot = reportDir,
+          )
         },
       )
     }
@@ -225,6 +229,12 @@ class AndroidSimulatorCommand(
     val scenarioBrowser =
       browserMode(args.flagValue("--browser"), desktop = false, unattended = true)
     val scenarioPrologue = matrixCell?.let(ScenarioMatrix::prologue).orEmpty()
+    val scenarioStoreLocale = matrixCell?.values?.get("locale") ?: "en-US"
+    val scenarioStoreDevice =
+      matrixCell?.values?.get("device")
+        ?: args.flagValue("--device")
+        ?: args.flagValue("--form-factor")
+    val scenarioStoreOutBase = ScenarioMatrix.storeRoot() ?: reportDir
     // `--project <dir> --android-test`: the module's androidTest suite from what the compiler
     // wrote, over APKs converted once (ProjectTests). Built and compiled here, before anything
     // below needs the APKs.
@@ -1949,6 +1959,9 @@ class AndroidSimulatorCommand(
             verbose = verbose,
             browserMode = scenarioBrowser,
             prologue = scenarioPrologue,
+            storeLocale = scenarioStoreLocale,
+            storeDevice = scenarioStoreDevice,
+            storeOutBase = scenarioStoreOutBase,
           ) { input, output ->
             val supervisor =
               supervise(
@@ -2018,6 +2031,9 @@ class AndroidSimulatorCommand(
             browserMode = scenarioBrowser,
             prologue = scenarioPrologue,
             deviceAliases = { topologyAliases.get() },
+            storeLocale = scenarioStoreLocale,
+            storeDevice = scenarioStoreDevice,
+            storeOutBase = scenarioStoreOutBase,
           ) { input, output ->
             launchTopology(
               topology,
@@ -2109,6 +2125,9 @@ class AndroidSimulatorCommand(
           verbose = verbose,
           browserMode = scenarioBrowser,
           prologue = scenarioPrologue,
+          storeLocale = scenarioStoreLocale,
+          storeDevice = scenarioStoreDevice,
+          storeOutBase = scenarioStoreOutBase,
         ) { input, output ->
           // `--browser host`: the broker answers the `browser` command, and its events go to the
           // scenario with the simulator's.

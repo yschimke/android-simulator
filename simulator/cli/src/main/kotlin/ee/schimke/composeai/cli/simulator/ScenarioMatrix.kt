@@ -32,6 +32,9 @@ internal object ScenarioMatrix {
   /** The cell a matrix run's child launch is, as JSON: set by [run] for each launch. */
   const val CELL_ENV = "ANDROID_SIMULATOR_SCENARIO_CELL"
 
+  /** The matrix's root report directory, so every cell writes `storeShot`s to one store tree. */
+  const val STORE_ROOT_ENV = "ANDROID_SIMULATOR_STORE_ROOT"
+
   val AXES = listOf("device", "locale", "fontScale", "theme")
   private val THEMES = mapOf("light" to "+notnight", "dark" to "+night")
 
@@ -204,8 +207,12 @@ internal object ScenarioMatrix {
     return out + listOf("--report-dir", reportDir.absolutePath)
   }
 
+  /** The matrix's root report directory when running inside a child cell, or null. */
+  fun storeRoot(env: Map<String, String> = System.getenv()): File? =
+    env[STORE_ROOT_ENV]?.takeIf { it.isNotBlank() }?.let(::File)
+
   /** This CLI's JVM again, running `android-simulator` with [args]: a cell's launch. */
-  fun relaunch(args: List<String>, cell: Cell): Int {
+  fun relaunch(args: List<String>, cell: Cell, storeRoot: File? = null): Int {
     val java = ProcessHandle.current().info().command().orElse("java")
     val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
     val command =
@@ -216,7 +223,10 @@ internal object ScenarioMatrix {
     val process =
       ProcessBuilder(command)
         .inheritIO()
-        .also { it.environment()[CELL_ENV] = cell.toJson().toString() }
+        .also {
+          it.environment()[CELL_ENV] = cell.toJson().toString()
+          if (storeRoot != null) it.environment()[STORE_ROOT_ENV] = storeRoot.absolutePath
+        }
         .start()
     return process.waitFor()
   }

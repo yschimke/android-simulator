@@ -1584,7 +1584,8 @@ class SimulatorMcp(
           "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
           "{record?, clear?, exchange?, har?, netlog?} (the network inspector's exchanges); pcap " +
           "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
-          "(opens the window's tool). Phone system UI: statusBar; navigationBar {mode?: " +
+          "(opens the window's tool); localization {allowList?} (audits overflows, missing " +
+          "translations, hard-coded strings). Phone system UI: statusBar; navigationBar {mode?: " +
           "gesture|buttons|none}; lockScreen {op?: status|lock|unlock|pin, pin?}; keyboard {op?: " +
           "status|show|hide} (the soft keyboard); pip {op?: status|expand|close}. browser {url?, " +
           "answer?, cancel?, start?} (the pages the device's or host's browser opened); webview " +
@@ -1663,6 +1664,7 @@ class SimulatorMcp(
             "channel":{"type":"string","description":"dataLayer channel*: the channel token"},"errorCode":{"type":"integer"},"disassociate":{"type":"integer","description":"companion: an association id to remove"},
             "mute":{"type":"boolean","description":"audio: mute or unmute host speaker output"},"volume":{"type":"integer","description":"audio: set STREAM_MUSIC volume (0..maxVolume)"},"record":{"type":["string","boolean","null"],"description":"audio: WAV output path to start recording, or false to stop"},
             "error":{"type":"string"},"result":{"type":"integer"},"responseUrl":{"type":"string"},"requestTimeoutMs":{"type":"integer"},
+            "allowList":{"type":"array","items":{"type":"string"},"description":"localization: brand names or intentionally untranslated strings to allow"},
             "addCapability":{"type":"string"},"removeCapability":{"type":"string"},
             "state":{"anyOf":[{"type":"string","enum":["on","ambient","off","installed","none","outdated","disabled","invalid"]},{"type":"string"},{"type":"object"}],"description":"screen: on / ambient / off. playServices: installed / none / outdated / disabled / invalid. configure: a device state document (an object)."},"timeoutMs":{"type":"integer"},"alwaysOn":{"type":"boolean"},"burnIn":{"type":"boolean"},"lowBit":{"type":"boolean"}
           }}
@@ -1992,6 +1994,7 @@ class SimulatorMcp(
         "settings",
         "logcat",
         "findings",
+        "localization",
         "files",
         "content",
         "network",

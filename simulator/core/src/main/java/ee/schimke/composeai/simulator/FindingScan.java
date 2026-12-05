@@ -203,6 +203,7 @@ final class FindingScan {
     if (on.test("a11y.touch-target")) touchTargets(all, screen, hits);
     if (on.test("a11y.missing-label")) missingLabels(all, screen, hits);
     if (on.test("text.overlap")) overlaps(all, screen, hits);
+    if (on.test("text.overflow")) textOverflows(all, screen, hits);
     if (on.test("wear.round-clip") && screen.round) roundClip(top, screen, pixels, hits);
     if (on.test("e2e.under-system-bar")) systemBars(all, screen, hits);
     if (on.test("e2e.ime-covers-field")) ime(all, screen, hits);
@@ -388,6 +389,35 @@ final class FindingScan {
                 "medium",
                 evidence));
       }
+    }
+  }
+
+  private static void textOverflows(List<Node> all, Screen s, List<Hit> hits) {
+    for (Node n : all) {
+      if (n.text == null || !visible(n, s)) continue;
+      boolean ellipsized = n.has("ellipsized");
+      boolean clipped = n.has("clipped");
+      boolean overflow = n.has("textOverflow") || ellipsized || clipped;
+      if (!overflow) continue;
+      List<String> reasons = new ArrayList<>();
+      if (ellipsized) reasons.add("ellipsized");
+      if (clipped) reasons.add("clipped");
+      if (n.has("overflowWidth")) reasons.add("overflows width");
+      if (n.has("overflowHeight")) reasons.add("overflows height");
+      if (reasons.isEmpty()) reasons.add("overflows its bounds");
+      JSONObject ev = evidence(n);
+      try {
+        ev.put("reasons", new JSONArray(reasons));
+      } catch (org.json.JSONException e) {
+        throw new IllegalStateException(e);
+      }
+      hits.add(
+          new Hit(
+              "text.overflow",
+              subject(n),
+              name(n) + " " + String.join(", ", reasons),
+              "high",
+              ev));
     }
   }
 

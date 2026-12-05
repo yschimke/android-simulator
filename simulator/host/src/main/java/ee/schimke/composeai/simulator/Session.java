@@ -1125,6 +1125,8 @@ public final class Session {
         return logcat.command(c);
       case "findings":
         return findings.command(c);
+      case "localization":
+        return localization(c);
       case "files":
         checkPackage(c);
         return files.command(c);
@@ -2102,6 +2104,23 @@ public final class Session {
   private JSONObject qualifiers(String value) {
     display.qualifiers(value);
     return info();
+  }
+
+  private ResourceStrings resourceStrings;
+
+  private JSONObject localization(JSONObject c) throws JSONException {
+    if (resourceStrings == null) {
+      resourceStrings = ResourceStrings.fromApk(LocalizationAudit.apkFile(app));
+    }
+    java.util.Set<String> allowList = new java.util.HashSet<>();
+    JSONArray allow = c.optJSONArray("allowList");
+    if (allow != null) {
+      for (int i = 0; i < allow.length(); i++) {
+        String item = allow.optString(i, "");
+        if (!item.isEmpty()) allowList.add(item);
+      }
+    }
+    return LocalizationAudit.audit(app, snapshot(displays.target(c)), resourceStrings, allowList);
   }
 
   private static MotionEvent touch(long down, long time, int action, float x, float y) {

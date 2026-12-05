@@ -209,8 +209,10 @@ public final class SimulatorSandbox {
                 // Wear OS display offload stubs bundled in DeclarativeWatchFaceRuntime.
                 ShadowDisplayOffloadManager.class,
                 ShadowDisplayControlLock.class,
-                // Dynamic Material 3 system colors derived from the active watch face palette.
-                SimulatorShadowResources.class);
+                // Dynamic Material 3 system colors derived from the active watch face palette,
+                // and on-the-fly pseudolocales (en-XA, ar-XB) for string resources.
+                SimulatorShadowResources.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowTypedArray.class);
     // WebView on the host Chromium (WebViews), unless --webview none.
     for (String shadow : webViewShadows(System.getProperty(WebViewMode.PROPERTY))) {
       try {

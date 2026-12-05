@@ -123,7 +123,10 @@ final class Hierarchy {
             }
             if (!own) continue;
             Node node = view(root, 0);
-            if (node != null) windows.add(node);
+            if (node != null) {
+              markTextOverlaps(node);
+              windows.add(node);
+            }
           }
           return windows;
         });
@@ -143,7 +146,10 @@ final class Hierarchy {
         continue;
       }
       Node node = view(root, 0);
-      if (node != null) windows.add(node);
+      if (node != null) {
+        markTextOverlaps(node);
+        windows.add(node);
+      }
     }
     return windows;
   }
@@ -160,12 +166,16 @@ final class Hierarchy {
       android.graphics.Typeface face = text.getTypeface();
       node.bold = (face != null && face.isBold()) || text.getPaint().isFakeBoldText();
       node.textBounds = textBounds(text);
+      detectTextViewOverflow(text, node);
     }
     AccessibilityNodeProvider provider = view.getAccessibilityNodeProvider();
     if (provider != null) {
       AccessibilityNodeInfo host =
           provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID);
-      if (host != null) virtualChildren(view, provider, host, node, depth + 1, new HashSet<>());
+      if (host != null) {
+        java.util.Map<Integer, List<String>> composeOverflows = composeTextOverflows(view);
+        virtualChildren(view, provider, host, node, depth + 1, new HashSet<>(), composeOverflows);
+      }
     } else if (view instanceof ViewGroup) {
       ViewGroup group = (ViewGroup) view;
       int[] ranks = drawRanks(group);
@@ -191,7 +201,8 @@ final class Hierarchy {
       AccessibilityNodeInfo parent,
       Node into,
       int depth,
-      Set<Integer> visited) {
+      Set<Integer> visited,
+      java.util.Map<Integer, List<String>> composeOverflows) {
     if (depth > MAX_DEPTH) return;
     for (int i = 0; i < parent.getChildCount() && count < MAX_NODES; i++) {
       long childId = childId(parent, i);
@@ -207,7 +218,11 @@ final class Hierarchy {
       if (info == null) continue;
       count++;
       Node child = describe(info, null);
-      virtualChildren(host, provider, info, child, depth + 1, visited);
+      List<String> extraFlags = composeOverflows.get(virtualId);
+      if (extraFlags != null) {
+        for (String f : extraFlags) addFlag(child, f);
+      }
+      virtualChildren(host, provider, info, child, depth + 1, visited, composeOverflows);
       into.children.add(child);
     }
   }
@@ -269,6 +284,226 @@ final class Hierarchy {
         new Rect(x + (int) Math.floor(left), y, x + (int) Math.ceil(right), y + layout.getHeight());
     Rect visible = new Rect(at[0], at[1], at[0] + view.getWidth(), at[1] + view.getHeight());
     return bounds.intersect(visible) ? bounds : null;
+  }
+
+  private static void addFlag(Node node, String flag) {
+    if (!node.flags.contains(flag)) node.flags.add(flag);
+  }
+
+  /**
+   * Detects text truncation, self-clipping, and parent clipping on a classic {@link
+   * android.widget.TextView}, setting {@code ellipsized}, {@code clipped}, and {@code
+   * textOverflow} flags on [node].
+   */
+  private static void detectTextViewOverflow(android.widget.TextView view, Node node) {
+    android.text.Layout layout = view.getLayout();
+    if (layout == null || layout.getLineCount() == 0 || view.length() == 0) return;
+    boolean ellipsized = false;
+    float maxLineWidth = 0f;
+    for (int i = 0; i < layout.getLineCount(); i++) {
+      if (layout.getEllipsisCount(i) > 0) ellipsized = true;
+      maxLineWidth = Math.max(maxLineWidth, layout.getLineWidth(i));
+    }
+    if (ellipsized) {
+      addFlag(node, "ellipsized");
+      addFlag(node, "textOverflow");
+    }
+    int availW = view.getWidth() - view.getTotalPaddingLeft() - view.getTotalPaddingRight();
+    int availH = view.getHeight() - view.getTotalPaddingTop() - view.getTotalPaddingBottom();
+    boolean clipped = false;
+    if (!node.has("scrollable") && view.getWidth() > 0 && view.getHeight() > 0) {
+      if (availW >= 0 && maxLineWidth > availW + 2f) clipped = true;
+      if (availH >= 0 && layout.getHeight() > availH + 2) clipped = true;
+    }
+    // Check if an ancestor ViewGroup clips this TextView's laid-out text bounds.
+    if (!clipped && view.getWidth() > 0 && view.getHeight() > 0) {
+      int[] at = new int[2];
+      view.getLocationOnScreen(at);
+      float left = Float.MAX_VALUE;
+      float right = -Float.MAX_VALUE;
+      for (int i = 0; i < layout.getLineCount(); i++) {
+        left = Math.min(left, layout.getLineLeft(i));
+        right = Math.max(right, layout.getLineRight(i));
+      }
+      int x = at[0] + view.getTotalPaddingLeft() - view.getScrollX();
+      int y = at[1] + view.getTotalPaddingTop() - view.getScrollY();
+      int textLeft = x + (int) Math.floor(left);
+      int textRight = x + (int) Math.ceil(right);
+      int textTop = y;
+      int textBottom = y + layout.getHeight();
+      android.view.ViewParent parent = view.getParent();
+      while (parent instanceof ViewGroup) {
+        ViewGroup group = (ViewGroup) parent;
+        String clsName = group.getClass().getName();
+        // Scrollable containers intentionally clip off-screen items.
+        if (group.canScrollVertically(1)
+            || group.canScrollVertically(-1)
+            || group.canScrollHorizontally(1)
+            || group.canScrollHorizontally(-1)
+            || clsName.contains("ScrollView")
+            || clsName.contains("RecyclerView")
+            || clsName.contains("ListView")) {
+          break;
+        }
+        if (group.getClipChildren() && group.getWidth() > 0 && group.getHeight() > 0) {
+          int[] pat = new int[2];
+          group.getLocationOnScreen(pat);
+          int pLeft = pat[0] + (group.getClipToPadding() ? group.getPaddingLeft() : 0);
+          int pTop = pat[1] + (group.getClipToPadding() ? group.getPaddingTop() : 0);
+          int pRight =
+              pat[0] + group.getWidth() - (group.getClipToPadding() ? group.getPaddingRight() : 0);
+          int pBottom =
+              pat[1]
+                  + group.getHeight()
+                  - (group.getClipToPadding() ? group.getPaddingBottom() : 0);
+          if (textLeft < pLeft - 2
+              || textRight > pRight + 2
+              || textTop < pTop - 2
+              || textBottom > pBottom + 2) {
+            clipped = true;
+            break;
+          }
+        }
+        parent = group.getParent();
+      }
+    }
+    if (clipped) {
+      addFlag(node, "clipped");
+      addFlag(node, "textOverflow");
+    }
+  }
+
+  /**
+   * Inspects a Compose {@code AndroidComposeView}'s {@code SemanticsOwner} via reflection, invoking
+   * {@code GetTextLayoutResult} on each semantics node to detect {@code
+   * TextLayoutResult.hasVisualOverflow} / {@code didOverflowWidth} / {@code didOverflowHeight}.
+   * Returns a map of semantics node id (matching {@link AccessibilityNodeProvider} virtual id) to
+   * overflow flags.
+   */
+  private static java.util.Map<Integer, List<String>> composeTextOverflows(View host) {
+    java.util.Map<Integer, List<String>> out = new java.util.HashMap<>();
+    try {
+      Method getOwner = host.getClass().getMethod("getSemanticsOwner");
+      Object owner = getOwner.invoke(host);
+      if (owner == null) return out;
+      Set<Integer> seen = new HashSet<>();
+      for (String rootMethod :
+          new String[] {"getRootSemanticsNode", "getUnmergedRootSemanticsNode"}) {
+        try {
+          Method m = owner.getClass().getMethod(rootMethod);
+          Object root = m.invoke(owner);
+          if (root != null) collectComposeTextOverflows(root, seen, out);
+        } catch (NoSuchMethodException ignored) {
+          // Older or newer Compose version without this accessor.
+        }
+      }
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+      // Not a Compose host view or incompatible Compose version.
+    }
+    return out;
+  }
+
+  private static void collectComposeTextOverflows(
+      Object semanticsNode, Set<Integer> seen, java.util.Map<Integer, List<String>> out) {
+    try {
+      int id = (int) semanticsNode.getClass().getMethod("getId").invoke(semanticsNode);
+      if (!seen.add(id)) return;
+      Object config = semanticsNode.getClass().getMethod("getConfig").invoke(semanticsNode);
+      if (config instanceof Iterable<?>) {
+        for (Object entry : (Iterable<?>) config) {
+          if (!(entry instanceof java.util.Map.Entry<?, ?>)) continue;
+          java.util.Map.Entry<?, ?> pair = (java.util.Map.Entry<?, ?>) entry;
+          Object key = pair.getKey();
+          if (key == null) continue;
+          Object keyName = key.getClass().getMethod("getName").invoke(key);
+          if (!"GetTextLayoutResult".equals(keyName)) continue;
+          Object action = pair.getValue();
+          if (action == null) continue;
+          Object fn = action.getClass().getMethod("getAction").invoke(action);
+          if (fn == null) continue;
+          List<Object> results = new ArrayList<>();
+          Method invoke = fn.getClass().getMethod("invoke", Object.class);
+          invoke.setAccessible(true);
+          invoke.invoke(fn, results);
+          for (Object tlr : results) {
+            if (tlr == null) continue;
+            boolean visual =
+                Boolean.TRUE.equals(
+                    tlr.getClass().getMethod("getHasVisualOverflow").invoke(tlr));
+            boolean width =
+                Boolean.TRUE.equals(tlr.getClass().getMethod("getDidOverflowWidth").invoke(tlr));
+            boolean height =
+                Boolean.TRUE.equals(tlr.getClass().getMethod("getDidOverflowHeight").invoke(tlr));
+            if (visual || width || height) {
+              List<String> flags = out.computeIfAbsent(id, k -> new ArrayList<>());
+              if (!flags.contains("textOverflow")) flags.add("textOverflow");
+              if (width && !flags.contains("overflowWidth")) flags.add("overflowWidth");
+              if (height && !flags.contains("overflowHeight")) flags.add("overflowHeight");
+            }
+          }
+        }
+      }
+      Object children = semanticsNode.getClass().getMethod("getChildren").invoke(semanticsNode);
+      if (children instanceof Iterable<?>) {
+        for (Object child : (Iterable<?>) children) {
+          if (child != null) collectComposeTextOverflows(child, seen, out);
+        }
+      }
+    } catch (ReflectiveOperationException | RuntimeException ignored) {
+      // Skip nodes that cannot be inspected.
+    }
+  }
+
+  /**
+   * Marks non-ancestor text nodes in [window] whose text areas overlap by at least 25% of the
+   * smaller box with the {@code textOverlap} flag.
+   */
+  static void markTextOverlaps(Node window) {
+    List<Node> texts = new ArrayList<>();
+    java.util.Map<Node, Node> parents = new java.util.IdentityHashMap<>();
+    collectTextNodes(window, null, texts, parents);
+    for (int i = 0; i < texts.size(); i++) {
+      Node a = texts.get(i);
+      Rect ra = a.textBounds != null ? a.textBounds : a.bounds;
+      long areaA = (long) ra.width() * ra.height();
+      if (areaA <= 0) continue;
+      for (int j = i + 1; j < texts.size(); j++) {
+        Node b = texts.get(j);
+        if (a.text.equals(b.text)) continue;
+        if (isAncestor(a, b, parents) || isAncestor(b, a, parents)) continue;
+        Rect rb = b.textBounds != null ? b.textBounds : b.bounds;
+        long areaB = (long) rb.width() * rb.height();
+        if (areaB <= 0) continue;
+        int w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+        int h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (w <= 0 || h <= 0) continue;
+        long overlap = (long) w * h;
+        long smaller = Math.min(areaA, areaB);
+        if (overlap * 4 >= smaller) {
+          addFlag(a, "textOverlap");
+          addFlag(b, "textOverlap");
+        }
+      }
+    }
+  }
+
+  private static void collectTextNodes(
+      Node node, Node parent, List<Node> texts, java.util.Map<Node, Node> parents) {
+    if (parent != null) parents.put(node, parent);
+    if (node.text != null
+        && !node.text.isEmpty()
+        && node.bounds.width() > 0
+        && node.bounds.height() > 0) {
+      texts.add(node);
+    }
+    for (Node child : node.children) collectTextNodes(child, node, texts, parents);
+  }
+
+  private static boolean isAncestor(Node maybeAncestor, Node node, java.util.Map<Node, Node> parents) {
+    for (Node p = parents.get(node); p != null; p = parents.get(p)) {
+      if (p == maybeAncestor) return true;
+    }
+    return false;
   }
 
   private static Node describe(AccessibilityNodeInfo info, String fallbackClass) {

@@ -39,6 +39,10 @@ public class CommonChecks(
   private val out: File,
   /** At most this many labels on the first screen are opened by the navigation sweep. */
   private val maxLabels: Int = 8,
+  /** Locales checked by `localization` (default: on-the-fly pseudolocales `en-XA`, `ar-XB`). */
+  private val locales: List<String> = DEFAULT_LOCALES,
+  /** Brand names or intentionally untranslated strings excluded from `localization`. */
+  private val allowUntranslated: Set<String> = emptySet(),
 ) {
 
   /** The checks in order; [only] runs the named ones, each of which must be one of [NAMES]. */
@@ -52,6 +56,8 @@ public class CommonChecks(
         "darkTheme" to { configuration("darkTheme", "+night", "+notnight") },
         "fontScale" to ::fontScale,
         "rightToLeft" to { configuration("rightToLeft", "+ldrtl", "+ldltr") },
+        "textOverflow" to ::textOverflow,
+        "localization" to ::localization,
         "offline" to ::offline,
         "notifications" to ::notifications,
         "unhandledIntents" to ::unhandledIntents,
@@ -159,12 +165,17 @@ public class CommonChecks(
         "darkTheme",
         "fontScale",
         "rightToLeft",
+        "textOverflow",
+        "localization",
         "offline",
         "notifications",
         "unhandledIntents",
         "deniedPermissions",
         "ignoredPermissions",
       )
+
+    /** Default locales for the `localization` check: on-the-fly pseudolocales. */
+    public val DEFAULT_LOCALES: List<String> = listOf("en-XA", "ar-XB")
 
     /** Fails on a name in [only] that is no check, so a misspelling never runs nothing. */
     public fun requireKnown(only: Set<String>?) {
@@ -181,6 +192,16 @@ public class CommonChecks(
     public const val FINDINGS: String = "findings"
 
     private const val MAX_FINDINGS_LISTED = 10
+
+    private val OVERFLOW_FLAGS =
+      setOf(
+        "textOverflow",
+        "ellipsized",
+        "clipped",
+        "overflowWidth",
+        "overflowHeight",
+        "textOverlap",
+      )
   }
 
   private val shots = mutableListOf<File>()
@@ -346,6 +367,90 @@ public class CommonChecks(
     sim.waitStill()
     noErrors(mark, "at 2× font")
     return "drawn at 2× font"
+  }
+
+  /**
+   * Overflow detection on the current screen: ellipsized TextViews, clipped text, Compose
+   * `TextLayoutResult` visual overflow, and overlapping sibling text bounds.
+   */
+  private fun textOverflow(): String {
+    sim.waitStill()
+    shot("text-overflow")
+    val hits =
+      sim.nodes().mapNotNull { node ->
+        val text = node.string("text") ?: return@mapNotNull null
+        val bad = flags(node).filter { it in OVERFLOW_FLAGS }
+        if (bad.isEmpty()) null else "\"$text\" (${bad.joinToString()})"
+      }
+    if (hits.isNotEmpty()) fail(hits.distinct().joinToString("\n"))
+    return "no overflowing or overlapping text"
+  }
+
+  /**
+   * Localization QA across [locales] (default: on-the-fly pseudolocales `en-XA` and `ar-XB`):
+   * switches locale on the fly, captures a screenshot per locale, and reports text overflows,
+   * missing translations, and hard-coded strings.
+   */
+  private fun localization(): String {
+    if (locales.isEmpty()) return "${SKIP}no locales configured"
+    val baseline =
+      runCatching { sim.command("localization") }.getOrNull()
+        ?: return "${SKIP}this simulator has no localization command"
+    val initialLocale = baseline.string("locale")?.takeIf { it.isNotEmpty() } ?: "en-US"
+    val problems = mutableListOf<String>()
+    val checked = mutableListOf<String>()
+    try {
+      for (locale in locales) {
+        val mark = sim.mark()
+        sim.command("qualifiers", "value" to localeQualifier(locale))
+        sim.waitStill()
+        shot("localization-${safe(locale)}")
+        checked += locale
+        val errors = sim.appErrors(mark)
+        errors.forEach { problems += "[$locale] ${describe(it)}" }
+        val args =
+          if (allowUntranslated.isEmpty()) emptyArray()
+          else
+            arrayOf(
+              "allowList" to
+                kotlinx.serialization.json.JsonArray(
+                  allowUntranslated.map { kotlinx.serialization.json.JsonPrimitive(it) },
+                ),
+            )
+        val report = sim.command("localization", *args)
+        report["overflows"]?.jsonArray?.forEach { entry ->
+          val o = entry.jsonObject
+          val text = o.string("text") ?: ""
+          val reasons = o["flags"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+          problems += "[$locale] overflow: \"$text\" (${reasons.joinToString()})"
+        }
+        report["missingTranslations"]?.jsonArray?.forEach { entry ->
+          val o = entry.jsonObject
+          val text = o.string("text") ?: ""
+          val res = o.string("resource")?.let { " (R.string.$it)" } ?: ""
+          problems += "[$locale] missing translation: \"$text\"$res"
+        }
+        report["hardCodedStrings"]?.jsonArray?.forEach { entry ->
+          val o = entry.jsonObject
+          val text = o.string("text") ?: ""
+          problems += "[$locale] hard-coded string: \"$text\""
+        }
+      }
+    } finally {
+      runCatching {
+        sim.command("qualifiers", "value" to localeQualifier(initialLocale))
+        sim.waitStill()
+      }
+    }
+    if (problems.isNotEmpty()) fail(problems.distinct().joinToString("\n"))
+    return "checked ${checked.joinToString()} with no overflows, missing translations, or hard-coded strings"
+  }
+
+  private fun localeQualifier(locale: String): String {
+    val parts = locale.split('-', '_')
+    if (parts.size == 1) return "+${parts[0].lowercase()}"
+    val region = parts[1].removePrefix("r").uppercase()
+    return "+${parts[0].lowercase()}-r$region"
   }
 
   /** No network: the app keeps running (its requests fail, as offline). */
