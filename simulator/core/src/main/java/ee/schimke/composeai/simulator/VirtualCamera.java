@@ -450,7 +450,7 @@ public final class VirtualCamera {
       if (stopped) return;
       CaptureRequest request = requests.get((int) (frames % requests.size()));
       frames++;
-      lastFrame = fill(session, request, callback, executor, sequence, false);
+      fill(session, request, callback, executor, sequence, false, number -> lastFrame = number);
       handler.postDelayed(this::tick, FRAME_MS);
     }
 
@@ -486,12 +486,28 @@ public final class VirtualCamera {
       Executor executor,
       int sequence,
       boolean last) {
+    return fill(session, request, callback, executor, sequence, last, number -> {});
+  }
+
+  /**
+   * [fill], giving [numbered] the frame's number before its callbacks run: a callback that stops a
+   * repeating request on a direct executor then ends its sequence at this frame.
+   */
+  public static long fill(
+      CameraCaptureSession session,
+      CaptureRequest request,
+      CameraCaptureSession.CaptureCallback callback,
+      Executor executor,
+      int sequence,
+      boolean last,
+      java.util.function.LongConsumer numbered) {
     long timestamp = SystemClock.elapsedRealtimeNanos();
     long number;
     synchronized (VirtualCamera.class) {
       number = frameNumber++;
       frames++;
     }
+    numbered.accept(number);
     boolean front = isFront(session);
     for (Surface surface : targets(request)) {
       try {
