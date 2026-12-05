@@ -463,6 +463,110 @@ class CommonChecksTest {
       assertEquals(false, it.awaitReady(10_000))
     }
   }
+
+  @Test
+  fun localizationCheckSwitchesLocalesAndReportsOverflowMissingAndHardCoded() {
+    val out = java.nio.file.Files.createTempDirectory("l10n-check").toFile()
+    val qualifiersSent = mutableListOf<String>()
+    var currentLocale = "en-US"
+    val session =
+      object : ee.schimke.composeai.simulator.launch.AppSimulatorSession {
+        override val devices = listOf(AppSimulatorDevice.PHONE)
+        override val apps = emptyList<ee.schimke.composeai.simulator.launch.AppSimulatorApp>()
+        override val alive = true
+
+        override fun isRunning(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) = true
+
+        override fun onScreen(device: AppSimulatorDevice) = error("unused")
+
+        override fun awaitReady(timeoutMillis: Long) = true
+
+        override fun command(device: AppSimulatorDevice, command: JsonObject, timeoutMillis: Long) =
+          when (command["cmd"]!!.jsonPrimitive.content) {
+            "info" -> buildJsonObject { put("activity", "com.example.MainActivity") }
+            "wait" -> buildJsonObject { put("still", true) }
+            "screenshot" -> {
+              val f = File(command["path"]!!.jsonPrimitive.content)
+              f.parentFile?.mkdirs()
+              f.writeBytes(byteArrayOf(1))
+              buildJsonObject { put("path", f.path) }
+            }
+            "qualifiers" -> {
+              val v = command["value"]!!.jsonPrimitive.content
+              qualifiersSent += v
+              currentLocale = v.removePrefix("+").replace("-r", "-")
+              buildJsonObject { put("qualifiers", v) }
+            }
+            "localization" ->
+              buildJsonObject {
+                put("locale", currentLocale)
+                put("pseudolocale", currentLocale == "en-XA" || currentLocale == "ar-XB")
+                put(
+                  "overflows",
+                  if (currentLocale == "de-DE")
+                    JsonArray(
+                      listOf(
+                        buildJsonObject {
+                          put("text", "Einstellungen")
+                          put("flags", JsonArray(listOf(JsonPrimitive("ellipsized"))))
+                        },
+                      ),
+                    )
+                  else JsonArray(emptyList()),
+                )
+                put("missingTranslations", JsonArray(emptyList()))
+                put(
+                  "hardCodedStrings",
+                  if (currentLocale == "en-XA")
+                    JsonArray(listOf(buildJsonObject { put("text", "Hardcoded") }))
+                  else JsonArray(emptyList()),
+                )
+              }
+            else -> buildJsonObject {}
+          }
+
+        override fun command(
+          app: ee.schimke.composeai.simulator.launch.AppSimulatorApp,
+          command: JsonObject,
+          timeoutMillis: Long,
+        ) = command(AppSimulatorDevice.PHONE, command, timeoutMillis)
+
+        override fun pids() = emptyList<Long>()
+
+        override fun pids(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) =
+          emptyList<Long>()
+
+        override fun pause() = Unit
+
+        override fun resume() = Unit
+
+        override fun stderrTail(device: AppSimulatorDevice) = emptyList<String>()
+
+        override fun stderrTail(app: ee.schimke.composeai.simulator.launch.AppSimulatorApp) =
+          emptyList<String>()
+
+        override fun close() = Unit
+      }
+    try {
+      val results =
+        CommonChecks(
+            Simulator(session, EventLog()),
+            out,
+            locales = listOf("en-XA", "ar-XB", "de-DE"),
+          )
+          .run(setOf("localization"))
+      assertEquals(1, results.size)
+      val r = results.single()
+      assertEquals("localization", r.name)
+      assertEquals(CheckOutcome.FAILED, r.outcome)
+      assertTrue("[de-DE] overflow: \"Einstellungen\"" in r.message, r.message)
+      assertTrue("[en-XA] hard-coded string: \"Hardcoded\"" in r.message, r.message)
+      assertEquals(3, r.screenshots.size)
+      assertEquals(listOf("+en-rXA", "+ar-rXB", "+de-rDE", "+en-rUS"), qualifiersSent)
+    } finally {
+      out.deleteRecursively()
+    }
+  }
 }
 
 /** A session nothing is sent to: [CommonChecks.clickableLabels] needs no simulator. */

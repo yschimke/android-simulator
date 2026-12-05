@@ -78,6 +78,8 @@ object ScenarioRunner {
     val launch: JsonObject? = null,
     /** `matrix`: each axis (`device`, `locale`, `fontScale`, `theme`) and its values. */
     val matrix: JsonObject? = null,
+    /** `store`: Play Store screenshot output layout, device framing, captions, and demo state. */
+    val store: StoreConfig? = null,
   )
 
   data class SnapshotRecord(
@@ -190,6 +192,12 @@ object ScenarioRunner {
     prologue: List<JsonObject> = emptyList(),
     /** The topology's device aliases (a package for its app), once the launch has made them. */
     deviceAliases: () -> Map<String, String> = { emptyMap() },
+    /** Locale tag for `storeShot` output paths and captions (e.g. `en-US`, `de-DE`). */
+    storeLocale: String = "en-US",
+    /** Device class for `storeShot` output paths and framing (e.g. `phone`, `tablet`, `wear`). */
+    storeDevice: String? = null,
+    /** Base directory for `storeShot` output (e.g. the matrix's parent report directory). */
+    storeOutBase: File? = null,
     launchRunner: (input: java.io.Reader, output: (String) -> Unit) -> Int,
   ): Int {
     val parsed = parseScenarioFile(scenarioFile)
@@ -215,6 +223,9 @@ object ScenarioRunner {
           expectedDevices = expectedDevices,
           browserMode = browserMode,
           deviceAliases = deviceAliases,
+          storeLocale = storeLocale,
+          storeDevice = storeDevice,
+          storeOutBase = storeOutBase,
         )
       } finally {
         runCatching { transport.close() }
@@ -238,6 +249,12 @@ object ScenarioRunner {
      * default, as the CLI's own runs are.
      */
     remainingMillis: () -> Long = { Long.MAX_VALUE },
+    /** Locale tag for `storeShot` output paths and captions. */
+    storeLocale: String = "en-US",
+    /** Device class for `storeShot` output paths and framing. */
+    storeDevice: String? = null,
+    /** Base directory for `storeShot` output (defaults to [reportDir]). */
+    storeOutBase: File? = null,
   ): ScenarioReport {
     reportDir.mkdirs()
     val phone = ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases)
@@ -246,6 +263,7 @@ object ScenarioRunner {
     val stepOutcomes = mutableListOf<StepOutcome>()
     var lastCommandResult: JsonObject? = null
     var latestFrame: SnapshotRecord? = null
+    var demoStateApplied = false
 
     try {
       transport.awaitReady(expectedDevices)
@@ -366,6 +384,78 @@ object ScenarioRunner {
           snapshots[snapName] = snap
           latestFrame = snap
           snapshotNameRecorded = snapName
+        }
+
+        // 2b. Capture framed/localized store screenshot if requested (`storeShot: <name>` or
+        // object).
+        val storeShotEl = step["storeShot"]
+        if (storeShotEl != null) {
+          val storeConfig = spec.store ?: StoreConfig()
+          if (storeConfig.demoState && !demoStateApplied) {
+            StoreScreenshots.applyDemoState(transport, device)
+            demoStateApplied = true
+          }
+          val (shotName, inlineCaption, frameOverride, deviceOverride) =
+            when (storeShotEl) {
+              is JsonPrimitive -> Quad(storeShotEl.content, null, null, null)
+              is JsonObject ->
+                Quad(
+                  (storeShotEl["name"] as? JsonPrimitive)?.contentOrNull
+                    ?: throw IllegalArgumentException("storeShot object requires 'name'"),
+                  (storeShotEl["caption"] as? JsonPrimitive)?.contentOrNull,
+                  (storeShotEl["frame"] as? JsonPrimitive)?.booleanOrNull,
+                  (storeShotEl["device"] as? JsonPrimitive)?.contentOrNull,
+                )
+              else -> throw IllegalArgumentException("storeShot takes a name string or an object")
+            }
+          val rawSnap =
+            if (snapName != null && latestFrame != null) latestFrame!!
+            else captureSnapshot("_store_$shotName", reportDir, device, transport)
+          latestFrame = rawSnap
+          val deviceClass =
+            StoreDeviceClass.fromDevice(
+              deviceOverride ?: storeDevice,
+              rawSnap.width,
+              rawSnap.height,
+            )
+          val caption =
+            StoreScreenshots.resolveCaption(
+              storeConfig.captions,
+              storeLocale,
+              shotName,
+              inlineCaption,
+            )
+          val composed =
+            StoreScreenshots.compose(
+              screenshot = rawSnap.image,
+              deviceClass = deviceClass,
+              frame = frameOverride ?: storeConfig.frame,
+              caption = caption,
+              background = storeConfig.background,
+              captionColor = storeConfig.captionColor,
+            )
+          val outRoot = storeConfig.resolveOutRoot(storeOutBase ?: reportDir)
+          val outFile =
+            StoreScreenshots.outputFile(
+              outRoot,
+              storeConfig.layout,
+              storeLocale,
+              deviceClass,
+              shotName,
+            )
+          StoreScreenshots.writePng(composed, outFile)
+          val record =
+            SnapshotRecord(
+              name = "store:$shotName",
+              file = outFile,
+              sha256 = sha256(outFile),
+              width = composed.width,
+              height = composed.height,
+              litPixelRatio = computeLitPixelRatio(composed),
+              image = composed,
+            )
+          snapshots[record.name] = record
+          snapshotNameRecorded = snapshotNameRecorded ?: record.name
         }
 
         // 3. Evaluate `expect` block if present.
@@ -884,7 +974,9 @@ object ScenarioRunner {
     jsonSubsetMatches(actual, subset)
 
   /** A step's keys that are not its command's arguments. */
-  private val STEP_KEYS = setOf("snapshot", "expect", "wait", "sleep", "waitFor")
+  private val STEP_KEYS = setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor")
+
+  private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
   /**
    * A `tap` the label rules answer ([ScenarioPhoneSteps.tap]): a string, or an object with `label`,
@@ -1147,6 +1239,8 @@ object ScenarioRunner {
     return JsonArray(steps)
   }
 
+  internal fun parseYamlObject(text: String): JsonObject = MiniYamlParser.parseObject(text)
+
   /**
    * A JSON or YAML scenario: `name` and `steps`, and optionally `groups` (named step lists that an
    * `include` step names), `state` (`--state` fixtures, relative to [baseDir]), `launch` and
@@ -1214,12 +1308,16 @@ object ScenarioRunner {
         )
     val matrix = root["matrix"]
     require(matrix == null || matrix is JsonObject) { "$where: matrix must map axes to values" }
+    val storeEl = root["store"]
+    require(storeEl == null || storeEl is JsonObject) { "$where: store must be an object" }
+    val store = storeEl?.let { StoreConfig.parse(it as JsonObject, baseDir, files) }
     return ScenarioSpec(
       name = name,
       steps = steps,
       state = state,
       launch = launch,
       matrix = matrix as JsonObject?,
+      store = store,
     )
   }
 

@@ -21,7 +21,8 @@ internal class CheckCommand(private val args: List<String>) {
       println(USAGE)
       return
     }
-    val own = setOf("--out", "--only", "--junit", "--max-labels")
+    val own =
+      setOf("--out", "--only", "--junit", "--max-labels", "--locales", "--allow-untranslated")
     // The launch's options: everything but check's own options and their values, so a value
     // (`--only firstFrame`) is never taken for the APK.
     val rest = withoutOptions(args, own)
@@ -36,6 +37,21 @@ internal class CheckCommand(private val args: List<String>) {
       args.flagValue("--only")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
     runCatching { CommonChecks.requireKnown(only) }.onFailure { fail(it.message.orEmpty()) }
     val maxLabels = args.flagValue("--max-labels")?.toIntOrNull() ?: 8
+    val locales =
+      args
+        .flagValue("--locales")
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() } ?: CommonChecks.DEFAULT_LOCALES
+    val allowUntranslated =
+      args
+        .flagValue("--allow-untranslated")
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.toSet()
+        .orEmpty()
     // Everything else is a launch option, passed on as given.
     val launch = rest.toMutableList().apply { remove(apkArg) }
     val cli =
@@ -46,7 +62,7 @@ internal class CheckCommand(private val args: List<String>) {
     System.err.println("android-simulator check: ${apk.name}, results in $out")
     val results =
       Simulator.startCli(listOf(apk), args = launch, cli = cli, stderr = File(out, "simulator.log"))
-        .use { sim -> CommonChecks(sim, out, maxLabels).run(only) }
+        .use { sim -> CommonChecks(sim, out, maxLabels, locales, allowUntranslated).run(only) }
     writeJUnitXml("android-simulator check ${apk.nameWithoutExtension}", results, junit)
     for (r in results) {
       val mark =
@@ -89,13 +105,16 @@ internal class CheckCommand(private val args: List<String>) {
 
     val USAGE =
       """
-      android-simulator check <app.apk> [--out <dir>] [--only <check,…>] [--junit <file>] [--max-labels <n>] [launch options]
+      android-simulator check <app.apk> [--out <dir>] [--only <check,…>] [--locales <locale,…>] [--allow-untranslated <str,…>] [--junit <file>] [--max-labels <n>] [launch options]
 
       Runs the common checks against the app with no configuration: firstFrame, navigation, recreate,
-      darkTheme, fontScale, rightToLeft, offline, notifications, unhandledIntents, deniedPermissions,
-      ignoredPermissions. Writes a screenshot per step and check-results.xml (JUnit) to --out
-      (default build/simulator-check) and exits 1 when a check fails. Launch options (--state,
-      --form-factor, --browser, …) apply to the app's launch.
+      darkTheme, fontScale, rightToLeft, textOverflow, localization, offline, notifications,
+      unhandledIntents, deniedPermissions, ignoredPermissions. Writes a screenshot per step and
+      check-results.xml (JUnit) to --out (default build/simulator-check) and exits 1 when a check
+      fails. Launch options (--state, --form-factor, --browser, …) apply to the app's launch.
+
+      --locales sets the locales checked by `localization` (default: en-XA,ar-XB on-the-fly
+      pseudolocales; accepts any BCP-47 tag such as de-DE, ja-JP, ar-SA).
 
       With --findings <rules> (all, a group such as a11y or wear, or rule ids), each step's screen is
       also judged by those rules, and every rule is a result of its own (findings:<rule id>), failed

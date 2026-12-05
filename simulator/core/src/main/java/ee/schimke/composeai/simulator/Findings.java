@@ -221,6 +221,14 @@ final class Findings {
               null,
               "https://developer.android.com/develop/ui/compose/text/fonts#font-scaling"),
           new Rule(
+              "text.overflow",
+              Severity.WARN,
+              true,
+              "Text fits inside its container without truncation, clipping or visual overflow.",
+              null,
+              null,
+              "https://developer.android.com/guide/topics/resources/localization"),
+          new Rule(
               "wear.round-clip",
               Severity.WARN,
               true,

@@ -145,7 +145,8 @@ final class DeviceDisplay {
     Configuration before = app.getResources().getConfiguration();
     int width = before.screenWidthDp;
     int height = before.screenHeightDp;
-    RuntimeEnvironment.setQualifiers(value);
+    String effective = withLocaleDirection(value);
+    RuntimeEnvironment.setQualifiers(effective);
     Configuration after = app.getResources().getConfiguration();
     if (after.screenWidthDp != width || after.screenHeightDp != height) {
       preset = null;
@@ -154,6 +155,37 @@ final class DeviceDisplay {
     }
     configurationChanged();
     return describe();
+  }
+
+  /**
+   * When a qualifier sets a locale without explicitly choosing {@code ldrtl}/{@code ldltr}, pair
+   * RTL locales (including {@code ar-rXB}) with {@code ldrtl} and LTR locales with {@code ldltr}
+   * so switching between {@code ar-XB} and {@code en-XA}/{@code de-DE} updates layout direction.
+   */
+  static String withLocaleDirection(String value) {
+    if (value == null || value.contains("ldrtl") || value.contains("ldltr")) return value;
+    String stripped = value.startsWith("+") ? value.substring(1) : value;
+    String[] parts = stripped.split("-");
+    if (parts.length == 0) return value;
+    String first = parts[0].toLowerCase(Locale.ROOT);
+    if (first.length() != 2 && first.length() != 3) return value;
+    for (int i = 0; i < first.length(); i++) {
+      if (first.charAt(i) < 'a' || first.charAt(i) > 'z') return value;
+    }
+    // Reject known non-locale 2-3 letter qualifiers (e.g. car, v34, mcc, mnc, any).
+    if (first.equals("car") || first.equals("any") || first.equals("vr")) return value;
+    boolean rtl =
+        first.equals("ar")
+            || first.equals("fa")
+            || first.equals("he")
+            || first.equals("iw")
+            || first.equals("ur")
+            || first.equals("yi")
+            || first.equals("ji")
+            || first.equals("ps")
+            || first.equals("sd")
+            || first.equals("ug");
+    return value + (rtl ? "-ldrtl" : "-ldltr");
   }
 
   private JSONObject device(String name, String density) {
