@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.33.0](https://github.com/yschimke/android-simulator/compare/v0.32.0...v0.33.0) (2026-12-05)
+
+
+### Features
+
+* **desktop:** rewrite desktop shell windows in Compose Multiplatform ([#389](https://github.com/yschimke/android-simulator/issues/389)) ([94b933c](https://github.com/yschimke/android-simulator/commit/94b933c66215163fad276294fd17e7f274d9ce04))
+* **simulator:** expand Android Studio gRPC, emulator console, and adb controls ([#388](https://github.com/yschimke/android-simulator/issues/388)) ([bb97e9a](https://github.com/yschimke/android-simulator/commit/bb97e9ac2fc91c5e171089a2f753eb0888e380ad))
+
+
+### Bug Fixes
+
+* **simulator:** filter virtual sensor dispatch and preserve secondary display IDs ([#390](https://github.com/yschimke/android-simulator/issues/390)) ([abfd7f9](https://github.com/yschimke/android-simulator/commit/abfd7f94627ca80835e31c19832f3ae12945b29d))
+* **xr:** provide Geospatial runtime proxy and hide spatial panels in Home Space ([#391](https://github.com/yschimke/android-simulator/issues/391)) ([498056b](https://github.com/yschimke/android-simulator/commit/498056b9d1ff3744f5903236eeafbd788e43b084))
+
 ## [0.32.0](https://github.com/yschimke/android-simulator/compare/v0.31.0...v0.32.0) (2026-12-05)
 
 
