@@ -173,6 +173,9 @@ final class DeviceDisplay {
       noHinge();
       rotation = 0;
       folds.set(Foldables.NONE, null, 0f);
+    } else if (!Float.isNaN(hingeAngle)) {
+      // Same screens, maybe a new density: the hinge's state again, so its pixels follow.
+      hingeEvent(false);
     }
     configurationChanged();
     return describe();
