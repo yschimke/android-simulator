@@ -581,9 +581,24 @@ internal class DesktopWindow(
   /** Counts the frames read, so the 3D view uploads a frame to its screen once. */
   private var frameVersion = 0L
 
-  private fun toggle3d(on: Boolean) {
+  /**
+   * Turns the 3D view on or off, as the View menu's item does (which it also ticks); [done] says on
+   * the event thread whether it is on.
+   */
+  internal fun show3d(on: Boolean, done: (Boolean) -> Unit = {}) = SwingUtilities.invokeLater {
+    threeDItem.isSelected = on
+    toggle3d(on, done)
+  }
+
+  /** The 3D view's picture on show, at host pixels; null when it is off or not drawn yet. */
+  internal fun picture3d(): BufferedImage? = view3d.image()
+
+  private fun toggle3d(on: Boolean, done: (Boolean) -> Unit = {}) {
     if (on) {
-      view3d.start { started -> if (!started) threeDItem.isSelected = false }
+      view3d.start { started ->
+        if (!started) threeDItem.isSelected = false
+        done(started)
+      }
     } else {
       view3d.stop()
       // In 3D the window and the device were sized apart: the device takes the window's size again.
@@ -591,6 +606,7 @@ internal class DesktopWindow(
       if (resizesDevice && size.width > 0 && size.height > 0) {
         input.resize(size.width, size.height, dpi)
       }
+      done(false)
     }
     panel.repaint()
   }

@@ -544,6 +544,13 @@ tasks.register<PackageInstallerTask>("packageInstaller") {
 // out.
 tasks.named<Test>("test") { filter { excludeTestsMatching("*.DesktopPreviewShots") } }
 
+/** `lib-filament/` as the distribution has it, for the desktop previews' 3D view. */
+val stageFilament =
+  tasks.register<Sync>("stageFilament") {
+    from(filamentSidecar)
+    into(layout.buildDirectory.dir("staged/lib-filament"))
+  }
+
 tasks.register<Test>("desktopPreviews") {
   description = "Paints the desktop windows into build/desktop-previews (under a display)."
   testClassesDirs = sourceSets.test.get().output.classesDirs
@@ -554,4 +561,9 @@ tasks.register<Test>("desktopPreviews") {
   outputs.upToDateWhen { false }
   systemProperty("desktop.previews.out", out.get().asFile.absolutePath)
   systemProperty("java.awt.headless", "false")
+  // Filament's classes are Java 21's, as the CLI's own runtime is.
+  javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+  val filament = stageFilament.map { it.destinationDir }
+  inputs.files(stageFilament)
+  doFirst { systemProperty("composeai.cli.lib.filamentDir", filament.get().absolutePath) }
 }

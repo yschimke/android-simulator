@@ -89,6 +89,9 @@ dependencies {
 // `./gradlew :simulator-device-filament:renderBodies -PfilamentJniDir=<dir with libfilament-jni>`,
 // the host build from host-natives/filament (its release, or `host-natives/build.sh filament`).
 // -PbodyFilter=<text> renders only the bodies whose names contain it.
+// The test sources hold `renderBodies`'s program, not tests: rendering needs filament-jni and EGL.
+tasks.named<Test>("test") { failOnNoDiscoveredTests = false }
+
 tasks.register<JavaExec>("renderBodies") {
   group = "verification"
   description = "Renders the device bodies with Filament into build/device-bodies"

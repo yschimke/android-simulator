@@ -91,6 +91,7 @@ internal class DeviceView3D(
               start()
             }
             request()
+            notice("3D view: drag beside the device to turn it, scroll to zoom")
             done(true)
           }
         },
@@ -194,7 +195,8 @@ internal class DeviceView3D(
       val frameW = screen?.width ?: body?.screenPx?.first ?: DEFAULT_FRAME.first
       val frameH = screen?.height ?: body?.screenPx?.second ?: DEFAULT_FRAME.second
       val chosen = bodyFor(frameW, frameH, s)
-      val scene = DeviceScene(chosen, orbit)
+      val scene =
+        DeviceScene(chosen, orbit, quarterTurns = Bodies.quarterTurns(chosen, frameW, frameH))
       val picture = runCatching {
         renderer!!.render(
           scene,

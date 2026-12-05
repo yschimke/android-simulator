@@ -10,5 +10,13 @@ public class Canvas {
     return 0;
   }
 
+  public int save() {
+    return 1;
+  }
+
+  public void restore() {}
+
+  public void scale(float sx, float sy, float px, float py) {}
+
   public void drawBitmap(Bitmap bitmap, float left, float top, Paint paint) {}
 }

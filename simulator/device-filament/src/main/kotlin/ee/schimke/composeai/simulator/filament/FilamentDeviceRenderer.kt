@@ -76,6 +76,14 @@ class FilamentDeviceRenderer : DeviceRenderer {
   private lateinit var environment: Texture
   private lateinit var black: Texture
   private var sun = 0
+  /** Created once Filament is loaded: its constructor is native. */
+  private val screenSampler by lazy {
+    TextureSampler(
+      TextureSampler.MinFilter.LINEAR,
+      TextureSampler.MagFilter.LINEAR,
+      TextureSampler.WrapMode.CLAMP_TO_EDGE,
+    )
+  }
 
   private var swapChain: SwapChain? = null
   private var swapWidth = 0
@@ -145,16 +153,24 @@ class FilamentDeviceRenderer : DeviceRenderer {
     camera.setExposure(1f)
     view.camera = camera
     view.scene = scene
+    // Linear tone mapping at the color grading's highest precision: the screen shows the app's
+    // frame in its own colors, and dark themes keep every step. The view is translucent over a
+    // transparent clear, and the window's background is put behind it on readback, so it is
+    // exactly the window's.
     view.isPostProcessingEnabled = true
+    view.blendMode = View.BlendMode.TRANSLUCENT
+    view.colorGrading =
+      ColorGrading.Builder()
+        .quality(ColorGrading.QualityLevel.ULTRA)
+        .toneMapper(ToneMapper.Linear())
+        .build(engine)
+    view.dithering = View.Dithering.NONE
     view.setMultiSampleAntiAliasingOptions(
       View.MultiSampleAntiAliasingOptions().apply {
         enabled = true
         sampleCount = 4
       },
     )
-    // Linear tone mapping keeps the device's own colors on its screen as the flat window shows
-    // them.
-    view.colorGrading = ColorGrading.Builder().toneMapper(ToneMapper.Linear()).build(engine)
     view.setShadowingEnabled(false)
     bodyMaterial = material("body.filamat")
     screenMaterial = material("screen.filamat")
@@ -217,6 +233,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
         .levels(levels)
         .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
         .format(Texture.InternalFormat.SRGB8_A8)
+        .usage(Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE)
         .build(engine)
     val face = size * size * 4
     val bytes = ByteBuffer.allocateDirect(face * 6)
@@ -243,11 +260,17 @@ class FilamentDeviceRenderer : DeviceRenderer {
       }
     }
     bytes.flip()
+    // The six faces as the layers of one upload, in that order.
     texture.setImage(
       engine,
       0,
+      0,
+      0,
+      0,
+      size,
+      size,
+      6,
       Texture.PixelBufferDescriptor(bytes, Texture.Format.RGBA, Texture.Type.UBYTE),
-      IntArray(6) { it * face },
     )
     texture.generateMipmaps(engine)
     return texture
@@ -259,6 +282,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
   private class Shown(
     val body: Body,
     val hinge: Float,
+    val turns: Int,
     val entities: IntArray,
     val buffers: List<Pair<VertexBuffer, IndexBuffer>>,
     val instances: List<MaterialInstance>,
@@ -267,7 +291,9 @@ class FilamentDeviceRenderer : DeviceRenderer {
 
   private fun show(next: DeviceScene) {
     shown
-      ?.takeIf { it.body == next.body && it.hinge == next.hingeDegrees }
+      ?.takeIf {
+        it.body == next.body && it.hinge == next.hingeDegrees && it.turns == next.quarterTurns
+      }
       ?.let {
         return
       }
@@ -284,6 +310,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
         if (part.role == Role.SCREEN) {
           screenMaterial.createInstance().also {
             it.setParameter("frame", screenTexture ?: black, TextureSampler())
+            it.setParameter("turned", if (next.quarterTurns % 2 == 1) 1f else 0f)
             screens += it
           }
         } else {
@@ -299,10 +326,20 @@ class FilamentDeviceRenderer : DeviceRenderer {
         .receiveShadows(false)
         .castShadows(false)
         .build(engine, entity)
+      if (next.quarterTurns % 2 == 1) {
+        // A quarter turn counter-clockwise about z, column-major.
+        val transforms = engine.transformManager
+        transforms.create(entity)
+        transforms.setTransform(
+          transforms.getInstance(entity),
+          floatArrayOf(0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
+        )
+      }
       scene.addEntity(entity)
       entities[i] = entity
     }
-    shown = Shown(next.body, next.hingeDegrees, entities, buffers, instances, screens)
+    shown =
+      Shown(next.body, next.hingeDegrees, next.quarterTurns, entities, buffers, instances, screens)
   }
 
   private fun bounds(mesh: Mesh): Box {
@@ -365,8 +402,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
     vb.setBufferAt(engine, 1, tangents)
     if (uvs != null) {
       val buffer = floats(uvs.size)
-      // Filament samples a texture's first row at v = 1; the mesh's v runs down from the top.
-      for (i in uvs.indices) buffer.putFloat(if (i % 2 == 1) 1f - uvs[i] else uvs[i])
+      for (uv in uvs) buffer.putFloat(uv)
       vb.setBufferAt(engine, 2, buffer.flip())
     }
     val indices = ByteBuffer.allocateDirect(part.indices.size * 4).order(ByteOrder.nativeOrder())
@@ -382,33 +418,31 @@ class FilamentDeviceRenderer : DeviceRenderer {
 
   private fun floats(n: Int) = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder())
 
-  /** The part's color and how it takes light: the [Surface] it is made of, or cover glass. */
+  /**
+   * The part's color and how it takes light: the metallic and roughness the body's table gives it,
+   * with a clear coat on glass, ceramic and the cover glass over the front.
+   */
   private fun finish(instance: MaterialInstance, part: MeshPart) {
     val c = part.color
     instance.setParameter("baseColor", Colors.RgbType.LINEAR, c[0], c[1], c[2])
-    // metallic, roughness, clear coat, clear coat roughness
-    val (metallic, roughness, coat, coatRoughness) =
-      if (part.role == Role.GLASS) floatArrayOf(0f, 0.05f, 1f, 0.02f)
-      else
-        when (part.surface) {
-          Surface.ALUMINUM -> floatArrayOf(1f, 0.38f, 0f, 0f)
-          Surface.POLISHED -> floatArrayOf(1f, 0.14f, 0f, 0f)
-          Surface.TITANIUM -> floatArrayOf(1f, 0.48f, 0f, 0f)
-          Surface.GLASS -> floatArrayOf(0f, 0.25f, 1f, 0.03f)
-          Surface.MATTE_GLASS -> floatArrayOf(0f, 0.55f, 0.6f, 0.35f)
-          Surface.CERAMIC -> floatArrayOf(0f, 0.2f, 1f, 0.05f)
-          Surface.PLASTIC -> floatArrayOf(0f, 0.55f, 0f, 0f)
-          Surface.FABRIC -> floatArrayOf(0f, 0.95f, 0f, 0f)
-        }
-    instance.setParameter("metallic", metallic)
-    instance.setParameter("roughness", roughness)
+    val coated =
+      part.role == Role.GLASS || part.surface == Surface.GLASS || part.surface == Surface.CERAMIC
+    val coat =
+      when {
+        !coated -> 0f
+        part.surface == Surface.MATTE_GLASS -> 0.5f
+        else -> 1f
+      }
+    instance.setParameter("metallic", part.metallic)
+    instance.setParameter("roughness", part.roughness.coerceIn(MIN_ROUGHNESS, 1f))
     instance.setParameter("clearCoat", coat)
-    instance.setParameter("clearCoatRoughness", coatRoughness)
+    instance.setParameter("clearCoatRoughness", if (coat > 0f) 0.03f else 0f)
   }
 
   private fun destroy(shown: Shown) {
     for (entity in shown.entities) {
-      scene.removeEntity(entity)
+      scene.removeEntities(intArrayOf(entity))
+      engine.transformManager.destroy(entity)
       engine.destroyEntity(entity)
       EntityManager.get().destroy(entity)
     }
@@ -475,7 +509,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
       screenSwizzled = swizzled
       screenVersion = Long.MIN_VALUE
     }
-    for (instance in shown.screens) instance.setParameter("frame", texture, SCREEN_SAMPLER)
+    for (instance in shown.screens) instance.setParameter("frame", texture, screenSampler)
     if (version == screenVersion) return
     screenVersion = version
     val bytes = ByteBuffer.allocateDirect(pixels.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -492,7 +526,12 @@ class FilamentDeviceRenderer : DeviceRenderer {
   private fun frame(scene: DeviceScene, width: Int, height: Int, background: Color): BufferedImage {
     if (swapChain == null || width != swapWidth || height != swapHeight) {
       swapChain?.let(engine::destroySwapChain)
-      swapChain = engine.createSwapChain(width, height, SwapChainFlags.CONFIG_READABLE)
+      swapChain =
+        engine.createSwapChain(
+          width,
+          height,
+          SwapChainFlags.CONFIG_READABLE or SwapChainFlags.CONFIG_TRANSPARENT,
+        )
       swapWidth = width
       swapHeight = height
       readback = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -522,13 +561,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
     renderer.clearOptions =
       Renderer.ClearOptions().apply {
         clear = true
-        // The tone mapper leaves the clear alone: the window's own background, in linear light.
-        setClearColor(
-          linear(background.red / 255f).toDouble(),
-          linear(background.green / 255f).toDouble(),
-          linear(background.blue / 255f).toDouble(),
-          1.0,
-        )
+        setClearColor(0.0, 0.0, 0.0, 0.0)
       }
     val done = CountDownLatch(1)
     var began = false
@@ -566,7 +599,21 @@ class FilamentDeviceRenderer : DeviceRenderer {
     // Bytes R, G, B, A: little-endian ints 0xAABBGGRR, TYPE_INT_BGR's layout (alpha unused).
     val image = BufferedImage(width, height, BufferedImage.TYPE_INT_BGR)
     target.rewind()
-    target.asIntBuffer().get((image.raster.dataBuffer as DataBufferInt).data)
+    val pixels = (image.raster.dataBuffer as DataBufferInt).data
+    target.asIntBuffer().get(pixels)
+    // Premultiplied RGBA over the background: out = color + background × (1 − alpha).
+    val br = background.red
+    val bg = background.green
+    val bb = background.blue
+    for (i in pixels.indices) {
+      val p = pixels[i]
+      val keep = 255 - (p ushr 24)
+      if (keep == 0) continue
+      val r = (p and 0xff) + (br * keep + 127) / 255
+      val g = (p ushr 8 and 0xff) + (bg * keep + 127) / 255
+      val b = (p ushr 16 and 0xff) + (bb * keep + 127) / 255
+      pixels[i] = (minOf(b, 255) shl 16) or (minOf(g, 255) shl 8) or minOf(r, 255)
+    }
     return image
   }
 
@@ -596,17 +643,15 @@ class FilamentDeviceRenderer : DeviceRenderer {
     /** The body's millimetres in Filament's metres. */
     private const val MM = 0.001f
     private const val STUDIO_SIZE = 128
+    /**
+     * Filament's GGX clamps lower roughness anyway; this keeps mirror metals' highlights wide
+     * enough to read.
+     */
+    private const val MIN_ROUGHNESS = 0.06f
     private const val AMBIENT = 0.35f
     private const val KEY_LUX = 1.6f
     private const val FRAME_ATTEMPTS = 20
     private const val READBACK_TIMEOUT_S = 10L
-
-    private val SCREEN_SAMPLER =
-      TextureSampler(
-        TextureSampler.MinFilter.LINEAR,
-        TextureSampler.MagFilter.LINEAR,
-        TextureSampler.WrapMode.CLAMP_TO_EDGE,
-      )
 
     /**
      * The studio's light from direction ([x], [y], [z]), y up, z towards the camera's default side.
@@ -637,8 +682,5 @@ class FilamentDeviceRenderer : DeviceRenderer {
 
     private fun srgb(v: Float): Float =
       if (v <= 0.0031308f) v * 12.92f else 1.055f * v.pow(1f / 2.4f) - 0.055f
-
-    private fun linear(v: Float): Float =
-      if (v <= 0.04045f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
   }
 }

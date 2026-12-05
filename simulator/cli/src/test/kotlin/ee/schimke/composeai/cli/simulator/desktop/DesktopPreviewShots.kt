@@ -71,6 +71,19 @@ class DesktopPreviewShots {
     paint(dialog, File(out, "desktop-logcat.png"))
     shots += Shot("desktop-logcat", "Desktop: the logcat window, every level")
     logcat.close()
+
+    // The 3D view, where Filament can start here (EGL and filament-jni); skipped, with a note,
+    // where it cannot.
+    val started = java.util.concurrent.CompletableFuture<Boolean>()
+    phone.show3d(true) { started.complete(it) }
+    if (started.get(120, java.util.concurrent.TimeUnit.SECONDS)) {
+      awaitPainted(timeoutMs = 60_000) { phone.picture3d() != null }
+      paint(phone.frame, File(out, "desktop-device-3d.png"))
+      shots += Shot("desktop-device-3d", "Desktop: the 3D device view, three-quarters on")
+      phone.show3d(false)
+    } else {
+      System.err.println("desktop previews: no 3D view here; skipping its shot")
+    }
     phone.close()
 
     val watchFrames = File(dir, "watch").also { writeFrame(it, watchFace()) }
@@ -121,8 +134,8 @@ class DesktopPreviewShots {
     ImageIO.write(image!!, "png", file)
   }
 
-  private fun awaitPainted(condition: () -> Boolean) {
-    val deadline = System.currentTimeMillis() + 15_000
+  private fun awaitPainted(timeoutMs: Long = 15_000, condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + timeoutMs
     while (!condition()) {
       check(System.currentTimeMillis() < deadline) { "never painted" }
       Thread.sleep(50)

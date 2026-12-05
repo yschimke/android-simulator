@@ -16,6 +16,12 @@ import javax.imageio.ImageIO
  * Needs filament-jni on `java.library.path` (`-PfilamentJniDir`).
  */
 fun main(args: Array<String>) {
+  // Filament attaches a thread of its own that outlives a failure: exit either way.
+  val ok = runCatching { renderAll(args) }.onFailure { it.printStackTrace() }.isSuccess
+  kotlin.system.exitProcess(if (ok) 0 else 1)
+}
+
+private fun renderAll(args: Array<String>) {
   val out = File(args.firstOrNull() ?: "build/device-bodies").apply { mkdirs() }
   val only = args.getOrNull(1)
   FilamentDeviceRenderer().use { renderer ->
@@ -41,9 +47,15 @@ private fun pattern(width: Int, height: Int): BufferedImage {
   g.fillRect(0, 0, width, height)
   g.color = Color(0xd93025)
   g.fillRect(0, 0, width / 4, height / 8)
+  // An arrow pointing up, in shapes alone (no fonts): the frame's top.
   g.color = Color.WHITE
-  g.font = g.font.deriveFont(width / 10f)
-  g.drawString("TOP", width / 3, height / 6)
+  val cx = width / 2
+  g.fillPolygon(
+    intArrayOf(cx, cx + width / 6, cx - width / 6),
+    intArrayOf(height / 10, height / 4, height / 4),
+    3,
+  )
+  g.fillRect(cx - width / 20, height / 4, width / 10, height / 6)
   g.dispose()
   return image
 }

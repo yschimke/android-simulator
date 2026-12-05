@@ -59,7 +59,17 @@ data class SceneCamera(
  * ([camera]) frames the whole body whatever the view's shape, and [pick] casts a point of the view
  * onto the body's screen, so a press there is a touch on the device.
  */
-class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: Float = 180f) {
+class DeviceScene(
+  val body: Body,
+  val orbit: Orbit = Orbit(),
+  val hingeDegrees: Float = 180f,
+  /**
+   * Quarter turns counter-clockwise about z the body is drawn at ([Bodies.quarterTurns]): 1 when
+   * the frame is landscape on a body whose row is portrait, or the other way round. The screen's
+   * (u, v) then shows the frame at (v, 1 - u).
+   */
+  val quarterTurns: Int = 0,
+) {
 
   /** The camera for a view [width] by [height] pixels. */
   fun camera(width: Int, height: Int): SceneCamera {
@@ -110,6 +120,11 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
         f[1] + r[1] * nx + u[1] * ny,
         f[2] + r[2] * nx + u[2] * ny,
       )
+    if (quarterTurns % 2 == 1) {
+      // Into the body's own frame: the body turned +90° about z, so the ray turns -90°.
+      unturn(eye)
+      unturn(dir)
+    }
     val screen = body.screen
     // The screen faces +z: a ray that reaches it travels towards -z from in front of it.
     if (dir[2] >= 0 || eye[2] <= screen.z) return null
@@ -122,7 +137,7 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
     val fv = (top - py) / screen.height
     if (fu !in 0.0..1.0 || fv !in 0.0..1.0) return null
     if (screen.round && (fu - 0.5).sq() + (fv - 0.5).sq() > 0.25) return null
-    return fu to fv
+    return if (quarterTurns % 2 == 1) fv to 1 - fu else fu to fv
   }
 
   companion object {
@@ -131,6 +146,13 @@ class DeviceScene(val body: Body, val orbit: Orbit = Orbit(), val hingeDegrees: 
     private const val MARGIN = 1.08
 
     private fun Double.sq() = this * this
+
+    /** [a] turned -90° about z, in place. */
+    private fun unturn(a: DoubleArray) {
+      val x = a[0]
+      a[0] = a[1]
+      a[1] = -x
+    }
 
     private fun sub(a: DoubleArray, b: DoubleArray) =
       doubleArrayOf(a[0] - b[0], a[1] - b[1], a[2] - b[2])
