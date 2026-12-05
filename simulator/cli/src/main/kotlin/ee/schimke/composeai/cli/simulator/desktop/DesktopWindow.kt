@@ -669,10 +669,18 @@ internal class DesktopWindow(
       }
     } else {
       view3d.stop()
-      // In 3D the window and the device were sized apart: the device takes the window's size again.
-      val size = panel.size
-      if (resizesDevice && size.width > 0 && size.height > 0) {
-        input.resize(size.width, size.height, dpi)
+      val frame = frameSize
+      if (foldable && frame != null) {
+        // A foldable's screen may have changed while in 3D: the window takes its size now.
+        frameSize = null
+        followFrame(frame.width, frame.height)
+      } else {
+        // In 3D the window and the device were sized apart: the device takes the window's size
+        // again.
+        val size = panel.size
+        if (resizesDevice && size.width > 0 && size.height > 0) {
+          input.resize(size.width, size.height, dpi)
+        }
       }
       done(false)
     }

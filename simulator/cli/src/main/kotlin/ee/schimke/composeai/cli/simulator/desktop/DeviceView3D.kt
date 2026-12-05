@@ -229,6 +229,8 @@ internal class DeviceView3D(
         if (folding != null) {
           val chosen = Bodies.foldable(folding.innerPx, folding.outerPx, folding.dpi)
           body = chosen
+          // Not a body for this frame's size alone: a phone of the same size must not find it.
+          bodyKey = null
           val angle = folding.angleAt(now)
           // The frame's size says which screen the device is on: the cover screen's, or the inner.
           val display = if (folding.isOuter(frameW, frameH)) Display.OUTER else Display.INNER
