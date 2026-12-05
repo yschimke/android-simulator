@@ -38,6 +38,10 @@ import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import ee.schimke.composeai.simulator.scenario.BROWSER_DEVICE
 import ee.schimke.composeai.simulator.scenario.BROWSER_HOST
 import ee.schimke.composeai.simulator.scenario.BROWSER_NONE
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_KEYBOARD
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SCREEN_READER
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
@@ -230,6 +234,17 @@ class AndroidSimulatorCommand(
     // a matrix cell's locale and theme before its own steps.
     val scenarioBrowser =
       browserMode(args.flagValue("--browser"), desktop = false, unattended = true)
+    val scenarioInputMode =
+      when (val mode = args.flagValue("--input-mode")?.lowercase() ?: INPUT_MODE_TOUCH) {
+        INPUT_MODE_TOUCH,
+        INPUT_MODE_SCREEN_READER,
+        INPUT_MODE_KEYBOARD,
+        INPUT_MODE_SWITCH -> mode
+        else ->
+          fail(
+            "--input-mode must be touch, screen-reader, keyboard, or switch (got '$mode')",
+          )
+      }
     val scenarioPrologue = matrixCell?.let(ScenarioMatrix::prologue).orEmpty()
     val scenarioStoreLocale = matrixCell?.values?.get("locale") ?: "en-US"
     val scenarioStoreDevice =
@@ -1277,6 +1292,10 @@ class AndroidSimulatorCommand(
         showAgent = "--hide-agent" !in args,
         findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
         findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
+        screenReader =
+          "--screen-reader" in args ||
+            scenarioInputMode == INPUT_MODE_SCREEN_READER ||
+            scenarioInputMode == INPUT_MODE_SWITCH,
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
@@ -1977,6 +1996,7 @@ class AndroidSimulatorCommand(
             expectedDevices = 1,
             verbose = verbose,
             browserMode = scenarioBrowser,
+            inputMode = scenarioInputMode,
             prologue = scenarioPrologue,
             storeLocale = scenarioStoreLocale,
             storeDevice = scenarioStoreDevice,
@@ -2048,6 +2068,7 @@ class AndroidSimulatorCommand(
             expectedDevices = topology.count { !it.lazy },
             verbose = verbose,
             browserMode = scenarioBrowser,
+            inputMode = scenarioInputMode,
             prologue = scenarioPrologue,
             deviceAliases = { topologyAliases.get() },
             storeLocale = scenarioStoreLocale,
@@ -2143,6 +2164,7 @@ class AndroidSimulatorCommand(
           expectedDevices = 1,
           verbose = verbose,
           browserMode = scenarioBrowser,
+          inputMode = scenarioInputMode,
           prologue = scenarioPrologue,
           storeLocale = scenarioStoreLocale,
           storeDevice = scenarioStoreDevice,
@@ -2877,6 +2899,8 @@ class AndroidSimulatorCommand(
     val findings: String? = null,
     /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
     val findingsIgnore: String? = null,
+    /** Start with the simulated screen reader enabled (`--screen-reader`). */
+    val screenReader: Boolean = false,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
@@ -3689,6 +3713,7 @@ class AndroidSimulatorCommand(
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
+      if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -3924,6 +3949,11 @@ class AndroidSimulatorCommand(
                               `findings` events, and the `findings` command, list them.
         --findings-ignore <sel>
                               Rules to leave off, as for --findings (e.g. a11y.contrast).
+        --screen-reader       Start with the simulated screen reader enabled (TalkBack-style
+                              linear traversal, announcements, accessibility actions only).
+        --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
+                              screen-reader (linear traversal + ACTION_CLICK), keyboard
+                              (Tab focus + Enter/Space), or switch (actionable scanning).
         --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.

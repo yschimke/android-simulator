@@ -1,0 +1,12 @@
+name: submit-order-form
+steps:
+  - waitFor: "Order"
+  - tap: "Name"
+  - text: "Ada"
+  - tap: "Gift wrap"
+  - tap: "Add item"
+  - tap: "Add item"
+  - tap: "Remove item"
+  - tap: "Submit"
+    expect:
+      shown: "Submitted 1 for Ada, gift wrapped"

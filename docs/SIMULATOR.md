@@ -5027,6 +5027,22 @@ How the pieces fit:
   Google's Accessibility Test Framework runs unchanged, through Espresso's `AccessibilityChecks`,
   Compose's `enableAccessibilityChecks()` or on UiAutomation's nodes with a screenshot for its
   contrast checks; [`samples/accessibility`](../samples/accessibility) covers each.
+- **Assistive-tech flows.** Beyond static rules, `--screen-reader` (or the `screenReader` command)
+  runs a simulated screen reader over the live accessibility tree: it computes an approximate
+  TalkBack-style linear traversal order (`traversalBefore`/`After`, `isScreenReaderFocusable`,
+  merged Compose semantics, headings, live regions, pane titles), builds announcement text (label,
+  state, role, hint, `stateDescription`, collection info), and acts strictly through accessibility
+  actions (`ACTION_ACCESSIBILITY_FOCUS`, `ACTION_CLICK`, `ACTION_LONG_CLICK`, scroll, custom
+  actions). Passing `switchAccess: true` restricts scanning to actionable controls. Real keyboard
+  and D-pad focus traversal (`Tab`, `Shift+Tab`, arrows, `Enter`/`Space`) works on phones, tablets
+  and ChromeOS form factors, with the `focus` command reporting focus traps and invisible focus.
+  Scenarios support `a11yNext`, `a11yPrevious`, `a11yTo`, `a11yActivate`, `a11yScroll`, and
+  `expect.announced`, and any label-based scenario can be rerun unchanged with
+  `--input-mode screen-reader`, `--input-mode keyboard`, or `--input-mode switch`; the report
+  records the announcement transcript, unlabelled/unreachable controls, and focus traps (and emits
+  `a11y.missing-label`, `a11y.unreachable`, `a11y.focus-trap`, and `a11y.invisible-focus`
+  findings when `--findings a11y` is enabled). TalkBack itself is closed-source, so the traversal
+  order and announcement phrasing are documented approximations.
 - **Which tests run.** As AndroidJUnitRunner's filters: a test whose `@SdkSuppress` (on the
   method, else the class) excludes the simulated API level and code name is left out, as is one
   marked `@RequiresDevice`.
