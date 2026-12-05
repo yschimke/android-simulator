@@ -55,6 +55,7 @@ dependencies {
   runtimeOnly(project(":simulator-gms-maps"))
   runtimeOnly(project(":simulator-gms-nearby"))
   runtimeOnly(project(":simulator-gms-pay"))
+  runtimeOnly(project(":simulator-gms-phenotype"))
   runtimeOnly(project(":simulator-gms-scanner"))
   runtimeOnly(project(":simulator-gms-utilities"))
   runtimeOnly(project(":simulator-glasses"))

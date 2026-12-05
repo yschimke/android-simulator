@@ -169,6 +169,10 @@ public final class HttpInspector {
    * summaries listed, newest; default 50).
    */
   public static JSONObject command(JSONObject c) throws IOException, org.json.JSONException {
+    String op = c.optString("op", "").trim();
+    if (!op.isEmpty()) {
+      return handleMitmOp(op, c);
+    }
     if (c.has("record")) record(c.getBoolean("record"));
     if (c.optBoolean("clear", false)) clear();
     boolean redact = c.optBoolean("redact", true);
@@ -199,6 +203,60 @@ public final class HttpInspector {
     }
     put(status, "exchanges", list);
     return status;
+  }
+
+  private static JSONObject handleMitmOp(String op, JSONObject c)
+      throws IOException, org.json.JSONException {
+    switch (op) {
+      case "mitm":
+        if (c.has("enabled")) {
+          if (c.getBoolean("enabled")) {
+            ee.schimke.composeai.simulator.net.HttpMitmProxy.start();
+          } else {
+            ee.schimke.composeai.simulator.net.HttpMitmProxy.stop();
+          }
+        }
+        return ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+      case "addRule":
+        {
+          ee.schimke.composeai.simulator.net.HttpRewriteRules.Rule rule =
+              ee.schimke.composeai.simulator.net.HttpMitmProxy.rules().add(c);
+          if (c.optBoolean("autoStartMitm", true)
+              && !ee.schimke.composeai.simulator.net.HttpMitmProxy.isRunning()) {
+            ee.schimke.composeai.simulator.net.HttpMitmProxy.start();
+          }
+          JSONObject out = ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+          out.put("rule", rule.toJson());
+          return out;
+        }
+      case "removeRule":
+        {
+          boolean removed =
+              ee.schimke.composeai.simulator.net.HttpMitmProxy.rules().remove(c.getString("id"));
+          JSONObject out = ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+          out.put("removed", removed);
+          return out;
+        }
+      case "clearRules":
+        ee.schimke.composeai.simulator.net.HttpMitmProxy.rules().clear();
+        return ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+      case "rules":
+        return ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+      case "mitmExchanges":
+        {
+          JSONObject out = ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+          out.put("mitmExchanges", ee.schimke.composeai.simulator.net.HttpMitmProxy.exchangesJson());
+          return out;
+        }
+      case "clearMitmExchanges":
+        ee.schimke.composeai.simulator.net.HttpMitmProxy.clearExchanges();
+        return ee.schimke.composeai.simulator.net.HttpMitmProxy.statusJson();
+      default:
+        throw new IllegalArgumentException(
+            "unknown http op: "
+                + op
+                + " (expected mitm|addRule|removeRule|clearRules|rules|mitmExchanges|clearMitmExchanges)");
+    }
   }
 
   /** Recording, the hook's state and the count kept. */

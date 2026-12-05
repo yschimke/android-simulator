@@ -51,6 +51,7 @@ public final class LaunchMain {
     // proxy. Set before NetworkGate and any client reads the proxy settings.
     ProxyRelay.install();
     ee.schimke.composeai.simulator.net.NetworkGate.install();
+    ee.schimke.composeai.simulator.net.HttpMitmProxy.startFromProperty();
     // --pcap: the app's connections from its first, before any app code runs.
     ee.schimke.composeai.simulator.net.PcapCapture.startFromProperty();
     // The app's crash reporter (Crashlytics, for one) installs its own handler and chains to the

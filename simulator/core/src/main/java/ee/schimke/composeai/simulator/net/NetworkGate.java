@@ -216,6 +216,7 @@ public final class NetworkGate {
                     || ip.isAnyLocalAddress()
                     || isEmulatorHostAlias(ip.getHostAddress())))
             || isEmulatorHostAlias(host);
+    if (HttpMitmProxy.isMitmSocket(address)) return null;
     if (local && !isProxy(address)) return null;
     if (!literal && !isLocalName(host.toLowerCase(Locale.ROOT))) return unknownHost(host);
     return unreachable(ip, address == null ? 0 : address.getPort());
@@ -286,6 +287,10 @@ public final class NetworkGate {
 
     @Override
     public List<java.net.Proxy> select(URI uri) {
+      java.net.Proxy mitm = HttpMitmProxy.proxyFor(uri);
+      if (mitm != null) {
+        return Collections.singletonList(mitm);
+      }
       if (delegate == null
           || unreachable(uri.getHost())
           || (isEmulatorHostAlias(uri.getHost()) && !hostAliasViaProxy)) {

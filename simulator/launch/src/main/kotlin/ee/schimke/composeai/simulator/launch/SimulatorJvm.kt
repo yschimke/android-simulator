@@ -111,6 +111,15 @@ public object SimulatorJvm {
   /** Comma-separated `SimulatorPlugin.id()` values disabled for this simulator JVM. */
   public const val PROPERTY_DISABLE_PLUGINS: String = "composeai.simulator.disablePlugins"
 
+  /** Comma-separated opt-in `SimulatorPlugin.id()` values enabled for this simulator JVM. */
+  public const val PROPERTY_ENABLE_PLUGINS: String = "composeai.simulator.enablePlugins"
+
+  /** `true` starts the in-process HTTP/HTTPS MITM proxy at launch (`--mitm`). */
+  public const val PROPERTY_MITM: String = "composeai.simulator.mitm"
+
+  /** Method hook spec or JSON file path (`--hook` / `--hook-config`). */
+  public const val PROPERTY_HOOKS: String = "composeai.simulator.hooks"
+
   /**
    * Resolves `--plugin` entries (`AppSimulatorLaunch.plugins`): each entry is a `.jar` file or a
    * directory whose immediate `.jar` files are loaded in sorted order. Fails if a path is missing

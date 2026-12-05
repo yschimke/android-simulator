@@ -34,6 +34,9 @@ final class SimulatorPlugins {
   /** Comma-separated list of plugin IDs disabled for this simulator JVM. */
   static final String DISABLE_PROPERTY = "composeai.simulator.disablePlugins";
 
+  /** Comma-separated list of opt-in plugin IDs explicitly enabled for this simulator JVM. */
+  static final String ENABLE_PROPERTY = "composeai.simulator.enablePlugins";
+
   private SimulatorPlugins() {}
 
   /** Adapts a {@link SystemImageProfile} and API level to {@link PluginEnvironment}. */

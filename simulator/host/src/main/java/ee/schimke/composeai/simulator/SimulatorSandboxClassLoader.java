@@ -66,10 +66,27 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   @Override
   protected InputStream getClassBytesFromAlternateClassLoader(String classResName) {
     InputStream app = appClassBytes(classResName);
-    if (app == null || !OkHttpHook.wants(classResName)) return app;
+    if (app == null) return null;
+    boolean wantOkHttp = OkHttpHook.wants(classResName);
+    boolean wantPinner =
+        ee.schimke.composeai.simulator.net.CertificatePinnerHook.wants(classResName);
+    boolean wantMethodHook =
+        ee.schimke.composeai.simulator.hook.MethodHookRegistry.wants(classResName);
+    if (!wantOkHttp && !wantPinner && !wantMethodHook) return app;
     try (InputStream in = app) {
-      byte[] version = readAll(appClassBytes(OkHttpHook.OKHTTP_VERSION_CLASS + ".class"));
-      return new ByteArrayInputStream(OkHttpHook.rewrite(in.readAllBytes(), version));
+      byte[] bytes = in.readAllBytes();
+      if (wantOkHttp) {
+        byte[] version = readAll(appClassBytes(OkHttpHook.OKHTTP_VERSION_CLASS + ".class"));
+        bytes = OkHttpHook.rewrite(bytes, version);
+      }
+      if (wantPinner) {
+        bytes = ee.schimke.composeai.simulator.net.CertificatePinnerHook.rewrite(bytes);
+      }
+      if (wantMethodHook && classResName.endsWith(".class")) {
+        String internalName = classResName.substring(0, classResName.length() - ".class".length());
+        bytes = ee.schimke.composeai.simulator.hook.MethodHookRewriter.rewrite(internalName, bytes);
+      }
+      return new ByteArrayInputStream(bytes);
     } catch (IOException e) {
       return appClassBytes(classResName);
     }

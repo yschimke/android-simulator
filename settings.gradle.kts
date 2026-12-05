@@ -103,6 +103,10 @@ include(":simulator-gms-pay")
 
 project(":simulator-gms-pay").projectDir = file("simulator/gms-pay")
 
+include(":simulator-gms-phenotype")
+
+project(":simulator-gms-phenotype").projectDir = file("simulator/gms-phenotype")
+
 include(":simulator-gms-scanner")
 
 project(":simulator-gms-scanner").projectDir = file("simulator/gms-scanner")

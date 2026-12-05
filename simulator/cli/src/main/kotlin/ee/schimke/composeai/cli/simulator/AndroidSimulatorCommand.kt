@@ -1244,6 +1244,12 @@ class AndroidSimulatorCommand(
             .flatMap { it.split(",") }
             .map(String::trim)
             .filter(String::isNotEmpty),
+        enablePlugins =
+          args
+            .flagValuesAll("--enable-plugin")
+            .flatMap { it.split(",") }
+            .map(String::trim)
+            .filter(String::isNotEmpty),
         state = state,
         firebaseEmulator = firebaseEmulator?.emulatorSpec,
         firebaseProject = firebaseEmulator?.projectId ?: firebaseProject,
@@ -1269,6 +1275,10 @@ class AndroidSimulatorCommand(
             "--inspect-network" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
+        mitm = "--mitm" in args,
+        hooks =
+          args.flagValue("--hook-config")?.let { File(it).absolutePath }
+            ?: args.flagValuesAll("--hook").takeIf { it.isNotEmpty() }?.joinToString(";"),
         pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
         displays = args.flagValuesAll("--display"),
         // A device with nothing started on it, or one showing or pushing a watch face, shows its
@@ -2792,6 +2802,12 @@ class AndroidSimulatorCommand(
     val playServices: String? = null,
     /** Plugin IDs disabled via `--disable-plugin` (`composeai.simulator.disablePlugins`). */
     val disablePlugins: List<String> = emptyList(),
+    /** Opt-in plugin IDs enabled via `--enable-plugin` (`composeai.simulator.enablePlugins`). */
+    val enablePlugins: List<String> = emptyList(),
+    /** Start the in-process HTTP/HTTPS MITM proxy from launch (`--mitm`). */
+    val mitm: Boolean = false,
+    /** Method hook spec or JSON config path (`--hook` / `--hook-config`). */
+    val hooks: String? = null,
     /** The merged `--state` files as one JSON document (see [StateFiles]); none when null. */
     val state: String? = null,
     /**
@@ -3567,6 +3583,13 @@ class AndroidSimulatorCommand(
       if (options.disablePlugins.isNotEmpty()) {
         properties[SimulatorJvm.PROPERTY_DISABLE_PLUGINS] = options.disablePlugins.joinToString(",")
       }
+      if (options.enablePlugins.isNotEmpty()) {
+        properties[SimulatorJvm.PROPERTY_ENABLE_PLUGINS] = options.enablePlugins.joinToString(",")
+      }
+      if (options.mitm) {
+        properties[SimulatorJvm.PROPERTY_MITM] = "true"
+      }
+      options.hooks?.let { properties[SimulatorJvm.PROPERTY_HOOKS] = it }
       // The shared sections and this JVM's device's: an --app device, else the form factor's.
       val stateDevice =
         options.stateDevice
@@ -3811,6 +3834,8 @@ class AndroidSimulatorCommand(
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --mitm                Start an in-process HTTP/HTTPS MITM proxy with a simulator CA
+                              (use `http` op=addRule|rules|mitm to mock/rewrite responses).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
@@ -3979,6 +4004,11 @@ class AndroidSimulatorCommand(
                               ServiceLoader (repeatable).
         --disable-plugin <id> Disable a SimulatorPlugin by id (repeatable or comma-separated;
                               use {"cmd":"plugins"} to list active plugin ids).
+        --enable-plugin <id>  Enable an opt-in SimulatorPlugin by id (e.g. gms-phenotype,
+                              cronet-fallback; repeatable or comma-separated).
+        --hook <spec>         Register a load-time ASM method hook (class#method[=value];
+                              repeatable; toggle live with {"cmd":"hooks"}).
+        --hook-config <file>  Load ASM method hooks from a JSON file.
         --no-providers        Do not create the manifest's content providers at startup.
         --pair <watch.apk>    Also run a Wear OS APK in a second simulator, paired with this
                               one over a simulated Wearable Data Layer: messages, requests,
