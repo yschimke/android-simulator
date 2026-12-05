@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.31.0](https://github.com/yschimke/android-simulator/compare/v0.30.0...v0.31.0) (2026-12-05)
+
+
+### Features
+
+* add SharedPreferences and DataStore (Preferences + Proto) inspector ([#358](https://github.com/yschimke/android-simulator/issues/358)) ([b0530df](https://github.com/yschimke/android-simulator/commit/b0530df002445a8dde46ed14846a990de7b914f1))
+* **scenario:** record sessions, match crashes and export androidTests ([#363](https://github.com/yschimke/android-simulator/issues/363)) ([c48266f](https://github.com/yschimke/android-simulator/commit/c48266ff314f41e370a625bbee952da650a51eb3))
+* **simulator:** device-wide clock control, fast-forward stepping, Doze and App Standby ([#366](https://github.com/yschimke/android-simulator/issues/366)) ([e590f9e](https://github.com/yschimke/android-simulator/commit/e590f9e8406ac23b80c2b681106b731b595700ad))
+* **simulator:** EGL10, GLSurfaceView and GLES20 setup without a GPU ([#360](https://github.com/yschimke/android-simulator/issues/360)) ([1a8c75b](https://github.com/yschimke/android-simulator/commit/1a8c75b552da80231ffa6c9c1bd96973a6735b9d))
+* **simulator:** on-the-fly pseudolocales, localization QA, and store screenshots ([#362](https://github.com/yschimke/android-simulator/issues/362)) ([80e8dec](https://github.com/yschimke/android-simulator/commit/80e8decc37b411120ec5dad00ef2299c9016a035))
+* **simulator:** phone cameras for Camera2, CameraX and the old Camera API ([#357](https://github.com/yschimke/android-simulator/issues/357)) ([449ef53](https://github.com/yschimke/android-simulator/commit/449ef53493dfc13a7c744f0316cd9b25d8266d9c))
+
 ## [0.30.0](https://github.com/yschimke/android-simulator/compare/v0.29.0...v0.30.0) (2026-12-05)
 
 
