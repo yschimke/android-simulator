@@ -428,6 +428,21 @@ are, without analysis, so its references reach the app's classes by their new na
 names a library builds at run time; a hot reload's overlay classes refer to the original names,
 which a release build does not reload against anyway.
 
+**Libraries the platform also has.** From API 34 Robolectric's android-all jar carries the
+libraries of the system server: CBOR (`co.nstant.in.cbor`), Apache Commons, XZ (`org.tukaani`),
+Brotli, zstd-jni (`com.github.luben`), TagSoup (`org.ccil.cowan`), ICU4J (`com.ibm.icu`) and
+cryptauth. A device's app never sees those; the sandbox served them ahead of the app's own copy,
+so Gadgetbridge's CBOR `MapEncoder$1`, a javac class in android-all and an R8 one in the app, stopped
+on an `IllegalAccessError`. `SimulatorSandboxClassLoader` serves a class under those packages from
+the APK when the APK has it.
+
+**Android's own Java internals.** An app that reaches `java.nio.NioUtils` by name (Apache Commons
+Compress through Material Files' zip support) gets `AndroidNioUtils`: the converter sends
+`Class.forName` through `AppClasses`, which names stand-ins for libcore classes the JDK has not got.
+Native code that asks JNI for `FileDescriptor.descriptor`, libcore's name for the JDK's `fd`, gets
+`fd`: the bionic loader wraps the JNI `GetFieldID` once, through JVMTI's JNI function table, so
+libarchive and its like no longer abort the process.
+
 **Navigation.** `Navigator` drains Robolectric's recorded intents every loop turn and does what the
 system would: activities go onto a back stack through `ActivityController` (the one below is paused
 and stopped, so its window is neither drawn nor touchable), `setResult` reaches a
@@ -818,6 +833,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `permissions` | `policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`? | how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good |
 | `appSettings` | `set`? (`{"<setting>": true \| false}`), `channels`? (`{"<id>": "none" \| "min" \| "low" \| "default" \| "high"}`) | the app's settings a device's Settings changes, each as the app reads it, and its channels' importance; `set` and `channels` change them, as the user does in Settings, and the reply names what `changed` ([below](#app-settings)) |
 | `roles` | `grant`? / `revoke`? (a role or a list: `sms`, `dialer`, `browser`, `assistant`, `call_screening`, `call_redirection`, or `android.app.role.<NAME>`), `policy`? (`grant` \| `cancel`) | the app as the default for those roles, as the user picks one in Settings (`isRoleHeld`, `getRoleHolders`, and for SMS and the dialer `Telephony.Sms.getDefaultSmsPackage` and `TelecomManager.getDefaultDialerPackage`); `policy` is how the app's next `RoleManager.createRequestRoleIntent` is answered (`cancel` by default; never for the home role, which is `--home`'s). Replies `held`, `available` and `policy` |
+| `sms` | `from`? (a number; `+15550100` by default), `body`?, `clear`? | a text message from `from` arrives, as a network delivers one in 3GPP PDUs: `SMS_DELIVER` to the default SMS app (`roles`), which stores it itself, or straight into the inbox otherwise, and `SMS_RECEIVED` to an app that holds `RECEIVE_SMS`. Replies `received` and `sent`: what the app sent through `SmsManager`, each reported sent (`RESULT_OK`) and delivered (a status report) to its pending intents; `clear` empties the list. The Telephony provider (`content://sms`, `content://mms`, `content://mms-sms`: messages, parts, conversations and canonical addresses) is in memory |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |

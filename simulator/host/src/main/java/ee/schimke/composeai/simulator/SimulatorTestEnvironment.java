@@ -714,6 +714,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       DocumentsStore.install(app);
       MediaStoreProvider.install(app);
       CalendarProvider.install(app);
+      SmsProvider.install(app);
       seedSystemPackages(app);
       WearPlatformServices.install(app);
       Navigator.registerBindableServices(app);

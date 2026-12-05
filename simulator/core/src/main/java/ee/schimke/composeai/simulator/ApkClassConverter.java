@@ -2228,6 +2228,20 @@ public final class ApkClassConverter {
         && "(Ljava/net/DatagramPacket;)V".equals(descriptor);
   }
 
+  private static final String APP_CLASSES = "ee/schimke/composeai/simulator/AppClasses";
+
+  /**
+   * {@code Class.forName}, which answers the name of a class ART's core library has and the JDK's
+   * lacks with the simulator's stand-in ({@link AppClasses}).
+   */
+  static boolean isClassForName(int opcode, String owner, String method, String descriptor) {
+    return opcode == Opcodes.INVOKESTATIC
+        && "java/lang/Class".equals(owner)
+        && "forName".equals(method)
+        && ("(Ljava/lang/String;)Ljava/lang/Class;".equals(descriptor)
+            || "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;".equals(descriptor));
+  }
+
   private static final String SIMULATOR_CLOCK = "ee/schimke/composeai/simulator/SimulatorClock";
 
   /** {@code ZonedDateTime.now()}, which reads the host's clock rather than the simulated one. */
@@ -2443,6 +2457,10 @@ public final class ApkClassConverter {
                 if (isSystemGetProperty(opcode, owner, method, descriptor)) {
                   super.visitMethodInsn(
                       Opcodes.INVOKESTATIC, APP_SYSTEM_PROPERTIES, method, descriptor, false);
+                  return;
+                }
+                if (isClassForName(opcode, owner, method, descriptor)) {
+                  super.visitMethodInsn(Opcodes.INVOKESTATIC, APP_CLASSES, method, descriptor, false);
                   return;
                 }
                 if (isDatagramSend(opcode, owner, method, descriptor)) {
