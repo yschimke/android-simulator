@@ -491,11 +491,10 @@ final class FindingScan {
           s.navigationBar <= 0
               ? 0
               : Math.max(0, Math.min(n.bottom, s.height) - Math.max(n.top, navTop));
-      // More than half of it, or of the bar: an edge brushing the bar is not hidden by it.
       String bar = null;
-      if (s.statusBar > 0 && underStatus * 2 > Math.min(n.height(), s.statusBar)) {
+      if (s.statusBar > 0 && hiddenBy(underStatus, n.height(), s.statusBar)) {
         bar = "status bar";
-      } else if (s.navigationBar > 0 && underNav * 2 > Math.min(n.height(), s.navigationBar)) {
+      } else if (s.navigationBar > 0 && hiddenBy(underNav, n.height(), s.navigationBar)) {
         bar = "navigation bar";
       }
       if (bar == null) continue;
@@ -507,6 +506,17 @@ final class FindingScan {
               "medium",
               evidence(n)));
     }
+  }
+
+  /**
+   * Whether a bar [barHeight] tall hides a node [height] tall [under] of which is beneath it. More
+   * than half of the node, or of the bar for a node no more than twice its height: an edge brushing
+   * the bar is not hidden by it. A taller node's bounds do not say where its text is (a full-screen
+   * TextView's lines may be well clear of the bars), and the screenshot under a bar is the bar's.
+   */
+  static boolean hiddenBy(int under, int height, int barHeight) {
+    if (under * 2 > height) return true;
+    return height <= 2 * barHeight && under * 2 > barHeight;
   }
 
   private static void ime(List<Node> all, Screen s, List<Hit> hits) {

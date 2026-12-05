@@ -165,7 +165,9 @@ public class FindingScanTest {
         new Node("DecorView", 0, 0, 1080, 2400)
             .add(new Node("Text", 40, 10, 600, 60).text("Inbox"))
             .add(new Node("Fab", 880, 2250, 1040, 2390).desc("Compose").flag("clickable"))
-            .add(new Node("Text", 40, 63, 600, 160).text("Below the bar"));
+            .add(new Node("Text", 40, 63, 600, 160).text("Below the bar"))
+            // Edge to edge, its text centred: its bounds meet both bars, its lines need not.
+            .add(new Node("TextView", 0, 0, 1080, 2400).text("Welcome"));
     List<Hit> hits = scan(root, screen, "e2e.under-system-bar");
     assertEquals(
         List.of(
