@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.30.0](https://github.com/yschimke/android-simulator/compare/v0.29.0...v0.30.0) (2026-12-05)
+
+
+### Features
+
+* **cast:** virtual receivers as MediaRouter routes, idle reasons, and remote MediaExtractor sources ([#339](https://github.com/yschimke/android-simulator/issues/339)) ([c8abca1](https://github.com/yschimke/android-simulator/commit/c8abca19ec2cee3a4a035919030d08f196af50df))
+* **findings:** opt-in runtime findings that point at Android skills ([#344](https://github.com/yschimke/android-simulator/issues/344)) ([b45bc96](https://github.com/yschimke/android-simulator/commit/b45bc96584b403f548833d8f206be16457c8b657))
+* **media:** MediaExtractor reads Matroska and WebM ([#342](https://github.com/yschimke/android-simulator/issues/342)) ([ea9d44c](https://github.com/yschimke/android-simulator/commit/ea9d44c38f605da3906d99bf4834d219d34ce5cc))
+* **simulator:** telephony SMS, APK-first platform libraries and libcore stand-ins ([#356](https://github.com/yschimke/android-simulator/issues/356)) ([133c93a](https://github.com/yschimke/android-simulator/commit/133c93a4696534ce48e1635d31bb42a235928ded))
+
+
+### Bug Fixes
+
+* **simulator:** run 20 F-Droid apps' unique features ([#345](https://github.com/yschimke/android-simulator/issues/345)) ([5b432dd](https://github.com/yschimke/android-simulator/commit/5b432ddffd6b3c9733a28fa1eed91b1c07d6e2a5))
+
 ## [0.29.0](https://github.com/yschimke/android-simulator/compare/v0.28.0...v0.29.0) (2026-12-04)
 
 
