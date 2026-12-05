@@ -675,22 +675,39 @@ The `glimmer` display is the projected display's configuration (`small`, `night`
 navigation). The Glimmer previews' `AI_GLASSES_DEVICE_SPEC`, 960×720 at 30 pixels per degree, is
 larger than the emulator's display.
 
-**XR.** An Android XR app runs in Home Space, the way it runs on a phone or on a headset before it
-asks for Full Space: `LocalSpatialCapabilities` reports no spatial UI, so the app composes its 2D
-branch, and spatial UI takes its 2D fallback (an `Orbiter` renders inline at the panel's edge). With `androidx.xr.compose` 1.0.0-beta02 that fallback,
-`Orbiter` included, composes with no XR runtime on the classpath.
+**XR.** An Android XR app launches on a landscape `1024×640dp` (`2048×1280` at `xhdpi`) headset
+display, reporting the Jetpack XR system features (`android.software.xr.api.spatial`,
+`android.software.xr.api.openxr`) and headset input features (`controller`, `hand_tracking`,
+`eye_tracking`). The XR plugin (`:simulator-xr`) activates on `--form-factor xr` and registers
+Jetpack XR 1.x `ServiceLoader` providers for `SceneRuntime`, `RenderingRuntime`, and
+`PerceptionRuntime`, so `Session.create(activity)` succeeds without an emulator or native OpenXR
+driver.
 
-An `xr` launch also reports the system features the Android XR emulator does: the Jetpack XR APIs
-(`android.software.xr.api.spatial` and `android.software.xr.api.openxr`), which
-`LocalSpatialConfiguration.hasXrSpatialFeature` reads, and the headset's input
-(`android.hardware.xr.input.controller`, `hand_tracking` and `eye_tracking`). The emulator gives
-the APIs versions (`spatial=1`, `openxr=65537`, OpenXR 1.1); the simulator's carry none. An app
-then offers its way into full space, as on a headset. There is no XR runtime behind it: Jetpack
-XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` and the app stays
-in Home Space. On the emulator the same request takes the app's task to Full Space
-(`full-space-managed`) with its configuration unchanged, and `SpatialPanel`s and `Orbiter`s become
-windows of their own placed in 3D. Full Space, `Subspace` / `SpatialPanel` layout, anchors and
-ARCore (the emulator image has no perception service either) are not simulated.
+An app starts in Home Space by default (or directly in Full Space if the manifest declares
+`android.window.PROPERTY_XR_ACTIVITY_START_MODE` as `XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED` /
+`UNMANAGED`, or with `-Dcomposeai.simulator.xrSpace=full`). Calling `requestFullSpace()` transitions
+`SpatialCapabilities` to all capabilities enabled and `ActivitySpace.bounds` to infinity, hides the
+main window when a `Subspace` takes over, and attaches each `SpatialPanel` and `Orbiter` view to
+`WindowManager`. In Full Space, the spatial compositor projects every visible panel in 3D
+perspective over a dim passthrough room with floor grid and room wall guides, routes pointer taps,
+drags, and scrolls back through inverse homography to the hit panel, and projects accessibility
+bounds so `hierarchy`, `find`, and `tap` work on 3D panels. ARCore perception exposes the headset's
+`ArDevice` head pose, simulated room planes (floor, front/left/right walls, table), raycast
+`hitTest`, and locally persisted `Anchor`s (`AnchorEntity`).
+
+The **Android XR** control panel and the `xr` control-channel command switch between Home and Full
+Space (`space: "home" | "full"`), orbit the 3D viewpoint (`yaw`, `pitch`, `distance`, `focus`,
+`action: "reset"`), adjust passthrough dimming and room guides (`passthroughOpacity`, `roomGuides`),
+and move the ARCore head pose (`head: {x, y, z, yaw, pitch}`):
+
+```json
+→ {"id":1,"cmd":"xr","space":"full","yaw":-18,"pitch":-4,"distance":1.6}
+→ {"id":2,"cmd":"xr","head":{"x":0.0,"y":0.0,"z":1.3,"yaw":15}}
+→ {"id":3,"cmd":"xr","action":"reset"}
+```
+
+3D glTF / custom mesh rendering (`GltfEntity`, `MeshEntity`), stereo eye rendering, and hand/eye
+skeleton tracking remain stubbed.
 
 **Quest.** A Meta Quest 2D panel app runs on a landscape `1024×640dp` (`2048×1280` at `xhdpi`)
 `night` panel, with `PackageManager` reporting `android.hardware.vr.headtracking` and

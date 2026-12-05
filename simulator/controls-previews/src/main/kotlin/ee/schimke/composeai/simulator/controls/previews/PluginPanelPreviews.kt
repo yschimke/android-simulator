@@ -31,6 +31,7 @@ internal val PLUGIN_PANELS: List<ControlPanelSpec> =
     ee.schimke.composeai.simulator.gms.utilities.RestoreCredentialControlsSpec.SPEC,
     ee.schimke.composeai.simulator.gms.utilities.InstallReferrerControlsSpec.SPEC,
     ee.schimke.composeai.simulator.glasses.GlassesControlsSpec.SPEC,
+    ee.schimke.composeai.simulator.xr.XrControlsSpec.SPEC,
   )
 
 @Preview(name = "Fused location", widthDp = 360, heightDp = 464, showBackground = true)
@@ -392,6 +393,27 @@ fun GlassesPanelPreview() {
         "charging" to false,
         "app" to "connected (battery 1, state 1, input 0, engagement 0)",
         "lastInput" to "swipe_forward",
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Android XR", widthDp = 360, heightDp = 656, showBackground = true)
+@Composable
+fun XrPanelPreview() {
+  Played(
+    builtIn(
+      ee.schimke.composeai.simulator.xr.XrControlsSpec.SPEC,
+      mapOf(
+        "space" to "full",
+        "passthroughOpacity" to 0.85,
+        "roomGuides" to true,
+        "yaw" to -12,
+        "pitch" to -4,
+        "distance" to 1.6,
+        "session" to "Full Space active",
+        "panels" to "3 visible panels",
+        "perception" to "5 planes, 2 anchors (1 persisted)",
       ),
     ),
   )

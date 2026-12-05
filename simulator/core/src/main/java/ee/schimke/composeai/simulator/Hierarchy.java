@@ -134,6 +134,7 @@ final class Hierarchy {
 
   private List<Node> walk(Set<Object> hiddenWindowTokens, int displayId) {
     count = 0;
+    boolean spatialActive = SimulatorHooks.spatialDisplayActive(displayId);
     List<Node> windows = new ArrayList<>();
     for (View root : WindowInspector.getGlobalWindowViews()) {
       if (!root.isShown()) continue;
@@ -145,13 +146,28 @@ final class Hierarchy {
               ((android.view.WindowManager.LayoutParams) root.getLayoutParams()).token)) {
         continue;
       }
+      if (spatialActive && SimulatorHooks.isSpatialHiddenMainRoot(root)) continue;
       Node node = view(root, 0);
       if (node != null) {
         markTextOverlaps(node);
+        if (spatialActive && SimulatorHooks.isSpatialPanelRoot(root)) {
+          if (!projectSpatialTree(root, node)) continue;
+        }
         windows.add(node);
       }
     }
     return windows;
+  }
+
+  private static boolean projectSpatialTree(View root, Node node) {
+    if (!SimulatorHooks.mapSpatialRootRect(root, node.bounds)) return false;
+    if (node.textBounds != null) {
+      SimulatorHooks.mapSpatialRootRect(root, node.textBounds);
+    }
+    for (Node child : node.children) {
+      projectSpatialTree(root, child);
+    }
+    return true;
   }
 
   private Node view(View view, int depth) {

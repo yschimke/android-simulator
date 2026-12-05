@@ -37,6 +37,35 @@ public final class SimulatorHooks {
     boolean hold(Navigator.Entry sleeping);
   }
 
+  /**
+   * Full Space XR spatial compositor, pointer router, and hierarchy projection hook implemented by
+   * {@code :simulator-xr}. When active on a display, {@link Displays#capture} delegates compositing,
+   * pointer input routes through inverse perspective projection, and {@link Hierarchy} projects
+   * spatial panel bounds onto the composed frame.
+   */
+  public interface SpatialDisplayHook {
+    /** Whether Full Space spatial compositing is currently active on display {@code displayId}. */
+    boolean isActive(int displayId);
+
+    /** Renders display {@code displayId}'s spatial scene into a {@code widthPx}×{@code heightPx} bitmap. */
+    android.graphics.Bitmap capture(int displayId, int widthPx, int heightPx);
+
+    /** Routes a display-space pointer {@link android.view.MotionEvent} to the hit spatial panel. */
+    boolean inject(android.view.MotionEvent event, int displayId);
+
+    /** Whether {@code root} is the activity's main window while hidden in Full Space. */
+    boolean isHiddenMainRoot(android.view.View root);
+
+    /** Whether {@code root} is a managed spatial panel root whose bounds need 3D-to-2D projection. */
+    boolean isSpatialPanelRoot(android.view.View root);
+
+    /**
+     * Projects {@code rect} from {@code root}'s window coordinates into the composed display's
+     * pixel coordinates. Returns {@code false} if the panel is hidden or outside the viewport.
+     */
+    boolean mapSpatialRootRect(android.view.View root, android.graphics.Rect rect);
+  }
+
   private static final java.util.List<UnaryOperator<Intent>> bindIntentCanonicalizers =
       new java.util.concurrent.CopyOnWriteArrayList<>();
   private static final java.util.List<Predicate<Intent>> broadcastInterceptors =
@@ -302,6 +331,42 @@ public final class SimulatorHooks {
     for (PrivacyCanaryListener listener : privacyCanaryListeners) {
       listener.onPrivacyCanaries(email, displayName, advertisingId);
     }
+  }
+
+  private static volatile SpatialDisplayHook spatialDisplayHook;
+
+  public static void setSpatialDisplayHook(SpatialDisplayHook hook) {
+    spatialDisplayHook = hook;
+  }
+
+  public static boolean spatialDisplayActive(int displayId) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h != null && h.isActive(displayId);
+  }
+
+  public static android.graphics.Bitmap spatialCapture(int displayId, int widthPx, int heightPx) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h != null ? h.capture(displayId, widthPx, heightPx) : null;
+  }
+
+  public static boolean spatialInject(android.view.MotionEvent event, int displayId) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h != null && h.inject(event, displayId);
+  }
+
+  public static boolean isSpatialHiddenMainRoot(android.view.View root) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h != null && h.isHiddenMainRoot(root);
+  }
+
+  public static boolean isSpatialPanelRoot(android.view.View root) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h != null && h.isSpatialPanelRoot(root);
+  }
+
+  public static boolean mapSpatialRootRect(android.view.View root, android.graphics.Rect rect) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    return h == null || h.mapSpatialRootRect(root, rect);
   }
 
   public static TimeZone parseTimezone(String id) {

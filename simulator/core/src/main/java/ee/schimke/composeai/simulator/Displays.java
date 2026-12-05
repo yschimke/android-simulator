@@ -672,6 +672,10 @@ public final class Displays {
     if (display == null) throw new IllegalArgumentException("no display " + id);
     Point size = new Point();
     display.getRealSize(size);
+    if (SimulatorHooks.spatialDisplayActive(id)) {
+      Bitmap spatial = SimulatorHooks.spatialCapture(id, size.x, size.y);
+      if (spatial != null) return spatial;
+    }
     Bitmap screen = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888);
     List<Root> roots = roots(id, hidden());
     Collections.reverse(roots);
@@ -725,6 +729,25 @@ public final class Displays {
       drawnAny = true;
     }
     return screen;
+  }
+
+  /**
+   * Draws {@code view} into {@code bitmap}, reading its {@code ViewRootImpl} surface under real
+   * draw traversals when attached as a window root, or falling back to {@link View#draw}. Used by
+   * the Full Space XR compositor ({@code :simulator-xr}) to render live panel windows into 3D.
+   */
+  public static void drawWindowView(View view, Bitmap bitmap) {
+    if (view == null || bitmap == null) return;
+    for (Root root : roots(displayOf(view), Collections.emptySet())) {
+      if (root.view == view) {
+        draw(bitmap, root);
+        return;
+      }
+    }
+    ShadowView shadow = Shadow.extract(view);
+    ReflectionHelpers.callInstanceMethod(
+        shadow, "setDrawingTime", ClassParameter.from(long.class, SystemClock.uptimeMillis()));
+    view.draw(new Canvas(bitmap));
   }
 
   /** As {@code ShadowUiAutomation} draws a window: from its surface, under real draw traversals. */
@@ -921,6 +944,12 @@ public final class Displays {
 
   /** [motion] to the windows on display [id], past any system gesture. */
   static boolean dispatchTouch(MotionEvent motion, int id) {
+    if (SimulatorHooks.spatialDisplayActive(id) && SimulatorHooks.spatialInject(motion, id)) {
+      if (motion.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        lastAppTouch = SystemClock.uptimeMillis();
+      }
+      return true;
+    }
     List<Root> roots = roots(id, hidden());
     int action = motion.getActionMasked();
     // The rest of a gesture goes where its down went, wherever the pointer is now, as a device's
@@ -982,6 +1011,9 @@ public final class Displays {
    * whether the window handled it, or {@code null} when display [id] has no touchable window.
    */
   public static Boolean dispatchScroll(MotionEvent motion, int id) {
+    if (SimulatorHooks.spatialDisplayActive(id)) {
+      return SimulatorHooks.spatialInject(motion, id);
+    }
     List<Root> roots = roots(id, hidden());
     List<Root> touchable = new ArrayList<>();
     for (Root root : roots) if (root.touchable()) touchable.add(root);
