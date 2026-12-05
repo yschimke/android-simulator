@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.31.0](https://github.com/yschimke/android-simulator/compare/v0.30.0...v0.31.0) (2026-12-05)
+
+
+### Features
+
+* **a11y:** simulated screen reader, keyboard focus traversal, and switch-access flows ([#365](https://github.com/yschimke/android-simulator/issues/365)) ([dee2398](https://github.com/yschimke/android-simulator/commit/dee2398bf8812037f04162834ae394716944d907))
+* add runtime Protobuf schema introspection and DataStore auto-detection ([#367](https://github.com/yschimke/android-simulator/issues/367)) ([75f21fc](https://github.com/yschimke/android-simulator/commit/75f21fc99054a665082986665750d978dbb1d86a))
+* add SharedPreferences and DataStore (Preferences + Proto) inspector ([#358](https://github.com/yschimke/android-simulator/issues/358)) ([b0530df](https://github.com/yschimke/android-simulator/commit/b0530df002445a8dde46ed14846a990de7b914f1))
+* **network:** HAR replay and per-route fault injection ([#361](https://github.com/yschimke/android-simulator/issues/361)) ([4e28ed8](https://github.com/yschimke/android-simulator/commit/4e28ed87b2e4d2091b1c2d490744c711aa77aed1))
+* **privacy:** canary data, egress scan, per-SDK attribution and Data Safety audit ([#364](https://github.com/yschimke/android-simulator/issues/364)) ([a4a150c](https://github.com/yschimke/android-simulator/commit/a4a150c6a0ae29abb3cdaf71d999fbc8f53da415))
+* **scenario:** record sessions, match crashes and export androidTests ([#363](https://github.com/yschimke/android-simulator/issues/363)) ([c48266f](https://github.com/yschimke/android-simulator/commit/c48266ff314f41e370a625bbee952da650a51eb3))
+* **simulator:** device-wide clock control, fast-forward stepping, Doze and App Standby ([#366](https://github.com/yschimke/android-simulator/issues/366)) ([e590f9e](https://github.com/yschimke/android-simulator/commit/e590f9e8406ac23b80c2b681106b731b595700ad))
+* **simulator:** EGL10, GLSurfaceView and GLES20 setup without a GPU ([#360](https://github.com/yschimke/android-simulator/issues/360)) ([1a8c75b](https://github.com/yschimke/android-simulator/commit/1a8c75b552da80231ffa6c9c1bd96973a6735b9d))
+* **simulator:** inspect Jetpack Navigation graphs, fragments and screen coverage ([#371](https://github.com/yschimke/android-simulator/issues/371)) ([23ae943](https://github.com/yschimke/android-simulator/commit/23ae943aa2ea0d72b8612548a872c4b0e239330c))
+* **simulator:** on-the-fly pseudolocales, localization QA, and store screenshots ([#362](https://github.com/yschimke/android-simulator/issues/362)) ([80e8dec](https://github.com/yschimke/android-simulator/commit/80e8decc37b411120ec5dad00ef2299c9016a035))
+* **simulator:** phone cameras for Camera2, CameraX and the old Camera API ([#357](https://github.com/yschimke/android-simulator/issues/357)) ([449ef53](https://github.com/yschimke/android-simulator/commit/449ef53493dfc13a7c744f0316cd9b25d8266d9c))
+
+
+### Bug Fixes
+
+* **check:** make localization check opt-in so unconfigured check runs pass ([#368](https://github.com/yschimke/android-simulator/issues/368)) ([abe8e6a](https://github.com/yschimke/android-simulator/commit/abe8e6a030433503b739f3eecd64938c95ac3fe6))
+* **simulator:** whole emoji in SMS parts, root inserts, MMS in conversations, repeating bursts ([#370](https://github.com/yschimke/android-simulator/issues/370)) ([a831a60](https://github.com/yschimke/android-simulator/commit/a831a603213f69934528bff7dfa1251f942f6f50))
+
 ## [0.30.0](https://github.com/yschimke/android-simulator/compare/v0.29.0...v0.30.0) (2026-12-05)
 
 
