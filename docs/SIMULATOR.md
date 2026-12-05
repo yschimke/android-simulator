@@ -3512,18 +3512,18 @@ absolute path given to `screencap` is a host path. Other packages' paths are ref
 | `pm clear` | `clearData` | partly: see below |
 | `pm list packages` / `pm path` / `pm dump` | `packages` / `package` | the one installed package |
 | `pm list permissions` | `permissions` | the app's requested permissions and their state, not the device's |
-| `input tap` / `swipe` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `text` / `key` / `swipe` with `holdMs` | a source word (`touchscreen`…) is accepted; `text` turns `%s` into a space; `keyevent --longpress` |
-| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; a `system font_scale` never put reads as the configuration's scale |
-| `input tap` / `swipe` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `text` / `key` / `swipe` with `holdMs` | a source word (`touchscreen`…) is accepted; `text` turns `%s` into a space; `keyevent --longpress`; `-d <id>` acts on that display |
-| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on` (network), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read |
+| `input tap` / `swipe` / `motionevent` / `roll` / `text` / `keyevent` / `draganddrop` / `press` | `tap` / `swipe` / `touch` / `touchpad` / `rotary` / `scroll` / `text` / `key` | source words accepted (`touchscreen`, `touchnavigation`, `touchpad`, `rotaryencoder`…); `touchnavigation`/`touchpad` `tap`, `swipe`, and `motionevent` drive the AI glasses touchpad (`touchpad`); `rotaryencoder scroll` turns a watch crown (`rotary`); `text` turns `%s` into a space; `keyevent --longpress`; `-d <id>` acts on that display |
+| `settings get` / `put` / `delete` (`--user` ignored) | `settings` | puts applied: `global airplane_mode_on`, `global wifi_on`, `global mobile_data`, `global bluetooth_on` (radios), `global animator_duration_scale` (`ValueAnimator`), `system font_scale` (configuration change), `system user_rotation` (`rotate`), `system time_12_24` (`TIME_SET` broadcast); others are stored for the app to read; unset `system font_scale`, `user_rotation`, and `screen_brightness` report live defaults |
 | `content query` / `insert` / `update` / `delete` | `content` | `--uri --projection a:b --where --sort --bind name:type:value` (`s b i l f d n`) |
 | `cmd uimode night` [`yes` / `no` / `auto`] | `uimode` | sets night mode as a configuration change (`auto` is day); prints `Night mode: yes`, and bare reports it, as Android Studio's Device Settings reads |
+| `cmd device_state print-states` / `print-state` / `state <0\|1\|2\|reset>` | `deviceState` | foldable device state (`0` `CLOSED`, `1` `HALF_OPENED`, `2` `OPENED`), folding/unfolding between cover and inner screens |
+| `cmd statusbar expand-notifications` / `expand-settings` / `collapse` | `notifications` / `quickSettings` | opens or closes the phone notification shade or Quick Settings |
 | `setprop debug.layout true`, `service call activity 1599295570` | `setprop`, `sysprops` | Show layout bounds: the property, then the poke that makes every window re-read it (`getprop debug.layout` reports it); other properties are refused |
 | `wm size [WxH\|reset]` / `wm density [N\|reset]` | `display` | pixels, as on a device: a density change keeps the pixel size; `reset` restores the launch qualifiers (both) |
 | `svc wifi` / `svc data enable` / `disable`, `cmd wifi set-wifi-enabled`, `cmd connectivity airplane-mode`, `cmd netpolicy set restrict-background` | `network` | the radios and data saver, as [above](#network-wi-fi-and-bluetooth) |
 | `cmd wifi status` / `list-scan-results` / `start-scan` / `connect-network <ssid> …` | `wifi` | |
 | `svc bluetooth enable` / `disable`, `cmd bluetooth_manager enable` / `disable` | `bluetooth` | |
-| `dumpsys activity [activities\|top\|services]`, `dumpsys notification`, `dumpsys window`, `dumpsys package`, `dumpsys connectivity` / `wifi` / `bluetooth_manager` | `activities`, `services`, `notifications`, `info`, `package`, `network` / `wifi` / `bluetooth` | JSON, not dumpsys text |
+| `dumpsys activity [activities\|top\|services]`, `dumpsys notification`, `dumpsys window`, `dumpsys package`, `dumpsys battery [set …\|unplug\|reset]`, `dumpsys location`, `dumpsys device_state`, `dumpsys connectivity` / `wifi` / `bluetooth_manager` | `activities`, `services`, `notifications`, `info`, `package`, `battery`, `location`, `deviceState`, `network` / `wifi` / `bluetooth` | `battery`, `location`, and `device_state` include standard dumpsys text in `output` |
 | `logcat` `-d -c -s -t -e`, `TAG:LEVEL` / `*:LEVEL` | `logcat` | without `-d` / `-c` / `-t` it follows: `log` events until `{"cmd":"logcat","op":"stop"}`; `-v -b --pid` ignored; times are wall-clock, pid and tid the simulator JVM's |
 | `screencap -p [file]` | `screenshot` | PNG only; `-d <id>` captures that display (the simulator's display id, from `displays`) |
 | `uiautomator dump [file]` | `hierarchy` `flat` | JSON nodes, not UI Automator XML |
@@ -3552,8 +3552,8 @@ quit and launch again.
 | `intent:` URIs, `--selector`, `--ela`/`--efa` array extras | not mapped; use `-a -d -n` and the scalar or `--esa`/`--eia` extras |
 | `svc power`, `svc nfc`, `svc usb` | power is the `screen` command (`svc power stayon` is not mapped); no NFC or USB model |
 | `settings list` | Robolectric's settings store cannot be enumerated |
-| `dumpsys meminfo` / `gfxinfo` / `battery` / others | no such services: one JVM, Robolectric's graphics |
-| `input roll` / `motionevent`, `monkey` with events | not mapped; use `tap`, `swipe` and `key` |
+| `dumpsys meminfo` / `gfxinfo` / others | no such services: one JVM, Robolectric's graphics |
+| `monkey` with random events | not mapped; use `tap`, `swipe` and `key` |
 | `reboot`, `root`, `sh` scripts, pipes, `&&` | no device to reboot; one command per line |
 | `pm disable` / `enable` components | not mapped |
 | `logcat -b crash/events/radio`, `bugreport` | there is one buffer: the app's `android.util.Log` |
@@ -4026,21 +4026,36 @@ native binary pushed there (Studio's deployer) does not run: `can't execute`, ex
 commands above, and finds the emulator gRPC endpoint through the discovery file every emulator
 writes (`$XDG_RUNTIME_DIR/avd/running` on Linux, `~/Library/Caches/TemporaryItems/avd/running` on
 macOS, `%LOCALAPPDATA%\Temp\avd\running` on Windows) beside an AVD directory whose `config.ini`
-gives the display (`hw.lcd.*`) and the device type (`tag.id=android-wear` on a watch). Studio
-reads that directory before it embeds the device and drops it from Running Devices without all
-of: `config.ini`, the `hardware-qemu.ini` a running emulator writes (its `android.sdk.root` is the
-AVD directory itself here), and `image.sysdir.1`'s `source.properties` with the API level. The
-endpoint implements `EmulatorController` from Studio's own `emulator_controller.proto`
+gives the display (`hw.lcd.*`), device type (`tag.id=android-wear`, `ai-glasses`, `google-xr`,
+`android-automotive`, `android-tv`), hinge and posture definitions on foldables (`--device foldable`
+/ `foldable-folded`), touchpad capabilities on AI glasses (`--form-factor glimmer`), and virtual
+sensors. Studio reads that directory before it embeds the device and drops it from Running Devices
+without all of: `config.ini`, the `hardware-qemu.ini` a running emulator writes (its
+`android.sdk.root` is the AVD directory itself here), and `image.sysdir.1`'s `source.properties`
+with the API level. The endpoint implements `EmulatorController` and `UiController` from Studio's
+own `emulator_controller.proto` and `ui_controller_service.proto`
 (`com.android.tools.emulator:proto`), with the discovery file's token:
 
 | RPC | Simulator |
 | --- | --- |
-| `getStatus`, `getVmState`, `getDisplayConfigurations` | booted state, the hardware config, `getprop`; one display |
-| `getScreenshot`, `streamScreenshot` | `screenshot`, as PNG, RGB888 or RGBA8888, scaled to fit the requested size; the stream sends a frame when the display changes, at most 15 a second; a local client's shared-memory file is written when it names one |
-| `sendTouch`, `sendMouse`, `streamInputEvent` | `touch` down / move / up (the first pointer), `key` (W3C key names: `GoHome`, `GoBack`, `AppSwitch`, `Power`, `Enter`, `AudioVolumeUp` / `Down` / `Mute`, arrows…) or `text`; the wheel turns a watch's crown (`rotary`) |
-| `setGps`, `setPhysicalModel` (heart rate, wrist tilt, rotation, hinge angle, posture) | `location`, `health`, `tilt`, `rotate` (Studio's Rotate Left / Right: the z angle in quarter turns), `fold` (`HINGE_ANGLE0` as `angle`; `POSTURE` 1, 2, 3 as `close`, `half`, `open`; at once); every frame's `format.rotation` reports the display's rotation |
-| `setVmState` | shut down or reboot the device |
-| `streamNotification` | boot completed |
+| `getStatus`, `getVmState`, `setVmState` | booted state, hardware/platform config, `getprop`, `multidisplay=available`; shut down or reboot |
+| `getDisplayConfigurations`, `setDisplayConfigurations` | lists all displays and adds, resizes, or removes secondary displays (`displays`) |
+| `getDisplayMode`, `setDisplayMode` | resizable device presets (`PHONE`, `FOLDABLE`, `TABLET`, `DESKTOP`) via `device` |
+| `setPosture`, `getPhysicalModel`, `setPhysicalModel` | foldable posture (`POSTURE`), hinge angle (`HINGE_ANGLE0..2` via `fold`, folding/unfolding between cover and inner screens and updating `TYPE_HINGE_ANGLE`), rotation (`ROTATION`), heart rate (`HEART_RATE`), wrist tilt (`WRIST_TILT`), and environmental sensors (`TEMPERATURE`, `PROXIMITY`, `LIGHT`, `PRESSURE`, `HUMIDITY`, `MAGNETIC_FIELD`) |
+| `getScreenshot`, `streamScreenshot` | `screenshot`, as PNG, RGB888 or RGBA8888, scaled to fit the requested size; reports `format.rotation`, `format.displayMode`, and `format.foldedDisplay`; writes a local client's shared-memory file when named |
+| `sendTouch`, `sendMouse`, `sendKey`, `injectWheel`, `streamInputEvent` | `touch`, `pen`, `key` (W3C key names) / `text`, `AndroidEvent` (`EV_KEY` and `EV_SW` `SW_LID`), wheel (`rotary` on Wear, `touchpad` swipe on Glimmer, `scroll` elsewhere), and `TouchpadEvent` (streaming `touchpad` down/move/up). On `glimmer` (AI glasses), clicks/drags on the viewport and navigation keys also route to the glasses touchpad |
+| `getBattery`, `setBattery`, `getGps`, `setGps` | `battery` (level, charger, status, health, present) and `location` |
+| `getClipboard`, `setClipboard`, `streamClipboard` | `clipboard` read, write, and live stream |
+| `sendSms`, `sendFingerprint` | `sms` delivery and `biometric` prompt authentication |
+| `getSensor`, `setSensor`, `getBrightness`, `setBrightness`, `getMicrophoneState`, `setMicrophoneState` | `sensor`, `settings system screen_brightness`, and microphone state |
+| `streamLogcat`, `streamNotification` | live logcat (`Text` or `Parsed`) and live notifications (boot completed, posture, display config changes, brightness, microphone) |
+| `UiController` (`showExtendedControls`, `closeExtendedControls`, `setUiTheme`, `getUserConfig`) | extended-controls state and UI theme configuration |
+
+The emulator console (`telnet localhost 5554` and `adb emu …`; `~/.emulator_console_auth_token` is
+created automatically when absent so `adb emu` prints command output) supports `avd`, `fold`,
+`unfold`, `posture`, `resize-display`, `rotate`, `geo fix`, `power`, `sms send`, `finger`, `sensor`,
+`physics`, `network`, `gsm`, `multidisplay`, `screenrecord screenshot`, `event`, `restart`, `ping`,
+and `kill`.
 
 Studio's channel has no decompressors, not even `identity`, and grpc-java's server always names
 `grpc-encoding: identity` in its response headers, which fails every call ("Can't find decompressor
@@ -4083,9 +4098,8 @@ complication data source and an androidx watch face:
 | Wear OS Watch Face | `version` (≥ 2); `set-watchface --ecn component`; `DEBUG_SYSUI show-watchface`; on stop `unset-watchface` | the app's androidx face hosted |
 | Watch Face Format face | `version` (≥ 4); `set-watchface --es watchFaceId` | hosted via `--dwf-runtime` (`DeclarativeWatchFaceRuntime.apk`) or built-in WFF→RemoteCompose compilation |
 
-**Not yet:** a second display or `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists
-nothing), `adb reverse` / `forward` to the device, `adb root` (it reports already root);
-`adb emu` prints nothing, though the console answers (`telnet localhost 5554`).
+**Not yet:** `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists nothing),
+`adb reverse` / `forward` to the device, `adb root` (it reports already root).
 
 ## On a simulator service
 

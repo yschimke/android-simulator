@@ -37,9 +37,16 @@ internal class DeviceHost(
         .start()
     val avdDir = AvdFiles.writeAvd(config)
     val discovery = java.util.concurrent.atomic.AtomicReference<java.io.File?>(null)
+    val grpcRef = java.util.concurrent.atomic.AtomicReference<EmulatorGrpc?>(null)
     val console =
       try {
-        EmulatorConsole(device, avdDir.absolutePath) { discovery.get()?.absolutePath }.start()
+        EmulatorConsole(
+            device,
+            avdDir.absolutePath,
+            { discovery.get()?.absolutePath },
+            onPostureChanged = { posture -> grpcRef.get()?.notifyPosture(posture) },
+          )
+          .start()
       } catch (e: Exception) {
         adb.close()
         throw e
@@ -50,7 +57,7 @@ internal class DeviceHost(
         .encodeToString(ByteArray(24).also { SecureRandom().nextBytes(it) })
     val grpc =
       try {
-        EmulatorGrpc(device, grpcPort, token).start()
+        EmulatorGrpc(device, grpcPort, token).start().also { grpcRef.set(it) }
       } catch (e: IOException) {
         device.log("gRPC: could not listen on $grpcPort: ${e.message}")
         null

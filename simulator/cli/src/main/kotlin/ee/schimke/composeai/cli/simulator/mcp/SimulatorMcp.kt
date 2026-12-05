@@ -1586,6 +1586,9 @@ class SimulatorMcp(
           "condition?, temperature?, temperatureHigh?, temperatureLow?, temperatureUnit?, " +
           "chanceOfPrecipitation?, uvIndex?, hours?, days?} (feeds WFF [WEATHER.*] expressions); " +
           "accel {x?, y?, z?} (feeds WFF gyro/tilt expressions and accelerometer listeners); " +
+          "sensor {name?, values?} (virtual hardware sensors: acceleration, gyroscope, " +
+          "magnetic-field, orientation, temperature, proximity, light, pressure, humidity, " +
+          "heart-rate, hinge-angle); " +
           "quickSettings {airplane?, wifi?}; rotary {delta? (-1), " +
           "count? (1), intervalMs? (20)} turns the crown. System views carry sim:id/… ids " +
           "(notification_card, notification_action, notification_reply, launcher_item, " +
@@ -1599,7 +1602,7 @@ class SimulatorMcp(
           "screen reader and switch-access scanner); focus {op?: current|next|previous|direction|" +
           "to|activate|audit|report|clear, label?, direction?, maxSteps?} (keyboard and D-pad " +
           "focus traversal, focus traps and invisible focus); touchpad {gesture?: tap|swipe_forward|" +
-          "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
+          "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2 | action,x,y} (the AI glasses' touchpad); http " +
           "{record?, clear?, exchange?, har?, netlog?, replay?, replayMiss?, ignoreQueryParams?, " +
           "matchBody?, routes?, addRoute?, clearRoutes?} (the network inspector, HAR replay and " +
           "per-route fault injection); navigation {clear?} (Jetpack Navigation graphs, current " +
@@ -1662,7 +1665,7 @@ class SimulatorMcp(
             "bucket":{"type":["string","integer"],"description":"standby: App Standby bucket (active|working_set|frequent|rare|restricted)"},
             "channels":{"type":"object","description":"appSettings: a notification channel id to its importance: none|min|low|default|high"},
             "path":{"type":"string"},"to":{"type":"string"},"from":{"type":"string"},"recursive":{"type":"boolean"},
-            "values":{"type":"object"},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
+            "values":{"type":["object","array"]},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
             "wifi":{"type":"boolean"},"airplane":{"type":"boolean"},"data":{"type":["boolean","string"],"description":"network: mobile data on/off; dataLayer: payload bytes, base64"},
             "mode":{"type":"string","anyOf":[{"enum":["wifi","cellular","ethernet","vpn","captive","offline","gesture","buttons","none"]},{"type":"string"}],"description":"network: wifi|cellular|ethernet|vpn|captive|offline; navigationBar: gesture|buttons|none; a plugin's own modes"},"metered":{"type":["boolean","null"]},
             "cellular":{"type":"string","enum":["5g","lte","3g","2g"]},"downKbps":{"type":"integer"},"upKbps":{"type":"integer"},
@@ -2051,6 +2054,7 @@ class SimulatorMcp(
         "battery",
         "location",
         "timezone",
+        "sensor",
         "forceStop",
         "clearData",
         "kill",
@@ -2149,6 +2153,8 @@ class SimulatorMcp(
         "setprop" to "adb shell setprop, as shell translates it",
         "sysprops" to "adb shell service call activity, as shell translates it",
         "uimode" to "adb shell cmd uimode, as shell translates it",
+        "deviceState" to
+          "adb shell cmd device_state, as shell translates it; posture is the agent's",
         "appops" to "adb shell appops, as shell translates it",
         "accessibility" to "uiautomator dump, as shell translates it; hierarchy is the agent's",
       )
