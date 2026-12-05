@@ -1,0 +1,11 @@
+name: compose-settings
+steps:
+  - cmd: startActivity
+    intent:
+      component: "ee.schimke.composeai.samples.accessibility/.ComposeActivity"
+  - waitFor: "Settings"
+  - tap: "Volume up"
+  - tap: "Volume down"
+  - tap: "Reset"
+    expect:
+      shown: "Volume 5"
