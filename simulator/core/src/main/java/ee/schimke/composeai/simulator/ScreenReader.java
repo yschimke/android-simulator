@@ -304,17 +304,47 @@ final class ScreenReader {
     if (!enabled || event == null) return;
     int type = event.getEventType();
     if (type == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
-      StringBuilder sb = new StringBuilder();
-      for (CharSequence part : event.getText()) {
-        if (part != null && part.length() > 0) {
-          if (sb.length() > 0) sb.append(", ");
-          sb.append(part);
+      String text = joinEventText(event);
+      if (text != null) {
+        recordAnnouncement(text, "announcement", null);
+      }
+      return;
+    }
+    if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) {
+      AccessibilityNodeInfo source = event.getSource();
+      if (source != null && source.getLiveRegion() != View.ACCESSIBILITY_LIVE_REGION_NONE) {
+        String text = nonEmpty(source.getContentDescription());
+        if (text == null) text = nonEmpty(source.getText());
+        if (text == null) text = joinEventText(event);
+        if (text != null) {
+          String liveKey = liveRegionKey(source);
+          String prev = lastLiveRegionText.put(liveKey, text);
+          if (!text.equals(prev)) {
+            recordAnnouncement(text, "liveRegion", null);
+          }
         }
       }
-      if (sb.length() > 0) {
-        recordAnnouncement(sb.toString(), "announcement", null);
+    }
+  }
+
+  private static String joinEventText(AccessibilityEvent event) {
+    StringBuilder sb = new StringBuilder();
+    for (CharSequence part : event.getText()) {
+      if (part != null && part.length() > 0) {
+        if (sb.length() > 0) sb.append(", ");
+        sb.append(part);
       }
     }
+    return sb.length() > 0 ? sb.toString() : null;
+  }
+
+  private static String liveRegionKey(AccessibilityNodeInfo source) {
+    String id = nonEmpty(source.getViewIdResourceName());
+    if (id != null) return "id:" + id;
+    Rect b = new Rect();
+    source.getBoundsInScreen(b);
+    return source.getClassName() + "@" + b.left + "," + b.top + "," + b.right + "," + b.bottom;
   }
 
   /**
@@ -788,12 +818,28 @@ final class ScreenReader {
     return -1;
   }
 
+  private static String liveRegionKey(A11yNode node) {
+    if (node.resourceId != null) return "id:" + node.resourceId;
+    return node.cls
+        + "@"
+        + node.bounds.left
+        + ","
+        + node.bounds.top
+        + ","
+        + node.bounds.right
+        + ","
+        + node.bounds.bottom;
+  }
+
   private Map<String, String> snapshotLiveRegions(Set<Object> hiddenWindowTokens, int displayId) {
     Map<String, String> map = new LinkedHashMap<>();
     for (A11yNode node : allNodes(hiddenWindowTokens, displayId)) {
       if (node.liveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE) {
         String label = node.effectiveLabel();
-        map.put(node.key, label != null ? label : "");
+        String key = liveRegionKey(node);
+        String text = label != null ? label : "";
+        map.put(key, text);
+        lastLiveRegionText.putIfAbsent(key, text);
       }
     }
     return map;
@@ -807,9 +853,11 @@ final class ScreenReader {
       String prev = before.get(e.getKey());
       String now = e.getValue();
       if (now != null && !now.isEmpty() && !now.equals(prev)) {
-        lastLiveRegionText.put(e.getKey(), now);
-        recordAnnouncement(now, "liveRegion", null);
-        announced.add(now);
+        String already = lastLiveRegionText.put(e.getKey(), now);
+        if (!now.equals(already)) {
+          recordAnnouncement(now, "liveRegion", null);
+          announced.add(now);
+        }
       }
     }
     return announced;
@@ -1004,42 +1052,64 @@ final class ScreenReader {
 
   /**
    * Reorders [nodes] according to {@code accessibilityTraversalBefore} / {@code
-   * accessibilityTraversalAfter} view ids, guarded against cycles.
+   * accessibilityTraversalAfter} view ids using a stable topological sort (preserving original tree
+   * order for unconstrained nodes and gracefully breaking cycles).
    */
   private static List<A11yNode> applyTraversalOrder(List<A11yNode> nodes) {
+    int n = nodes.size();
     boolean anyConstraint = false;
-    Map<Integer, A11yNode> byViewId = new HashMap<>();
-    for (A11yNode node : nodes) {
+    Map<Integer, Integer> indexByViewId = new HashMap<>();
+    for (int i = 0; i < n; i++) {
+      A11yNode node = nodes.get(i);
       if (node.virtualId == AccessibilityNodeProvider.HOST_VIEW_ID) {
         int id = node.hostView.getId();
-        if (id != View.NO_ID) byViewId.put(id, node);
+        if (id != View.NO_ID) indexByViewId.put(id, i);
       }
       if (node.traversalBeforeViewId != View.NO_ID || node.traversalAfterViewId != View.NO_ID) {
         anyConstraint = true;
       }
     }
     if (!anyConstraint) return nodes;
-    List<A11yNode> ordered = new ArrayList<>(nodes);
-    Set<A11yNode> moved = new LinkedHashSet<>();
-    for (A11yNode node : nodes) {
-      if (!moved.add(node)) continue;
+
+    List<List<Integer>> adj = new ArrayList<>(n);
+    for (int i = 0; i < n; i++) adj.add(new ArrayList<>());
+    int[] indegree = new int[n];
+    for (int i = 0; i < n; i++) {
+      A11yNode node = nodes.get(i);
       if (node.traversalBeforeViewId != View.NO_ID) {
-        A11yNode anchor = byViewId.get(node.traversalBeforeViewId);
-        if (anchor != null && anchor != node) {
-          ordered.remove(node);
-          int pos = ordered.indexOf(anchor);
-          if (pos >= 0) ordered.add(pos, node);
-          else ordered.add(node);
+        Integer anchor = indexByViewId.get(node.traversalBeforeViewId);
+        if (anchor != null && anchor != i && !adj.get(i).contains(anchor)) {
+          adj.get(i).add(anchor);
+          indegree[anchor]++;
         }
       }
       if (node.traversalAfterViewId != View.NO_ID) {
-        A11yNode anchor = byViewId.get(node.traversalAfterViewId);
-        if (anchor != null && anchor != node) {
-          ordered.remove(node);
-          int pos = ordered.indexOf(anchor);
-          if (pos >= 0) ordered.add(pos + 1, node);
-          else ordered.add(node);
+        Integer anchor = indexByViewId.get(node.traversalAfterViewId);
+        if (anchor != null && anchor != i && !adj.get(anchor).contains(i)) {
+          adj.get(anchor).add(i);
+          indegree[i]++;
         }
+      }
+    }
+
+    java.util.PriorityQueue<Integer> ready = new java.util.PriorityQueue<>();
+    for (int i = 0; i < n; i++) {
+      if (indegree[i] == 0) ready.add(i);
+    }
+    List<A11yNode> ordered = new ArrayList<>(n);
+    boolean[] emitted = new boolean[n];
+    while (!ready.isEmpty()) {
+      int u = ready.poll();
+      emitted[u] = true;
+      ordered.add(nodes.get(u));
+      for (int v : adj.get(u)) {
+        if (--indegree[v] == 0) ready.add(v);
+      }
+    }
+    // Any remaining nodes participate in a cycle; append them in their original tree order.
+    if (ordered.size() < n) {
+      for (int i = 0; i < n; i++) {
+        if (!emitted[i]) ordered.add(nodes.get(i));
       }
     }
     return ordered;
