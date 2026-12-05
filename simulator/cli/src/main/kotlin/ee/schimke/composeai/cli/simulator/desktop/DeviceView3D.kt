@@ -181,11 +181,13 @@ internal class DeviceView3D(
         )
         .also { copy = it }
     while (current(run)) {
-      synchronized(signal) {
-        while (on && run == generation && !dirty) signal.wait()
-        dirty = false
-      }
-      if (!current(run)) break
+      val mine =
+        synchronized(signal) {
+          while (on && run == generation && !dirty) signal.wait()
+          // A retired run leaves the flag alone: it may be the new run's first request.
+          (run == generation).also { if (it) dirty = false }
+        }
+      if (!mine || !current(run)) break
       val s = scale()
       val width = (panel.width * s).roundToInt()
       val height = (panel.height * s).roundToInt()
