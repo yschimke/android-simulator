@@ -105,6 +105,49 @@ class DesktopBrokerTest {
   }
 
   @Test
+  fun `an earlier capture ending late does not lose the one after it`() {
+    val ends = mutableListOf<(String?) -> Unit>()
+    var closed = 0
+    val camera = HostCamera { _, _, onEnd ->
+      ends += onEnd
+      AutoCloseable { closed++ }
+    }
+    DesktopBroker(host, device, "ask", { "Sample" }, camera = camera).use { broker ->
+      broker.onEvent(event("""{"event":"camera","state":"open","camera":"0","facing":"back"}"""))
+      broker.onEvent(event("""{"event":"camera","state":"closed"}"""))
+      broker.onEvent(event("""{"event":"camera","state":"open","camera":"1","facing":"front"}"""))
+      broker.drain()
+      // The first ffmpeg exits only now, after the second started.
+      ends[0](null)
+      broker.onEvent(event("""{"event":"camera","state":"closed"}"""))
+      broker.drain()
+      assertEquals(2, closed)
+    }
+  }
+
+  @Test
+  fun `the app records with this computer's microphone only once the person allows it`() {
+    var closed = 0
+    val microphone = HostMicrophone { onSamples, _ ->
+      onSamples(byteArrayOf(1, 0, 2, 0))
+      AutoCloseable { closed++ }
+    }
+    DesktopBroker(host, device, "ask", { "Sample" }, microphone = microphone).use { broker ->
+      broker.onEvent(event("""{"event":"microphone","state":"open"}"""))
+      broker.drain()
+      assertEquals(
+        event("""{"cmd":"microphone","rate":48000,"samples":{"base64":"AQACAA=="}}"""),
+        sent.single(),
+      )
+      broker.onEvent(event("""{"event":"microphone","state":"closed"}"""))
+      broker.drain()
+      assertEquals(1, closed)
+      assertEquals(event("""{"cmd":"microphone","live":false}"""), sent.last())
+      assertEquals(1, host.confirms)
+    }
+  }
+
+  @Test
   fun `a person who says no keeps the test card`() {
     val camera = FakeCamera()
     host.confirmAnswer = false

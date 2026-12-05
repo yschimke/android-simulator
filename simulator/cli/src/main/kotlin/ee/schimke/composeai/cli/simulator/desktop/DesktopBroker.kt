@@ -38,7 +38,8 @@ internal fun interface DeviceLink {
  *   when the window gains focus or before a paste ([syncClipboard]);
  * - **`camera`**, the app streaming from a camera: the person is asked (once a session) whether it
  *   may use this computer's camera, which then films for it until the app stops, or else it sees
- *   the simulator's own scene.
+ *   the simulator's own scene;
+ * - **`microphone`**, the app recording: likewise, with this computer's microphone, or silence.
  *
  * Events are handled one at a time on a thread of the broker's own, so a dialog waiting for the
  * person never holds up the simulator's output.
@@ -63,6 +64,8 @@ internal class DesktopBroker(
   private val copyOut: (source: File, target: File) -> Unit = ::copyAtomically,
   /** This computer's camera, for an app that films and a person who said it may. */
   private val camera: HostCamera = FfmpegCamera,
+  /** This computer's microphone, for an app that records and a person who said it may. */
+  private val microphone: HostMicrophone = FfmpegMicrophone,
 ) : AutoCloseable {
 
   private val worker = Executors.newSingleThreadExecutor { r ->
@@ -100,6 +103,7 @@ internal class DesktopBroker(
         "pick" -> ::pick
         "clipboard" -> ::clipboard
         "camera" -> ::camera
+        "microphone" -> ::microphone
         else -> return false
       }
     worker.execute { runCatching { handler(event) }.onFailure { host.notice("${it.message}") } }
@@ -256,6 +260,8 @@ internal class DesktopBroker(
   @Volatile private var cameraAllowed: Boolean? = null
   private val filmingLock = Any()
   private var filming: AutoCloseable? = null
+  /** Which capture [filming] is: an earlier one's end must not clear a later one. */
+  private var filmingId = 0
   private val frameInFlight = java.util.concurrent.atomic.AtomicBoolean()
 
   private fun camera(event: JsonObject) {
@@ -272,15 +278,24 @@ internal class DesktopBroker(
               )
               .also { cameraAllowed = it }
         if (!allowed) return
+        val id = synchronized(filmingLock) { ++filmingId }
         val opened =
           try {
-            camera.open(event.string("facing") ?: "back", ::sendFrame, ::filmingEnded)
+            camera.open(event.string("facing") ?: "back", ::sendFrame) { why ->
+              filmingEnded(id, why)
+            }
           } catch (e: Exception) {
             cameraAllowed = false
             host.notice("Could not use your camera (${e.message}): ${appName()} sees a test card")
             return
           }
-        synchronized(filmingLock) { filming = opened }
+        val ended =
+          synchronized(filmingLock) {
+            // Ended already, before it was kept: nothing to keep.
+            if (filmingId == id) filming = opened
+            filmingId != id
+          }
+        if (ended) return
         host.notice("${appName()} is using your camera")
       }
       "closed" -> stopFilming()
@@ -301,8 +316,13 @@ internal class DesktopBroker(
       .onFailure { frameInFlight.set(false) }
   }
 
-  private fun filmingEnded(why: String?) {
-    synchronized(filmingLock) { filming = null }
+  private fun filmingEnded(id: Int, why: String?) {
+    synchronized(filmingLock) {
+      // An earlier capture's end, after a later one started.
+      if (filmingId != id) return
+      filming = null
+      filmingId++
+    }
     if (why != null) {
       host.notice("Your camera stopped: $why")
       endLive()
@@ -310,7 +330,13 @@ internal class DesktopBroker(
   }
 
   private fun stopFilming() {
-    val was = synchronized(filmingLock) { filming.also { filming = null } } ?: return
+    val was =
+      synchronized(filmingLock) {
+        filming.also {
+          filming = null
+          filmingId++
+        }
+      } ?: return
     runCatching { was.close() }
     endLive()
   }
@@ -321,6 +347,98 @@ internal class DesktopBroker(
       device.send(
         buildJsonObject {
           put("cmd", "camera")
+          put("live", false)
+        },
+      )
+    }
+  }
+
+  /** Whether the person let the app use this computer's microphone; null until asked. */
+  @Volatile private var microphoneAllowed: Boolean? = null
+  private var recording: AutoCloseable? = null
+  /** Which recording [recording] is: an earlier one's end must not clear a later one. */
+  private var recordingId = 0
+
+  private fun microphone(event: JsonObject) {
+    when (event.string("state")) {
+      "open" -> {
+        synchronized(filmingLock) { if (recording != null) return }
+        val allowed =
+          microphoneAllowed
+            ?: host
+              .confirm(
+                "Microphone",
+                "${appName()} wants to record sound. Use this computer's microphone? " +
+                  "If not, it hears silence.",
+              )
+              .also { microphoneAllowed = it }
+        if (!allowed) return
+        val id = synchronized(filmingLock) { ++recordingId }
+        val opened =
+          try {
+            microphone.open(::sendSamples) { why -> recordingEnded(id, why) }
+          } catch (e: Exception) {
+            microphoneAllowed = false
+            host.notice("Could not use your microphone (${e.message}): ${appName()} hears silence")
+            return
+          }
+        val ended =
+          synchronized(filmingLock) {
+            if (recordingId == id) recording = opened
+            recordingId != id
+          }
+        if (ended) return
+        host.notice("${appName()} is using your microphone")
+      }
+      "closed" -> stopRecording()
+    }
+  }
+
+  /** Sound from the microphone: every chunk, in order, as the app hears it. */
+  private fun sendSamples(pcm: ByteArray) {
+    runCatching {
+      device.send(
+        buildJsonObject {
+          put("cmd", "microphone")
+          put("rate", FfmpegMicrophone.RATE)
+          put(
+            "samples",
+            buildJsonObject { put("base64", java.util.Base64.getEncoder().encodeToString(pcm)) },
+          )
+        },
+      )
+    }
+  }
+
+  private fun recordingEnded(id: Int, why: String?) {
+    synchronized(filmingLock) {
+      if (recordingId != id) return
+      recording = null
+      recordingId++
+    }
+    if (why != null) {
+      host.notice("Your microphone stopped: $why")
+      endMicrophone()
+    }
+  }
+
+  private fun stopRecording() {
+    val was =
+      synchronized(filmingLock) {
+        recording.also {
+          recording = null
+          recordingId++
+        }
+      } ?: return
+    runCatching { was.close() }
+    endMicrophone()
+  }
+
+  private fun endMicrophone() {
+    runCatching {
+      device.send(
+        buildJsonObject {
+          put("cmd", "microphone")
           put("live", false)
         },
       )
@@ -357,6 +475,7 @@ internal class DesktopBroker(
 
   override fun close() {
     runCatching { stopFilming() }
+    runCatching { stopRecording() }
     runCatching { syncMirrors() }
     mirrorTimer.shutdownNow()
     worker.shutdownNow()

@@ -316,11 +316,60 @@ class WebPreviewShots {
       Thread.sleep(100)
     }
     assertEquals(
-      kotlinx.serialization.json.JsonPrimitive(false),
+      JsonPrimitive(false),
       cameraCommands().last().command["live"],
       "the device was not told the camera stopped",
     )
     camera.close()
+
+    // The person's own microphone, the same way: asked, then its sound sent while the app records.
+    val microphone = browser.newContext(contextOptions().setPermissions(listOf("microphone")))
+    page = microphone.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=phone")
+    await(".device.pending.phone button.go")
+    page.click(".device.pending.phone button.go")
+    await(".device.live.phone")
+    fun micEvent(state: String) =
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.PHONE,
+          buildJsonObject {
+            put("event", "microphone")
+            put("state", state)
+          },
+        )
+    micEvent("open")
+    await("#sim-mic-mine")
+    shot("viewer-microphone-ask", "Viewer: the app started recording; the person is asked")
+    page.click("#sim-mic-mine")
+    await("#sim-mic.live")
+    shot("viewer-microphone-live", "Viewer: the person's own microphone, sent to the app")
+    fun micCommands() =
+      runtime.commands.filter { (it.command["cmd"] as? JsonPrimitive)?.content == "microphone" }
+    val heardBy = System.currentTimeMillis() + 10_000
+    while (micCommands().none { "samples" in it.command } && System.currentTimeMillis() < heardBy) {
+      Thread.sleep(100)
+    }
+    assertTrue(
+      micCommands().any { "samples" in it.command },
+      "no microphone sound reached the device",
+    )
+    micEvent("closed")
+    page.waitForSelector(
+      "#sim-mic",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN).setTimeout(5_000.0),
+    )
+    while (micCommands().none { "live" in it.command } && System.currentTimeMillis() < heardBy) {
+      Thread.sleep(100)
+    }
+    assertEquals(
+      JsonPrimitive(false),
+      micCommands().last().command["live"],
+      "the device was not told the microphone stopped",
+    )
+    microphone.close()
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {

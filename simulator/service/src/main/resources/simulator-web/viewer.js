@@ -692,6 +692,7 @@
         const e = m.event || {};
         if (e.event === 'controls') { showPanel(m.device, e.panel); break; }
         if (e.event === 'camera') cameraEvent(m.device, e);
+        if (e.event === 'microphone') micEvent(m.device, e);
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -719,11 +720,13 @@
     $('sim-camera-text').textContent = text || '';
     $('sim-camera-mine').hidden = state !== 'ask';
     $('sim-camera-card').textContent = state === 'live' ? 'Stop' : 'Test card';
-    $('sim-camera-card').hidden = state !== 'ask' && state !== 'live';
+    $('sim-camera-card').hidden = !state;
   }
   function cameraEvent(device, e) {
     if (e.state === 'open') {
       cam.open = true; cam.device = device; cam.facing = e.facing || 'back';
+      // The app turned to its other camera: the browser's matching one, without a pause between.
+      if (cam.choice === 'mine' && cam.stream && cam.streamFacing !== cam.facing) stopCamera(false);
       if (cam.choice === 'mine') startCamera();
       else if (cam.choice == null) cameraUi('ask', 'The app opened its ' + cam.facing + ' camera.');
     } else if (e.state === 'closed') {
@@ -738,8 +741,9 @@
     if (!media || !media.getUserMedia) { cam.choice = 'card'; cameraUi(null); log('camera: this page cannot use a camera (it needs https)'); return; }
     cam.starting = true;
     let stream;
+    const facing = cam.facing;
     try {
-      stream = await media.getUserMedia({ audio: false, video: { facingMode: cam.facing === 'front' ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } } });
+      stream = await media.getUserMedia({ audio: false, video: { facingMode: facing === 'front' ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } } });
     } catch (err) {
       cam.starting = false; cam.choice = 'card'; cameraUi(null);
       log('camera: not shared (' + ((err && err.name) || err) + ')');
@@ -748,7 +752,9 @@
     cam.starting = false;
     // The app let go of the camera while the browser asked.
     if (!cam.open || cam.choice !== 'mine' || !session) { stream.getTracks().forEach((t) => t.stop()); return; }
-    cam.stream = stream;
+    // The app turned to its other camera while the browser asked: ask for that one.
+    if (facing !== cam.facing) { stream.getTracks().forEach((t) => t.stop()); startCamera(); return; }
+    cam.stream = stream; cam.streamFacing = facing;
     cam.video = document.createElement('video');
     cam.video.muted = true; cam.video.playsInline = true; cam.video.srcObject = stream;
     cam.video.play().catch(() => {});
@@ -785,8 +791,82 @@
   }
   function cameraReset() { stopCamera(false); cam.choice = null; cam.open = false; cameraUi(null); }
   if ($('sim-camera')) {
-    $('sim-camera-mine').onclick = () => { cam.choice = 'mine'; cameraUi('ask', 'Waiting for the browser…'); startCamera(); };
+    $('sim-camera-mine').onclick = () => { cam.choice = 'mine'; cameraUi('wait', 'Waiting for the browser…'); startCamera(); };
     $('sim-camera-card').onclick = () => { cam.choice = 'card'; stopCamera(true); cameraUi(null); };
+  }
+
+  // The person's own microphone, as their camera: asked when the app starts recording (once a
+  // session), then the browser's permission; its sound goes as 16-bit mono at the browser's rate,
+  // only while the app records.
+  const mic = { choice: null, open: false, device: null, stream: null, ctx: null, node: null, starting: false };
+  function micUi(state, text) {
+    const box = $('sim-mic');
+    if (!box) return;
+    box.hidden = !state;
+    box.classList.toggle('live', state === 'live');
+    $('sim-mic-text').textContent = text || '';
+    $('sim-mic-mine').hidden = state !== 'ask';
+    $('sim-mic-quiet').textContent = state === 'live' ? 'Stop' : 'Silence';
+  }
+  function micEvent(device, e) {
+    if (e.state === 'open') {
+      mic.open = true; mic.device = device;
+      if (mic.choice === 'mine') startMic();
+      else if (mic.choice == null) micUi('ask', 'The app is recording sound.');
+    } else if (e.state === 'closed') {
+      mic.open = false;
+      stopMic(true);
+      micUi(null);
+    }
+  }
+  async function startMic() {
+    if (mic.stream || mic.starting) return;
+    const media = navigator.mediaDevices;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!media || !media.getUserMedia || !AC) { mic.choice = 'quiet'; micUi(null); log('microphone: this page cannot use a microphone (it needs https)'); return; }
+    mic.starting = true;
+    let stream;
+    try {
+      stream = await media.getUserMedia({ video: false, audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    } catch (err) {
+      mic.starting = false; mic.choice = 'quiet'; micUi(null);
+      log('microphone: not shared (' + ((err && err.name) || err) + ')');
+      return;
+    }
+    mic.starting = false;
+    if (!mic.open || mic.choice !== 'mine' || !session) { stream.getTracks().forEach((t) => t.stop()); return; }
+    mic.stream = stream;
+    mic.ctx = new AC();
+    if (mic.ctx.state === 'suspended') mic.ctx.resume().catch(() => {});
+    const source = mic.ctx.createMediaStreamSource(stream);
+    mic.node = mic.ctx.createScriptProcessor(4096, 1, 1);
+    mic.node.onaudioprocess = (ev) => {
+      if (!mic.stream) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      const bytes = new Uint8Array(input.length * 2);
+      const view = new DataView(bytes.buffer);
+      for (let i = 0; i < input.length; i++) view.setInt16(i * 2, Math.max(-1, Math.min(1, input[i])) * 32767, true);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      fire('microphone', { samples: { base64: btoa(bin) }, rate: Math.round(mic.ctx.sampleRate) }, mic.device);
+    };
+    source.connect(mic.node);
+    // Connected so it runs; it writes nothing, so nothing is heard.
+    mic.node.connect(mic.ctx.destination);
+    micUi('live', 'Sending your microphone');
+  }
+  function stopMic(tellDevice) {
+    const was = !!mic.stream;
+    if (mic.node) { mic.node.onaudioprocess = null; try { mic.node.disconnect(); } catch (_) {} }
+    if (mic.stream) mic.stream.getTracks().forEach((t) => t.stop());
+    if (mic.ctx) mic.ctx.close().catch(() => {});
+    mic.stream = null; mic.ctx = null; mic.node = null;
+    if (was && tellDevice && session) fire('microphone', { live: false }, mic.device);
+  }
+  function micReset() { stopMic(false); mic.choice = null; mic.open = false; micUi(null); }
+  if ($('sim-mic')) {
+    $('sim-mic-mine').onclick = () => { mic.choice = 'mine'; micUi('wait', 'Waiting for the browser…'); startMic(); };
+    $('sim-mic-quiet').onclick = () => { mic.choice = 'quiet'; stopMic(true); micUi(null); };
   }
 
   // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
@@ -1582,7 +1662,7 @@
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); $('sim-remaining').textContent = '';
-    controlsReset(true); logcatReset(); cameraReset();
+    controlsReset(true); logcatReset(); cameraReset(); micReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();

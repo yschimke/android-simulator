@@ -420,7 +420,7 @@ public class SimulatorAudioShadowsTest {
     // 6 s stereo MP3 (~1 MB PCM): exceeds Linux pipe buffers and MAX_READY_PACKETS, so any
     // lock inversion between stdin writes and stdout reads deadlocks when output drains slowly.
     File longMp3 = new File(tmp.getRoot(), "long.mp3");
-    Process p =
+    ProcessBuilder pb =
         new ProcessBuilder(
                 ffmpeg,
                 "-hide_banner",
@@ -436,8 +436,10 @@ public class SimulatorAudioShadowsTest {
                 "-c:a",
                 "libmp3lame",
                 longMp3.getAbsolutePath())
-            .redirectErrorStream(true)
-            .start();
+            .redirectErrorStream(true);
+    // ffmpeg on the host's own loader, as HostCodecs runs it.
+    pb.environment().remove("LD_LIBRARY_PATH");
+    Process p = pb.start();
     assertEquals(0, p.waitFor());
     assertTrue("decoded 6s MP3 under backpressure", decodeFileAsync(longMp3, 3) > 500_000);
   }

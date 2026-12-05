@@ -428,6 +428,17 @@ object SimulatorControlPolicy {
           mapOf("frame" to Arg.Bytes(CAMERA_FRAME_BYTES), "live" to Arg.Flag),
           operatorArgs = mapOf("size" to Arg.Num(0.05, 1.0)),
         ),
+      // The person's own microphone, likewise: its samples (16-bit mono PCM) and its end.
+      "microphone" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "samples" to Arg.Bytes(MICROPHONE_SAMPLES_BYTES),
+            "rate" to Arg.Whole(8_000, 192_000),
+            "live" to Arg.Flag,
+          ),
+          operatorArgs = mapOf("tone" to Arg.Num(0.0, 24_000.0)),
+        ),
       "rotary" to
         Spec(
           Tier.VIEWER,
@@ -662,6 +673,9 @@ object SimulatorControlPolicy {
   /** The largest camera frame a viewer sends: a JPEG of a few hundred kilobytes at most. */
   const val CAMERA_FRAME_BYTES = 1024 * 1024
 
+  /** The most microphone samples a viewer sends at once: about a second at 48 kHz. */
+  const val MICROPHONE_SAMPLES_BYTES = 128 * 1024
+
   /** Command names [tier] may send, for the lane message and the API's discovery. */
   fun commands(tier: Tier): List<String> =
     SPECS.filterValues { allows(tier, it.tier) }.keys.sorted()
@@ -776,6 +790,7 @@ object SimulatorControlPolicy {
       "datalayer" to setOf("kind", "path", "type"),
       "controls" to setOf("panel"),
       "camera" to setOf("state", "camera", "facing"),
+      "microphone" to setOf("state"),
     )
 
   /** [event] as [tier] may see it, or null when it is not shown. */
