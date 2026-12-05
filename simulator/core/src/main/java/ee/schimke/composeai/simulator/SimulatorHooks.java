@@ -273,6 +273,37 @@ public final class SimulatorHooks {
         });
   }
 
+  /** Listener invoked when {@code --privacy-canaries} seeds account email, name and Advertising ID. */
+  public interface PrivacyCanaryListener {
+    void onPrivacyCanaries(String email, String displayName, String advertisingId);
+  }
+
+  private static final java.util.List<PrivacyCanaryListener> privacyCanaryListeners =
+      new java.util.concurrent.CopyOnWriteArrayList<>();
+  private static volatile String lastCanaryEmail;
+  private static volatile String lastCanaryName;
+  private static volatile String lastCanaryAdId;
+
+  public static void addPrivacyCanaryListener(PrivacyCanaryListener listener) {
+    if (listener == null) return;
+    if (!privacyCanaryListeners.contains(listener)) {
+      privacyCanaryListeners.add(listener);
+    }
+    if (lastCanaryEmail != null || lastCanaryAdId != null) {
+      listener.onPrivacyCanaries(lastCanaryEmail, lastCanaryName, lastCanaryAdId);
+    }
+  }
+
+  public static void notifyPrivacyCanaries(
+      String email, String displayName, String advertisingId) {
+    lastCanaryEmail = email;
+    lastCanaryName = displayName;
+    lastCanaryAdId = advertisingId;
+    for (PrivacyCanaryListener listener : privacyCanaryListeners) {
+      listener.onPrivacyCanaries(email, displayName, advertisingId);
+    }
+  }
+
   public static TimeZone parseTimezone(String id) {
     TimeZone zone = TimeZone.getTimeZone(id);
     if (!zone.getID().equals(id) && !"GMT".equals(id) && !"UTC".equals(id)) {

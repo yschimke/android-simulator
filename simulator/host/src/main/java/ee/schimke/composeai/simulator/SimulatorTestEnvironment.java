@@ -746,6 +746,8 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           SimulatorPluginHost.initialize(
               SystemImageProfile.current(), android.os.Build.VERSION.SDK_INT);
       pluginHost.onBeforeProviders(app);
+      // Privacy audit canaries and hooks, before app providers and Application.onCreate().
+      ee.schimke.composeai.simulator.privacy.PrivacyAudit.installBeforeProviders(app);
       // Restored from a backup set: the backup agent's onRestoreFinished, as a restored phone's
       // backup manager calls it, with the keystore and the app's signatures in place.
       AppFiles.runRestoreAgent(app);

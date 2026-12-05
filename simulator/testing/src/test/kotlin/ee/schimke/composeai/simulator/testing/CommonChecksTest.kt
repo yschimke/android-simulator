@@ -567,6 +567,42 @@ class CommonChecksTest {
       out.deleteRecursively()
     }
   }
+
+  @Test
+  fun noTrackingBeforeConsentFailsOnPreConsentViolations() {
+    val cli =
+      listOf(
+        "python3",
+        "-c",
+        """
+        import json, sys
+        print(json.dumps({"event": "ready", "package": "fake.app", "activity": "fake.app.Main"}), flush=True)
+        for line in sys.stdin:
+            c = json.loads(line)
+            if c["cmd"] == "quit":
+                print(json.dumps({"id": c["id"], "ok": True, "result": {}}), flush=True)
+                break
+            if c["cmd"] == "privacy":
+                print(json.dumps({"id": c["id"], "ok": True, "result": {
+                    "enabled": True,
+                    "preConsentViolations": [
+                        {"summary": "com.google.firebase.analytics sent Advertising ID via firebase to app-measurement.com"}
+                    ]
+                }}), flush=True)
+            else:
+                print(json.dumps({"id": c["id"], "ok": True, "result": {}}), flush=True)
+        """
+          .trimIndent(),
+      )
+    Simulator.startCli(emptyList(), cli = cli).use { sim ->
+      val results =
+        CommonChecks(sim, File("unused")).run(setOf(CommonChecks.NO_TRACKING_BEFORE_CONSENT))
+      assertEquals(1, results.size)
+      assertEquals(CommonChecks.NO_TRACKING_BEFORE_CONSENT, results.first().name)
+      assertEquals(CheckOutcome.FAILED, results.first().outcome)
+      assertTrue("app-measurement.com" in results.first().message)
+    }
+  }
 }
 
 /** A session nothing is sent to: [CommonChecks.clickableLabels] needs no simulator. */

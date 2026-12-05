@@ -140,6 +140,8 @@ public final class SimulatorSandbox {
                 SimulatorShadowConnectivityManager.class,
                 SimulatorShadowWifiManager.class,
                 SimulatorShadowTelephonyManager.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowLocationManager.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowSensorManager.class,
                 SimulatorShadowBluetoothGatt.class,
                 // UsbManager.requestPermission as the system's permission dialog (UsbSim).
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowUsbManager.class,

@@ -275,6 +275,8 @@ public final class Session {
               return shot;
             });
     this.screenReader = new ScreenReader(app, protocol);
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.attachEventSink(
+        app, body -> protocol.event("privacy", body));
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
     // Control panels (location, Health Services, plugins') are this session's: start empty.
@@ -1181,6 +1183,14 @@ public final class Session {
         return findings.command(c);
       case "localization":
         return localization(c);
+      case "privacy":
+        {
+          ee.schimke.composeai.simulator.privacy.PrivacyAudit audit =
+              ee.schimke.composeai.simulator.privacy.PrivacyAudit.getOrCreate(app);
+          ee.schimke.composeai.simulator.privacy.PrivacyAudit.attachEventSink(
+              app, body -> protocol.event("privacy", body));
+          return audit.command(c);
+        }
       case "files":
         checkPackage(c);
         return files.command(c);

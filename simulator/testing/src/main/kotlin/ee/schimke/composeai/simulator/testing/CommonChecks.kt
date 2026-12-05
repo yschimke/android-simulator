@@ -68,7 +68,15 @@ public class CommonChecks(
     check(checks.map { it.first } == NAMES) { "NAMES is out of step with the checks" }
     val results =
       checks.filter { only == null || it.first in only }.map { (name, check) -> run(name, check) }
-    return if (only == null || FINDINGS in only) results + findings() else results
+    val withFindings = if (only == null || FINDINGS in only) results + findings() else results
+    return if (only != null && NO_TRACKING_BEFORE_CONSENT in only) {
+      withFindings + listOfNotNull(noTrackingBeforeConsent())
+    } else if (only == null) {
+      val consent = noTrackingBeforeConsent(skipIfDisabled = true)
+      if (consent != null) withFindings + consent else withFindings
+    } else {
+      withFindings
+    }
   }
 
   /** Whether the simulator answers `findings` (null until asked). */
@@ -153,6 +161,70 @@ public class CommonChecks(
     }
   }
 
+  /**
+   * Fails when a request to a known tracker host or a privacy canary leaves before consent is
+   * granted. Skipped when `--privacy-canaries` was not enabled on the launch.
+   */
+  internal fun noTrackingBeforeConsent(skipIfDisabled: Boolean = false): CheckResult? {
+    val start = System.currentTimeMillis()
+    val answer =
+      runCatching { sim.command("privacy", "scan" to true) }.getOrNull()
+        ?: return if (skipIfDisabled) {
+          null
+        } else {
+          CheckResult(
+            NO_TRACKING_BEFORE_CONSENT,
+            CheckOutcome.SKIPPED,
+            "this simulator has no privacy command",
+            durationMillis = System.currentTimeMillis() - start,
+          )
+        }
+    val enabled = answer["enabled"]?.jsonPrimitive?.booleanOrNull == true
+    if (!enabled) {
+      return if (skipIfDisabled) {
+        null
+      } else {
+        CheckResult(
+          NO_TRACKING_BEFORE_CONSENT,
+          CheckOutcome.SKIPPED,
+          "privacy audit is off: launch with --privacy-canaries",
+          durationMillis = System.currentTimeMillis() - start,
+        )
+      }
+    }
+    val violations = answer["preConsentViolations"]?.jsonArray.orEmpty()
+    val duration = System.currentTimeMillis() - start
+    if (violations.isEmpty()) {
+      return CheckResult(
+        NO_TRACKING_BEFORE_CONSENT,
+        CheckOutcome.PASSED,
+        "no tracker calls or canary egress before consent",
+        durationMillis = duration,
+      )
+    }
+    val lines =
+      violations.take(MAX_FINDINGS_LISTED).map { el ->
+        val v = el.jsonObject
+        v.string("summary")
+          ?: buildString {
+            val sdk = (v["sdk"] as? JsonObject)?.string("id") ?: "unknown"
+            val dest = v.string("destination") ?: "unknown"
+            val detail = v.string("detail")
+            append("$sdk -> $dest")
+            if (detail != null) append(" ($detail)")
+          }
+      } +
+        listOfNotNull(
+          (violations.size - MAX_FINDINGS_LISTED).takeIf { it > 0 }?.let { "... and $it more" },
+        )
+    return CheckResult(
+      NO_TRACKING_BEFORE_CONSENT,
+      CheckOutcome.FAILED,
+      lines.joinToString("\n"),
+      durationMillis = duration,
+    )
+  }
+
   public companion object {
     private const val SKIP = "skip:"
 
@@ -179,9 +251,10 @@ public class CommonChecks(
 
     /** Fails on a name in [only] that is no check, so a misspelling never runs nothing. */
     public fun requireKnown(only: Set<String>?) {
-      val unknown = only.orEmpty() - NAMES.toSet() - FINDINGS
+      val known = NAMES + FINDINGS + NO_TRACKING_BEFORE_CONSENT
+      val unknown = only.orEmpty() - known.toSet()
       require(unknown.isEmpty()) {
-        "no check named ${unknown.joinToString()}; the checks are ${(NAMES + FINDINGS).joinToString()}"
+        "no check named ${unknown.joinToString()}; the checks are ${known.joinToString()}"
       }
     }
 
@@ -190,6 +263,12 @@ public class CommonChecks(
      * `findings:<rule id>`.
      */
     public const val FINDINGS: String = "findings"
+
+    /**
+     * Consent ordering check (`--privacy-canaries`): fails when a request to a known tracker host
+     * or a canary leaves before consent is accepted.
+     */
+    public const val NO_TRACKING_BEFORE_CONSENT: String = "noTrackingBeforeConsent"
 
     private const val MAX_FINDINGS_LISTED = 10
 

@@ -2023,6 +2023,7 @@ class SimulatorMcp(
         "localization",
         "screenReader",
         "focus",
+        "privacy",
         "files",
         "content",
         "network",

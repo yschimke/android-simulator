@@ -392,6 +392,9 @@ object ScenarioRunner {
             phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
           }
           step["waitFor"]?.let { lastCommandResult = phone.waitFor(it, target, eventsBefore) }
+          step["noTrackingBeforeConsent"]?.let {
+            lastCommandResult = phone.noTrackingBeforeConsent(it, target)
+          }
         } catch (e: Exception) {
           if (expectsCrash) {
             commandCrashError = e.message ?: "$e"
@@ -1118,7 +1121,16 @@ object ScenarioRunner {
 
   /** A step's keys that are not its command's arguments. */
   private val STEP_KEYS =
-    setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor", "scrollTo")
+    setOf(
+      "snapshot",
+      "storeShot",
+      "expect",
+      "wait",
+      "sleep",
+      "waitFor",
+      "scrollTo",
+      "noTrackingBeforeConsent",
+    )
 
   private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 

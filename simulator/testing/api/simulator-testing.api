@@ -95,6 +95,7 @@ public final class ee/schimke/composeai/simulator/testing/CliSession : ee/schimk
 public final class ee/schimke/composeai/simulator/testing/CommonChecks {
 	public static final field Companion Lee/schimke/composeai/simulator/testing/CommonChecks$Companion;
 	public static final field FINDINGS Ljava/lang/String;
+	public static final field NO_TRACKING_BEFORE_CONSENT Ljava/lang/String;
 	public fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;ILjava/util/List;Ljava/util/Set;)V
 	public synthetic fun <init> (Lee/schimke/composeai/simulator/testing/Simulator;Ljava/io/File;ILjava/util/List;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun run (Ljava/util/Set;)Ljava/util/List;

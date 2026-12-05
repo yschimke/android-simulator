@@ -620,6 +620,31 @@ class Simulator:
             args["ignore"] = ignore
         return self.cmd("findings", **args, **_device(device))
 
+    def privacy(
+        self,
+        *,
+        scan: bool = True,
+        canaries: bool | dict[str, Any] | None = None,
+        consent_granted: bool = False,
+        consent_label: str | None = None,
+        clear: bool = False,
+        device: str | None = None,
+    ) -> dict:
+        """`privacy`: canary seeding, sensitive API access log, egress hits, SDK attribution, and
+        pre-consent violations."""
+        args: dict[str, Any] = {}
+        if scan:
+            args["scan"] = True
+        if canaries is not None:
+            args["canaries"] = canaries
+        if consent_granted:
+            args["consentGranted"] = True
+        if consent_label is not None:
+            args["consentLabel"] = consent_label
+        if clear:
+            args["clear"] = True
+        return self.cmd("privacy", **args, **_device(device))
+
     def notifications(self, device: str | None = None) -> list[dict]:
         """The notifications posted and showing."""
         return self.cmd("notifications", **_device(device)).get("notifications") or []
