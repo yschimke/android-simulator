@@ -50,6 +50,14 @@ final class Hierarchy {
      */
     int drawRank;
 
+    /**
+     * A TextView's text size in pixels, and whether it is bold; 0 where it is not known (Compose's
+     * text, which says nothing of its size). Not in the JSON; the findings' contrast rule reads it.
+     */
+    float textSizePx;
+
+    boolean bold;
+
     boolean has(String flag) {
       return flags.contains(flag);
     }
@@ -140,6 +148,12 @@ final class Hierarchy {
     AccessibilityNodeInfo info = view.createAccessibilityNodeInfo();
     if (info == null) return null;
     Node node = describe(info, view.getClass().getName());
+    if (view instanceof android.widget.TextView) {
+      android.widget.TextView text = (android.widget.TextView) view;
+      node.textSizePx = text.getTextSize();
+      android.graphics.Typeface face = text.getTypeface();
+      node.bold = (face != null && face.isBold()) || text.getPaint().isFakeBoldText();
+    }
     AccessibilityNodeProvider provider = view.getAccessibilityNodeProvider();
     if (provider != null) {
       AccessibilityNodeInfo host =

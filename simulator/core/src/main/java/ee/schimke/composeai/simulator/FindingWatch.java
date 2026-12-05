@@ -246,6 +246,7 @@ final class FindingWatch {
     node.desc = from.desc;
     node.id = from.id;
     node.flags.addAll(from.flags);
+    node.textSize(from.textSizePx, from.bold);
     for (Hierarchy.Node child : from.children) node.add(convert(child));
     return node;
   }

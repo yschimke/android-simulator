@@ -39,6 +39,11 @@ final class FindingScan {
     /** Which of the scanned windows it is in, bottom-most 0. */
     int window;
 
+    /** Its text's size in pixels, and whether bold; 0 where not known. */
+    float textSizePx;
+
+    boolean bold;
+
     Node(String cls, int left, int top, int right, int bottom) {
       this.cls = cls;
       this.left = left;
@@ -59,6 +64,12 @@ final class FindingScan {
 
     Node id(String id) {
       this.id = id;
+      return this;
+    }
+
+    Node textSize(float px, boolean bold) {
+      this.textSizePx = px;
+      this.bold = bold;
       return this;
     }
 
@@ -574,6 +585,17 @@ final class FindingScan {
     }
   }
 
+  /**
+   * Large text, which needs only 3:1: 18 pt (24 dp as drawn) or 14 pt bold (18.7 dp). Only from a
+   * known text size: a node's height includes its padding (a 48 dp button's 14 sp label is not
+   * large), so text of an unknown size (Compose's) is held to 4.5:1.
+   */
+  static boolean large(Node n, Screen s) {
+    if (n.textSizePx <= 0) return false;
+    float dp = n.textSizePx / s.density;
+    return dp >= 24f - 0.5f || (n.bold && dp >= 18.66f - 0.5f);
+  }
+
   private static void contrast(List<Node> all, Screen s, Pixels pixels, List<Hit> hits) {
     for (Node n : all) {
       if (n.text == null || n.has("disabled") || !withinScreen(n, s)) continue;
@@ -583,10 +605,7 @@ final class FindingScan {
       double ratio = textContrast(under);
       // No text pixels to judge: drawn elsewhere in a wide node, covered, or not drawn yet.
       if (ratio < 0) continue;
-      // Large text (18 pt, about 24 sp) sits on a line about 32 dp tall; body text's 24 dp line is
-      // not large. A short single line, as a heading is.
-      boolean large = s.dp(n.height()) >= 32 && n.text.length() <= 40 && !n.text.contains("\n");
-      double needed = large ? 3.0 : 4.5;
+      double needed = large(n, s) ? 3.0 : 4.5;
       if (ratio >= needed) continue;
       JSONObject evidence = evidence(n);
       try {

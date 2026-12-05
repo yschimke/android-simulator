@@ -2427,7 +2427,7 @@ command changes both while the app runs.
 | `back.predictive-disabled` | back | info | a resumed activity without the callback API (`enableOnBackInvokedCallback`) | `navigation-event` |
 | `a11y.touch-target` | a11y | warn | a clickable under 48 × 48 dp | — |
 | `a11y.missing-label` | a11y | warn | a clickable with no text or content description in it (a toggle whose label is a sibling) | — |
-| `a11y.contrast` | a11y | warn | text under 4.5:1 against its background (3:1 for large text), from the screen's pixels | — |
+| `a11y.contrast` | a11y | warn | text under 4.5:1 against its background, from the screen's pixels (3:1 for a TextView's large text, 24 dp or 18.7 dp bold; Compose's text, whose size is not known, needs 4.5:1) | — |
 | `text.overlap` | text | warn | two pieces of text overlapping by a quarter or more (a large font scale, say) | — |
 | `wear.round-clip` | wear | warn | on a round screen, text or a control reaching outside the circle, by its bounds or by text pixels drawn past it | `wear-compose-m3` (scaffolds, `TransformingLazyColumn` padding) |
 | `e2e.under-system-bar` | e2e | warn | text or a control drawn under the status or navigation bar | `edge-to-edge` (step 3) |

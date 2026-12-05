@@ -274,6 +274,27 @@ public class FindingScanTest {
         contrast.stream().map(h -> h.subject).collect(Collectors.toList()));
   }
 
+  @Test
+  public void onlyAKnownLargeTextSizeNeedsJust3To1() {
+    // White on #888888 is 3.54:1: enough for large text, not for a button's 14 sp label.
+    Screen screen = phone();
+    float sp = screen.density;
+    Node root =
+        new Node("DecorView", 0, 0, 1080, 2400)
+            // A 48 dp button: its height is its padding's, its label 14 sp.
+            .add(new Node("Button", 100, 100, 600, 226).text("Save").textSize(14 * sp, false))
+            .add(new Node("TextView", 100, 300, 900, 400).text("Welcome").textSize(24 * sp, false))
+            .add(new Node("TextView", 100, 500, 900, 580).text("Step 2").textSize(19 * sp, true))
+            // Compose's text: no size known, so 4.5:1.
+            .add(new Node("View", 100, 700, 900, 800).text("Settings"));
+    List<Hit> hits =
+        FindingScan.scan(
+            List.of(root), screen, "a11y.contrast"::equals, n -> text(0xff888888, 0xffffffff));
+    assertEquals(
+        List.of("Button|Save", "View|Settings"),
+        hits.stream().map(h -> h.subject).collect(Collectors.toList()));
+  }
+
   /** 10 x 10 pixels of [background] with a 3-pixel-high bar of [foreground], as a line of text. */
   private static int[] text(int background, int foreground) {
     int[] pixels = new int[100];
