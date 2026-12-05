@@ -472,6 +472,16 @@ public final class Session {
       protocol.event("providers", new Protocol.Json().put("providers", providers).object());
     }
     if (!protocol.enabled()) return;
+    Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+    Thread.setDefaultUncaughtExceptionHandler(
+        (thread, error) -> {
+          try {
+            protocol.event("error", errorEventPayload(error, thread.getName()));
+          } catch (Throwable ignored) {
+            // Never mask the original uncaught exception.
+          }
+          if (previousHandler != null) previousHandler.uncaughtException(thread, error);
+        });
     // Robolectric's loop sleeps until the main looper's next message or frame: a command posts one,
     // so it runs now rather than up to a frame later (what a desktop shell's input waited for).
     android.os.Handler wake = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -567,7 +577,7 @@ public final class Session {
       try {
         next.action.run();
       } catch (Throwable t) {
-        protocol.event("error", new Protocol.Json().put("message", describe(t)).object());
+        protocol.event("error", errorEventPayload(t, Thread.currentThread().getName()));
       }
     }
     String line;
@@ -703,6 +713,9 @@ public final class Session {
         replies.ok(id, result);
       }
     } catch (Throwable t) {
+      if (isAppCrash(t)) {
+        protocol.event("error", errorEventPayload(t, Thread.currentThread().getName()));
+      }
       replies.error(id, describe(t));
     }
   }
@@ -1399,6 +1412,13 @@ public final class Session {
     Navigator.Entry top = navigator.top();
     json.put("activity", top == null ? null : top.activity().getClass().getName());
     json.put("screen", screen.state());
+    try {
+      json.put(
+          "screenFingerprint",
+          ScreenFingerprint.of(snapshot(android.view.Display.DEFAULT_DISPLAY)));
+    } catch (Throwable ignored) {
+      json.put("screenFingerprint", "");
+    }
     if (DeviceBus.enabled()) {
       json.put("onScreen", deviceApps.onScreen());
       json.put("split", deviceApps.describeSplit());
@@ -2484,6 +2504,56 @@ public final class Session {
         .put("services", services)
         .put("output", out.toString())
         .object();
+  }
+
+  private static boolean isAppCrash(Throwable t) {
+    if (t instanceof JSONException) return false;
+    StackTraceElement[] frames = t.getStackTrace();
+    if (frames.length > 0) {
+      String topClass = frames[0].getClassName();
+      if (topClass.startsWith("org.json.")
+          || topClass.equals(Session.class.getName())
+          || topClass.startsWith(Session.class.getName() + "$")) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static JSONObject errorEventPayload(Throwable t, String threadName) {
+    Protocol.Json json =
+        new Protocol.Json()
+            .put("kind", "crash")
+            .put("exception", t.getClass().getName())
+            .put("message", describe(t))
+            .put("thread", threadName)
+            .put("stack", stackArray(t));
+    JSONArray causes = new JSONArray();
+    Throwable cause = t.getCause();
+    int depth = 0;
+    while (cause != null && cause != t && depth++ < 8) {
+      causes.put(
+          new Protocol.Json()
+              .put("exception", cause.getClass().getName())
+              .put("message", cause.getMessage())
+              .put("stack", stackArray(cause))
+              .object());
+      Throwable next = cause.getCause();
+      if (next == cause) break;
+      cause = next;
+    }
+    if (causes.length() > 0) json.put("causes", causes);
+    return json.object();
+  }
+
+  private static JSONArray stackArray(Throwable t) {
+    JSONArray frames = new JSONArray();
+    StackTraceElement[] trace = t.getStackTrace();
+    int limit = Math.min(trace.length, 64);
+    for (int i = 0; i < limit; i++) {
+      frames.put(trace[i].toString());
+    }
+    return frames;
   }
 
   private static String describe(Throwable t) {

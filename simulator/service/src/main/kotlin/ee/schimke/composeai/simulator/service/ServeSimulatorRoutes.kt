@@ -1382,8 +1382,15 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
 ) {
   val sessions = simulator.sessions
   val roots = sessions.runtime.hostRoots()
+  val scenarioRecorder =
+    java.util.concurrent.atomic.AtomicReference<
+      ee.schimke.composeai.simulator.scenario.ScenarioRecorder?,
+    >(
+      null,
+    )
   val events = Channel<String>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   val listener: (SimulatorDevice, JsonObject) -> Unit = { device, event ->
+    scenarioRecorder.get()?.onEvent(event)
     SimulatorControlPolicy.event(event, session.tier, roots)?.let {
       events.trySend(
         buildJsonObject {
@@ -1416,7 +1423,11 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
       launch {
         while (isActive) {
           val message = commands.take() ?: break
-          val reply = withContext(Dispatchers.IO) { runCommand(simulator, session, message) }
+          val reply =
+            withContext(Dispatchers.IO) {
+              scenarioRecorder.get()?.onCommand(message)
+              runCommand(simulator, session, message)
+            }
           // A command without an id is fire-and-forget (a drag's moves, wheel scrolls); only
           // failures answer.
           if (message["id"] != null || (reply["ok"] as? JsonPrimitive)?.booleanOrNull != true) {
@@ -1617,6 +1628,51 @@ private suspend fun DefaultWebSocketServerSession.serveSimulatorSocket(
             clientAudio.set(true)
             audioEnabled.set(enabled)
             audioWake.trySend(Unit)
+          }
+          "record" -> {
+            val action = (message["action"] as? JsonPrimitive)?.contentOrNull ?: continue
+            when (action) {
+              "start" -> {
+                val rec =
+                  ee.schimke.composeai.simulator.scenario.ScenarioRecorder(
+                    name = session.appId.replace(Regex("[^A-Za-z0-9._-]"), "-"),
+                    query = { q ->
+                      runCatching {
+                        val r = runCommand(simulator, session, q)
+                        (r["result"] as? JsonObject) ?: r
+                      }
+                        .getOrNull()
+                    },
+                  )
+                scenarioRecorder.set(rec)
+                send(
+                  Frame.Text(
+                    buildJsonObject {
+                      put("type", "record")
+                      put("recording", true)
+                      put("steps", 0)
+                    }
+                      .toString(),
+                  ),
+                )
+              }
+              "stop" -> {
+                val rec = scenarioRecorder.getAndSet(null)
+                val result = rec?.finish()
+                send(
+                  Frame.Text(
+                    buildJsonObject {
+                      put("type", "record")
+                      put("recording", false)
+                      put("steps", result?.stepCount ?: 0)
+                      result?.scenarioYaml?.let { put("yaml", it) }
+                      result?.stateYaml?.let { put("stateYaml", it) }
+                    }
+                      .toString(),
+                  ),
+                )
+              }
+            }
           }
           "frameAck" -> {
             val ackSeq = (message["seq"] as? JsonPrimitive)?.longOrNull ?: continue

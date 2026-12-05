@@ -1672,4 +1672,76 @@ class ServeSimulatorRoutesTest {
       socket.cancel()
     }
   }
+
+  @Test
+  fun `the socket records viewer commands into a scenario YAML`() {
+    start()
+    registerPair()
+    val page =
+      client
+        .newCall(Request.Builder().url("http://127.0.0.1:$port/simulator/app").build())
+        .execute()
+    val html = page.body.string()
+    assertContains(html, """id="sim-record-scenario"""")
+
+    val (_, started) = startSession("phone")
+    val texts = LinkedBlockingQueue<JsonObject>()
+    val socket =
+      client.newWebSocket(
+        Request.Builder()
+          .url(
+            "ws://127.0.0.1:$port${started["socketPath"]!!.jsonPrimitive.content}?secret=${started["secret"]!!.jsonPrimitive.content}",
+          )
+          .build(),
+        object : WebSocketListener() {
+          override fun onMessage(webSocket: WebSocket, text: String) {
+            texts += json(text)
+          }
+        },
+      )
+    try {
+      socket.send("""{"type":"record","action":"start"}""")
+      var startedRecord = false
+      val startDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < startDeadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (
+          m["type"]?.jsonPrimitive?.content == "record" &&
+            m["recording"]?.jsonPrimitive?.content == "true"
+        ) {
+          startedRecord = true
+          break
+        }
+      }
+      assertTrue(startedRecord, "expected record started ack")
+
+      socket.send("""{"type":"command","id":1,"cmd":"text","text":"hello"}""")
+      socket.send("""{"type":"command","id":2,"cmd":"key","key":"BACK"}""")
+      // Wait for command replies so commands have been processed by the recorder.
+      var replies = 0
+      val cmdDeadline = System.currentTimeMillis() + 5_000
+      while (replies < 2 && System.currentTimeMillis() < cmdDeadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (m["type"]?.jsonPrimitive?.content == "result") replies++
+      }
+      assertEquals(2, replies)
+
+      socket.send("""{"type":"record","action":"stop"}""")
+      var yaml: String? = null
+      val stopDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < stopDeadline) {
+        val m = texts.poll(100, TimeUnit.MILLISECONDS) ?: continue
+        if (
+          m["type"]?.jsonPrimitive?.content == "record" &&
+            m["recording"]?.jsonPrimitive?.content == "false"
+        ) {
+          yaml = m["yaml"]?.jsonPrimitive?.content
+          break
+        }
+      }
+      assertTrue(yaml != null && "text: hello" in yaml && "back: true" in yaml, "got yaml: $yaml")
+    } finally {
+      socket.cancel()
+    }
+  }
 }

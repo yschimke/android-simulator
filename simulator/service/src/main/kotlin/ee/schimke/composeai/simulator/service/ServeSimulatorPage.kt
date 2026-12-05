@@ -79,6 +79,7 @@ internal fun simulatorViewerBody(
     <span id="sim-tools" class="tools" hidden>
       <button id="sim-shot" type="button" title="Save the screen as a PNG">Screenshot</button>
       <button id="sim-record" type="button" aria-pressed="false" title="Record the screen as a video">Record</button>
+      <button id="sim-record-scenario" type="button" aria-pressed="false" title="Record inputs as a scenario YAML">Record scenario</button>
       <span id="sim-display" class="display" hidden>
         <label>Theme <select id="sim-theme"><option value="no">Light</option><option value="yes">Dark</option></select></label>
         <label><span id="sim-font-label">Font</span> <select id="sim-font"><option value="0.85">Small</option><option value="1">Default</option><option value="1.15">Large</option><option value="1.3">Larger</option><option value="1.5">Huge</option><option value="2">Largest</option></select></label>

@@ -122,6 +122,22 @@ class ScenarioPhoneSteps(
         send("wait", mapOf("ms" to JsonPrimitive(pollMs)), target)
       }
     }
+    val screenFingerprint = (obj?.get("screen") as? JsonPrimitive)?.contentOrNull
+    if (screenFingerprint != null) {
+      while (true) {
+        val current = currentScreenFingerprint(target)
+        if (current == screenFingerprint) {
+          return JsonObject(mapOf("screenFingerprint" to JsonPrimitive(current)))
+        }
+        if (clock() > deadline) {
+          throw IllegalStateException(
+            "screen fingerprint '$screenFingerprint' not reached after $timeoutMs ms (current='$current'); " +
+              screen(target),
+          )
+        }
+        send("wait", mapOf("ms" to JsonPrimitive(pollMs)), target)
+      }
+    }
     val gone = (obj?.get("gone") as? JsonPrimitive)?.booleanOrNull == true
     while (true) {
       val found = find(spec, target)
@@ -135,6 +151,52 @@ class ScenarioPhoneSteps(
       }
       send("wait", mapOf("ms" to JsonPrimitive(pollMs)), target)
     }
+  }
+
+  /**
+   * `scrollTo: "Checkout"` or `scrollTo: { label: "Checkout", maxSwipes: 8 }`: swipes upward until
+   * [spec] is found on screen, returning the found nodes.
+   */
+  fun scrollTo(spec: JsonElement, target: Target): JsonObject {
+    val obj = spec as? JsonObject
+    val maxSwipes = (obj?.get("maxSwipes") as? JsonPrimitive)?.intOrNull ?: DEFAULT_MAX_SWIPES
+    find(spec, target)?.let {
+      return JsonObject(mapOf("nodes" to it.second))
+    }
+    val info = send("info", emptyMap(), target)
+    val width = (info["width"] as? JsonPrimitive)?.intOrNull ?: 1080
+    val height = (info["height"] as? JsonPrimitive)?.intOrNull ?: 1920
+    val x = width / 2
+    val y1 = (height * 0.75).toInt()
+    val y2 = (height * 0.25).toInt()
+    repeat(maxSwipes) {
+      send(
+        "swipe",
+        mapOf(
+          "x1" to JsonPrimitive(x),
+          "y1" to JsonPrimitive(y1),
+          "x2" to JsonPrimitive(x),
+          "y2" to JsonPrimitive(y2),
+          "durationMs" to JsonPrimitive(300),
+        ),
+        target,
+      )
+      settle(obj?.get("settle"), target, defaultMs = 1500L)
+      find(spec, target)?.let {
+        return JsonObject(mapOf("nodes" to it.second))
+      }
+    }
+    throw IllegalStateException(
+      "could not scroll to ${describe(spec)} in $maxSwipes swipes; ${screen(target)}",
+    )
+  }
+
+  private fun currentScreenFingerprint(target: Target): String {
+    val info = send("info", emptyMap(), target)
+    val fromInfo = (info["screenFingerprint"] as? JsonPrimitive)?.contentOrNull
+    if (!fromInfo.isNullOrEmpty()) return fromInfo
+    val hierarchy = send("hierarchy", emptyMap(), target)
+    return screenFingerprint(hierarchy)
   }
 
   /**
@@ -212,6 +274,19 @@ class ScenarioPhoneSteps(
     const val SETTLE_MS = 3000L
     const val WAIT_TIMEOUT_MS = 20_000L
     const val POLL_MS = 500L
+    const val DEFAULT_MAX_SWIPES = 8
+
+    private val STRUCTURAL_FLAGS =
+      setOf(
+        "clickable",
+        "longClickable",
+        "scrollable",
+        "editable",
+        "checked",
+        "unchecked",
+        "selected",
+        "password",
+      )
 
     private val SELECTOR_KEYS =
       setOf("text", "desc", "textContains", "descContains", "resourceId", "cls", "clickable")
@@ -302,6 +377,69 @@ class ScenarioPhoneSteps(
         (intent?.get("package") as? JsonPrimitive)?.contentOrNull
           ?: (intent?.get("component") as? JsonPrimitive)?.contentOrNull?.substringBefore('/')
       !(kind in setOf("startService", "bindService") && pkg in PLAY_SERVICES_NOISE)
+    }
+
+    /**
+     * Canonical structural fingerprint of a `hierarchy` JSON reply (`{ windows: [...] }` or flat `{
+     * nodes: [...] }`), matching `ScreenFingerprint.of` in `:simulator-core`.
+     */
+    fun screenFingerprint(hierarchy: JsonElement): String {
+      val root = hierarchy as? JsonObject ?: return ""
+      val windows = (root["windows"] as? JsonArray) ?: (root["nodes"] as? JsonArray) ?: return ""
+      if (windows.isEmpty()) return ""
+      val sb = StringBuilder()
+      for (window in windows) {
+        if (window is JsonObject) sb.append(hashHierarchyNode(window)).append('\n')
+      }
+      return if (sb.isEmpty()) "" else sha256Hex16(sb.toString())
+    }
+
+    private fun hashHierarchyNode(node: JsonObject): String {
+      val sb = StringBuilder()
+      sb.append((node["cls"] as? JsonPrimitive)?.contentOrNull.orEmpty())
+      sb.append('|')
+      val id = (node["resourceId"] as? JsonPrimitive)?.contentOrNull
+      if (id != null) {
+        val sep = id.indexOf(":id/")
+        sb.append(if (sep >= 0) id.substring(sep + 4) else id)
+      }
+      sb.append('|')
+      val flags =
+        (node["flags"] as? JsonArray)
+          ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+          ?.filter { it in STRUCTURAL_FLAGS }
+          ?.sorted()
+          .orEmpty()
+      sb.append(flags.joinToString(","))
+      sb.append('[')
+      val children = node["children"] as? JsonArray
+      var prevChild: String? = null
+      var first = true
+      if (children != null) {
+        for (child in children) {
+          if (child !is JsonObject) continue
+          val h = hashHierarchyNode(child)
+          if (h == prevChild) continue
+          prevChild = h
+          if (!first) sb.append(',')
+          first = false
+          sb.append(h)
+        }
+      }
+      sb.append(']')
+      return sha256Hex16(sb.toString())
+    }
+
+    private fun sha256Hex16(input: String): String {
+      val digest =
+        java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+      val hex = StringBuilder(16)
+      for (i in 0 until 8) {
+        val b = digest[i].toInt() and 0xFF
+        hex.append(Character.forDigit((b ushr 4) and 0xF, 16))
+        hex.append(Character.forDigit(b and 0xF, 16))
+      }
+      return hex.toString()
     }
   }
 }
