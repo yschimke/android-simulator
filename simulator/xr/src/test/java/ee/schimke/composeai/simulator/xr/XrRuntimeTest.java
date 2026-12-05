@@ -88,7 +88,7 @@ public class XrRuntimeTest {
   }
 
   @Test
-  public void sceneRuntimeSwitchesBetweenHomeAndFullSpaceAndNotifiesListeners() {
+  public void sceneRuntimeSwitchesBetweenHomeAndFullSpaceAndNotifiesListeners() throws Exception {
     XrCore core = XrCore.installForTest(false);
     SceneRuntime scene = (SceneRuntime) new SimulatorSceneRuntimeFactory().create(null);
     RenderingRuntime rendering =
@@ -172,13 +172,17 @@ public class XrRuntimeTest {
     assertEquals(1200, panel.getSizeInPixels().width);
     assertEquals(800, panel.getSizeInPixels().height);
 
-    // Returning to Home Space clears spatial capabilities and un-hides main panel.
+    // Returning to Home Space clears spatial capabilities, un-hides main panel, and hides any
+    // undisposed spatial panels from Home Space.
     scene.requestHomeSpaceMode();
     assertFalse(core.isFullSpace());
     assertFalse(core.isActive(0));
     assertFalse(scene.getSpatialCapabilities().hasCapability(SpatialCapabilities.SPATIAL_CAPABILITY_UI));
     assertEquals(1f, scene.getActivitySpace().getBounds().width, 1e-4f);
     assertFalse(scene.getMainPanelEntity().isHidden(true));
+    assertEquals(1, core.visiblePanels().size());
+    assertTrue(core.visiblePanels().get(0).isMainPanel);
+    assertEquals(1, core.describe().getInt("visiblePanels"));
     assertEquals(2, modeChanges.get());
 
     panel.dispose();
@@ -192,6 +196,13 @@ public class XrRuntimeTest {
     PerceptionRuntime perception =
         (PerceptionRuntime) new SimulatorPerceptionRuntimeFactory().createRuntime(null, null);
     PerceptionManager manager = perception.getPerceptionManager();
+
+    // Non-null Geospatial runtime required by PerceptionStateExtender.initialize().
+    assertNotNull(manager.getGeospatial());
+    assertEquals(
+        androidx.xr.arcore.runtime.Geospatial.State.NOT_RUNNING,
+        manager.getGeospatial().getState());
+    assertNotNull(manager.getGeospatial().getGeospatialPose());
 
     // Default head pose at (0, 0, 1.5).
     assertEquals(1.5f, manager.getArDevice().getDevicePose().getTranslation().getZ(), 1e-4f);

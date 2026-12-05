@@ -438,6 +438,7 @@ final class XrRuntimeProxies {
           return findProxyFor(rec.parent);
         case "setParent":
           rec.setParent(args != null && args.length > 0 ? resolveRecord(args[0]) : null);
+          core.syncPanelVisibility();
           core.markProjectionDirty();
           return null;
         case "getChildren":
@@ -454,6 +455,7 @@ final class XrRuntimeProxies {
             XrCore.EntityRecord child = proxyToRecord.get(args[0]);
             if (child != null) {
               child.setParent(rec);
+              core.syncPanelVisibility();
               core.markProjectionDirty();
             }
           }
@@ -464,6 +466,7 @@ final class XrRuntimeProxies {
               XrCore.EntityRecord child = proxyToRecord.get(item);
               if (child != null) child.setParent(rec);
             }
+            core.syncPanelVisibility();
             core.markProjectionDirty();
           }
           return null;
@@ -476,6 +479,7 @@ final class XrRuntimeProxies {
         case "setHidden":
           if (args != null && args.length > 0 && args[0] instanceof Boolean) {
             rec.hidden = (Boolean) args[0];
+            core.syncPanelVisibility();
             core.markProjectionDirty();
           }
           return null;
@@ -909,6 +913,7 @@ final class XrRuntimeProxies {
       Object leftEyeViewpoint = createRenderViewpointProxy(-0.032f);
       Object rightEyeViewpoint = createRenderViewpointProxy(0.032f);
       Object monoViewpoint = createRenderViewpointProxy(0f);
+      Object geospatialProxy = createGeospatialProxy();
 
       List<androidx.xr.arcore.runtime.Trackable> planeProxies = new ArrayList<>();
       for (XrCore.PlaneRecord plane : core.planes()) {
@@ -922,7 +927,32 @@ final class XrRuntimeProxies {
           (androidx.xr.arcore.runtime.RenderViewpoint) leftEyeViewpoint,
           (androidx.xr.arcore.runtime.RenderViewpoint) rightEyeViewpoint,
           (androidx.xr.arcore.runtime.RenderViewpoint) monoViewpoint,
+          (androidx.xr.arcore.runtime.Geospatial) geospatialProxy,
           planeProxies);
+    }
+
+    private Object createGeospatialProxy() {
+      Class<?> iface = load(loader, "androidx.xr.arcore.runtime.Geospatial");
+      return Proxy.newProxyInstance(
+          loader,
+          new Class<?>[] {iface},
+          (p, method, args) -> {
+            String name = method.getName();
+            if (isObjectMethod(name, args)) {
+              return handleObjectMethod(p, name, args, "SimulatorGeospatial");
+            }
+            if ("getState".equals(name)) {
+              return readStaticField(
+                  loader, "androidx.xr.arcore.runtime.Geospatial$State", "NOT_RUNNING");
+            }
+            if ("getGeospatialPose".equals(name)) {
+              return newInstance(loader, "androidx.xr.runtime.math.GeospatialPose");
+            }
+            if ("createPoseFromGeospatialPose".equals(name)) {
+              return toXrPose(loader, XrMath.Pose3d.IDENTITY);
+            }
+            return defaultReturnValue(loader, method.getReturnType());
+          });
     }
 
     private Object createArDeviceProxy() {

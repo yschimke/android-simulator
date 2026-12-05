@@ -474,6 +474,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       // Returning to Home Space makes the main activity window visible again.
       mainPanel.hidden = false;
     }
+    syncPanelVisibility();
     markProjectionDirty();
     if (changed) {
       for (StateListener l : listeners) l.onSpaceChanged(nextFullSpace);
@@ -595,8 +596,52 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       }
       wm.addView(record.view, lp);
       record.attachedToWindowManager = true;
+      applyPanelViewVisibility(record);
     } catch (Throwable ignored) {
       // Plain JVM unit test or headless context without a live WindowManager.
+    }
+  }
+
+  /**
+   * Synchronizes every spatial panel's WindowManager view visibility with the current space mode
+   * and entity visibility. In Home Space only the main activity window is visible, so undisposed
+   * spatial panels must stay {@link View#GONE} rather than floating over the 2D activity.
+   */
+  public void syncPanelVisibility() {
+    for (EntityRecord p : panels) {
+      if (!p.isMainPanel && p.view != null) {
+        applyPanelViewVisibility(p);
+      }
+    }
+  }
+
+  private void applyPanelViewVisibility(EntityRecord record) {
+    View view = record.view;
+    if (view == null) return;
+    int target =
+        (fullSpace && !record.disposed && !record.isEffectivelyHidden())
+            ? View.VISIBLE
+            : View.GONE;
+    Runnable apply =
+        () -> {
+          if (view.getVisibility() != target) {
+            view.setVisibility(target);
+          }
+        };
+    try {
+      android.os.Looper main = android.os.Looper.getMainLooper();
+      if (main != null && android.os.Looper.myLooper() != main) {
+        new android.os.Handler(main).post(apply);
+      } else {
+        apply.run();
+      }
+    } catch (Throwable ignored) {
+      // Plain JVM unit test without Android Looper.
+      try {
+        apply.run();
+      } catch (Throwable ignoredAgain) {
+        // Stub View in plain JVM test.
+      }
     }
   }
 
@@ -649,6 +694,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
   public List<EntityRecord> visiblePanels() {
     List<EntityRecord> out = new ArrayList<>();
     for (EntityRecord p : panels) {
+      if (!fullSpace && !p.isMainPanel) continue;
       if (!p.isEffectivelyHidden()) out.add(p);
     }
     return out;
@@ -893,7 +939,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
     JSONArray panelList = new JSONArray();
     int visibleCount = 0;
     for (EntityRecord p : panels) {
-      boolean hidden = p.isEffectivelyHidden();
+      boolean hidden = p.isEffectivelyHidden() || (!fullSpace && !p.isMainPanel);
       if (!hidden) visibleCount++;
       XrMath.Pose3d wp = p.worldPose();
       panelList.put(

@@ -37,6 +37,7 @@ final class SimulatorPerceptionManager implements PerceptionManager {
   private final RenderViewpoint leftViewpoint;
   private final RenderViewpoint rightViewpoint;
   private final RenderViewpoint monoViewpoint;
+  private final Geospatial geospatial;
   private final List<Trackable> planeTrackables;
 
   SimulatorPerceptionManager(
@@ -46,6 +47,7 @@ final class SimulatorPerceptionManager implements PerceptionManager {
       RenderViewpoint leftViewpoint,
       RenderViewpoint rightViewpoint,
       RenderViewpoint monoViewpoint,
+      Geospatial geospatial,
       List<Trackable> planeTrackables) {
     this.core = core;
     this.loader = loader;
@@ -53,6 +55,7 @@ final class SimulatorPerceptionManager implements PerceptionManager {
     this.leftViewpoint = leftViewpoint;
     this.rightViewpoint = rightViewpoint;
     this.monoViewpoint = monoViewpoint;
+    this.geospatial = geospatial;
     this.planeTrackables = Collections.unmodifiableList(new ArrayList<>(planeTrackables));
   }
 
@@ -164,7 +167,7 @@ final class SimulatorPerceptionManager implements PerceptionManager {
 
   @Override
   public Geospatial getGeospatial() {
-    return null;
+    return geospatial;
   }
 
   @Override
