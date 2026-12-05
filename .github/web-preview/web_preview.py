@@ -33,7 +33,7 @@ def picture(directory, state_id):
 
 
 def load(directory):
-    """The states in `directory`, in walk order, each as (id, title, sha256, file name); [] if none."""
+    """The states in `directory`, in walk order, each as (id, title, sha256, path); [] if none."""
     index = os.path.join(directory, "index.json") if directory else None
     if not index or not os.path.isfile(index):
         return []
@@ -46,7 +46,7 @@ def load(directory):
             continue
         with open(path, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
-        states.append((shot["id"], shot["title"], digest, os.path.basename(path)))
+        states.append((shot["id"], shot["title"], digest, path))
     return states
 
 
@@ -69,15 +69,66 @@ def merge(out, sources):
     return shots
 
 
+# Rendering noise: a software renderer (Mesa's llvmpipe, under the 3D device view) can draw the
+# same scene a few levels apart from one CI runner to the next. Two pictures of a state are the
+# same when every frame has the same size, no pixel is more than NOISE_MAX levels off in any
+# channel, and at most NOISE_SHARE of its pixels are more than NOISE_LEVELS off (a GIF's palette,
+# rebuilt per frame, moves a few edge pixels further). A real change, however small to the eye,
+# moves some pixel further than that.
+NOISE_LEVELS = 12
+NOISE_MAX = 64
+NOISE_SHARE = 0.0002
+
+
+def _frames(path):
+    """`path`'s frames as RGB images (one for a PNG, each of a GIF's); None without Pillow or
+    when the file is not a picture it reads."""
+    try:
+        from PIL import Image, ImageSequence
+    except ImportError:
+        return None
+    try:
+        with Image.open(path) as image:
+            return [frame.convert("RGB") for frame in ImageSequence.Iterator(image)]
+    except (OSError, ValueError):
+        return None
+
+
+def same_picture(a, b):
+    """Whether the pictures at paths `a` and `b` differ only by rendering noise.
+
+    False when Pillow is missing or cannot read either, so states then compare by bytes alone."""
+    frames_a, frames_b = _frames(a), _frames(b)
+    if frames_a is None or frames_b is None or len(frames_a) != len(frames_b):
+        return False
+    from PIL import ImageChops
+
+    for fa, fb in zip(frames_a, frames_b):
+        if fa.size != fb.size:
+            return False
+        # Per pixel, the largest of its three channels' differences.
+        r, g, b = ImageChops.difference(fa, fb).split()
+        worst = ImageChops.lighter(ImageChops.lighter(r, g), b)
+        histogram = worst.histogram()
+        if any(histogram[NOISE_MAX + 1 :]):
+            return False
+        if sum(histogram[NOISE_LEVELS + 1 :]) > NOISE_SHARE * fa.width * fa.height:
+            return False
+    return True
+
+
 def classify(after, before):
-    """Split states into changed, added, removed and unchanged ids, each in walk order."""
-    old = {state_id: digest for state_id, _, digest, _ in before}
+    """Split states into changed, added, removed and unchanged ids, each in walk order.
+
+    A state whose bytes differ but whose pictures differ only by rendering noise
+    ([same_picture]) is unchanged."""
+    old = {state_id: (digest, path) for state_id, _, digest, path in before}
     new = {state_id for state_id, _, _, _ in after}
     changed, added, unchanged = [], [], []
-    for state_id, _, digest, _ in after:
+    for state_id, _, digest, path in after:
         if state_id not in old:
             added.append(state_id)
-        elif old[state_id] != digest:
+        elif old[state_id][0] != digest and not same_picture(old[state_id][1], path):
             changed.append(state_id)
         else:
             unchanged.append(state_id)
@@ -96,8 +147,8 @@ def comment(after, before, after_url, before_url, head):
     """
     changed, added, removed, unchanged = classify(after, before)
     titles = {state_id: title for state_id, title, _, _ in before + after}
-    after_files = {state_id: name for state_id, _, _, name in after}
-    before_files = {state_id: name for state_id, _, _, name in before}
+    after_files = {state_id: os.path.basename(path) for state_id, _, _, path in after}
+    before_files = {state_id: os.path.basename(path) for state_id, _, _, path in before}
     a = lambda state_id: "%s/%s" % (after_url.rstrip("/"), after_files[state_id])
     b = lambda state_id: "%s/%s" % (before_url.rstrip("/"), before_files[state_id])
     name = lambda state_id: "**%s** (`%s`)" % (titles[state_id], state_id)

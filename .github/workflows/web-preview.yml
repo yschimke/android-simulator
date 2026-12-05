@@ -207,4 +207,8 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: bash .github/web-preview/publish.sh build/ui-previews
+        run: |
+          # Pillow, to tell a real change from rendering noise (web_preview.same_picture); without
+          # it states compare by their bytes alone.
+          python3 -c 'import PIL' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil; }
+          bash .github/web-preview/publish.sh build/ui-previews

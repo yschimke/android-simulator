@@ -5,6 +5,13 @@ import unittest
 
 import web_preview
 
+try:
+    import PIL  # noqa: F401
+
+    HAVE_PIL = True
+except ImportError:
+    HAVE_PIL = False
+
 
 def renders(root, states, extension=".png"):
     """A renders directory holding `states`: (id, title, picture bytes), in walk order."""
@@ -80,7 +87,52 @@ class WebPreviewTest(unittest.TestCase):
         moving = renders(os.path.join(self.tmp.name, "moving"), [("m", "M", b"4")], ".gif")
         out = os.path.join(self.tmp.name, "out")
         web_preview.merge(out, [desk, moving])
-        self.assertEqual([s[3] for s in web_preview.load(out)], ["d.png", "m.gif"])
+        self.assertEqual([os.path.basename(s[3]) for s in web_preview.load(out)], ["d.png", "m.gif"])
+
+    @unittest.skipUnless(HAVE_PIL, "needs Pillow")
+    def test_rendering_noise_is_unchanged_and_a_real_change_is_not(self):
+        from PIL import Image
+
+        def png(path, pixels):
+            image = Image.new("RGB", (100, 100), (200, 200, 200))
+            for xy, rgb in pixels:
+                image.putpixel(xy, rgb)
+            image.save(path)
+            return path
+
+        base = png(os.path.join(self.tmp.name, "base.png"), [])
+        # A few levels off over a whole region: one runner's llvmpipe against another's.
+        noisy = Image.open(base).point(lambda v: v + 6)
+        noisy.save(os.path.join(self.tmp.name, "noisy.png"))
+        self.assertTrue(web_preview.same_picture(base, os.path.join(self.tmp.name, "noisy.png")))
+        # One pixel far off is a real change, however small.
+        dot = png(os.path.join(self.tmp.name, "dot.png"), [((50, 50), (0, 0, 0))])
+        self.assertFalse(web_preview.same_picture(base, dot))
+        # A broad change of a little more than noise is a real change too.
+        shifted = Image.open(base).point(lambda v: v + 20)
+        shifted.save(os.path.join(self.tmp.name, "shifted.png"))
+        self.assertFalse(web_preview.same_picture(base, os.path.join(self.tmp.name, "shifted.png")))
+
+        before = [("s", "S", "1", base)]
+        after = [("s", "S", "2", os.path.join(self.tmp.name, "noisy.png"))]
+        self.assertEqual(web_preview.classify(after, before), ([], [], [], ["s"]))
+
+    @unittest.skipUnless(HAVE_PIL, "needs Pillow")
+    def test_a_gif_is_compared_frame_by_frame(self):
+        from PIL import Image
+
+        def gif(path, frames):
+            images = [Image.new("RGB", (40, 40), c) for c in frames]
+            images[0].save(path, save_all=True, append_images=images[1:], duration=80, loop=0)
+            return path
+
+        a = gif(os.path.join(self.tmp.name, "a.gif"), [(10, 10, 10), (200, 0, 0)])
+        b = gif(os.path.join(self.tmp.name, "b.gif"), [(14, 10, 10), (204, 0, 0)])
+        c = gif(os.path.join(self.tmp.name, "c.gif"), [(10, 10, 10), (0, 0, 200)])
+        d = gif(os.path.join(self.tmp.name, "d.gif"), [(10, 10, 10)])
+        self.assertTrue(web_preview.same_picture(a, b))
+        self.assertFalse(web_preview.same_picture(a, c), "a frame changed")
+        self.assertFalse(web_preview.same_picture(a, d), "a frame went")
 
     def test_missing_renders_load_as_nothing(self):
         self.assertEqual(web_preview.load(""), [])
