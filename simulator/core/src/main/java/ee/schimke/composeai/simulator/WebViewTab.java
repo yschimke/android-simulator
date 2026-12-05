@@ -315,6 +315,14 @@ final class WebViewTab implements AutoCloseable {
   private int width;
   private int height;
   private double scale;
+  private boolean wide;
+
+  /**
+   * Whether the page's default background is opaque. An app's transparent one ({@code
+   * setBackgroundColor(TRANSPARENT)}, Markor's note view) is meant to show the view's window
+   * through; frames then come as PNG, keeping the alpha a JPEG would turn black.
+   */
+  private volatile boolean opaque = true;
   private volatile boolean painting;
   /**
    * Whether the screencast the view asked for failed to start: Chromium refuses it while the tab
@@ -468,6 +476,9 @@ final class WebViewTab implements AutoCloseable {
 
   /** The page's background where it draws none ({@code setBackgroundColor}), as ARGB. */
   void background(int argb) {
+    boolean wasOpaque = opaque;
+    opaque = (argb >>> 24) == 0xff;
+    if (opaque != wasOpaque && painting) startScreencast();
     cdp.send(
         session,
         "Emulation.setDefaultBackgroundColorOverride",
@@ -697,6 +708,22 @@ final class WebViewTab implements AutoCloseable {
     this.width = width;
     this.height = height;
     this.scale = scale;
+    metrics();
+  }
+
+  /**
+   * {@code useWideViewPort}: on, the page lays out as Chrome on a phone does, by its viewport tag
+   * or 980 CSS pixels wide without one; off, as a WebView does by default, at the view's width
+   * whatever the tag says. Chromium's mobile emulation is the first, its desktop one the second;
+   * a page with no viewport tag (Markor's note view) was laid out 980 pixels wide and shrunk.
+   */
+  void wideViewPort(boolean wide) {
+    if (wide == this.wide) return;
+    this.wide = wide;
+    if (width > 0 && height > 0) metrics();
+  }
+
+  private void metrics() {
     cdp.call(
         session,
         "Emulation.setDeviceMetricsOverride",
@@ -708,7 +735,7 @@ final class WebViewTab implements AutoCloseable {
             "deviceScaleFactor",
             scale,
             "mobile",
-            Boolean.TRUE,
+            wide,
             "screenWidth",
             width,
             "screenHeight",
@@ -751,7 +778,7 @@ final class WebViewTab implements AutoCloseable {
   private JSONObject screencastParams() {
     return json(
             "format",
-            "jpeg",
+            opaque ? "jpeg" : "png",
             "quality",
             JPEG_QUALITY,
             "maxWidth",
@@ -762,13 +789,15 @@ final class WebViewTab implements AutoCloseable {
             1);
   }
 
-  /** The viewport now, as a JPEG at the device's scale. */
+  /** The viewport now at the device's scale: a JPEG, or a PNG where the page lets the view show. */
   byte[] capture(long timeoutMs) {
     String data =
         cdp.call(
                 session,
                 "Page.captureScreenshot",
-                json("format", "jpeg", "quality", JPEG_QUALITY),
+                opaque
+                    ? json("format", "jpeg", "quality", JPEG_QUALITY)
+                    : json("format", "png"),
                 timeoutMs)
             .optString("data");
     return Base64.getDecoder().decode(data);

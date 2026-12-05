@@ -7,7 +7,9 @@ import org.robolectric.fakes.RoboWebSettings;
  * it. {@code userAgentString} (a device WebView's own by default, {@link WebViews#defaultUserAgent},
  * with {@code ; wv}), {@code javaScriptEnabled} (off by default, as on a device: {@code
  * Emulation.setScriptExecutionDisabled}), {@code textZoom} ({@code -webkit-text-size-adjust}) and
- * {@code blockNetworkLoads} (the page offline, {@code Network.emulateNetworkConditions}). The rest
+ * {@code blockNetworkLoads} (the page offline, {@code Network.emulateNetworkConditions}) and {@code
+ * useWideViewPort} (the page's viewport tag, else the view's width, {@link WebViewTab#wideViewPort}).
+ * The rest
  * are recorded only: DOM storage, for one, is always on.
  */
 final class SimulatorWebSettings extends RoboWebSettings {
@@ -54,6 +56,13 @@ final class SimulatorWebSettings extends RoboWebSettings {
     boolean changed = block != getBlockNetworkLoads();
     super.setBlockNetworkLoads(block);
     if (changed) page.networkBlocked(block);
+  }
+
+  @Override
+  public synchronized void setUseWideViewPort(boolean use) {
+    boolean changed = use != getUseWideViewPort();
+    super.setUseWideViewPort(use);
+    if (changed) page.wideViewPort(use);
   }
 
   @Override

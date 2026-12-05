@@ -4,6 +4,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowToast;
 
 /**
@@ -11,10 +12,13 @@ import org.robolectric.shadows.ShadowToast;
  * AccessibilityEvent#TYPE_NOTIFICATION_STATE_CHANGED} event through {@link
  * SimulatorShadowUiAutomation#postAccessibilityEvent} when {@link Toast#show()} runs, matching
  * Android's NotificationManagerService so {@code UiAutomation.executeAndWaitForEvent} detects
- * toasts in instrumentation tests.
+ * toasts in instrumentation tests, and reporting it to the agent ({@link
+ * ee.schimke.composeai.simulator.Toasts}).
  */
 @Implements(Toast.class)
 public class SimulatorShadowToast extends ShadowToast {
+
+  @RealObject private Toast toast;
 
   @Implementation
   @Override
@@ -28,5 +32,6 @@ public class SimulatorShadowToast extends ShadowToast {
       event.getText().add(text);
     }
     SimulatorShadowUiAutomation.postAccessibilityEvent(event);
+    ee.schimke.composeai.simulator.Toasts.shown(text, toast.getDuration());
   }
 }

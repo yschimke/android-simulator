@@ -289,6 +289,17 @@ public class WebViewTabTest {
         tab.evaluate("[2 ** 60, 1.5e-7]").get(5, TimeUnit.SECONDS));
   }
 
+  /** No viewport tag: the view's width by default, a phone browser's 980 with useWideViewPort. */
+  @Test
+  public void aPageLaysOutAtTheViewsWidthUnlessTheViewportIsWide() throws Exception {
+    load("data:text/html,<p>no viewport tag</p>");
+    assertEquals("360", tab.evaluate("window.innerWidth").get(5, TimeUnit.SECONDS));
+    tab.wideViewPort(true);
+    assertEquals("980", tab.evaluate("window.innerWidth").get(5, TimeUnit.SECONDS));
+    tab.wideViewPort(false);
+    assertEquals("360", tab.evaluate("window.innerWidth").get(5, TimeUnit.SECONDS));
+  }
+
   @Test
   public void loadUrlSendsItsHeaders() throws Exception {
     tab.navigate(base + "/headers", new WebViewTab.Load(Map.of("X-Test", "sent"), null, null));

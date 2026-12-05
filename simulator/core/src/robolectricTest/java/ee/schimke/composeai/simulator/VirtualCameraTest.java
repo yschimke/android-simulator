@@ -4,17 +4,24 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ImageFormat;
+import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CameraMetadata;
+import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.TotalCaptureResult;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.util.Size;
+import java.util.ArrayList;
+import java.util.List;
 import org.json.JSONObject;
 import org.junit.Before;
 import org.junit.Test;
@@ -74,6 +81,70 @@ public class VirtualCameraTest {
   @Test
   public void aPreviewFrameIsNv21() {
     assertEquals(320 * 240 * 3 / 2, VirtualCamera.bytes(320, 240, ImageFormat.NV21, false).length);
+  }
+
+  /**
+   * A repeating request stopped from its own capture callback, on a direct executor, ends its
+   * sequence at the frame that callback was for.
+   */
+  @Test
+  public void stoppingFromACaptureCallbackEndsAtThatFrame() throws Exception {
+    CameraManager manager = app.getSystemService(CameraManager.class);
+    android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    CameraDevice[] opened = new CameraDevice[1];
+    manager.openCamera(
+        "0",
+        new CameraDevice.StateCallback() {
+          @Override
+          public void onOpened(CameraDevice camera) {
+            opened[0] = camera;
+          }
+
+          @Override
+          public void onDisconnected(CameraDevice camera) {}
+
+          @Override
+          public void onError(CameraDevice camera, int error) {}
+        },
+        main);
+    shadowOf(android.os.Looper.getMainLooper()).idle();
+    CaptureRequest request = opened[0].createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).build();
+    VirtualCamera.Repeating[] repeating = new VirtualCamera.Repeating[1];
+    long[] started = {-1};
+    List<String> ends = new ArrayList<>();
+    repeating[0] =
+        new VirtualCamera.Repeating(
+            null,
+            List.of(request),
+            new CameraCaptureSession.CaptureCallback() {
+              @Override
+              public void onCaptureStarted(
+                  CameraCaptureSession session, CaptureRequest request, long ts, long frame) {
+                started[0] = frame;
+              }
+
+              @Override
+              public void onCaptureCompleted(
+                  CameraCaptureSession session, CaptureRequest request, TotalCaptureResult result) {
+                repeating[0].stop();
+              }
+
+              @Override
+              public void onCaptureSequenceCompleted(
+                  CameraCaptureSession session, int sequence, long frame) {
+                ends.add("completed " + frame);
+              }
+
+              @Override
+              public void onCaptureSequenceAborted(CameraCaptureSession session, int sequence) {
+                ends.add("aborted");
+              }
+            },
+            Runnable::run,
+            7);
+    repeating[0].start();
+    shadowOf(android.os.Looper.getMainLooper()).idle();
+    assertEquals(List.of("completed " + started[0]), ends);
   }
 
   @Test
