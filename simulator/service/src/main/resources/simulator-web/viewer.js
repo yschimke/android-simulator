@@ -163,7 +163,10 @@
 
   function setModes(modes) {
     const sel = $('sim-mode'); sel.innerHTML = '';
-    const names = { phone: 'Phone', watch: 'Watch', paired: 'Phone + watch (paired)' };
+    const names = {
+      phone: 'Phone', watch: 'Watch', paired: 'Phone + watch (paired)',
+      tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car',
+    };
     modes.forEach((m) => { const o = document.createElement('option'); o.value = m; o.textContent = names[m] || m; sel.appendChild(o); });
     const wanted = params.get('mode'); if (wanted && modes.includes(wanted)) sel.value = wanted;
     // The devices are on the page instead ([initPlan]); the menu stays for the embed's `mode`.
@@ -181,7 +184,10 @@
   const coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
   let fsOn = false, wakeLock = null, navTimer = 0;
   const SDKS = cfg.sdks || [];
-  const NAMES = { phone: 'Phone', watch: 'Watch' };
+  const DEVICES = ['phone', 'watch', 'tv', 'glimmer', 'xr', 'quest', 'car'];
+  const PAIRED_DEVICES = ['phone', 'watch'];
+  const NAMES = { phone: 'Phone', watch: 'Watch', tv: 'TV', glimmer: 'Glasses', xr: 'XR', quest: 'Quest', car: 'Car' };
+  const ADD_NAMES = { phone: 'phone', watch: 'watch', tv: 'TV', glimmer: 'glasses', xr: 'XR', quest: 'Quest', car: 'car' };
   const ANDROID = { 33: '13', 34: '14', 35: '15', 36: '16', 37: '17' };
   let available = [], pairable = false, stageInfo = null, sessionDevices = null;
   // device -> { shown, profile, sdk, state: idle | queued | starting | running, initial, since, error }
@@ -192,10 +198,10 @@
   const sdkLabel = (l) => (ANDROID[l] ? 'Android ' + ANDROID[l] + ' (API ' + l + ')' : 'API ' + l);
 
   function initPlan(modes, wanted) {
-    available = ['phone', 'watch'].filter((d) => modes.includes(d) || modes.includes('paired'));
+    available = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
     pairable = modes.includes('paired');
     const shown =
-      wanted === 'paired' && pairable ? ['phone', 'watch']
+      wanted === 'paired' && pairable ? PAIRED_DEVICES.slice()
         : wanted && available.includes(wanted) ? [wanted]
         : available.slice(0, 1);
     for (const d of available) {
@@ -280,8 +286,9 @@
       const p = plan.get(d);
       if (p.shown || p.state === 'running') continue;
       if (sessionDevices && !sessionDevices.includes(d)) continue;
-      const sel = el('select', 'add'); sel.setAttribute('aria-label', 'Add a ' + d);
-      const head = el('option', null, '+ Add ' + d + '…'); head.value = ''; sel.appendChild(head);
+      const label = ADD_NAMES[d] || d;
+      const sel = el('select', 'add'); sel.setAttribute('aria-label', 'Add a ' + label);
+      const head = el('option', null, '+ Add ' + label + '…'); head.value = ''; sel.appendChild(head);
       profilesOf(d).forEach((o) => { const opt = el('option', null, o.label); opt.value = o.id; sel.appendChild(opt); });
       sel.onchange = () => { if (!sel.value) return; p.profile = sel.value; startDevices([d]); };
       root.appendChild(sel);
@@ -323,6 +330,14 @@
   // Start [list]: with no session, a session that starts them (and holds the app's other devices,
   // waiting); with one, each joins it once it is live.
   async function startDevices(list) {
+    const pairedStart = pairable && list.every((d) => PAIRED_DEVICES.includes(d));
+    if (!session) {
+      for (const d of available) {
+        if (!list.includes(d) && plan.get(d).state === 'idle' && (!pairedStart || !PAIRED_DEVICES.includes(d))) {
+          plan.get(d).shown = false;
+        }
+      }
+    }
     list.forEach((d) => { const p = plan.get(d); p.shown = true; p.error = null; p.state = 'queued'; p.initial = false; p.since = Date.now(); });
     renderPlan();
     if (!session) { await start(); return; }
@@ -336,7 +351,8 @@
       now.forEach((d) => { const p = plan.get(d); p.state = 'queued'; p.initial = true; p.error = null; p.since = Date.now(); });
     }
     now.forEach((d) => { plan.get(d).initial = true; });
-    const devices = (pairable ? available : now).map((d) => {
+    const sessionSet = pairable && now.length && now.every((d) => PAIRED_DEVICES.includes(d)) ? PAIRED_DEVICES : now;
+    const devices = sessionSet.map((d) => {
       const p = plan.get(d), entry = { device: d, start: now.includes(d) };
       if (p.profile && p.profile !== (profilesOf(d)[0] || {}).id) entry.profile = p.profile;
       if (p.sdk && p.sdk !== SDKS[0]) entry.sdk = p.sdk;
@@ -387,6 +403,7 @@
     for (const d of available) {
       const p = plan.get(d);
       if (live.includes(d)) { p.state = 'running'; p.shown = true; p.initial = false; p.error = null; }
+      else if (!sessionDevices.includes(d) && p.state === 'idle') { p.shown = false; }
     }
     flushQueued();
   }
