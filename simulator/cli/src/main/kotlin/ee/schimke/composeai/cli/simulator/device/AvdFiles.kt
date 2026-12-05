@@ -17,40 +17,100 @@ internal object AvdFiles {
 
   /** `config.ini`'s hardware entries, also `EmulatorStatus.hardwareConfig`. */
   fun hardware(config: VirtualDevice.Config): List<Pair<String, String>> {
-    val wear = config.formFactor == ApkFormFactor.WEAR
-    val tv = config.formFactor == ApkFormFactor.TV
+    val formFactor = config.formFactor
+    val preset = config.devicePreset?.lowercase()
+    val foldable = config.isFoldable
     val deviceName =
       when {
-        wear -> "wearos_large_round"
-        tv -> "tv_1080p"
+        formFactor == ApkFormFactor.WEAR -> "wearos_large_round"
+        formFactor == ApkFormFactor.TV -> "tv_1080p"
+        formFactor == ApkFormFactor.GLIMMER -> "ai_glasses_device"
+        formFactor == ApkFormFactor.XR || formFactor == ApkFormFactor.QUEST -> "xr_headset_device"
+        formFactor == ApkFormFactor.CAR -> "automotive_1024p_landscape"
+        foldable -> "pixel_fold"
+        preset == "tablet" -> "medium_tablet"
+        preset == "desktop" -> "desktop_medium"
         else -> "medium_phone"
       }
     val orientation = if (config.widthPx > config.heightPx) "landscape" else "portrait"
     val (tagId, tagDisplay) =
-      when {
-        wear -> "android-wear" to "Wear OS"
-        tv -> "android-tv" to "Android TV"
+      when (formFactor) {
+        ApkFormFactor.WEAR -> "android-wear" to "Wear OS"
+        ApkFormFactor.TV -> "android-tv" to "Android TV"
+        ApkFormFactor.GLIMMER -> "ai-glasses" to "Android XR AI Glasses"
+        ApkFormFactor.XR -> "google-xr" to "Android XR"
+        ApkFormFactor.CAR -> "android-automotive" to "Automotive"
         else -> "google_apis" to "Google APIs"
       }
-    return listOf(
-      "AvdId" to config.avdName,
-      "avd.ini.displayname" to config.avdName.replace('_', ' '),
-      "abi.type" to "x86_64",
-      "hw.device.manufacturer" to "Compose Preview",
-      "hw.device.name" to deviceName,
-      "hw.lcd.width" to config.widthPx.toString(),
-      "hw.lcd.height" to config.heightPx.toString(),
-      "hw.lcd.density" to config.densityDpi.toString(),
-      "hw.initialOrientation" to orientation,
-      "hw.keyboard" to "yes",
-      "hw.arc" to "false",
-      "hw.sensor.hinge" to "no",
-      "showDeviceFrame" to "no",
-      "tag.id" to tagId,
-      "tag.display" to tagDisplay,
-      "target" to "android-${config.sdk}",
-      "image.sysdir.1" to "$SYSTEM_IMAGE/",
-    )
+    val entries =
+      mutableListOf(
+        "AvdId" to config.avdName,
+        "avd.ini.displayname" to config.avdName.replace('_', ' '),
+        "abi.type" to "x86_64",
+        "hw.device.manufacturer" to "Compose Preview",
+        "hw.device.name" to deviceName,
+        "hw.lcd.width" to config.widthPx.toString(),
+        "hw.lcd.height" to config.heightPx.toString(),
+        "hw.lcd.density" to config.densityDpi.toString(),
+        "hw.initialOrientation" to orientation,
+        "hw.keyboard" to "yes",
+        "hw.arc" to "false",
+        "hw.audioInput" to "yes",
+        "hw.battery" to "yes",
+        "hw.gps" to "yes",
+        "hw.accelerometer" to "yes",
+        "hw.gyroscope" to "yes",
+        "hw.sensors.orientation" to "yes",
+        "hw.sensors.proximity" to "yes",
+        "hw.sensors.light" to "yes",
+        "hw.sensors.pressure" to "yes",
+        "hw.sensors.humidity" to "yes",
+        "hw.sensors.magnetic_field" to "yes",
+        "hw.sensors.temperature" to "yes",
+        "hw.sensors.heart_rate" to "yes",
+        "showDeviceFrame" to "no",
+        "tag.id" to tagId,
+        "tag.display" to tagDisplay,
+        "target" to "android-${config.sdk}",
+        "image.sysdir.1" to "$SYSTEM_IMAGE/",
+      )
+    if (formFactor == ApkFormFactor.WEAR) {
+      entries += "hw.rotary_input" to "yes"
+    }
+    if (formFactor == ApkFormFactor.TV) {
+      entries += "hw.dPad" to "yes"
+    }
+    if (formFactor == ApkFormFactor.GLIMMER) {
+      entries += "hw.dPad" to "yes"
+      entries += "hw.touchpad" to "yes"
+    }
+    if (foldable) {
+      val folded = preset == "foldable-folded"
+      val innerW = if (folded) 673 * config.densityDpi / 160 else config.widthPx
+      val innerH = if (folded) 841 * config.densityDpi / 160 else config.heightPx
+      val coverW = if (folded) config.widthPx else 411 * config.densityDpi / 160
+      val coverH = if (folded) config.heightPx else minOf(innerH, 891 * config.densityDpi / 160)
+      entries +=
+        listOf(
+          "hw.sensor.hinge" to "yes",
+          "hw.sensor.hinge.count" to "1",
+          "hw.sensor.hinge.type" to "1",
+          "hw.sensor.hinge.sub_type" to "1",
+          "hw.sensor.hinge.ranges" to "0-180",
+          "hw.sensor.hinge.defaults" to (if (folded) "0" else "180"),
+          "hw.sensor.hinge.areas" to "${innerW / 2}-0-0-$innerH",
+          "hw.sensor.posture_list" to "1, 2, 3",
+          "hw.sensor.hinge_angles_posture_definitions" to "0-30, 30-150, 150-180",
+          "hw.sensor.hinge.fold_to_displayRegion.0.1_at_posture" to "1",
+          "hw.displayRegion.0.1.xOffset" to "0",
+          "hw.displayRegion.0.1.yOffset" to "0",
+          "hw.displayRegion.0.1.width" to coverW.toString(),
+          "hw.displayRegion.0.1.height" to coverH.toString(),
+        )
+    } else {
+      entries += "hw.sensor.hinge" to "no"
+    }
+    return entries
   }
 
   /** Where `image.sysdir.1` points, relative to the AVD directory standing in as the SDK root. */

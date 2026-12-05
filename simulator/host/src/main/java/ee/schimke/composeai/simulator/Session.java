@@ -631,6 +631,7 @@ public final class Session {
       String name = command.getString("cmd");
       if (!name.equals("ping")
           && !name.equals("touch")
+          && !(name.equals("touchpad") && command.has("action"))
           && !name.equals("scroll")
           && !name.equals("screenshot")) {
         overlay.status(summary(name, command));
@@ -698,7 +699,9 @@ public final class Session {
             });
         return;
       }
-      if (changesUi(name)) findings.input();
+      boolean streamingTouchpad = name.equals("touchpad") && command.has("action");
+      boolean uiChanging = !streamingTouchpad && changesUi(name);
+      if (uiChanging) findings.input();
       JSONObject ran = run(name, command);
       findings.answered(name, ran);
       if (replies != channel()) {
@@ -727,7 +730,7 @@ public final class Session {
               : command.optLong(
                   "settleMs",
                   SessionSettle.defaultMs(
-                      name, changesUi(name), FormFactor.current() == FormFactor.WEAR));
+                      name, uiChanging, FormFactor.current() == FormFactor.WEAR));
       long replyIn = busyUntil() - SystemClock.uptimeMillis() + settle;
       if (replyIn > 0) {
         Object replyId = id;
@@ -1748,15 +1751,19 @@ public final class Session {
         if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
         motion = MotionEvent.ACTION_UP;
         break;
+      case "cancel":
+        if (touchDown < 0) return new Protocol.Json().put("ignored", "no pointer down").object();
+        motion = MotionEvent.ACTION_CANCEL;
+        break;
       default:
-        throw new IllegalArgumentException("touch action is down, move or up, not " + action);
+        throw new IllegalArgumentException("touch action is down, move, up or cancel, not " + action);
     }
     if (motion == MotionEvent.ACTION_DOWN) {
       inject(touch(touchDown, now, motion, x, y), displayId);
     } else {
       inject(timedTouch(motion, c.optJSONArray("history"), x, y, t), displayId);
     }
-    if (motion == MotionEvent.ACTION_UP) touchDown = -1;
+    if (motion == MotionEvent.ACTION_UP || motion == MotionEvent.ACTION_CANCEL) touchDown = -1;
     return new Protocol.Json().put("x", x).put("y", y).put("action", action).object();
   }
 
@@ -1831,18 +1838,78 @@ public final class Session {
     return new Protocol.Json().put("durationMs", duration).put("steps", steps).object();
   }
 
+  /** The down time of the finger {@code touchpad} currently holds down when streaming, or -1. */
+  private long touchpadDown = -1;
+
   /**
-   * A stroke on the AI glasses' touchpad ({@link GlassesTouchpad}): {@code gesture} ({@code tap},
-   * {@code swipe_forward}, {@code swipe_backward}, {@code swipe_up}, {@code swipe_down}), a stroke
-   * of its own from {@code x1}, {@code y1} to {@code x2}, {@code y2}, or a tap at {@code x}, {@code
-   * y}, in touchpad coordinates (X 0–1541, Y 0–296), over {@code durationMs} (150; a tap's is 50);
-   * {@code adb shell input touchnavigation tap|swipe} sends one. The {@code
-   * SOURCE_TOUCH_NAVIGATION} events go to the focused view of {@code display}'s focused window: by
-   * default the connected glasses' projected display, else the default display. A Glimmer list
-   * moves its focus on a swipe forward or backward and clicks the focused item on a tap.
+   * A stroke or live pointer event on the AI glasses' touchpad ({@link GlassesTouchpad}):
+   * streaming {@code action} ({@code down}, {@code move}, {@code up}, {@code cancel}) at {@code x},
+   * {@code y}, or a named {@code gesture} ({@code tap}, {@code swipe_forward}, {@code
+   * swipe_backward}, {@code swipe_up}, {@code swipe_down}), a stroke from {@code x1}, {@code y1} to
+   * {@code x2}, {@code y2}, or a tap at {@code x}, {@code y}, in touchpad coordinates (X 0–1541, Y
+   * 0–296), over {@code durationMs} (150; a tap's is 50); {@code adb shell input
+   * touchnavigation|touchpad tap|swipe|motionevent} and Android Studio's gRPC {@code TouchpadEvent}
+   * send one. The {@code SOURCE_TOUCH_NAVIGATION} events go to the focused view of {@code
+   * display}'s focused window: by default the connected glasses' projected display, else the
+   * default display. A Glimmer list moves its focus on a swipe forward or backward and clicks the
+   * focused item on a tap.
    */
   private JSONObject touchpad(JSONObject c) throws JSONException {
     int displayId = c.has("display") ? displays.target(c) : GlassesTouchpad.defaultDisplay();
+    int device = GlassesTouchpad.device(app, displayId);
+    if (c.has("action")) {
+      float x = (float) c.getDouble("x");
+      float y = (float) c.getDouble("y");
+      String action = c.getString("action").toLowerCase(Locale.ROOT);
+      long now = SystemClock.uptimeMillis();
+      int motion;
+      switch (action) {
+        case "down":
+          if (touchpadDown >= 0) {
+            inject(
+                GlassesTouchpad.event(device, touchpadDown, now, MotionEvent.ACTION_CANCEL, x, y),
+                displayId);
+            touchpadDown = -1;
+          }
+          JSONObject woke =
+              displayId == android.view.Display.DEFAULT_DISPLAY ? screen.input("tap") : null;
+          if (woke != null) return woke;
+          touchpadDown = now;
+          motion = MotionEvent.ACTION_DOWN;
+          break;
+        case "move":
+          if (touchpadDown < 0) {
+            return new Protocol.Json().put("ignored", "no touchpad pointer down").object();
+          }
+          motion = MotionEvent.ACTION_MOVE;
+          break;
+        case "up":
+          if (touchpadDown < 0) {
+            return new Protocol.Json().put("ignored", "no touchpad pointer down").object();
+          }
+          motion = MotionEvent.ACTION_UP;
+          break;
+        case "cancel":
+          if (touchpadDown < 0) {
+            return new Protocol.Json().put("ignored", "no touchpad pointer down").object();
+          }
+          motion = MotionEvent.ACTION_CANCEL;
+          break;
+        default:
+          throw new IllegalArgumentException(
+              "touchpad action is down, move, up or cancel, not " + action);
+      }
+      inject(GlassesTouchpad.event(device, touchpadDown, now, motion, x, y), displayId);
+      if (motion == MotionEvent.ACTION_UP || motion == MotionEvent.ACTION_CANCEL) {
+        touchpadDown = -1;
+      }
+      return new Protocol.Json()
+          .put("action", action)
+          .put("display", displayId)
+          .put("x", x)
+          .put("y", y)
+          .object();
+    }
     boolean positioned = c.has("x1") || c.has("x");
     String gesture = c.optString("gesture", positioned ? "" : "tap");
     float[] stroke;
@@ -1864,7 +1931,6 @@ public final class Session {
     boolean tap = stroke[0] == stroke[2] && stroke[1] == stroke[3];
     long duration = Math.max(1, c.optLong("durationMs", tap ? 50 : 150));
     int steps = tap ? 0 : Math.max(2, (int) (duration / 16));
-    int device = GlassesTouchpad.device(app, displayId);
     long down = SystemClock.uptimeMillis();
     inject(
         GlassesTouchpad.event(device, down, down, MotionEvent.ACTION_DOWN, stroke[0], stroke[1]),

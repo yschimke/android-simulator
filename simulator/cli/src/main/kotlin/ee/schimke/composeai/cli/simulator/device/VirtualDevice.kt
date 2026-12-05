@@ -40,12 +40,19 @@ internal class VirtualDevice(
     val heightPx: Int,
     val densityDpi: Int,
     val fingerprint: String? = null,
+    /** The `--device` preset name (e.g. `foldable`, `foldable-folded`, `tablet`, `desktop`). */
+    val devicePreset: String? = null,
   ) {
     val adbPort: Int
       get() = consolePort + 1
 
     val serial: String
       get() = "emulator-$consolePort"
+
+    val isFoldable: Boolean
+      get() =
+        devicePreset.equals("foldable", ignoreCase = true) ||
+          devicePreset.equals("foldable-folded", ignoreCase = true)
   }
 
   /** An installed package. */
@@ -233,22 +240,35 @@ internal class VirtualDevice(
 
   /** `getprop`: what an emulator's system image reports, for this device. */
   fun properties(): Map<String, String> {
-    val wear = config.formFactor == ApkFormFactor.WEAR
-    val tv = config.formFactor == ApkFormFactor.TV
-    val quest = config.formFactor == ApkFormFactor.QUEST
+    val formFactor = config.formFactor
     val abi = if (System.getProperty("os.arch").contains("aarch64")) "arm64-v8a" else "x86_64"
     val model =
       when {
-        wear -> "Compose Preview Watch"
-        tv -> "Compose Preview TV"
-        quest -> "Compose Preview Quest"
+        formFactor == ApkFormFactor.WEAR -> "Compose Preview Watch"
+        formFactor == ApkFormFactor.TV -> "Compose Preview TV"
+        formFactor == ApkFormFactor.GLIMMER -> "Compose Preview AI Glasses"
+        formFactor == ApkFormFactor.XR -> "Compose Preview XR"
+        formFactor == ApkFormFactor.QUEST -> "Compose Preview Quest"
+        formFactor == ApkFormFactor.CAR -> "Compose Preview Car"
+        config.isFoldable -> "Compose Preview Foldable"
         else -> "Compose Preview Simulator"
       }
     val characteristics =
-      when {
-        wear -> "nosdcard,watch"
-        tv -> "tv,emulator"
+      when (formFactor) {
+        ApkFormFactor.WEAR -> "nosdcard,watch"
+        ApkFormFactor.TV -> "tv,emulator"
+        ApkFormFactor.CAR -> "automotive,emulator"
         else -> "emulator"
+      }
+    val productName =
+      when (formFactor) {
+        ApkFormFactor.WEAR -> "simulator_wear"
+        ApkFormFactor.TV -> "simulator_tv"
+        ApkFormFactor.GLIMMER -> "simulator_glasses"
+        ApkFormFactor.XR -> "simulator_xr"
+        ApkFormFactor.QUEST -> "simulator_quest"
+        ApkFormFactor.CAR -> "simulator_car"
+        else -> "simulator_phone"
       }
     return linkedMapOf(
       "dev.bootcomplete" to (if (booted) "1" else "0"),
@@ -279,7 +299,7 @@ internal class VirtualDevice(
       "ro.product.locale" to "en-US",
       "ro.product.manufacturer" to "Compose Preview",
       "ro.product.model" to model,
-      "ro.product.name" to (if (wear) "simulator_wear" else "simulator_phone"),
+      "ro.product.name" to productName,
       "ro.secure" to "1",
       "ro.serialno" to config.serial,
       "ro.sf.lcd_density" to config.densityDpi.toString(),

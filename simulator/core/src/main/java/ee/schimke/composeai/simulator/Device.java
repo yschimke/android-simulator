@@ -64,11 +64,15 @@ final class Device {
       case "get":
         {
           String value = get(resolver, namespace, key);
-          if (value == null
-              && namespace.equals("system")
-              && key.equals(Settings.System.FONT_SCALE)) {
-            // Never put: the scale the configuration has, as a device reports it.
-            value = String.valueOf(app.getResources().getConfiguration().fontScale);
+          if (value == null && namespace.equals("system")) {
+            if (key.equals(Settings.System.FONT_SCALE)) {
+              // Never put: the scale the configuration has, as a device reports it.
+              value = String.valueOf(app.getResources().getConfiguration().fontScale);
+            } else if (key.equals(Settings.System.USER_ROTATION)) {
+              value = String.valueOf(display.rotation());
+            } else if (key.equals(Settings.System.SCREEN_BRIGHTNESS)) {
+              value = "128";
+            }
           }
           return json.put("value", value).put("output", String.valueOf(value)).object();
         }
@@ -143,6 +147,12 @@ final class Device {
         RuntimeEnvironment.setFontScale(Float.parseFloat(value));
         display.configurationChanged();
         return "font scale " + value + ", configuration changed";
+      case Settings.System.USER_ROTATION:
+        {
+          int turns = Math.floorMod(Integer.parseInt(value), 4);
+          display.rotate(turns * 90);
+          return "rotation " + (turns * 90) + " degrees";
+        }
       case Settings.System.TIME_12_24:
         // Intent.EXTRA_TIME_PREF_24_HOUR_FORMAT, @hide.
         navigator.broadcast(

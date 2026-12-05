@@ -30,6 +30,9 @@ final class DeviceState {
   private final Navigator navigator;
   private int batteryLevel = 100;
   private int plugged = BatteryManager.BATTERY_PLUGGED_AC;
+  private int batteryHealth = BatteryManager.BATTERY_HEALTH_GOOD;
+  private int batteryStatusOverride = -1;
+  private boolean batteryPresent = true;
   private boolean powerSave;
   private final BatteryWarnings warnings = new BatteryWarnings();
 
@@ -39,11 +42,7 @@ final class DeviceState {
     // As a device has from boot: BatteryManager's properties (Robolectric's are unset, so
     // BATTERY_PROPERTY_CAPACITY reads Integer.MIN_VALUE, as Kvaesitso's clock showed) and the
     // sticky ACTION_BATTERY_CHANGED, at the level the status bar draws.
-    try {
-      battery(new JSONObject());
-    } catch (JSONException e) {
-      throw new IllegalStateException(e);
-    }
+    applyBattery(true);
   }
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
@@ -55,6 +54,8 @@ final class DeviceState {
         return location(c);
       case "timezone":
         return timezone(c.getString("value"));
+      case "sensor":
+        return DeviceSensors.command(app, c);
       default:
         return null;
     }
@@ -65,6 +66,7 @@ final class DeviceState {
       case "battery":
       case "location":
       case "timezone":
+      case "sensor":
         return true;
       default:
         return false;
@@ -73,71 +75,149 @@ final class DeviceState {
 
   /**
    * {@code level} (0–100), {@code plugged} ({@code ac}, {@code usb}, {@code wireless}, {@code
-   * none}; or {@code charging} as a boolean) and {@code powerSave}; each optional, the rest kept.
+   * none}; or {@code charging} as a boolean), {@code status}, {@code health}, {@code present},
+   * {@code unplug}, {@code reset}, and {@code powerSave}; each optional, the rest kept. With no
+   * fields, returns the current battery state without broadcasting.
    */
   private JSONObject battery(JSONObject c) throws JSONException {
     int oldLevel = batteryLevel;
     boolean wasCharging = plugged != 0;
-    if (c.has("level")) batteryLevel = Math.max(0, Math.min(100, c.getInt("level")));
-    else if (c.has("percent")) batteryLevel = Math.max(0, Math.min(100, c.getInt("percent")));
-    if (c.has("plugged")) plugged = plugged(c.getString("plugged"));
+    boolean mutated = false;
+    if (c.optBoolean("reset", false)) {
+      batteryLevel = 100;
+      plugged = BatteryManager.BATTERY_PLUGGED_AC;
+      batteryHealth = BatteryManager.BATTERY_HEALTH_GOOD;
+      batteryStatusOverride = -1;
+      batteryPresent = true;
+      mutated = true;
+    }
+    if (c.optBoolean("unplug", false)) {
+      plugged = 0;
+      mutated = true;
+    }
+    if (c.has("level")) {
+      batteryLevel = Math.max(0, Math.min(100, c.getInt("level")));
+      mutated = true;
+    } else if (c.has("percent")) {
+      batteryLevel = Math.max(0, Math.min(100, c.getInt("percent")));
+      mutated = true;
+    }
+    if (c.has("plugged")) {
+      plugged = plugged(c.getString("plugged"));
+      mutated = true;
+    }
     if (c.has("charging")) {
       plugged = c.getBoolean("charging") ? BatteryManager.BATTERY_PLUGGED_AC : 0;
+      mutated = true;
     }
-    boolean charging = plugged != 0;
-    BatteryManager batteryManager = app.getSystemService(BatteryManager.class);
-    ShadowBatteryManager battery = Shadow.extract(batteryManager);
-    battery.setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, batteryLevel);
-    battery.setIntProperty(
-        BatteryManager.BATTERY_PROPERTY_STATUS,
-        charging
-            ? (batteryLevel >= 100
-                ? BatteryManager.BATTERY_STATUS_FULL
-                : BatteryManager.BATTERY_STATUS_CHARGING)
-            : BatteryManager.BATTERY_STATUS_DISCHARGING);
-    battery.setIsCharging(charging);
-    // The sticky broadcast is how most apps read the battery: registerReceiver(null, filter).
-    Intent changed =
-        new Intent(Intent.ACTION_BATTERY_CHANGED)
-            .putExtra(BatteryManager.EXTRA_PRESENT, true)
-            .putExtra(BatteryManager.EXTRA_LEVEL, batteryLevel)
-            .putExtra(BatteryManager.EXTRA_SCALE, 100)
-            .putExtra(BatteryManager.EXTRA_PLUGGED, plugged)
-            .putExtra(
-                BatteryManager.EXTRA_STATUS,
-                charging
-                    ? BatteryManager.BATTERY_STATUS_CHARGING
-                    : BatteryManager.BATTERY_STATUS_DISCHARGING)
-            .putExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD);
-    app.sendStickyBroadcast(changed);
-    if (charging != wasCharging) {
-      navigator.broadcast(
-          new Intent(charging ? Intent.ACTION_POWER_CONNECTED : Intent.ACTION_POWER_DISCONNECTED));
+    if (c.has("health")) {
+      batteryHealth = parseHealth(c.get("health"));
+      mutated = true;
     }
-    switch (warnings.update(oldLevel, wasCharging, batteryLevel, charging)) {
-      case LOW:
-        navigator.broadcast(new Intent(Intent.ACTION_BATTERY_LOW));
-        break;
-      case OKAY:
-        navigator.broadcast(new Intent(Intent.ACTION_BATTERY_OKAY));
-        break;
-      default:
-        break;
+    if (c.has("status")) {
+      batteryStatusOverride = parseStatus(c.get("status"));
+      mutated = true;
+    }
+    if (c.has("present")) {
+      batteryPresent = c.getBoolean("present");
+      mutated = true;
     }
     if (c.has("powerSave") && c.getBoolean("powerSave") != powerSave) {
       powerSave = c.getBoolean("powerSave");
       ShadowPowerManager power = Shadow.extract(app.getSystemService(PowerManager.class));
       power.setIsPowerSaveMode(powerSave);
       navigator.broadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+      mutated = true;
     }
+    if (mutated) {
+      applyBattery(false);
+      boolean charging = plugged != 0;
+      if (charging != wasCharging) {
+        navigator.broadcast(
+            new Intent(charging ? Intent.ACTION_POWER_CONNECTED : Intent.ACTION_POWER_DISCONNECTED));
+      }
+      switch (warnings.update(oldLevel, wasCharging, batteryLevel, charging)) {
+        case LOW:
+          navigator.broadcast(new Intent(Intent.ACTION_BATTERY_LOW));
+          break;
+        case OKAY:
+          navigator.broadcast(new Intent(Intent.ACTION_BATTERY_OKAY));
+          break;
+        default:
+          break;
+      }
+    }
+    return describeBattery();
+  }
+
+  private void applyBattery(boolean initial) {
+    boolean charging = plugged != 0;
+    int status = effectiveBatteryStatus(charging);
+    BatteryManager batteryManager = app.getSystemService(BatteryManager.class);
+    ShadowBatteryManager battery = Shadow.extract(batteryManager);
+    battery.setIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY, batteryLevel);
+    battery.setIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS, status);
+    battery.setIsCharging(charging);
+    // The sticky broadcast is how most apps read the battery: registerReceiver(null, filter).
+    Intent changed =
+        new Intent(Intent.ACTION_BATTERY_CHANGED)
+            .putExtra(BatteryManager.EXTRA_PRESENT, batteryPresent)
+            .putExtra(BatteryManager.EXTRA_LEVEL, batteryLevel)
+            .putExtra(BatteryManager.EXTRA_SCALE, 100)
+            .putExtra(BatteryManager.EXTRA_PLUGGED, plugged)
+            .putExtra(BatteryManager.EXTRA_STATUS, status)
+            .putExtra(BatteryManager.EXTRA_HEALTH, batteryHealth);
+    app.sendStickyBroadcast(changed);
     boolean effectivePowerSave = app.getSystemService(PowerManager.class).isPowerSaveMode();
     SimulatorHooks.syncBattery(batteryLevel, charging, warnings.low(), effectivePowerSave);
+  }
+
+  private int effectiveBatteryStatus(boolean charging) {
+    if (batteryStatusOverride >= 0) return batteryStatusOverride;
+    if (!charging) return BatteryManager.BATTERY_STATUS_DISCHARGING;
+    return batteryLevel >= 100
+        ? BatteryManager.BATTERY_STATUS_FULL
+        : BatteryManager.BATTERY_STATUS_CHARGING;
+  }
+
+  private JSONObject describeBattery() {
+    boolean charging = plugged != 0;
+    int status = effectiveBatteryStatus(charging);
+    boolean effectivePowerSave = app.getSystemService(PowerManager.class).isPowerSaveMode();
+    String output =
+        "Current Battery Service state:\n"
+            + "  AC powered: "
+            + (plugged == BatteryManager.BATTERY_PLUGGED_AC)
+            + "\n"
+            + "  USB powered: "
+            + (plugged == BatteryManager.BATTERY_PLUGGED_USB)
+            + "\n"
+            + "  Wireless powered: "
+            + (plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS)
+            + "\n"
+            + "  status: "
+            + status
+            + "\n"
+            + "  health: "
+            + batteryHealth
+            + "\n"
+            + "  present: "
+            + batteryPresent
+            + "\n"
+            + "  level: "
+            + batteryLevel
+            + "\n"
+            + "  scale: 100";
     return new Protocol.Json()
         .put("level", batteryLevel)
         .put("charging", charging)
         .put("plugged", pluggedName(plugged))
+        .put("status", statusName(status))
+        .put("health", healthName(batteryHealth))
+        .put("present", batteryPresent)
         .put("low", warnings.low())
         .put("powerSave", effectivePowerSave)
+        .put("output", output)
         .object();
   }
 
@@ -167,6 +247,89 @@ final class DeviceState {
         return "wireless";
       default:
         return "none";
+    }
+  }
+
+  private static int parseStatus(Object raw) {
+    if (raw instanceof Number) return ((Number) raw).intValue();
+    String s = raw.toString().trim().toLowerCase(Locale.ROOT).replace('_', '-');
+    switch (s) {
+      case "unknown":
+        return BatteryManager.BATTERY_STATUS_UNKNOWN;
+      case "charging":
+        return BatteryManager.BATTERY_STATUS_CHARGING;
+      case "discharging":
+        return BatteryManager.BATTERY_STATUS_DISCHARGING;
+      case "not-charging":
+        return BatteryManager.BATTERY_STATUS_NOT_CHARGING;
+      case "full":
+        return BatteryManager.BATTERY_STATUS_FULL;
+      default:
+        try {
+          return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+          throw new IllegalArgumentException("unknown battery status: " + raw);
+        }
+    }
+  }
+
+  private static String statusName(int status) {
+    switch (status) {
+      case BatteryManager.BATTERY_STATUS_CHARGING:
+        return "charging";
+      case BatteryManager.BATTERY_STATUS_DISCHARGING:
+        return "discharging";
+      case BatteryManager.BATTERY_STATUS_NOT_CHARGING:
+        return "not-charging";
+      case BatteryManager.BATTERY_STATUS_FULL:
+        return "full";
+      default:
+        return "unknown";
+    }
+  }
+
+  private static int parseHealth(Object raw) {
+    if (raw instanceof Number) return ((Number) raw).intValue();
+    String s = raw.toString().trim().toLowerCase(Locale.ROOT).replace('_', '-');
+    switch (s) {
+      case "good":
+        return BatteryManager.BATTERY_HEALTH_GOOD;
+      case "overheat":
+      case "overheated":
+        return BatteryManager.BATTERY_HEALTH_OVERHEAT;
+      case "dead":
+        return BatteryManager.BATTERY_HEALTH_DEAD;
+      case "overvoltage":
+      case "over-voltage":
+        return BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE;
+      case "failure":
+      case "failed":
+        return BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE;
+      case "unknown":
+        return BatteryManager.BATTERY_HEALTH_UNKNOWN;
+      default:
+        try {
+          return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+          throw new IllegalArgumentException("unknown battery health: " + raw);
+        }
+    }
+  }
+
+  private static String healthName(int health) {
+    switch (health) {
+      case BatteryManager.BATTERY_HEALTH_GOOD:
+        return "good";
+      case BatteryManager.BATTERY_HEALTH_OVERHEAT:
+        return "overheat";
+      case BatteryManager.BATTERY_HEALTH_DEAD:
+        return "dead";
+      case BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE:
+        return "overvoltage";
+      case BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE:
+        return "failure";
+      default:
+        return "unknown";
     }
   }
 
@@ -216,6 +379,13 @@ final class DeviceState {
             || countryCode != null
             || postalCode != null
             || addressLine != null;
+
+    if (!hasLat && !hasLng && placeName == null) {
+      if ("get".equals(c.optString("op", "")) || c.length() <= 1 || (c.length() == 2 && c.has("cmd") && (c.has("id") || c.has("settleMs")))) {
+        return describeLocation(app, null);
+      }
+      throw new IllegalArgumentException("location requires lat/lng or place");
+    }
 
     double lat;
     double lng;
@@ -267,7 +437,7 @@ final class DeviceState {
       }
     } else if (hasLat || hasLng) {
       throw new IllegalArgumentException("location requires both lat and lng (or place)");
-    } else if (placeName != null) {
+    } else {
       SimulatorLocations.Place base = SimulatorLocations.parseSpec(placeName);
       if (base == null) {
         throw new IllegalArgumentException("location requires lat/lng or a place name");
@@ -295,8 +465,6 @@ final class DeviceState {
       } else {
         resolved = base;
       }
-    } else {
-      throw new IllegalArgumentException("location requires lat/lng or place");
     }
 
     return applyLocationFix(app, lat, lng, c, resolved);
@@ -333,11 +501,24 @@ final class DeviceState {
       if ("fused".equals(provider)) fusedFix = fix;
     }
     if (fusedFix != null) SimulatorHooks.notifyLocation(fusedFix);
+    return describeLocation(app, place);
+  }
+
+  private static JSONObject describeLocation(Application app, SimulatorLocations.Place place) {
+    LocationManager manager = app.getSystemService(LocationManager.class);
     Location last = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+    if (place == null && last != null) {
+      place =
+          SimulatorLocations.nearestPlace(
+              last.getLatitude(), last.getLongitude(), SimulatorLocations.MAX_REVERSE_RADIUS_KM);
+    }
     Protocol.Json out =
         new Protocol.Json()
             .put("lat", last == null ? null : last.getLatitude())
             .put("lng", last == null ? null : last.getLongitude())
+            .put("altitude", last == null ? null : last.getAltitude())
+            .put("bearing", last == null ? null : (double) last.getBearing())
+            .put("speed", last == null ? null : (double) last.getSpeed())
             .put("accuracy", last == null ? null : last.getAccuracy());
     if (place != null) {
       if (place.displayName() != null) out.put("place", place.displayName());
@@ -345,6 +526,19 @@ final class DeviceState {
       if (place.countryName != null) out.put("country", place.countryName);
       if (place.countryCode != null) out.put("countryCode", place.countryCode);
     }
+    String output =
+        last == null
+            ? "Last Known Locations:\n  gps: null"
+            : String.format(
+                Locale.US,
+                "Last Known Locations:\n  gps: Location[gps %.6f,%.6f hAcc=%.1f alt=%.1f vel=%.1f bear=%.1f]",
+                last.getLatitude(),
+                last.getLongitude(),
+                last.getAccuracy(),
+                last.getAltitude(),
+                last.getSpeed(),
+                last.getBearing());
+    out.put("output", output);
     return out.object();
   }
 
