@@ -191,7 +191,10 @@ public final class SmsProvider extends ContentProvider {
     String where = and(and(selection, target.where()), idClause(target));
     for (int attempt = 0; ; attempt++) {
       try {
-        String source = target.table().equals("threads") ? conversations() : target.table();
+        String source =
+            target.table().equals("threads")
+                ? conversations()
+                : combined(uri) ? messages() : target.table();
         String[] columns = projection != null ? projection : columns(source).toArray(new String[0]);
         Cursor cursor = db.query(source, columns, where, selectionArgs, null, null, sortOrder);
         cursor.getCount();
@@ -200,6 +203,43 @@ public final class SmsProvider extends ContentProvider {
         if (attempt >= 64 || !addMissingColumn(target.table(), e)) throw e;
       }
     }
+  }
+
+  /** Whether [uri] is a conversation's messages of both kinds: {@code mms-sms/conversations/<id>}. */
+  private static boolean combined(Uri uri) {
+    List<String> path = uri.getPathSegments();
+    return MMS_SMS.equals(uri.getAuthority())
+        && path.size() == 2
+        && "conversations".equals(path.get(0))
+        && isId(path.get(1));
+  }
+
+  /**
+   * Text and multimedia messages together, as the platform's {@code mms-sms} provider gives a
+   * conversation's: each with its {@code transport_type} ({@code sms} or {@code mms}) and a {@code
+   * normalized_date} in milliseconds (a multimedia message's {@code date} is in seconds), and the
+   * other kind's columns null.
+   */
+  private String messages() {
+    List<String> sms = columns("sms");
+    List<String> pdu = columns("pdu");
+    java.util.LinkedHashSet<String> all = new java.util.LinkedHashSet<>(sms);
+    all.addAll(pdu);
+    StringBuilder smsSelect = new StringBuilder("SELECT 'sms' AS transport_type, date AS normalized_date");
+    StringBuilder mmsSelect =
+        new StringBuilder("SELECT 'mms' AS transport_type, date * 1000 AS normalized_date");
+    for (String column : all) {
+      smsSelect.append(", ").append(sms.contains(column) ? column : "NULL AS " + column);
+      mmsSelect.append(", ").append(pdu.contains(column) ? column : "NULL AS " + column);
+    }
+    db.execSQL("DROP VIEW IF EXISTS temp.messages_view");
+    db.execSQL(
+        "CREATE TEMP VIEW messages_view AS "
+            + smsSelect
+            + " FROM sms UNION ALL "
+            + mmsSelect
+            + " FROM pdu");
+    return "messages_view";
   }
 
   /**
@@ -224,14 +264,14 @@ public final class SmsProvider extends ContentProvider {
     List<String> path = uri.getPathSegments();
     String box = path.isEmpty() ? null : path.get(0);
     if (table.equals("sms")) {
-      if (!row.containsKey("type")) row.put("type", SMS_BOXES.getOrDefault(box, 1));
+      if (!row.containsKey("type")) row.put("type", box == null ? 1 : SMS_BOXES.getOrDefault(box, 1));
       if (!row.containsKey("date")) row.put("date", SimulatorClock.nowMillis());
       if (!row.containsKey("thread_id") || row.getAsLong("thread_id") == null) {
         String address = row.getAsString("address");
         row.put("thread_id", threadId(address == null ? List.of() : List.of(address)));
       }
     } else if (table.equals("pdu")) {
-      if (!row.containsKey("msg_box")) row.put("msg_box", MMS_BOXES.getOrDefault(box, 1));
+      if (!row.containsKey("msg_box")) row.put("msg_box", box == null ? 1 : MMS_BOXES.getOrDefault(box, 1));
       if (!row.containsKey("date")) row.put("date", SimulatorClock.nowMillis() / 1000);
       if (!row.containsKey("thread_id") || row.getAsLong("thread_id") == null) {
         row.put("thread_id", threadId(List.of()));

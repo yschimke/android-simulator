@@ -176,6 +176,56 @@ public class SmsProviderTest {
     }
   }
 
+  /** An insert at the root, with no box, lands in the inbox. */
+  @Test
+  public void aRootInsertGoesToTheInbox() {
+    ContentValues sms = new ContentValues();
+    sms.put(Telephony.Sms.ADDRESS, "+15550100");
+    sms.put(Telephony.Sms.BODY, "Hi");
+    Uri row = resolver.insert(Telephony.Sms.CONTENT_URI, sms);
+    try (Cursor c = resolver.query(row, new String[] {Telephony.Sms.TYPE}, null, null, null)) {
+      c.moveToFirst();
+      assertEquals(Telephony.Sms.MESSAGE_TYPE_INBOX, c.getInt(0));
+    }
+    Uri mms = resolver.insert(Telephony.Mms.CONTENT_URI, new ContentValues());
+    try (Cursor c =
+        resolver.query(mms, new String[] {Telephony.Mms.MESSAGE_BOX}, null, null, null)) {
+      c.moveToFirst();
+      assertEquals(Telephony.Mms.MESSAGE_BOX_INBOX, c.getInt(0));
+    }
+  }
+
+  /** A conversation's messages through {@code mms-sms}: its texts and its multimedia, in order. */
+  @Test
+  public void aConversationListsBothKindsOfMessage() {
+    long thread = Telephony.Threads.getOrCreateThreadId(app, "+15550100");
+    ContentValues sms = new ContentValues();
+    sms.put(Telephony.Sms.ADDRESS, "+15550100");
+    sms.put(Telephony.Sms.BODY, "Look");
+    sms.put(Telephony.Sms.DATE, 1_000_000L);
+    resolver.insert(Telephony.Sms.Inbox.CONTENT_URI, sms);
+    ContentValues pdu = new ContentValues();
+    pdu.put(Telephony.Mms.THREAD_ID, thread);
+    pdu.put(Telephony.Mms.DATE, 2_000L);
+    resolver.insert(Telephony.Mms.Inbox.CONTENT_URI, pdu);
+    Uri conversation =
+        ContentUris.withAppendedId(Uri.parse("content://mms-sms/conversations"), thread);
+    try (Cursor c =
+        resolver.query(
+            conversation,
+            new String[] {"transport_type", "normalized_date"},
+            null,
+            null,
+            "normalized_date")) {
+      assertEquals(2, c.getCount());
+      c.moveToFirst();
+      assertEquals("sms", c.getString(0));
+      c.moveToNext();
+      assertEquals("mms", c.getString(0));
+      assertEquals(2_000_000L, c.getLong(1));
+    }
+  }
+
   /** A message divides as the network carries it, with no SMS service to ask. */
   @Test
   public void aMessageDividesIntoParts() {
@@ -201,6 +251,14 @@ public class SmsProviderTest {
     StringBuilder body = new StringBuilder();
     for (byte[] pdu : parts) body.append(SmsMessage.createFromPdu(pdu, "3gpp").getMessageBody());
     assertEquals(longer, body.toString());
+
+    // An emoji across a part's boundary stays whole, in the part it starts.
+    String emoji = "x".repeat(66) + "\uD83D\uDC4B" + "y".repeat(10);
+    StringBuilder whole = new StringBuilder();
+    for (byte[] pdu : SmsMessages.deliverPdus("5550100", emoji, time)) {
+      whole.append(SmsMessage.createFromPdu(pdu, "3gpp").getMessageBody());
+    }
+    assertEquals(emoji, whole.toString());
 
     SmsMessage report =
         SmsMessage.createFromPdu(SmsMessages.statusReportPdu("+15550100", time), "3gpp");

@@ -15,8 +15,8 @@ import org.robolectric.shadows.ShadowCameraCaptureSessionImpl;
 
 /**
  * A capture session whose requests are filled by the simulator's cameras ({@link VirtualCamera}):
- * a repeating request at 15 frames a second until it stops, replaced or the session closes, and a
- * single capture once, each with its capture callbacks. Robolectric's session takes requests and
+ * a repeating request (or each of a repeating burst's in turn) at 15 frames a second until it
+ * stops, is replaced or the session closes, its sequence then reported complete; and a single capture once, each with its capture callbacks. Robolectric's session takes requests and
  * fills none, so a camera app's preview stayed black and its captures never finished.
  */
 @Implements(className = "android.hardware.camera2.impl.CameraCaptureSessionImpl", isInAndroidSdk = false)
@@ -32,26 +32,26 @@ public class SimulatorShadowCameraCaptureSessionImpl extends ShadowCameraCapture
   @Override
   protected int setRepeatingRequest(
       CaptureRequest request, CameraCaptureSession.CaptureCallback callback, Handler handler) {
-    return repeat(request, callback, executor(handler));
+    return repeat(List.of(request), callback, executor(handler));
   }
 
   @Implementation
   @Override
   protected int setSingleRepeatingRequest(
       CaptureRequest request, Executor executor, CameraCaptureSession.CaptureCallback callback) {
-    return repeat(request, callback, executor);
+    return repeat(List.of(request), callback, executor);
   }
 
   @Implementation
   protected int setRepeatingBurst(
       List<CaptureRequest> requests, CameraCaptureSession.CaptureCallback callback, Handler handler) {
-    return repeat(requests.get(requests.size() - 1), callback, executor(handler));
+    return repeat(requests, callback, executor(handler));
   }
 
   @Implementation
   protected int setRepeatingBurstRequests(
       List<CaptureRequest> requests, Executor executor, CameraCaptureSession.CaptureCallback callback) {
-    return repeat(requests.get(requests.size() - 1), callback, executor);
+    return repeat(requests, callback, executor);
   }
 
   @Implementation
@@ -98,10 +98,10 @@ public class SimulatorShadowCameraCaptureSessionImpl extends ShadowCameraCapture
   }
 
   private synchronized int repeat(
-      CaptureRequest request, CameraCaptureSession.CaptureCallback callback, Executor executor) {
+      List<CaptureRequest> requests, CameraCaptureSession.CaptureCallback callback, Executor executor) {
     stop();
     int sequence = SEQUENCES.getAndIncrement();
-    repeating = new VirtualCamera.Repeating(session, request, callback, executor, sequence);
+    repeating = new VirtualCamera.Repeating(session, requests, callback, executor, sequence);
     repeating.start();
     return sequence;
   }

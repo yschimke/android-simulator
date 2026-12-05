@@ -172,13 +172,12 @@ public final class SmsMessages {
    * no service centre): UCS-2, in concatenated parts when it does not fit one.
    */
   static byte[][] deliverPdus(String from, String body, long time) {
-    byte[] text = body.getBytes(StandardCharsets.UTF_16BE);
-    int total = text.length <= SINGLE ? 1 : (text.length + PART - 1) / PART;
+    List<String> parts = ucs2Parts(body);
+    int total = parts.size();
     byte[][] pdus = new byte[total][];
     int reference = (int) (time & 0xff);
     for (int i = 0; i < total; i++) {
-      int start = total == 1 ? 0 : i * PART;
-      int end = Math.min(text.length, total == 1 ? text.length : start + PART);
+      byte[] text = parts.get(i).getBytes(StandardCharsets.UTF_16BE);
       ByteArrayOutputStream pdu = new ByteArrayOutputStream();
       pdu.write(0x00); // No service centre address.
       pdu.write(total == 1 ? 0x04 : 0x44); // SMS-DELIVER, no more messages, and UDHI for parts.
@@ -187,15 +186,34 @@ public final class SmsMessages {
       pdu.write(0x08); // Data coding: UCS-2.
       timestamp(pdu, time);
       if (total == 1) {
-        pdu.write(end - start);
+        pdu.write(text.length);
       } else {
-        pdu.write(6 + end - start);
+        pdu.write(6 + text.length);
         pdu.writeBytes(new byte[] {5, 0, 3, (byte) reference, (byte) total, (byte) (i + 1)});
       }
-      pdu.write(text, start, end - start);
+      pdu.write(text, 0, text.length);
       pdus[i] = pdu.toByteArray();
     }
     return pdus;
+  }
+
+  /**
+   * [body] in the UCS-2 parts a network carries it in: one of up to 70 characters, or parts of up
+   * to 67 after the concatenation header, never dividing a surrogate pair (an emoji), which each
+   * part's decoding would otherwise lose.
+   */
+  static List<String> ucs2Parts(String body) {
+    if (body.length() * 2 <= SINGLE) return List.of(body);
+    int limit = PART / 2;
+    List<String> parts = new ArrayList<>();
+    int start = 0;
+    while (start < body.length()) {
+      int end = Math.min(body.length(), start + limit);
+      if (end < body.length() && Character.isHighSurrogate(body.charAt(end - 1))) end--;
+      parts.add(body.substring(start, end));
+      start = end;
+    }
+    return parts;
   }
 
   /** A 3GPP SMS-STATUS-REPORT saying the message to [to] was received. */

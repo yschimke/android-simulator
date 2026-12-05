@@ -312,7 +312,7 @@ public final class VirtualCamera {
     synchronized (REPEATING) {
       for (Repeating r : REPEATING) {
         JSONArray targets = new JSONArray();
-        for (Surface surface : targets(r.request)) targets.put(describe(surface));
+        for (Surface surface : targets(r.requests.get(0))) targets.put(describe(surface));
         streaming.put(new JSONObject().put("frames", r.frames).put("targets", targets));
       }
     }
@@ -410,25 +410,30 @@ public final class VirtualCamera {
 
   // Frames.
 
-  /** A session's repeating request, filled until it stops. */
+  /**
+   * A session's repeating request or burst, filled until it stops: a burst's requests in turn, a
+   * frame each. Its end is reported as a device does: the sequence completed at its last frame, or
+   * aborted if it delivered none.
+   */
   public static final class Repeating {
     final CameraCaptureSession session;
-    final CaptureRequest request;
+    final List<CaptureRequest> requests;
     final CameraCaptureSession.CaptureCallback callback;
     final Executor executor;
     final int sequence;
     final Handler handler = new Handler(Looper.getMainLooper());
     long frames;
+    long lastFrame = -1;
     volatile boolean stopped;
 
     public Repeating(
         CameraCaptureSession session,
-        CaptureRequest request,
+        List<CaptureRequest> requests,
         CameraCaptureSession.CaptureCallback callback,
         Executor executor,
         int sequence) {
       this.session = session;
-      this.request = request;
+      this.requests = List.copyOf(requests);
       this.callback = callback;
       this.executor = executor;
       this.sequence = sequence;
@@ -443,17 +448,28 @@ public final class VirtualCamera {
 
     private void tick() {
       if (stopped) return;
+      CaptureRequest request = requests.get((int) (frames % requests.size()));
       frames++;
-      fill(session, request, callback, executor, sequence, false);
+      lastFrame = fill(session, request, callback, executor, sequence, false);
       handler.postDelayed(this::tick, FRAME_MS);
     }
 
+    /** Stops the frames and reports the sequence's end to its callback. */
     public void stop() {
+      if (stopped) return;
       stopped = true;
       handler.removeCallbacksAndMessages(null);
       synchronized (REPEATING) {
         REPEATING.remove(this);
       }
+      if (callback == null) return;
+      long last = lastFrame;
+      Runnable report =
+          last >= 0
+              ? () -> callback.onCaptureSequenceCompleted(session, sequence, last)
+              : () -> callback.onCaptureSequenceAborted(session, sequence);
+      if (executor != null) executor.execute(report);
+      else report.run();
     }
   }
 
@@ -461,9 +477,9 @@ public final class VirtualCamera {
 
   /**
    * One frame of [request]: the scene to each target, then the capture's start and result to
-   * [callback]; and for a single capture ([last]), the end of its sequence.
+   * [callback]; and for a single capture ([last]), the end of its sequence. Returns its frame number.
    */
-  public static void fill(
+  public static long fill(
       CameraCaptureSession session,
       CaptureRequest request,
       CameraCaptureSession.CaptureCallback callback,
@@ -490,7 +506,7 @@ public final class VirtualCamera {
         // A surface its owner released mid-frame: the next frame skips it.
       }
     }
-    if (callback == null) return;
+    if (callback == null) return number;
     TotalCaptureResult result = result(request, timestamp, number, sequence);
     Runnable report =
         () -> {
@@ -500,6 +516,7 @@ public final class VirtualCamera {
         };
     if (executor != null) executor.execute(report);
     else report.run();
+    return number;
   }
 
   private static boolean isFront(CameraCaptureSession session) {
