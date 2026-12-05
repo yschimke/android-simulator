@@ -86,24 +86,40 @@ dependencies {
 }
 
 // Renders every body in the table to build/device-bodies (RenderBodies), for checking by eye:
-// `./gradlew :simulator-device-filament:renderBodies -PfilamentJniDir=<dir with libfilament-jni>`,
-// the host build from host-natives/filament (its release, or `host-natives/build.sh filament`).
-// -PbodyFilter=<text> renders only the bodies whose names contain it.
-// The test sources hold `renderBodies`'s program, not tests: rendering needs filament-jni and EGL.
+// The test sources hold two programs, not tests (rendering needs filament-jni and EGL):
+//
+//   ./gradlew :simulator-device-filament:renderBodies -PfilamentJniDir=<dir with libfilament-jni>
+//     every body, three-quarters on and square on, into build/device-bodies;
+//   ./gradlew :simulator-device-filament:renderTurntable -PfilamentJniDir=... [-PscreenImage=<png>]
+//     each body turning a full circle (a foldable opening first), as frames for a video, into
+//     build/turntables/<body>/.
+//
+// filamentJniDir is the host build from host-natives/filament (its release, or
+// `host-natives/build.sh filament`); -PbodyFilter=<text> takes only the bodies whose names hold it.
 tasks.named<Test>("test") { failOnNoDiscoveredTests = false }
 
-tasks.register<JavaExec>("renderBodies") {
+fun JavaExec.filamentProgram(main: String, dir: String, vararg extra: Provider<String>) {
   group = "verification"
-  description = "Renders the device bodies with Filament into build/device-bodies"
   classpath = sourceSets.test.get().runtimeClasspath
-  mainClass.set("ee.schimke.composeai.simulator.filament.RenderBodiesKt")
-  val out = layout.buildDirectory.dir("device-bodies")
+  mainClass.set("ee.schimke.composeai.simulator.filament.$main")
+  val out = layout.buildDirectory.dir(dir)
   val jniDir = providers.gradleProperty("filamentJniDir")
   val filter = providers.gradleProperty("bodyFilter")
   javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
   doFirst {
-    val dir = jniDir.orNull ?: error("pass -PfilamentJniDir=<directory holding libfilament-jni>")
-    systemProperty("java.library.path", dir)
-    args(listOfNotNull(out.get().asFile.path, filter.orNull))
+    val lib = jniDir.orNull ?: error("pass -PfilamentJniDir=<directory holding libfilament-jni>")
+    systemProperty("java.library.path", lib)
+    // Positional: the output, the filter ("" for all), then the program's own.
+    args(listOf(out.get().asFile.path, filter.orNull ?: "") + extra.mapNotNull { it.orNull })
   }
+}
+
+tasks.register<JavaExec>("renderBodies") {
+  description = "Renders the device bodies with Filament into build/device-bodies"
+  filamentProgram("RenderBodiesKt", "device-bodies")
+}
+
+tasks.register<JavaExec>("renderTurntable") {
+  description = "Renders each device body turning, as video frames, into build/turntables"
+  filamentProgram("RenderTurntableKt", "turntables", providers.gradleProperty("screenImage"))
 }

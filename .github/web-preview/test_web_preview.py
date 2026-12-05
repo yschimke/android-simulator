@@ -6,11 +6,11 @@ import unittest
 import web_preview
 
 
-def renders(root, states):
-    """A renders directory holding `states`: (id, title, png bytes), in walk order."""
+def renders(root, states, extension=".png"):
+    """A renders directory holding `states`: (id, title, picture bytes), in walk order."""
     os.makedirs(root, exist_ok=True)
     for state_id, _, data in states:
-        with open(os.path.join(root, state_id + ".png"), "wb") as f:
+        with open(os.path.join(root, state_id + extension), "wb") as f:
             f.write(data)
     with open(os.path.join(root, "index.json"), "w", encoding="utf-8") as f:
         json.dump([{"id": s, "title": t} for s, t, _ in states], f)
@@ -67,6 +67,20 @@ class WebPreviewTest(unittest.TestCase):
         self.assertEqual([s[0] for s in web_preview.load(out)], ["b", "a", "d"])
         with self.assertRaises(ValueError):
             web_preview.merge(os.path.join(self.tmp.name, "again"), [web, web])
+
+    def test_an_animated_state_is_shown_as_its_gif(self):
+        before = web_preview.load(renders(os.path.join(self.tmp.name, "before"), [("t", "T", b"1")], ".gif"))
+        after = web_preview.load(renders(os.path.join(self.tmp.name, "after"), [("t", "T", b"2")], ".gif"))
+        body = web_preview.comment(after, before, "https://x/after", "https://x/before", "abc")
+        self.assertIn('<img src="https://x/before/t.gif"', body)
+        self.assertIn('<img src="https://x/after/t.gif"', body)
+
+    def test_merge_copies_gifs_beside_pngs(self):
+        desk = renders(os.path.join(self.tmp.name, "desk"), [("d", "D", b"3")])
+        moving = renders(os.path.join(self.tmp.name, "moving"), [("m", "M", b"4")], ".gif")
+        out = os.path.join(self.tmp.name, "out")
+        web_preview.merge(out, [desk, moving])
+        self.assertEqual([s[3] for s in web_preview.load(out)], ["d.png", "m.gif"])
 
     def test_missing_renders_load_as_nothing(self):
         self.assertEqual(web_preview.load(""), [])

@@ -3652,7 +3652,12 @@ the distribution's `lib-filament/`, loaded apart from the CLI's classes. It need
 ES 3 (Mesa's, or a GPU vendor's) on Linux; on macOS the build carries ANGLE. Without them the
 menu item says why and the window stays flat. To look at every body,
 `./gradlew :simulator-device-filament:renderBodies -PfilamentJniDir=<dir>` renders the table into
-`simulator/device-filament/build/device-bodies`.
+`simulator/device-filament/build/device-bodies`; `renderTurntable` (same options, plus
+`-PscreenImage=<png>` for what the screen shows) renders each body turning a full circle, a
+foldable opening first, as frames for a video in `build/turntables/<body>/`
+(`ffmpeg -framerate 30 -i %03d.png -pix_fmt yuv420p turntable.mp4`). `-PbodyFilter=<text>` takes
+only the bodies whose names hold it. The UI previews (`desktopPreviews`) render a sheet of bodies
+and a foldable's turntable as a GIF, so a PR that changes how a body draws shows it.
 
 ### Installing an app
 

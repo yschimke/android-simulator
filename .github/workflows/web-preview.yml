@@ -7,7 +7,8 @@ name: UI Preview
 # system UI in the simulator (.github/sysui/sysui_shots.py: the shade, quick settings, the
 # launcher and its widgets, the lock screen, on samples/sysui at a stopped clock), a PNG of each
 # state. On a pull request, one comment shows only the states the PR changes, beside main's, as the
-# `@Preview` diff does. A push to main records the baseline on branch `web-preview/main`; PR
+# `@Preview` diff does. The 3D device view adds its bodies side by side and a turntable, as a GIF
+# that plays in the comment. A push to main records the baseline on branch `web-preview/main`; PR
 # renders go to `web-preview/pr` (.github/web-preview/publish.sh).
 #
 # compose-preview.yml does the same for the `@Preview`s.
@@ -27,6 +28,10 @@ on:
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
+      - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/AnimatedGif.kt'
+      - 'simulator/device-body/src/main/**'
+      - 'simulator/device-filament/build.gradle.kts'
+      - 'simulator/device-filament/src/main/**'
       - 'simulator/mobile/src/main/**'
       - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WearSystemUi.java'
       - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileHost.java'
@@ -57,6 +62,10 @@ on:
       - 'simulator/cli/build.gradle.kts'
       - 'simulator/cli/src/main/kotlin/ee/schimke/composeai/cli/simulator/desktop/**'
       - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/DesktopPreviewShots.kt'
+      - 'simulator/cli/src/test/kotlin/ee/schimke/composeai/cli/simulator/desktop/AnimatedGif.kt'
+      - 'simulator/device-body/src/main/**'
+      - 'simulator/device-filament/build.gradle.kts'
+      - 'simulator/device-filament/src/main/**'
       - 'simulator/mobile/src/main/**'
       - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/WearSystemUi.java'
       - 'simulator/wear/src/main/java/ee/schimke/composeai/simulator/TileHost.java'

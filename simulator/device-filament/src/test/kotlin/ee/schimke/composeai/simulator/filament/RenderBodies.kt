@@ -23,7 +23,7 @@ fun main(args: Array<String>) {
 
 private fun renderAll(args: Array<String>) {
   val out = File(args.firstOrNull() ?: "build/device-bodies").apply { mkdirs() }
-  val only = args.getOrNull(1)
+  val only = args.getOrNull(1)?.takeIf { it.isNotEmpty() }
   FilamentDeviceRenderer().use { renderer ->
     for (body in
       Bodies.all().filter { only == null || it.name.contains(only, ignoreCase = true) }) {
