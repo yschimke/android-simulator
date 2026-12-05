@@ -817,6 +817,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `components` | | the manifest's activities, services, receivers, providers |
 | `permissions` | `policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`? | how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good |
 | `appSettings` | `set`? (`{"<setting>": true \| false}`), `channels`? (`{"<id>": "none" \| "min" \| "low" \| "default" \| "high"}`) | the app's settings a device's Settings changes, each as the app reads it, and its channels' importance; `set` and `channels` change them, as the user does in Settings, and the reply names what `changed` ([below](#app-settings)) |
+| `roles` | `grant`? / `revoke`? (a role or a list: `sms`, `dialer`, `browser`, `assistant`, `call_screening`, `call_redirection`, or `android.app.role.<NAME>`), `policy`? (`grant` \| `cancel`) | the app as the default for those roles, as the user picks one in Settings (`isRoleHeld`, `getRoleHolders`, and for SMS and the dialer `Telephony.Sms.getDefaultSmsPackage` and `TelecomManager.getDefaultDialerPackage`); `policy` is how the app's next `RoleManager.createRequestRoleIntent` is answered (`cancel` by default; never for the home role, which is `--home`'s). Replies `held`, `available` and `policy` |
 | `biometric` | `policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`? | the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report |
 | `speech` | `policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`? | answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was "said" |
 | `credentials` | `policy`? (`auto` / `ask` / `cancel`), `answer`? (`{"id","password"}`, `{"type","data"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{"id","password"}`), `forget`? | Credential Manager's sign-in and save requests (API 34+), and the saved passwords |
@@ -1361,7 +1362,9 @@ its clip) read through the app's own grant and copied to `/data/local/tmp/handof
 `hostPath`, so what the app shared from its `FileProvider` can be checked. A caller waiting for a
 result gets `RESULT_CANCELED`. A chooser also lists `appTargets`, the app's own activities that
 take the inner intent, which `startActivity` can open; an intent one of the app's activities
-handles (its own App Link) is the app's, as on a device.
+handles (its own App Link) is the app's, as on a device. A chooser around a picker's intent (`createChooser(GET_CONTENT)`, say) that
+none of the app's own activities takes is that picker's, answered by `pick` as the bare intent
+is.
 
 A for-result start that nothing handles at all is answered `RESULT_CANCELED` too, beside its
 `error` event: a device throws `ActivityNotFoundException`, which Robolectric does not, and the
@@ -1656,11 +1659,13 @@ a Compose `AndroidView`, and every overload reach it.
   `onPageFinished`), `getProgress`, `canGoBack` / `canGoForward` and `copyBackForwardList` follow the
   page, not only the app's calls.
 - **androidx.webkit.** `WebView.getCurrentWebViewPackage()` (and `WebViewCompat`'s) is
-  `com.google.android.webview` at Chromium's version. The package has no support library glue, so
-  `WebViewFeature.isFeatureSupported` reports every feature that needs it unsupported
-  (`WEB_MESSAGE_LISTENER`, `DOCUMENT_START_SCRIPT`, `FORCE_DARK_STRATEGY`, …) and the app falls
-  back, as with an old WebView: Home Assistant Companion uses its `externalApp` bridge, not
-  `addWebMessageListener`.
+  `com.google.android.webview` at Chromium's version. Its support library glue reports only the
+  `WebSettings` features the framework's own settings carry (`ALGORITHMIC_DARKENING`,
+  `FORCE_DARK`, `OFF_SCREEN_PRERASTER`, `SAFE_BROWSING_ENABLE`, `DISABLED_ACTION_MODE_MENU_ITEMS`),
+  each call going to the framework method of the same name, so `WebSettingsCompat` works where
+  API 33+ reports them supported. Every other feature is unsupported (`WEB_MESSAGE_LISTENER`,
+  `DOCUMENT_START_SCRIPT`, `FORCE_DARK_STRATEGY`, …) and the app falls back, as with an old
+  WebView: Home Assistant Companion uses its `externalApp` bridge, not `addWebMessageListener`.
 - **Lifecycle.** Each WebView is a page of its own; `destroy()` closes it; a detached or hidden
   view is not painted (its scripts still run); a WebView the app drops without `destroy()` is
   garbage-collected as on a device, and its page closes with it.
@@ -4193,6 +4198,14 @@ What the apps share:
 - **`/sdcard`.** The device's shared storage is one directory for all its apps, so a file one app
   writes to `Download/` or `Pictures/` the others read. Each app's own `Android/data/<package>` is
   under it. It is a temporary directory, deleted when the launch ends.
+- **Calendar.** `content://com.android.calendar` is an in-memory SQLite database per app:
+  `calendars`, `events` (with its calendar's columns, as the platform's view joins them),
+  `reminders`, `attendees`, `colors`, `extendedproperties`, `calendar_alerts` and `syncstate`
+  take SQL selections, and a column is added the first time a write or query names it.
+  `instances/when`, `whenbyday` and `groupbyday` give each event in the range, a recurring one
+  only at its first occurrence (its `RRULE` is not expanded). A change notifies each table's URI,
+  so an observer of `events` or `instances` hears it (Robolectric delivers a notification only to
+  observers of that URI and its descendants, not of its ancestors).
 - **MediaStore.** The device has one media store, as it has one MediaProvider: an item one app
   inserts has the same id and URI in every app. Each item records its `OWNER_PACKAGE_NAME`, and
   the others see it as scoped storage lets them: an item `IS_PENDING` is its owner's alone (and a
@@ -5371,13 +5384,14 @@ What does not, or not yet:
   and there are no recents or task switching either way.
 - **Content providers** start before `Application.onCreate()` as on a device; `--no-providers`
   skips them.
-- **Runtime permissions** have no dialog on screen: the agent answers in its place ([above](#runtime-permissions)),
-  and the requesting activity is not paused while a request waits. Groups are approximated (a
+- **Runtime permissions** have no dialog on screen: the agent answers in its place ([above](#runtime-permissions)).
+  As under a device's dialog, the requesting activity is paused while its request waits and
+  resumed after its result. Groups are approximated (a
   dialog per permission, not per group), and Android 16's health permissions that replace
   `BODY_SENSORS` are plain runtime permissions.
 - **Prompts and credentials.** The biometric and device-credential prompts, voice input and
   Credential Manager are answered, not drawn ([above](#prompts-sign-in-and-the-keystore)); a
-  `CryptoObject` passed to a prompt is not checked against its key, Credential Manager below API 34 (Play
+  `CryptoObject` passed to a prompt comes back with the success unchecked against its key, Credential Manager below API 34 (Play
   services' path) is not simulated, except Restore Credentials, and `prepareGetCredential` is not answered. The keystore's
   keys are software keys, kept in memory only.
 - **Backup.** Auto backup's rules are applied to the files ([above](#backup-restore-and-restore-credentials)),

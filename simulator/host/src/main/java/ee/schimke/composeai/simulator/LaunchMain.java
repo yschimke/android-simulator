@@ -40,6 +40,12 @@ public final class LaunchMain {
     if (System.getProperty("robolectric.windowManager.useRequestedSize") == null) {
       System.setProperty("robolectric.windowManager.useRequestedSize", "true");
     }
+    // A Spinner's setSelection tells its OnItemSelectedListener at its next layout, as on a device,
+    // not inside the call: Etar's event editor selects its calendar before it has the event the
+    // selection is written to.
+    if (System.getProperty("robolectric.useRealSpinnerSelection") == null) {
+      System.setProperty("robolectric.useRealSpinnerSelection", "true");
+    }
     // Android's BouncyCastle provider natively reads legacy BKS v1 trust stores (res/raw/*.bks);
     // desktop bcprov disables them unless this property is set before the provider initializes.
     if (System.getProperty("org.bouncycastle.bks.enable_v1") == null) {

@@ -181,6 +181,25 @@ public class SimulatorShadowSurfaceViewTest {
   }
 
   @Test
+  public void aSurfaceViewThatDrawsDrawsOverItsHole() {
+    // Open Camera's preview: a SurfaceView subclass with setWillNotDraw(false), drawing its
+    // overlay in onDraw. SurfaceView.draw's super.draw came back to the shadow and recursed.
+    SurfaceView view =
+        new SurfaceView(activity) {
+          @Override
+          protected void onDraw(Canvas canvas) {
+            canvas.drawColor(Color.BLUE);
+          }
+        };
+    view.setWillNotDraw(false);
+    add(view, 200, 100);
+    post(view, Color.RED);
+    Bitmap window = drawWindow();
+    assertEquals(Color.BLUE, window.getPixel(100, 50));
+    assertEquals(Color.WHITE, window.getPixel(100, 150));
+  }
+
+  @Test
   public void drawFramesPlacesTheFrameOverItsView() {
     SurfaceView view = add(200, 100);
     view.setTranslationX(40);

@@ -510,7 +510,9 @@ public final class Session {
       app.sendBroadcast(new Intent(Intent.ACTION_TIME_TICK));
     }
     screen.cycle();
-    if (!ready && navigator.top() != null) {
+    // An app installed beside another (--install) or a bare device boots into NoAppActivity, which
+    // finishes at once: ready with nothing on screen, or `start` waits on it forever.
+    if (!ready && (navigator.top() != null || ApkAppLoader.noLaunch())) {
       ready = true;
       Startup.mark(Startup.READY);
       JSONObject info = info();
@@ -1059,6 +1061,9 @@ public final class Session {
       case "appSettings":
         checkPackage(c);
         return appSettings.command(c);
+      case "roles":
+        checkPackage(c);
+        return DeviceHome.command(app, c);
       case "accessibility":
         return accessibilityDump();
       case "pick":

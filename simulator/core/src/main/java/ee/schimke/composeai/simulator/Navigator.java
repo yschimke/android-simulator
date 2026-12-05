@@ -609,6 +609,10 @@ public final class Navigator {
           System.err.println(message);
           System.exit(1);
         }
+        // The event carries the message only; where the app threw is what a device's logcat
+        // shows for a crash in a lifecycle method (FATAL EXCEPTION), so it goes to stderr.
+        System.err.println("android-simulator: starting " + intent + " failed");
+        e.printStackTrace(System.err);
         // A device throws ActivityNotFoundException at the call; Robolectric records the start
         // and returns. A caller waiting for a result hears it was cancelled rather than nothing.
         if (requester != null && requestCode >= 0 && stack.contains(requester)) {
@@ -695,9 +699,13 @@ public final class Navigator {
     Entry root = requestCode < 0 ? root(displayId) : null;
     if (root != null && !root.activity().isFinishing()) {
       Entry topNow = top(displayId);
+      // The intent the task was started with: an activity that cleared its own (Loop Habit
+      // Tracker's setIntent(null) once it has read it) does not change its task's.
       Intent rootIntent = root.activity().getIntent();
+      if (rootIntent == null) rootIntent = root.request;
       boolean reuse =
-          topNow != null
+          rootIntent != null
+              && topNow != null
               && !topNow.activity().isFinishing()
               && TaskReuse.bringsTaskForward(
                   flags,
@@ -1654,8 +1662,27 @@ public final class Navigator {
   private void answerPermissions(Intent request, int requestCode) {
     String[] names = request.getStringArrayExtra(EXTRA_REQUEST_PERMISSIONS_NAMES);
     if (names == null) names = new String[0];
-    permissions.request(names, requestCode, requesterOf(names, requestCode));
+    Activity requester = requesterOf(names, requestCode);
+    // The system's dialog is an activity over the requester: it pauses before anything is granted
+    // and resumes once it has the result (deliverPermissions). Apps register in onResume what the
+    // permission allows and unregister it in onPause once granted (Etar's time-change receiver):
+    // granting under a resumed activity left its next onPause unregistering what it never had.
+    if (requester != null && requestCode >= 0) {
+      for (Entry entry : stack) {
+        if (entry.controller.get() != requester) continue;
+        if (entry == top(entry.displayId) && !entry.stopped && resumed(requester)) {
+          entry.controller.pause();
+          coveredByPermissions.add(requester);
+        }
+        break;
+      }
+    }
+    permissions.request(names, requestCode, requester);
   }
+
+  /** Activities paused under the permission dialog, until their result is delivered. */
+  private final Set<Activity> coveredByPermissions =
+      java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 
   /**
    * Delivers a permission request's result the way the dialog does, so {@code
@@ -1668,6 +1695,14 @@ public final class Navigator {
             .putExtra(EXTRA_REQUEST_PERMISSIONS_NAMES, names)
             .putExtra(EXTRA_REQUEST_PERMISSIONS_RESULTS, results);
     dispatchResult(requester, REQUEST_PERMISSIONS_WHO_PREFIX, requestCode, Activity.RESULT_OK, data);
+    if (!coveredByPermissions.remove(requester)) return;
+    for (Entry entry : stack) {
+      if (entry.controller.get() != requester) continue;
+      if (entry == top(entry.displayId) && !entry.stopped && !requester.isFinishing()) {
+        entry.controller.resume();
+      }
+      break;
+    }
   }
 
   /**

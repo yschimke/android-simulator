@@ -14,9 +14,21 @@ final class SimulatorWebSettings extends RoboWebSettings {
 
   private final WebViewProviderHandler page;
   private String userAgent;
+  private boolean algorithmicDarkening;
 
   SimulatorWebSettings(WebViewProviderHandler page) {
     this.page = page;
+  }
+
+  /** Recorded only (API 33+; androidx.webkit's {@code WebSettingsCompat} sets it). */
+  @Override
+  public synchronized void setAlgorithmicDarkeningAllowed(boolean allow) {
+    algorithmicDarkening = allow;
+  }
+
+  @Override
+  public synchronized boolean isAlgorithmicDarkeningAllowed() {
+    return algorithmicDarkening;
   }
 
   @Override

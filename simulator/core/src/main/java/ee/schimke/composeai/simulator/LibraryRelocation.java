@@ -162,6 +162,24 @@ public final class LibraryRelocation {
         && ClassLoader.getSystemResource(internalName + ".class") == null;
   }
 
+  /**
+   * Libraries the sandbox always takes from the simulator's own class path, never the APK (its
+   * parent loader serves them: Bouncy Castle backs the simulated {@code AndroidKeyStore}). On a
+   * device the platform's copy is {@code com.android.org.bouncycastle}, so an app's own {@code
+   * org.bouncycastle} is always its own. Every app class under one is relocated, whatever the
+   * analysis finds: Gadgetbridge's and Material Files' Bouncy Castle classes the simulator's copy
+   * does not have were not found at all, and Aegis's R8 merged a Glide class into a Bouncy Castle
+   * name the simulator's copy declares package-private.
+   */
+  static final String[] APP_OWNS = {"org/bouncycastle/"};
+
+  static boolean appOwns(String internalName) {
+    for (String prefix : APP_OWNS) {
+      if (internalName.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
   /** How many issues the summary names. */
   private static final int REPORTED_ISSUES = 20;
 
@@ -321,13 +339,17 @@ public final class LibraryRelocation {
         if (prohibited(name)) {
           relocated.add(pkg(name));
           result.reasons.putIfAbsent(pkg(name), "the JVM defines no app class in java.*");
+        } else if (appOwns(name)) {
+          relocated.add(pkg(name));
+          result.reasons.putIfAbsent(
+              pkg(name), "the sandbox serves the simulator's own copy of this library");
         }
       }
       result.packages.addAll(relocated);
       if (!relocated.isEmpty()) {
         Map<String, String> renames = new HashMap<>();
         for (String name : model.classes.keySet()) {
-          if (relocated.contains(pkg(name)) && !pinned.contains(name)) {
+          if (relocated.contains(pkg(name)) && (!pinned.contains(name) || appOwns(name))) {
             renames.put(name, PREFIX + name);
           }
         }
@@ -1458,6 +1480,7 @@ public final class LibraryRelocation {
               String s = (String) value;
               String mapped = renames.get(s);
               if (mapped == null) mapped = dotted.get(s);
+              if (mapped == null) mapped = packagePrefix(s, packages);
               if (mapped != null) return mapped;
             }
             return super.mapValue(value);
@@ -1631,6 +1654,21 @@ public final class LibraryRelocation {
         outRaw.close();
       }
     }
+  }
+
+  /**
+   * A relocated package's name as a prefix the app builds class names from ({@code
+   * "org.bouncycastle.jcajce.provider.digest."} + {@code "SHA256$Mappings"}), relocated with its
+   * classes; null for any other string. Bouncy Castle's provider looks up each algorithm's class
+   * so: R8 removed the ones the app does not use, and the lookup is to fail, not to find the
+   * simulator's own copy (a {@code ClassCastException} creating KeePassDX's first vault).
+   */
+  static String packagePrefix(String s, Set<String> packages) {
+    if (s.length() < 2 || !(s.endsWith(".") || s.endsWith("/"))) return null;
+    String internal = s.substring(0, s.length() - 1).replace('.', '/');
+    if (!packages.contains(internal)) return null;
+    String relocated = PREFIX + internal;
+    return (s.endsWith(".") ? relocated.replace('/', '.') : relocated) + s.charAt(s.length() - 1);
   }
 
   /** [prefixes] as byte strings to find in a constant pool, with their dotted forms if [dotted]. */

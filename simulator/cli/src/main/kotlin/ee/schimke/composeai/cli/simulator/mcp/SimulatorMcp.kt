@@ -1968,6 +1968,7 @@ class SimulatorMcp(
         "qualifiers",
         "permissions",
         "appSettings",
+        "roles",
         "biometric",
         "speech",
         "credentials",

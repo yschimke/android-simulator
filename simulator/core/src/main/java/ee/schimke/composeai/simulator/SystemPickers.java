@@ -108,6 +108,16 @@ final class SystemPickers {
   }
 
   private boolean handle(Intent intent, int requestCode, Activity requester) {
+    if (Intent.ACTION_CHOOSER.equals(intent.getAction())) {
+      // Intent.createChooser over a pick (Binary Eye's "Pick image file" wraps GET_CONTENT): a
+      // device's chooser lists the Files app, and the app's own activities if it has some. With
+      // none of its own, the one choice opens the picker; with some, the chooser is the agent's
+      // (Handoffs names them).
+      @SuppressWarnings("deprecation")
+      Intent target = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+      if (target == null || kindOf(target) == null || hasOwnActivity(target)) return false;
+      intent = target;
+    }
     Kind kind = kindOf(intent);
     if (kind == null) return false;
     if (intent.getComponent() != null
@@ -125,6 +135,17 @@ final class SystemPickers {
     pending.add(request);
     protocol.event("pick", put(described, "waiting", true));
     return true;
+  }
+
+  /** Whether one of the app's own activities handles [intent]. */
+  private boolean hasOwnActivity(Intent intent) {
+    for (android.content.pm.ResolveInfo info :
+        app.getPackageManager().queryIntentActivities(intent, 0)) {
+      if (info.activityInfo != null && info.activityInfo.packageName.equals(app.getPackageName())) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** The {@code pick} command. */
