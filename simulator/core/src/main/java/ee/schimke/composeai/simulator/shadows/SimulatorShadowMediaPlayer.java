@@ -148,6 +148,39 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
     super.setDataSource(afd);
   }
 
+  /**
+   * An asset's slice of a file, as libGDX's music opens one ({@code openFd}'s descriptor, offset
+   * and length): decoded on the host like an {@link AssetFileDescriptor}.
+   */
+  @Implementation
+  @Override
+  protected void setDataSource(java.io.FileDescriptor fd, long offset, long length)
+      throws IOException {
+    if (fd != null && fd.valid() && length > 0 && length <= Integer.MAX_VALUE) {
+      try (java.io.FileInputStream in = new java.io.FileInputStream(fd)) {
+        java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate((int) length);
+        java.nio.channels.FileChannel channel = in.getChannel();
+        while (bytes.hasRemaining() && channel.read(bytes, offset + bytes.position()) > 0) {}
+        if (bindMemory(bytes.array())) return;
+      } catch (IOException | RuntimeException ignored) {
+      }
+    }
+    super.setDataSource(fd, offset, length);
+  }
+
+  private boolean bindMemory(byte[] bytes) {
+    HostAudioDecoder.DecodedPcm pcm = HostAudioDecoder.decodeBytes(bytes, MAX_MEMORY_PCM_BYTES);
+    if (pcm == null) return false;
+    stopPlaybackLocked();
+    memoryPcm = pcm;
+    hostSource = null;
+    hostManaged = true;
+    hostDurationMs = pcm.durationMs();
+    hostPrepared = false;
+    hostBasePositionMs = 0;
+    return true;
+  }
+
   private boolean tryBindUri(Context context, Uri uri) {
     if (uri == null) return false;
     String scheme = uri.getScheme();
