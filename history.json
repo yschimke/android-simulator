@@ -1,6 +1,6 @@
 {
     "formatVersion": "compose-preview-history/v1",
-    "generatedFrom": "77f4b532d73fa2b3aacd867b1ff58b0eb23b4bfd",
+    "generatedFrom": "82314874e52e04244f19ec3dda6d25af92ebdf1f",
     "previews": {
         "samples:usb/activity__MainActivity": {
             "path": "renders/samples:usb/activity__MainActivity.png",
@@ -65,6 +65,13 @@
             "path": "renders/simulator-controls-previews/LocationPanelPreview_Location-00601f6b.png",
             "versions": [
                 {
+                    "blob": "c905a623114b921a2df0bfbe6967f637cf9be7b1",
+                    "commit": "82314874e52e04244f19ec3dda6d25af92ebdf1f",
+                    "date": "2026-12-05T18:52:38Z",
+                    "sourceSha": "f80031af",
+                    "commits": 1
+                },
+                {
                     "blob": "7fed7f89ae8162e33c1c8153c43887e90e4488f2",
                     "commit": "72790bd5c1a6315b41ed82e642e23086bd81f135",
                     "date": "2026-12-03T00:03:26Z",
@@ -79,7 +86,7 @@
                     "commits": 1
                 }
             ],
-            "observations": 2,
+            "observations": 3,
             "unstable": false,
             "flapCount": 0
         },
