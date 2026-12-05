@@ -136,6 +136,8 @@ final class FindingWatch {
    */
   JSONObject command(JSONObject c) throws JSONException {
     JSONObject result = findings.command(c);
+    // What was found is forgotten: the screen as it is must be judged again to report it again.
+    if (c.optBoolean("clear", false)) lastSignature = 0;
     if (!c.optBoolean("scan", false) || !findings.anySnapshot()) return result;
     // Asked for: judge this screen even if it looks like the last one judged.
     lastSignature = 0;

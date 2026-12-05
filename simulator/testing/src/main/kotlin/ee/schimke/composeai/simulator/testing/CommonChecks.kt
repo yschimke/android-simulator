@@ -69,13 +69,27 @@ public class CommonChecks(
   private var findingsSupported: Boolean? = null
 
   /**
+   * Every finding of this run, once per rule and subject: from each scan's answer and from the
+   * session's `finding` events, so what one simulator JVM found outlives a restart into another.
+   */
+  private val found = linkedMapOf<String, JsonObject>()
+
+  private fun keep(finding: JsonObject) {
+    val id = finding.string("id") ?: return
+    found.putIfAbsent(id + "\u0000" + finding.string("subject"), finding)
+  }
+
+  /**
    * Judges the screen as it is now for the findings rules the launch turned on (`--findings`): each
    * step's screen is the one its perturbation (dark theme, 2x font, right to left) shows.
    */
   private fun scanFindings(): JsonObject? {
     if (findingsSupported == false) return null
     return runCatching { sim.command("findings", "scan" to true) }
-      .onSuccess { findingsSupported = true }
+      .onSuccess { answer ->
+        findingsSupported = true
+        answer["findings"]?.jsonArray?.forEach { keep(it.jsonObject) }
+      }
       .onFailure { findingsSupported = false }
       .getOrNull()
   }
@@ -85,7 +99,7 @@ public class CommonChecks(
    * something, passed (listing what it found) for an `info` rule; skipped, as one `findings`
    * result, when no rule is on.
    */
-  private fun findings(): List<CheckResult> {
+  internal fun findings(): List<CheckResult> {
     val answer =
       scanFindings()
         ?: return listOf(
@@ -101,10 +115,10 @@ public class CommonChecks(
         ),
       )
     }
-    val found =
-      answer["findings"]?.jsonArray?.map { it.jsonObject }.orEmpty().groupBy { it.string("id") }
+    sim.events.filter { it.string("event") == "finding" }.forEach(::keep)
+    val byRule = found.values.groupBy { it.string("id") }
     return enabled.map { id ->
-      val hits = found[id].orEmpty()
+      val hits = byRule[id].orEmpty()
       val name = "$FINDINGS:$id"
       if (hits.isEmpty()) return@map CheckResult(name, CheckOutcome.PASSED, "nothing found")
       val first = hits.first()

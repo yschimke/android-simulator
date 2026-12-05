@@ -395,6 +395,49 @@ class CommonChecksTest {
   }
 
   @Test
+  fun findingsOfAnEarlierSimulatorJvmAreKeptAfterARestart() {
+    fun finding(id: String, subject: String) = buildJsonObject {
+      put("id", id)
+      put("subject", subject)
+      put("severity", "warn")
+      put("summary", "$subject: $id")
+      put("doc", "https://developer.android.com")
+    }
+    // The simulator now (after a restart) has found one thing; the one before found another.
+    val answer = buildJsonObject {
+      put(
+        "enabled",
+        JsonArray(listOf(JsonPrimitive("a11y.contrast"), JsonPrimitive("a11y.touch-target"))),
+      )
+      put("findings", JsonArray(listOf(finding("a11y.touch-target", "Button|Go"))))
+    }
+    val session =
+      object : ee.schimke.composeai.simulator.launch.AppSimulatorSession by NoSession {
+        override fun command(device: AppSimulatorDevice, command: JsonObject, timeoutMillis: Long) =
+          answer
+      }
+    val log = EventLog()
+    log.add(
+      AppSimulatorDevice.PHONE,
+      JsonObject(finding("a11y.contrast", "Text|Faint") + ("event" to JsonPrimitive("finding"))),
+    )
+    // The same finding as an event and in the answer is one finding.
+    log.add(
+      AppSimulatorDevice.PHONE,
+      JsonObject(finding("a11y.touch-target", "Button|Go") + ("event" to JsonPrimitive("finding"))),
+    )
+    val results = CommonChecks(Simulator(session, log), File("unused")).findings()
+    assertEquals(
+      listOf(
+        "findings:a11y.contrast" to CheckOutcome.FAILED,
+        "findings:a11y.touch-target" to CheckOutcome.FAILED,
+      ),
+      results.map { it.name to it.outcome },
+    )
+    assertEquals(1, results[1].message.lines().count { "a11y.touch-target" in it && "Go" in it })
+  }
+
+  @Test
   fun aCheckNameThatIsNoCheckFails() {
     CommonChecks.requireKnown(setOf("firstFrame", "ignoredPermissions"))
     CommonChecks.requireKnown(null)
