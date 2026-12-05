@@ -154,22 +154,19 @@ internal object Watches {
       ),
     )
 
-  /** An SDK Wear OS hardware profile: id, name, pixels, round, band width mm (an estimate). */
+  /** An SDK round Wear OS hardware profile: id, name, pixels, band width mm (an estimate). */
   private class WearRow(
     val id: String,
     val name: String,
     val px: Pair<Int, Int>,
-    val round: Boolean,
     val band: Float,
   )
 
   private val WEAR =
     listOf(
-      WearRow("wearos_small_round", "Wear OS Small Round", 384 to 384, true, 18f),
-      WearRow("wearos_large_round", "Wear OS Large Round", 454 to 454, true, 22f),
-      WearRow("wearos_xl_round", "Wear OS XL Round", 480 to 480, true, 22f),
-      WearRow("wearos_square", "Wear OS Square", 360 to 360, false, 18f),
-      WearRow("wearos_rect", "Wear OS Rectangular", 402 to 476, false, 20f),
+      WearRow("wearos_small_round", "Wear OS Small Round", 384 to 384, 18f),
+      WearRow("wearos_large_round", "Wear OS Large Round", 454 to 454, 22f),
+      WearRow("wearos_xl_round", "Wear OS XL Round", 480 to 480, 22f),
     )
 
   /** The density the SDK gives every Wear OS profile (xhdpi), dpi. */
@@ -186,9 +183,8 @@ internal object Watches {
   fun rows(): List<Body> = WATCHES.map(::watch) + WEAR.map(::wear)
 
   private fun wear(r: WearRow): Body {
-    val shape = if (r.round) Shape.ROUND else Shape.RECTANGLE
-    var screen = Screen(Display.MAIN, Face.FRONT, r.px, WEAR_DPI, shape = shape)
-    screen = screen.copy(cornerRadius = if (r.round) min(screen.width, screen.height) / 2f else 0f)
+    var screen = Screen(Display.MAIN, Face.FRONT, r.px, WEAR_DPI, shape = Shape.ROUND)
+    screen = screen.copy(cornerRadius = min(screen.width, screen.height) / 2f)
     val body = wearCase(Platform.ANDROID, r.id, r.name, screen, WEAR_SDK, 4.5f)
     val finished = body.copy(finish = Colors.colorways(r.id).firstOrNull()?.finish ?: WEAR_CASE)
     return withBand(finished, r.band)

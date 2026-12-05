@@ -278,9 +278,6 @@ object Colors {
       case("Matte Hazel", Surface.ALUMINUM, rgb(0.22f, 0.25f, 0.22f)),
     )
 
-  /** A square Wear OS watch: polished silver or matte black aluminum. */
-  val WEAR_SQUARE = listOf(POLISHED_SILVER, MATTE_BLACK)
-
   private val IPAD_SILVER = solid("Silver", Surface.ALUMINUM, rgb(0.74f, 0.74f, 0.75f))
   private val IPAD_STARLIGHT = solid("Starlight", Surface.ALUMINUM, rgb(0.70f, 0.66f, 0.60f))
   private val IPAD_SPACE_GRAY = solid("Space Gray", Surface.ALUMINUM, rgb(0.20f, 0.205f, 0.21f))
@@ -365,8 +362,6 @@ object Colors {
       "wearos_small_round" -> PIXEL_WATCH_41
       "wearos_large_round",
       "wearos_xl_round" -> PIXEL_WATCH_45
-      "wearos_square",
-      "wearos_rect" -> WEAR_SQUARE
       "iPad-Pro-11-inch-M4" -> IPAD_PRO
       "iPad-Pro-13-inch-M4" -> IPAD_PRO_13
       "iPad-Air-11-inch-M3" -> IPAD_AIR_11
