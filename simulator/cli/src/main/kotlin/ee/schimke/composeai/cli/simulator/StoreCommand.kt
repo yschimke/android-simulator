@@ -131,8 +131,15 @@ internal class StoreCommand(
           passthrough += a
           i++
         }
-        a == "--apk" ||
-          a == "--device" ||
+        a == "--apk" -> {
+          if (i + 1 < rest.size) passthrough += rest[i + 1]
+          i += 2
+        }
+        a.startsWith("--apk=") -> {
+          passthrough += a.removePrefix("--apk=")
+          i++
+        }
+        a == "--device" ||
           a == "--form-factor" ||
           a == "--qualifiers" ||
           a == "--state" ||
@@ -515,6 +522,9 @@ internal class StoreCommand(
             appendLine("  - name: $norm")
             appendLine("    apk: ../$norm/build/outputs/apk/debug/$norm-debug.apk")
             appendLine("    formFactor: $ffFlag")
+            if (norm == "wear") {
+              appendLine("    args: [--no-auto-surfaces]")
+            }
             appendLine("    scenario: $scenarioName")
           }
         }
