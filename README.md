@@ -38,6 +38,7 @@ Auto-generated from `main`. Browse inline or compare against PR branches.
 | `RestoreCredentialsPanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/RestoreCredentialsPanelPreview_Restore_credentials-6e8c5d59.png" width="150" /> |
 | `WatchFacePanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/WatchFacePanelPreview_Watch_face-6f68aae1.png" width="150" /> |
 | `WidgetsPanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/WidgetsPanelPreview_Tiles_widgets-340bf425.png" width="150" /> |
+| `XrPanelPreview` | <img src="https://raw.githubusercontent.com/yschimke/android-simulator/compose-preview/main/renders/simulator-controls-previews/XrPanelPreview_Android_XR-d6dba7fd.png" width="150" /> |
 
 ## system-apps:clock
 

@@ -215,6 +215,14 @@
     "sha256": "4e4a3ab003d801ad7e4cd26f8efc6309fae02707a114b4d2f2e33163a1feff33",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
   },
+  "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.PluginPanelPreviewsKt.XrPanelPreview_Android XR": {
+    "captureLabel": "",
+    "functionName": "XrPanelPreview",
+    "module": "simulator-controls-previews",
+    "renderBasename": "XrPanelPreview_Android_XR-d6dba7fd.png",
+    "sha256": "b867fa8a56043d96a01f30fd6db558c9cbbfa49b1204661fd87cc36bc872531c",
+    "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/PluginPanelPreviews.kt"
+  },
   "system-apps:clock/activity__ClockActivity": {
     "captureLabel": "",
     "functionName": "ClockActivity",
