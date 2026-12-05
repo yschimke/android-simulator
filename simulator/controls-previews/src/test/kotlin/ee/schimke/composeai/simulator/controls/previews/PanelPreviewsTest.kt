@@ -56,7 +56,7 @@ class PanelPreviewsTest {
         "play-install-referrer" to 6,
         "glasses" to 20,
         "whs" to 13,
-        "location" to 6,
+        "location" to 7,
       )
     for (spec in all) {
       assertEquals(

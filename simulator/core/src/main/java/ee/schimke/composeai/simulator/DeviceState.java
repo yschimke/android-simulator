@@ -171,12 +171,146 @@ final class DeviceState {
   }
 
   /**
-   * A fix at {@code lat}/{@code lng} ({@code accuracy} metres, {@code altitude}, {@code bearing},
-   * {@code speed} optional), delivered to the platform's GPS, network and fused providers (and to
-   * any registered GMS fused location observer via {@link SimulatorHooks#notifyLocation}): their
-   * listeners hear it and {@code getLastKnownLocation} returns it.
+   * Seeds the simulator's startup location fix, matching the Android Emulator's default (Mountain
+   * View, CA) or the user-configured {@value SimulatorLocations#PROPERTY} (e.g. {@code London},
+   * {@code 51.5074,-0.1278}, or {@code none} to leave location unset).
+   *
+   * <p>When no explicit property is set and a fix is already present (for instance from {@link
+   * PrivacyAudit} canaries), the existing fix is preserved.
+   */
+  void seedDefaultLocation() {
+    String raw = System.getProperty(SimulatorLocations.PROPERTY);
+    boolean explicit = raw != null && !raw.trim().isEmpty();
+    LocationManager manager = app.getSystemService(LocationManager.class);
+    if (!explicit && manager != null) {
+      if (manager.getLastKnownLocation(LocationManager.GPS_PROVIDER) != null
+          || manager.getLastKnownLocation("fused") != null) {
+        return;
+      }
+    }
+    SimulatorLocations.Place place = SimulatorLocations.defaultPlace();
+    if (place == null) return;
+    try {
+      applyLocationFix(place.lat, place.lng, null, place);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /**
+   * A fix at {@code lat}/{@code lng} or a named {@code place} ({@code accuracy} metres, {@code
+   * altitude}, {@code bearing}, {@code speed}, and optional address metadata {@code locality},
+   * {@code adminArea}, {@code country}, {@code countryCode}, {@code postalCode}, {@code address}),
+   * delivered to the platform's GPS, network and fused providers (and to any registered GMS fused
+   * location observer via {@link SimulatorHooks#notifyLocation}): their listeners hear it and
+   * {@code getLastKnownLocation} returns it.
    */
   private JSONObject location(JSONObject c) throws JSONException {
+    boolean hasLat = c.has("lat") && !c.isNull("lat");
+    boolean hasLng = (c.has("lng") && !c.isNull("lng")) || (c.has("lon") && !c.isNull("lon"));
+    String placeName = optNonBlank(c, "place", "city", "name", "query");
+    String locality = optNonBlank(c, "locality");
+    String adminArea = optNonBlank(c, "adminArea");
+    String country = optNonBlank(c, "country");
+    String countryCode = optNonBlank(c, "countryCode");
+    String postalCode = optNonBlank(c, "postalCode");
+    String addressLine = optNonBlank(c, "address");
+    boolean hasExplicitAddress =
+        locality != null
+            || adminArea != null
+            || country != null
+            || countryCode != null
+            || postalCode != null
+            || addressLine != null;
+
+    double lat;
+    double lng;
+    SimulatorLocations.Place resolved;
+
+    if (hasLat && hasLng) {
+      lat = c.getDouble("lat");
+      lng = c.has("lng") && !c.isNull("lng") ? c.getDouble("lng") : c.getDouble("lon");
+      SimulatorLocations.validateLatLng(lat, lng);
+      boolean namedCustom =
+          (placeName != null && !"Custom".equalsIgnoreCase(placeName)) || hasExplicitAddress;
+      if (namedCustom) {
+        SimulatorLocations.Place nearby =
+            SimulatorLocations.nearestPlace(lat, lng, SimulatorLocations.MAX_REVERSE_RADIUS_KM);
+        String effectiveLocality =
+            locality != null
+                ? locality
+                : (placeName != null && !"Custom".equalsIgnoreCase(placeName)
+                    ? placeName
+                    : (nearby != null ? nearby.locality : null));
+        String effectiveAdmin =
+            adminArea != null ? adminArea : (nearby != null ? nearby.adminArea : null);
+        String effectiveCountry =
+            country != null ? country : (nearby != null ? nearby.countryName : null);
+        String effectiveCode =
+            countryCode != null
+                ? countryCode.toUpperCase(Locale.ROOT)
+                : (country == null && nearby != null ? nearby.countryCode : null);
+        String effectivePostal =
+            postalCode != null ? postalCode : (nearby != null ? nearby.postalCode : null);
+        resolved =
+            new SimulatorLocations.Place(
+                lat,
+                lng,
+                effectiveLocality,
+                effectiveAdmin,
+                effectiveCountry,
+                effectiveCode,
+                effectivePostal,
+                null,
+                null,
+                effectiveLocality,
+                addressLine,
+                null);
+        SimulatorLocations.register(resolved);
+      } else {
+        resolved =
+            SimulatorLocations.nearestPlace(lat, lng, SimulatorLocations.MAX_REVERSE_RADIUS_KM);
+      }
+    } else if (hasLat || hasLng) {
+      throw new IllegalArgumentException("location requires both lat and lng (or place)");
+    } else if (placeName != null) {
+      SimulatorLocations.Place base = SimulatorLocations.parseSpec(placeName);
+      if (base == null) {
+        throw new IllegalArgumentException("location requires lat/lng or a place name");
+      }
+      lat = base.lat;
+      lng = base.lng;
+      if (hasExplicitAddress) {
+        resolved =
+            new SimulatorLocations.Place(
+                lat,
+                lng,
+                locality != null ? locality : base.locality,
+                adminArea != null ? adminArea : base.adminArea,
+                country != null ? country : base.countryName,
+                countryCode != null
+                    ? countryCode.toUpperCase(Locale.ROOT)
+                    : (country == null ? base.countryCode : null),
+                postalCode != null ? postalCode : base.postalCode,
+                base.thoroughfare,
+                base.subThoroughfare,
+                base.featureName,
+                addressLine != null ? addressLine : base.addressLine,
+                base.aliases);
+        SimulatorLocations.register(resolved);
+      } else {
+        resolved = base;
+      }
+    } else {
+      throw new IllegalArgumentException("location requires lat/lng or place");
+    }
+
+    return applyLocationFix(lat, lng, c, resolved);
+  }
+
+  private JSONObject applyLocationFix(
+      double lat, double lng, JSONObject extras, SimulatorLocations.Place place)
+      throws JSONException {
     LocationManager manager = app.getSystemService(LocationManager.class);
     ShadowLocationManager shadow = Shadow.extract(manager);
     shadow.setLocationEnabled(true);
@@ -187,12 +321,18 @@ final class DeviceState {
         }) {
       shadow.setProviderEnabled(provider, true);
       Location fix = new Location(provider);
-      fix.setLatitude(c.getDouble("lat"));
-      fix.setLongitude(c.has("lng") ? c.getDouble("lng") : c.getDouble("lon"));
-      fix.setAccuracy((float) c.optDouble("accuracy", 5));
-      if (c.has("altitude")) fix.setAltitude(c.getDouble("altitude"));
-      if (c.has("bearing")) fix.setBearing((float) c.getDouble("bearing"));
-      if (c.has("speed")) fix.setSpeed((float) c.getDouble("speed"));
+      fix.setLatitude(lat);
+      fix.setLongitude(lng);
+      fix.setAccuracy((float) (extras != null ? extras.optDouble("accuracy", 5) : 5));
+      if (extras != null && extras.has("altitude") && !extras.isNull("altitude")) {
+        fix.setAltitude(extras.getDouble("altitude"));
+      }
+      if (extras != null && extras.has("bearing") && !extras.isNull("bearing")) {
+        fix.setBearing((float) extras.getDouble("bearing"));
+      }
+      if (extras != null && extras.has("speed") && !extras.isNull("speed")) {
+        fix.setSpeed((float) extras.getDouble("speed"));
+      }
       fix.setTime(SimulatorHooks.currentTimeMillis());
       fix.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());
       shadow.simulateLocation(provider, fix);
@@ -200,11 +340,28 @@ final class DeviceState {
     }
     if (fusedFix != null) SimulatorHooks.notifyLocation(fusedFix);
     Location last = manager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-    return new Protocol.Json()
-        .put("lat", last == null ? null : last.getLatitude())
-        .put("lng", last == null ? null : last.getLongitude())
-        .put("accuracy", last == null ? null : last.getAccuracy())
-        .object();
+    Protocol.Json out =
+        new Protocol.Json()
+            .put("lat", last == null ? null : last.getLatitude())
+            .put("lng", last == null ? null : last.getLongitude())
+            .put("accuracy", last == null ? null : last.getAccuracy());
+    if (place != null) {
+      if (place.displayName() != null) out.put("place", place.displayName());
+      if (place.locality != null) out.put("locality", place.locality);
+      if (place.countryName != null) out.put("country", place.countryName);
+      if (place.countryCode != null) out.put("countryCode", place.countryCode);
+    }
+    return out.object();
+  }
+
+  private static String optNonBlank(JSONObject c, String... keys) {
+    for (String key : keys) {
+      if (c.has(key) && !c.isNull(key)) {
+        String value = c.optString(key, "").trim();
+        if (!value.isEmpty()) return value;
+      }
+    }
+    return null;
   }
 
   /** Sets the default time zone ({@code Europe/London}, ...) and tells the app. */

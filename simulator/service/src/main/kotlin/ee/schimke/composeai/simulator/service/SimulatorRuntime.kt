@@ -9,6 +9,7 @@ import ee.schimke.composeai.simulator.launch.AppSimulatorNetwork
 import ee.schimke.composeai.simulator.launch.AppSimulatorSandbox
 import ee.schimke.composeai.simulator.launch.AppSimulatorSession
 import ee.schimke.composeai.simulator.launch.ProcessDeath
+import ee.schimke.composeai.simulator.launch.SimulatorJvm
 import java.io.File
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -211,6 +212,8 @@ class LauncherSimulatorRuntime(
    * ([AppSimulatorLaunch.dwfRuntime]). Converted in place of the face, which has no code.
    */
   private val dwfRuntime: File? = null,
+  /** `SIM_LOCATION`: default startup location (`Mountain View`, `London`, `lat,lng`, or `none`). */
+  private val defaultLocation: String? = null,
   private val onLog: (String) -> Unit = { System.err.println(it) },
 ) : SimulatorRuntime {
 
@@ -274,6 +277,8 @@ class LauncherSimulatorRuntime(
       AppSimulatorLauncher.prepare(apk, host)
     }
     onLog("serve: simulator ${launch.sessionId}: starting ${launch.mode.id}")
+    val launchProperties =
+      defaultLocation?.let { mapOf(SimulatorJvm.PROPERTY_LOCATION to it) }.orEmpty()
     val session =
       AppSimulatorLauncher.start(
         AppSimulatorLaunch(
@@ -282,6 +287,7 @@ class LauncherSimulatorRuntime(
           launcher = launch.launcher,
           // The app's own memory, where its config asks for more than the runner's default.
           maxHeap = launch.maxHeap ?: maxHeap,
+          properties = launchProperties,
           dwfRuntime = dwfRuntime,
           setups =
             launch.setups

@@ -71,6 +71,7 @@ final class LocationControls implements ControlPanel {
     JSONObject out = new JSONObject();
     if (fix == null) return out;
     try {
+      out.put("place", SimulatorLocations.presetNameFor(fix.getLatitude(), fix.getLongitude()));
       out.put("lat", fix.getLatitude());
       out.put("lng", fix.getLongitude());
       out.put("accuracy", (double) fix.getAccuracy());
@@ -103,10 +104,25 @@ final class LocationControls implements ControlPanel {
   public void setValues(JSONObject values) throws Exception {
     // A fix needs both coordinates: start from the current one, so a single slider moves it.
     JSONObject fix = values();
-    if (!fix.has("lat")) fix.put("lat", 0.0).put("lng", 0.0);
+    fix.remove("place");
+    if (!fix.has("lat")) {
+      fix.put("lat", SimulatorLocations.MOUNTAIN_VIEW.lat)
+          .put("lng", SimulatorLocations.MOUNTAIN_VIEW.lng);
+    }
+    boolean coordsGiven = values.has("lat") || values.has("lng") || values.has("lon");
+    if (!coordsGiven && values.has("place") && !values.isNull("place")) {
+      String selected = values.optString("place", "").trim();
+      if (!selected.isEmpty() && !"Custom".equalsIgnoreCase(selected)) {
+        SimulatorLocations.Place preset = SimulatorLocations.findByName(selected);
+        if (preset != null) {
+          fix.put("lat", preset.lat).put("lng", preset.lng);
+        }
+      }
+    }
     Iterator<String> keys = values.keys();
     while (keys.hasNext()) {
       String key = keys.next();
+      if ("place".equals(key)) continue;
       fix.put(key, values.get(key));
     }
     state.command("location", fix);

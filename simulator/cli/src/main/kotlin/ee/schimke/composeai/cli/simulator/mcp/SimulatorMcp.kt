@@ -458,6 +458,7 @@ class SimulatorMcp(
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
       args.string("network")?.let { addAll(listOf("--network", it)) }
+      args.string("location")?.let { addAll(listOf("--location", it)) }
       args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
       args.string("networkReplayMiss")?.let { addAll(listOf("--network-replay-miss", it)) }
       args.string("java")?.let { addAll(listOf("--java", it)) }
@@ -1436,6 +1437,7 @@ class SimulatorMcp(
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "sdk":{"type":"integer","description":"Android API level to simulate (default 35)."},
             "network":{"type":"string","description":"Start on wifi (default), cellular, ethernet, vpn, captive (no internet) or offline; append ,airplane (or just airplane) for airplane mode."},
+            "location":{"type":"string","description":"Default startup location: a city name (e.g. London, New York, Tokyo), coordinates 'lat,lng', or 'none'. Default Mountain View (matching the Android Emulator)."},
             "networkReplay":{"type":"string","description":"Path to a HAR 1.2 recording to replay for matching OkHttp 5 requests without hitting the network."},
             "networkReplayMiss":{"type":"string","enum":["fail","pass","error"],"description":"What an unmatched request does under networkReplay: fail (default), pass, or error."},
             "java":{"type":"string","description":"JDK 21+ home or java binary, when the default JDK is older."},
@@ -1510,7 +1512,9 @@ class SimulatorMcp(
           "server whose writes arrive as gatt events; ACTION_REQUEST_ENABLE is a " +
           "bluetoothRequest event); display {size?: WxH|reset, density?: N|reset}; battery " +
           "{level?: 0..100, charging?, plugged?: ac|usb|wireless|none, powerSave?}; location " +
-          "{lat, lng, accuracy?, altitude?, bearing?, speed?}; timezone {value}; forceStop; " +
+          "{place? | lat, lng, locality?, adminArea?, country?, countryCode?, postalCode?, " +
+          "address?, accuracy?, altitude?, bearing?, speed?} (default Mountain View; Geocoder " +
+          "resolves built-in cities and custom places offline); timezone {value}; forceStop; " +
           "clearData; kill (the app killed in the background, its state saved through a Parcel; the " +
           "next launch or startActivity re-creates the task from it); recreate (the top activity, as " +
           "Activity.recreate()); savedState (the top activity's state: bundle JSON and base64 " +

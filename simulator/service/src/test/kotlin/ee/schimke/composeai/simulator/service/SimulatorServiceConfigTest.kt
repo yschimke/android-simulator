@@ -190,4 +190,14 @@ class SimulatorServiceConfigTest {
     )
     assertTrue("sign-in" in refused("SIM_ADMIN_TOKEN" to token, "SIM_GUESTS" to "on"))
   }
+
+  @Test
+  fun `default location is read from SIM_LOCATION when set`() {
+    assertNull(config("SIM_ADMIN_TOKEN" to token).defaultLocation)
+    assertNull(config("SIM_ADMIN_TOKEN" to token, "SIM_LOCATION" to "   ").defaultLocation)
+    assertEquals(
+      "London",
+      config("SIM_ADMIN_TOKEN" to token, "SIM_LOCATION" to " London ").defaultLocation,
+    )
+  }
 }
