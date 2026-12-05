@@ -89,37 +89,59 @@ public class EmulatorControlsRobolectricTest {
 
   @Test
   public void virtualSensorsDeliverEventsToSensorManagerListeners() throws Exception {
-    // Prime sensor registration so getDefaultSensor finds it, then attach a listener.
+    // Prime sensor registration so getDefaultSensor finds both sensors, then attach listeners.
     state.command(
         "sensor",
         new JSONObject()
             .put("name", "light")
             .put("values", new JSONArray().put(100.0)));
+    state.command(
+        "sensor",
+        new JSONObject()
+            .put("name", "acceleration")
+            .put("values", new JSONArray().put(0.0).put(9.8).put(0.0)));
     SensorManager manager = app.getSystemService(SensorManager.class);
     Sensor light = manager.getDefaultSensor(Sensor.TYPE_LIGHT);
+    Sensor accel = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
     assertNotNull(light);
-    List<Float> heard = new ArrayList<>();
-    SensorEventListener listener =
+    assertNotNull(accel);
+    List<Float> heardLight = new ArrayList<>();
+    List<Float> heardAccel = new ArrayList<>();
+    SensorEventListener lightListener =
         new SensorEventListener() {
           @Override
           public void onSensorChanged(SensorEvent event) {
-            heard.add(event.values[0]);
+            heardLight.add(event.values[0]);
           }
 
           @Override
           public void onAccuracyChanged(Sensor sensor, int accuracy) {}
         };
-    manager.registerListener(listener, light, SensorManager.SENSOR_DELAY_NORMAL);
+    SensorEventListener accelListener =
+        new SensorEventListener() {
+          @Override
+          public void onSensorChanged(SensorEvent event) {
+            // Accelerometer listeners expect 3 values; receiving a 1-value light event would fail.
+            heardAccel.add(event.values[2]);
+          }
+
+          @Override
+          public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+        };
+    manager.registerListener(lightListener, light, SensorManager.SENSOR_DELAY_NORMAL);
+    manager.registerListener(accelListener, accel, SensorManager.SENSOR_DELAY_NORMAL);
     try {
       state.command(
           "sensor",
           new JSONObject()
               .put("name", "light")
               .put("values", new JSONArray().put(850.5)));
-      assertFalse(heard.isEmpty());
-      assertEquals(850.5f, heard.get(heard.size() - 1), 0.01f);
+      assertEquals(1, heardLight.size());
+      assertEquals(850.5f, heardLight.get(0), 0.01f);
+      assertTrue(heardAccel.isEmpty());
     } finally {
-      manager.unregisterListener(listener);
+      manager.unregisterListener(lightListener);
+      manager.unregisterListener(accelListener);
     }
   }
 

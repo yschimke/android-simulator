@@ -520,13 +520,14 @@ class EmulatorTransportTest {
         stub.setMicrophoneState(MicrophoneState.newBuilder().setRealAudioEnabled(false).build())
         assertFalse(stub.getMicrophoneState(Empty.getDefaultInstance()).realAudioEnabled)
 
-        // Multi-display add & remove.
+        // Multi-display add (non-sequential client ID 2 -> framework ID 1), input routing, resize,
+        // and remove.
         val added =
           stub.setDisplayConfigurations(
             DisplayConfigurations.newBuilder()
               .addDisplays(
                 DisplayConfiguration.newBuilder()
-                  .setDisplay(1)
+                  .setDisplay(2)
                   .setWidth(800)
                   .setHeight(600)
                   .setDpi(160),
@@ -535,6 +536,60 @@ class EmulatorTransportTest {
           )
         assertEquals(2, added.displaysCount)
         assertEquals(4, added.maxDisplays)
+        assertEquals(listOf(0, 2), added.displaysList.map { it.display })
+        // Touch targeting client display 2 translates to simulator display 1.
+        stub.sendTouch(
+          TouchEvent.newBuilder()
+            .setDisplay(2)
+            .addTouches(Touch.newBuilder().setX(40).setY(50).setPressure(100))
+            .build(),
+        )
+        stub.sendTouch(
+          TouchEvent.newBuilder()
+            .setDisplay(2)
+            .addTouches(Touch.newBuilder().setX(40).setY(50).setPressure(0))
+            .build(),
+        )
+        // Reapplying with client ID 2 updates simulator display 1 in place rather than recreating.
+        val resized =
+          stub.setDisplayConfigurations(
+            DisplayConfigurations.newBuilder()
+              .addDisplays(
+                DisplayConfiguration.newBuilder()
+                  .setDisplay(2)
+                  .setWidth(1024)
+                  .setHeight(768)
+                  .setDpi(160),
+              )
+              .build(),
+          )
+        assertEquals(listOf(0, 2), resized.displaysList.map { it.display })
+        assertEquals(1024, resized.displaysList.first { it.display == 2 }.width)
+        val afterTouchAndResize = commands()
+        assertTrue(
+          afterTouchAndResize.any {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "touch" &&
+              it["display"]?.jsonPrimitive?.intOrNull == 1 &&
+              it["x"]?.jsonPrimitive?.intOrNull == 40
+          },
+        )
+        assertEquals(
+          1,
+          afterTouchAndResize.count {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "displays" &&
+              it["action"]?.jsonPrimitive?.contentOrNull == "add"
+          },
+        )
+        assertTrue(
+          afterTouchAndResize.any {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "displays" &&
+              it["action"]?.jsonPrimitive?.contentOrNull == "change" &&
+              it["display"]?.jsonPrimitive?.intOrNull == 1
+          },
+        )
+        // Removing client display 2 removes simulator display 1.
+        val removed = stub.setDisplayConfigurations(DisplayConfigurations.newBuilder().build())
+        assertEquals(listOf(0), removed.displaysList.map { it.display })
 
         // AndroidEvent SW_LID & PenEvent over streamInputEvent.
         val inputDone = CountDownLatch(1)

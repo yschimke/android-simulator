@@ -305,39 +305,47 @@ internal class EmulatorGrpc(
             .associateBy { it.display }
         val requested = request.displaysList.filter { it.display != 0 }.associateBy { it.display }
         for (id in existing.keys - requested.keys) {
+          val simId = device.displayIds.toSimulatorId(id)
           device
             .simulator()
             .request(
               "displays",
               "action" to JsonPrimitive("remove"),
-              "display" to JsonPrimitive(id),
+              "display" to JsonPrimitive(simId),
             )
+          device.displayIds.unbindClient(id)
         }
         for ((id, cfg) in requested) {
           val dpi = if (cfg.dpi > 0) cfg.dpi else 160
           val widthDp = maxOf(1, cfg.width * 160 / dpi)
           val heightDp = maxOf(1, cfg.height * 160 / dpi)
           if (id in existing) {
+            val simId = device.displayIds.toSimulatorId(id)
             device
               .simulator()
               .request(
                 "displays",
                 "action" to JsonPrimitive("change"),
-                "display" to JsonPrimitive(id),
+                "display" to JsonPrimitive(simId),
                 "widthDp" to JsonPrimitive(widthDp),
                 "heightDp" to JsonPrimitive(heightDp),
                 "density" to JsonPrimitive(dpi),
               )
           } else {
-            device
-              .simulator()
-              .request(
-                "displays",
-                "action" to JsonPrimitive("add"),
-                "widthDp" to JsonPrimitive(widthDp),
-                "heightDp" to JsonPrimitive(heightDp),
-                "density" to JsonPrimitive(dpi),
-              )
+            val added =
+              device
+                .simulator()
+                .request(
+                  "displays",
+                  "action" to JsonPrimitive("add"),
+                  "widthDp" to JsonPrimitive(widthDp),
+                  "heightDp" to JsonPrimitive(heightDp),
+                  "density" to JsonPrimitive(dpi),
+                )
+            val simId = added["id"]?.jsonPrimitive?.intOrNull
+            if (simId != null && simId != 0) {
+              device.displayIds.bind(id, simId)
+            }
           }
         }
         val updated = readDisplayConfigurations()
@@ -1093,6 +1101,7 @@ internal class EmulatorGrpc(
     }
 
     private fun pointer(action: String, x: Int, y: Int, display: Int) {
+      val simDisplay = device.displayIds.toSimulatorId(display)
       if (device.config.formFactor == ApkFormFactor.GLIMMER) {
         val (padX, padY) = scaleToTouchpad(x, y)
         device
@@ -1102,7 +1111,7 @@ internal class EmulatorGrpc(
             "action" to JsonPrimitive(action),
             "x" to JsonPrimitive(padX),
             "y" to JsonPrimitive(padY),
-            "display" to JsonPrimitive(display),
+            "display" to JsonPrimitive(simDisplay),
           )
         return
       }
@@ -1113,7 +1122,7 @@ internal class EmulatorGrpc(
           "action" to JsonPrimitive(action),
           "x" to JsonPrimitive(x),
           "y" to JsonPrimitive(y),
-          "display" to JsonPrimitive(display),
+          "display" to JsonPrimitive(simDisplay),
         )
     }
 
@@ -1174,7 +1183,7 @@ internal class EmulatorGrpc(
               "y" to JsonPrimitive(h / 2),
               "vscroll" to JsonPrimitive(event.dy / 120.0),
               "hscroll" to JsonPrimitive(event.dx / 120.0),
-              "display" to JsonPrimitive(event.display),
+              "display" to JsonPrimitive(device.displayIds.toSimulatorId(event.display)),
             )
         }
       }
@@ -1198,7 +1207,7 @@ internal class EmulatorGrpc(
                 .request(
                   "key",
                   "key" to JsonPrimitive(key),
-                  "display" to JsonPrimitive(event.display),
+                  "display" to JsonPrimitive(device.displayIds.toSimulatorId(event.display)),
                 )
             }
           }
@@ -1216,15 +1225,23 @@ internal class EmulatorGrpc(
       .getOrNull()
     val list = reply?.get("displays") as? JsonArray
     if (list != null && list.isNotEmpty()) {
+      val objects = list.mapNotNull { it as? JsonObject }
+      device.displayIds.retainSimulatorIds(
+        objects.mapNotNull { it["id"]?.jsonPrimitive?.intOrNull }.toSet(),
+      )
       val builder = DisplayConfigurations.newBuilder().setMaxDisplays(4).setUserConfigurable(3)
-      for (item in list) {
-        val obj = item as? JsonObject ?: continue
-        val id = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+      for (obj in objects) {
+        val simId = obj["id"]?.jsonPrimitive?.intOrNull ?: 0
+        val clientId = device.displayIds.toClientId(simId)
         val w = obj["width"]?.jsonPrimitive?.intOrNull ?: device.config.widthPx
         val h = obj["height"]?.jsonPrimitive?.intOrNull ?: device.config.heightPx
         val dpi = obj["densityDpi"]?.jsonPrimitive?.intOrNull ?: device.config.densityDpi
         builder.addDisplays(
-          DisplayConfiguration.newBuilder().setDisplay(id).setWidth(w).setHeight(h).setDpi(dpi),
+          DisplayConfiguration.newBuilder()
+            .setDisplay(clientId)
+            .setWidth(w)
+            .setHeight(h)
+            .setDpi(dpi),
         )
       }
       return builder.build()
@@ -1279,7 +1296,7 @@ internal class EmulatorGrpc(
           .request(
             "screenshot",
             "square" to JsonPrimitive(true),
-            "display" to JsonPrimitive(request.display),
+            "display" to JsonPrimitive(device.displayIds.toSimulatorId(request.display)),
           )
       } catch (_: Exception) {
         return null
