@@ -49,6 +49,21 @@ const val BROWSER_DEVICE: String = "device"
 /** `--browser none`: no browser; a link is handed off (a `handoff` event) and forgotten. */
 const val BROWSER_NONE: String = "none"
 
+/** `--input-mode touch`: default direct touch taps. */
+const val INPUT_MODE_TOUCH: String = "touch"
+
+/** `--input-mode screen-reader`: rerun label flows via simulated TalkBack traversal and actions. */
+const val INPUT_MODE_SCREEN_READER: String = "screen-reader"
+
+/** `--input-mode keyboard`: rerun label flows via real Tab focus traversal and Enter/Space. */
+const val INPUT_MODE_KEYBOARD: String = "keyboard"
+
+/**
+ * `--input-mode switch`: rerun label flows via switch-access linear scanning over actionable
+ * controls.
+ */
+const val INPUT_MODE_SWITCH: String = "switch"
+
 object ScenarioRunner {
 
   const val REPORT_SCHEMA = "compose-preview-scenario-report/v1"
@@ -117,12 +132,15 @@ object ScenarioRunner {
     val steps: List<StepOutcome>,
     val snapshots: Map<String, SnapshotRecord>,
     val reportFile: File,
+    /** Assistive-tech transcript, unlabelled/unreachable controls, and focus traps, when used. */
+    val accessibility: JsonObject? = null,
   ) {
     fun toJson(): JsonObject = buildJsonObject {
       put("schema", REPORT_SCHEMA)
       put("name", name)
       put("ok", passed)
       put("durationMs", durationMs)
+      accessibility?.let { put("accessibility", it) }
       put(
         "snapshots",
         buildJsonArray {
@@ -188,6 +206,7 @@ object ScenarioRunner {
     expectedDevices: Int = 1,
     verbose: Boolean = false,
     browserMode: String = BROWSER_NONE,
+    inputMode: String = INPUT_MODE_TOUCH,
     /** Steps run before the scenario's own: a matrix cell's locale and theme ([ScenarioMatrix]). */
     prologue: List<JsonObject> = emptyList(),
     /** The topology's device aliases (a package for its app), once the launch has made them. */
@@ -222,6 +241,7 @@ object ScenarioRunner {
           transport = transport,
           expectedDevices = expectedDevices,
           browserMode = browserMode,
+          inputMode = inputMode,
           deviceAliases = deviceAliases,
           storeLocale = storeLocale,
           storeDevice = storeDevice,
@@ -242,6 +262,7 @@ object ScenarioRunner {
     transport: Transport,
     expectedDevices: Int = 1,
     browserMode: String = BROWSER_NONE,
+    inputMode: String = INPUT_MODE_TOUCH,
     deviceAliases: () -> Map<String, String> = { emptyMap() },
     /**
      * How long the run has left, in ms: checked before each step, and a step's `sleep` is cut to
@@ -257,16 +278,25 @@ object ScenarioRunner {
     storeOutBase: File? = null,
   ): ScenarioReport {
     reportDir.mkdirs()
-    val phone = ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases)
+    val phone =
+      ScenarioPhoneSteps(transport, browserMode, aliases = deviceAliases, inputMode = inputMode)
     val startNs = System.nanoTime()
     val snapshots = LinkedHashMap<String, SnapshotRecord>()
     val stepOutcomes = mutableListOf<StepOutcome>()
     var lastCommandResult: JsonObject? = null
     var latestFrame: SnapshotRecord? = null
     var demoStateApplied = false
+    var usedAssistiveTech = inputMode != INPUT_MODE_TOUCH
 
     try {
       transport.awaitReady(expectedDevices)
+      if (inputMode == INPUT_MODE_SCREEN_READER || inputMode == INPUT_MODE_SWITCH) {
+        phone.send(
+          "screenReader",
+          mapOf("op" to JsonPrimitive("enable")),
+          ScenarioPhoneSteps.Target(null, null),
+        )
+      }
     } catch (e: Exception) {
       stepOutcomes +=
         StepOutcome(
@@ -310,6 +340,18 @@ object ScenarioRunner {
       var stepError: String? = null
       var snapshotNameRecorded: String? = null
       val assertions = mutableListOf<AssertionOutcome>()
+      if (
+        "a11yNext" in step ||
+          "a11yPrevious" in step ||
+          "a11yPrev" in step ||
+          "a11yTo" in step ||
+          "a11yActivate" in step ||
+          "a11yScroll" in step ||
+          "screenReader" in step ||
+          "focus" in step
+      ) {
+        usedAssistiveTech = true
+      }
 
       try {
         // 1. Dispatch any command part of the step (a step can also carry snapshot + expect).
@@ -325,11 +367,18 @@ object ScenarioRunner {
           lastCommandResult = (reply["result"] as? JsonObject) ?: reply
         }
 
-        // 1b. A phone app's actions: a tap on a label, the browser, then waiting for a label or
-        // an event.
+        // 1b. A phone app's actions: a tap on a label, assistive-tech steps, the browser, then
+        // waiting for a label or an event.
         step["tap"]?.takeIf(::isLabelTap)?.let { tap ->
           phone.tap(tap, target)?.let { lastCommandResult = it }
         }
+        step["a11yNext"]?.let { lastCommandResult = phone.a11yNext(it, target, reverse = false) }
+        (step["a11yPrevious"] ?: step["a11yPrev"])?.let {
+          lastCommandResult = phone.a11yNext(it, target, reverse = true)
+        }
+        step["a11yTo"]?.let { lastCommandResult = phone.a11yTo(it, target) }
+        step["a11yActivate"]?.let { lastCommandResult = phone.a11yActivate(it, target) }
+        step["a11yScroll"]?.let { lastCommandResult = phone.a11yScroll(it, target) }
         (step["browser"] as? JsonObject)?.let { browser ->
           phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
         }
@@ -460,6 +509,7 @@ object ScenarioRunner {
 
         // 3. Evaluate `expect` block if present.
         val expectAll = step["expect"] as? JsonObject
+        if (expectAll != null && "announced" in expectAll) usedAssistiveTech = true
         // A phone app's expectations ask the screen, `info` and the events, never `watchface`.
         val phoneKeys = expectAll?.keys?.filter(::isPhoneExpectation).orEmpty()
         if (expectAll != null && phoneKeys.isNotEmpty()) {
@@ -541,6 +591,9 @@ object ScenarioRunner {
         )
     }
 
+    val a11yReport =
+      if (usedAssistiveTech) phone.accessibilityReport(ScenarioPhoneSteps.Target(null, null))
+      else null
     val totalMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
     val allPassed = stepOutcomes.all { it.passed }
     val reportFile = File(reportDir, "report.json")
@@ -552,6 +605,7 @@ object ScenarioRunner {
         steps = stepOutcomes,
         snapshots = snapshots,
         reportFile = reportFile,
+        accessibility = a11yReport,
       )
     reportFile.writeText(prettyJson.encodeToString(report.toJson()))
     return report
@@ -642,6 +696,10 @@ object ScenarioRunner {
         "network" to "network",
         "idle" to "idle",
         "standby" to "standby",
+        "screenReader" to "screenReader",
+        "focus" to "focus",
+        "text" to "text",
+        "key" to "key",
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue
@@ -650,6 +708,28 @@ object ScenarioRunner {
         map["cmd"] = JsonPrimitive(cmdName)
         map.putAll(payload)
         commands += withDevice(map)
+      } else if (payload is JsonPrimitive) {
+        when (stepKey) {
+          "screenReader" -> {
+            val enabled = payload.booleanOrNull ?: (payload.contentOrNull == "true")
+            commands +=
+              withDevice(
+                mapOf("cmd" to JsonPrimitive("screenReader"), "enabled" to JsonPrimitive(enabled)),
+              )
+          }
+          "text" -> {
+            commands +=
+              withDevice(
+                mapOf("cmd" to JsonPrimitive("text"), "text" to JsonPrimitive(payload.content)),
+              )
+          }
+          "key" -> {
+            commands +=
+              withDevice(
+                mapOf("cmd" to JsonPrimitive("key"), "key" to JsonPrimitive(payload.content)),
+              )
+          }
+        }
       }
     }
 
@@ -994,15 +1074,16 @@ object ScenarioRunner {
       else -> false
     }
 
-  private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors")
+  private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors", "announced")
 
   private fun isPhoneExpectation(key: String): Boolean =
     key in PHONE_EXPECTATIONS || key == "info" || key.startsWith("info.")
 
   /**
    * `shown` / `notShown` (a label, a selector or a list of them, by the label rules), `appErrors`
-   * (how many of the events are the app's errors, Play services' startup noise left out) and
-   * `info.<path>` (the `info` command's reply: `info.activity`).
+   * (how many of the events are the app's errors, Play services' startup noise left out),
+   * `announced` (text expected in the screen-reader transcript), and `info.<path>` (the `info`
+   * command's reply: `info.activity`).
    */
   private fun phoneExpectations(
     expect: JsonObject,
@@ -1030,6 +1111,43 @@ object ScenarioRunner {
                   found?.let { "${it.second.size} node(s) by ${JsonObject(it.first)}" }
                     ?: "not shown",
                 detail = if (ok) null else phone.screen(target),
+              )
+          }
+        }
+        "announced" -> {
+          val announcements =
+            events
+              .filter { (it["event"] as? JsonPrimitive)?.contentOrNull == "screenReader" }
+              .mapNotNull { (it["text"] as? JsonPrimitive)?.contentOrNull }
+              .ifEmpty {
+                runCatching {
+                    val rep =
+                      phone.send("screenReader", mapOf("op" to JsonPrimitive("transcript")), target)
+                    (rep["transcript"] as? JsonArray)
+                      ?.mapNotNull {
+                        ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.contentOrNull
+                      }
+                      .orEmpty()
+                  }
+                  .getOrDefault(emptyList())
+              }
+          val items = expected as? JsonArray ?: JsonArray(listOf(expected))
+          for (item in items) {
+            val needle =
+              when (item) {
+                is JsonPrimitive -> item.contentOrNull.orEmpty()
+                is JsonObject -> (item["contains"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                else -> item.toString()
+              }
+            val ok = announcements.any { it.contains(needle, ignoreCase = true) }
+            out +=
+              AssertionOutcome(
+                key = "announced \"$needle\"",
+                passed = ok,
+                expected = item,
+                actual =
+                  if (announcements.isEmpty()) "no announcements"
+                  else announcements.joinToString(" | "),
               )
           }
         }
@@ -1457,7 +1575,7 @@ object ScenarioRunner {
   }
 
   /** The `tap` / `waitFor` steps whose label [describeStepAction] shows. */
-  private val LABEL_STEPS = setOf("tap", "waitFor")
+  private val LABEL_STEPS = setOf("tap", "waitFor", "a11yTo")
 
   private val NUMERIC_COMPARISON_REGEX = Regex("""^(<=|>=|<|>|==|!=)\s*(-?\d+(?:\.\d+)?)$""")
 

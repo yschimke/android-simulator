@@ -41,4 +41,21 @@ pixels (the views screen's first draft failed `ImageContrastCheck` on the platfo
 `ic_input_add`, which is why its icons are tinted), and a scan takes 200–300 ms. ATF exposes
 Guava types in its API, so the test APK depends on Guava itself.
 
+## Assistive-tech flows
+
+`scenarios/order-form.yaml` and `scenarios/compose-settings.yaml` are plain label-based flows that
+can be rerun unchanged across input modes (`--input-mode screen-reader`, `--input-mode keyboard`,
+`--input-mode switch`):
+
+```sh
+simulator/cli/build/install/android-simulator/bin/android-simulator \
+  samples/accessibility/build/outputs/apk/debug/accessibility-debug.apk \
+  --scenario samples/accessibility/scenarios/order-form.yaml \
+  --input-mode screen-reader --findings a11y --report-dir build/a11y-report
+```
+
+On the fixed screens the flow passes and `report.json` includes `accessibility.transcript`; on the
+faulty screens (`--es faulty true`) the screen-reader run fails because the unlabelled icon button
+is unreachable by label and flagged in `accessibility.unlabelled`.
+
 [atf]: https://github.com/google/Accessibility-Test-Framework-for-Android
