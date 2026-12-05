@@ -984,6 +984,8 @@ public final class Session {
         return SimulatorControls.command(c);
       case "http":
         return HttpInspector.command(c);
+      case "prefs":
+        return ee.schimke.composeai.simulator.inspect.PrefsInspector.command(app, c);
       case "audio":
         return AudioControl.command(app, c);
       case "pcap":
