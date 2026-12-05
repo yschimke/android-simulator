@@ -312,6 +312,22 @@ public class FindingScanTest {
         hits.stream().map(h -> h.subject).collect(Collectors.toList()));
   }
 
+  @Test
+  public void anOutlinedButtonIsJudgedByItsLabelNotItsOutline() {
+    Node button =
+        new Node("Button", 100, 100, 600, 226)
+            .text("Retry")
+            .textSize(14 * phone().density, false)
+            .textBox(280, 140, 420, 190);
+    Node root = new Node("DecorView", 0, 0, 1080, 2400).add(button);
+    // The whole button: a black outline that would read 21:1. Its text: grey on white, 2.32:1.
+    FindingScan.Pixels pixels =
+        n -> n.left == 100 ? text(0xffffffff, 0xff000000) : text(0xffffffff, 0xffaaaaaa);
+    List<Hit> hits = FindingScan.scan(List.of(root), phone(), "a11y.contrast"::equals, pixels);
+    assertEquals(1, hits.size());
+    assertTrue(hits.get(0).summary, hits.get(0).summary.contains("2.3"));
+  }
+
   /** 10 x 10 pixels of [background] with a 3-pixel-high bar of [foreground], as a line of text. */
   private static int[] text(int background, int foreground) {
     int[] pixels = new int[100];

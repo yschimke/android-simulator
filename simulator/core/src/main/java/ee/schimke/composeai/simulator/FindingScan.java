@@ -455,6 +455,25 @@ final class FindingScan {
   /** Text pixels has [n] drawn this far outside the circle (2 px in); 0 below a glyph's worth. */
   static final int MIN_PIXELS_OUTSIDE = 12;
 
+  /**
+   * The part of [n] its text is drawn in, for reading its pixels: a TextView's laid-out text (2 px
+   * around it, for the glyphs' edges), else the whole node. A button's outline or icon, outside its
+   * text, is not the text.
+   */
+  static Node textRegion(Node n) {
+    if (n.textBox == null) return n;
+    Node region =
+        new Node(
+            n.cls,
+            Math.max(n.left, n.textBox[0] - 2),
+            Math.max(n.top, n.textBox[1] - 2),
+            Math.min(n.right, n.textBox[2] + 2),
+            Math.min(n.bottom, n.textBox[3] + 2));
+    if (region.width() < 4 || region.height() < 4) return n;
+    region.text = n.text;
+    return region;
+  }
+
   private static int textOutsideCircle(Node n, Screen s, Pixels pixels) {
     int[] under = pixels.under(n);
     if (under == null) return 0;
@@ -620,7 +639,7 @@ final class FindingScan {
     for (Node n : all) {
       if (n.text == null || n.has("disabled") || !withinScreen(n, s)) continue;
       if (n.width() < 4 || n.height() < 4) continue;
-      int[] under = pixels.under(n);
+      int[] under = pixels.under(textRegion(n));
       if (under == null || under.length == 0) continue;
       double ratio = textContrast(under);
       // No text pixels to judge: drawn elsewhere in a wide node, covered, or not drawn yet.
