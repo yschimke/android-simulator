@@ -5,12 +5,12 @@ import java.util.List;
 import org.json.JSONArray;
 
 /**
- * Watches the main thread between the simulator's loop turns for {@code anr.main-stall} and {@code
- * anr.main-thread-blocking}. Robolectric runs the app's messages, and draws, between two {@link
- * #turnEnded} calls; a watchdog thread samples the main thread's stack while that gap is longer
- * than {@link #SAMPLE_AFTER_MS}, and each sample is judged by {@link #classify}: app code, app code
- * blocked (I/O, a sleep, a wait, a lock), or something to leave alone (Robolectric instrumenting a
- * class as it is first loaded, the framework drawing).
+ * Watches the main thread for {@code anr.main-stall} and {@code anr.main-thread-blocking}. A
+ * watchdog thread samples its stack every {@link #SAMPLE_EVERY_MS}, whatever it is running: the
+ * app's messages, or the simulator's own turn, which calls into the app too (an activity's {@code
+ * onCreate} as it starts, a tap's click handler). Each sample is judged by {@link #classify}: app
+ * code, app code blocked (I/O, a sleep, a wait, a lock), Robolectric instrumenting a class as it is
+ * first loaded (neither), or anything else (idle, the framework drawing, the simulator's own work).
  *
  * <p>Wall time, not the simulated clock: the simulated clock is held in step with it ({@link
  * SimulatorControl}), and a stall is a stall either way. Times are not a device's, so the threshold
@@ -18,13 +18,14 @@ import org.json.JSONArray;
  */
 final class MainThreadWatch {
 
-  static final long SAMPLE_AFTER_MS = 100;
   static final long SAMPLE_EVERY_MS = 50;
   static final long STALL_MS = 2_000;
 
   enum Kind {
-    /** Not the app's doing: idle, class loading, the framework drawing. */
+    /** Not the app's doing: idle, the framework drawing, the simulator's own work. */
     OTHER,
+    /** Robolectric instrumenting a class the app is loading: slow here, not on a device. */
+    LOADING,
     /** App code running. */
     APP,
     /** App code waiting on I/O, a sleep, or a lock. */
@@ -96,7 +97,7 @@ final class MainThreadWatch {
     // Above the app's frame: what it called into.
     for (int i = 0; i < app; i++) {
       String frame = stack[i].getClassName() + "." + stack[i].getMethodName();
-      if (startsWithAny(frame, LOADING)) return new Verdict(Kind.OTHER, stack[app], null);
+      if (startsWithAny(frame, LOADING)) return new Verdict(Kind.LOADING, stack[app], null);
     }
     for (int i = 0; i < app; i++) {
       String frame = stack[i].getClassName() + "." + stack[i].getMethodName();
@@ -151,69 +152,22 @@ final class MainThreadWatch {
 
   private final Thread main;
   private final List<String> appPrefixes;
-  private final Object lock = new Object();
-  private volatile long turnEndedAt = -1;
-  private volatile boolean inTurn = true;
   private Thread watchdog;
 
-  // The current gap's samples, under [lock].
-  private long appMs;
-  private StackTraceElement[] longestStack;
-  private StackTraceElement stallFrame;
-  private long gapStart;
+  // The current run of samples in app code: only the watchdog thread touches these.
+  private long runStart = -1;
+  private StackTraceElement runFrame;
+  private boolean runReported;
+  private StackTraceElement lastBlocking;
 
   MainThreadWatch(Thread main, String packageName) {
     this.main = main;
     this.appPrefixes = appPrefixes(packageName);
   }
 
-  /** The main thread has started a loop turn: what ran since the last one has finished. */
-  void turnStarted() {
-    inTurn = true;
-    long start;
-    long app;
-    StackTraceElement[] stack;
-    StackTraceElement frame;
-    synchronized (lock) {
-      start = gapStart;
-      app = appMs;
-      stack = longestStack;
-      frame = stallFrame;
-      appMs = 0;
-      longestStack = null;
-      stallFrame = null;
-    }
-    if (app >= STALL_MS && frame != null) {
-      long gap = System.nanoTime() / 1_000_000 - start;
-      Findings.report(
-          "anr.main-stall",
-          frame.toString(),
-          String.format(
-              java.util.Locale.ROOT,
-              "app code held the main thread for %.1f s, in %s",
-              gap / 1000.0,
-              frame),
-          "medium",
-          new Protocol.Json()
-              .put("ms", gap)
-              .put("appMs", app)
-              .put("stack", frames(stack, 30))
-              .object());
-    }
-  }
-
-  /** The main thread has finished a loop turn and goes back to the app's messages. */
-  void turnEnded() {
-    long now = System.nanoTime() / 1_000_000;
-    synchronized (lock) {
-      gapStart = now;
-    }
-    turnEndedAt = now;
-    inTurn = false;
-    if (watchdog == null) start();
-  }
-
-  private void start() {
+  /** Starts sampling the main thread, once. */
+  void start() {
+    if (watchdog != null) return;
     watchdog =
         new Thread(
             () -> {
@@ -223,7 +177,15 @@ final class MainThreadWatch {
                 } catch (InterruptedException e) {
                   return;
                 }
-                sample();
+                Findings findings = Findings.current();
+                if (findings == null
+                    || !(findings.on("anr.main-stall")
+                        || findings.on("anr.main-thread-blocking"))) {
+                  runStart = -1;
+                  lastBlocking = null;
+                  continue;
+                }
+                sample(main.getStackTrace(), main.getState(), System.nanoTime() / 1_000_000);
               }
             },
             "simulator-findings-watchdog");
@@ -231,40 +193,56 @@ final class MainThreadWatch {
     watchdog.start();
   }
 
-  private void sample() {
-    if (inTurn) return;
-    long since = turnEndedAt;
-    long now = System.nanoTime() / 1_000_000;
-    if (since < 0 || now - since < SAMPLE_AFTER_MS) return;
-    Findings findings = Findings.current();
-    if (findings == null
-        || !(findings.on("anr.main-stall") || findings.on("anr.main-thread-blocking"))) {
+  /**
+   * Judges one sample taken at [nowMs]. A run of samples in app code (class loading in between
+   * neither breaks nor lengthens it) that lasts {@link #STALL_MS} is a stall, reported while it
+   * goes on, as an ANR is; the same blocking call in two samples running is a blocking finding.
+   */
+  void sample(StackTraceElement[] stack, Thread.State state, long nowMs) {
+    Verdict verdict = classify(stack, state, appPrefixes);
+    if (verdict.kind == Kind.LOADING) return;
+    if (verdict.kind == Kind.OTHER) {
+      runStart = -1;
+      lastBlocking = null;
       return;
     }
-    StackTraceElement[] stack = main.getStackTrace();
-    Thread.State state = main.getState();
-    // The turn may have started while the stack was read: then the stack is the simulator's.
-    if (inTurn || turnEndedAt != since) return;
-    Verdict verdict = classify(stack, state, appPrefixes);
-    if (verdict.kind == Kind.OTHER) return;
-    synchronized (lock) {
-      appMs += SAMPLE_EVERY_MS;
-      if (longestStack == null || verdict.kind == Kind.BLOCKING) {
-        longestStack = stack;
-        stallFrame = verdict.appFrame;
-      }
+    if (runStart < 0) {
+      runStart = nowMs;
+      runFrame = verdict.appFrame;
+      runReported = false;
     }
-    if (verdict.kind == Kind.BLOCKING) {
+    long held = nowMs - runStart + SAMPLE_EVERY_MS;
+    if (!runReported && held >= STALL_MS) {
+      runReported = true;
       Findings.report(
-          "anr.main-thread-blocking",
-          verdict.appFrame.toString(),
-          verdict.appFrame + " blocks the main thread: " + verdict.reason,
-          "high",
+          "anr.main-stall",
+          runFrame.toString(),
+          String.format(
+              java.util.Locale.ROOT,
+              "app code has held the main thread for %.1f s, now in %s",
+              held / 1000.0,
+              verdict.appFrame),
+          "medium",
           new Protocol.Json()
-              .put("reason", verdict.reason)
+              .put("ms", held)
+              .put("startedIn", runFrame.toString())
               .put("stack", frames(stack, 30))
               .object());
     }
+    if (verdict.kind != Kind.BLOCKING) {
+      lastBlocking = null;
+      return;
+    }
+    // Twice running: a call that blocks for a sample interval or more, not one caught in passing.
+    boolean again = verdict.appFrame.equals(lastBlocking);
+    lastBlocking = verdict.appFrame;
+    if (!again) return;
+    Findings.report(
+        "anr.main-thread-blocking",
+        verdict.appFrame.toString(),
+        verdict.appFrame + " blocks the main thread: " + verdict.reason,
+        "high",
+        new Protocol.Json().put("reason", verdict.reason).put("stack", frames(stack, 30)).object());
   }
 
   void stop() {

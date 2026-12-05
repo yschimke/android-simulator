@@ -90,7 +90,7 @@ public class MainThreadWatchTest {
   }
 
   @Test
-  public void aSleepOnTheWatchedThreadBetweenTurnsIsAFinding() throws Exception {
+  public void aSleepOnTheWatchedThreadIsAFinding() throws Exception {
     Protocol protocol = Protocol.create();
     List<JSONObject> found = new CopyOnWriteArrayList<>();
     protocol.addListener(
@@ -109,9 +109,8 @@ public class MainThreadWatchTest {
             () -> {
               MainThreadWatch watch =
                   new MainThreadWatch(Thread.currentThread(), "ee.schimke.composeai.simulator");
-              watch.turnEnded();
+              watch.start();
               sleepLikeAnApp(600);
-              watch.turnStarted();
               watch.stop();
             });
     main.start();
@@ -143,6 +142,73 @@ public class MainThreadWatchTest {
                 frame("com.example.notes.Editor", "<init>")),
             Thread.State.RUNNABLE,
             APP);
-    assertEquals(MainThreadWatch.Kind.OTHER, verdict.kind);
+    assertEquals(MainThreadWatch.Kind.LOADING, verdict.kind);
+  }
+
+  private List<JSONObject> installFindings() {
+    Protocol protocol = Protocol.create();
+    List<JSONObject> found = new CopyOnWriteArrayList<>();
+    protocol.addListener(
+        line -> {
+          if ("finding".equals(line.optString("event"))) found.add(line);
+        });
+    System.setProperty(Findings.PROPERTY, "anr");
+    try {
+      Findings.install(protocol);
+    } finally {
+      System.clearProperty(Findings.PROPERTY);
+    }
+    return found;
+  }
+
+  private static final StackTraceElement[] SAVING =
+      stack(frame("com.example.notes.Editor", "save"), frame("android.os.Looper", "loop"));
+  private static final StackTraceElement[] LOADING =
+      stack(
+          frame("org.robolectric.internal.bytecode.SandboxClassLoader", "maybeInstrumentClass"),
+          frame("com.example.notes.Editor", "<init>"),
+          frame("android.os.Looper", "loop"));
+  private static final StackTraceElement[] IDLE =
+      stack(frame("android.os.MessageQueue", "nativePollOnce"), frame("android.os.Looper", "loop"));
+
+  @Test
+  public void appCodeHoldingTheThreadForTwoSecondsIsAStallReportedOnce() throws Exception {
+    List<JSONObject> found = installFindings();
+    MainThreadWatch watch = new MainThreadWatch(Thread.currentThread(), "com.example.notes");
+    long step = MainThreadWatch.SAMPLE_EVERY_MS;
+    long t = 0;
+    // A second of app code, a class loading (neither), then idle: the run starts again.
+    for (; t < 1_000; t += step) watch.sample(SAVING, Thread.State.RUNNABLE, t);
+    watch.sample(LOADING, Thread.State.RUNNABLE, t);
+    watch.sample(IDLE, Thread.State.RUNNABLE, t += step);
+    assertTrue(found.isEmpty());
+    // Two seconds running, class loading in the middle: one stall, however long it goes on.
+    long start = t += step;
+    for (; t < start + 4_000; t += step) {
+      watch.sample(t == start + 1_000 ? LOADING : SAVING, Thread.State.RUNNABLE, t);
+    }
+    assertEquals(1, found.size());
+    JSONObject stall = found.get(0);
+    assertEquals("anr.main-stall", stall.getString("id"));
+    assertTrue(stall.getString("summary"), stall.getString("summary").contains("Editor.save"));
+    assertEquals(2_000, stall.getJSONObject("evidence").getLong("ms"));
+  }
+
+  @Test
+  public void aBlockingCallMustBeSeenTwiceRunning() throws Exception {
+    List<JSONObject> found = installFindings();
+    MainThreadWatch watch = new MainThreadWatch(Thread.currentThread(), "com.example.notes");
+    StackTraceElement[] reading =
+        stack(
+            frame("java.io.FileInputStream", "readBytes"),
+            frame("com.example.notes.Editor", "load"),
+            frame("android.os.Looper", "loop"));
+    watch.sample(reading, Thread.State.RUNNABLE, 0);
+    watch.sample(IDLE, Thread.State.RUNNABLE, 50);
+    watch.sample(reading, Thread.State.RUNNABLE, 100);
+    assertTrue(found.isEmpty());
+    watch.sample(reading, Thread.State.RUNNABLE, 150);
+    assertEquals(1, found.size());
+    assertEquals("anr.main-thread-blocking", found.get(0).getString("id"));
   }
 }

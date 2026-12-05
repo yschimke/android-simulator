@@ -93,7 +93,10 @@ final class FindingWatch {
 
   /** At the start of each loop turn, before the session's own work. */
   void turnStarted() {
-    if (main != null) main.turnStarted();
+    if (main == null) {
+      main = new MainThreadWatch(Thread.currentThread(), app.getPackageName());
+      main.start();
+    }
   }
 
   /** At the end of each loop turn, when the app's messages run next. */
@@ -107,8 +110,6 @@ final class FindingWatch {
         System.err.println("simulator: findings scan failed: " + t);
       }
     }
-    if (main == null) main = new MainThreadWatch(Thread.currentThread(), app.getPackageName());
-    main.turnEnded();
   }
 
   /** A command that may change what is on screen: hold the next scan until it has settled. */
@@ -163,10 +164,6 @@ final class FindingWatch {
     Hierarchy.Node root = new Hierarchy().root(decor);
     if (root == null) return;
     FindingScan.Node node = convert(root);
-    int signature = signature(node);
-    // The same screen as last time: every hit on it is already reported.
-    if (signature == lastSignature) return;
-    lastSignature = signature;
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
     FindingScan.Screen screen =
         new FindingScan.Screen(metrics.widthPixels, metrics.heightPixels, metrics.density);
@@ -181,6 +178,24 @@ final class FindingWatch {
         pixels = n -> under(bitmap, n);
       }
     }
+    // The same screen, judged by the same rules, as last time: every hit is already reported. The
+    // pixels count when a rule reads them (a colour can change with the tree as it was).
+    int signature =
+        java.util.Objects.hash(
+            signature(node),
+            findings.enabledIds(),
+            screen.width,
+            screen.height,
+            screen.round,
+            screen.statusBar,
+            screen.navigationBar,
+            screen.ime,
+            pixels == null ? 0 : pixelHash(shot));
+    if (signature == lastSignature) {
+      if (shot != null) shot.recycle();
+      return;
+    }
+    lastSignature = signature;
     try {
       List<FindingScan.Node> windows = new ArrayList<>();
       windows.add(node);
@@ -301,13 +316,17 @@ final class FindingWatch {
     Bitmap shot = capture();
     if (shot == null) return 0;
     try {
-      int[] pixels = new int[shot.getWidth() * shot.getHeight()];
-      shot.getPixels(pixels, 0, shot.getWidth(), 0, 0, shot.getWidth(), shot.getHeight());
-      int hash = java.util.Arrays.hashCode(pixels);
-      return hash == 0 ? 1 : hash;
+      return pixelHash(shot);
     } finally {
       shot.recycle();
     }
+  }
+
+  private static int pixelHash(Bitmap shot) {
+    int[] pixels = new int[shot.getWidth() * shot.getHeight()];
+    shot.getPixels(pixels, 0, shot.getWidth(), 0, 0, shot.getWidth(), shot.getHeight());
+    int hash = java.util.Arrays.hashCode(pixels);
+    return hash == 0 ? 1 : hash;
   }
 
   /** The total of every running Recomposer's change count, or -1 without Compose. */
