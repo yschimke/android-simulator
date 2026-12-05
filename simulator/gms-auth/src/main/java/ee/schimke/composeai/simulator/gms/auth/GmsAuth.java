@@ -126,6 +126,16 @@ public final class GmsAuth {
     resetToDefaults();
     baseline.addAll(ee.schimke.composeai.simulator.LaunchState.take("auth"));
     applyBaseline();
+    ee.schimke.composeai.simulator.SimulatorHooks.addPrivacyCanaryListener(
+        (canaryEmail, canaryName, advertisingId) -> {
+          if (canaryEmail != null && !canaryEmail.isEmpty()) this.email = canaryEmail;
+          if (canaryName != null && !canaryName.isEmpty()) {
+            this.displayName = canaryName;
+            int sp = canaryName.indexOf(' ');
+            this.givenName = sp > 0 ? canaryName.substring(0, sp) : canaryName;
+            this.familyName = sp > 0 ? canaryName.substring(sp + 1) : "";
+          }
+        });
   }
 
   private void resetToDefaults() {

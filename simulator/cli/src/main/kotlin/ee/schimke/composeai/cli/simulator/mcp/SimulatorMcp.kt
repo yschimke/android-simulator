@@ -2007,6 +2007,7 @@ class SimulatorMcp(
         "logcat",
         "findings",
         "localization",
+        "privacy",
         "files",
         "content",
         "network",

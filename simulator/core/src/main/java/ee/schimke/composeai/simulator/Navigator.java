@@ -587,6 +587,7 @@ public final class Navigator {
         answerPermissions(intent, forResult == null ? -1 : forResult.requestCode);
         continue;
       }
+      ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordIntent("activity", intent);
       Entry requester = stack.peek();
       int requestCode = forResult == null ? -1 : forResult.requestCode;
       if (handledBySystem(intent, requestCode, requester == null ? null : requester.activity())) {

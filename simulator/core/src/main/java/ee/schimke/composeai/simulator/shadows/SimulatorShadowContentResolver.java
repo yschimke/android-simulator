@@ -113,10 +113,20 @@ public class SimulatorShadowContentResolver extends ShadowContentResolver {
         : ReflectionHelpers.callInstanceMethod(provider, "getIContentProvider");
   }
 
+  private static void recordContactsAccess(Uri uri) {
+    if (uri == null) return;
+    String auth = uri.getAuthority();
+    if ("com.android.contacts".equals(auth) || "contacts".equals(auth)) {
+      ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+          "ContentResolver.query(" + auth + ")", "contacts", "Contacts", uri.toString());
+    }
+  }
+
   @Implementation
   @Override
   protected Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
+    recordContactsAccess(uri);
     if (!isMock()) return super.query(uri, projection, selection, selectionArgs, sortOrder);
     ContentProvider provider = mockProvider(uri);
     return provider == null
@@ -133,6 +143,7 @@ public class SimulatorShadowContentResolver extends ShadowContentResolver {
       String[] selectionArgs,
       String sortOrder,
       CancellationSignal cancellationSignal) {
+    recordContactsAccess(uri);
     if (!isMock()) {
       return super.query(uri, projection, selection, selectionArgs, sortOrder, cancellationSignal);
     }

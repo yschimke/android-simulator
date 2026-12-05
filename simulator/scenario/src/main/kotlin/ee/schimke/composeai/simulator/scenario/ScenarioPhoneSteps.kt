@@ -79,6 +79,64 @@ class ScenarioPhoneSteps(
     return reply
   }
 
+  /**
+   * `noTrackingBeforeConsent: "Accept"` or `noTrackingBeforeConsent: { label: "Accept", allowHosts:
+   * [...], extraTrackerHosts: [...] }` or `noTrackingBeforeConsent: true`: checks that no canary
+   * egress or request to a known tracker host has left before consent is accepted; fails with the
+   * offending destinations/SDKs if any did. When a consent label is given, taps it and marks
+   * consent granted on the simulator.
+   */
+  fun noTrackingBeforeConsent(spec: JsonElement, target: Target): JsonObject {
+    val obj = spec as? JsonObject
+    val label =
+      when {
+        spec is JsonPrimitive && spec.isString -> spec.content
+        obj != null ->
+          (obj["label"] as? JsonPrimitive)?.contentOrNull
+            ?: (obj["consentLabel"] as? JsonPrimitive)?.contentOrNull
+        else -> null
+      }
+    val scanArgs = LinkedHashMap<String, JsonElement>()
+    scanArgs["scan"] = JsonPrimitive(true)
+    obj?.get("allowHosts")?.let { scanArgs["allowHosts"] = it }
+    obj?.get("extraTrackerHosts")?.let { scanArgs["extraTrackerHosts"] = it }
+    val status = send("privacy", scanArgs, target)
+    if ((status["enabled"] as? JsonPrimitive)?.booleanOrNull != true) {
+      throw IllegalStateException(
+        "noTrackingBeforeConsent requires privacy auditing: launch with --privacy-canaries (or a privacy --state section)",
+      )
+    }
+    val violations = (status["preConsentViolations"] as? JsonArray).orEmpty()
+    if (violations.isNotEmpty()) {
+      val details =
+        violations.take(10).joinToString("; ") { el ->
+          val v = el as? JsonObject ?: return@joinToString el.toString()
+          val summary = (v["summary"] as? JsonPrimitive)?.contentOrNull
+          if (summary != null) {
+            summary
+          } else {
+            val sdk =
+              ((v["sdk"] as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull ?: "unknown"
+            val dest = (v["destination"] as? JsonPrimitive)?.contentOrNull ?: "unknown"
+            val detail = (v["detail"] as? JsonPrimitive)?.contentOrNull
+            if (detail != null) "$sdk -> $dest ($detail)" else "$sdk -> $dest"
+          }
+        }
+      throw IllegalStateException(
+        "noTrackingBeforeConsent failed (${violations.size} pre-consent violation(s)): $details",
+      )
+    }
+    if (!label.isNullOrEmpty()) {
+      tap(JsonPrimitive(label), target)
+      send(
+        "privacy",
+        mapOf("consentGranted" to JsonPrimitive(true), "consentLabel" to JsonPrimitive(label)),
+        target,
+      )
+    }
+    return status
+  }
+
   /** After an action: `wait until:still`, unless [settle] is `false`; a number is its most ms. */
   fun settle(settle: JsonElement?, target: Target, defaultMs: Long = SETTLE_MS) {
     val p = settle as? JsonPrimitive

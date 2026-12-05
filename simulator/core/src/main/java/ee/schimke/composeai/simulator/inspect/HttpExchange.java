@@ -47,6 +47,9 @@ public final class HttpExchange {
   /** Why the request body was not kept (one-shot, duplex, too big), or null. */
   public final String requestBodyOmitted;
 
+  /** Calling stack trace when privacy auditing is active; null otherwise. */
+  public final StackTraceElement[] callerStack;
+
   private State state = State.SENT;
   private String protocol;
   private int code;
@@ -70,7 +73,8 @@ public final class HttpExchange {
       String requestContentType,
       byte[] requestBody,
       long requestBodySize,
-      String requestBodyOmitted) {
+      String requestBodyOmitted,
+      StackTraceElement[] callerStack) {
     this.id = id;
     this.startedMillis = startedMillis;
     this.startedNanos = startedNanos;
@@ -81,6 +85,7 @@ public final class HttpExchange {
     this.requestBody = requestBody;
     this.requestBodySize = requestBodySize;
     this.requestBodyOmitted = requestBodyOmitted;
+    this.callerStack = callerStack;
   }
 
   synchronized void responded(
