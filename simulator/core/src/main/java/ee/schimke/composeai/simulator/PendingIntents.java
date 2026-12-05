@@ -30,11 +30,28 @@ final class PendingIntents {
    */
   static JSONObject send(
       PendingIntent pending, Intent fillIn, Navigator navigator, boolean accepted) {
+    return send(pending, null, fillIn, navigator, accepted);
+  }
+
+  /**
+   * As {@link #send(PendingIntent, Intent, Navigator)}, with [code] as a broadcast's result code,
+   * as {@code PendingIntent.send(code)} gives it.
+   */
+  static JSONObject send(PendingIntent pending, int code, Intent fillIn, Navigator navigator) {
+    return send(pending, code, fillIn, navigator, false);
+  }
+
+  private static JSONObject send(
+      PendingIntent pending,
+      Integer code,
+      Intent fillIn,
+      Navigator navigator,
+      boolean accepted) {
     // Another app's or process's, which this one holds (a notification action, an alarm's
     // operation), or an activity's pending result: sent as its creator sends it.
     if (!accepted && PendingIntentTokens.owns(pending)) {
       try {
-        PendingIntentTokens.send(pending, 0, fillIn);
+        PendingIntentTokens.send(pending, code == null ? 0 : code, fillIn);
       } catch (PendingIntent.CanceledException e) {
         throw new IllegalStateException("the PendingIntent was cancelled", e);
       }
@@ -61,7 +78,7 @@ final class PendingIntents {
       return json.put("kind", "activity").put("result", started).object();
     }
     if (shadow.isBroadcast()) {
-      return json.put("kind", "broadcast").put("result", navigator.broadcast(last)).object();
+      return json.put("kind", "broadcast").put("result", navigator.broadcast(last, code)).object();
     }
     if (shadow.isService() || shadow.isForegroundService()) {
       // One of the app's services that another of its processes runs (android:process), or

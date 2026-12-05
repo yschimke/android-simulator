@@ -165,6 +165,8 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowAsyncQueryHandler.class,
                 // strerror's messages (Os.strerror, ErrnoException): a native Robolectric nulls.
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowLinux.class,
+                // Text messages sent: their sent and delivery intents told (SmsMessages).
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowSmsManager.class,
                 // android.text.format.Time with java.time's zones: the platform has no tzdata.
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowTimeCalculator.class,
                 // TextureView with a texture its app can draw into (Rive's Canvas renderer), and

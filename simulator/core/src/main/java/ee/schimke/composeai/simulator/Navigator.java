@@ -2386,14 +2386,23 @@ public final class Navigator {
    * so it goes through the same delivery path (and {@code goAsync}) as a dynamic one.
    */
   JSONObject broadcast(Intent intent) {
+    return broadcast(intent, null);
+  }
+
+  /**
+   * As {@link #broadcast(Intent)}, with [resultCode] as the result code its receivers read ({@code
+   * getResultCode()}), as {@code PendingIntent.send(code)} gives one: an SMS's sent intent carries
+   * {@code RESULT_OK}. Null for none (0).
+   */
+  JSONObject broadcast(Intent intent, Integer resultCode) {
     // One the system sends on the app's behalf (an alarm's or a notification's PendingIntent),
     // naming the app: its receivers in the app's other processes get it there too.
     DeviceBroadcasts.toOwnProcesses(intent);
-    return deliver(intent);
+    return deliver(intent, resultCode);
   }
 
   /** {@link #broadcast}'s delivery to this process's own receivers alone. */
-  private JSONObject deliver(Intent intent) {
+  private JSONObject deliver(Intent intent, Integer resultCode) {
     Set<String> dynamic = new HashSet<>();
     JSONArray delivered = new JSONArray();
     for (ShadowApplication.Wrapper wrapper : shadowApp.getRegisteredReceivers()) {
@@ -2427,7 +2436,7 @@ public final class Navigator {
             ReflectionHelpers.callStaticMethod(
                 ShadowBroadcastPendingResult.class,
                 "create",
-                ClassParameter.from(int.class, 0),
+                ClassParameter.from(int.class, resultCode == null ? 0 : resultCode),
                 ClassParameter.from(String.class, null),
                 ClassParameter.from(Bundle.class, null),
                 ClassParameter.from(boolean.class, false));
@@ -2446,7 +2455,11 @@ public final class Navigator {
     }
     delivering.set(Boolean.TRUE);
     try {
-      app.sendBroadcast(intent);
+      if (resultCode == null) {
+        app.sendBroadcast(intent);
+      } else {
+        app.sendOrderedBroadcast(intent, null, null, null, resultCode, null, null);
+      }
     } finally {
       delivering.remove();
       // Robolectric collects the matching receivers when the broadcast is sent and delivers on the
@@ -2498,7 +2511,7 @@ public final class Navigator {
             () -> {
               try {
                 // Sent on to the app's other processes already (DeviceBroadcasts.send).
-                navigator.deliver(copy);
+                navigator.deliver(copy, null);
               } catch (RuntimeException e) {
                 navigator.protocol.event(
                     "error",
