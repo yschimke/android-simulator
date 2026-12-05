@@ -60,6 +60,12 @@ public final class SimulatorHooks {
     boolean isSpatialPanelRoot(android.view.View root);
 
     /**
+     * Refreshes cached spatial panel projections at the start of a {@link Hierarchy} traversal on
+     * display {@code displayId} so bounds always reflect the latest camera, poses, and visibility.
+     */
+    default void beginHierarchy(int displayId) {}
+
+    /**
      * Projects {@code rect} from {@code root}'s window coordinates into the composed display's
      * pixel coordinates. Returns {@code false} if the panel is hidden or outside the viewport.
      */
@@ -362,6 +368,11 @@ public final class SimulatorHooks {
   public static boolean isSpatialPanelRoot(android.view.View root) {
     SpatialDisplayHook h = spatialDisplayHook;
     return h != null && h.isSpatialPanelRoot(root);
+  }
+
+  public static void beginSpatialHierarchy(int displayId) {
+    SpatialDisplayHook h = spatialDisplayHook;
+    if (h != null) h.beginHierarchy(displayId);
   }
 
   public static boolean mapSpatialRootRect(android.view.View root, android.graphics.Rect rect) {

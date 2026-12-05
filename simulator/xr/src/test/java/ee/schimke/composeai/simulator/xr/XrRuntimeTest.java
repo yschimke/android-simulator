@@ -148,6 +148,20 @@ public class XrRuntimeTest {
     assertEquals(0.1f, worldPose.getTranslation().getY(), 1e-4f);
     assertEquals(-0.1f, worldPose.getTranslation().getZ(), 1e-4f);
 
+    // Scaling an ancestor scales child translations in ActivitySpace too.
+    row.setScale(new Vector3(2f, 2f, 2f), Space.PARENT);
+    Pose scaledWorldPose = panel.getPose(Space.ACTIVITY);
+    assertEquals(-0.6f, scaledWorldPose.getTranslation().getX(), 1e-4f);
+    assertEquals(0.1f, scaledWorldPose.getTranslation().getY(), 1e-4f);
+    assertEquals(0.0f, scaledWorldPose.getTranslation().getZ(), 1e-4f);
+    // Setting a world pose under a scaled parent round-trips cleanly.
+    panel.setPose(new Pose(new Vector3(0.8f, 0.3f, -0.4f), Quaternion.Identity), Space.ACTIVITY);
+    Pose roundTrip = panel.getPose(Space.ACTIVITY);
+    assertEquals(0.8f, roundTrip.getTranslation().getX(), 1e-4f);
+    assertEquals(0.3f, roundTrip.getTranslation().getY(), 1e-4f);
+    assertEquals(-0.4f, roundTrip.getTranslation().getZ(), 1e-4f);
+    row.setScale(new Vector3(1f, 1f, 1f), Space.PARENT);
+
     // Pixel -> local meter conversion: center pixel maps to (0, 0, 0).
     Vector3 center = panel.transformPixelCoordinatesToLocalPosition(new Vector2(420f, 320f));
     assertEquals(0f, center.getX(), 1e-4f);

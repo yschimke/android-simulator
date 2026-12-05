@@ -438,6 +438,7 @@ final class XrRuntimeProxies {
           return findProxyFor(rec.parent);
         case "setParent":
           rec.setParent(args != null && args.length > 0 ? resolveRecord(args[0]) : null);
+          core.markProjectionDirty();
           return null;
         case "getChildren":
           {
@@ -451,7 +452,10 @@ final class XrRuntimeProxies {
         case "addChild":
           if (args != null && args.length > 0 && args[0] != null) {
             XrCore.EntityRecord child = proxyToRecord.get(args[0]);
-            if (child != null) child.setParent(rec);
+            if (child != null) {
+              child.setParent(rec);
+              core.markProjectionDirty();
+            }
           }
           return null;
         case "addChildren":
@@ -460,6 +464,7 @@ final class XrRuntimeProxies {
               XrCore.EntityRecord child = proxyToRecord.get(item);
               if (child != null) child.setParent(rec);
             }
+            core.markProjectionDirty();
           }
           return null;
         case "getContentDescription":
@@ -471,6 +476,7 @@ final class XrRuntimeProxies {
         case "setHidden":
           if (args != null && args.length > 0 && args[0] instanceof Boolean) {
             rec.hidden = (Boolean) args[0];
+            core.markProjectionDirty();
           }
           return null;
         case "isHidden":
@@ -489,8 +495,16 @@ final class XrRuntimeProxies {
             if (space == 0 || rec.parent == null) {
               rec.localPose = pose;
             } else {
-              rec.localPose = rec.parent.worldPose().inverse().compose(pose);
+              XrMath.Pose3d inParent = rec.parent.worldPose().inverse().compose(pose);
+              XrMath.Vec3 ps = rec.parent.worldScale();
+              XrMath.Vec3 unscaledPos =
+                  new XrMath.Vec3(
+                      Math.abs(ps.x) > 1e-6f ? inParent.pos.x / ps.x : inParent.pos.x,
+                      Math.abs(ps.y) > 1e-6f ? inParent.pos.y / ps.y : inParent.pos.y,
+                      Math.abs(ps.z) > 1e-6f ? inParent.pos.z / ps.z : inParent.pos.z);
+              rec.localPose = new XrMath.Pose3d(unscaledPos, inParent.rot);
             }
+            core.markProjectionDirty();
             return null;
           }
         case "getScale":
@@ -502,6 +516,7 @@ final class XrRuntimeProxies {
         case "setScale":
           if (args != null && args.length > 0 && args[0] != null) {
             rec.localScale = fromXrVec3(args[0]);
+            core.markProjectionDirty();
           }
           return null;
         case "getAlpha":
@@ -512,6 +527,7 @@ final class XrRuntimeProxies {
         case "setAlpha":
           if (args != null && args.length > 0 && args[0] instanceof Number) {
             rec.localAlpha = ((Number) args[0]).floatValue();
+            core.markProjectionDirty();
           }
           return null;
         case "dispose":

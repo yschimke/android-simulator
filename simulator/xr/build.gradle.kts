@@ -3,7 +3,9 @@
 // a 3D perspective panel compositor with inverse-homography touch routing, simulated ARCore room
 // walls and persistent anchors, and the Android XR control panel.
 import java.util.Properties
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
   id("composeai.base-conventions")
@@ -129,13 +131,49 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.core)
   testImplementation(xrApiJars)
   testCompileOnly(files(androidJar))
-  testRuntimeOnly(files(androidJar))
 }
 
-tasks.withType<Test>().configureEach {
-  // Keep android.jar last so org.json resolves to libs.json.org rather than Android SDK stubs.
-  doFirst {
-    val (androidJars, rest) = classpath.files.partition { it.name == "android.jar" }
-    classpath = files(rest + androidJars)
+// Plain JVM tests proxy SceneRuntime/PerceptionRuntime (which reference Android types like
+// Activity/View/Bundle), while also using real org.json (`libs.json.org`). Strip `org/json/` from
+// a cached copy of `android.jar` so `org.json` never resolves to Android SDK stubs and the test
+// task stays fully Gradle configuration-cache compatible.
+@CacheableTask
+abstract class StripOrgJsonFromAndroidJar : DefaultTask() {
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val inputJar: RegularFileProperty
+
+  @get:OutputFile abstract val outputJar: RegularFileProperty
+
+  @TaskAction
+  fun strip() {
+    val out = outputJar.get().asFile
+    out.parentFile.mkdirs()
+    ZipFile(inputJar.get().asFile).use { zip ->
+      ZipOutputStream(out.outputStream().buffered()).use { zos ->
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+          val entry = entries.nextElement()
+          if (entry.name.startsWith("org/json/")) continue
+          zos.putNextEntry(ZipEntry(entry.name))
+          if (!entry.isDirectory) {
+            zip.getInputStream(entry).use { it.copyTo(zos) }
+          }
+          zos.closeEntry()
+        }
+      }
+    }
   }
+}
+
+val androidTestStubsJar =
+  tasks.register<StripOrgJsonFromAndroidJar>("stripOrgJsonFromAndroidJar") {
+    inputJar.fileProvider(androidJar)
+    outputJar.set(layout.buildDirectory.file("android-test-stubs/android-no-org-json.jar"))
+  }
+
+dependencies {
+  testRuntimeOnly(
+    files(androidTestStubsJar.flatMap { it.outputJar }).builtBy(androidTestStubsJar),
+  )
 }

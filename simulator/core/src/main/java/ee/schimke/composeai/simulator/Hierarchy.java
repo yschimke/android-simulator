@@ -135,6 +135,7 @@ final class Hierarchy {
   private List<Node> walk(Set<Object> hiddenWindowTokens, int displayId) {
     count = 0;
     boolean spatialActive = SimulatorHooks.spatialDisplayActive(displayId);
+    if (spatialActive) SimulatorHooks.beginSpatialHierarchy(displayId);
     List<Node> windows = new ArrayList<>();
     for (View root : WindowInspector.getGlobalWindowViews()) {
       if (!root.isShown()) continue;

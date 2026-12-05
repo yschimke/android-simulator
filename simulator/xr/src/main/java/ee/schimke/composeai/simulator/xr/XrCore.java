@@ -108,7 +108,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       }
     }
 
-    /** World pose in ActivitySpace, composing ancestors up to the root. */
+    /** World pose in ActivitySpace, composing ancestors (including scale) up to the root. */
     public XrMath.Pose3d worldPose() {
       if (boundAnchor != null && !boundAnchor.detached) {
         return boundAnchor.pose;
@@ -117,11 +117,12 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       EntityRecord cursor = parent;
       int guard = 0;
       while (cursor != null && guard++ < 64) {
+        XrMath.Pose3d scaled = new XrMath.Pose3d(result.pos.mul(cursor.localScale), result.rot);
         if (cursor.boundAnchor != null && !cursor.boundAnchor.detached) {
-          result = cursor.boundAnchor.pose.compose(result);
+          result = cursor.boundAnchor.pose.compose(scaled);
           break;
         }
-        result = cursor.localPose.compose(result);
+        result = cursor.localPose.compose(scaled);
         cursor = cursor.parent;
       }
       return result;
@@ -473,6 +474,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       // Returning to Home Space makes the main activity window visible again.
       mainPanel.hidden = false;
     }
+    markProjectionDirty();
     if (changed) {
       for (StateListener l : listeners) l.onSpaceChanged(nextFullSpace);
     }
@@ -525,6 +527,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
     record.heightMeters = heightMeters > 0f ? heightMeters : pxH / virtualPixelDensity;
     panels.add(record);
     attachPanelView(record);
+    markProjectionDirty();
     return record;
   }
 
@@ -535,6 +538,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
     record.widthMeters = widthPx / virtualPixelDensity;
     record.heightMeters = heightPx / virtualPixelDensity;
     updatePanelWindowLayout(record);
+    markProjectionDirty();
   }
 
   public void updatePanelSizeMeters(EntityRecord record, float widthMeters, float heightMeters) {
@@ -544,6 +548,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
     record.widthPx = Math.max(1, Math.round(widthMeters * virtualPixelDensity));
     record.heightPx = Math.max(1, Math.round(heightMeters * virtualPixelDensity));
     updatePanelWindowLayout(record);
+    markProjectionDirty();
   }
 
   public void disposeEntity(EntityRecord record) {
@@ -554,6 +559,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       panels.remove(record);
       detachPanelView(record);
     }
+    markProjectionDirty();
   }
 
   private void disposeAllPanels() {
@@ -752,6 +758,11 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
     cameraPitchDeg = DEFAULT_CAMERA_PITCH_DEG;
     cameraDistanceMeters = DEFAULT_CAMERA_DISTANCE_METERS;
     focusedPanel = "";
+    markProjectionDirty();
+  }
+
+  public void markProjectionDirty() {
+    compositor.invalidate();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -765,7 +776,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
   @Override
   public Bitmap capture(int displayId, int widthPx, int heightPx) {
     if (!isActive(displayId)) return null;
-    return compositor.capture(widthPx, heightPx);
+    return compositor.capture(displayId, widthPx, heightPx);
   }
 
   @Override
@@ -789,6 +800,13 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       if (v == root) return true;
     }
     return false;
+  }
+
+  @Override
+  public void beginHierarchy(int displayId) {
+    if (isActive(displayId)) {
+      compositor.refreshProjections();
+    }
   }
 
   @Override
@@ -849,6 +867,7 @@ public final class XrCore implements SimulatorHooks.SpatialDisplayHook {
       if (payload.has("roomGuides")) {
         showRoomGuides = payload.getBoolean("roomGuides");
       }
+      markProjectionDirty();
       if (payload.has("passthroughOpacity")) {
         setPassthroughOpacity((float) payload.getDouble("passthroughOpacity"));
       }

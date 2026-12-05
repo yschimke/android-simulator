@@ -13,8 +13,10 @@ import android.graphics.Shader;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import ee.schimke.composeai.simulator.Displays;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -79,14 +81,27 @@ final class XrCompositor {
   private int lastHeight = 1280;
   private View capturedGestureView;
   private Matrix capturedGestureInverse;
+  private boolean capturedGestureIsOverlay;
+  private volatile boolean projectionsDirty = true;
   private final Map<View, ProjectedPanel> lastByView = new HashMap<>();
 
   XrCompositor(XrCore core) {
     this.core = core;
   }
 
-  /** Renders the Full Space scene into a new {@code widthPx} × {@code heightPx} bitmap. */
-  Bitmap capture(int widthPx, int heightPx) {
+  /** Marks cached panel projections stale after camera, space, or entity mutations. */
+  void invalidate() {
+    projectionsDirty = true;
+  }
+
+  /** Recomputes cached panel projections against the latest camera, poses, and visibility. */
+  void refreshProjections() {
+    XrMath.OrbitCamera camera = buildCamera(lastWidth, lastHeight);
+    computePanels(camera, lastWidth, lastHeight);
+  }
+
+  /** Renders the Full Space scene and any overlay dialogs/popups into a new bitmap. */
+  Bitmap capture(int displayId, int widthPx, int heightPx) {
     lastWidth = Math.max(1, widthPx);
     lastHeight = Math.max(1, heightPx);
     Bitmap frame = Bitmap.createBitmap(lastWidth, lastHeight, Bitmap.Config.ARGB_8888);
@@ -112,13 +127,25 @@ final class XrCompositor {
       drawPanel(canvas, p, panelPaint, borderPaint, shadowPaint);
     }
 
-    drawHud(canvas, panels.size(), lastWidth, lastHeight);
+    // Draw non-panel overlays (Android Dialog, AlertDialog, PopupWindow, dropdowns) above 3D panels.
+    List<View> overlays = overlayWindowsTopFirst(displayId);
+    if (!overlays.isEmpty()) {
+      List<View> bottomToTop = new ArrayList<>(overlays);
+      Collections.reverse(bottomToTop);
+      Paint overlayPaint = new Paint();
+      for (View overlay : bottomToTop) {
+        drawOverlayWindow(canvas, overlay, overlayPaint);
+      }
+    }
+
+    drawHud(canvas, panels.size() + overlays.size(), lastWidth, lastHeight);
     return frame;
   }
 
   /**
-   * Routes a display-space {@link MotionEvent} through inverse homography to the front-most hit
-   * spatial panel (or the panel that captured {@code ACTION_DOWN} for the active gesture).
+   * Routes a display-space {@link MotionEvent} to any front-most overlay window ({@code Dialog} /
+   * {@code PopupWindow}) first, then through inverse homography to the front-most hit spatial
+   * panel (or the target that captured {@code ACTION_DOWN} for the active gesture).
    */
   boolean inject(MotionEvent event, int displayId) {
     int action = event.getActionMasked();
@@ -129,12 +156,43 @@ final class XrCompositor {
     if (!generic && action != MotionEvent.ACTION_DOWN && capturedGestureView != null) {
       View target = capturedGestureView;
       Matrix inv = capturedGestureInverse;
+      boolean wasOverlay = capturedGestureIsOverlay;
       if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
         capturedGestureView = null;
         capturedGestureInverse = null;
+        capturedGestureIsOverlay = false;
       }
-      if (inv != null && target.isAttachedToWindow()) {
-        return dispatchMapped(target, inv, event, false);
+      if (target.isAttachedToWindow()) {
+        if (wasOverlay) {
+          return dispatchToOverlay(target, event, false);
+        }
+        if (inv != null) {
+          return dispatchMapped(target, inv, event, false);
+        }
+      }
+    }
+
+    int idx = event.getActionIndex();
+    float sx = event.getX(idx);
+    float sy = event.getY(idx);
+
+    // Non-panel overlays (dialogs, popups) sit in front of spatial panels and take pointer input first.
+    List<View> overlays = overlayWindowsTopFirst(displayId);
+    for (View overlay : overlays) {
+      if (!isTouchableOverlay(overlay)) continue;
+      boolean modal = isTouchModalOverlay(overlay);
+      boolean inside = isInsideOverlay(overlay, sx, sy);
+      if (modal || inside) {
+        if (!generic && action == MotionEvent.ACTION_DOWN) {
+          capturedGestureView = overlay;
+          capturedGestureInverse = null;
+          capturedGestureIsOverlay = true;
+        }
+        return dispatchToOverlay(overlay, event, generic);
+      } else if (!generic
+          && action == MotionEvent.ACTION_DOWN
+          && hasOverlayFlag(overlay, WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)) {
+        dispatchOutsideOverlay(overlay, event);
       }
     }
 
@@ -143,9 +201,6 @@ final class XrCompositor {
     // Hit-test nearest first (smallest depth first).
     panels.sort(Comparator.comparingDouble((ProjectedPanel p) -> p.depth));
 
-    int idx = event.getActionIndex();
-    float sx = event.getX(idx);
-    float sy = event.getY(idx);
     float[] pt = new float[2];
     for (ProjectedPanel p : panels) {
       if (!p.invertible) continue;
@@ -156,6 +211,7 @@ final class XrCompositor {
         if (!generic && action == MotionEvent.ACTION_DOWN) {
           capturedGestureView = p.view;
           capturedGestureInverse = new Matrix(p.screenToLocal);
+          capturedGestureIsOverlay = false;
         }
         return dispatchMapped(p.view, p.screenToLocal, event, generic);
       }
@@ -163,18 +219,17 @@ final class XrCompositor {
     if (!generic && action == MotionEvent.ACTION_DOWN) {
       capturedGestureView = null;
       capturedGestureInverse = null;
+      capturedGestureIsOverlay = false;
     }
     return true;
   }
 
   /** Projects a {@link Rect} in {@code root}'s window coordinates into composed display pixels. */
   boolean mapRootRect(View root, Rect rect) {
-    ProjectedPanel projected = lastByView.get(root);
-    if (projected == null) {
-      XrMath.OrbitCamera camera = buildCamera(lastWidth, lastHeight);
-      computePanels(camera, lastWidth, lastHeight);
-      projected = lastByView.get(root);
+    if (projectionsDirty) {
+      refreshProjections();
     }
+    ProjectedPanel projected = lastByView.get(root);
     if (projected == null) return false;
     int[] loc = new int[2];
     root.getLocationOnScreen(loc);
@@ -192,6 +247,103 @@ final class XrCompositor {
         Math.round(mapped.right),
         Math.round(mapped.bottom));
     return true;
+  }
+
+  private List<View> overlayWindowsTopFirst(int displayId) {
+    List<View> windows;
+    try {
+      windows = Displays.windows(displayId);
+    } catch (Throwable ignored) {
+      return Collections.emptyList();
+    }
+    if (windows == null || windows.isEmpty()) return Collections.emptyList();
+    List<View> overlays = new ArrayList<>();
+    for (View view : windows) {
+      if (view == null
+          || view.getVisibility() != View.VISIBLE
+          || view.getWidth() <= 0
+          || view.getHeight() <= 0) {
+        continue;
+      }
+      if (core.isSpatialPanelRoot(view) || core.isHiddenMainRoot(view)) continue;
+      overlays.add(view);
+    }
+    return overlays;
+  }
+
+  private void drawOverlayWindow(Canvas canvas, View overlay, Paint paint) {
+    WindowManager.LayoutParams lp = overlayLayoutParams(overlay);
+    if (lp != null && (lp.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) {
+      float dim = Math.max(0f, Math.min(1f, lp.dimAmount));
+      if (dim > 0f) {
+        canvas.drawColor(Color.argb(Math.round(dim * 255f), 0, 0, 0));
+      }
+    }
+    int w = overlay.getWidth();
+    int h = overlay.getHeight();
+    if (w <= 0 || h <= 0) return;
+    int[] loc = new int[2];
+    overlay.getLocationOnScreen(loc);
+    Bitmap window = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+    try {
+      Displays.drawWindowView(overlay, window);
+      canvas.drawBitmap(window, loc[0], loc[1], paint);
+    } finally {
+      window.recycle();
+    }
+  }
+
+  private static WindowManager.LayoutParams overlayLayoutParams(View view) {
+    android.view.ViewGroup.LayoutParams lp = view.getLayoutParams();
+    return lp instanceof WindowManager.LayoutParams ? (WindowManager.LayoutParams) lp : null;
+  }
+
+  private static boolean hasOverlayFlag(View view, int flag) {
+    WindowManager.LayoutParams lp = overlayLayoutParams(view);
+    return lp != null && (lp.flags & flag) == flag;
+  }
+
+  private static boolean isTouchableOverlay(View view) {
+    return !hasOverlayFlag(view, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+  }
+
+  private static boolean isTouchModalOverlay(View view) {
+    return !hasOverlayFlag(view, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        && !hasOverlayFlag(view, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
+  }
+
+  private static boolean isInsideOverlay(View view, float sx, float sy) {
+    int[] loc = new int[2];
+    view.getLocationOnScreen(loc);
+    return sx >= loc[0]
+        && sx <= loc[0] + view.getWidth()
+        && sy >= loc[1]
+        && sy <= loc[1] + view.getHeight();
+  }
+
+  private static boolean dispatchToOverlay(View overlay, MotionEvent event, boolean generic) {
+    int[] loc = new int[2];
+    overlay.getLocationOnScreen(loc);
+    MotionEvent copy = MotionEvent.obtain(event);
+    try {
+      copy.offsetLocation(-loc[0], -loc[1]);
+      return generic ? overlay.dispatchGenericMotionEvent(copy) : overlay.dispatchTouchEvent(copy);
+    } finally {
+      copy.recycle();
+    }
+  }
+
+  private static void dispatchOutsideOverlay(View overlay, MotionEvent event) {
+    int[] loc = new int[2];
+    overlay.getLocationOnScreen(loc);
+    MotionEvent outside = MotionEvent.obtain(event);
+    try {
+      outside.setAction(MotionEvent.ACTION_OUTSIDE);
+      outside.offsetLocation(-loc[0], -loc[1]);
+      overlay.dispatchTouchEvent(outside);
+    } finally {
+      outside.recycle();
+    }
   }
 
   private boolean dispatchMapped(View target, Matrix screenToLocal, MotionEvent event, boolean generic) {
@@ -296,6 +448,7 @@ final class XrCompositor {
 
     lastByView.clear();
     lastByView.putAll(byView);
+    projectionsDirty = false;
     return result;
   }
 
