@@ -334,6 +334,9 @@ object ScenarioRunner {
           phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
         }
         step["waitFor"]?.let { lastCommandResult = phone.waitFor(it, target, eventsBefore) }
+        step["noTrackingBeforeConsent"]?.let {
+          lastCommandResult = phone.noTrackingBeforeConsent(it, target)
+        }
 
         // Optional wall-clock sleep (`sleep: 1500` or `wait: { ms: 250, wallMs: 1500 }`) so real
         // background threads such as Dispatchers.IO complete before pumping the main looper.
@@ -974,7 +977,8 @@ object ScenarioRunner {
     jsonSubsetMatches(actual, subset)
 
   /** A step's keys that are not its command's arguments. */
-  private val STEP_KEYS = setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor")
+  private val STEP_KEYS =
+    setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor", "noTrackingBeforeConsent")
 
   private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 

@@ -148,6 +148,11 @@ class AndroidSimulatorCommand(
       CheckCommand(commandLine.drop(1)).run()
       return
     }
+    // `android-simulator privacy <apk>`: privacy and Data Safety audit with canary egress scan.
+    if (commandLine.firstOrNull() == "privacy") {
+      PrivacyCommand(commandLine.drop(1)).run()
+      return
+    }
     // `android-simulator open <apk>`: what a file manager's "Open with" runs. A watch face opens
     // as a desk clock, anything else as a desktop app.
     if (args.firstOrNull() == "open") {
@@ -1275,10 +1280,11 @@ class AndroidSimulatorCommand(
         showAgent = "--hide-agent" !in args,
         findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
         findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
+        privacyCanaries = "--privacy-canaries" in args,
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
-            "--inspect-network" in args -> NetworkInspection.RECORD
+            "--inspect-network" in args || "--privacy-canaries" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
         pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
@@ -2804,6 +2810,8 @@ class AndroidSimulatorCommand(
     val findings: String? = null,
     /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
     val findingsIgnore: String? = null,
+    /** Seed marked canary data and enable privacy/egress auditing (`--privacy-canaries`). */
+    val privacyCanaries: Boolean = false,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
@@ -3612,6 +3620,7 @@ class AndroidSimulatorCommand(
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
+      if (options.privacyCanaries) properties["composeai.simulator.privacyCanaries"] = "true"
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -3845,6 +3854,10 @@ class AndroidSimulatorCommand(
                               `findings` events, and the `findings` command, list them.
         --findings-ignore <sel>
                               Rules to leave off, as for --findings (e.g. a11y.contrast).
+        --privacy-canaries    Seed marked fake canary data (email, name, phone, location, contacts,
+                              Android ID, Advertising ID, IMEI, clipboard, shared file), record
+                              sensitive API reads with calling stacks, and scan HTTP/SDK/file/log/
+                              intent egress per SDK (`privacy` events and the `privacy` command).
         --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.

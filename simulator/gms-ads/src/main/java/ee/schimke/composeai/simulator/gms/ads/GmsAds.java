@@ -65,6 +65,13 @@ public final class GmsAds {
     this.main = main;
     // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
     baseline.apply(this::handle);
+    ee.schimke.composeai.simulator.SimulatorHooks.addPrivacyCanaryListener(
+        (email, displayName, advertisingId) -> {
+          if (advertisingId != null && !advertisingId.isEmpty()) {
+            this.adId = advertisingId;
+            this.limitAdTrackingEnabled = false;
+          }
+        });
   }
 
   /** This engine's {@code --state} section; a {@code clear} returns to it. */
@@ -176,6 +183,11 @@ public final class GmsAds {
   }
 
   public Object getAdvertisingIdInfo(ClassLoader loader) throws Exception {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "AdvertisingIdClient.getAdvertisingIdInfo",
+        "advertising_id",
+        "Device or other IDs",
+        null);
     int status = PlayServices.status(0);
     if (status != PlayServices.SUCCESS) {
       throw playServicesUnavailableException(loader, status);
@@ -213,6 +225,12 @@ public final class GmsAds {
    */
   public void initialize(Context context, Object listener) {
     initialized = true;
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordSdkTelemetry(
+        "com.google.android.gms.ads",
+        "googleads.g.doubleclick.net",
+        "ads",
+        "MobileAds.initialize",
+        effectiveAdId());
     ClassLoader loader = resolveClassLoader(context, listener);
     lastLoader = loader;
     if (listener == null) return;

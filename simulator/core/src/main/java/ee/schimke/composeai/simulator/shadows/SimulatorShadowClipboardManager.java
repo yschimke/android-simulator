@@ -19,7 +19,10 @@ public class SimulatorShadowClipboardManager extends ShadowClipboardManager {
   @Implementation
   @Override
   protected ClipData getPrimaryClip() {
-    return AppFocus.clipboardHidden() ? null : super.getPrimaryClip();
+    if (AppFocus.clipboardHidden()) return null;
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "ClipboardManager.getPrimaryClip", "clipboard", "Personal info", null);
+    return super.getPrimaryClip();
   }
 
   @Implementation

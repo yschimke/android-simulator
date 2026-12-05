@@ -56,6 +56,30 @@ public class SimulatorShadowSettings {
       DeviceSettings.changing("secure", name, value);
       return ShadowSettings.ShadowSecure.putStringForUser(cr, name, value, userHandle);
     }
+
+    @Implementation
+    protected static String getString(ContentResolver cr, String name) {
+      if (Settings.Secure.ANDROID_ID.equals(name)) {
+        ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+            "Settings.Secure.getString(ANDROID_ID)",
+            "device_id",
+            "Device or other IDs",
+            Settings.Secure.ANDROID_ID);
+      }
+      return ShadowSettings.ShadowSecure.getString(cr, name);
+    }
+
+    @Implementation
+    protected static String getStringForUser(ContentResolver cr, String name, int userHandle) {
+      if (Settings.Secure.ANDROID_ID.equals(name)) {
+        ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+            "Settings.Secure.getString(ANDROID_ID)",
+            "device_id",
+            "Device or other IDs",
+            Settings.Secure.ANDROID_ID);
+      }
+      return ShadowSettings.ShadowSecure.getStringForUser(cr, name, userHandle);
+    }
   }
 
   @Implements(value = Settings.Global.class)

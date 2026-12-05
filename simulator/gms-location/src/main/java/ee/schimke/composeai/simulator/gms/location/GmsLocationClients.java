@@ -128,6 +128,8 @@ public final class GmsLocationClients {
       switch (name) {
         case "getLastLocation":
           {
+            ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+                "FusedLocationProviderClient.getLastLocation", "location", "Location", "fused");
             Location cached = engine.effectiveLastLocation();
             if (cached != null && args.length > 0 && !isFreshEnough(cached, args[0])) {
               return ok(null);
@@ -135,10 +137,14 @@ public final class GmsLocationClients {
             return ok(cached);
           }
         case "getCurrentLocation":
+          ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+              "FusedLocationProviderClient.getCurrentLocation", "location", "Location", "fused");
           return handleGetCurrentLocation(args);
         case "getLocationAvailability":
           return ok(GmsLocation.createLocationAvailability(loader, engine.isLocationAvailable()));
         case "requestLocationUpdates":
+          ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+              "FusedLocationProviderClient.requestLocationUpdates", "location", "Location", "fused");
           return handleRequestUpdates(args);
         case "removeLocationUpdates":
           return handleRemoveUpdates(args);
