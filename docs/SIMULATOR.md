@@ -3631,6 +3631,29 @@ The `desktop` command does the same: `screenshot: true` answers the PNG's path a
 `samples/desktop` is an app with one row for each of these, and the check that drives it with
 real desktop input.
 
+### The 3D device view
+
+**3D device** in the View menu (⌘/Ctrl+3) shows the device's body in perspective, three-quarters
+on, with the app's live frame on its screen. Drag beside the body to turn it and use the wheel
+there to zoom; **Face the screen** (⌘/Ctrl+0) turns it square on. A press, drag or wheel on the
+drawn screen goes to the app where it lands on the device, at any angle. Resizing the window
+resizes the picture, not the device, and **Rotate** turns the device inside it. The `desktop`
+command answers `view` (`flat` or `3d`), and in 3D the `orbit`, the `body` and where its numbers
+came from (`bodySource`).
+
+A body is drawn from published dimensions: the screen size the device's frame stands for picks the
+table's row (a Pixel 9 for 1080 × 2424), and any other size gets a generic body built round its
+screen. Nothing on it is a vendor asset. The bodies and their table are ported from
+[simee](https://github.com/kaeawc/simee) (MIT; `simulator/device-body/NOTICE`).
+
+Filament draws it: the host build of filament-jni the simulator gives apps that use Filament
+(`host-natives/filament`), fetched on first use like an app's, and Filament's own Java classes from
+the distribution's `lib-filament/`, loaded apart from the CLI's classes. It needs EGL with OpenGL
+ES 3 (Mesa's, or a GPU vendor's) on Linux; on macOS the build carries ANGLE. Without them the
+menu item says why and the window stays flat. To look at every body,
+`./gradlew :simulator-device-filament:renderBodies -PfilamentJniDir=<dir>` renders the table into
+`simulator/device-filament/build/device-bodies`.
+
 ### Installing an app
 
 `desktop install` makes an APK an app of the desktop, for the current user and without root: an

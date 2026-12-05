@@ -1,0 +1,16 @@
+// The device's display: its frame, unlit (it gives off its own light), as the window shows it.
+material {
+    name : DeviceScreen,
+    shadingModel : unlit,
+    requires : [ uv0 ],
+    parameters : [
+        { type : sampler2d, name : frame }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(texture(materialParams_frame, getUV0()).rgb, 1.0);
+    }
+}

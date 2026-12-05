@@ -160,6 +160,11 @@ internal interface ShellWindow {
  * The Device menu takes a screenshot (saved, or copied to the clipboard), records the screen
  * ([ScreenRecording]) and changes the device's dark theme and font size; a rotation swaps the
  * window's width and height, which resizes the device as dragging would.
+ *
+ * The View menu's 3D device ([DeviceView3D]) shows the device's body in perspective with the frame
+ * on its screen. There, dragging beside the body orbits it and the wheel zooms, a press on the
+ * drawn screen is a touch where it lands on the device, and resizing the window resizes the
+ * picture, not the device.
  */
 internal class DesktopWindow(
   private val frames: File,
@@ -199,6 +204,17 @@ internal class DesktopWindow(
     get() = !glasses
 
   private val strokes = GlassesInput.Throttle()
+
+  private val threeDItem = javax.swing.JCheckBoxMenuItem("3D device")
+  private val view3d =
+    DeviceView3D(
+      panel,
+      scale = { scale },
+      frame = { copier ->
+        synchronized(lock) { (pending ?: shown)?.let { copier(it.image) to frameVersion } }
+      },
+      notice = ::notice,
+    )
 
   /** The device's density for this screen: 160 dpi a window point. */
   override val dpi: Int
@@ -284,6 +300,7 @@ internal class DesktopWindow(
 
   override fun close() {
     closed = true
+    view3d.stop()
     stopRecording()
     controlPanels.close()
     logcat.close()
@@ -332,6 +349,8 @@ internal class DesktopWindow(
   }
 
   override fun stats() = stats.snapshot()
+
+  override fun describe(): Map<String, Any> = view3d.describe()
 
   private val noticeTimer =
     Timer(NOTICE_MS) { status.text = if (showStats) stats.line() else " " }
@@ -423,6 +442,13 @@ internal class DesktopWindow(
   }
 
   private fun rotate() {
+    if (view3d.on) {
+      // The window keeps its size: the device turns inside the 3D view.
+      val image = synchronized(lock) { (pending ?: shown)?.image } ?: return
+      val s = scale
+      input.resize((image.height / s).roundToInt(), (image.width / s).roundToInt(), dpi)
+      return
+    }
     val size = panel.size
     if (size.width > 0 && size.height > 0) resizePanel(size.height, size.width)
   }
@@ -511,6 +537,28 @@ internal class DesktopWindow(
               addActionListener { logcat.toggle() }
             },
           )
+          if (!glasses) {
+            addSeparator()
+            add(
+              threeDItem.apply {
+                accelerator = shortcut(KeyEvent.VK_3, shift = false)
+                toolTipText = "The device's body in perspective; drag beside it to turn it"
+                addActionListener { toggle3d(isSelected) }
+              },
+            )
+            add(
+              javax.swing.JMenuItem("Face the screen").apply {
+                accelerator = shortcut(KeyEvent.VK_0, shift = false)
+                addActionListener { view3d.reset(front = true) }
+              },
+            )
+            add(
+              javax.swing.JMenuItem("Three-quarter view").apply {
+                addActionListener { view3d.reset() }
+              },
+            )
+            addSeparator()
+          }
           add(
             javax.swing.JCheckBoxMenuItem("Frame stats").apply {
               addActionListener {
@@ -530,6 +578,17 @@ internal class DesktopWindow(
   private val spare = ArrayDeque<BufferedImage>()
   private var pending: FrameReader.Frame? = null
   private var shown: FrameReader.Frame? = null
+  /** Counts the frames read, so the 3D view uploads a frame to its screen once. */
+  private var frameVersion = 0L
+
+  private fun toggle3d(on: Boolean) {
+    if (on) {
+      if (!view3d.start()) threeDItem.isSelected = false
+    } else {
+      view3d.stop()
+    }
+    panel.repaint()
+  }
 
   private fun pollFrames() {
     FrameReader(frames).use { reader ->
@@ -549,7 +608,9 @@ internal class DesktopWindow(
         synchronized(lock) {
           pending?.let { spare.addLast(it.image) }
           pending = next
+          frameVersion++
         }
+        view3d.request()
         panel.repaint()
       }
     }
@@ -568,9 +629,17 @@ internal class DesktopWindow(
         }
       g.color = background
       g.fillRect(0, 0, width, height)
-      if (current == null) return
       val g2 = g as Graphics2D
       val s = scale
+      if (view3d.on) {
+        view3d.image()?.let {
+          g2.drawImage(it, 0, 0, (it.width / s).roundToInt(), (it.height / s).roundToInt(), null)
+        }
+        current?.let(stats::painted)
+        if (showStats && !noticeTimer.isRunning) status.text = stats.line()
+        return
+      }
+      if (current == null) return
       val w = current.image.width / s
       val h = current.image.height / s
       if (s != 1.0) {
@@ -590,35 +659,60 @@ internal class DesktopWindow(
   private fun devicePoint(e: MouseEvent): Pair<Int, Int> =
     (e.x * scale).roundToInt() to (e.y * scale).roundToInt()
 
+  /** Where [e] lands on the device: on the flat frame, or cast onto the 3D view's screen. */
+  private fun landing(e: MouseEvent): Pair<Int, Int>? =
+    if (view3d.on) view3d.devicePoint(e.x, e.y) else devicePoint(e)
+
   private fun installInput() {
     val mouse =
       object : MouseAdapter() {
         var down = false
+        /** The 3D view's: the drag turns the body, and where it last was. */
+        var orbiting = false
+        var lastX = 0
+        var lastY = 0
+        /** The last point a touch reached on the device: a 3D drag off the screen stays there. */
+        var last: Pair<Int, Int> = 0 to 0
 
         override fun mousePressed(e: MouseEvent) {
           panel.requestFocusInWindow()
-          val (x, y) = devicePoint(e)
+          val point = landing(e)
           when (e.button) {
             MouseEvent.BUTTON1 -> {
+              if (point == null) {
+                orbiting = view3d.on
+                lastX = e.x
+                lastY = e.y
+                return
+              }
               down = true
-              input.touch("down", x, y)
+              last = point
+              input.touch("down", point.first, point.second)
             }
-            MouseEvent.BUTTON3 -> input.longPress(x, y)
+            MouseEvent.BUTTON3 -> point?.let { input.longPress(it.first, it.second) }
             // The mouse's back button.
             4 -> input.key(KeyMapping.Key("BACK"))
           }
         }
 
         override fun mouseDragged(e: MouseEvent) {
+          if (orbiting) {
+            view3d.turn(e.x - lastX, e.y - lastY)
+            lastX = e.x
+            lastY = e.y
+            return
+          }
           if (!down) return
-          val (x, y) = devicePoint(e)
+          val (x, y) = (landing(e) ?: last).also { last = it }
           input.touch("move", x, y)
         }
 
         override fun mouseReleased(e: MouseEvent) {
-          if (e.button != MouseEvent.BUTTON1 || !down) return
+          if (e.button != MouseEvent.BUTTON1) return
+          orbiting = false
+          if (!down) return
           down = false
-          val (x, y) = devicePoint(e)
+          val (x, y) = landing(e) ?: last
           input.touch("up", x, y)
         }
 
@@ -628,7 +722,13 @@ internal class DesktopWindow(
             if (strokes.pass()) input.touchpad(gesture)
             return
           }
-          val (x, y) = devicePoint(e)
+          // Beside the 3D view's screen, the wheel zooms.
+          val (x, y) =
+            landing(e)
+              ?: run {
+                view3d.zoom(-e.preciseWheelRotation)
+                return
+              }
           // AWT's positive rotation scrolls down; Android's positive VSCROLL scrolls up.
           val notches = -e.preciseWheelRotation
           if (e.isShiftDown) input.scroll(x, y, 0.0, notches) else input.scroll(x, y, notches, 0.0)
@@ -677,7 +777,8 @@ internal class DesktopWindow(
     panel.addComponentListener(
       object : ComponentAdapter() {
         override fun componentResized(e: ComponentEvent) {
-          if (panel.isShowing) debounce.restart()
+          // In 3D the picture follows the window; the device keeps its size.
+          if (view3d.on) view3d.request() else if (panel.isShowing) debounce.restart()
         }
       },
     )
