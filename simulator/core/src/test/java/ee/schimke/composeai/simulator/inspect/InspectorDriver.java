@@ -36,7 +36,13 @@ public final class InspectorDriver {
 
   public static void clear() {
     HttpInspector.clear();
+    HttpReplay.reset();
+    HttpReplay.setMissListener(null);
     appInterceptorRuns[0] = 0;
+  }
+
+  public static void setMissListener(java.util.function.Consumer<String> listener) {
+    HttpReplay.setMissListener(listener);
   }
 
   public static int appInterceptorRuns() {
@@ -48,9 +54,20 @@ public final class InspectorDriver {
     return client.networkInterceptors().size();
   }
 
+  public static int clientInterceptors() {
+    return client.interceptors().size();
+  }
+
   public static String get(String url) throws Exception {
     try (Response r = client.newCall(new Request.Builder().url(url).build()).execute()) {
       return r.body().string();
+    }
+  }
+
+  public static String getStatusAndBody(String url) throws Exception {
+    try (Response r = client.newCall(new Request.Builder().url(url).build()).execute()) {
+      String cookie = r.header("Set-Cookie");
+      return r.code() + "|" + (cookie == null ? "" : cookie) + "|" + r.body().string();
     }
   }
 

@@ -69,6 +69,10 @@ public final class Session {
   private final Logcat logcat;
   /** Runtime findings ({@code --findings}): off until a rule is turned on. */
   private final FindingWatch findings;
+  /** Simulated screen reader ({@code --screen-reader} / {@code screenReader} command). */
+  private final ScreenReader screenReader;
+  /** Keyboard and D-pad focus traversal and auditing ({@code focus} command). */
+  private final KeyboardFocus keyboardFocus = new KeyboardFocus();
   private final AppFiles files;
   private final DeviceDisplay display;
   private final DeviceState state;
@@ -270,6 +274,7 @@ public final class Session {
               if (shot == null) throw new IllegalStateException("nothing on screen");
               return shot;
             });
+    this.screenReader = new ScreenReader(app, protocol);
     this.files = new AppFiles(app);
     this.state = new DeviceState(app, navigator);
     // Control panels (location, Health Services, plugins') are this session's: start empty.
@@ -351,6 +356,14 @@ public final class Session {
             protocol.event("http", HttpInspector.summary(exchange));
           }
         });
+    ee.schimke.composeai.simulator.inspect.HttpReplay.setMissListener(
+        message ->
+            protocol.event(
+                "error",
+                new Protocol.Json()
+                    .put("source", "networkReplay")
+                    .put("message", message)
+                    .object()));
     this.background = new BackgroundWork(app, protocol, navigator);
     this.clock = DeviceClock.ensure(app);
     this.clock.attachSession(
@@ -1129,6 +1142,11 @@ public final class Session {
         return VirtualCamera.command(c);
       case "accessibility":
         return accessibilityDump();
+      case "screenReader":
+        return screenReader.command(c, navigator.hiddenWindowTokens(), displays.target(c));
+      case "focus":
+        return keyboardFocus.command(
+            c, displays.target(c), org.robolectric.shadows.ShadowLooper::idleMainLooper);
       case "pick":
         return pickers.command(c);
       case "browser":

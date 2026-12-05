@@ -38,6 +38,10 @@ import ee.schimke.composeai.simulator.launch.sandbox.SandboxProxy
 import ee.schimke.composeai.simulator.scenario.BROWSER_DEVICE
 import ee.schimke.composeai.simulator.scenario.BROWSER_HOST
 import ee.schimke.composeai.simulator.scenario.BROWSER_NONE
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_KEYBOARD
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SCREEN_READER
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
+import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
@@ -230,6 +234,17 @@ class AndroidSimulatorCommand(
     // a matrix cell's locale and theme before its own steps.
     val scenarioBrowser =
       browserMode(args.flagValue("--browser"), desktop = false, unattended = true)
+    val scenarioInputMode =
+      when (val mode = args.flagValue("--input-mode")?.lowercase() ?: INPUT_MODE_TOUCH) {
+        INPUT_MODE_TOUCH,
+        INPUT_MODE_SCREEN_READER,
+        INPUT_MODE_KEYBOARD,
+        INPUT_MODE_SWITCH -> mode
+        else ->
+          fail(
+            "--input-mode must be touch, screen-reader, keyboard, or switch (got '$mode')",
+          )
+      }
     val scenarioPrologue = matrixCell?.let(ScenarioMatrix::prologue).orEmpty()
     val scenarioStoreLocale = matrixCell?.values?.get("locale") ?: "en-US"
     val scenarioStoreDevice =
@@ -1277,11 +1292,32 @@ class AndroidSimulatorCommand(
         showAgent = "--hide-agent" !in args,
         findings = args.flagValuesAll("--findings").joinToString(",").ifEmpty { null },
         findingsIgnore = args.flagValuesAll("--findings-ignore").joinToString(",").ifEmpty { null },
+        screenReader =
+          "--screen-reader" in args ||
+            scenarioInputMode == INPUT_MODE_SCREEN_READER ||
+            scenarioInputMode == INPUT_MODE_SWITCH,
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
             "--inspect-network" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
+          },
+        networkReplay =
+          args.flagValue("--network-replay")?.let { raw ->
+            if ("--no-inspect-network" in args) {
+              fail("--network-replay cannot be used with --no-inspect-network")
+            }
+            val file = File(raw).absoluteFile.normalize()
+            if (!file.isFile) fail("no such --network-replay HAR file: $raw")
+            file.path
+          },
+        networkReplayMiss =
+          args.flagValue("--network-replay-miss")?.let { raw ->
+            val mode = raw.trim().lowercase()
+            if (mode !in setOf("fail", "pass", "error")) {
+              fail("unknown --network-replay-miss $raw (fail, pass, error)")
+            }
+            mode
           },
         pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
         displays = args.flagValuesAll("--display"),
@@ -1960,6 +1996,7 @@ class AndroidSimulatorCommand(
             expectedDevices = 1,
             verbose = verbose,
             browserMode = scenarioBrowser,
+            inputMode = scenarioInputMode,
             prologue = scenarioPrologue,
             storeLocale = scenarioStoreLocale,
             storeDevice = scenarioStoreDevice,
@@ -2031,6 +2068,7 @@ class AndroidSimulatorCommand(
             expectedDevices = topology.count { !it.lazy },
             verbose = verbose,
             browserMode = scenarioBrowser,
+            inputMode = scenarioInputMode,
             prologue = scenarioPrologue,
             deviceAliases = { topologyAliases.get() },
             storeLocale = scenarioStoreLocale,
@@ -2126,6 +2164,7 @@ class AndroidSimulatorCommand(
           expectedDevices = 1,
           verbose = verbose,
           browserMode = scenarioBrowser,
+          inputMode = scenarioInputMode,
           prologue = scenarioPrologue,
           storeLocale = scenarioStoreLocale,
           storeDevice = scenarioStoreDevice,
@@ -2860,8 +2899,14 @@ class AndroidSimulatorCommand(
     val findings: String? = null,
     /** Findings rules to leave off even when [findings] selects them (`--findings-ignore`). */
     val findingsIgnore: String? = null,
+    /** Start with the simulated screen reader enabled (`--screen-reader`). */
+    val screenReader: Boolean = false,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
+    /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
+    val networkReplay: String? = null,
+    /** What an unmatched request does in replay mode: `fail`, `pass`, or `error`. */
+    val networkReplayMiss: String? = null,
     /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
     val pcap: String? = null,
     /** Set for each simulator of `--pair`: the hub both connect to. */
@@ -3668,11 +3713,14 @@ class AndroidSimulatorCommand(
       if (!options.showAgent) properties["composeai.simulator.showAgent"] = "false"
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
+      if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
         NetworkInspection.READY -> {}
       }
+      options.networkReplay?.let { properties["composeai.simulator.networkReplay"] = it }
+      options.networkReplayMiss?.let { properties["composeai.simulator.networkReplayMiss"] = it }
       options.pcap?.let { properties["composeai.simulator.pcap"] = it }
       if (options.launcher) properties["composeai.simulator.launcher"] = "true"
       if (options.globalStatusBar) properties["composeai.simulator.globalStatusBar"] = "true"
@@ -3901,10 +3949,22 @@ class AndroidSimulatorCommand(
                               `findings` events, and the `findings` command, list them.
         --findings-ignore <sel>
                               Rules to leave off, as for --findings (e.g. a11y.contrast).
+        --screen-reader       Start with the simulated screen reader enabled (TalkBack-style
+                              linear traversal, announcements, accessibility actions only).
+        --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
+                              screen-reader (linear traversal + ACTION_CLICK), keyboard
+                              (Tab focus + Enter/Space), or switch (actionable scanning).
         --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --network-replay <file.har>
+                              Replay matching OkHttp 5 requests from a HAR 1.2 recording
+                              without hitting the network (works with --network offline).
+        --network-replay-miss <mode>
+                              What an unmatched request does under --network-replay: fail
+                              (default, fails the call and emits an `error` event), pass
+                              (hits the real network) or error (emits `error` and passes).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax

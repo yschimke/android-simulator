@@ -557,6 +557,37 @@ class Simulator:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         return self.cmd("http", har=path, redact=redact, **_device(device))["har"]
 
+    def replay_network(
+        self,
+        har: str | None,
+        *,
+        miss: str | None = None,
+        ignore_query_params: list[str] | None = None,
+        match_body: bool | None = None,
+        device: str | None = None,
+    ) -> Any:
+        """Loads a HAR 1.2 file for OkHttp 5 replay, or stops replay when [har] is None."""
+        args: dict[str, Any] = {}
+        if har is None:
+            args["replay"] = None
+        else:
+            args["replay"] = os.path.abspath(har)
+        if miss is not None:
+            args["replayMiss"] = miss
+        if ignore_query_params is not None:
+            args["ignoreQueryParams"] = list(ignore_query_params)
+        if match_body is not None:
+            args["matchBody"] = match_body
+        return self.cmd("http", **args, **_device(device))
+
+    def set_network_routes(self, routes: list[dict[str, Any]], device: str | None = None) -> Any:
+        """Sets per-route HTTP mock/fault-injection rules (replaces existing routes)."""
+        return self.cmd("http", routes=routes, **_device(device))
+
+    def clear_network_routes(self, device: str | None = None) -> Any:
+        """Clears all per-route HTTP mock/fault-injection rules."""
+        return self.cmd("http", clearRoutes=True, **_device(device))
+
     def activity(self, device: str | None = None, display: int | None = None) -> str | None:
         """The activity on top of [display]."""
         return self.info(device, display).get("activity")

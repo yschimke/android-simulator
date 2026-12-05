@@ -37,13 +37,7 @@ internal class CheckCommand(private val args: List<String>) {
       args.flagValue("--only")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet()
     runCatching { CommonChecks.requireKnown(only) }.onFailure { fail(it.message.orEmpty()) }
     val maxLabels = args.flagValue("--max-labels")?.toIntOrNull() ?: 8
-    val locales =
-      args
-        .flagValue("--locales")
-        ?.split(',')
-        ?.map { it.trim() }
-        ?.filter { it.isNotEmpty() }
-        ?.takeIf { it.isNotEmpty() } ?: CommonChecks.DEFAULT_LOCALES
+    val locales = resolveLocales(args.flagValue("--locales"), only)
     val allowUntranslated =
       args
         .flagValue("--allow-untranslated")
@@ -103,6 +97,19 @@ internal class CheckCommand(private val args: List<String>) {
         }
       }
 
+    /**
+     * Locales for `localization`: explicit `--locales`, else [CommonChecks.DEFAULT_LOCALES] when
+     * `--only` asks for `localization`, else empty (opt-in, like `--findings`, so unconfigured
+     * `check` runs do not fail on user data or sample strings).
+     */
+    internal fun resolveLocales(flagValue: String?, only: Set<String>?): List<String> =
+      flagValue
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() }
+        ?: if (only != null && "localization" in only) CommonChecks.DEFAULT_LOCALES else emptyList()
+
     val USAGE =
       """
       android-simulator check <app.apk> [--out <dir>] [--only <check,…>] [--locales <locale,…>] [--allow-untranslated <str,…>] [--junit <file>] [--max-labels <n>] [launch options]
@@ -113,8 +120,8 @@ internal class CheckCommand(private val args: List<String>) {
       check-results.xml (JUnit) to --out (default build/simulator-check) and exits 1 when a check
       fails. Launch options (--state, --form-factor, --browser, …) apply to the app's launch.
 
-      --locales sets the locales checked by `localization` (default: en-XA,ar-XB on-the-fly
-      pseudolocales; accepts any BCP-47 tag such as de-DE, ja-JP, ar-SA).
+      `localization` is opt-in: pass `--locales <locale,…>` (e.g. en-XA,ar-XB,de-DE) or
+      `--only localization` (defaults to on-the-fly pseudolocales en-XA,ar-XB).
 
       With --findings <rules> (all, a group such as a11y or wear, or rule ids), each step's screen is
       also judged by those rules, and every rule is a result of its own (findings:<rule id>), failed

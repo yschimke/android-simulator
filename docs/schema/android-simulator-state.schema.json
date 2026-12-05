@@ -30,6 +30,8 @@
         "launcher": { "type": "boolean" },
         "formFactor": { "type": "string" },
         "network": { "type": "string" },
+        "networkReplay": { "type": "string", "description": "Path to a HAR 1.2 recording to replay from launch." },
+        "networkReplayMiss": { "enum": ["fail", "pass", "error"], "description": "What an unmatched request does under networkReplay." },
         "image": { "type": "string" },
         "firebaseEmulator": { "type": "string" },
         "firebaseProject": { "type": "string" },
@@ -213,6 +215,72 @@
         { "type": "array", "items": { "$ref": "#/$defs/batteryEntry" } }
       ]
     },
+    "networkRoute": {
+      "type": "object",
+      "properties": {
+        "match": {
+          "type": "object",
+          "properties": {
+            "method": { "type": "string" },
+            "url": { "type": "string" },
+            "host": { "type": "string" },
+            "path": { "type": "string" },
+            "bodyContains": { "type": "string" },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "times": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "respond": {
+          "type": "object",
+          "properties": {
+            "status": { "type": "integer" },
+            "statusText": { "type": "string" },
+            "headers": {
+              "oneOf": [
+                { "type": "object", "additionalProperties": { "type": "string" } },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "value"],
+                    "properties": {
+                      "name": { "type": "string" },
+                      "value": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              ]
+            },
+            "contentType": { "type": "string" },
+            "body": {},
+            "bodyFile": { "type": "string" },
+            "bodyBase64": { "type": "string" },
+            "delayMs": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "fail": {
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "type": "string" },
+                "type": { "type": "string" },
+                "message": { "type": "string" },
+                "delayMs": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "delayMs": { "type": "integer", "minimum": 0 },
+        "times": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
     "networkEntry": {
       "type": "object",
       "properties": {
@@ -227,7 +295,28 @@
         "latencyMs": { "type": "integer" },
         "kbps": { "type": "integer" },
         "block": { "type": "array", "items": { "type": "string" } },
-        "dataSaver": { "type": "boolean" }
+        "dataSaver": { "type": "boolean" },
+        "routes": { "type": ["array", "null"], "items": { "$ref": "#/$defs/networkRoute" } },
+        "addRoute": { "$ref": "#/$defs/networkRoute" },
+        "clearRoutes": { "type": "boolean" },
+        "replay": {
+          "oneOf": [
+            { "type": ["string", "boolean", "null"] },
+            {
+              "type": "object",
+              "properties": {
+                "har": { "type": ["string", "null"] },
+                "miss": { "enum": ["fail", "pass", "error"] },
+                "ignoreQueryParams": { "type": "array", "items": { "type": "string" } },
+                "matchBody": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "replayMiss": { "enum": ["fail", "pass", "error"] },
+        "ignoreQueryParams": { "type": "array", "items": { "type": "string" } },
+        "matchBody": { "type": "boolean" }
       },
       "additionalProperties": false
     },

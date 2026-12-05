@@ -27,6 +27,8 @@ import org.robolectric.shadows.ShadowAccessibilityManager;
 public class SimulatorShadowAccessibilityManager extends ShadowAccessibilityManager {
 
   private static volatile boolean connected;
+  private static volatile boolean screenReaderEnabled;
+  private static volatile java.util.function.Consumer<AccessibilityEvent> eventListener;
 
   /**
    * A test connected {@code UiAutomation} ({@code Instrumentation.getUiAutomation}, which {@code
@@ -45,10 +47,37 @@ public class SimulatorShadowAccessibilityManager extends ShadowAccessibilityMana
         });
   }
 
+  /**
+   * Turns the simulated screen reader on or off: enables accessibility and touch exploration so
+   * views and Compose expose full semantics and emit announcements, as TalkBack does on a device.
+   */
+  public static void setScreenReaderEnabled(android.content.Context context, boolean enabled) {
+    screenReaderEnabled = enabled;
+    MainThread.get(
+        () -> {
+          AccessibilityManager manager = context.getSystemService(AccessibilityManager.class);
+          ShadowAccessibilityManager shadow = Shadow.extract(manager);
+          shadow.setEnabled(enabled || connected);
+          shadow.setTouchExplorationEnabled(enabled);
+          return null;
+        });
+  }
+
+  public static boolean isScreenReaderEnabled() {
+    return screenReaderEnabled;
+  }
+
+  /** Installs or clears the simulated screen reader's listener for {@link AccessibilityEvent}s. */
+  public static void setEventListener(java.util.function.Consumer<AccessibilityEvent> listener) {
+    eventListener = listener;
+  }
+
   @Implementation
   @Override
   protected void sendAccessibilityEvent(AccessibilityEvent event) {
     if (event.getEventTime() == 0) event.setEventTime(android.os.SystemClock.uptimeMillis());
+    java.util.function.Consumer<AccessibilityEvent> listener = eventListener;
+    if (listener != null) listener.accept(event);
     SimulatorShadowUiAutomation.postAccessibilityEvent(event);
   }
 }

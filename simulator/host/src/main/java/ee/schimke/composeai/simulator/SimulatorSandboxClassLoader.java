@@ -138,10 +138,21 @@ public class SimulatorSandboxClassLoader extends SimulatorClassLoader {
   @Override
   protected InputStream getClassBytesFromAlternateClassLoader(String classResName) {
     InputStream app = appClassBytes(classResName);
-    if (app == null || !OkHttpHook.wants(classResName)) return app;
+    if (app == null) return null;
+    boolean wantOkHttp = OkHttpHook.wants(classResName);
+    boolean wantDataStore =
+        ee.schimke.composeai.simulator.net.DataStoreHook.wants(classResName);
+    if (!wantOkHttp && !wantDataStore) return app;
     try (InputStream in = app) {
-      byte[] version = readAll(appClassBytes(OkHttpHook.OKHTTP_VERSION_CLASS + ".class"));
-      return new ByteArrayInputStream(OkHttpHook.rewrite(in.readAllBytes(), version));
+      byte[] bytes = in.readAllBytes();
+      if (wantOkHttp) {
+        byte[] version = readAll(appClassBytes(OkHttpHook.OKHTTP_VERSION_CLASS + ".class"));
+        bytes = OkHttpHook.rewrite(bytes, version);
+      }
+      if (wantDataStore) {
+        bytes = ee.schimke.composeai.simulator.net.DataStoreHook.rewrite(bytes);
+      }
+      return new ByteArrayInputStream(bytes);
     } catch (IOException e) {
       return appClassBytes(classResName);
     }

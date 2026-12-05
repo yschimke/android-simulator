@@ -46,7 +46,7 @@ public class OkHttpHookTest {
         System.getProperty(OkHttpHook.STATUS_PROPERTY),
         System.getProperty(OkHttpHook.STATUS_PROPERTY).startsWith("hooked 5."));
     assertEquals(0, inspectorCalls(realCall));
-    assertEquals(1, inspectorCalls(rewritten));
+    assertEquals(2, inspectorCalls(rewritten));
   }
 
   @Test
