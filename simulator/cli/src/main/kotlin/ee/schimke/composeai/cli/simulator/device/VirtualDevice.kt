@@ -71,6 +71,7 @@ internal class VirtualDevice(
   val packages = PackageInstaller(this)
   val shell = DeviceShell(this)
   val logcat = LogcatHub()
+  val displayIds = DisplayIdMap()
 
   val bootTimeMs: Long = System.currentTimeMillis()
 
@@ -197,6 +198,7 @@ internal class VirtualDevice(
     if (exit.isDone) return
     val old = link
     link = null
+    displayIds.clear()
     old?.stop()
     val started = SimulatorLink(command) { line -> if (!logcat.offer(line)) onLine(line) }
     link = started
@@ -343,5 +345,65 @@ internal class VirtualDevice(
         36 to "16",
         37 to "17",
       )
+  }
+
+  /**
+   * Bidirectional map between client-visible secondary display IDs (requested via gRPC
+   * `setDisplayConfigurations` or console `multidisplay add`) and the simulator's
+   * framework-allocated display IDs (`Displays.add`), which Robolectric assigns monotonically.
+   */
+  class DisplayIdMap {
+    private val clientToSim = LinkedHashMap<Int, Int>()
+    private val simToClient = LinkedHashMap<Int, Int>()
+
+    @Synchronized
+    fun toSimulatorId(clientId: Int): Int {
+      if (clientId == 0) return 0
+      return clientToSim[clientId] ?: clientId
+    }
+
+    @Synchronized
+    fun toClientId(simId: Int): Int {
+      if (simId == 0) return 0
+      simToClient[simId]?.let {
+        return it
+      }
+      if (simId !in clientToSim) return simId
+      var candidate = 1
+      while (candidate in clientToSim || candidate in simToClient) candidate++
+      bind(candidate, simId)
+      return candidate
+    }
+
+    @Synchronized
+    fun bind(clientId: Int, simId: Int) {
+      if (clientId == 0 || simId == 0) return
+      clientToSim.remove(clientId)?.let { oldSim -> simToClient.remove(oldSim) }
+      simToClient.remove(simId)?.let { oldClient -> clientToSim.remove(oldClient) }
+      clientToSim[clientId] = simId
+      simToClient[simId] = clientId
+    }
+
+    @Synchronized
+    fun unbindClient(clientId: Int): Int? {
+      val simId = clientToSim.remove(clientId) ?: return null
+      simToClient.remove(simId)
+      return simId
+    }
+
+    @Synchronized
+    fun retainSimulatorIds(liveSimIds: Set<Int>) {
+      val stale = simToClient.keys.filter { it !in liveSimIds }
+      for (simId in stale) {
+        val clientId = simToClient.remove(simId)
+        if (clientId != null) clientToSim.remove(clientId)
+      }
+    }
+
+    @Synchronized
+    fun clear() {
+      clientToSim.clear()
+      simToClient.clear()
+    }
   }
 }

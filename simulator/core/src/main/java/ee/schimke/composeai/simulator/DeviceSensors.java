@@ -176,7 +176,7 @@ final class DeviceSensors {
               .setTimestamp(SystemClock.elapsedRealtimeNanos())
               .setValues(copy)
               .build();
-      shadow.sendSensorEventToListeners(event);
+      shadow.sendSensorEventToListeners(event, sensor);
     } catch (RuntimeException | LinkageError ignored) {
       // Plain JVM tests or stripped sandboxes have no SensorManager.
     }

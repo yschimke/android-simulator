@@ -558,34 +558,49 @@ internal class EmulatorConsole(
   private fun multidisplay(args: List<String>): String =
     when (args.firstOrNull()) {
       "add" -> {
+        val clientId = args.getOrNull(1)?.toIntOrNull()
         val widthPx = args.getOrNull(2)?.toIntOrNull()
         val heightPx = args.getOrNull(3)?.toIntOrNull()
         val dpi = args.getOrNull(4)?.toIntOrNull()
-        if (widthPx == null || heightPx == null || dpi == null || dpi <= 0) {
+        if (
+          clientId == null ||
+            clientId <= 0 ||
+            widthPx == null ||
+            heightPx == null ||
+            dpi == null ||
+            dpi <= 0
+        ) {
           return "KO: usage: multidisplay add <id> <width> <height> <dpi> [<flag>]"
         }
         val widthDp = maxOf(1, widthPx * 160 / dpi)
         val heightDp = maxOf(1, heightPx * 160 / dpi)
-        device
-          .simulator()
-          .request(
-            "displays",
-            "action" to JsonPrimitive("add"),
-            "widthDp" to JsonPrimitive(widthDp),
-            "heightDp" to JsonPrimitive(heightDp),
-            "density" to JsonPrimitive(dpi),
-          )
+        val added =
+          device
+            .simulator()
+            .request(
+              "displays",
+              "action" to JsonPrimitive("add"),
+              "widthDp" to JsonPrimitive(widthDp),
+              "heightDp" to JsonPrimitive(heightDp),
+              "density" to JsonPrimitive(dpi),
+            )
+        val simId = added["id"]?.jsonPrimitive?.intOrNull
+        if (simId != null && simId != 0) {
+          device.displayIds.bind(clientId, simId)
+        }
         "OK"
       }
       "del" -> {
         val id = args.getOrNull(1)?.toIntOrNull() ?: return "KO: usage: multidisplay del <id>"
+        val simId = device.displayIds.toSimulatorId(id)
         device
           .simulator()
           .request(
             "displays",
             "action" to JsonPrimitive("remove"),
-            "display" to JsonPrimitive(id),
+            "display" to JsonPrimitive(simId),
           )
+        device.displayIds.unbindClient(id)
         "OK"
       }
       else -> "KO: usage: multidisplay <add <id> <w> <h> <dpi>|del <id>>"
