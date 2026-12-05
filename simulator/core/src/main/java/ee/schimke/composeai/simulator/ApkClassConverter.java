@@ -2253,6 +2253,72 @@ public final class ApkClassConverter {
   }
 
   /**
+   * Static method name on {@link SimulatorClock} to replace a wall-clock call in converted APK
+   * bytecode (same descriptor as the original call), or null if the call is not a wall-clock read.
+   */
+  static String clockReplacement(int opcode, String owner, String method, String descriptor) {
+    if (opcode != Opcodes.INVOKESTATIC) return null;
+    if ("java/lang/System".equals(owner)
+        && "currentTimeMillis".equals(method)
+        && "()J".equals(descriptor)) {
+      return "nowMillis";
+    }
+    if ("now".equals(method)) {
+      switch (owner) {
+        case "java/time/Instant":
+          return "()Ljava/time/Instant;".equals(descriptor) ? "instantNow" : null;
+        case "java/time/ZonedDateTime":
+          return ("()Ljava/time/ZonedDateTime;".equals(descriptor)
+                  || "(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;".equals(descriptor))
+              ? "zonedNow"
+              : null;
+        case "java/time/LocalDateTime":
+          return ("()Ljava/time/LocalDateTime;".equals(descriptor)
+                  || "(Ljava/time/ZoneId;)Ljava/time/LocalDateTime;".equals(descriptor))
+              ? "localDateTimeNow"
+              : null;
+        case "java/time/LocalDate":
+          return ("()Ljava/time/LocalDate;".equals(descriptor)
+                  || "(Ljava/time/ZoneId;)Ljava/time/LocalDate;".equals(descriptor))
+              ? "localDateNow"
+              : null;
+        case "java/time/LocalTime":
+          return ("()Ljava/time/LocalTime;".equals(descriptor)
+                  || "(Ljava/time/ZoneId;)Ljava/time/LocalTime;".equals(descriptor))
+              ? "localTimeNow"
+              : null;
+        case "java/time/OffsetDateTime":
+          return ("()Ljava/time/OffsetDateTime;".equals(descriptor)
+                  || "(Ljava/time/ZoneId;)Ljava/time/OffsetDateTime;".equals(descriptor))
+              ? "offsetDateTimeNow"
+              : null;
+        default:
+          return null;
+      }
+    }
+    if ("java/time/Clock".equals(owner)) {
+      if ("systemUTC".equals(method) && "()Ljava/time/Clock;".equals(descriptor)) {
+        return "systemUTC";
+      }
+      if ("systemDefaultZone".equals(method) && "()Ljava/time/Clock;".equals(descriptor)) {
+        return "systemDefaultZone";
+      }
+      if ("system".equals(method) && "(Ljava/time/ZoneId;)Ljava/time/Clock;".equals(descriptor)) {
+        return "system";
+      }
+    }
+    if ("java/util/Calendar".equals(owner) && "getInstance".equals(method)) {
+      if ("()Ljava/util/Calendar;".equals(descriptor)
+          || "(Ljava/util/TimeZone;)Ljava/util/Calendar;".equals(descriptor)
+          || "(Ljava/util/Locale;)Ljava/util/Calendar;".equals(descriptor)
+          || "(Ljava/util/TimeZone;Ljava/util/Locale;)Ljava/util/Calendar;".equals(descriptor)) {
+        return "calendarNow";
+      }
+    }
+    return null;
+  }
+
+  /**
    * Where a {@code super} call to [owner]'s default method must point for HotSpot, or null if it
    * already may (or no direct supertype can stand in). The JVM accepts an {@code invokespecial} of
    * an interface method only from a class that implements that interface directly; dex's {@code
@@ -2481,13 +2547,10 @@ public final class ApkClassConverter {
                       false);
                   return;
                 }
-                if (isZonedDateTimeNow(opcode, owner, method, descriptor)) {
+                String clockMethod = clockReplacement(opcode, owner, method, descriptor);
+                if (clockMethod != null) {
                   super.visitMethodInsn(
-                      Opcodes.INVOKESTATIC,
-                      SIMULATOR_CLOCK,
-                      "zonedNow",
-                      "()Ljava/time/ZonedDateTime;",
-                      false);
+                      Opcodes.INVOKESTATIC, SIMULATOR_CLOCK, clockMethod, descriptor, false);
                   return;
                 }
                 boolean staticOrSpecial =

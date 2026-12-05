@@ -1,0 +1,4 @@
+schema: android-simulator-state/v1
+name: clock-trial-start
+clock:
+  set: "2026-06-01T09:00:00Z"

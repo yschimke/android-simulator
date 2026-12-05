@@ -40,12 +40,14 @@ final class Alarms {
   private final Protocol protocol;
   private final Navigator navigator;
   private final AlarmManager alarms;
+  private final PowerIdle powerIdle;
 
-  Alarms(Application app, Protocol protocol, Navigator navigator) {
+  Alarms(Application app, Protocol protocol, Navigator navigator, PowerIdle powerIdle) {
     this.app = app;
     this.protocol = protocol;
     this.navigator = navigator;
     this.alarms = app.getSystemService(AlarmManager.class);
+    this.powerIdle = powerIdle;
   }
 
   /** Before {@code Application.onCreate()}: exact alarms as the manifest's permissions grant. */
@@ -82,7 +84,7 @@ final class Alarms {
   /** Every alarm set through any context, soonest first on its own clock. */
   private static List<Held> scheduled() {
     long elapsed = SystemClock.elapsedRealtime();
-    long wall = System.currentTimeMillis();
+    long wall = SimulatorClock.nowMillis();
     List<Held> all = new java.util.ArrayList<>();
     for (SimulatorShadowAlarmManager owner : SimulatorShadowAlarmManager.all()) {
       for (ShadowAlarmManager.ScheduledAlarm alarm : owner.getScheduledAlarms()) {
@@ -95,28 +97,62 @@ final class Alarms {
     return all;
   }
 
-  /** One cycle: fires every alarm now due. */
-  void cycle() {
+  /** Milliseconds until the soonest runnable alarm is due, or {@link Long#MAX_VALUE} if none. */
+  long nextDueInMs() {
     long elapsed = SystemClock.elapsedRealtime();
-    long wall = System.currentTimeMillis();
+    long wall = SimulatorClock.nowMillis();
+    long soonest = Long.MAX_VALUE;
+    for (Held held : scheduled()) {
+      long in = WorkTiming.alarmIn(held.alarm.type, held.alarm.triggerAtTime, elapsed, wall);
+      long baseWait = Math.max(0L, in);
+      if (powerIdle != null) {
+        long throttle =
+            powerIdle.alarmThrottleRemainingMs(
+                isAllowWhileIdle(held.alarm), isAlarmClock(held.alarm), elapsed);
+        if (throttle == Long.MAX_VALUE) {
+          // Deferred by Doze until the next maintenance window (which DeviceClock steps to).
+          continue;
+        }
+        baseWait = Math.max(baseWait, throttle);
+      }
+      if (baseWait < soonest) soonest = baseWait;
+    }
+    return soonest;
+  }
+
+  /** One cycle: fires every alarm now due (and not deferred by Doze/Standby). Returns count fired. */
+  int cycle() {
+    long elapsed = SystemClock.elapsedRealtime();
+    long wall = SimulatorClock.nowMillis();
+    int firedCount = 0;
     // Each firing changes the queue; take the soonest due one at a time.
     for (int guard = 0; guard < 100; guard++) {
       Held due = null;
       for (Held held : scheduled()) {
-        if (WorkTiming.alarmDue(held.alarm.type, held.alarm.triggerAtTime, elapsed, wall)) {
-          due = held;
-          break;
+        if (!WorkTiming.alarmDue(held.alarm.type, held.alarm.triggerAtTime, elapsed, wall)) {
+          continue;
         }
+        if (powerIdle != null
+            && powerIdle.alarmDeferredReason(
+                    isAllowWhileIdle(held.alarm), isAlarmClock(held.alarm), elapsed)
+                != null) {
+          continue;
+        }
+        due = held;
+        break;
       }
-      if (due == null) return;
+      if (due == null) return firedCount;
       fire(due, "due");
+      firedCount++;
     }
+    return firedCount;
   }
 
   /** Takes [held] off the schedule (setting a repeating one again) and delivers it. */
   private JSONObject fire(Held held, String why) {
     ShadowAlarmManager.ScheduledAlarm alarm = held.alarm;
     AlarmManager owner = held.owner.real();
+    boolean allowWhileIdle = isAllowWhileIdle(alarm);
     JSONObject described = describe(alarm, -1);
     if (alarm.operation != null) {
       owner.cancel(alarm.operation);
@@ -128,6 +164,9 @@ final class Alarms {
       }
     } else if (alarm.onAlarmListener != null) {
       owner.cancel(alarm.onAlarmListener);
+    }
+    if (powerIdle != null && "due".equals(why)) {
+      powerIdle.recordAlarmFired(allowWhileIdle, SystemClock.elapsedRealtime());
     }
     Protocol.Json event = new Protocol.Json().put("why", why).put("alarm", described);
     try {
@@ -159,8 +198,16 @@ final class Alarms {
 
   private static long now(int type) {
     return type == WorkTiming.RTC || type == WorkTiming.RTC_WAKEUP
-        ? System.currentTimeMillis()
+        ? SimulatorClock.nowMillis()
         : SystemClock.elapsedRealtime();
+  }
+
+  private static boolean isAllowWhileIdle(ShadowAlarmManager.ScheduledAlarm alarm) {
+    return alarm.allowWhileIdle;
+  }
+
+  private static boolean isAlarmClock(ShadowAlarmManager.ScheduledAlarm alarm) {
+    return alarm.showIntent != null;
   }
 
   /** The {@code alarms} command. */
@@ -192,9 +239,12 @@ final class Alarms {
   }
 
   private JSONObject describe(ShadowAlarmManager.ScheduledAlarm alarm, int index) {
-    long in =
-        WorkTiming.alarmIn(
-            alarm.type, alarm.triggerAtTime, SystemClock.elapsedRealtime(), System.currentTimeMillis());
+    long elapsed = SystemClock.elapsedRealtime();
+    long in = WorkTiming.alarmIn(alarm.type, alarm.triggerAtTime, elapsed, SimulatorClock.nowMillis());
+    String deferredFor =
+        powerIdle == null
+            ? null
+            : powerIdle.alarmDeferredReason(isAllowWhileIdle(alarm), isAlarmClock(alarm), elapsed);
     Protocol.Json json =
         new Protocol.Json()
             .put("index", index < 0 ? null : index)
@@ -202,6 +252,8 @@ final class Alarms {
             .put("triggerAtMs", alarm.triggerAtTime)
             .put("inMs", in)
             .put("intervalMs", alarm.interval > 0 ? alarm.interval : null)
+            .put("allowWhileIdle", isAllowWhileIdle(alarm) ? true : null)
+            .put("deferredFor", deferredFor)
             .put("tag", alarm.getTag());
     PendingIntent operation = alarm.operation;
     if (operation != null) {

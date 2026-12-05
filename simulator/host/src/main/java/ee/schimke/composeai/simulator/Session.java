@@ -97,6 +97,7 @@ public final class Session {
   private final Radios radios;
   private final SystemPrompts prompts;
   private final BackgroundWork background;
+  private final DeviceClock clock;
   private final SystemPickers pickers;
   /** {@code --browser script}'s browser, or null without it. */
   private final ScriptBrowser scriptBrowser;
@@ -351,6 +352,21 @@ public final class Session {
           }
         });
     this.background = new BackgroundWork(app, protocol, navigator);
+    this.clock = DeviceClock.ensure(app);
+    this.clock.attachSession(
+        navigator,
+        background,
+        new DeviceClock.PluginTimerBridge() {
+          @Override
+          public long nextTimerInMs(long wallNowMs, long elapsedNowMs) {
+            return plugins.nextTimerInMs(wallNowMs, elapsedNowMs);
+          }
+
+          @Override
+          public void onCycle() {
+            plugins.onCycle();
+          }
+        });
     this.appSettings = new AppSettings(app, protocol, navigator::broadcast);
     // After the radios' dialogs: the system's pickers, then intents that leave the app.
     this.pickers = new SystemPickers(app, protocol, navigator, files);
@@ -528,7 +544,7 @@ public final class Session {
     }
     if (phoneUi != null) phoneUi.cycle();
     // A clock that redraws on TIME_TICK (Wear Compose's TimeText) moves with the simulated clock.
-    if (timeTick.due(WatchState.currentTimeMillis())) {
+    if (timeTick.due(clock.nowMillis())) {
       app.sendBroadcast(new Intent(Intent.ACTION_TIME_TICK));
     }
     screen.cycle();
@@ -769,6 +785,7 @@ public final class Session {
     switch (name) {
       // A state document's sections are commands that may change the UI; settle as they would.
       case "configure":
+      case "clock":
       case "tap":
       case "longPress":
       case "swipe":
@@ -859,11 +876,12 @@ public final class Session {
     if (emulated == null && "health".equals(name) && fallbackSystemData != null) {
       emulated = fallbackSystemData.command(c);
     }
+    if (emulated == null && "clock".equals(name)) {
+      emulated =
+          WatchState.current() != null ? WatchState.current().clockCommand(c) : clock.command(c);
+    }
     if (emulated == null && WatchState.current() != null) {
       switch (name) {
-        case "clock":
-          emulated = WatchState.current().clockCommand(c);
-          break;
         case "weather":
           emulated = WatchState.current().weatherCommand(c);
           break;

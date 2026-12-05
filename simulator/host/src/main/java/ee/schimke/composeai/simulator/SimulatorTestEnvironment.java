@@ -668,6 +668,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       int restored = AppProcesses.isMain() ? AppFiles.restore(app) : 0;
       if (restored > 0) System.setProperty(Startup.RESTORED_PROPERTY, Integer.toString(restored));
       sharedPrefsDir(app);
+      DeviceClock.installEarly(app);
       NetworkSim.connect(app);
       Permissions.grantInstallTime(app);
       // A restart's snapshot: the runtime grants the app had, as a reinstall keeps them.

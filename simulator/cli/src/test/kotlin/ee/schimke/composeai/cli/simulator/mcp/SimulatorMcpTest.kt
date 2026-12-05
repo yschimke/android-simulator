@@ -1185,7 +1185,17 @@ class SimulatorMcpTest {
     val properties = command.inputSchema.jsonObject["properties"]!!.jsonObject
     val cmds = commandNames(properties)
     assertThat(cmds)
-      .containsAtLeast("watchface", "clock", "health", "weather", "accel", "battery", "timezone")
+      .containsAtLeast(
+        "watchface",
+        "clock",
+        "idle",
+        "standby",
+        "health",
+        "weather",
+        "accel",
+        "battery",
+        "timezone",
+      )
     assertThat(properties.keys)
       .containsAtLeast(
         "watchface",
@@ -1195,6 +1205,11 @@ class SimulatorMcpTest {
         "token",
         "slotId",
         "themeFromWatchface",
+        "set",
+        "advance",
+        "advanceMs",
+        "autoTime",
+        "bucket",
         "time",
         "timeMillis",
         "timeZone",

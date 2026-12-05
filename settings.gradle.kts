@@ -258,6 +258,9 @@ include(":samples:usb")
 include(":samples:sysui")
 include(":samples:wearsysui")
 
+// A sample app with a 7-day trial, daily WorkManager sync and weekly alarm for `clock advance`.
+include(":samples:clock")
+
 // Real apps standing in for those an emulator comes with, bundled into the release's `lib-apps/`
 // (`:simulator-cli:stageSystemApps`) and installed on a phone in place of the code-less
 // stand-ins of the same package (`docs/design/SIMULATOR_SYSTEM_APPS.md`).

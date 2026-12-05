@@ -2,21 +2,13 @@ package ee.schimke.composeai.simulator;
 
 import android.app.Application;
 import android.content.Context;
-import android.content.Intent;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.SystemClock;
-import android.provider.Settings;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.time.OffsetDateTime;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -87,14 +79,9 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
   private final Application app;
   private final Navigator navigator;
   private final SystemData systemData;
+  private final DeviceClock clock;
+  private final Runnable clockChangeListener = this::notifyChanged;
   private final List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
-
-  // Clock
-  private Long baseSimMillis;
-  private long baseUptimeMillis;
-  private double clockRate = 1.0;
-  private boolean clockFrozen;
-  private Boolean is24HourOverride;
 
   // Ambient / DeviceConfig
   private boolean ambient;
@@ -140,10 +127,10 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
     this.app = app;
     this.navigator = navigator;
     this.systemData = systemData;
+    this.clock = DeviceClock.ensure(app);
+    this.clock.onChange(clockChangeListener);
     active = this;
-    SimulatorClock.setFallbackClock(WatchState::currentTimeMillis);
     try {
-      SimulatorHooks.setClockSource(WatchState::currentTimeMillis);
       SimulatorHooks.setWatchStateObserver(this);
       WearHealthServices whs = WearHealthServices.current();
       if (whs != null) whs.ensureWatchStateListener();
@@ -157,10 +144,13 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
   }
 
   static void resetCurrent() {
+    WatchState prev = active;
     active = null;
-    SimulatorClock.setFallbackClock(null);
+    if (prev != null) {
+      prev.clock.removeListener(prev.clockChangeListener);
+    }
+    DeviceClock.resetCurrent();
     try {
-      SimulatorHooks.setClockSource(null);
       SimulatorHooks.setWatchStateObserver(null);
     } catch (LinkageError ignored) {
       // Plain JVM unit tests run without android.jar on the runtime classpath.
@@ -168,8 +158,7 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
   }
 
   static long currentTimeMillis() {
-    WatchState ws = active;
-    return ws != null ? ws.nowMillis() : System.currentTimeMillis();
+    return DeviceClock.currentTimeMillis();
   }
 
   void onChange(Runnable listener) {
@@ -188,69 +177,42 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
   }
 
   // ---------------------------------------------------------------------------------------------
-  // Clock
-
-  private static long safeUptimeMillis() {
-    try {
-      return SystemClock.uptimeMillis();
-    } catch (Throwable ignored) {
-      return System.nanoTime() / 1_000_000L;
-    }
-  }
+  // Clock (delegated to the single device-wide DeviceClock)
 
   long nowMillis() {
-    if (baseSimMillis == null) {
-      return System.currentTimeMillis();
-    }
-    if (clockFrozen || clockRate == 0.0) {
-      return baseSimMillis.longValue();
-    }
-    long elapsedUptime = Math.max(0L, safeUptimeMillis() - baseUptimeMillis);
-    return baseSimMillis.longValue() + Math.round(elapsedUptime * clockRate);
+    return clock.nowMillis();
   }
 
   boolean isClockPinnedOrScaled() {
-    return baseSimMillis != null;
+    return clock.isPinnedOrScaled();
   }
 
   boolean isClockFrozen() {
-    return baseSimMillis != null && (clockFrozen || clockRate == 0.0);
+    return clock.isFrozen();
   }
 
   double clockRate() {
-    return clockRate;
+    return clock.rate();
   }
 
   void pinTimeMillis(Long timeMillis) {
-    if (timeMillis == null) {
-      baseSimMillis = null;
-      clockFrozen = false;
-      clockRate = 1.0;
-    } else {
-      baseSimMillis = timeMillis;
-      baseUptimeMillis = safeUptimeMillis();
-      clockFrozen = true;
-    }
+    clock.pinTimeMillis(timeMillis);
   }
 
   TimeZone timeZone() {
-    return TimeZone.getDefault();
+    return clock.timeZone();
   }
 
   ZoneId zoneId() {
-    return timeZone().toZoneId();
+    return clock.zoneId();
   }
 
   boolean isDst() {
-    return timeZone().inDaylightTime(new Date(nowMillis()));
+    return clock.isDst();
   }
 
   boolean is24Hour() {
-    if (is24HourOverride != null) return is24HourOverride.booleanValue();
-    if (app == null) return true;
-    String setting =
-        Settings.System.getString(app.getContentResolver(), Settings.System.TIME_12_24);
-    return setting == null || !"12".equals(setting);
+    return clock.is24Hour();
   }
 
   JSONObject clockCommand(JSONObject c) throws JSONException {
@@ -258,143 +220,19 @@ final class WatchState implements SimulatorHooks.WatchStateObserver {
     if (host != null) {
       host.clearFixedTimeOverride();
     }
-    if (c.optBoolean("reset", false)) {
-      baseSimMillis = null;
-      clockFrozen = false;
-      clockRate = 1.0;
-      is24HourOverride = null;
-      notifyChanged();
-      return describeClock();
-    }
-    TimeZone changedZone = null;
-    if (c.has("timeZone") && !c.isNull("timeZone")) {
-      changedZone = parseTimezone(c.getString("timeZone"));
-      TimeZone.setDefault(changedZone);
-    }
-    Boolean changed24Hour = null;
-    if (c.has("is24Hour") && !c.isNull("is24Hour")) {
-      boolean v = c.getBoolean("is24Hour");
-      is24HourOverride = Boolean.valueOf(v);
-      changed24Hour = is24HourOverride;
-      if (app != null) {
-        Settings.System.putString(
-            app.getContentResolver(), Settings.System.TIME_12_24, v ? "24" : "12");
-      }
-    }
-    Long resolvedMillis = null;
-    if (c.has("timeMillis")) {
-      if (c.isNull("timeMillis")) {
-        baseSimMillis = null;
-        clockFrozen = false;
-      } else {
-        resolvedMillis = Long.valueOf(c.getLong("timeMillis"));
-      }
-    } else if (c.has("time") && !c.isNull("time")) {
-      resolvedMillis = Long.valueOf(parseTimeSpec(c.getString("time"), nowMillis(), zoneId()));
-    } else if (c.has("iso") && !c.isNull("iso")) {
-      resolvedMillis = Long.valueOf(parseTimeSpec(c.getString("iso"), nowMillis(), zoneId()));
-    } else if (c.has("hour") || c.has("minute") || c.has("second")) {
-      ZonedDateTime cur = Instant.ofEpochMilli(nowMillis()).atZone(zoneId());
-      int h = c.optInt("hour", cur.getHour());
-      int m = c.optInt("minute", cur.getMinute());
-      int s = c.optInt("second", cur.getSecond());
-      int ms = c.optInt("millisecond", 0);
-      resolvedMillis =
-          Long.valueOf(
-              cur.withHour(h)
-                  .withMinute(m)
-                  .withSecond(s)
-                  .withNano(ms * 1_000_000)
-                  .toInstant()
-                  .toEpochMilli());
-    }
-    if (resolvedMillis != null) {
-      baseSimMillis = resolvedMillis;
-      baseUptimeMillis = safeUptimeMillis();
-      if (!c.has("frozen") && !c.has("rate")) {
-        clockFrozen = true;
-      }
-    }
-    if (c.has("rate") && !c.isNull("rate")) {
-      double newRate = c.getDouble("rate");
-      if (newRate < 0) throw new IllegalArgumentException("clock rate must be >= 0");
-      // A time set in this same command is the base: re-reading nowMillis() would add however long
-      // the clock ran (at the old rate) since it was set above.
-      long current = resolvedMillis != null ? resolvedMillis.longValue() : nowMillis();
-      baseSimMillis = Long.valueOf(current);
-      baseUptimeMillis = safeUptimeMillis();
-      clockRate = newRate;
-      if (!c.has("frozen")) {
-        clockFrozen = (newRate == 0.0);
-      }
-    }
-    if (c.has("frozen") && !c.isNull("frozen")) {
-      // As for `rate`: freeze at the time this command set, not that time plus the elapsed uptime.
-      long current = resolvedMillis != null ? resolvedMillis.longValue() : nowMillis();
-      baseSimMillis = Long.valueOf(current);
-      baseUptimeMillis = safeUptimeMillis();
-      clockFrozen = c.getBoolean("frozen");
-    }
-    notifyChanged();
-    if (changedZone != null && (navigator != null || app != null)) {
-      DeviceState.broadcastTimezoneChanged(changedZone, app, navigator);
-    }
-    if (changed24Hour != null && (navigator != null || app != null)) {
-      Intent timeChanged =
-          new Intent(Intent.ACTION_TIME_CHANGED)
-              .putExtra(
-                  "android.intent.extra.TIME_PREF_24_HOUR_FORMAT",
-                  changed24Hour.booleanValue() ? 1 : 0);
-      if (navigator != null) {
-        navigator.broadcast(timeChanged);
-      } else {
-        app.sendBroadcast(timeChanged);
-      }
-    }
-    return describeClock();
+    return clock.command(c);
   }
 
   static TimeZone parseTimezone(String id) {
-    TimeZone zone = TimeZone.getTimeZone(id);
-    if (!zone.getID().equals(id) && !"GMT".equals(id) && !"UTC".equals(id)) {
-      throw new IllegalArgumentException("unknown time zone " + id);
-    }
-    return zone;
+    return SimulatorHooks.parseTimezone(id);
   }
 
   static long parseTimeSpec(String raw, long referenceMillis, ZoneId zone) {
-    String s = raw.trim();
-    try {
-      return Instant.parse(s).toEpochMilli();
-    } catch (RuntimeException ignored) {
-    }
-    try {
-      return OffsetDateTime.parse(s).toInstant().toEpochMilli();
-    } catch (RuntimeException ignored) {
-    }
-    try {
-      LocalTime lt = LocalTime.parse(s);
-      LocalDate date = Instant.ofEpochMilli(referenceMillis).atZone(zone).toLocalDate();
-      return ZonedDateTime.of(date, lt, zone).toInstant().toEpochMilli();
-    } catch (RuntimeException ignored) {
-    }
-    throw new IllegalArgumentException(
-        "could not parse time '" + raw + "' (use ISO-8601 instant or HH:mm[:ss])");
+    return DeviceClock.parseTimeSpec(raw, referenceMillis, zone);
   }
 
   JSONObject describeClock() {
-    long now = nowMillis();
-    ZonedDateTime zdt = Instant.ofEpochMilli(now).atZone(zoneId());
-    return new Protocol.Json()
-        .put("timeMillis", now)
-        .put("iso", zdt.toOffsetDateTime().toString())
-        .put("timeZone", timeZone().getID())
-        .put("is24Hour", is24Hour())
-        .put("isDst", isDst())
-        .put("pinned", baseSimMillis != null)
-        .put("frozen", isClockFrozen())
-        .put("rate", clockRate)
-        .object();
+    return clock.describeClock();
   }
 
   // ---------------------------------------------------------------------------------------------

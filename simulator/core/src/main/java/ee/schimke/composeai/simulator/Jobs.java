@@ -45,6 +45,7 @@ final class Jobs {
 
   private final Application app;
   private final Protocol protocol;
+  private final PowerIdle powerIdle;
 
   /** When each pending job was scheduled, by id, with the {@code JobInfo} seen then. */
   private final Map<Integer, Seen> seen = new HashMap<>();
@@ -62,9 +63,10 @@ final class Jobs {
     }
   }
 
-  Jobs(Application app, Protocol protocol) {
+  Jobs(Application app, Protocol protocol, PowerIdle powerIdle) {
     this.app = app;
     this.protocol = protocol;
+    this.powerIdle = powerIdle;
   }
 
   /** Every job scheduled through any context, with the scheduler that holds it. */
@@ -76,12 +78,142 @@ final class Jobs {
     return all;
   }
 
-  void cycle() {
+  /** Records any newly-scheduled jobs at [now] and drops cancelled ones. */
+  private Map<JobInfo, JobScheduler> syncSeen(long now) {
+    Map<JobInfo, JobScheduler> owners = pending();
+    List<JobInfo> list = new java.util.ArrayList<>(owners.keySet());
+    seen.keySet().retainAll(ids(list));
+    for (JobInfo info : list) {
+      Seen record = seen.get(info.getId());
+      if (record == null || record.info != info) {
+        seen.put(info.getId(), new Seen(info, now));
+      }
+    }
+    return owners;
+  }
+
+  /**
+   * Milliseconds until the soonest pending job (including WorkManager's {@code SystemJobService})
+   * becomes runnable, or {@link Long#MAX_VALUE} when none can run.
+   */
+  long nextDueInMs() {
+    long now = SystemClock.elapsedRealtime();
+    Map<JobInfo, JobScheduler> owners = syncSeen(now);
+    if (owners.isEmpty()) return Long.MAX_VALUE;
+    if (powerIdle != null && powerIdle.isDozeRestricted()) {
+      // Deferred by Doze until the next maintenance window (which DeviceClock steps to).
+      return Long.MAX_VALUE;
+    }
+    long standbyWait = powerIdle != null ? powerIdle.standbyJobRemainingMs(now) : 0L;
+    WorkTiming.DeviceState device = device();
+    long soonest = Long.MAX_VALUE;
+    for (JobInfo info : owners.keySet()) {
+      if (running.contains(info.getId())) continue;
+      Seen record = seen.get(info.getId());
+      if (record == null) continue;
+      long in = WorkTiming.nextJobInMs(needs(info), device, record.at, now);
+      if (in == Long.MAX_VALUE) continue;
+      long effective = Math.max(in, standbyWait);
+      if (effective < soonest) soonest = effective;
+    }
+    return soonest;
+  }
+
+  /** Pending WorkManager {@code SystemJobService} jobs that are due right now (id -> JobInfo). */
+  Map<Integer, JobInfo> dueWorkManagerJobs() {
+    long now = SystemClock.elapsedRealtime();
+    Map<JobInfo, JobScheduler> owners = syncSeen(now);
+    if (powerIdle != null && powerIdle.jobDeferredReason(now) != null) {
+      return java.util.Collections.emptyMap();
+    }
+    WorkTiming.DeviceState device = null;
+    Map<Integer, JobInfo> due = new java.util.LinkedHashMap<>();
+    for (JobInfo info : owners.keySet()) {
+      if (!isWorkManagers(info)) continue;
+      Seen record = seen.get(info.getId());
+      if (record == null) continue;
+      if (device == null) device = device();
+      if (WorkTiming.waitingFor(needs(info), device, record.at, now) == null) {
+        due.put(info.getId(), info);
+      }
+    }
+    return due;
+  }
+
+  /** True when any job id in [snapshot] still has the exact same pending {@code JobInfo}. */
+  boolean anyStillPendingUnchanged(Map<Integer, JobInfo> snapshot) {
+    if (snapshot.isEmpty()) return false;
+    Map<JobInfo, JobScheduler> owners = pending();
+    for (Map.Entry<Integer, JobInfo> e : snapshot.entrySet()) {
+      for (JobInfo current : owners.keySet()) {
+        if (current.getId() == e.getKey().intValue() && current == e.getValue()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True when WorkManager has scheduled a new {@code SystemJobService} {@code JobInfo} that was
+   * not part of [snapshot] (for example, the next period of a periodic worker).
+   */
+  boolean hasNewWorkManagerJob(Map<Integer, JobInfo> snapshot) {
+    if (snapshot.isEmpty()) return false;
+    Map<JobInfo, JobScheduler> owners = pending();
+    for (JobInfo current : owners.keySet()) {
+      if (!isWorkManagers(current)) continue;
+      JobInfo old = snapshot.get(current.getId());
+      if (old == null || old != current) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Emits a {@code job} event for any WorkManager job from [snapshot] that completed/rescheduled
+   * since the snapshot was taken. Returns the number of completed WorkManager jobs.
+   */
+  int reportCompletedWorkManagerJobs(Map<Integer, JobInfo> snapshot) {
+    if (snapshot.isEmpty()) return 0;
+    long now = SystemClock.elapsedRealtime();
+    Map<JobInfo, JobScheduler> owners = syncSeen(now);
+    int completed = 0;
+    for (Map.Entry<Integer, JobInfo> e : snapshot.entrySet()) {
+      boolean unchanged = false;
+      for (JobInfo current : owners.keySet()) {
+        if (current.getId() == e.getKey().intValue() && current == e.getValue()) {
+          unchanged = true;
+          break;
+        }
+      }
+      if (!unchanged) {
+        completed++;
+        if (powerIdle != null) powerIdle.recordJobStarted(now);
+        protocol.event(
+            "job",
+            new Protocol.Json()
+                .put("state", "finished")
+                .put("why", "due")
+                .put("jobId", e.getKey())
+                .put("service", WORK_MANAGER_SERVICE)
+                .put("workManager", true)
+                .object());
+      }
+    }
+    return completed;
+  }
+
+  boolean hasRunningJobs() {
+    return !running.isEmpty();
+  }
+
+  int cycle() {
     long now = SystemClock.elapsedRealtime();
     Map<JobInfo, JobScheduler> owners = pending();
     List<JobInfo> pending = new java.util.ArrayList<>(owners.keySet());
     seen.keySet().retainAll(ids(pending));
     WorkTiming.DeviceState device = null;
+    int startedCount = 0;
     for (JobInfo info : pending) {
       Seen record = seen.get(info.getId());
       if (record == null || record.info != info) {
@@ -90,11 +222,14 @@ final class Jobs {
         continue;
       }
       if (isWorkManagers(info) || running.contains(info.getId())) continue;
+      if (powerIdle != null && powerIdle.jobDeferredReason(now) != null) continue;
       if (device == null) device = device();
       if (WorkTiming.waitingFor(needs(info), device, record.at, now) != null) continue;
       start(info, owners.get(info), "due");
       record.at = now;
+      startedCount++;
     }
+    return startedCount;
   }
 
   private static java.util.Set<Integer> ids(List<JobInfo> jobs) {
@@ -150,6 +285,9 @@ final class Jobs {
           .object();
     }
     running.add(info.getId());
+    if (powerIdle != null && "due".equals(why)) {
+      powerIdle.recordJobStarted(SystemClock.elapsedRealtime());
+    }
     Protocol.Json event =
         new Protocol.Json()
             .put("state", "started")
@@ -325,8 +463,14 @@ final class Jobs {
       Seen record = seen.get(info.getId());
       long at = record == null ? now : record.at;
       WorkTiming.JobNeeds needs = needs(info);
-      String waiting =
-          isWorkManagers(info) ? "WorkManager runs it in-process" : WorkTiming.waitingFor(needs, device, at, now);
+      String waiting;
+      if (isWorkManagers(info)) {
+        String deferred = powerIdle == null ? null : powerIdle.jobDeferredReason(now);
+        waiting = deferred != null ? deferred : "WorkManager runs it in-process";
+      } else {
+        String deferred = powerIdle == null ? null : powerIdle.jobDeferredReason(now);
+        waiting = deferred != null ? deferred : WorkTiming.waitingFor(needs, device, at, now);
+      }
       list.put(
           new Protocol.Json()
               .put("jobId", info.getId())

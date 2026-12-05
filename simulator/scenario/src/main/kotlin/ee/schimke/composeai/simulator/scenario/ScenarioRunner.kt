@@ -550,6 +550,8 @@ object ScenarioRunner {
         "peer" to "peer",
         "location" to "location",
         "network" to "network",
+        "idle" to "idle",
+        "standby" to "standby",
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue

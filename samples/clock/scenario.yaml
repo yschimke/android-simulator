@@ -1,0 +1,22 @@
+name: clock-30-day-trial-sync-and-alarms
+state: state.yaml
+steps:
+  - name: initial-trial-active
+    expect:
+      shown:
+        - "Trial active"
+        - "Sync runs: 0"
+        - "Weekly alarms: 0"
+  - name: advance-30-days
+    clock:
+      advance: P30D
+    expect:
+      last.advancedMs: 2592000000
+      last.alarmsFired: 4
+      last.jobsStarted: 30
+  - name: verify-expired-syncs-and-alarms
+    expect:
+      shown:
+        - "Trial expired"
+        - "Sync runs: 30"
+        - "Weekly alarms: 4"

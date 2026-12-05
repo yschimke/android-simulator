@@ -71,4 +71,47 @@ public class SimulatorClockTest {
     attach.join();
     assertNull(LiveFrameSource.await(() -> null, 100));
   }
+
+  @Test
+  public void allJavaTimeAndCalendarHelpersFollowSimulatedClock() {
+    long pinned = 1780304400000L; // 2026-06-01T09:00:00Z
+    SimulatorClock.setOverride(pinned);
+    assertEquals(pinned, SimulatorClock.nowMillis());
+    assertEquals(pinned, SimulatorClock.instantNow().toEpochMilli());
+    assertEquals(pinned, SimulatorClock.systemUTC().millis());
+    assertEquals(pinned, SimulatorClock.systemDefaultZone().millis());
+    assertEquals(pinned, SimulatorClock.system(java.time.ZoneOffset.UTC).millis());
+    assertEquals(pinned, SimulatorClock.calendarNow().getTimeInMillis());
+    assertEquals(2026, SimulatorClock.localDateNow(java.time.ZoneOffset.UTC).getYear());
+    assertEquals(6, SimulatorClock.localDateNow(java.time.ZoneOffset.UTC).getMonthValue());
+    assertEquals(9, SimulatorClock.localTimeNow(java.time.ZoneOffset.UTC).getHour());
+    assertEquals(
+        pinned,
+        SimulatorClock.offsetDateTimeNow(java.time.ZoneOffset.UTC).toInstant().toEpochMilli());
+  }
+
+  @Test
+  public void apkClassConverterRewritesAllWallClockCalls() {
+    int inv = org.objectweb.asm.Opcodes.INVOKESTATIC;
+    assertEquals(
+        "nowMillis",
+        ApkClassConverter.clockReplacement(inv, "java/lang/System", "currentTimeMillis", "()J"));
+    assertEquals(
+        "instantNow",
+        ApkClassConverter.clockReplacement(inv, "java/time/Instant", "now", "()Ljava/time/Instant;"));
+    assertEquals(
+        "zonedNow",
+        ApkClassConverter.clockReplacement(
+            inv, "java/time/ZonedDateTime", "now", "()Ljava/time/ZonedDateTime;"));
+    assertEquals(
+        "systemUTC",
+        ApkClassConverter.clockReplacement(
+            inv, "java/time/Clock", "systemUTC", "()Ljava/time/Clock;"));
+    assertEquals(
+        "calendarNow",
+        ApkClassConverter.clockReplacement(
+            inv, "java/util/Calendar", "getInstance", "()Ljava/util/Calendar;"));
+    assertNull(
+        ApkClassConverter.clockReplacement(inv, "java/lang/System", "nanoTime", "()J"));
+  }
 }

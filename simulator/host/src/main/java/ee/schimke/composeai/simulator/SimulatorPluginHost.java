@@ -139,6 +139,15 @@ final class SimulatorPluginHost {
     }
   }
 
+  long nextTimerInMs(long wallNowMs, long elapsedNowMs) {
+    long soonest = Long.MAX_VALUE;
+    for (SimulatorPlugin plugin : plugins) {
+      long in = plugin.nextTimerInMs(wallNowMs, elapsedNowMs);
+      if (in >= 0 && in < soonest) soonest = in;
+    }
+    return soonest;
+  }
+
   void onClearData(String packageName) {
     for (SimulatorPlugin plugin : plugins) {
       plugin.onClearData(packageName);

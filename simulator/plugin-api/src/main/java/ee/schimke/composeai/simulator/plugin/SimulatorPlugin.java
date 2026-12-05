@@ -127,6 +127,15 @@ public interface SimulatorPlugin {
   /** Called on each simulator main-loop cycle inside the sandbox. */
   default void onCycle() {}
 
+  /**
+   * Milliseconds until this plugin's next scheduled timer (such as a subscription renewal/expiry),
+   * or {@link Long#MAX_VALUE} when none is pending. Used by {@code clock advance} to step cleanly
+   * through plugin timers in chronological order alongside alarms and jobs.
+   */
+  default long nextTimerInMs(long wallNowMs, long elapsedNowMs) {
+    return Long.MAX_VALUE;
+  }
+
   /** Called when the {@code clearData} ({@code pm clear}) command clears {@code packageName}. */
   default void onClearData(String packageName) {}
 

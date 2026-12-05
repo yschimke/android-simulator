@@ -568,7 +568,8 @@ public class ApkClassConverterTest {
                 + " ee/schimke/composeai/simulator/SimulatorClock.zonedNow()"
                 + "Ljava/time/ZonedDateTime;",
             Opcodes.INVOKESTATIC
-                + " java/time/ZonedDateTime.now(Ljava/time/ZoneId;)Ljava/time/ZonedDateTime;"),
+                + " ee/schimke/composeai/simulator/SimulatorClock.zonedNow(Ljava/time/ZoneId;)"
+                + "Ljava/time/ZonedDateTime;"),
         calls);
   }
 

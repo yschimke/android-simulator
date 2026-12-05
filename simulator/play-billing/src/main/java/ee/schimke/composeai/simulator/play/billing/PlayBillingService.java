@@ -187,10 +187,12 @@ public final class PlayBillingService {
     public final String productId;
     public final String type;
     public final String purchaseToken;
-    public final long purchaseTime;
-    public int purchaseState; // 0 = purchased, 2 = pending
+    public long purchaseTime;
+    public int purchaseState; // 0 = purchased, 4 = pending
     public boolean acknowledged;
     public boolean autoRenewing;
+    public String billingPeriod;
+    public long expiresAtMillis;
 
     public PurchaseRecord(
         String orderId,
@@ -202,6 +204,32 @@ public final class PlayBillingService {
         int purchaseState,
         boolean acknowledged,
         boolean autoRenewing) {
+      this(
+          orderId,
+          packageName,
+          productId,
+          type,
+          purchaseToken,
+          purchaseTime,
+          purchaseState,
+          acknowledged,
+          autoRenewing,
+          null,
+          0L);
+    }
+
+    public PurchaseRecord(
+        String orderId,
+        String packageName,
+        String productId,
+        String type,
+        String purchaseToken,
+        long purchaseTime,
+        int purchaseState,
+        boolean acknowledged,
+        boolean autoRenewing,
+        String billingPeriod,
+        long expiresAtMillis) {
       this.orderId = orderId;
       this.packageName = packageName;
       this.productId = productId;
@@ -211,6 +239,8 @@ public final class PlayBillingService {
       this.purchaseState = purchaseState;
       this.acknowledged = acknowledged;
       this.autoRenewing = autoRenewing;
+      this.billingPeriod = billingPeriod;
+      this.expiresAtMillis = expiresAtMillis;
     }
 
     public JSONObject toPurchaseJson() throws JSONException {
@@ -226,6 +256,9 @@ public final class PlayBillingService {
       json.put("acknowledged", acknowledged);
       if ("subs".equals(type)) {
         json.put("autoRenewing", autoRenewing);
+        if (expiresAtMillis > 0) {
+          json.put("expiresAtMillis", expiresAtMillis);
+        }
       }
       return json;
     }
@@ -402,10 +435,34 @@ public final class PlayBillingService {
 
   private PurchaseRecord recordPurchase(
       String packageName, String productId, String type, boolean acknowledged, boolean pending) {
+    return recordPurchase(packageName, productId, type, acknowledged, pending, true, null);
+  }
+
+  private PurchaseRecord recordPurchase(
+      String packageName,
+      String productId,
+      String type,
+      boolean acknowledged,
+      boolean pending,
+      boolean autoRenewing,
+      String periodOverride) {
     String pkg = packageName != null ? packageName : (app != null ? app.getPackageName() : "app");
     String normalizedType = "subs".equalsIgnoreCase(type) ? "subs" : "inapp";
     String token = "sim-purchase-" + UUID.randomUUID().toString().substring(0, 8);
     String orderId = "GPA.SIM-" + Math.abs(token.hashCode());
+    long now = SimulatorHooks.currentTimeMillis();
+    String period = null;
+    long expiresAt = 0L;
+    if ("subs".equals(normalizedType) && !pending) {
+      Product product = products.get(productId);
+      period = periodOverride != null ? periodOverride : (product != null ? product.billingPeriod : null);
+      if (period != null && !period.isEmpty()) {
+        expiresAt =
+            now
+                + ee.schimke.composeai.simulator.DeviceClock.parseAdvanceMs(
+                    period, now, java.time.ZoneId.systemDefault());
+      }
+    }
     PurchaseRecord record =
         new PurchaseRecord(
             orderId,
@@ -413,12 +470,66 @@ public final class PlayBillingService {
             productId,
             normalizedType,
             token,
-            SimulatorHooks.currentTimeMillis(),
+            now,
             pending ? PURCHASE_STATE_PENDING : PURCHASE_STATE_PURCHASED,
             acknowledged,
-            "subs".equals(normalizedType));
+            "subs".equals(normalizedType) && autoRenewing,
+            period,
+            expiresAt);
     purchases.put(token, record);
     return record;
+  }
+
+  /** Milliseconds until the next subscription renewal or expiry, or {@link Long#MAX_VALUE}. */
+  public long nextTimerInMs(long wallNowMs) {
+    long soonest = Long.MAX_VALUE;
+    synchronized (purchases) {
+      for (PurchaseRecord rec : purchases.values()) {
+        if (!"subs".equals(rec.type)
+            || rec.purchaseState != PURCHASE_STATE_PURCHASED
+            || rec.expiresAtMillis <= 0) {
+          continue;
+        }
+        long in = Math.max(0L, rec.expiresAtMillis - wallNowMs);
+        if (in < soonest) soonest = in;
+      }
+    }
+    return soonest;
+  }
+
+  /** Renews or expires any subscriptions whose period has elapsed by {@code wallNowMs}. */
+  public void processSubscriptionTimers(long wallNowMs) {
+    List<PurchaseRecord> renewed = new ArrayList<>();
+    List<PurchaseRecord> expired = new ArrayList<>();
+    synchronized (purchases) {
+      var it = purchases.entrySet().iterator();
+      while (it.hasNext()) {
+        PurchaseRecord rec = it.next().getValue();
+        if (!"subs".equals(rec.type)
+            || rec.purchaseState != PURCHASE_STATE_PURCHASED
+            || rec.expiresAtMillis <= 0
+            || wallNowMs < rec.expiresAtMillis) {
+          continue;
+        }
+        if (rec.autoRenewing && rec.billingPeriod != null && !rec.billingPeriod.isEmpty()) {
+          rec.purchaseTime = rec.expiresAtMillis;
+          long periodMs =
+              ee.schimke.composeai.simulator.DeviceClock.parseAdvanceMs(
+                  rec.billingPeriod, rec.purchaseTime, java.time.ZoneId.systemDefault());
+          rec.expiresAtMillis = periodMs > 0 ? rec.purchaseTime + periodMs : 0L;
+          renewed.add(rec);
+        } else {
+          it.remove();
+          expired.add(rec);
+        }
+      }
+    }
+    for (PurchaseRecord rec : renewed) {
+      broadcastPurchaseUpdate(RESULT_OK, rec);
+    }
+    for (PurchaseRecord rec : expired) {
+      broadcastPurchaseUpdate(RESULT_OK, null);
+    }
   }
 
   public boolean revokeProduct(String productId) {
@@ -566,7 +677,26 @@ public final class PlayBillingService {
           String type = c.optString("type", "inapp");
           boolean ack = c.optBoolean("acknowledged", true);
           boolean pending = c.optBoolean("pending", false);
-          grantPurchase(null, productId, type, ack, pending);
+          boolean autoRenew = c.optBoolean("autoRenewing", true);
+          String period =
+              c.has("billingPeriod") && !c.isNull("billingPeriod")
+                  ? c.getString("billingPeriod")
+                  : null;
+          PurchaseRecord rec =
+              recordPurchase(null, productId, type, ack, pending, autoRenew, period);
+          broadcastPurchaseUpdate(RESULT_OK, rec);
+          return describe();
+        }
+      case "cancel":
+        {
+          String productId = c.getString("productId");
+          synchronized (purchases) {
+            for (PurchaseRecord rec : purchases.values()) {
+              if (productId.equals(rec.productId) && "subs".equals(rec.type)) {
+                rec.autoRenewing = false;
+              }
+            }
+          }
           return describe();
         }
       case "revoke":
