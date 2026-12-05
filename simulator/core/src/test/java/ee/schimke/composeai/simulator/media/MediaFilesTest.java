@@ -149,8 +149,11 @@ public class MediaFilesTest {
     assertEquals(90, video.format.get("height"));
     assertEquals(25, video.format.get("frame-rate"));
     assertEquals(1_021_000L, video.format.get("durationUs"));
-    // The avcC record: configuration version 1, then the profile.
-    assertEquals(1, ((byte[]) video.format.get("csd-0"))[0]);
+    // As Android's extractor gives the avcC record: the SPS, then the PPS, behind start codes.
+    byte[] sps = (byte[]) video.format.get("csd-0");
+    byte[] pps = (byte[]) video.format.get("csd-1");
+    assertArrayEquals(new byte[] {0, 0, 0, 1, 0x67}, Arrays.copyOf(sps, 5));
+    assertArrayEquals(new byte[] {0, 0, 0, 1, 0x68}, Arrays.copyOf(pps, 5));
     // ffprobe: 25 packets, keyframes at 0, 0.4 and 0.8 s, the first 2175 bytes.
     assertEquals(25, video.samples.size());
     assertEquals(2175, video.samples.get(0).size());
@@ -182,6 +185,23 @@ public class MediaFilesTest {
     // The block's own time: ffprobe shows -0.021 s, having applied the track's CodecDelay.
     assertEquals(0L, audio.samples.get(0).timeUs());
     assertTrue(audio.samples.stream().allMatch(MediaFiles.Sample::sync));
+  }
+
+  @Test
+  public void matroskaHevcHasItsParameterSetsBehindStartCodes() throws Exception {
+    // As Android's extractor gives the hvcC record: every NAL unit of its arrays in csd-0.
+    MediaFiles.Track video = MediaFiles.read(fixture("hevc-64.mkv")).get(0);
+    assertEquals("video/hevc", video.mime());
+    byte[] csd = (byte[]) video.format.get("csd-0");
+    List<Integer> types = new java.util.ArrayList<>();
+    for (int i = 0; i + 4 < csd.length; i++) {
+      if (csd[i] == 0 && csd[i + 1] == 0 && csd[i + 2] == 0 && csd[i + 3] == 1) {
+        types.add((csd[i + 4] >> 1) & 0x3f);
+      }
+    }
+    assertEquals(List.of(32, 33, 34, 39), types); // VPS, SPS, PPS and x265's SEI
+    assertArrayEquals(new byte[] {0, 0, 0, 1}, Arrays.copyOf(csd, 4));
+    assertNull(video.format.get("csd-1"));
   }
 
   @Test

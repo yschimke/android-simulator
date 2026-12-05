@@ -1,7 +1,9 @@
 package ee.schimke.composeai.simulator.media;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -296,12 +298,65 @@ final class Matroska {
         format.put("csd-0", Arrays.copyOfRange(priv, at, at + sizes[0]));
         format.put("csd-1", Arrays.copyOfRange(priv, setup, priv.length));
       }
-      case "video/avc", "video/hevc" -> {
-        // An avcC or hvcC record: kept whole, as a decoder that takes it in-band reads it.
-        format.put("csd-0", priv);
+      case "video/avc" -> {
+        if (!avcConfig(priv, format)) format.put("csd-0", priv);
+      }
+      case "video/hevc" -> {
+        if (!hevcConfig(priv, format)) format.put("csd-0", priv);
       }
       default -> format.put("csd-0", priv);
     }
+  }
+
+  private static final byte[] START_CODE = {0, 0, 0, 1};
+
+  /**
+   * An avcC record as Android's extractor gives it: {@code csd-0} the SPS and {@code csd-1} the
+   * PPS, each NAL unit behind a start code. False when the record is malformed.
+   */
+  private static boolean avcConfig(byte[] priv, Map<String, Object> format) {
+    if (priv.length < 7 || priv[0] != 1) return false;
+    ByteBuffer in = ByteBuffer.wrap(priv);
+    in.position(5);
+    ByteArrayOutputStream sps = new ByteArrayOutputStream();
+    ByteArrayOutputStream pps = new ByteArrayOutputStream();
+    if (!nalUnits(in, in.get() & 0x1f, sps) || !in.hasRemaining()) return false;
+    if (!nalUnits(in, in.get() & 0xff, pps)) return false;
+    format.put("csd-0", sps.toByteArray());
+    format.put("csd-1", pps.toByteArray());
+    return true;
+  }
+
+  /**
+   * An hvcC record as Android's extractor gives it: {@code csd-0} its VPS, SPS and PPS (every NAL
+   * unit of its arrays), each behind a start code. False when the record is malformed.
+   */
+  private static boolean hevcConfig(byte[] priv, Map<String, Object> format) {
+    if (priv.length < 23) return false;
+    ByteBuffer in = ByteBuffer.wrap(priv);
+    in.position(22);
+    int arrays = in.get() & 0xff;
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    for (int i = 0; i < arrays; i++) {
+      if (in.remaining() < 3) return false;
+      in.get(); // array_completeness and the NAL unit type
+      if (!nalUnits(in, in.getShort() & 0xffff, out)) return false;
+    }
+    format.put("csd-0", out.toByteArray());
+    return true;
+  }
+
+  /** Copies [count] 16-bit-length-prefixed NAL units from [in] to [out], each behind a start code. */
+  private static boolean nalUnits(ByteBuffer in, int count, ByteArrayOutputStream out) {
+    for (int i = 0; i < count; i++) {
+      if (in.remaining() < 2) return false;
+      int length = in.getShort() & 0xffff;
+      if (in.remaining() < length) return false;
+      out.writeBytes(START_CODE);
+      out.write(in.array(), in.position(), length);
+      in.position(in.position() + length);
+    }
+    return true;
   }
 
   private void cluster(long end, boolean unknownSize) throws IOException {
