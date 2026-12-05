@@ -206,6 +206,9 @@ internal class PackageInstaller(private val device: VirtualDevice) {
       add("android.hardware.screen.landscape")
       add(ApkFormFactor.LEANBACK_FEATURE)
       add("android.hardware.type.television")
+    } else if (device.config.formFactor == ApkFormFactor.GLIMMER) {
+      add("android.hardware.screen.landscape")
+      add("android.hardware.type.xr_peripheral")
     } else if (device.config.formFactor == ApkFormFactor.XR) {
       add("android.hardware.screen.landscape")
       add("android.software.xr.api.spatial")
@@ -220,6 +223,9 @@ internal class PackageInstaller(private val device: VirtualDevice) {
     } else {
       add("android.hardware.screen.landscape")
       add("android.software.home_screen")
+      if (device.config.isFoldable) {
+        add("android.hardware.sensor.hinge_angle")
+      }
     }
   }
 

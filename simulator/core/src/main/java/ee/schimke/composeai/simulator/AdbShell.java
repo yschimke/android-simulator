@@ -753,6 +753,51 @@ final class AdbShell {
           command.put("dataSaver", enable(a.required("true|false")));
           return command;
         }
+      case "device_state":
+        {
+          String sub = a.required("device_state command");
+          Map<String, Object> command = cmd("deviceState");
+          switch (sub) {
+            case "print-states":
+              command.put("op", "list");
+              return command;
+            case "print-state":
+              command.put("op", "get");
+              return command;
+            case "state":
+              if (!a.hasNext()) {
+                command.put("op", "get");
+              } else {
+                command.put("op", "set");
+                command.put("state", a.next());
+              }
+              return command;
+            default:
+              throw new UnsupportedException("cmd device_state " + sub + " is not supported");
+          }
+        }
+      case "statusbar":
+        {
+          String sub = a.required("statusbar command");
+          switch (sub) {
+            case "expand-notifications":
+              {
+                Map<String, Object> command = cmd("notifications");
+                command.put("op", "open");
+                return command;
+              }
+            case "expand-settings":
+              return cmd("quickSettings");
+            case "collapse":
+              {
+                Map<String, Object> command = cmd("notifications");
+                command.put("op", "close");
+                return command;
+              }
+            default:
+              throw new UnsupportedException("cmd statusbar " + sub + " is not supported");
+          }
+        }
       default:
         throw new UnsupportedException("cmd " + service + " is not supported");
     }
@@ -809,9 +854,10 @@ final class AdbShell {
   private static Map<String, Object> inputCommand(Args a) {
     String source = a.hasNext() && INPUT_SOURCES.contains(a.peek()) ? a.next() : "";
     String sub = a.required("input command");
-    // A touch-navigation pad's tap and swipe are strokes on the pad, in its own coordinates: the
-    // AI glasses' touchpad (the `touchpad` command).
-    if (source.equals("touchnavigation") && (sub.equals("tap") || sub.equals("swipe"))) {
+    boolean isTouchpad = source.equals("touchnavigation") || source.equals("touchpad");
+    // A touch-navigation pad's tap, swipe and motionevent are strokes on the pad, in its own
+    // coordinates: the AI glasses' touchpad (the `touchpad` command).
+    if (isTouchpad && (sub.equals("tap") || sub.equals("swipe"))) {
       Map<String, Object> command = cmd("touchpad");
       if (sub.equals("tap")) {
         command.put("x", parseDouble(a.required("x"), "x"));
@@ -823,6 +869,11 @@ final class AdbShell {
         command.put("y2", parseDouble(a.required("y2"), "y2"));
         if (a.hasNext()) command.put("durationMs", parseLong(a.next(), "duration"));
       }
+      return command;
+    }
+    if (source.equals("rotaryencoder") && (sub.equals("scroll") || sub.equals("roll"))) {
+      Map<String, Object> command = cmd("rotary");
+      command.put("delta", parseDouble(a.required("delta"), "delta"));
       return command;
     }
     switch (sub) {
@@ -844,6 +895,38 @@ final class AdbShell {
           if (a.hasNext()) command.put("durationMs", parseLong(a.next(), "duration"));
           // A drag starts with a long press.
           if (sub.equals("draganddrop")) command.put("holdMs", 800L);
+          return command;
+        }
+      case "motionevent":
+        {
+          String rawAction = a.required("action").toLowerCase(Locale.ROOT);
+          String action;
+          switch (rawAction) {
+            case "down":
+            case "move":
+            case "up":
+            case "cancel":
+              action = rawAction;
+              break;
+            default:
+              throw new UnsupportedException(
+                  "input motionevent action is DOWN, MOVE, UP or CANCEL, not " + rawAction);
+          }
+          Map<String, Object> command = cmd(isTouchpad ? "touchpad" : "touch");
+          command.put("action", action);
+          command.put("x", parseDouble(a.required("x"), "x"));
+          command.put("y", parseDouble(a.required("y"), "y"));
+          return command;
+        }
+      case "roll":
+        {
+          double dx = parseDouble(a.required("dx"), "dx");
+          double dy = parseDouble(a.required("dy"), "dy");
+          Map<String, Object> command = cmd("scroll");
+          command.put("x", 0.0);
+          command.put("y", 0.0);
+          command.put("hscroll", dx);
+          command.put("vscroll", dy);
           return command;
         }
       case "text":
@@ -1070,6 +1153,20 @@ final class AdbShell {
       case "display":
         a.rest();
         return cmd("info");
+      case "device_state":
+        {
+          Map<String, Object> command = cmd("deviceState");
+          command.put("op", "get");
+          return command;
+        }
+      case "battery":
+        return dumpsysBattery(a);
+      case "location":
+        {
+          Map<String, Object> command = cmd("location");
+          command.put("op", "get");
+          return command;
+        }
       case "package":
         {
           Map<String, Object> command = cmd("package");
@@ -1089,6 +1186,48 @@ final class AdbShell {
         return deviceIdle(a);
       default:
         throw new UnsupportedException("dumpsys " + service + " is not supported");
+    }
+  }
+
+  private static Map<String, Object> dumpsysBattery(Args a) {
+    Map<String, Object> command = cmd("battery");
+    if (!a.hasNext()) return command;
+    String sub = a.next();
+    switch (sub) {
+      case "unplug":
+        command.put("unplug", true);
+        return command;
+      case "reset":
+        command.put("reset", true);
+        return command;
+      case "set":
+        {
+          String key = a.required("battery field").toLowerCase(Locale.ROOT);
+          String value = a.required("battery value");
+          switch (key) {
+            case "level":
+              command.put("level", parseInt(value, "level"));
+              return command;
+            case "ac":
+            case "usb":
+            case "wireless":
+              command.put("plugged", enable(value) ? key : "none");
+              return command;
+            case "status":
+              command.put("status", value);
+              return command;
+            case "health":
+              command.put("health", value);
+              return command;
+            case "present":
+              command.put("present", enable(value));
+              return command;
+            default:
+              throw new UnsupportedException("dumpsys battery set " + key + " is not supported");
+          }
+        }
+      default:
+        throw new UnsupportedException("dumpsys battery " + sub + " is not supported");
     }
   }
 

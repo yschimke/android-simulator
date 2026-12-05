@@ -1824,10 +1824,18 @@ class AndroidSimulatorCommand(
           sdk = options.sdk,
           consolePort = consolePort,
           avdName =
-            when (formFactor) {
-              ApkFormFactor.WEAR -> "Compose_Preview_Watch"
-              ApkFormFactor.TV -> "Compose_Preview_TV"
-              ApkFormFactor.QUEST -> "Compose_Preview_Quest"
+            when {
+              formFactor == ApkFormFactor.WEAR -> "Compose_Preview_Watch"
+              formFactor == ApkFormFactor.TV -> "Compose_Preview_TV"
+              formFactor == ApkFormFactor.GLIMMER -> "Compose_Preview_AI_Glasses"
+              formFactor == ApkFormFactor.XR -> "Compose_Preview_XR"
+              formFactor == ApkFormFactor.QUEST -> "Compose_Preview_Quest"
+              formFactor == ApkFormFactor.CAR -> "Compose_Preview_Car"
+              options.device.equals("foldable", ignoreCase = true) ||
+                options.device.equals("foldable-folded", ignoreCase = true) ->
+                "Compose_Preview_Foldable"
+              options.device.equals("tablet", ignoreCase = true) -> "Compose_Preview_Tablet"
+              options.device.equals("desktop", ignoreCase = true) -> "Compose_Preview_Desktop"
               else -> "Compose_Preview_Phone"
             },
           dir =
@@ -1840,6 +1848,7 @@ class AndroidSimulatorCommand(
           heightPx = height,
           densityDpi = dpi,
           fingerprint = options.fingerprint,
+          devicePreset = options.device,
         )
       val virtual =
         VirtualDevice(

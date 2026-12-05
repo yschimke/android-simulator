@@ -64,6 +64,9 @@ public final class Foldables implements WindowLayoutComponent {
   /** The hinge's width in dp; 0 for a fold with no gap. */
   private float hingeDp;
 
+  /** The hinge angle in degrees (0 closed, 90 half-opened, 180 flat/opened). */
+  private float hingeAngle = 180f;
+
   private final Map<Object, Context> listeners = new IdentityHashMap<>();
   private final Map<Object, WindowLayoutInfo> lastSent = new IdentityHashMap<>();
 
@@ -71,7 +74,14 @@ public final class Foldables implements WindowLayoutComponent {
     // A launch on a foldable preset starts open and flat, before the app first asks.
     String device = System.getProperty(DisplayGeometry.DEVICE_PROPERTY);
     if (device != null && !device.isBlank()) {
-      if (!NONE.equals(DisplayGeometry.preset(device).posture)) state = FoldingFeature.STATE_FLAT;
+      String presetName = device.trim().toLowerCase(Locale.ROOT);
+      if ("foldable-folded".equals(presetName)) {
+        state = 0;
+        hingeAngle = 0f;
+      } else if (!NONE.equals(DisplayGeometry.preset(device).posture)) {
+        state = FoldingFeature.STATE_FLAT;
+        hingeAngle = 180f;
+      }
     }
   }
 
@@ -85,41 +95,63 @@ public final class Foldables implements WindowLayoutComponent {
    * kept.
    */
   void set(String posture, String orientation, Float hingeDp) {
+    set(posture, orientation, hingeDp, null);
+  }
+
+  void set(String posture, String orientation, Float hingeDp, Float angle) {
     String p = posture.toLowerCase(Locale.ROOT).replace('_', '-');
     switch (p) {
       case NONE:
       case "closed":
         state = 0;
+        hingeAngle = angle != null ? clampAngle(angle) : 0f;
         break;
       case "flat":
       case "open":
+      case "opened":
         state = FoldingFeature.STATE_FLAT;
+        hingeAngle = angle != null ? clampAngle(angle) : 180f;
         break;
       case "half-opened":
       case "half":
         state = FoldingFeature.STATE_HALF_OPENED;
+        hingeAngle = angle != null ? clampAngle(angle) : 90f;
         break;
       case "book":
         state = FoldingFeature.STATE_HALF_OPENED;
         vertical = true;
+        hingeAngle = angle != null ? clampAngle(angle) : 90f;
         break;
       case "tabletop":
         state = FoldingFeature.STATE_HALF_OPENED;
         vertical = false;
+        hingeAngle = angle != null ? clampAngle(angle) : 90f;
         break;
       default:
         throw new IllegalArgumentException(
-            "unknown posture " + posture + " (none, flat, half-opened, book, tabletop)");
+            "unknown posture " + posture + " (none, closed, flat, half-opened, book, tabletop)");
     }
     if (orientation != null) vertical = parseVertical(orientation);
     if (hingeDp != null) this.hingeDp = Math.max(0, hingeDp);
     publish();
   }
 
+  /** Maps a hinge angle in degrees (0–180) to the matching foldable posture name. */
+  static String postureForAngle(float degrees) {
+    float clamped = clampAngle(degrees);
+    if (clamped <= 30f) return "closed";
+    if (clamped < 150f) return "half-opened";
+    return "flat";
+  }
+
+  private static float clampAngle(float degrees) {
+    return Math.max(0f, Math.min(360f, degrees));
+  }
+
   /** A quarter turn of the display: the fold turns with it. */
   /** The fold as it is, for {@link #restore}. */
   Saved save() {
-    return new Saved(state, vertical, hingeDp);
+    return new Saved(state, vertical, hingeDp, hingeAngle);
   }
 
   /** Puts back the fold [saved]; listeners hear of it on the next {@link #publish}. */
@@ -127,17 +159,20 @@ public final class Foldables implements WindowLayoutComponent {
     state = saved.state;
     vertical = saved.vertical;
     hingeDp = saved.hingeDp;
+    hingeAngle = saved.hingeAngle;
   }
 
   static final class Saved {
     final int state;
     final boolean vertical;
     final float hingeDp;
+    final float hingeAngle;
 
-    Saved(int state, boolean vertical, float hingeDp) {
+    Saved(int state, boolean vertical, float hingeDp, float hingeAngle) {
       this.state = state;
       this.vertical = vertical;
       this.hingeDp = hingeDp;
+      this.hingeAngle = hingeAngle;
     }
   }
 
@@ -154,6 +189,28 @@ public final class Foldables implements WindowLayoutComponent {
     return state != 0;
   }
 
+  float hingeAngle() {
+    return hingeAngle;
+  }
+
+  /** Standard Android {@code DeviceStateManager} identifier: 0 CLOSED, 1 HALF_OPENED, 2 OPENED. */
+  int deviceStateId() {
+    if (state == 0) return 0;
+    if (state == FoldingFeature.STATE_HALF_OPENED) return 1;
+    return 2;
+  }
+
+  String deviceStateName() {
+    switch (deviceStateId()) {
+      case 0:
+        return "CLOSED";
+      case 1:
+        return "HALF_OPENED";
+      default:
+        return "OPENED";
+    }
+  }
+
   /** The posture as Material's adaptive library would name it. */
   String posture() {
     if (state == 0) return NONE;
@@ -162,7 +219,7 @@ public final class Foldables implements WindowLayoutComponent {
   }
 
   JSONObject describe() {
-    Protocol.Json json = new Protocol.Json().put("posture", posture());
+    Protocol.Json json = new Protocol.Json().put("posture", posture()).put("hingeAngle", hingeAngle);
     if (state == 0) return json.object();
     json.put("state", state == FoldingFeature.STATE_FLAT ? "FLAT" : "HALF_OPENED");
     json.put("orientation", vertical ? "VERTICAL" : "HORIZONTAL");

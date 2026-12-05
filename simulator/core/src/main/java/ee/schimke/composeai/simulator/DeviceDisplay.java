@@ -92,6 +92,8 @@ final class DeviceDisplay {
         return describe();
       case "fold":
         return fold(c);
+      case "deviceState":
+        return deviceState(c);
       case "uimode":
         return uimode(c);
       case "fontScale":
@@ -116,6 +118,7 @@ final class DeviceDisplay {
       case "rotate":
       case "posture":
       case "fold":
+      case "deviceState":
       case "fontScale":
       case "uimode":
         return true;
@@ -226,6 +229,7 @@ final class DeviceDisplay {
     preset = p.name;
     if (DisplayGeometry.foldable(p.name)) {
       hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(p.name) ? 0f : 180f;
+      DeviceSensors.setHingeAngle(hingeAngle);
       hingeEvent(false);
     } else {
       hingeGone();
@@ -238,7 +242,7 @@ final class DeviceDisplay {
    * portrait} / {@code landscape}, or a quarter turn clockwise when absent. The width and height
    * swap when the turn crosses between portrait and landscape, and the fold turns with them.
    */
-  private JSONObject rotate(Object value) {
+  JSONObject rotate(Object value) {
     int target;
     if (value == null || JSONObject.NULL.equals(value)) {
       target = (rotation + 1) % 4;
@@ -283,8 +287,92 @@ final class DeviceDisplay {
       String now = folds.posture();
       if (now.equals("flat")) hingeAngle = 180f;
       else if (!now.equals(Foldables.NONE)) hingeAngle = 90f;
+      DeviceSensors.setHingeAngle(hingeAngle);
       hingeEvent(false);
     }
+  }
+
+  /**
+   * {@code cmd device_state print-states|print-state|state <id|reset>} and {@code dumpsys
+   * device_state}: Android's foldable device state manager, backed by {@link #fold}.
+   */
+  private JSONObject deviceState(JSONObject c) throws JSONException {
+    String op = c.optString("op", "get");
+    switch (op) {
+      case "list":
+        {
+          org.json.JSONArray states = new org.json.JSONArray();
+          states.put(new Protocol.Json().put("identifier", 0).put("name", "CLOSED").object());
+          states.put(new Protocol.Json().put("identifier", 1).put("name", "HALF_OPENED").object());
+          states.put(new Protocol.Json().put("identifier", 2).put("name", "OPENED").object());
+          String output =
+              "Supported states: [\n"
+                  + "  DeviceState{identifier=0, name='CLOSED'},\n"
+                  + "  DeviceState{identifier=1, name='HALF_OPENED'},\n"
+                  + "  DeviceState{identifier=2, name='OPENED'},\n"
+                  + "]";
+          return new Protocol.Json().put("states", states).put("output", output).object();
+        }
+      case "set":
+        {
+          String raw = String.valueOf(c.get("state")).trim().toLowerCase(Locale.ROOT);
+          String target;
+          switch (raw) {
+            case "0":
+            case "closed":
+            case "shut":
+              target = "close";
+              break;
+            case "1":
+            case "half-opened":
+            case "half_opened":
+            case "half":
+              target = "half";
+              break;
+            case "2":
+            case "opened":
+            case "open":
+            case "flat":
+            case "reset":
+              target = "open";
+              break;
+            default:
+              throw new IllegalArgumentException(
+                  "device_state must be 0 (CLOSED), 1 (HALF_OPENED), 2 (OPENED) or reset, not "
+                      + raw);
+          }
+          if (Float.isNaN(hingeAngle)) {
+            device(DisplayGeometry.FOLDABLE_OPEN, null);
+          }
+          fold(new JSONObject().put("value", target).put("durationMs", 0));
+          return describeDeviceState();
+        }
+      case "get":
+        return describeDeviceState();
+      default:
+        throw new IllegalArgumentException("deviceState op must be list, get or set, not " + op);
+    }
+  }
+
+  private JSONObject describeDeviceState() {
+    int id;
+    float angle;
+    if (!Float.isNaN(hingeAngle)) {
+      angle = hingeAngle;
+      String p = DisplayGeometry.postureAt(hingeAngle);
+      id = p.equals("shut") ? 0 : (p.equals("half-opened") ? 1 : 2);
+    } else {
+      id = folds.deviceStateId();
+      angle = folds.hingeAngle();
+    }
+    String name = id == 0 ? "CLOSED" : (id == 1 ? "HALF_OPENED" : "OPENED");
+    return new Protocol.Json()
+        .put("identifier", id)
+        .put("name", name)
+        .put("posture", folds.posture())
+        .put("hingeAngle", angle)
+        .put("output", "DeviceState{identifier=" + id + ", name='" + name + "'}")
+        .object();
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -391,6 +479,7 @@ final class DeviceDisplay {
   private void turnTo(float angle) {
     String before = DisplayGeometry.postureAt(hingeAngle);
     hingeAngle = angle;
+    DeviceSensors.setHingeAngle(angle);
     String after = DisplayGeometry.postureAt(angle);
     if (before.equals(after)) return;
     boolean landscape = rotation % 2 == 1;

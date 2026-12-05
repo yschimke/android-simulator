@@ -467,6 +467,71 @@ public class AdbShellTest {
   }
 
   @Test
+  public void foldablesTouchpadBatteryLocationAndStatusbar() {
+    assertEquals(Map.of("cmd", "deviceState", "op", "list"), t("cmd device_state print-states"));
+    assertEquals(Map.of("cmd", "deviceState", "op", "get"), t("cmd device_state print-state"));
+    assertEquals(Map.of("cmd", "deviceState", "op", "get"), t("cmd device_state state"));
+    assertEquals(
+        Map.of("cmd", "deviceState", "op", "set", "state", "0"), t("cmd device_state state 0"));
+    assertEquals(
+        Map.of("cmd", "deviceState", "op", "set", "state", "reset"),
+        t("cmd device_state state reset"));
+    assertEquals(Map.of("cmd", "deviceState", "op", "get"), t("dumpsys device_state"));
+
+    assertEquals(
+        Map.of("cmd", "notifications", "op", "open"), t("cmd statusbar expand-notifications"));
+    assertEquals(Map.of("cmd", "quickSettings"), t("cmd statusbar expand-settings"));
+    assertEquals(Map.of("cmd", "notifications", "op", "close"), t("cmd statusbar collapse"));
+
+    assertEquals(Map.of("cmd", "battery"), t("dumpsys battery"));
+    assertEquals(Map.of("cmd", "battery", "unplug", true), t("dumpsys battery unplug"));
+    assertEquals(Map.of("cmd", "battery", "reset", true), t("dumpsys battery reset"));
+    assertEquals(Map.of("cmd", "battery", "level", 42), t("dumpsys battery set level 42"));
+    assertEquals(Map.of("cmd", "battery", "plugged", "usb"), t("dumpsys battery set usb 1"));
+    assertEquals(Map.of("cmd", "battery", "plugged", "none"), t("dumpsys battery set ac 0"));
+    assertEquals(Map.of("cmd", "battery", "status", "3"), t("dumpsys battery set status 3"));
+    assertEquals(Map.of("cmd", "battery", "health", "good"), t("dumpsys battery set health good"));
+    assertEquals(Map.of("cmd", "battery", "present", false), t("dumpsys battery set present 0"));
+    assertEquals(Map.of("cmd", "location", "op", "get"), t("dumpsys location"));
+
+    Map<String, Object> padTap = t("input touchpad tap 770 148");
+    assertEquals("touchpad", padTap.get("cmd"));
+    assertEquals(770.0, padTap.get("x"));
+    assertEquals(148.0, padTap.get("y"));
+
+    Map<String, Object> padSwipe = t("input touchpad swipe 200 148 1300 148 120");
+    assertEquals("touchpad", padSwipe.get("cmd"));
+    assertEquals(200.0, padSwipe.get("x1"));
+    assertEquals(1300.0, padSwipe.get("x2"));
+    assertEquals(120L, padSwipe.get("durationMs"));
+
+    Map<String, Object> padMotion = t("input touchnavigation motionevent DOWN 400 150");
+    assertEquals("touchpad", padMotion.get("cmd"));
+    assertEquals("down", padMotion.get("action"));
+    assertEquals(400.0, padMotion.get("x"));
+    assertEquals(150.0, padMotion.get("y"));
+
+    Map<String, Object> padMotionMove = t("input touchpad motionevent MOVE 900 150");
+    assertEquals("touchpad", padMotionMove.get("cmd"));
+    assertEquals("move", padMotionMove.get("action"));
+
+    Map<String, Object> screenMotion = t("input touchscreen motionevent UP 100 200");
+    assertEquals("touch", screenMotion.get("cmd"));
+    assertEquals("up", screenMotion.get("action"));
+    assertEquals(100.0, screenMotion.get("x"));
+    assertEquals(200.0, screenMotion.get("y"));
+
+    Map<String, Object> rotary = t("input rotaryencoder scroll -2.5");
+    assertEquals("rotary", rotary.get("cmd"));
+    assertEquals(-2.5, rotary.get("delta"));
+
+    Map<String, Object> roll = t("input roll 1 -3");
+    assertEquals("scroll", roll.get("cmd"));
+    assertEquals(1.0, roll.get("hscroll"));
+    assertEquals(-3.0, roll.get("vscroll"));
+  }
+
+  @Test
   public void unknownCommandsSaySo() {
     AdbShell.UnsupportedException e =
         assertThrows(AdbShell.UnsupportedException.class, () -> t("reboot"));
