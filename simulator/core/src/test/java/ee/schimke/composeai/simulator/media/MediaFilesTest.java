@@ -260,6 +260,34 @@ public class MediaFilesTest {
     assertEquals(160_000L, tracks.get(0).format.get("durationUs"));
   }
 
+  @Test
+  public void matroskaPcmHasItsEncodingAndLacedGroupsShareTheirDuration() throws IOException {
+    // 24-bit PCM with no DefaultDuration: a BlockGroup of three fixed-laced frames lasting 60 ms.
+    byte[] track =
+        element(
+            0xAE,
+            element(0xD7, 1),
+            element(0x83, 2),
+            element(0x86, "A_PCM/INT/LIT".getBytes()),
+            element(0xE1, element(0x9F, 2), element(0x6264, 24)));
+    byte[] laced = concat(new byte[] {(byte) 0x81, 0, 0, 0x04, 2}, fill(3 * 6));
+    byte[] group = element(0xA0, element(0xA1, laced), element(0x9B, 60));
+    byte[] file =
+        concat(
+            element(0x1A45DFA3, element(0x4282, "matroska".getBytes())),
+            element(0x18538067, element(0x1654AE6B, track), element(0x1F43B675, element(0xE7, 0), group)));
+    File mka = File.createTempFile("pcm", ".mka");
+    mka.deleteOnExit();
+    Files.write(mka.toPath(), file);
+
+    MediaFiles.Track pcm = MediaFiles.read(mka.toPath()).get(0);
+    assertEquals("audio/raw", pcm.mime());
+    assertEquals(21, pcm.format.get("pcm-encoding")); // AudioFormat.ENCODING_PCM_24BIT_PACKED
+    List<Long> times = new java.util.ArrayList<>();
+    for (MediaFiles.Sample sample : pcm.samples) times.add(sample.timeUs());
+    assertEquals(List.of(0L, 20_000L, 40_000L), times);
+  }
+
   /** An EBML element: [id] as written (marker bits kept), an 8-byte size, then [parts]. */
   private static byte[] element(int id, byte[]... parts) {
     byte[] body = concat(parts);

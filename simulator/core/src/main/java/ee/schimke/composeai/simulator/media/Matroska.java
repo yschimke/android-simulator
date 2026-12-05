@@ -48,6 +48,7 @@ final class Matroska {
   private static final int BLOCK_GROUP = 0xA0;
   private static final int BLOCK = 0xA1;
   private static final int REFERENCE_BLOCK = 0xFB;
+  private static final int BLOCK_DURATION = 0x9B;
 
   /** The top-level elements that end a cluster of unknown size (a live recording's). */
   private static final List<Integer> LEVEL_1 =
@@ -191,6 +192,12 @@ final class Matroska {
     if (mime == null) return;
     entry.format.put("mime", mime);
     entry.format.putAll(media);
+    if (mime.equals("audio/raw")) {
+      // How AudioTrack and codecs read the samples: Matroska PCM is little-endian integers.
+      Object bits = media.get("bits-per-sample");
+      Integer encoding = MediaFiles.pcmEncoding(1, bits instanceof Integer b ? b : 16);
+      if (encoding != null) entry.format.put("pcm-encoding", encoding);
+    }
     if (type == 1 && entry.defaultDurationNs > 0) {
       entry.format.put("frame-rate", (int) Math.round(1e9 / entry.defaultDurationNs));
     }
@@ -311,7 +318,7 @@ final class Matroska {
       long next = Math.min(in.position() + size, end);
       switch (id) {
         case CLUSTER_TIMESTAMP -> clusterTicks = readUnsigned(size);
-        case SIMPLE_BLOCK -> block(next, clusterTicks, null);
+        case SIMPLE_BLOCK -> block(next, clusterTicks, null, 0);
         case BLOCK_GROUP -> blockGroup(next, clusterTicks);
         default -> {}
       }
@@ -323,6 +330,7 @@ final class Matroska {
     long blockAt = -1;
     long blockEnd = -1;
     boolean referenced = false;
+    long durationTicks = 0;
     while (in.position() < end) {
       int id = readId();
       long size = readSize();
@@ -332,17 +340,23 @@ final class Matroska {
         blockEnd = next;
       } else if (id == REFERENCE_BLOCK) {
         referenced = true;
+      } else if (id == BLOCK_DURATION) {
+        durationTicks = readUnsigned(size);
       }
       in.seek(next);
     }
     if (blockAt < 0) return;
     in.seek(blockAt);
     // A Block's keyframe is told by the group: one that references no other frame is one.
-    block(blockEnd, clusterTicks, !referenced);
+    block(blockEnd, clusterTicks, !referenced, durationTicks);
   }
 
-  /** A block's frames: [keyframe] from the group, or null for a SimpleBlock's own flag. */
-  private void block(long end, long clusterTicks, Boolean keyframe) throws IOException {
+  /**
+   * A block's frames: [keyframe] from the group, or null for a SimpleBlock's own flag; laced frames
+   * are spaced by the track's DefaultDuration, else by the group's [durationTicks] shared out.
+   */
+  private void block(long end, long clusterTicks, Boolean keyframe, long durationTicks)
+      throws IOException {
     long track = readVint(false);
     Entry entry = entries.get(track);
     if (entry == null) return;
@@ -389,10 +403,14 @@ final class Matroska {
       }
       sizes[frames - 1] = end - in.position() - total;
     }
+    double frameNs =
+        entry.defaultDurationNs > 0
+            ? entry.defaultDurationNs
+            : durationTicks * (double) timestampScaleNs / sizes.length;
     long offset = in.position();
     for (int i = 0; i < sizes.length; i++) {
       if (sizes[i] <= 0 || offset + sizes[i] > end) return;
-      long frameUs = timeUs + i * entry.defaultDurationNs / 1000;
+      long frameUs = timeUs + Math.round(i * frameNs / 1000.0);
       // Audio frames are each a sync sample, as MediaExtractor reports them.
       boolean frameSync = sync || entry.format.get("mime").toString().startsWith("audio/");
       entry.samples.add(new MediaFiles.Sample(offset, (int) sizes[i], frameUs, frameSync));

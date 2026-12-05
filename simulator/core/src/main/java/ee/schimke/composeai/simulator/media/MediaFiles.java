@@ -255,7 +255,7 @@ public final class MediaFiles {
   }
 
   /** {@code AudioFormat.ENCODING_PCM_*} for a WAV format tag and sample size. */
-  private static Integer pcmEncoding(int format, int bits) {
+  static Integer pcmEncoding(int format, int bits) {
     if (format == 3 && bits == 32) return 4; // float
     if (format != 1 && format != 0xfffe) return null;
     return switch (bits) {
