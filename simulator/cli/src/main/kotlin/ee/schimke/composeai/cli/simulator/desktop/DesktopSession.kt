@@ -85,6 +85,10 @@ internal class DesktopSession(
    * [GlassesWindow] beside the app's; null for no glasses.
    */
   private val glassesFrames: File? = null,
+  /** `--record <scenario.yaml>`: records user inputs and events as a scenario. */
+  private val recordFile: File? = null,
+  /** Starting `--state` sections to capture alongside the recorded scenario. */
+  private val initialRecordState: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
 ) : DesktopInput {
 
   /** Sends a line to the simulator after every command before it: the supervisor's `submit`. */
@@ -98,6 +102,21 @@ internal class DesktopSession(
   /** `--browser host`'s broker, which takes the app's web links before [broker] does. */
   val browserBroker = browser?.invoke(link)
   @Volatile private var title = initialTitle
+  private val recordingFlushed = AtomicBoolean(false)
+  private val recordExecutor =
+    if (recordFile != null) {
+      Executors.newSingleThreadExecutor { r ->
+        Thread(r, "scenario-recorder").apply { isDaemon = true }
+      }
+    } else null
+  private val recorder = recordFile?.let { file ->
+    ee.schimke.composeai.simulator.scenario.ScenarioRecorder(
+      name = file.nameWithoutExtension,
+      query = { cmd -> runCatching { send(cmd).get(1500, TimeUnit.MILLISECONDS) }.getOrNull() },
+      initialState = initialRecordState,
+    )
+  }
+  @Volatile private var pendingDownHierarchy: CompletableFuture<JsonObject>? = null
   private val window: ShellWindow =
     windowFactory?.invoke(this)
       ?: DesktopWindow(frames, initialTitle, initialWidthDp, initialHeightDp, this, icons, glasses)
@@ -208,6 +227,7 @@ internal class DesktopSession(
     // Most events are logcat lines: parse only the ones the shell acts on.
     if (INTERESTING.none { line.contains(it) }) return
     val json = parse(line) ?: return
+    recorder?.let { rec -> recordExecutor?.execute { rec.onEvent(json) } }
     when ((json["event"] as? JsonPrimitive)?.contentOrNull) {
       "ready" -> {
         ready = true
@@ -492,19 +512,44 @@ internal class DesktopSession(
 
   override fun touch(action: String, x: Int, y: Int) {
     if (action == "move") {
+      recorder?.let { rec ->
+        val cmd = buildJsonObject {
+          put("cmd", "touch")
+          put("action", "move")
+          put("x", x)
+          put("y", y)
+        }
+        recordExecutor?.execute { rec.onCommand(cmd) }
+      }
       nextMove = x to y
       if (moveInFlight.compareAndSet(false, true)) sendMove()
       return
     }
     nextMove = null
-    fire(
-      buildJsonObject {
-        put("cmd", "touch")
-        put("action", action)
-        put("x", x)
-        put("y", y)
-      },
-    )
+    val cmd = buildJsonObject {
+      put("cmd", "touch")
+      put("action", action)
+      put("x", x)
+      put("y", y)
+    }
+    recorder?.let { rec ->
+      if (action == "down") {
+        val hFuture = send(buildJsonObject { put("cmd", "hierarchy") })
+        pendingDownHierarchy = hFuture
+        recordExecutor?.execute {
+          val h = runCatching { hFuture.get(1500, TimeUnit.MILLISECONDS) }.getOrNull()
+          rec.onCommand(cmd, preHierarchy = h)
+        }
+      } else {
+        val hFuture = pendingDownHierarchy
+        pendingDownHierarchy = null
+        recordExecutor?.execute {
+          val h = hFuture?.let { runCatching { it.get(1500, TimeUnit.MILLISECONDS) }.getOrNull() }
+          rec.onCommand(cmd, preHierarchy = h)
+        }
+      }
+    }
+    fire(cmd)
   }
 
   private fun sendMove() {
@@ -526,33 +571,36 @@ internal class DesktopSession(
       .whenComplete { _, _ -> if (nextMove != null) sendMove() else moveInFlight.set(false) }
   }
 
-  override fun longPress(x: Int, y: Int) =
-    fire(
-      buildJsonObject {
-        put("cmd", "longPress")
-        put("x", x)
-        put("y", y)
-      },
-    )
+  override fun longPress(x: Int, y: Int) {
+    val cmd = buildJsonObject {
+      put("cmd", "longPress")
+      put("x", x)
+      put("y", y)
+    }
+    recordInput(cmd)
+    fire(cmd)
+  }
 
-  override fun scroll(x: Int, y: Int, vscroll: Double, hscroll: Double) =
-    fire(
-      buildJsonObject {
-        put("cmd", "scroll")
-        put("x", x)
-        put("y", y)
-        put("vscroll", vscroll)
-        put("hscroll", hscroll)
-      },
-    )
+  override fun scroll(x: Int, y: Int, vscroll: Double, hscroll: Double) {
+    val cmd = buildJsonObject {
+      put("cmd", "scroll")
+      put("x", x)
+      put("y", y)
+      put("vscroll", vscroll)
+      put("hscroll", hscroll)
+    }
+    recordInput(cmd)
+    fire(cmd)
+  }
 
-  override fun text(text: String) =
-    fire(
-      buildJsonObject {
-        put("cmd", "text")
-        put("text", text)
-      },
-    )
+  override fun text(text: String) {
+    val cmd = buildJsonObject {
+      put("cmd", "text")
+      put("text", text)
+    }
+    recordInput(cmd)
+    fire(cmd)
+  }
 
   override fun key(key: KeyMapping.Key) {
     val command = buildJsonObject {
@@ -562,10 +610,16 @@ internal class DesktopSession(
         put("meta", kotlinx.serialization.json.JsonArray(key.meta.map(::JsonPrimitive)))
       }
     }
+    recordInput(command)
     // A paste pastes what the host's clipboard holds now, not when the window was focused.
     if (key.name == "V" && "ctrl" in key.meta) {
       broker.syncClipboard().whenComplete { _, _ -> fire(command) }
     } else fire(command)
+  }
+
+  private fun recordInput(cmd: JsonObject) {
+    val rec = recorder ?: return
+    recordExecutor?.execute { rec.onCommand(cmd) }
   }
 
   override fun resize(widthDp: Int, heightDp: Int, dpi: Int) {
@@ -645,6 +699,7 @@ internal class DesktopSession(
     Thread(
         {
           if (ready && profile != null) save()
+          flushRecording()
           broker.close()
           browserBroker?.close()
           complications?.close()
@@ -658,6 +713,20 @@ internal class DesktopSession(
         "desktop-close",
       )
       .start()
+  }
+
+  /** Drains the recorder queue and writes the recorded scenario (and state fixture) once. */
+  fun flushRecording() {
+    val file = recordFile ?: return
+    val rec = recorder ?: return
+    if (!recordingFlushed.compareAndSet(false, true)) return
+    recordExecutor?.shutdown()
+    runCatching { recordExecutor?.awaitTermination(5, TimeUnit.SECONDS) }
+    val result = rec.writeTo(file)
+    log(
+      "android-simulator: recorded ${result.stepCount} step(s) to ${file.path}" +
+        if (result.stateYaml != null) " (+ ${file.nameWithoutExtension}.state.yaml)" else "",
+    )
   }
 
   // ---- the app's data -------------------------------------------------------------------------
@@ -748,6 +817,7 @@ internal class DesktopSession(
           "screen",
           "watchface",
           "controls",
+          "error",
         )
         .map { "\"event\":\"$it\"" }
   }

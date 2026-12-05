@@ -187,6 +187,7 @@ class AndroidSimulatorCommand(
         .flagValue("--scenario")
         ?.let { File(it).absoluteFile }
         ?.also { if (!it.isFile) fail("no such --scenario file: $it") }
+    val recordFile = args.flagValue("--record")?.let { File(it).absoluteFile }
     val reportDir =
       args.flagValue("--report-dir")?.let { File(it).absoluteFile }
         ?: scenarioFile?.let {
@@ -197,6 +198,7 @@ class AndroidSimulatorCommand(
             .absoluteFile
         }
     if (adb && scenarioFile != null) fail("--adb and --scenario are not combined")
+    if (recordFile != null && scenarioFile != null) fail("--record and --scenario are not combined")
     // A scenario's `matrix`: one launch of this CLI per cell, each with its flags and report.
     val matrix = scenario?.matrix
     if (matrix != null && matrixCell == null) {
@@ -2318,6 +2320,8 @@ class AndroidSimulatorCommand(
                 }
               factory
             },
+          recordFile = recordFile,
+          initialRecordState = initialRecordState(fixtures.state),
         )
       desktopSession = session
       browserBroker = session.browserBroker
@@ -2344,6 +2348,7 @@ class AndroidSimulatorCommand(
             input = session.agentInput(System.`in`.reader(Charsets.UTF_8)),
           )
           .run()
+      session.flushRecording()
       // Without following links: the app could write in the shared directory.
       desktopFrames.parentFile?.let(SandboxFiles::deleteTree)
       desktopInbox?.let(SandboxFiles::deleteTree)
@@ -2359,27 +2364,78 @@ class AndroidSimulatorCommand(
           PairedLaunch::log,
         )
     }
-    val supervisor =
-      supervise(
-        null,
-        conversion,
-        options,
-        // With no agent, `--browser host`'s channel is the broker's: nothing of it on stdout.
-        // Any other launch keeps forwarding the app's output, as it did.
-        emit =
-          BrowserLaunch.tap(
-            if (browserHost && agentControl == null) { _ -> } else PairedLaunch::emit,
-          ) {
-            browserBroker
-          },
+    val stdioRecorder = recordFile?.let { file ->
+      ee.schimke.composeai.simulator.scenario.ScenarioRecorder(
+        name = file.nameWithoutExtension,
+        initialState = initialRecordState(fixtures.state),
       )
+    }
+    val baseEmit: (String) -> Unit =
+      BrowserLaunch.tap(
+        if (browserHost && agentControl == null) { _ -> } else PairedLaunch::emit,
+      ) {
+        browserBroker
+      }
+    val emitWithRecorder: (String) -> Unit =
+      if (stdioRecorder == null) {
+        baseEmit
+      } else {
+        { line ->
+          if (line.contains("\"event\":")) {
+            runCatching {
+                kotlinx.serialization.json.Json.parseToJsonElement(line)
+                  as? kotlinx.serialization.json.JsonObject
+              }
+              .getOrNull()
+              ?.let(stdioRecorder::onEvent)
+          }
+          baseEmit(line)
+        }
+      }
+    val supervisor = supervise(null, conversion, options, emit = emitWithRecorder)
     browserSupervisor = supervisor
     if (live != null && liveWatch) watch(live, supervisor)
     val exit =
-      PairedLaunch(listOf(primaryDevice to supervisor), control = agentControl != null).run()
+      PairedLaunch(
+          listOf(primaryDevice to supervisor),
+          control = agentControl != null,
+          onCommandLine =
+            stdioRecorder?.let { rec ->
+              { line ->
+                runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(line)
+                      as? kotlinx.serialization.json.JsonObject
+                  }
+                  .getOrNull()
+                  ?.let(rec::onCommand)
+              }
+            },
+        )
+        .run()
+    if (recordFile != null) {
+      val result = stdioRecorder!!.writeTo(recordFile)
+      PairedLaunch.log(
+        "android-simulator: recorded ${result.stepCount} step(s) to ${recordFile.path}" +
+          if (result.stateYaml != null) " (+ ${recordFile.nameWithoutExtension}.state.yaml)"
+          else "",
+      )
+    }
     browserBroker?.close()
     live?.close()
     finish(exit)
+  }
+
+  private fun initialRecordState(
+    stateJson: String?,
+  ): Map<String, kotlinx.serialization.json.JsonElement> {
+    if (stateJson.isNullOrBlank()) return emptyMap()
+    val obj =
+      runCatching {
+        kotlinx.serialization.json.Json.parseToJsonElement(stateJson)
+          as? kotlinx.serialization.json.JsonObject
+      }
+        .getOrNull() ?: return emptyMap()
+    return obj.filterKeys { it !in setOf("schema", "name", "description", "devices") }
   }
 
   /**
@@ -3977,6 +4033,9 @@ class AndroidSimulatorCommand(
                               channel, write snapshots + report.json, and exit 0/2. Its
                               state, launch and browser keys add fixtures and flags; its
                               matrix runs it once per device, locale, font scale and theme.
+        --record <file>       Record window or --control stdio inputs as a scenario YAML
+                              (resolving taps to selectors, inserting screen-change waitFor
+                              steps, capturing crashes and starting --state fixture).
         --report-dir <dir>    Output directory for --scenario snapshots and report.json.
         --instrument <test.apk>
                               Run an instrumentation APK's tests (assembleDebugAndroidTest)

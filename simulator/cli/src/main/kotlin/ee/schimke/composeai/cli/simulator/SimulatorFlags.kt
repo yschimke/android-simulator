@@ -125,6 +125,7 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--profile",
     "--project",
     "--qualifiers",
+    "--record",
     "--report-dir",
     "--sandbox",
     "--sandbox-network",

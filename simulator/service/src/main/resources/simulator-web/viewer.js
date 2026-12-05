@@ -605,8 +605,45 @@
 
   function fire(cmd, args, device) { send(Object.assign({ type: 'command', cmd }, device ? { device } : {}, args || {})); }
 
+  let scenarioRecording = false;
+  function downloadText(filename, text) {
+    const blob = new Blob([text], { type: 'text/yaml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function updateScenarioRecordUi() {
+    const btn = $('sim-record-scenario');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', scenarioRecording ? 'true' : 'false');
+    btn.classList.toggle('recording', scenarioRecording);
+    btn.textContent = scenarioRecording ? 'Stop scenario' : 'Record scenario';
+  }
+  function toggleScenarioRecording() {
+    if (!session) return;
+    send({ type: 'record', action: scenarioRecording ? 'stop' : 'start' });
+  }
+
   function onMessage(m) {
     switch (m.type) {
+      case 'record': {
+        scenarioRecording = !!m.recording;
+        updateScenarioRecordUi();
+        if (!scenarioRecording && typeof m.yaml === 'string') {
+          const base = (cfg.appId || 'session').replace(/[^A-Za-z0-9._-]+/g, '-');
+          downloadText(base + '-scenario.yaml', m.yaml);
+          if (typeof m.stateYaml === 'string' && m.stateYaml.length > 0) {
+            downloadText(base + '-scenario.state.yaml', m.stateYaml);
+          }
+          log('Recorded ' + (m.steps || 0) + ' scenario step(s)');
+        }
+        break;
+      }
       case 'stage': {
         // Each device's card shows where it is; the old progress strip stays hidden.
         onDeviceStates(m);
@@ -1557,6 +1594,7 @@
   $('sim-stop').onclick = stop;
   $('sim-shot').onclick = screenshot;
   $('sim-record').onclick = () => (recorder ? stopRecording() : startRecording());
+  if ($('sim-record-scenario')) $('sim-record-scenario').onclick = toggleScenarioRecording;
   $('sim-theme').onchange = (e) => displayAll('uimode', { night: e.target.value });
   $('sim-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'phone');
   $('sim-watch-font').onchange = (e) => displayAll('fontScale', { value: Number(e.target.value) }, 'watch');

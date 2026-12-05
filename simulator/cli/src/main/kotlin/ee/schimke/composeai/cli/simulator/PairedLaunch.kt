@@ -37,6 +37,8 @@ internal class PairedLaunch(
   private val onDemand: Map<String, () -> SimulatorSupervisor> = emptyMap(),
   /** An on-demand app's simulator ended: it is started again when next needed. */
   private val onDemandEnded: (String) -> Unit = {},
+  /** Optional observer called with every raw JSON command line read from [input]. */
+  private val onCommandLine: ((String) -> Unit)? = null,
 ) {
 
   private val supervisors = java.util.concurrent.ConcurrentHashMap(devices.toMap())
@@ -149,6 +151,7 @@ internal class PairedLaunch(
               )
               continue
             }
+            onCommandLine?.invoke(line)
             target.submit(line)
           }
         }

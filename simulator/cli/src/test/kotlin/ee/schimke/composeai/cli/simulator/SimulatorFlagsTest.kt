@@ -19,6 +19,7 @@ class SimulatorFlagsTest {
         "--allow-host-ports",
         "--dwf-runtime",
         "--pair-module",
+        "--record",
         "--report-dir",
         "--state",
       )) {

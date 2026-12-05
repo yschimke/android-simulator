@@ -50,7 +50,8 @@ internal object StateFiles {
   }
 
   /** Flags a file cannot set: they choose the files themselves, or belong to the caller. */
-  private val NOT_LAUNCH_FLAGS = setOf("--state", "--control", "--scenario", "--report-dir")
+  private val NOT_LAUNCH_FLAGS =
+    setOf("--state", "--control", "--scenario", "--record", "--report-dir")
 
   /** The flags `android-simulator --help` documents: a typo in `launch` fails, not ignored. */
   private val usageFlags: Set<String> by lazy {

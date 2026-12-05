@@ -311,29 +311,45 @@ object ScenarioRunner {
       var snapshotNameRecorded: String? = null
       val assertions = mutableListOf<AssertionOutcome>()
 
-      try {
-        // 1. Dispatch any command part of the step (a step can also carry snapshot + expect).
-        val commands = buildCommandsForStep(step, device)
-        for (cmd in commands) {
-          val reply = transport.send(cmd)
-          if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull == false) {
-            val err = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: reply.toString()
-            throw IllegalStateException(
-              "command '${cmd["cmd"]?.jsonPrimitive?.contentOrNull}' failed: $err",
-            )
-          }
-          lastCommandResult = (reply["result"] as? JsonObject) ?: reply
-        }
+      val expectAll = step["expect"] as? JsonObject
+      val expectsCrash =
+        expectAll != null &&
+          "crash" in expectAll &&
+          (expectAll["crash"] as? JsonPrimitive)?.booleanOrNull != false
+      var commandCrashError: String? = null
 
-        // 1b. A phone app's actions: a tap on a label, the browser, then waiting for a label or
-        // an event.
-        step["tap"]?.takeIf(::isLabelTap)?.let { tap ->
-          phone.tap(tap, target)?.let { lastCommandResult = it }
+      try {
+        try {
+          // 1. Dispatch any command part of the step (a step can also carry snapshot + expect).
+          val commands = buildCommandsForStep(step, device)
+          for (cmd in commands) {
+            val reply = transport.send(cmd)
+            if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull == false) {
+              val err = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: reply.toString()
+              throw IllegalStateException(
+                "command '${cmd["cmd"]?.jsonPrimitive?.contentOrNull}' failed: $err",
+              )
+            }
+            lastCommandResult = (reply["result"] as? JsonObject) ?: reply
+          }
+
+          // 1b. A phone app's actions: scrollTo, a tap on a label, the browser, then waiting for
+          // a label, screen fingerprint or event.
+          step["scrollTo"]?.let { lastCommandResult = phone.scrollTo(it, target) }
+          step["tap"]?.takeIf(::isLabelTap)?.let { tap ->
+            phone.tap(tap, target)?.let { lastCommandResult = it }
+          }
+          (step["browser"] as? JsonObject)?.let { browser ->
+            phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
+          }
+          step["waitFor"]?.let { lastCommandResult = phone.waitFor(it, target, eventsBefore) }
+        } catch (e: Exception) {
+          if (expectsCrash) {
+            commandCrashError = e.message ?: "$e"
+          } else {
+            throw e
+          }
         }
-        (step["browser"] as? JsonObject)?.let { browser ->
-          phone.browser(browser, target, eventsBefore)?.let { lastCommandResult = it }
-        }
-        step["waitFor"]?.let { lastCommandResult = phone.waitFor(it, target, eventsBefore) }
 
         // Optional wall-clock sleep (`sleep: 1500` or `wait: { ms: 250, wallMs: 1500 }`) so real
         // background threads such as Dispatchers.IO complete before pumping the main looper.
@@ -371,9 +387,14 @@ object ScenarioRunner {
             val reply = transport.send(waitCmd)
             if ((reply["ok"] as? JsonPrimitive)?.booleanOrNull == false) {
               val err = (reply["error"] as? JsonPrimitive)?.contentOrNull ?: "wait failed"
-              throw IllegalStateException("wait failed: $err")
+              if (expectsCrash) {
+                commandCrashError = commandCrashError ?: err
+              } else {
+                throw IllegalStateException("wait failed: $err")
+              }
+            } else {
+              lastCommandResult = (reply["result"] as? JsonObject) ?: reply
             }
-            lastCommandResult = (reply["result"] as? JsonObject) ?: reply
           }
         }
 
@@ -459,7 +480,6 @@ object ScenarioRunner {
         }
 
         // 3. Evaluate `expect` block if present.
-        val expectAll = step["expect"] as? JsonObject
         // A phone app's expectations ask the screen, `info` and the events, never `watchface`.
         val phoneKeys = expectAll?.keys?.filter(::isPhoneExpectation).orEmpty()
         if (expectAll != null && phoneKeys.isNotEmpty()) {
@@ -469,6 +489,7 @@ object ScenarioRunner {
               phone,
               target,
               transport.events(),
+              commandCrashError,
             )
         }
         val expectObj =
@@ -642,6 +663,12 @@ object ScenarioRunner {
         "network" to "network",
         "idle" to "idle",
         "standby" to "standby",
+        "auth" to "auth",
+        "playServices" to "playServices",
+        "firebase" to "firebase",
+        "swipe" to "swipe",
+        "scroll" to "scroll",
+        "longPress" to "longPress",
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue
@@ -650,6 +677,41 @@ object ScenarioRunner {
         map["cmd"] = JsonPrimitive(cmdName)
         map.putAll(payload)
         commands += withDevice(map)
+      }
+    }
+
+    val textEl = step["text"]
+    if (textEl != null) {
+      when (textEl) {
+        is JsonPrimitive ->
+          commands += withDevice(mapOf("cmd" to JsonPrimitive("text"), "text" to textEl))
+        is JsonObject -> {
+          val map = LinkedHashMap<String, JsonElement>()
+          map["cmd"] = JsonPrimitive("text")
+          map.putAll(textEl)
+          commands += withDevice(map)
+        }
+        else -> {}
+      }
+    }
+
+    val backEl = step["back"]
+    if ((backEl as? JsonPrimitive)?.booleanOrNull == true) {
+      commands += withDevice(mapOf("cmd" to JsonPrimitive("back")))
+    }
+
+    val keyEl = step["key"]
+    if (keyEl != null) {
+      when (keyEl) {
+        is JsonPrimitive ->
+          commands += withDevice(mapOf("cmd" to JsonPrimitive("key"), "key" to keyEl))
+        is JsonObject -> {
+          val map = LinkedHashMap<String, JsonElement>()
+          map["cmd"] = JsonPrimitive("key")
+          map.putAll(keyEl)
+          commands += withDevice(map)
+        }
+        else -> {}
       }
     }
 
@@ -974,7 +1036,8 @@ object ScenarioRunner {
     jsonSubsetMatches(actual, subset)
 
   /** A step's keys that are not its command's arguments. */
-  private val STEP_KEYS = setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor")
+  private val STEP_KEYS =
+    setOf("snapshot", "storeShot", "expect", "wait", "sleep", "waitFor", "scrollTo")
 
   private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
@@ -994,21 +1057,23 @@ object ScenarioRunner {
       else -> false
     }
 
-  private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors")
+  private val PHONE_EXPECTATIONS = setOf("shown", "notShown", "appErrors", "crash")
 
   private fun isPhoneExpectation(key: String): Boolean =
     key in PHONE_EXPECTATIONS || key == "info" || key.startsWith("info.")
 
   /**
    * `shown` / `notShown` (a label, a selector or a list of them, by the label rules), `appErrors`
-   * (how many of the events are the app's errors, Play services' startup noise left out) and
-   * `info.<path>` (the `info` command's reply: `info.activity`).
+   * (how many of the events are the app's errors, Play services' startup noise left out), `crash`
+   * (matches an `error` event's exception class and stack frames), and `info.<path>` (the `info`
+   * command's reply: `info.activity`, `info.screenFingerprint`).
    */
   private fun phoneExpectations(
     expect: JsonObject,
     phone: ScenarioPhoneSteps,
     target: ScenarioPhoneSteps.Target,
     events: List<JsonObject>,
+    fallbackCrashError: String? = null,
   ): List<AssertionOutcome> {
     val out = mutableListOf<AssertionOutcome>()
     val info by lazy { phone.send("info", emptyMap(), target) }
@@ -1043,6 +1108,9 @@ object ScenarioRunner {
               actual = "${errors.size}",
               detail = errors.firstOrNull()?.toString()?.take(400),
             )
+        }
+        "crash" -> {
+          out += CrashMatcher.evaluate(expected, events, fallbackCrashError)
         }
         else -> {
           val resolved = if (key == "info") info else resolvePath(info, key.removePrefix("info."))
@@ -1457,7 +1525,7 @@ object ScenarioRunner {
   }
 
   /** The `tap` / `waitFor` steps whose label [describeStepAction] shows. */
-  private val LABEL_STEPS = setOf("tap", "waitFor")
+  private val LABEL_STEPS = setOf("tap", "waitFor", "scrollTo")
 
   private val NUMERIC_COMPARISON_REGEX = Regex("""^(<=|>=|<|>|==|!=)\s*(-?\d+(?:\.\d+)?)$""")
 

@@ -2593,6 +2593,34 @@ steps:
   `device` and `fontScale` are launch flags, so the app starts with them; `locale` and `theme` are
   configuration changes made once the app is ready, as a person changing them in Settings, since
   `--qualifiers` are the display's. A matrix axis can't also be given on the command line.
+- **Recording (`--record <scenario.yaml>`)**: records a desktop window session, a `--control stdio`
+  session, or a hosted viewer session (the viewer's **Record scenario** button) into a replayable
+  scenario YAML:
+  - taps resolve from the hit node's `resourceId` → `text` → `desc` (adding `index` when ambiguous),
+    falling back to coordinates only when no node carries a selector;
+  - consecutive typed characters coalesce into a single `text` step, `BACK` becomes `back: true`,
+    swipes/scrolls before a newly visible target collapse into `scrollTo`, and device commands
+    (`permissions`, `network`, `location`, `clock`, …) are emitted as shorthand steps;
+  - screen transitions insert `waitFor: { screen: <fingerprint> }` using `info.screenFingerprint`
+    (a structural hash of the visible hierarchy with dynamic text and repeated list lengths masked);
+  - any starting `--state` is written alongside as `<name>.state.yaml` and referenced via `state:`.
+- **Crash matching (`expect.crash`)**: `expect: { crash: { exception: IllegalStateException,
+  frame: "com.example.CartViewModel.checkout" } }` passes when the run raises an `error` event whose
+  exception class (simple or full name, including causes) and stack frame match; `crash: false`
+  asserts no app crash occurred.
+- **Exporting to `androidTest`**:
+  `android-simulator scenario export --to compose-test|espresso [--package <pkg>] [--class <Name>] [--activity <fqcn>] [-o <file>] <scenario.yaml>`
+  emits a Kotlin JUnit4 `androidTest` (`onNodeWithTag`/`onNodeWithText` for Compose,
+  `withId`/`withText` for Espresso, `waitUntil`/`waitForIdle` for waits) that runs under
+  `--instrument` and on a real device.
+- **Bug report → repro → PR flow**:
+  1. Reproduce the bug interactively (`--record repro.yaml`) or over `--control stdio`.
+  2. Replay headless (`--scenario repro.yaml`) to confirm the `expect.crash` signature matches the
+     ticket's stack trace.
+  3. Minimise the step list (`ScenarioShrinker`) and export to an `androidTest`
+     (`android-simulator scenario export --to compose-test repro.yaml -o ...`).
+  4. Verify the exported test fails under `--instrument` before the fix and passes after the fix,
+     then commit scenario + fixture + test in the PR.
 
 ### Home screen and widgets
 
