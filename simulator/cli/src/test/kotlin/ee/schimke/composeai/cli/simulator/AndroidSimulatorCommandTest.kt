@@ -1090,4 +1090,71 @@ class LaunchCommandTest {
     assertTrue(optionsOf(home).noLaunch)
     assertNull(optionsOf(watch).properties[AndroidSimulatorCommand.HOME_PROPERTY])
   }
+
+  @Test
+  fun `secondary devices in a multi-app topology get their own form factor and qualifiers`() {
+    val phone = LaunchTopology.App("phone", File("app.apk"), named = true)
+    val tv = LaunchTopology.App("livingroom", File("tv.apk"), named = true)
+    val glasses = LaunchTopology.App("glasses", File("glasses.apk"), named = true)
+    val phoneWithGlasses = LaunchTopology.App("phone-2", File("glasses.apk"), named = true)
+    val xr = LaunchTopology.App("xr", File("app.apk"), named = true)
+    val quest = LaunchTopology.App("quest", File("quest.apk"), named = true)
+    val topology = listOf(phone, tv, glasses, phoneWithGlasses, xr, quest)
+    val detected =
+      mapOf(
+        File("app.apk") to ApkFormFactor.Detected(ApkFormFactor.PHONE, null),
+        File("tv.apk") to ApkFormFactor.Detected(ApkFormFactor.TV, null),
+        File("glasses.apk") to
+          ApkFormFactor.Detected(
+            ApkFormFactor.GLIMMER,
+            "ee.schimke.terrazzo.glasses.GlassesRoomActivity",
+          ),
+        File("quest.apk") to ApkFormFactor.Detected(ApkFormFactor.QUEST, null),
+      )
+    val base =
+      AndroidSimulatorCommand.Options(
+        sdk = 36,
+        qualifiers = ApkFormFactor.PHONE.qualifiers,
+        formFactor = ApkFormFactor.PHONE.id,
+        device = "tablet",
+        fontScale = null,
+        headless = true,
+        control = true,
+        installProviders = true,
+      )
+    fun optionsOf(app: LaunchTopology.App) =
+      AndroidSimulatorCommand.deviceOptions(
+        options = base,
+        topology = topology,
+        primaryDevice = "phone",
+        hasWatch = false,
+        pairQualifiers = null,
+        app = app,
+        inspect = { detected.getValue(it) },
+      )
+
+    val tvOpts = optionsOf(tv)
+    assertEquals(ApkFormFactor.TV.id, tvOpts.formFactor)
+    assertEquals(ApkFormFactor.TV.qualifiers, tvOpts.qualifiers)
+    assertNull(tvOpts.device)
+
+    val glassesOpts = optionsOf(glasses)
+    assertEquals(ApkFormFactor.GLIMMER.id, glassesOpts.formFactor)
+    assertEquals(ApkFormFactor.GLIMMER.qualifiers, glassesOpts.qualifiers)
+    assertEquals("ee.schimke.terrazzo.glasses.GlassesRoomActivity", glassesOpts.launchActivity)
+    assertFalse(glassesOpts.projectedGlasses)
+
+    val phoneGlassesOpts = optionsOf(phoneWithGlasses)
+    assertEquals(ApkFormFactor.PHONE.id, phoneGlassesOpts.formFactor)
+    assertNull(phoneGlassesOpts.launchActivity)
+    assertTrue(phoneGlassesOpts.projectedGlasses)
+
+    val xrOpts = optionsOf(xr)
+    assertEquals(ApkFormFactor.XR.id, xrOpts.formFactor)
+    assertEquals(ApkFormFactor.XR.qualifiers, xrOpts.qualifiers)
+
+    val questOpts = optionsOf(quest)
+    assertEquals(ApkFormFactor.QUEST.id, questOpts.formFactor)
+    assertEquals(ApkFormFactor.QUEST.qualifiers, questOpts.qualifiers)
+  }
 }

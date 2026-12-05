@@ -271,9 +271,188 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `leanback feature or leanback launcher detects tv without stealing hybrid phone apps`() {
+    val requiredLeanback =
+      ManifestSignals.read(
+        manifest(Element("uses-feature", mapOf("name" to ApkFormFactor.LEANBACK_FEATURE))),
+      )
+    assertEquals(ApkFormFactor.TV, ApkFormFactor.classify(requiredLeanback, emptySequence()))
+
+    val leanbackOnly =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "com.example.TvActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.LEANBACK_LAUNCHER_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.TV, ApkFormFactor.classify(leanbackOnly, emptySequence()))
+
+    // Dedicated TV app (like homeassistant-remotecompose :tv): optional leanback + optional
+    // touchscreen + one activity with both LEANBACK_LAUNCHER and LAUNCHER.
+    val dedicatedTvWithLauncher =
+      ManifestSignals(
+        features = setOf(ApkFormFactor.LEANBACK_FEATURE, ApkFormFactor.TOUCHSCREEN_FEATURE),
+        requiredFeatures = emptySet(),
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "ee.schimke.terrazzo.tv.TvMainActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories =
+                listOf(
+                  ApkFormFactor.LEANBACK_LAUNCHER_CATEGORY,
+                  "android.intent.category.LAUNCHER",
+                ),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.TV, ApkFormFactor.classify(dedicatedTvWithLauncher, emptySequence()))
+
+    // Single activity with LEANBACK_LAUNCHER + LAUNCHER and androidx.tv code in dex.
+    val tvCodeOnly =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "com.example.TvActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories =
+                listOf(
+                  ApkFormFactor.LEANBACK_LAUNCHER_CATEGORY,
+                  "android.intent.category.LAUNCHER",
+                ),
+            ),
+          ),
+      )
+    assertEquals(
+      ApkFormFactor.TV,
+      ApkFormFactor.classify(
+        tvCodeOnly,
+        sequenceOf("Landroidx/tv/material3/TextKt;".toByteArray()),
+      ),
+    )
+
+    // Hybrid phone + TV app with separate phone launcher and TV launcher stays a phone.
+    val hybridPhoneAndTv =
+      ManifestSignals(
+        features = setOf(ApkFormFactor.LEANBACK_FEATURE, ApkFormFactor.TOUCHSCREEN_FEATURE),
+        requiredFeatures = emptySet(),
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "com.example.MainActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf("android.intent.category.LAUNCHER"),
+            ),
+            ManifestSignals.Component(
+              "activity",
+              "com.example.TvActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.LEANBACK_LAUNCHER_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(hybridPhoneAndTv, emptySequence()))
+
+    assertEquals(
+      "w960dp-h540dp-large-land-television-xhdpi-dpad",
+      ApkFormFactor.byId("tv")?.qualifiers,
+    )
+    assertEquals(
+      Triple(1920, 1080, 320),
+      AndroidSimulatorCommand.displayPixels(ApkFormFactor.TV.qualifiers),
+    )
+  }
+
+  @Test
+  fun `vr headtracking or oculus vr launcher detects quest without stealing hybrid phone apps`() {
+    val headtracking =
+      ManifestSignals.read(
+        manifest(Element("uses-feature", mapOf("name" to ApkFormFactor.VR_HEADTRACKING_FEATURE))),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(headtracking, emptySequence()))
+
+    val optionalHeadtracking =
+      ManifestSignals.read(
+        manifest(
+          Element(
+            "uses-feature",
+            mapOf("name" to ApkFormFactor.VR_HEADTRACKING_FEATURE, "required" to false),
+          ),
+        ),
+      )
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(optionalHeadtracking, emptySequence()))
+
+    val vrOnly =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "ee.schimke.terrazzo.quest.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.OCULUS_VR_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(vrOnly, emptySequence()))
+
+    val vrWithLauncher =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "ee.schimke.terrazzo.quest.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories =
+                listOf(ApkFormFactor.OCULUS_VR_CATEGORY, "android.intent.category.LAUNCHER"),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(vrWithLauncher, emptySequence()))
+
+    val hybridPhoneAndQuest =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "com.example.MainActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf("android.intent.category.LAUNCHER"),
+            ),
+            ManifestSignals.Component(
+              "activity",
+              "com.example.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.OCULUS_VR_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(hybridPhoneAndQuest, emptySequence()))
+
+    assertEquals("w1024dp-h640dp-large-land-night-xhdpi", ApkFormFactor.byId("quest")?.qualifiers)
+    assertEquals(
+      Triple(2048, 1280, 320),
+      AndroidSimulatorCommand.displayPixels(ApkFormFactor.QUEST.qualifiers),
+    )
+  }
+
+  @Test
   fun `form factors are named for the flag`() {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
-    assertEquals(null, ApkFormFactor.byId("tv"))
+    assertEquals(ApkFormFactor.TV, ApkFormFactor.byId("TV"))
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.byId("Quest"))
+    assertEquals(null, ApkFormFactor.byId("unknown"))
     assertEquals("w227dp-h227dp-round-watch-xhdpi", ApkFormFactor.WEAR.qualifiers)
   }
 

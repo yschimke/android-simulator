@@ -34,6 +34,12 @@ class VirtualDeviceTest {
     val wear = ManifestSignals.read(SystemApk.manifest(ApkFormFactor.WEAR, 35))
     assertEquals(SystemApk.PACKAGE, wear.packageName)
     assertEquals(setOf("android.hardware.type.watch"), wear.requiredFeatures)
+    val tv = ManifestSignals.read(SystemApk.manifest(ApkFormFactor.TV, 35))
+    assertEquals(SystemApk.PACKAGE, tv.packageName)
+    assertEquals(setOf("android.software.leanback"), tv.requiredFeatures)
+    val quest = ManifestSignals.read(SystemApk.manifest(ApkFormFactor.QUEST, 35))
+    assertEquals(SystemApk.PACKAGE, quest.packageName)
+    assertEquals(setOf("android.hardware.vr.headtracking"), quest.requiredFeatures)
     val phone = ManifestSignals.read(SystemApk.manifest(ApkFormFactor.PHONE, 35))
     assertEquals(SystemApk.PACKAGE, phone.packageName)
     assertTrue(phone.features.isEmpty())
@@ -45,6 +51,12 @@ class VirtualDeviceTest {
     assertEquals(apk, SystemApk.ensure(dir, ApkFormFactor.WEAR, 35))
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.detect(apk))
     assertEquals(SystemApk.PACKAGE, ApkFormFactor.packageOf(apk))
+
+    val tvApk = SystemApk.ensure(dir, ApkFormFactor.TV, 35)
+    assertEquals(ApkFormFactor.TV, ApkFormFactor.detect(tvApk))
+
+    val questApk = SystemApk.ensure(dir, ApkFormFactor.QUEST, 35)
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.detect(questApk))
   }
 
   @Test

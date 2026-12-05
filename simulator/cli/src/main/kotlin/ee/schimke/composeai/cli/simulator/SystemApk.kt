@@ -60,6 +60,28 @@ internal object SystemApk {
           ),
         )
       }
+      if (formFactor == ApkFormFactor.TV) {
+        add(
+          Axml.Element(
+            "uses-feature",
+            listOf(
+              Axml.Attr.string("name", NAME, "android.software.leanback"),
+              Axml.Attr.bool("required", REQUIRED, true),
+            ),
+          ),
+        )
+      }
+      if (formFactor == ApkFormFactor.QUEST) {
+        add(
+          Axml.Element(
+            "uses-feature",
+            listOf(
+              Axml.Attr.string("name", NAME, "android.hardware.vr.headtracking"),
+              Axml.Attr.bool("required", REQUIRED, true),
+            ),
+          ),
+        )
+      }
       add(Axml.Element("application", listOf(Axml.Attr.string("label", LABEL, "System"))))
     }
     return Axml.write(

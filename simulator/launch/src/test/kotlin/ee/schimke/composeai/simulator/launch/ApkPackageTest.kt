@@ -96,6 +96,38 @@ class ApkPackageTest {
   }
 
   @Test
+  fun `projected glasses activities are resolved from the manifest`() {
+    val relative =
+      BinaryManifests.apk(
+        File(dir, "relative.apk"),
+        BinaryManifests.manifest(
+          "com.example.glasses",
+          activities = listOf(".MainActivity" to null, ".GlassesActivity" to "xr_projected"),
+        ),
+      )
+    assertEquals("com.example.glasses.GlassesActivity", ApkPackage.projectedActivity(relative))
+
+    val fullCategory =
+      BinaryManifests.apk(
+        File(dir, "full.apk"),
+        BinaryManifests.manifest(
+          "com.example.glasses",
+          activities =
+            listOf("com.other.Projected" to "android.hardware.display.category.XR_PROJECTED"),
+        ),
+      )
+    assertEquals("com.other.Projected", ApkPackage.projectedActivity(fullCategory))
+
+    val plain =
+      BinaryManifests.apk(
+        File(dir, "plain.apk"),
+        BinaryManifests.manifest("com.example.phone", activities = listOf(".MainActivity" to null)),
+      )
+    assertEquals(null, ApkPackage.projectedActivity(plain))
+    assertEquals(null, ApkPackage.projectedActivity(File(dir, "missing.apk")))
+  }
+
+  @Test
   fun `a manifest that expands past the cap is refused, not read`() {
     // A few kilobytes of deflate, megabytes once read (audit H5).
     val bomb = BinaryManifests.manifest("com.bomb") + ByteArray(ApkPackage.MAX_MANIFEST_BYTES)

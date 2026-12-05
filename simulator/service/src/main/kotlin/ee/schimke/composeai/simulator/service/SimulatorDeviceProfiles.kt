@@ -87,6 +87,29 @@ data class SimulatorDeviceProfile(
           180,
           qualifiers = "w180dp-h180dp-notround-watch-xhdpi",
         ),
+        SimulatorDeviceProfile("tv", SimulatorDevice.TV, "Android TV 1080p (960×540 dp)", 960, 540),
+        SimulatorDeviceProfile(
+          "glimmer",
+          SimulatorDevice.GLIMMER,
+          "AI Glasses (450×394 dp)",
+          450,
+          394,
+        ),
+        SimulatorDeviceProfile("xr", SimulatorDevice.XR, "Android XR (1024×640 dp)", 1024, 640),
+        SimulatorDeviceProfile(
+          "quest",
+          SimulatorDevice.QUEST,
+          "Meta Quest (1024×640 dp)",
+          1024,
+          640,
+        ),
+        SimulatorDeviceProfile(
+          "car",
+          SimulatorDevice.CAR,
+          "Android Automotive (1024×768 dp)",
+          1024,
+          768,
+        ),
       )
 
     /**

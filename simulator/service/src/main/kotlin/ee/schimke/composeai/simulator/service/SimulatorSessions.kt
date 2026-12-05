@@ -969,7 +969,7 @@ class SimulatorSessions(
   private fun openStartLink(session: Session, process: SimulatorProcess) {
     val link = session.startLink ?: return
     val device =
-      listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH).firstOrNull {
+      SimulatorDevice.entries.firstOrNull {
         it in session.devices && session.launch.packages[it] != null
       } ?: return
     val pkg = session.launch.packages.getValue(device)
@@ -1849,7 +1849,16 @@ class SimulatorSessions(
      * from overcommitting; [estimateMb] replaces these with what each app really uses.
      */
     val DEFAULT_ESTIMATE_MB: Map<SimulatorMode, Long> =
-      mapOf(SimulatorMode.PHONE to 900, SimulatorMode.WATCH to 800, SimulatorMode.PAIRED to 1_700)
+      mapOf(
+        SimulatorMode.PHONE to 900,
+        SimulatorMode.WATCH to 800,
+        SimulatorMode.PAIRED to 1_700,
+        SimulatorMode.TV to 900,
+        SimulatorMode.GLIMMER to 900,
+        SimulatorMode.XR to 900,
+        SimulatorMode.QUEST to 900,
+        SimulatorMode.CAR to 900,
+      )
 
     /**
      * Half the machine, at least 2 GB: the server, its daemons and the page cache need the rest.

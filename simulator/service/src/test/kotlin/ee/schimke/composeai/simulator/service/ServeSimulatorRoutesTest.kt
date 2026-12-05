@@ -439,7 +439,8 @@ class ServeSimulatorRoutesTest {
           admin = true,
         )
         .first
-    assertEquals(400, refused("""[{"device":"tv"}]"""))
+    assertEquals(400, refused("""[{"device":"unknown"}]"""))
+    assertEquals(422, refused("""[{"device":"tv"}]"""))
     assertEquals(400, refused("""[{"device":"phone"},{"device":"phone"}]"""))
     assertEquals(422, refused("""[{"device":"phone","profile":"watch-small"}]"""))
     assertEquals(422, refused("""[{"device":"watch","profile":"fit-412x915-420"}]"""))

@@ -79,6 +79,87 @@ internal object ApkPackage {
     withManifest(apk) { manifest -> WEAR_SURFACE_ACTIONS.any { containsString(manifest, it) } }
       ?: false
 
+  private val PROJECTED_DISPLAY_CATEGORIES =
+    setOf("xr_projected", "android.hardware.display.category.XR_PROJECTED")
+  private const val ATTR_NAME = 0x01010003
+  private const val ATTR_REQUIRED_DISPLAY_CATEGORY = 0x0101066b
+
+  /**
+   * The fully qualified class name of [apk]'s first `<activity>` or `<activity-alias>` whose
+   * `android:requiredDisplayCategory` is projected (`xr_projected`), or null when none is declared
+   * or the manifest cannot be read.
+   */
+  fun projectedActivity(apk: File): String? = withManifest(apk, ::projectedActivity)
+
+  /** As [projectedActivity] of an APK, from its binary manifest. */
+  fun projectedActivity(bytes: ByteArray): String? {
+    val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    var strings: List<String> = emptyList()
+    var resourceIds = IntArray(0)
+    var packageName = ""
+    var offset = buffer.getShort(2).toInt() and 0xffff
+    while (offset + 8 <= bytes.size) {
+      val type = buffer.getShort(offset).toInt() and 0xffff
+      val headerSize = buffer.getShort(offset + 2).toInt() and 0xffff
+      val size = buffer.getInt(offset + 4)
+      if (size <= 0 || offset + size > bytes.size) break
+      when (type) {
+        RES_STRING_POOL_TYPE -> strings = stringPool(buffer, offset)
+        RES_XML_RESOURCE_MAP_TYPE ->
+          resourceIds =
+            IntArray((size - headerSize) / 4) { buffer.getInt(offset + headerSize + it * 4) }
+        RES_XML_START_ELEMENT_TYPE -> {
+          val ext = offset + headerSize
+          val element = strings.getOrNull(buffer.getInt(ext + 4))
+          if (element == "manifest" || element == "activity" || element == "activity-alias") {
+            val attributeStart = buffer.getShort(ext + 8).toInt() and 0xffff
+            val attributeSize = buffer.getShort(ext + 10).toInt() and 0xffff
+            val count = buffer.getShort(ext + 12).toInt() and 0xffff
+            var name: String? = null
+            var category: String? = null
+            for (i in 0 until count) {
+              val at = ext + attributeStart + i * attributeSize
+              val nameIndex = buffer.getInt(at + 4)
+              val id = resourceIds.getOrElse(nameIndex) { 0 }
+              val attribute = strings.getOrNull(nameIndex)
+              val raw = buffer.getInt(at + 8)
+              val dataType = bytes[at + 15].toInt() and 0xff
+              val data = buffer.getInt(at + 16)
+              val text =
+                when {
+                  raw >= 0 -> strings.getOrNull(raw)
+                  dataType == TYPE_STRING -> strings.getOrNull(data)
+                  else -> null
+                }
+              when {
+                element == "manifest" && attribute == "package" -> packageName = text ?: ""
+                id == ATTR_NAME || attribute == "name" -> name = text
+                id == ATTR_REQUIRED_DISPLAY_CATEGORY || attribute == "requiredDisplayCategory" ->
+                  category = text
+              }
+            }
+            if (
+              (element == "activity" || element == "activity-alias") &&
+                !name.isNullOrEmpty() &&
+                category in PROJECTED_DISPLAY_CATEGORIES
+            ) {
+              return qualify(packageName, name)
+            }
+          }
+        }
+      }
+      offset += size
+    }
+    return null
+  }
+
+  private fun qualify(packageName: String, name: String): String =
+    when {
+      name.startsWith(".") -> packageName + name
+      '.' !in name && packageName.isNotEmpty() -> "$packageName.$name"
+      else -> name
+    }
+
   /** Whether a binary manifest's string pool holds [s], in UTF-8 or UTF-16 as aapt2 writes it. */
   private fun containsString(bytes: ByteArray, s: String): Boolean =
     indexOf(bytes, s.toByteArray(Charsets.UTF_8)) >= 0 ||

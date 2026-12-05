@@ -1673,4 +1673,74 @@ class AppSimulatorLauncherTest {
   fun `a launch needs an apk`() {
     assertFalse(runCatching { AppSimulatorLaunch(emptyMap()) }.isSuccess)
   }
+
+  @Test
+  fun `TV, Glimmer, XR, Quest, and Car devices pass their form factor, qualifiers, and glasses properties`() {
+    val dir = java.nio.file.Files.createTempDirectory("launcher-form-factors").toFile()
+    try {
+      val glassesApk =
+        BinaryManifests.apk(
+          File(dir, "glasses.apk"),
+          BinaryManifests.manifest(
+            "com.example.glasses",
+            activities =
+              listOf(".LauncherActivity" to null, ".GlassesRoomActivity" to "xr_projected"),
+          ),
+        )
+      fun props(
+        device: AppSimulatorDevice,
+        apk: File = File("/apps/${device.id}.apk"),
+        extraProps: Map<String, String> = emptyMap(),
+      ) =
+        properties(
+          AppSimulatorLauncher.command(
+            environment,
+            AppSimulatorLaunch(mapOf(device to apk), properties = extraProps),
+            device,
+            apk,
+            File("/cache/c.jar"),
+            hubAddress = null,
+            robolectricProperties = emptyMap(),
+          ),
+        )
+
+      for (device in
+        listOf(
+          AppSimulatorDevice.TV,
+          AppSimulatorDevice.XR,
+          AppSimulatorDevice.QUEST,
+          AppSimulatorDevice.CAR,
+        )) {
+        val p = props(device)
+        assertEquals(device.formFactor, p[SimulatorJvm.PROPERTY_FORM_FACTOR])
+        assertEquals(device.qualifiers, p[SimulatorJvm.PROPERTY_QUALIFIERS])
+        assertNull(p[SimulatorJvm.PROPERTY_PROJECTED_GLASSES])
+        assertNull(p[SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY])
+      }
+
+      val glimmer = props(AppSimulatorDevice.GLIMMER, glassesApk)
+      assertEquals("glimmer", glimmer[SimulatorJvm.PROPERTY_FORM_FACTOR])
+      assertEquals(AppSimulatorDevice.GLIMMER.qualifiers, glimmer[SimulatorJvm.PROPERTY_QUALIFIERS])
+      assertEquals(
+        "com.example.glasses.GlassesRoomActivity",
+        glimmer[SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY],
+      )
+      assertNull(glimmer[SimulatorJvm.PROPERTY_PROJECTED_GLASSES])
+
+      val phoneWithGlasses = props(AppSimulatorDevice.PHONE, glassesApk)
+      assertEquals("phone", phoneWithGlasses[SimulatorJvm.PROPERTY_FORM_FACTOR])
+      assertEquals("true", phoneWithGlasses[SimulatorJvm.PROPERTY_PROJECTED_GLASSES])
+      assertNull(phoneWithGlasses[SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY])
+
+      val disabled =
+        props(
+          AppSimulatorDevice.PHONE,
+          glassesApk,
+          extraProps = mapOf(SimulatorJvm.PROPERTY_PROJECTED_GLASSES to "false"),
+        )
+      assertEquals("false", disabled[SimulatorJvm.PROPERTY_PROJECTED_GLASSES])
+    } finally {
+      dir.deleteRecursively()
+    }
+  }
 }

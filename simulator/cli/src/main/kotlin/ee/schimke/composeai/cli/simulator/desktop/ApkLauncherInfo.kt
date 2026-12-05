@@ -83,18 +83,26 @@ internal class ApkLauncherInfo(
       )
     }
 
-    /** The first activity (or alias) a launcher lists: `MAIN` with `LAUNCHER`. */
-    private fun launcherActivity(application: Element): Element? =
-      application.children
-        .filter { it.name == "activity" || it.name == "activity-alias" }
-        .firstOrNull { activity ->
-          activity.children
-            .filter { it.name == "intent-filter" }
-            .any { filter ->
-              val names = filter.children.mapNotNull { child -> child.attr("name")?.string }.toSet()
-              "android.intent.action.MAIN" in names && "android.intent.category.LAUNCHER" in names
-            }
+    /**
+     * The first activity (or alias) a launcher lists: `MAIN` with `LAUNCHER`, else
+     * `LEANBACK_LAUNCHER`.
+     */
+    private fun launcherActivity(application: Element): Element? {
+      val activities =
+        application.children.filter { it.name == "activity" || it.name == "activity-alias" }
+      fun hasMainCategory(activity: Element, category: String): Boolean =
+        activity.children
+          .filter { it.name == "intent-filter" }
+          .any { filter ->
+            val names = filter.children.mapNotNull { child -> child.attr("name")?.string }.toSet()
+            "android.intent.action.MAIN" in names && category in names
+          }
+      return activities.firstOrNull { hasMainCategory(it, "android.intent.category.LAUNCHER") }
+        ?: activities.firstOrNull {
+          hasMainCategory(it, "android.intent.category.LEANBACK_LAUNCHER")
         }
+        ?: activities.firstOrNull { hasMainCategory(it, "com.oculus.intent.category.VR") }
+    }
   }
 }
 

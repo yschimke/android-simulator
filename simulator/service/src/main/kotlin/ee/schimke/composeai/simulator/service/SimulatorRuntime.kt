@@ -516,10 +516,20 @@ internal fun SimulatorDevice.launcherDevice(): AppSimulatorDevice =
   when (this) {
     SimulatorDevice.PHONE -> AppSimulatorDevice.PHONE
     SimulatorDevice.WATCH -> AppSimulatorDevice.WATCH
+    SimulatorDevice.TV -> AppSimulatorDevice.TV
+    SimulatorDevice.GLIMMER -> AppSimulatorDevice.GLIMMER
+    SimulatorDevice.XR -> AppSimulatorDevice.XR
+    SimulatorDevice.QUEST -> AppSimulatorDevice.QUEST
+    SimulatorDevice.CAR -> AppSimulatorDevice.CAR
   }
 
 internal fun AppSimulatorDevice.serverDevice(): SimulatorDevice =
   when (this) {
     AppSimulatorDevice.PHONE -> SimulatorDevice.PHONE
     AppSimulatorDevice.WATCH -> SimulatorDevice.WATCH
+    AppSimulatorDevice.TV -> SimulatorDevice.TV
+    AppSimulatorDevice.GLIMMER -> SimulatorDevice.GLIMMER
+    AppSimulatorDevice.XR -> SimulatorDevice.XR
+    AppSimulatorDevice.QUEST -> SimulatorDevice.QUEST
+    AppSimulatorDevice.CAR -> SimulatorDevice.CAR
   }

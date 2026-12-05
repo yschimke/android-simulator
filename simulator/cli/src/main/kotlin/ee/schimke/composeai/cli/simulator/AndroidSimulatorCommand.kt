@@ -1819,8 +1819,12 @@ class AndroidSimulatorCommand(
           sdk = options.sdk,
           consolePort = consolePort,
           avdName =
-            if (formFactor == ApkFormFactor.WEAR) "Compose_Preview_Watch"
-            else "Compose_Preview_Phone",
+            when (formFactor) {
+              ApkFormFactor.WEAR -> "Compose_Preview_Watch"
+              ApkFormFactor.TV -> "Compose_Preview_TV"
+              ApkFormFactor.QUEST -> "Compose_Preview_Quest"
+              else -> "Compose_Preview_Phone"
+            },
           dir =
             composeAiCacheDir("simulator").resolve("devices/emulator-$consolePort").also {
               it.deleteRecursively()
@@ -3802,6 +3806,7 @@ class AndroidSimulatorCommand(
       hasWatch: Boolean,
       pairQualifiers: String?,
       app: LaunchTopology.App,
+      inspect: (File) -> ApkFormFactor.Detected = ApkFormFactor::inspect,
     ): Options {
       var own = options
       if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
@@ -3819,6 +3824,26 @@ class AndroidSimulatorCommand(
             device = null,
             displays = emptyList(),
             widgets = emptyList(),
+          )
+      } else if (app.device != primaryDevice && !watch) {
+        val firstOnDevice = topology.first { it.device == app.device }
+        val detected = inspect(firstOnDevice.apk)
+        val targetForm = LaunchTopology.formFactorHint(app.device) ?: detected.formFactor
+        own =
+          own.copy(
+            qualifiers = targetForm.qualifiers,
+            formFactor = targetForm.id,
+            launchActivity =
+              detected.projectedActivity.takeIf { targetForm == ApkFormFactor.GLIMMER },
+            projectedGlasses =
+              detected.projectedActivity != null && targetForm == ApkFormFactor.PHONE,
+            device = null,
+            displays = emptyList(),
+            widgets = emptyList(),
+            globalStatusBar = false,
+            tiles = emptyList(),
+            watchface = null,
+            wffApks = emptyList(),
           )
       } else if (hasWatch && !watch) {
         own =
@@ -3840,7 +3865,7 @@ class AndroidSimulatorCommand(
           app.process == null &&
           LaunchTopology.isFirstOnDevice(topology, app) &&
           own.properties["composeai.simulator.autoSurfaces"] != "false" &&
-          ApkFormFactor.inspect(app.apk).hasWearSurfaces
+          inspect(app.apk).hasWearSurfaces
       ) {
         own = own.copy(launcher = true)
       }
@@ -4006,10 +4031,12 @@ class AndroidSimulatorCommand(
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
-        --form-factor <f>     phone | wear | glimmer | xr | car; detected from the APK when absent.
+        --form-factor <f>     phone | wear | tv | glimmer | xr | quest | car; detected from the APK when absent.
                               phone ${ApkFormFactor.PHONE.qualifiers}, wear ${ApkFormFactor.WEAR.qualifiers}
-                              (drawn round), glimmer ${ApkFormFactor.GLIMMER.qualifiers},
+                              (drawn round), tv ${ApkFormFactor.TV.qualifiers} (1080p Android TV),
+                              glimmer ${ApkFormFactor.GLIMMER.qualifiers},
                               xr ${ApkFormFactor.XR.qualifiers} (a home-space panel),
+                              quest ${ApkFormFactor.QUEST.qualifiers} (a Horizon OS 2D panel),
                               car ${ApkFormFactor.CAR.qualifiers} (a Car App Library
                               app's templates, drawn by the simulator's car host).
         --device <preset>     Start as phone, foldable (open, with its fold), foldable-folded,

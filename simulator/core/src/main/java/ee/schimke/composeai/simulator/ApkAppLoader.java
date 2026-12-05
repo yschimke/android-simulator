@@ -157,7 +157,7 @@ public final class ApkAppLoader implements Runnable {
    * Glimmer app's projected activity, which on a device the phone app sends to the glasses), else
    * the first launcher.
    */
-  private static ActivityInfo firstActivity(Application application) {
+  static ActivityInfo firstActivity(Application application) {
     if (noLaunch()) return registerNoAppActivity(application);
     String requested = System.getProperty(LAUNCH_ACTIVITY_PROPERTY);
     if (requested != null && !requested.isBlank()) {
@@ -184,6 +184,22 @@ public final class ApkAppLoader implements Runnable {
               .getPackageManager()
               .queryIntentActivities(DeviceHome.intent(application.getPackageName()), 0);
       if (!home.isEmpty()) return home.get(0).activityInfo;
+    }
+    if (FormFactor.current() == FormFactor.TV) {
+      Intent leanback =
+          new Intent(Intent.ACTION_MAIN)
+              .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+              .setPackage(application.getPackageName());
+      List<ResolveInfo> tvFound = application.getPackageManager().queryIntentActivities(leanback, 0);
+      if (!tvFound.isEmpty()) return firstInManifestOrder(application, tvFound);
+    }
+    if (FormFactor.current() == FormFactor.QUEST) {
+      Intent vr =
+          new Intent(Intent.ACTION_MAIN)
+              .addCategory("com.oculus.intent.category.VR")
+              .setPackage(application.getPackageName());
+      List<ResolveInfo> vrFound = application.getPackageManager().queryIntentActivities(vr, 0);
+      if (!vrFound.isEmpty()) return firstInManifestOrder(application, vrFound);
     }
     // The app's own: a paired phone also has the simulator's Wear OS companion app installed.
     Intent launcher =

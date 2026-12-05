@@ -8,13 +8,19 @@ import java.util.zip.ZipFile
 
 /**
  * The device an APK is built for, which picks `android-simulator`'s display: a round watch for Wear
- * OS, the AI-glasses display for a Jetpack Compose Glimmer app, a home-space panel for an Android
- * XR app, a car's centre display for an Android Automotive OS or Car App Library app, and a phone
- * for everything else (`docs/SIMULATOR.md` → Form factors).
+ * OS, a 1080p landscape screen for Android TV, the AI-glasses display for a Jetpack Compose Glimmer
+ * app, a home-space panel for an Android XR app, a car's centre display for an Android Automotive
+ * OS or Car App Library app, and a phone for everything else (`docs/SIMULATOR.md` → Form factors).
  *
  * Read from the APK itself, so no `aapt2` is needed:
  * - **Wear**: the manifest's `<uses-feature android:name="android.hardware.type.watch">` with
  *   `required` not `false`, as Play and the Wear launcher read it.
+ * - **TV**: a required `<uses-feature android:name="android.software.leanback">`, an activity with
+ *   `CATEGORY_LEANBACK_LAUNCHER` and no `CATEGORY_LAUNCHER`, or a single-launcher app whose
+ *   launcher carries both `CATEGORY_LEANBACK_LAUNCHER` and `CATEGORY_LAUNCHER` alongside TV signals
+ *   (`android.software.leanback`, `android.hardware.touchscreen` with `required="false"`, or code
+ *   referencing `androidx.tv` / `androidx.leanback`). A phone app that adds a separate TV activity
+ *   stays a phone; `--form-factor tv` starts its TV activity.
  * - **Glimmer**: an activity with `android:requiredDisplayCategory` of `xr_projected` (projected
  *   onto the glasses' display), or code that references `androidx.xr.glimmer`.
  * - **XR**: a required `<uses-feature android:name="android.software.xr.api.*">`; one marked
@@ -22,6 +28,10 @@ import java.util.zip.ZipFile
  *   references Jetpack XR's spatial UI (`androidx.xr.compose`, `androidx.xr.scenecore`) alone is
  *   not enough: a phone app adds it for an optional spatial mode and runs on phones (Home Assistant
  *   RemoteCompose's does), where its tests expect a phone's status bar and keyboard.
+ * - **Quest**: a required `<uses-feature android:name="android.hardware.vr.headtracking">`, or an
+ *   activity with `com.oculus.intent.category.VR` and no phone-only `CATEGORY_LAUNCHER` activity. A
+ *   phone app that adds a separate Quest VR activity stays a phone; `--form-factor quest` starts
+ *   its VR activity.
  * - **Car**: a required `<uses-feature android:name="android.hardware.type.automotive">` (an
  *   Android Automotive OS app), or a Car App Library `CarAppService` in an APK with no launcher
  *   activity. A phone app that adds a `CarAppService` for Android Auto stays a phone;
@@ -43,6 +53,12 @@ internal enum class ApkFormFactor(
   WEAR("wear", "w227dp-h227dp-round-watch-xhdpi"),
 
   /**
+   * A 1080p Android TV (`tv_1080p`): 960×540dp (1920×1080 px at xhdpi), `large`, landscape, in the
+   * `television` UI mode with `dpad` navigation.
+   */
+  TV("tv", "w960dp-h540dp-large-land-television-xhdpi-dpad"),
+
+  /**
    * The AI glasses' projected display as the AI glasses emulator gives it to a projected activity:
    * 450×394 px at 160 dpi, `small`, landscape and `night`, with a `dpad` navigation (Glasses Core's
    * virtual D-pad and navigation touchpad). The Glimmer previews' `AI_GLASSES_DEVICE_SPEC`
@@ -56,6 +72,12 @@ internal enum class ApkFormFactor(
    * same configuration.
    */
   XR("xr", "w1024dp-h640dp-large-land-night-xhdpi"),
+
+  /**
+   * A Meta Quest Horizon OS 2D panel: 1024×640dp (2048×1280 px at xhdpi), `large`, landscape and
+   * `night`.
+   */
+  QUEST("quest", "w1024dp-h640dp-large-land-night-xhdpi"),
 
   /**
    * A car's centre display: the Android Automotive OS emulator's 1024×768 landscape panel at
@@ -126,7 +148,7 @@ internal enum class ApkFormFactor(
           return it
         }
       }
-      return decode(FileFacts.remember(apk, "form-factor-6") { encode(inspectNow(apk)) })
+      return decode(FileFacts.remember(apk, "form-factor-8") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
     }
 
@@ -206,21 +228,45 @@ internal enum class ApkFormFactor(
         return WEAR
       }
       if (AUTOMOTIVE_FEATURE in signals.requiredFeatures) return CAR
+      val activities =
+        signals.components.filter { it.kind == "activity" || it.kind == "activity-alias" }
+      val hasLauncher = activities.any { LAUNCHER_CATEGORY in it.categories }
       if (
         signals.components.any { it.kind == "service" && CAR_APP_SERVICE in it.actions } &&
-          signals.components.none {
-            (it.kind == "activity" || it.kind == "activity-alias") &&
-              LAUNCHER_CATEGORY in it.categories
-          }
+          !hasLauncher
       ) {
         return CAR
+      }
+      if (LEANBACK_FEATURE in signals.requiredFeatures) return TV
+      val hasLeanbackLauncher = activities.any { LEANBACK_LAUNCHER_CATEGORY in it.categories }
+      if (hasLeanbackLauncher && !hasLauncher) return TV
+      val hasPhoneOnlyLauncher = activities.any {
+        LAUNCHER_CATEGORY in it.categories && LEANBACK_LAUNCHER_CATEGORY !in it.categories
+      }
+      val singleLeanbackLauncher = hasLeanbackLauncher && !hasPhoneOnlyLauncher
+      val touchscreenOptional =
+        TOUCHSCREEN_FEATURE in signals.features && TOUCHSCREEN_FEATURE !in signals.requiredFeatures
+      if (singleLeanbackLauncher && (LEANBACK_FEATURE in signals.features || touchscreenOptional)) {
+        return TV
+      }
+      if (VR_HEADTRACKING_FEATURE in signals.requiredFeatures) return QUEST
+      val hasVrLauncher = activities.any { OCULUS_VR_CATEGORY in it.categories }
+      if (
+        hasVrLauncher &&
+          activities.none {
+            LAUNCHER_CATEGORY in it.categories && OCULUS_VR_CATEGORY !in it.categories
+          }
+      ) {
+        return QUEST
       }
       if (signals.projectedActivities.isNotEmpty()) return GLIMMER
       // Required only: `required="false"` is Android XR's differentiated app, a phone app with an
       // optional spatial mode, which a phone installs and runs as a phone.
       val xrFeature = signals.requiredFeatures.any { it.startsWith(XR_FEATURE_PREFIX) }
       var glimmer = false
-      // One pass per dex for the packages' shared prefix, then whether Glimmer follows it.
+      var tvCode = false
+      // One pass per dex for Glimmer (and, for a single-launcher Leanback APK without TV
+      // uses-feature declarations, androidx.tv / androidx.leanback).
       for (bytes in dex) {
         var at = indexOf(bytes, XR_PREFIX, 0)
         while (at >= 0) {
@@ -231,9 +277,13 @@ internal enum class ApkFormFactor(
           at = indexOf(bytes, XR_PREFIX, at + XR_PREFIX.size)
         }
         if (glimmer) break
+        if (singleLeanbackLauncher && !tvCode) {
+          tvCode = TV_DEX_PREFIXES.any { prefix -> indexOf(bytes, prefix, 0) >= 0 }
+        }
       }
       return when {
         glimmer -> GLIMMER
+        tvCode -> TV
         xrFeature -> XR
         else -> PHONE
       }
@@ -252,6 +302,11 @@ internal enum class ApkFormFactor(
         "androidx.glance.wear.action.BIND_WIDGET_PROVIDER",
       )
     const val PUSH_WATCH_FACES_PERMISSION = "com.google.wear.permission.PUSH_WATCH_FACES"
+    const val LEANBACK_FEATURE = "android.software.leanback"
+    const val TOUCHSCREEN_FEATURE = "android.hardware.touchscreen"
+    const val LEANBACK_LAUNCHER_CATEGORY = "android.intent.category.LEANBACK_LAUNCHER"
+    const val VR_HEADTRACKING_FEATURE = "android.hardware.vr.headtracking"
+    const val OCULUS_VR_CATEGORY = "com.oculus.intent.category.VR"
     const val XR_FEATURE_PREFIX = "android.software.xr.api."
     const val AUTOMOTIVE_FEATURE = "android.hardware.type.automotive"
     /** The Car App Library's `CarAppService` action, which a car's templates host binds. */
@@ -261,6 +316,8 @@ internal enum class ApkFormFactor(
     val XR_PROJECTED = setOf("android.hardware.display.category.XR_PROJECTED", "xr_projected")
     private val XR_PREFIX = "Landroidx/xr/".toByteArray()
     private val GLIMMER_SUFFIX = "glimmer/".toByteArray()
+    private val TV_DEX_PREFIXES =
+      listOf("Landroidx/tv/".toByteArray(), "Landroidx/leanback/".toByteArray())
 
     private fun startsWith(haystack: ByteArray, at: Int, prefix: ByteArray): Boolean {
       if (at + prefix.size > haystack.size) return false
