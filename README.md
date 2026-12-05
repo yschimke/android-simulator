@@ -6,7 +6,9 @@ ADB/gRPC device hosting, paired phone + watch Data Layer, live reload, and deskt
 native libraries.
 
 Extracted from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools). See
-[`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference.
+[`docs/SIMULATOR.md`](docs/SIMULATOR.md) for the full reference and
+[`docs/STORE_SCREENSHOTS.md`](docs/STORE_SCREENSHOTS.md) for Fastlane / Gradle Play Publisher
+(AGPP) store screenshot automation.
 
 **Getting started — desktop, agent or agent plugin:** <https://preview.coo.ee/start/>.
 
