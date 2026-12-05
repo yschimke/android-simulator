@@ -1091,6 +1091,9 @@ public final class Session {
       case "sms":
         checkPackage(c);
         return SmsMessages.command(app, navigator, c);
+      case "camera":
+        checkPackage(c);
+        return VirtualCamera.command(c);
       case "accessibility":
         return accessibilityDump();
       case "pick":

@@ -167,6 +167,12 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowLinux.class,
                 // Text messages sent: their sent and delivery intents told (SmsMessages).
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowSmsManager.class,
+                // The phone's cameras (VirtualCamera): capture sessions filled with frames,
+                // ImageReaders that take them without a native buffer, and the old camera API.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowCameraCaptureSessionImpl.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowCamera.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowImageReader.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowImageReaderSurfaceImage.class,
                 // android.text.format.Time with java.time's zones: the platform has no tzdata.
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowTimeCalculator.class,
                 // TextureView with a texture its app can draw into (Rive's Canvas renderer), and
