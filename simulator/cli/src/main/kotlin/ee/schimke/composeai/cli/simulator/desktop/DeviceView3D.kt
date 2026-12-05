@@ -11,6 +11,7 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import javax.swing.JComponent
 import javax.swing.SwingUtilities
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -148,9 +149,16 @@ internal class DeviceView3D(
    * The device pixel under the window point ([x], [y]), cast through the picture on show onto the
    * body's screen; null off the screen.
    */
+  /**
+   * Picture pixels per window point: the host's, but never under [MIN_RENDER_SCALE], so on a
+   * low-density screen the picture is drawn larger and scaled down (supersampled), and the body's
+   * edges and its screen's text stay sharp.
+   */
+  fun renderScale(): Double = max(scale(), MIN_RENDER_SCALE)
+
   fun devicePoint(x: Int, y: Int): Pair<Int, Int>? {
     val d = drawn ?: return null
-    val s = scale()
+    val s = renderScale()
     val (u, v) = d.scene.pick(x * s, y * s, d.image.width, d.image.height) ?: return null
     return (u * d.frameW).toInt().coerceIn(0, d.frameW - 1) to
       (v * d.frameH).toInt().coerceIn(0, d.frameH - 1)
@@ -188,7 +196,7 @@ internal class DeviceView3D(
           (run == generation).also { if (it) dirty = false }
         }
       if (!mine || !current(run)) break
-      val s = scale()
+      val s = renderScale()
       val width = (panel.width * s).roundToInt()
       val height = (panel.height * s).roundToInt()
       if (width <= 0 || height <= 0) continue
@@ -196,7 +204,7 @@ internal class DeviceView3D(
       val screen = current?.first
       val frameW = screen?.width ?: body?.screenPx?.first ?: DEFAULT_FRAME.first
       val frameH = screen?.height ?: body?.screenPx?.second ?: DEFAULT_FRAME.second
-      val chosen = bodyFor(frameW, frameH, s)
+      val chosen = bodyFor(frameW, frameH, scale())
       val scene =
         DeviceScene(chosen, orbit, quarterTurns = Bodies.quarterTurns(chosen, frameW, frameH))
       val picture = runCatching {
@@ -253,6 +261,7 @@ internal class DeviceView3D(
 
   companion object {
     private const val DEGREES_PER_POINT = 0.4f
+    private const val MIN_RENDER_SCALE = 2.0
     private const val ZOOM_PER_NOTCH = 1.1
     /** A screen this many dp across its narrower side is a tablet's. */
     private const val TABLET_DP = 600

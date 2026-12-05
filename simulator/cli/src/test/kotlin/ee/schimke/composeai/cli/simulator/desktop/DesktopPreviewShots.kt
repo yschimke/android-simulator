@@ -125,14 +125,15 @@ class DesktopPreviewShots {
    */
   private fun bodies(out: File) {
     val renderer = FilamentDeviceView.renderer().getOrThrow()
-    val cell = 400
-    val label = 44
+    // At SCALE, as the windows are, for a sharp review: 400 by 444 points a body.
+    val cell = 400 * SCALE
+    val label = 44 * SCALE
     val sheet = BufferedImage(cell * 4, (cell + label) * 2, BufferedImage.TYPE_INT_RGB)
     val g = sheet.createGraphics()
     g.color = Color.WHITE
     g.fillRect(0, 0, sheet.width, sheet.height)
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-    g.font = Font(Font.SANS_SERIF, Font.PLAIN, 20)
+    g.font = Font(Font.SANS_SERIF, Font.PLAIN, 20 * SCALE)
     g.color = Color(0x44, 0x47, 0x4E)
     SHEET_BODIES.forEachIndexed { i, (name, hinge) ->
       val body = Bodies.named(name) ?: error("no body $name")
@@ -148,7 +149,7 @@ class DesktopPreviewShots {
       val x = (i % 4) * cell
       val y = (i / 4) * (cell + label)
       g.drawImage(image, x, y, null)
-      g.drawString(name, x + (cell - g.fontMetrics.stringWidth(name)) / 2, y + cell + 28)
+      g.drawString(name, x + (cell - g.fontMetrics.stringWidth(name)) / 2, y + cell + 28 * SCALE)
     }
     g.dispose()
     ImageIO.write(sheet, "png", File(out, "desktop-device-bodies.png"))
@@ -169,7 +170,9 @@ class DesktopPreviewShots {
         val t = (0.5 - 0.5 * kotlin.math.cos(Math.PI * i / 15)).toFloat()
         DeviceScene(body, Orbit(), hingeDegrees = hinge.min + (180f - hinge.min) * t)
       } + (0 until 36).map { i -> DeviceScene(body, Orbit(yaw = Orbit.DEFAULT_YAW + 10f * i)) }
-    val frames = scenes.map { renderer.render(it, screen, 1L, 360, 360, Color.WHITE) }
+    // The comment shows it 420 points wide: twice that less a little, for a high-density screen,
+    // at a size a GIF of 52 frames keeps to.
+    val frames = scenes.map { renderer.render(it, screen, 1L, GIF_SIZE, GIF_SIZE, Color.WHITE) }
     AnimatedGif.write(frames, delayMs = 80, File(out, "desktop-device-turntable.gif"))
     shots +=
       Shot("desktop-device-turntable", "Desktop: the 3D view, a foldable opening and turning")
@@ -362,6 +365,7 @@ class DesktopPreviewShots {
   private companion object {
     const val SCALE = 2
     const val TURNTABLE_BODY = "Pixel 9 Pro Fold"
+    const val GIF_SIZE = 720
     /** The contact sheet's bodies, each with its hinge angle (180, flat, for all but the fold). */
     val SHEET_BODIES =
       listOf(

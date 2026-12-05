@@ -76,13 +76,18 @@ class FilamentDeviceRenderer : DeviceRenderer {
   private lateinit var environment: Texture
   private lateinit var black: Texture
   private var sun = 0
-  /** Created once Filament is loaded: its constructor is native. */
+  /**
+   * The screen's sampler: trilinear over the frame's mip chain, and anisotropic, so a frame shown
+   * smaller than its pixels, and at an angle, reads as text rather than skipped texels. Created
+   * once Filament is loaded: its constructor is native.
+   */
   private val screenSampler by lazy {
     TextureSampler(
-      TextureSampler.MinFilter.LINEAR,
-      TextureSampler.MagFilter.LINEAR,
-      TextureSampler.WrapMode.CLAMP_TO_EDGE,
-    )
+        TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+        TextureSampler.MagFilter.LINEAR,
+        TextureSampler.WrapMode.CLAMP_TO_EDGE,
+      )
+      .apply { anisotropy = SCREEN_ANISOTROPY }
   }
 
   private var swapChain: SwapChain? = null
@@ -484,9 +489,10 @@ class FilamentDeviceRenderer : DeviceRenderer {
         Texture.Builder()
           .width(screen.width)
           .height(screen.height)
-          .levels(1)
+          .levels(mipLevels(screen.width, screen.height))
           .sampler(Texture.Sampler.SAMPLER_2D)
           .format(Texture.InternalFormat.SRGB8_A8)
+          .usage(Texture.Usage.DEFAULT or Texture.Usage.GEN_MIPMAPPABLE)
       // TYPE_INT_RGB's ints are 0x00RRGGBB: little-endian bytes B, G, R.
       if (swizzled) {
         builder.swizzle(
@@ -519,7 +525,11 @@ class FilamentDeviceRenderer : DeviceRenderer {
       0,
       Texture.PixelBufferDescriptor(bytes, Texture.Format.RGBA, Texture.Type.UBYTE),
     )
+    texture.generateMipmaps(engine)
   }
+
+  /** A full mip chain for a [w] by [h] texture: down to one texel. */
+  private fun mipLevels(w: Int, h: Int) = 32 - Integer.numberOfLeadingZeros(maxOf(w, h, 1))
 
   // ---- a frame -------------------------------------------------------------------------------
 
@@ -643,6 +653,8 @@ class FilamentDeviceRenderer : DeviceRenderer {
     /** The body's millimetres in Filament's metres. */
     private const val MM = 0.001f
     private const val STUDIO_SIZE = 128
+    /** Enough for a screen seen at a steep angle; GL caps it at what the driver allows. */
+    private const val SCREEN_ANISOTROPY = 8f
     /**
      * Filament's GGX clamps lower roughness anyway; this keeps mirror metals' highlights wide
      * enough to read.

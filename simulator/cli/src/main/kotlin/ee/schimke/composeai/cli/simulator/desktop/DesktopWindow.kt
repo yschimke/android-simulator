@@ -654,7 +654,13 @@ internal class DesktopWindow(
       val s = scale
       if (view3d.on) {
         view3d.image()?.let {
-          g2.drawImage(it, 0, 0, (it.width / s).roundToInt(), (it.height / s).roundToInt(), null)
+          // Drawn at view3d.renderScale(): scaled down to the host's pixels, filtered.
+          val r = view3d.renderScale()
+          g2.setRenderingHint(
+            RenderingHints.KEY_INTERPOLATION,
+            RenderingHints.VALUE_INTERPOLATION_BILINEAR,
+          )
+          g2.drawImage(it, 0, 0, (it.width / r).roundToInt(), (it.height / r).roundToInt(), null)
         }
         current?.let(stats::painted)
         if (showStats && !noticeTimer.isRunning) status.text = stats.line()
