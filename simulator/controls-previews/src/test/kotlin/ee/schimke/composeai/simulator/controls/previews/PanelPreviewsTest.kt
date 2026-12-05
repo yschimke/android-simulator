@@ -55,6 +55,7 @@ class PanelPreviewsTest {
         "gms-restore-credential" to 4,
         "play-install-referrer" to 6,
         "glasses" to 20,
+        "xr" to 10,
         "whs" to 13,
         "location" to 7,
       )

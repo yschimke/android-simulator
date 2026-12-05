@@ -115,6 +115,10 @@ include(":simulator-glasses")
 
 project(":simulator-glasses").projectDir = file("simulator/glasses")
 
+include(":simulator-xr")
+
+project(":simulator-xr").projectDir = file("simulator/xr")
+
 include(":simulator-play-billing")
 
 project(":simulator-play-billing").projectDir = file("simulator/play-billing")

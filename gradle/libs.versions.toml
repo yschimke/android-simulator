@@ -42,6 +42,8 @@ wear-protolayout = "1.4.2"
 wear-tiles = "1.6.2"
 # samples/watchface only: an androidx watch face for the desk clock (`open`, `--desk-clock`).
 wear-watchface = "1.2.1"
+# :simulator-xr compileOnly/test only: Jetpack XR runtime SPI interfaces (never packaged in lib-simulator).
+androidx-xr = "1.0.0"
 
 [libraries]
 androidx-collection = { module = "androidx.collection:collection", version.ref = "androidx-collection" }
@@ -138,6 +140,10 @@ wear-tiles = { module = "androidx.wear.tiles:tiles", version.ref = "wear-tiles" 
 wear-protolayout-material3 = { module = "androidx.wear.protolayout:protolayout-material3", version.ref = "wear-protolayout" }
 glance-wear = { module = "androidx.glance.wear:wear", version = "1.0.0-alpha24" }
 concurrent-futures = { module = "androidx.concurrent:concurrent-futures", version = "1.3.0" }
+xr-runtime = { module = "androidx.xr.runtime:runtime", version.ref = "androidx-xr" }
+xr-runtime-interfaces = { module = "androidx.xr.runtime:runtime-interfaces", version.ref = "androidx-xr" }
+xr-scenecore-runtime = { module = "androidx.xr.scenecore:scenecore-runtime", version.ref = "androidx-xr" }
+xr-arcore-runtime = { module = "androidx.xr.arcore:arcore-runtime", version.ref = "androidx-xr" }
 
 [plugins]
 jetbrains-compose = { id = "org.jetbrains.compose", version.ref = "jetbrains-compose" }

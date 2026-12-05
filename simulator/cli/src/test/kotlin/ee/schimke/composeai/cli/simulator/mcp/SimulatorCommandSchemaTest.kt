@@ -154,6 +154,7 @@ class SimulatorCommandSchemaTest {
         """{"cmd":"backup","to":"/tmp/backup","transport":"cloud"}""",
         """{"cmd":"restore","from":"/tmp/backup"}""",
         """{"cmd":"glasses"}""",
+        """{"cmd":"xr","space":"full","yaw":-18,"pitch":-4,"distance":1.6}""",
         """{"cmd":"wearComplications"}""",
         """{"cmd":"plugins"}""",
         """{"cmd":"quit"}""",

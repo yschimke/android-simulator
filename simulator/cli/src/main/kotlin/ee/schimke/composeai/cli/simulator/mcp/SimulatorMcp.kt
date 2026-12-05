@@ -1624,7 +1624,8 @@ class SimulatorMcp(
           "playCore (in-app updates and reviews), cast, nearby, pay, ads, scanner " +
           "(code and document scanners), referrer (install referrer), healthConnect, firebase, " +
           "splash {op?: state|show|hide} (the splash screen), glasses (AI glasses state), " +
-          "wearComplications (the complication slots apps pushed to). Plugins can add more: " +
+          "xr {space?: home|full, yaw?, pitch?, distance?, focus?, head?} (Android XR Full Space " +
+          "and viewpoint), wearComplications (the complication slots apps pushed to). Plugins can add more: " +
           "plugins lists each loaded plugin's id, its commands and, where it gives one, each " +
           "command's usage; send any of them as cmd with its arguments beside it. " +
           "A selector is text/desc (exact), " +
@@ -2130,6 +2131,7 @@ class SimulatorMcp(
         "firebase",
         "splash",
         "glasses",
+        "xr",
         "wearComplications",
       )
 
