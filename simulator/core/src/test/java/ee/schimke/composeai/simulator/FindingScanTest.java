@@ -49,6 +49,19 @@ public class FindingScanTest {
   }
 
   @Test
+  public void aFullWidthClickableIsJudgedByTheHeightItHas() {
+    Node root =
+        new Node("DecorView", 0, 0, 1080, 2400)
+            // Flush with both sides, wholly on screen: 24 dp tall is too short.
+            .add(new Node("Row", 0, 300, 1080, 363).text("Wi-Fi").flag("clickable"))
+            // Flush with the top, 20 dp of it showing: scrolling under the edge, its height
+            // unknown.
+            .add(new Node("Row", 0, 0, 1080, 53).text("Row 1").flag("clickable"));
+    List<Hit> hits = scan(root, phone(), "a11y.touch-target");
+    assertEquals(List.of("\"Wi-Fi\" is 411 dp x 24 dp, under 48 x 48 dp"), summaries(hits));
+  }
+
+  @Test
   public void aClickableWithNoLabelAnywhereInsideIsMissingOne() {
     Node labelledByChild =
         new Node("View", 0, 100, 500, 300)

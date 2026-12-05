@@ -194,7 +194,11 @@ final class FindingScan {
     }
   }
 
-  /** Wholly on screen and not empty: a node cut by an edge is scrolling, or clipped. */
+  /**
+   * Wholly inside the screen, off its edges, and not empty. On a round screen, a node cut by the
+   * square's edge is scrolling past it, or a full-screen view whose pixels say more than its
+   * bounds.
+   */
   private static boolean wholeOnScreen(Node n, Screen s) {
     return n.width() > 0
         && n.height() > 0
@@ -202,6 +206,28 @@ final class FindingScan {
         && n.top > 0
         && n.right < s.width
         && n.bottom < s.height;
+  }
+
+  /**
+   * Within the screen, edges included, and not empty. Bounds are clipped to what shows, so a node
+   * flush with an edge may be whole or cut short there: judge its size only along an axis whose
+   * edges it does not touch ({@link #touchesSides}, {@link #touchesTopOrBottom}).
+   */
+  private static boolean withinScreen(Node n, Screen s) {
+    return n.width() > 0
+        && n.height() > 0
+        && n.left >= 0
+        && n.top >= 0
+        && n.right <= s.width
+        && n.bottom <= s.height;
+  }
+
+  private static boolean touchesSides(Node n, Screen s) {
+    return n.left <= 0 || n.right >= s.width;
+  }
+
+  private static boolean touchesTopOrBottom(Node n, Screen s) {
+    return n.top <= 0 || n.bottom >= s.height;
   }
 
   private static boolean visible(Node n, Screen s) {
@@ -262,11 +288,14 @@ final class FindingScan {
 
   private static void touchTargets(List<Node> all, Screen s, List<Hit> hits) {
     for (Node n : all) {
-      if (!n.has("clickable") || n.has("disabled") || !wholeOnScreen(n, s)) continue;
+      if (!n.has("clickable") || n.has("disabled") || !withinScreen(n, s)) continue;
       float w = s.dp(n.width());
       float h = s.dp(n.height());
-      // Half a dp of rounding: 48 dp at 2.625x is 126 px, 47.9997 dp.
-      if (Math.min(w, h) >= MIN_TOUCH_DP - 0.5f) continue;
+      // Half a dp of rounding: 48 dp at 2.625x is 126 px, 47.9997 dp. A size cut by an edge it
+      // touches may be the part still on screen of something scrolling past: not judged.
+      boolean narrow = !touchesSides(n, s) && w < MIN_TOUCH_DP - 0.5f;
+      boolean short_ = !touchesTopOrBottom(n, s) && h < MIN_TOUCH_DP - 0.5f;
+      if (!narrow && !short_) continue;
       hits.add(
           new Hit(
               "a11y.touch-target",
@@ -537,7 +566,7 @@ final class FindingScan {
 
   private static void contrast(List<Node> all, Screen s, Pixels pixels, List<Hit> hits) {
     for (Node n : all) {
-      if (n.text == null || n.has("disabled") || !wholeOnScreen(n, s)) continue;
+      if (n.text == null || n.has("disabled") || !withinScreen(n, s)) continue;
       if (n.width() < 4 || n.height() < 4) continue;
       int[] under = pixels.under(n);
       if (under == null || under.length == 0) continue;
