@@ -105,7 +105,7 @@ final class Matroska {
       long start = in.position();
       long end = size == UNKNOWN ? in.length() : Math.min(start + size, in.length());
       if (id == SEGMENT) {
-        segment(end);
+        segment(start, end);
         break;
       }
       in.seek(end);
@@ -132,21 +132,42 @@ final class Matroska {
     return durationTicks < 0 ? -1 : Math.round(durationTicks * timestampScaleNs / 1000.0);
   }
 
-  private void segment(long end) throws IOException {
+  /**
+   * The segment's Info, Tracks and Clusters. Matroska lets Info and Tracks follow the clusters,
+   * found through the SeekHead: then the blocks read before them had no track or the wrong
+   * timestamp scale, and the clusters are read again once both are known.
+   */
+  private void segment(long start, long end) throws IOException {
+    if (segmentPass(end, true) && !entries.isEmpty()) {
+      for (Entry entry : entries.values()) entry.samples.clear();
+      in.seek(start);
+      segmentPass(end, false);
+    }
+  }
+
+  /** Reads the segment's children; true when Info or Tracks came after a cluster. */
+  private boolean segmentPass(long end, boolean metadata) throws IOException {
+    boolean clusterSeen = false;
+    boolean metadataAfterClusters = false;
     while (in.position() < end) {
       int id = readId();
       long size = readSize();
       long start = in.position();
       if (id == CLUSTER) {
+        clusterSeen = true;
         cluster(size == UNKNOWN ? end : Math.min(start + size, end), size == UNKNOWN);
         continue;
       }
-      if (size == UNKNOWN) return; // only a cluster may have an unknown size here
+      if (size == UNKNOWN) break; // only a cluster may have an unknown size here
       long elementEnd = Math.min(start + size, end);
-      if (id == INFO) info(elementEnd);
-      else if (id == TRACKS) tracks(elementEnd);
+      if (metadata && (id == INFO || id == TRACKS)) {
+        metadataAfterClusters |= clusterSeen;
+        if (id == INFO) info(elementEnd);
+        else tracks(elementEnd);
+      }
       in.seek(elementEnd);
     }
+    return metadataAfterClusters;
   }
 
   private void info(long end) throws IOException {

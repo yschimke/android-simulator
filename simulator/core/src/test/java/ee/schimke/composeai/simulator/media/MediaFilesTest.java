@@ -209,6 +209,39 @@ public class MediaFilesTest {
   }
 
   @Test
+  public void matroskaInfoAndTracksAfterTheClustersStillGiveTheirFrames() throws IOException {
+    // RFC 9559 lets Info and Tracks follow the clusters (the SeekHead points at them): a block at
+    // 40 ticks, then a 0.5 ms timestamp scale, then its track.
+    byte[] cluster =
+        element(
+            0x1F43B675,
+            element(0xE7, 0),
+            element(0xA3, concat(new byte[] {(byte) 0x81, 0, 40, (byte) 0x80}, fill(7))));
+    byte[] info = element(0x1549A966, element(0x2AD7B1, 500_000));
+    byte[] tracks =
+        element(
+            0x1654AE6B,
+            element(
+                0xAE,
+                element(0xD7, 1),
+                element(0x83, 2),
+                element(0x86, "A_MPEG/L3".getBytes()),
+                element(0xE1, element(0x9F, 1))));
+    byte[] file =
+        concat(
+            element(0x1A45DFA3, element(0x4282, "matroska".getBytes())),
+            element(0x18538067, cluster, info, tracks));
+    File mka = File.createTempFile("late-tracks", ".mka");
+    mka.deleteOnExit();
+    Files.write(mka.toPath(), file);
+
+    MediaFiles.Track track = MediaFiles.read(mka.toPath()).get(0);
+    assertEquals(1, track.samples.size());
+    assertEquals(7, track.samples.get(0).size());
+    assertEquals(20_000L, track.samples.get(0).timeUs());
+  }
+
+  @Test
   public void matroskaHevcHasItsParameterSetsBehindStartCodes() throws Exception {
     // As Android's extractor gives the hvcC record: every NAL unit of its arrays in csd-0.
     MediaFiles.Track video = MediaFiles.read(fixture("hevc-64.mkv")).get(0);
