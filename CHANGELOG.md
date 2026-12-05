@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.32.0](https://github.com/yschimke/android-simulator/compare/v0.31.0...v0.32.0) (2026-12-05)
+
+
+### Features
+
+* **desktop:** 3D device view rendered with Filament ([#378](https://github.com/yschimke/android-simulator/issues/378)) ([48a753e](https://github.com/yschimke/android-simulator/commit/48a753e8b73641dcffc80dbd0a4c92125399507e))
+* **simulator:** add offline Geocoder and configurable default location ([#383](https://github.com/yschimke/android-simulator/issues/383)) ([f80031a](https://github.com/yschimke/android-simulator/commit/f80031af581a12f6cda7fb658f083eaf8683f657))
+* **simulator:** add TV, Quest, and multi-device/service form-factor launches ([#380](https://github.com/yschimke/android-simulator/issues/380)) ([a90404d](https://github.com/yschimke/android-simulator/commit/a90404d44f4da133e198bbbadd5bd2ad775c9d69))
+* **simulator:** camera from a video, a live feed, or the person's own camera ([#375](https://github.com/yschimke/android-simulator/issues/375)) ([a63fed6](https://github.com/yschimke/android-simulator/commit/a63fed682c9417d43d22e1fc3bfb89f427e82724))
+* **simulator:** microphone from a file, a live feed, or the person's own microphone ([#376](https://github.com/yschimke/android-simulator/issues/376)) ([4dc206f](https://github.com/yschimke/android-simulator/commit/4dc206f0cfe23330f76f9516252a7ca8b0df2ad8))
+* **simulator:** toasts to the agent, media players without POST_NOTIFICATIONS, WebView viewport and transparency ([#372](https://github.com/yschimke/android-simulator/issues/372)) ([9f69b18](https://github.com/yschimke/android-simulator/commit/9f69b18848fdd6e105f8fddebeccbdba19e10cb1))
+* **store:** add Fastlane and AGPP screenshot integration with Play form-factor rules ([#373](https://github.com/yschimke/android-simulator/issues/373)) ([71208a9](https://github.com/yschimke/android-simulator/commit/71208a9bc713cc0fbbc3705058b9174679cf6c36))
+* **xr:** add Full Space XR runtime and 3D panel compositor ([#384](https://github.com/yschimke/android-simulator/issues/384)) ([2fff05e](https://github.com/yschimke/android-simulator/commit/2fff05eb08bb149aaca12fe1dee164ef37e48cef))
+
+
+### Bug Fixes
+
+* **desktop:** foldable shows its frame only flat or shut; drop non-round Wear OS bodies ([#382](https://github.com/yschimke/android-simulator/issues/382)) ([15d87da](https://github.com/yschimke/android-simulator/commit/15d87da9dcf4f3d8ff92db2fa643abec3c589529))
+* **simulator-service:** include TV, Glimmer, XR, Quest, and Car in viewer device plan ([#381](https://github.com/yschimke/android-simulator/issues/381)) ([e52bee4](https://github.com/yschimke/android-simulator/commit/e52bee46c0f6ef80ecc74a98ce2b1e0cbd7613b8))
+* **simulator:** each recording device gets the viewer's microphone; MP4 tracks keep their start delay ([#377](https://github.com/yschimke/android-simulator/issues/377)) ([08b061f](https://github.com/yschimke/android-simulator/commit/08b061fa51d3a429611eafe72c70087cacb0ed5f))
+* **simulator:** seed default location before providers and preserve gmsLocation baseline ([#385](https://github.com/yschimke/android-simulator/issues/385)) ([cf8913c](https://github.com/yschimke/android-simulator/commit/cf8913cb00f47c124f9d031588ff5054fcf54b07))
+* **store:** run each store update target in a child JVM subprocess ([#379](https://github.com/yschimke/android-simulator/issues/379)) ([80473cf](https://github.com/yschimke/android-simulator/commit/80473cf4982f33f0bbdb745e520c32d427456e08))
+
 ## [0.31.0](https://github.com/yschimke/android-simulator/compare/v0.30.0...v0.31.0) (2026-12-05)
 
 
