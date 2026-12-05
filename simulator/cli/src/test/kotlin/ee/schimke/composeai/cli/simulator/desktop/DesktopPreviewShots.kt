@@ -1,5 +1,10 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import ee.schimke.composeai.simulator.body.Bodies
+import ee.schimke.composeai.simulator.body.Body
+import ee.schimke.composeai.simulator.body.DeviceScene
+import ee.schimke.composeai.simulator.body.FormFactor
+import ee.schimke.composeai.simulator.body.Orbit
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Component
@@ -71,6 +76,21 @@ class DesktopPreviewShots {
     paint(dialog, File(out, "desktop-logcat.png"))
     shots += Shot("desktop-logcat", "Desktop: the logcat window, every level")
     logcat.close()
+
+    // The 3D view, where Filament can start here (EGL and filament-jni); skipped, with a note,
+    // where it cannot.
+    val started = java.util.concurrent.CompletableFuture<Boolean>()
+    phone.show3d(true) { started.complete(it) }
+    if (started.get(120, java.util.concurrent.TimeUnit.SECONDS)) {
+      awaitPainted(timeoutMs = 60_000) { phone.picture3d() != null }
+      paint(phone.frame, File(out, "desktop-device-3d.png"))
+      shots += Shot("desktop-device-3d", "Desktop: the 3D device view, three-quarters on")
+      phone.show3d(false)
+      bodies(out)
+      turntable(out)
+    } else {
+      System.err.println("desktop previews: no 3D view here; skipping its shot")
+    }
     phone.close()
 
     val watchFrames = File(dir, "watch").also { writeFrame(it, watchFace()) }
@@ -99,6 +119,88 @@ class DesktopPreviewShots {
       )
   }
 
+  /**
+   * The 3D view's bodies side by side, each with an app on its screen: a phone, a foldable half
+   * open, a tablet, round and square watches, a TV, a car's head unit and a dual-screen device.
+   */
+  private fun bodies(out: File) {
+    val renderer = FilamentDeviceView.renderer().getOrThrow()
+    // At SCALE, as the windows are, for a sharp review: 400 by 444 points a body.
+    val cell = 400 * SCALE
+    val label = 44 * SCALE
+    val sheet = BufferedImage(cell * 4, (cell + label) * 2, BufferedImage.TYPE_INT_RGB)
+    val g = sheet.createGraphics()
+    g.color = Color.WHITE
+    g.fillRect(0, 0, sheet.width, sheet.height)
+    g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+    g.font = Font(Font.SANS_SERIF, Font.PLAIN, 20 * SCALE)
+    g.color = Color(0x44, 0x47, 0x4E)
+    SHEET_BODIES.forEachIndexed { i, (name, hinge) ->
+      val body = Bodies.named(name) ?: error("no body $name")
+      val image =
+        renderer.render(
+          DeviceScene(body, Orbit(), hingeDegrees = hinge),
+          screenFor(body),
+          i + 1L,
+          cell,
+          cell,
+          Color.WHITE,
+        )
+      val x = (i % 4) * cell
+      val y = (i / 4) * (cell + label)
+      g.drawImage(image, x, y, null)
+      g.drawString(name, x + (cell - g.fontMetrics.stringWidth(name)) / 2, y + cell + 28 * SCALE)
+    }
+    g.dispose()
+    ImageIO.write(sheet, "png", File(out, "desktop-device-bodies.png"))
+    shots += Shot("desktop-device-bodies", "Desktop: the 3D view's device bodies")
+  }
+
+  /**
+   * A foldable opening and turning a full circle, as an animated GIF: what the 3D view's lighting
+   * and materials look like from every side.
+   */
+  private fun turntable(out: File) {
+    val renderer = FilamentDeviceView.renderer().getOrThrow()
+    val body = Bodies.named(TURNTABLE_BODY) ?: error("no body $TURNTABLE_BODY")
+    val hinge = body.fold!!.hinge
+    val screen = screenFor(body)
+    val scenes =
+      (0 until 16).map { i ->
+        val t = (0.5 - 0.5 * kotlin.math.cos(Math.PI * i / 15)).toFloat()
+        DeviceScene(body, Orbit(), hingeDegrees = hinge.min + (180f - hinge.min) * t)
+      } + (0 until 36).map { i -> DeviceScene(body, Orbit(yaw = Orbit.DEFAULT_YAW + 10f * i)) }
+    // The comment shows it 420 points wide: twice that less a little, for a high-density screen,
+    // at a size a GIF of 52 frames keeps to.
+    val frames = scenes.map { renderer.render(it, screen, 1L, GIF_SIZE, GIF_SIZE, Color.WHITE) }
+    AnimatedGif.write(frames, delayMs = 80, File(out, "desktop-device-turntable.gif"))
+    shots +=
+      Shot("desktop-device-turntable", "Desktop: the 3D view, a foldable opening and turning")
+  }
+
+  /**
+   * What [body]'s screen shows, at its pixels: the watch face on a watch; elsewhere the app, laid
+   * out at the screen's own shape (its shorter side 360 dp), so nothing is cropped or stretched.
+   */
+  private fun screenFor(body: Body): BufferedImage {
+    val (w, h) = body.screenPx
+    val source =
+      if (body.formFactor == FormFactor.WATCH) watchFace()
+      else {
+        val dp = 360.0 / minOf(w, h)
+        phoneScreen((w * dp).toInt(), (h * dp).toInt())
+      }
+    return BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also {
+      val g = it.createGraphics()
+      g.setRenderingHint(
+        RenderingHints.KEY_INTERPOLATION,
+        RenderingHints.VALUE_INTERPOLATION_BILINEAR,
+      )
+      g.drawImage(source, 0, 0, w, h, null)
+      g.dispose()
+    }
+  }
+
   /** [window]'s contents, without the host's decorations, as a PNG. */
   private fun paint(window: Window, file: File) {
     var image: BufferedImage? = null
@@ -121,8 +223,8 @@ class DesktopPreviewShots {
     ImageIO.write(image!!, "png", file)
   }
 
-  private fun awaitPainted(condition: () -> Boolean) {
-    val deadline = System.currentTimeMillis() + 15_000
+  private fun awaitPainted(timeoutMs: Long = 15_000, condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + timeoutMs
     while (!condition()) {
       check(System.currentTimeMillis() < deadline) { "never painted" }
       Thread.sleep(50)
@@ -187,12 +289,13 @@ class DesktopPreviewShots {
       g.dispose()
     }
 
-  private fun phoneScreen() =
-    canvas(360, 640) { g ->
+  /** The demo app laid out [w] by [h] dp: an app bar, a list of tasks and a button. */
+  private fun phoneScreen(w: Int = 360, h: Int = 640) =
+    canvas(w, h) { g ->
       g.color = Color(0xF7, 0xF2, 0xFA)
-      g.fillRect(0, 0, 360, 640)
+      g.fillRect(0, 0, w, h)
       g.color = ACCENT
-      g.fillRect(0, 0, 360, 72)
+      g.fillRect(0, 0, w, 72)
       g.color = Color.WHITE
       g.font = Font(Font.SANS_SERIF, Font.BOLD, 22)
       g.drawString("Demo", 18, 46)
@@ -201,12 +304,12 @@ class DesktopPreviewShots {
         ->
         val y = 88 + i * 72
         g.color = Color.WHITE
-        g.fill(RoundRectangle2D.Double(16.0, y.toDouble(), 328.0, 60.0, 16.0, 16.0))
+        g.fill(RoundRectangle2D.Double(16.0, y.toDouble(), w - 32.0, 60.0, 16.0, 16.0))
         g.color = Color(0x1D, 0x1B, 0x20)
         g.drawString(s, 32, y + 36)
       }
       g.color = ACCENT
-      g.fill(Ellipse2D.Double(280.0, 556.0, 56.0, 56.0))
+      g.fill(Ellipse2D.Double(w - 80.0, h - 84.0, 56.0, 56.0))
     }
 
   private fun watchFace() =
@@ -261,6 +364,20 @@ class DesktopPreviewShots {
 
   private companion object {
     const val SCALE = 2
+    const val TURNTABLE_BODY = "Pixel 9 Pro Fold"
+    const val GIF_SIZE = 720
+    /** The contact sheet's bodies, each with its hinge angle (180, flat, for all but the fold). */
+    val SHEET_BODIES =
+      listOf(
+        "Pixel 9" to 180f,
+        "Pixel 9 Pro Fold" to 110f,
+        "Pixel Tablet" to 180f,
+        "Wear OS Large Round" to 180f,
+        "Wear OS Square" to 180f,
+        "Television (1080p)" to 180f,
+        "Generic Android car (1024x768)" to 180f,
+        "Dual-screen (Surface Duo-style)" to 150f,
+      )
     val ACCENT = Color(0x67, 0x50, 0xA4)
     val LOG =
       listOf(

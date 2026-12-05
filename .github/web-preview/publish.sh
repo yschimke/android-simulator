@@ -45,7 +45,8 @@ publish() {
       git -C "$work" read-tree "$old"
       git -C "$work" ls-files -z -- "$prefix" | xargs -0 -r git -C "$work" update-index --force-remove --
     fi
-    for file in "$renders"/*.png "$renders"/index.json; do
+    for file in "$renders"/*.png "$renders"/*.gif "$renders"/index.json; do
+      [ -e "$file" ] || continue
       git -C "$work" update-index --add --cacheinfo \
         "100644,$(git -C "$work" hash-object -w "$file"),$prefix$(basename "$file")"
     done

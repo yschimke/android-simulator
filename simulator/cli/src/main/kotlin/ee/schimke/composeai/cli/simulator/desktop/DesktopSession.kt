@@ -478,13 +478,7 @@ internal class DesktopSession(
       put("blockers", ee.schimke.composeai.cli.simulator.ApkBlockers.toJson(blockers))
       complications?.let { put("complications", it.describe()) }
       style?.let { put("style", it.describe()) }
-      for ((key, value) in window.describe()) {
-        when (value) {
-          is Number -> put(key, JsonPrimitive(value))
-          is Boolean -> put(key, value)
-          else -> put(key, value.toString())
-        }
-      }
+      for ((key, value) in window.describe()) put(key, describedJson(value))
       network?.let { proxy ->
         put(
           "network",
@@ -822,3 +816,20 @@ internal class DesktopSession(
         .map { "\"event\":\"$it\"" }
   }
 }
+
+/**
+ * A value of a window's `describe()` as JSON: numbers and booleans as themselves, maps (the 3D
+ * view's orbit, say) as objects and lists as arrays, all the way down; anything else as its text.
+ */
+internal fun describedJson(value: Any?): kotlinx.serialization.json.JsonElement =
+  when (value) {
+    null -> kotlinx.serialization.json.JsonNull
+    is Number -> JsonPrimitive(value)
+    is Boolean -> JsonPrimitive(value)
+    is Map<*, *> ->
+      kotlinx.serialization.json.JsonObject(
+        value.entries.associate { (k, v) -> k.toString() to describedJson(v) },
+      )
+    is Iterable<*> -> kotlinx.serialization.json.JsonArray(value.map(::describedJson))
+    else -> JsonPrimitive(value.toString())
+  }

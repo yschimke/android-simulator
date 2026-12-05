@@ -1,0 +1,24 @@
+// A device body's surfaces: metal bands, glass and ceramic backs, plastics and fabric, each a
+// MaterialInstance with its own color and finish (FilamentDeviceRenderer.finish).
+material {
+    name : DeviceBody,
+    shadingModel : lit,
+    parameters : [
+        { type : float3, name : baseColor },
+        { type : float, name : metallic },
+        { type : float, name : roughness },
+        { type : float, name : clearCoat },
+        { type : float, name : clearCoatRoughness }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = vec4(materialParams.baseColor, 1.0);
+        material.metallic = materialParams.metallic;
+        material.roughness = materialParams.roughness;
+        material.clearCoat = materialParams.clearCoat;
+        material.clearCoatRoughness = materialParams.clearCoatRoughness;
+    }
+}

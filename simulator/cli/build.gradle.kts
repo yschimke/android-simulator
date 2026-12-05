@@ -51,11 +51,23 @@ val simulatorDex2jar =
     isCanBeConsumed = false
   }
 
+// The desktop's 3D device view renderer and Filament's Java classes, as `lib-filament/`: loaded in
+// a class loader of their own (FilamentDeviceView), never on the CLI's classpath. Kotlin's
+// standard library and the bodies come from the CLI's own `lib/`.
+val filamentSidecar =
+  configurations.create("filamentSidecar") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    exclude(group = "org.jetbrains.kotlin")
+  }
+
 dependencies {
   // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
   // `AppSimulatorLauncher` for hosts that launch simulators themselves.
   implementation(project(":simulator-launch"))
   implementation(project(":simulator-scenario"))
+  // The 3D device view's bodies, camera and renderer contract; the renderer is `lib-filament/`.
+  implementation(project(":simulator-device-body"))
   // `android-simulator check`: CommonChecks on the Kotlin client, over this CLI.
   implementation(project(":simulator-testing"))
   implementation(libs.composeai.common.io)
@@ -101,6 +113,7 @@ dependencies {
     isTransitive = false
   }
   add("simulatorDex2jar", libs.dex2jar.tools)
+  add("filamentSidecar", project(":simulator-device-filament"))
   // What `:simulator-host` and the modules it wires compile against but leave to the runtime.
   add("simulatorRobolectric", libs.robolectric)
   add("simulatorRobolectric", libs.junit)
@@ -295,6 +308,7 @@ distributions {
       into("lib-simulator") { from(simulatorSidecar) }
       into("lib-robolectric") { from(stageRobolectric) }
       into("lib-dex2jar") { from(simulatorDex2jar) }
+      into("lib-filament") { from(filamentSidecar) }
       if (includeSystemApps) into("lib-apps") { from(stageSystemApps) }
       if (includeBionic) into("lib-bionic") { from(stageBionic) }
     }
@@ -433,7 +447,14 @@ abstract class PackageInstallerTask : DefaultTask() {
           // `lib-apps/` too when the distribution has the system apps
           // (`android-simulator.systemApps`), and `lib-bionic/` its stand-ins
           // (`android-simulator.bionic`).
-          listOf("lib-simulator", "lib-robolectric", "lib-dex2jar", "lib-apps", "lib-bionic")
+          listOf(
+              "lib-simulator",
+              "lib-robolectric",
+              "lib-dex2jar",
+              "lib-filament",
+              "lib-apps",
+              "lib-bionic",
+            )
             .map { File(dist, it) }
             .filter { it.isDirectory }
             .joinToString(",") { it.path },
@@ -523,6 +544,13 @@ tasks.register<PackageInstallerTask>("packageInstaller") {
 // out.
 tasks.named<Test>("test") { filter { excludeTestsMatching("*.DesktopPreviewShots") } }
 
+/** `lib-filament/` as the distribution has it, for the desktop previews' 3D view. */
+val stageFilament =
+  tasks.register<Sync>("stageFilament") {
+    from(filamentSidecar)
+    into(layout.buildDirectory.dir("staged/lib-filament"))
+  }
+
 tasks.register<Test>("desktopPreviews") {
   description = "Paints the desktop windows into build/desktop-previews (under a display)."
   testClassesDirs = sourceSets.test.get().output.classesDirs
@@ -533,4 +561,9 @@ tasks.register<Test>("desktopPreviews") {
   outputs.upToDateWhen { false }
   systemProperty("desktop.previews.out", out.get().asFile.absolutePath)
   systemProperty("java.awt.headless", "false")
+  // Filament's classes are Java 21's, as the CLI's own runtime is.
+  javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+  val filament = stageFilament.map { it.destinationDir }
+  inputs.files(stageFilament)
+  doFirst { systemProperty("composeai.cli.lib.filamentDir", filament.get().absolutePath) }
 }

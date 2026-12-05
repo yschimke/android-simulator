@@ -628,6 +628,41 @@ object HostNativesProvision {
     return Resolution(dirs, properties)
   }
 
+  /**
+   * The directory holding the host build of [library] at exactly [version], for the CLI's own use
+   * (the desktop's 3D device view loads filament-jni at the version its Java classes are from),
+   * downloading it when absent. Null, with a note, when the index has no such build for this host
+   * or it could not be provisioned.
+   */
+  fun library(
+    library: String,
+    version: String,
+    fetcher: Fetcher = defaultFetcher,
+    env: (String) -> String? = System::getenv,
+    userHome: String = System.getProperty("user.home") ?: ".",
+    log: (String) -> Unit = { System.err.println(it) },
+    noNetwork: Boolean =
+      ee.schimke.composeai.cli.simulator.SimulatorHostEnvironment.defaultIsOffline(),
+    platform: String? = currentPlatformToken(),
+  ): File? {
+    if (platform == null) {
+      log("host-natives: ${currentUnsupportedHost() ?: "no host builds target this platform"}")
+      return null
+    }
+    val root = cacheRoot(env, userHome)
+    val index = loadIndex(root, fetcher, env, noNetwork, log) ?: return null
+    val entry = index.libraries.firstOrNull { it.library == library }
+    val build = entry?.builds?.firstOrNull { it.version == version && platform in it.platforms }
+    if (entry == null || build == null) {
+      log("host-natives: no $library $version build for $platform")
+      return null
+    }
+    val platformEntry = build.platforms.getValue(platform)
+    val choice =
+      Choice(entry, loadNameOf(entry, platformEntry), build, platformEntry, version, Match.VERSION)
+    return ensureFile(root, choice, platform, fetcher, noNetwork, log)
+  }
+
   /** The load name a build's [entry] provides: the library's, else its file's (a pattern's). */
   internal fun loadNameOf(library: Library, entry: Entry): String =
     if (library.libraryPattern == null) library.library

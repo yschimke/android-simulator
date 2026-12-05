@@ -167,6 +167,14 @@ include(":simulator-scenario")
 
 project(":simulator-scenario").projectDir = file("simulator/scenario")
 
+include(":simulator-device-body")
+
+project(":simulator-device-body").projectDir = file("simulator/device-body")
+
+include(":simulator-device-filament")
+
+project(":simulator-device-filament").projectDir = file("simulator/device-filament")
+
 include(":simulator-service")
 
 project(":simulator-service").projectDir = file("simulator/service")
