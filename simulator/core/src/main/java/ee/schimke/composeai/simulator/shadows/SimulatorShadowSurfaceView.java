@@ -85,16 +85,41 @@ public class SimulatorShadowSurfaceView extends ShadowSurfaceView {
   @Implementation
   protected void updateSurface() {}
 
-  /** The hole: the view's area made transparent, so the surface under the window shows. */
+  /** Inside {@link #draw}: the framework's {@code SurfaceView.draw} is running. */
+  private boolean drawing;
+
+  /**
+   * The hole: the view's area made transparent, so the surface under the window shows.
+   *
+   * <p>This overrides {@code ShadowView.draw}, so the {@code super.draw} the framework's {@code
+   * SurfaceView.draw} makes comes back here too. That call is {@code View.draw}'s, and gets it: a
+   * surface view that draws (Open Camera's preview calls {@code setWillNotDraw(false)}) recursed
+   * until the stack overflowed.
+   */
   @Implementation
   public void draw(Canvas canvas) {
-    clear(canvas);
-    Shadow.directlyOn(view, SurfaceView.class, "draw", ClassParameter.from(Canvas.class, canvas));
+    if (drawing) {
+      Shadow.directlyOn(view, View.class, "draw", ClassParameter.from(Canvas.class, canvas));
+      return;
+    }
+    drawing = true;
+    try {
+      clear(canvas);
+      Shadow.directlyOn(
+          view, SurfaceView.class, "draw", ClassParameter.from(Canvas.class, canvas));
+    } finally {
+      drawing = false;
+    }
   }
 
+  /**
+   * The hole for a view that does not draw, whose {@link #draw} is skipped, as the framework's
+   * {@code SurfaceView.dispatchDraw} punches it only then: one that draws has had its hole by
+   * now, and clearing again would erase what its {@code onDraw} drew over it.
+   */
   @Implementation
   protected void dispatchDraw(Canvas canvas) {
-    clear(canvas);
+    if (view.willNotDraw()) clear(canvas);
     Shadow.directlyOn(
         view, SurfaceView.class, "dispatchDraw", ClassParameter.from(Canvas.class, canvas));
   }

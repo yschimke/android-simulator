@@ -159,6 +159,14 @@ public final class SimulatorSandbox {
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowKeyCharacterMap.class,
                 // SurfaceView with a surface its app can draw into, shown on screen.
                 SimulatorShadowSurfaceView.class,
+                // A biometric prompt's CryptoObject back with its success (Aegis's unlock).
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowBiometricPrompt.class,
+                // AsyncQueryHandler's results later, from its worker thread, as on a device.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowAsyncQueryHandler.class,
+                // strerror's messages (Os.strerror, ErrnoException): a native Robolectric nulls.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowLinux.class,
+                // android.text.format.Time with java.time's zones: the platform has no tzdata.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowTimeCalculator.class,
                 // TextureView with a texture its app can draw into (Rive's Canvas renderer), and
                 // the Surface a texture makes.
                 SimulatorShadowTextureView.class,

@@ -54,6 +54,7 @@ import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -2188,6 +2189,45 @@ public final class ApkClassConverter {
     method.visitEnd();
   }
 
+  private static final String OBJECT_CLONES = "ee/schimke/composeai/simulator/ObjectClones";
+
+  /**
+   * A call of the protected {@code clone()} of {@code Object} or {@code AbstractMap} through
+   * {@code invokevirtual}: R8 rebinds {@code linkedHashSet.clone()} to {@code Object.clone()}, which
+   * HotSpot verifies only on a receiver of the calling class's own type ({@link ObjectClones}).
+   */
+  static boolean isProtectedClone(int opcode, String owner, String method, String descriptor) {
+    return opcode == Opcodes.INVOKEVIRTUAL
+        && ("java/lang/Object".equals(owner) || "java/util/AbstractMap".equals(owner))
+        && "clone".equals(method)
+        && "()Ljava/lang/Object;".equals(descriptor);
+  }
+
+  private static final String APP_SYSTEM_PROPERTIES =
+      "ee/schimke/composeai/simulator/AppSystemProperties";
+
+  /** {@code System.getProperty}, which answers ART's {@code java.vm.version} to the app. */
+  static boolean isSystemGetProperty(int opcode, String owner, String method, String descriptor) {
+    return opcode == Opcodes.INVOKESTATIC
+        && "java/lang/System".equals(owner)
+        && "getProperty".equals(method)
+        && ("(Ljava/lang/String;)Ljava/lang/String;".equals(descriptor)
+            || "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".equals(descriptor));
+  }
+
+  private static final String APP_SOCKETS = "ee/schimke/composeai/simulator/AppSockets";
+
+  /**
+   * {@code DatagramSocket.send}, which fails with an {@code IOException} for an address family the
+   * host cannot reach, as on Android ({@link AppSockets}).
+   */
+  static boolean isDatagramSend(int opcode, String owner, String method, String descriptor) {
+    return opcode == Opcodes.INVOKEVIRTUAL
+        && ("java/net/DatagramSocket".equals(owner) || "java/net/MulticastSocket".equals(owner))
+        && "send".equals(method)
+        && "(Ljava/net/DatagramPacket;)V".equals(descriptor);
+  }
+
   private static final String SIMULATOR_CLOCK = "ee/schimke/composeai/simulator/SimulatorClock";
 
   /** {@code ZonedDateTime.now()}, which reads the host's clock rather than the simulated one. */
@@ -2302,6 +2342,8 @@ public final class ApkClassConverter {
           private String className;
           private String superInternalName;
           private String[] directInterfaces = new String[0];
+          private boolean isInterface;
+          private final Map<String, MissingArgumentBridge> bridges = new LinkedHashMap<>();
 
           @Override
           public void visit(
@@ -2313,6 +2355,7 @@ public final class ApkClassConverter {
               String[] interfaces) {
             this.className = name;
             this.superInternalName = superName;
+            this.isInterface = (access & Opcodes.ACC_INTERFACE) != 0;
             if (!superCallInterfaces.isEmpty()) {
               List<String> all =
                   new ArrayList<>(Arrays.asList(interfaces != null ? interfaces : new String[0]));
@@ -2397,6 +2440,29 @@ public final class ApkClassConverter {
                       false);
                   return;
                 }
+                if (isSystemGetProperty(opcode, owner, method, descriptor)) {
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC, APP_SYSTEM_PROPERTIES, method, descriptor, false);
+                  return;
+                }
+                if (isDatagramSend(opcode, owner, method, descriptor)) {
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      APP_SOCKETS,
+                      "send",
+                      "(Ljava/net/DatagramSocket;Ljava/net/DatagramPacket;)V",
+                      false);
+                  return;
+                }
+                if (isProtectedClone(opcode, owner, method, descriptor)) {
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC,
+                      OBJECT_CLONES,
+                      "clone",
+                      "(Ljava/lang/Object;)Ljava/lang/Object;",
+                      false);
+                  return;
+                }
                 if (isZonedDateTimeNow(opcode, owner, method, descriptor)) {
                   super.visitMethodInsn(
                       Opcodes.INVOKESTATIC,
@@ -2423,6 +2489,15 @@ public final class ApkClassConverter {
                     return;
                   }
                 }
+                MissingArgumentBridge needed =
+                    MissingArgumentBridge.of(hierarchy, opcode, owner, method, descriptor, itf);
+                if (needed != null) {
+                  MissingArgumentBridge bridge = bridges.computeIfAbsent(needed.key(), k -> needed);
+                  if (bridge.name == null) bridge.name = "$sim$missingArgs$" + (bridges.size() - 1);
+                  super.visitMethodInsn(
+                      Opcodes.INVOKESTATIC, className, bridge.name, bridge.bridgeDesc, isInterface);
+                  return;
+                }
                 super.visitMethodInsn(opcode, owner, method, descriptor, itf);
               }
 
@@ -2431,6 +2506,9 @@ public final class ApkClassConverter {
 
           @Override
           public void visitEnd() {
+            for (MissingArgumentBridge bridge : bridges.values()) {
+              bridge.emit(this.cv);
+            }
             if (superInternalName != null) {
               for (String spec : synthesizedInits) {
                 int sep = spec.indexOf('>');
@@ -2466,6 +2544,115 @@ public final class ApkClassConverter {
         },
         ClassReader.SKIP_FRAMES);
     return writer.toByteArray();
+  }
+
+  /**
+   * A call passing an argument whose declared type nothing provides — a support library R8 left
+   * referenced on a path the app never takes (Markor's rating snackbar hands its callback to
+   * {@code android.support.design}'s {@code Snackbar.addCallback(BaseCallback)}) — made through a
+   * static method of the calling class that takes those arguments as {@code Object} and casts them.
+   *
+   * <p>HotSpot verifies the argument's assignment to the parameter type when it links the caller,
+   * which loads that type, and a type that cannot be loaded fails the whole calling class. ART
+   * leaves the reference unresolved until the call runs. A {@code checkcast} verifies without
+   * loading, so the caller links, and the call fails only if it runs, as on a device. The receiver
+   * of a missing owner is cast the same way. Constructors and super calls ({@code invokespecial})
+   * need their receiver where they are, and are left as they are.
+   */
+  static final class MissingArgumentBridge {
+    final int opcode;
+    final String owner;
+    final String method;
+    final String descriptor;
+    final boolean itf;
+    final String bridgeDesc;
+    String name;
+
+    private MissingArgumentBridge(
+        int opcode, String owner, String method, String descriptor, boolean itf, String bridgeDesc) {
+      this.opcode = opcode;
+      this.owner = owner;
+      this.method = method;
+      this.descriptor = descriptor;
+      this.itf = itf;
+      this.bridgeDesc = bridgeDesc;
+    }
+
+    String key() {
+      return opcode + " " + owner + "." + method + descriptor;
+    }
+
+    /** The bridge [opcode] [owner].[method][descriptor] needs, or null when it needs none. */
+    static MissingArgumentBridge of(
+        ClassHierarchy hierarchy,
+        int opcode,
+        String owner,
+        String method,
+        String descriptor,
+        boolean itf) {
+      if (opcode == Opcodes.INVOKESPECIAL || opcode == Opcodes.INVOKEDYNAMIC) return null;
+      if (owner.startsWith("[")) return null;
+      Type[] args = Type.getArgumentTypes(descriptor);
+      boolean any = false;
+      StringBuilder desc = new StringBuilder("(");
+      if (opcode != Opcodes.INVOKESTATIC) {
+        desc.append(
+            missing(hierarchy, Type.getObjectType(owner)) ? "Ljava/lang/Object;" : "L" + owner + ";");
+      }
+      for (Type arg : args) {
+        if (missing(hierarchy, arg)) {
+          any = true;
+          desc.append("Ljava/lang/Object;");
+        } else {
+          desc.append(arg.getDescriptor());
+        }
+      }
+      if (!any) return null;
+      desc.append(')').append(Type.getReturnType(descriptor).getDescriptor());
+      return new MissingArgumentBridge(opcode, owner, method, descriptor, itf, desc.toString());
+    }
+
+    /**
+     * Whether [type] is a class nothing provides and the sandbox will not stand in for: a platform
+     * name the simulated SDK lacks gets the SDK's stub or a {@link PlatformStubs} stand-in at run
+     * time, so only library names are bridged.
+     */
+    private static boolean missing(ClassHierarchy hierarchy, Type type) {
+      if (type.getSort() != Type.OBJECT) return false;
+      String internal = type.getInternalName();
+      return hierarchy.isMissing(internal) && !PlatformStubs.covers(internal);
+    }
+
+    void emit(ClassVisitor cv) {
+      MethodVisitor mv =
+          cv.visitMethod(
+              Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC,
+              name,
+              bridgeDesc,
+              null,
+              null);
+      mv.visitCode();
+      int slot = 0;
+      if (opcode != Opcodes.INVOKESTATIC) {
+        mv.visitVarInsn(Opcodes.ALOAD, slot++);
+        mv.visitTypeInsn(Opcodes.CHECKCAST, owner);
+      }
+      Type[] bridged = Type.getArgumentTypes(bridgeDesc);
+      int first = opcode != Opcodes.INVOKESTATIC ? 1 : 0;
+      Type[] args = Type.getArgumentTypes(descriptor);
+      for (int i = 0; i < args.length; i++) {
+        Type arg = args[i];
+        mv.visitVarInsn(arg.getOpcode(Opcodes.ILOAD), slot);
+        slot += arg.getSize();
+        if (!bridged[first + i].equals(arg)) {
+          mv.visitTypeInsn(Opcodes.CHECKCAST, arg.getInternalName());
+        }
+      }
+      mv.visitMethodInsn(opcode, owner, method, descriptor, itf);
+      mv.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN));
+      mv.visitMaxs(0, 0);
+      mv.visitEnd();
+    }
   }
 
   /**

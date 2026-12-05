@@ -7,36 +7,164 @@ import android.content.Context;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.net.Uri;
 import android.provider.BaseColumns;
 import android.provider.CalendarContract;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.robolectric.shadows.ShadowContentResolver;
 
 /**
- * In-memory {@code CalendarProvider} ({@code content://com.android.calendar/...}) supporting {@code
- * calendars}, {@code events}, {@code reminders}, {@code attendees}, and {@code instances}. Lets
- * instrumentation tests create calendars, insert/query/update/delete events, and read them back
- * without a system CalendarProvider process.
+ * The device's {@code CalendarProvider} ({@code content://com.android.calendar/...}), in an
+ * in-memory SQLite database: {@code calendars}, {@code events}, {@code reminders}, {@code
+ * attendees}, {@code colors}, {@code extendedproperties}, {@code calendar_alerts} and {@code
+ * instances}, queried with the app's own SQL, as on a device.
+ *
+ * <p>A table holds whatever columns the apps write and ask for: a column is added the first time
+ * one is named, with the platform's default for the few the platform defaults ({@code deleted}
+ * 0, {@code visible} 1, ...), so an app's {@code deleted!=1} or {@code visible=1} matches a row
+ * that never set it. {@code events} is read, as on a device, joined with its calendar's columns
+ * ({@code calendar_displayName}, {@code calendar_access_level}, {@code displayColor}); {@code
+ * instances} with each event's occurrence in the range asked for, its Julian days and minutes.
+ * Recurring events give their first occurrence only.
  */
 public final class CalendarProvider extends ContentProvider {
 
   static final String AUTHORITY = CalendarContract.AUTHORITY;
 
-  private static final AtomicLong NEXT_ID = new AtomicLong(1);
-  private static final Map<String, Map<Long, Map<String, Object>>> TABLES =
-      new ConcurrentHashMap<>();
+  private static final Set<String> TABLES =
+      Set.of(
+          "calendars",
+          "events",
+          "reminders",
+          "attendees",
+          "colors",
+          "extendedproperties",
+          "calendar_alerts",
+          "syncstate");
 
-  /** Registers the provider for {@link CalendarContract#AUTHORITY} and resets any prior state. */
+  /** The platform's defaults for the columns apps filter on without setting them. */
+  private static final Map<String, Integer> DEFAULTS =
+      Map.of(
+          "deleted", 0,
+          "dirty", 0,
+          "visible", 1,
+          "sync_events", 1,
+          "hasAlarm", 0,
+          "hasAttendeeData", 0,
+          "allDay", 0,
+          "lastSynced", 0);
+
+  /** The columns {@code events} holds itself; the view's others are its calendar's. */
+  private static final Set<String> EVENT_COLUMNS =
+      constants(
+          "android.provider.CalendarContract$EventsColumns",
+          "android.provider.CalendarContract$SyncColumns");
+
+  static {
+    // SyncColumns' account is the calendar's: events read it through the view.
+    EVENT_COLUMNS.remove(CalendarContract.Calendars.ACCOUNT_NAME);
+    EVENT_COLUMNS.remove(CalendarContract.Calendars.ACCOUNT_TYPE);
+  }
+
+  private static Set<String> constants(String... interfaces) {
+    Set<String> names = new HashSet<>();
+    for (String name : interfaces) {
+      try {
+        for (java.lang.reflect.Field field : Class.forName(name).getFields()) {
+          field.setAccessible(true);
+          if (field.getType() == String.class) names.add((String) field.get(null));
+        }
+      } catch (ReflectiveOperationException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+    return names;
+  }
+
+  /**
+   * The platform's {@code INTEGER} columns: apps compare them with string arguments ({@code
+   * visible=?} with {@code "1"}) and sort by them. The rest are {@code TEXT}, as most of the
+   * platform's are, so a title of digits keeps its leading zeros.
+   */
+  private static final Set<String> INTEGER_COLUMNS =
+      Set.of(
+          "_id",
+          "calendar_id",
+          "event_id",
+          "dtstart",
+          "dtend",
+          "lastDate",
+          "begin",
+          "end",
+          "startDay",
+          "endDay",
+          "startMinute",
+          "endMinute",
+          "allDay",
+          "visible",
+          "sync_events",
+          "deleted",
+          "dirty",
+          "lastSynced",
+          "hasAlarm",
+          "hasAttendeeData",
+          "hasExtendedProperties",
+          "calendar_access_level",
+          "calendar_color",
+          "eventColor",
+          "displayColor",
+          "color",
+          "color_type",
+          "minutes",
+          "method",
+          "accessLevel",
+          "availability",
+          "eventStatus",
+          "selfAttendeeStatus",
+          "attendeeRelationship",
+          "attendeeType",
+          "attendeeStatus",
+          "guestsCanModify",
+          "guestsCanInviteOthers",
+          "guestsCanSeeGuests",
+          "originalInstanceTime",
+          "originalAllDay",
+          "original_id",
+          "isPrimary",
+          "isOrganizer",
+          "maxReminders",
+          "canOrganizerRespond",
+          "canModifyTimeZone",
+          "canPartiallyUpdate",
+          "alarmTime",
+          "creationTime",
+          "receivedTime",
+          "notifyTime",
+          "state");
+
+  private static final Pattern MISSING_COLUMN = Pattern.compile("no such column: ([\\w.]+)");
+  private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+
+  /** Julian day of 1970-01-01, as {@code Time.getJulianDay} counts. */
+  private static final long EPOCH_JULIAN_DAY = 2440588L;
+
+  private SQLiteDatabase db;
+
+  /** Registers the provider for {@link CalendarContract#AUTHORITY}, with no calendars. */
   public static void install(Context context) {
-    TABLES.clear();
     ProviderInfo info = new ProviderInfo();
     info.authority = AUTHORITY;
     info.packageName = "com.android.providers.calendar";
@@ -49,42 +177,58 @@ public final class CalendarProvider extends ContentProvider {
 
   @Override
   public boolean onCreate() {
+    db = SQLiteDatabase.create(null);
+    for (String table : TABLES) {
+      db.execSQL("CREATE TABLE " + table + " (_id INTEGER PRIMARY KEY AUTOINCREMENT)");
+    }
     return true;
   }
 
   @Override
-  public Uri insert(Uri uri, ContentValues values) {
+  public synchronized Uri insert(Uri uri, ContentValues values) {
     String table = tableOf(uri);
-    if (table == null) return null;
-    long id = NEXT_ID.getAndIncrement();
-    Map<String, Object> row = new LinkedHashMap<>();
-    if (values != null) {
-      for (String key : values.keySet()) {
-        row.put(key, values.get(key));
-      }
+    if (table == null || !TABLES.contains(table)) return null;
+    ContentValues row = values == null ? new ContentValues() : new ContentValues(values);
+    for (String key : row.keySet()) addColumn(table, key);
+    long id = db.insertOrThrow(table, null, row);
+    if (table.equals("reminders") && row.containsKey(CalendarContract.Reminders.EVENT_ID)) {
+      addColumn("events", CalendarContract.Events.HAS_ALARM);
+      ContentValues alarm = new ContentValues();
+      alarm.put(CalendarContract.Events.HAS_ALARM, 1);
+      db.update(
+          "events",
+          alarm,
+          "_id=?",
+          new String[] {row.getAsString(CalendarContract.Reminders.EVENT_ID)});
     }
-    row.put(BaseColumns._ID, id);
-    tableMap(table).put(id, row);
-    Uri base = Uri.parse("content://" + AUTHORITY + "/" + table);
-    return ContentUris.withAppendedId(base, id);
+    changed();
+    return ContentUris.withAppendedId(
+        Uri.parse("content://" + AUTHORITY + "/" + table), id);
   }
 
   @Override
-  public Cursor query(
+  public synchronized Cursor query(
       Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
     String table = tableOf(uri);
     if (table == null) return new MatrixCursor(projection != null ? projection : new String[0]);
-    List<Map<String, Object>> rows = matchingRows(uri, table, selection, selectionArgs);
-    String[] cols = projection != null && projection.length > 0 ? projection : inferColumns(rows);
-    MatrixCursor cursor = new MatrixCursor(cols);
-    for (Map<String, Object> row : rows) {
-      Object[] values = new Object[cols.length];
-      for (int i = 0; i < cols.length; i++) {
-        values[i] = row.get(cols[i]);
+    long id = parseId(uri);
+    String where = id >= 0 ? and(selection, "_id=" + id) : selection;
+    for (int attempt = 0; ; attempt++) {
+      try {
+        String source = source(uri, table);
+        if (source == null) {
+          return new MatrixCursor(projection != null ? projection : new String[0]);
+        }
+        // Every column by name, not *: a cached statement keeps the columns it was prepared with
+        // after a table gains one.
+        String[] columns = projection != null ? projection : columns(source).toArray(new String[0]);
+        Cursor cursor = db.query(source, columns, where, selectionArgs, null, null, sortOrder);
+        cursor.getCount();
+        return cursor;
+      } catch (SQLiteException e) {
+        if (attempt >= 64 || !addMissingColumn(table, e)) throw e;
       }
-      cursor.addRow(values);
     }
-    return cursor;
   }
 
   @Override
@@ -97,110 +241,241 @@ public final class CalendarProvider extends ContentProvider {
   }
 
   @Override
-  public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+  public synchronized int update(
+      Uri uri, ContentValues values, String selection, String[] selectionArgs) {
     String table = tableOf(uri);
-    if (table == null || values == null) return 0;
-    List<Map<String, Object>> rows = matchingRows(uri, table, selection, selectionArgs);
-    for (Map<String, Object> row : rows) {
-      for (String key : values.keySet()) {
-        row.put(key, values.get(key));
+    if (table == null || !TABLES.contains(table) || values == null) return 0;
+    for (String key : values.keySet()) addColumn(table, key);
+    long id = parseId(uri);
+    String where = id >= 0 ? and(selection, "_id=" + id) : selection;
+    for (int attempt = 0; ; attempt++) {
+      try {
+        int count = db.update(table, values, where, selectionArgs);
+        if (count > 0) changed();
+        return count;
+      } catch (SQLiteException e) {
+        if (attempt >= 64 || !addMissingColumn(table, e)) throw e;
       }
     }
-    return rows.size();
   }
 
   @Override
-  public int delete(Uri uri, String selection, String[] selectionArgs) {
+  public synchronized int delete(Uri uri, String selection, String[] selectionArgs) {
     String table = tableOf(uri);
-    if (table == null) return 0;
-    Map<Long, Map<String, Object>> map = tableMap(table);
+    if (table == null || !TABLES.contains(table)) return 0;
     long id = parseId(uri);
-    if (id >= 0) {
-      return map.remove(id) != null ? 1 : 0;
+    String where = id >= 0 ? and(selection, "_id=" + id) : selection;
+    for (int attempt = 0; ; attempt++) {
+      try {
+        int count = db.delete(table, where, selectionArgs);
+        if (count > 0) changed();
+        return count;
+      } catch (SQLiteException e) {
+        if (attempt >= 64 || !addMissingColumn(table, e)) throw e;
+      }
     }
-    List<Map<String, Object>> rows = matchingRows(uri, table, selection, selectionArgs);
-    int removed = 0;
-    for (Map<String, Object> row : rows) {
-      Object rowId = row.get(BaseColumns._ID);
-      if (rowId instanceof Long l && map.remove(l) != null) removed++;
-    }
-    return removed;
   }
 
-  private static Map<Long, Map<String, Object>> tableMap(String table) {
-    return TABLES.computeIfAbsent(table, k -> new ConcurrentHashMap<>());
+  /**
+   * Tells the observers of every calendar table, as the platform's provider does: it notifies
+   * {@code content://com.android.calendar}, which on a device reaches the observers of every URI
+   * under it. Robolectric's resolver tells only those of that URI and its ancestors, so each table
+   * an app watches ({@code events}, Etar's views) is told itself.
+   */
+  private void changed() {
+    Context context = getContext();
+    if (context == null) return;
+    List<Uri> uris = new ArrayList<>();
+    uris.add(CalendarContract.CONTENT_URI);
+    for (String table : List.of("calendars", "events", "instances", "reminders", "attendees")) {
+      uris.add(Uri.withAppendedPath(CalendarContract.CONTENT_URI, table));
+    }
+    for (Uri uri : uris) context.getContentResolver().notifyChange(uri, null);
   }
 
-  private static List<Map<String, Object>> matchingRows(
-      Uri uri, String table, String selection, String[] selectionArgs) {
-    if ("instances".equals(table)) {
-      List<String> segments = uri.getPathSegments();
-      if (segments.size() >= 4
-          && ("when".equals(segments.get(1)) || "whenbyday".equals(segments.get(1)))) {
-        long rangeBegin = parseLong(segments.get(2), Long.MIN_VALUE);
-        long rangeEnd = parseLong(segments.get(3), Long.MAX_VALUE);
-        if ("whenbyday".equals(segments.get(1))) {
-          // Julian day 2440588 is 1970-01-01 (Unix epoch day 0).
-          java.time.ZoneId zone = java.time.ZoneId.systemDefault();
-          if (rangeBegin != Long.MIN_VALUE) {
-            rangeBegin =
-                java.time.LocalDate.ofEpochDay(rangeBegin - 2440588L)
-                    .atStartOfDay(zone)
-                    .toInstant()
-                    .toEpochMilli();
-          }
-          if (rangeEnd != Long.MAX_VALUE) {
-            rangeEnd =
-                java.time.LocalDate.ofEpochDay(rangeEnd - 2440588L + 1L)
-                        .atStartOfDay(zone)
-                        .toInstant()
-                        .toEpochMilli()
-                    - 1L;
+  /** What a query on [uri] reads: a table, or a view built for it; null for none. */
+  private String source(Uri uri, String table) {
+    if (TABLES.contains(table) && !table.equals("events")) return table;
+    if (table.equals("events")) return eventsView();
+    if (table.equals("instances")) return instances(uri);
+    return null;
+  }
+
+  /** {@code events} with its calendar's columns, as the platform's {@code view_events}. */
+  private String eventsView() {
+    addColumn("events", CalendarContract.Events.CALENDAR_ID);
+    addColumn("events", CalendarContract.Events.EVENT_COLOR);
+    addColumn("calendars", CalendarContract.Calendars.CALENDAR_COLOR);
+    Set<String> eventColumns = columns("events");
+    StringBuilder select = new StringBuilder("SELECT e.*");
+    for (String column : columns("calendars")) {
+      if (eventColumns.contains(column) || column.equals("_id")) continue;
+      select.append(", c.").append(column).append(" AS ").append(column);
+    }
+    if (!eventColumns.contains(CalendarContract.Events.DISPLAY_COLOR)) {
+      select.append(", COALESCE(e.eventColor, c.calendar_color) AS displayColor");
+    }
+    select.append(" FROM events e LEFT JOIN calendars c ON e.calendar_id = c._id");
+    db.execSQL("DROP VIEW IF EXISTS temp.events_view");
+    db.execSQL("CREATE TEMP VIEW events_view AS " + select);
+    return "events_view";
+  }
+
+  /**
+   * {@code instances/when/<begin>/<end>} and {@code instances/whenbyday/<startDay>/<endDay>}: the
+   * events (with their calendars' columns) that overlap the range, with {@code begin}, {@code
+   * end}, {@code event_id}, and the Julian days and minutes the platform adds.
+   */
+  private String instances(Uri uri) {
+    List<String> segments = uri.getPathSegments();
+    if (segments.size() < 4) return null;
+    String kind = segments.get(1);
+    long rangeBegin = parseLong(segments.get(2), Long.MIN_VALUE);
+    long rangeEnd = parseLong(segments.get(3), Long.MAX_VALUE);
+    if (kind.equals("whenbyday") || kind.equals("groupbyday")) {
+      ZoneId zone = ZoneId.systemDefault();
+      rangeBegin = dayStart(rangeBegin, zone);
+      rangeEnd = dayStart(rangeEnd + 1, zone) - 1;
+    } else if (!kind.equals("when")) {
+      return null;
+    }
+    addColumn("events", CalendarContract.Events.DTSTART);
+    addColumn("events", CalendarContract.Events.DTEND);
+    addColumn("events", CalendarContract.Events.DURATION);
+    addColumn("events", CalendarContract.Events.EVENT_TIMEZONE);
+    addColumn("events", CalendarContract.Events.ALL_DAY);
+    addColumn("events", CalendarContract.Events.DELETED);
+    String view = eventsView();
+    db.execSQL("DROP TABLE IF EXISTS temp.instances_view");
+    db.execSQL("CREATE TEMP TABLE instances_view AS SELECT * FROM " + view + " WHERE 0");
+    for (String column :
+        List.of(
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.START_DAY,
+            CalendarContract.Instances.END_DAY,
+            CalendarContract.Instances.START_MINUTE,
+            CalendarContract.Instances.END_MINUTE)) {
+      db.execSQL("ALTER TABLE temp.instances_view ADD COLUMN " + column + " INTEGER");
+    }
+    String[] viewColumns = columns(view).toArray(new String[0]);
+    try (Cursor events =
+        db.query(view, viewColumns, "deleted IS NOT 1", null, null, null, null)) {
+      String[] names = events.getColumnNames();
+      while (events.moveToNext()) {
+        int dtStartAt = events.getColumnIndex(CalendarContract.Events.DTSTART);
+        if (events.isNull(dtStartAt)) continue;
+        long begin = events.getLong(dtStartAt);
+        int dtEndAt = events.getColumnIndex(CalendarContract.Events.DTEND);
+        long end =
+            events.isNull(dtEndAt)
+                ? begin + durationMillis(string(events, CalendarContract.Events.DURATION))
+                : events.getLong(dtEndAt);
+        if (end < rangeBegin || begin > rangeEnd) continue;
+        ContentValues row = new ContentValues();
+        // Each event has one instance (there is no recurrence), which keeps the event's _id.
+        for (int i = 0; i < names.length; i++) {
+          switch (events.getType(i)) {
+            case Cursor.FIELD_TYPE_INTEGER -> row.put(names[i], events.getLong(i));
+            case Cursor.FIELD_TYPE_FLOAT -> row.put(names[i], events.getDouble(i));
+            case Cursor.FIELD_TYPE_STRING -> row.put(names[i], events.getString(i));
+            case Cursor.FIELD_TYPE_BLOB -> row.put(names[i], events.getBlob(i));
+            default -> row.putNull(names[i]);
           }
         }
-        return matchingInstances(rangeBegin, rangeEnd, selection, selectionArgs);
+        // An all-day event's times are midnight UTC; its days are those dates, wherever it is.
+        boolean allDay = events.getInt(events.getColumnIndex(CalendarContract.Events.ALL_DAY)) != 0;
+        ZoneId zone = allDay ? ZoneOffset.UTC : ZoneId.systemDefault();
+        ZonedDateTime start = Instant.ofEpochMilli(begin).atZone(zone);
+        ZonedDateTime finish = Instant.ofEpochMilli(allDay ? end - 1 : end).atZone(zone);
+        row.put(CalendarContract.Instances.EVENT_ID, events.getLong(events.getColumnIndex("_id")));
+        row.put(CalendarContract.Instances.BEGIN, begin);
+        row.put(CalendarContract.Instances.END, end);
+        row.put(
+            CalendarContract.Instances.START_DAY,
+            start.toLocalDate().toEpochDay() + EPOCH_JULIAN_DAY);
+        row.put(
+            CalendarContract.Instances.END_DAY,
+            finish.toLocalDate().toEpochDay() + EPOCH_JULIAN_DAY);
+        row.put(
+            CalendarContract.Instances.START_MINUTE, start.getHour() * 60 + start.getMinute());
+        row.put(
+            CalendarContract.Instances.END_MINUTE, finish.getHour() * 60 + finish.getMinute());
+        db.insertOrThrow("temp.instances_view", null, row);
       }
     }
-    Map<Long, Map<String, Object>> map = tableMap(table);
-    long id = parseId(uri);
-    if (id >= 0) {
-      Map<String, Object> row = map.get(id);
-      return row != null ? List.of(row) : List.of();
-    }
-    List<Map<String, Object>> out = new ArrayList<>();
-    for (Map<String, Object> row : map.values()) {
-      if (matchesSelection(row, selection, selectionArgs)) {
-        out.add(row);
-      }
-    }
-    return out;
+    return "instances_view";
   }
 
-  private static List<Map<String, Object>> matchingInstances(
-      long rangeBegin, long rangeEnd, String selection, String[] selectionArgs) {
-    Map<Long, Map<String, Object>> calendars = tableMap("calendars");
-    List<Map<String, Object>> out = new ArrayList<>();
-    for (Map<String, Object> event : tableMap("events").values()) {
-      long dtStart = asLong(event.get(CalendarContract.Events.DTSTART), Long.MIN_VALUE);
-      long dtEnd = asLong(event.get(CalendarContract.Events.DTEND), dtStart);
-      if (dtStart == Long.MIN_VALUE) continue;
-      if (dtEnd < rangeBegin || dtStart > rangeEnd) continue;
-      Map<String, Object> instance = new LinkedHashMap<>();
-      long calId = asLong(event.get(CalendarContract.Events.CALENDAR_ID), -1L);
-      Map<String, Object> cal = calId >= 0 ? calendars.get(calId) : null;
-      if (cal != null) {
-        instance.putAll(cal);
-        instance.putIfAbsent(CalendarContract.Calendars.VISIBLE, 1);
-      }
-      instance.putAll(event);
-      instance.put(CalendarContract.Instances.EVENT_ID, event.get(BaseColumns._ID));
-      instance.put(CalendarContract.Instances.BEGIN, dtStart);
-      instance.put(CalendarContract.Instances.END, dtEnd);
-      if (matchesSelection(instance, selection, selectionArgs)) {
-        out.add(instance);
-      }
+  private static long dayStart(long julianDay, ZoneId zone) {
+    if (julianDay == Long.MIN_VALUE || julianDay == Long.MAX_VALUE) return julianDay;
+    return java.time.LocalDate.ofEpochDay(julianDay - EPOCH_JULIAN_DAY)
+        .atStartOfDay(zone)
+        .toInstant()
+        .toEpochMilli();
+  }
+
+  /** An RFC 5545 duration ({@code P3600S}, {@code PT1H}, {@code P1D}, {@code P1W}), in millis. */
+  static long durationMillis(String duration) {
+    if (duration == null) return 0;
+    Matcher m =
+        Pattern.compile("([+-])?P(?:(\\d+)W)?(?:(\\d+)D)?(?:T?(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?")
+            .matcher(duration.trim());
+    if (!m.matches()) return 0;
+    long seconds =
+        group(m, 2) * 7 * 86400 + group(m, 3) * 86400 + group(m, 4) * 3600 + group(m, 5) * 60
+            + group(m, 6);
+    return ("-".equals(m.group(1)) ? -seconds : seconds) * 1000;
+  }
+
+  private static long group(Matcher m, int group) {
+    return m.group(group) == null ? 0 : Long.parseLong(m.group(group));
+  }
+
+  private static String string(Cursor cursor, String column) {
+    int at = cursor.getColumnIndex(column);
+    return at < 0 || cursor.isNull(at) ? null : cursor.getString(at);
+  }
+
+  /** Adds the column [e] says is missing to [table] (or, for a view, the tables behind it). */
+  private boolean addMissingColumn(String table, SQLiteException e) {
+    Matcher m = MISSING_COLUMN.matcher(String.valueOf(e.getMessage()));
+    if (!m.find()) return false;
+    String column = m.group(1);
+    column = column.substring(column.lastIndexOf('.') + 1);
+    String base = TABLES.contains(table) ? table : null;
+    if (base == null || base.equals("events")) {
+      // Read through the view: an event's own column, or else its calendar's.
+      base = EVENT_COLUMNS.contains(column) ? "events" : "calendars";
     }
-    return out;
+    if (columns(base).contains(column) || !IDENTIFIER.matcher(column).matches()) return false;
+    addColumn(base, column);
+    return true;
+  }
+
+  private void addColumn(String table, String column) {
+    if (!IDENTIFIER.matcher(column).matches() || columns(table).contains(column)) return;
+    Integer value = DEFAULTS.get(column);
+    db.execSQL(
+        "ALTER TABLE "
+            + table
+            + " ADD COLUMN "
+            + column
+            + (INTEGER_COLUMNS.contains(column) ? " INTEGER" : " TEXT")
+            + (value == null ? "" : " DEFAULT " + value));
+  }
+
+  private Set<String> columns(String table) {
+    Set<String> columns = new LinkedHashSet<>();
+    try (Cursor c = db.rawQuery("PRAGMA table_info(" + table + ")", null)) {
+      while (c.moveToNext()) columns.add(c.getString(1));
+    }
+    return columns;
+  }
+
+  private static String and(String selection, String clause) {
+    return selection == null || selection.isBlank() ? clause : "(" + selection + ") AND " + clause;
   }
 
   private static long parseLong(String s, long fallback) {
@@ -209,12 +484,6 @@ public final class CalendarProvider extends ContentProvider {
     } catch (NumberFormatException e) {
       return fallback;
     }
-  }
-
-  private static long asLong(Object value, long fallback) {
-    if (value instanceof Number n) return n.longValue();
-    if (value instanceof String s) return parseLong(s, fallback);
-    return fallback;
   }
 
   /** Splits an SQL selection on top-level {@code AND} tokens outside single-quoted literals. */
@@ -248,51 +517,6 @@ public final class CalendarProvider extends ContentProvider {
     return clauses;
   }
 
-  /** Evaluates AND-joined {@code col = ?} / {@code col = 'val'} predicates; rejects others. */
-  private static boolean matchesSelection(
-      Map<String, Object> row, String selection, String[] selectionArgs) {
-    if (selection == null || selection.isBlank()) return true;
-    int argIdx = 0;
-    for (String raw : splitAndClauses(selection)) {
-      String clause = raw.trim();
-      while (clause.startsWith("(") && clause.endsWith(")")) {
-        clause = clause.substring(1, clause.length() - 1).trim();
-      }
-      int eq = clause.indexOf('=');
-      if (eq <= 0 || "!<>".indexOf(clause.charAt(eq - 1)) >= 0) {
-        throw new IllegalArgumentException("Unsupported CalendarProvider selection: " + selection);
-      }
-      String col = clause.substring(0, eq).trim();
-      String rhs = clause.substring(eq + 1).trim();
-      if (rhs.startsWith("=")) {
-        throw new IllegalArgumentException("Unsupported CalendarProvider selection: " + selection);
-      }
-      String expected;
-      if ("?".equals(rhs)) {
-        if (selectionArgs == null || argIdx >= selectionArgs.length) return false;
-        expected = selectionArgs[argIdx++];
-      } else if (rhs.startsWith("'") && rhs.endsWith("'") && rhs.length() >= 2) {
-        expected = rhs.substring(1, rhs.length() - 1).replace("''", "'");
-      } else if (rhs.indexOf('=') >= 0) {
-        throw new IllegalArgumentException("Unsupported CalendarProvider selection: " + selection);
-      } else {
-        expected = rhs;
-      }
-      Object actual = row.get(col);
-      if (actual == null || !String.valueOf(actual).equals(expected)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  private static String[] inferColumns(List<Map<String, Object>> rows) {
-    Set<String> cols = new LinkedHashSet<>();
-    cols.add(BaseColumns._ID);
-    for (Map<String, Object> row : rows) cols.addAll(row.keySet());
-    return cols.toArray(new String[0]);
-  }
-
   private static String tableOf(Uri uri) {
     List<String> segments = uri.getPathSegments();
     return segments.isEmpty() ? null : segments.get(0);
@@ -300,10 +524,10 @@ public final class CalendarProvider extends ContentProvider {
 
   private static long parseId(Uri uri) {
     List<String> segments = uri.getPathSegments();
-    if (segments.size() < 2) return -1;
+    if (segments.size() != 2 || tableOf(uri).equals("instances")) return -1;
     try {
-      return ContentUris.parseId(uri);
-    } catch (NumberFormatException | UnsupportedOperationException e) {
+      return Long.parseLong(segments.get(1));
+    } catch (NumberFormatException e) {
       return -1;
     }
   }

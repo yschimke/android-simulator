@@ -219,6 +219,176 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void argumentsOfATypeNothingProvidesVerifyWithoutLoadingIt() throws Exception {
+    // Markor's bundled rating prompt hands an anonymous callback to android.support.design's
+    // Snackbar.addCallback(BaseTransientBottomBar$BaseCallback), a library the APK does not
+    // carry, on a path Markor never takes. HotSpot loads the parameter type to verify the argument
+    // while linking the caller and fails the whole class (and MainActivity with it); ART runs on.
+    String missing = "missing/support/Callback";
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Lib", null, "java/lang/Object", null);
+    for (int access : new int[] {Opcodes.ACC_STATIC, 0}) {
+      String name = access == 0 ? "takeVirtual" : "takeStatic";
+      MethodVisitor take =
+          writer.visitMethod(
+              Opcodes.ACC_PUBLIC | access, name, "(IL" + missing + ";)V", null, null);
+      take.visitCode();
+      take.visitInsn(Opcodes.RETURN);
+      take.visitMaxs(0, 3);
+      take.visitEnd();
+    }
+    writer.visitEnd();
+    byte[] lib = writer.toByteArray();
+
+    writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Caller", null, "java/lang/Object", null);
+    MethodVisitor run =
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()I", null, null);
+    run.visitCode();
+    Label skip = new Label();
+    run.visitInsn(Opcodes.ICONST_0);
+    run.visitJumpInsn(Opcodes.IFEQ, skip);
+    run.visitInsn(Opcodes.ICONST_1);
+    run.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+    run.visitInsn(Opcodes.DUP);
+    run.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    run.visitMethodInsn(
+        Opcodes.INVOKESTATIC, "test/Lib", "takeStatic", "(IL" + missing + ";)V", false);
+    run.visitTypeInsn(Opcodes.NEW, "test/Lib");
+    run.visitInsn(Opcodes.DUP);
+    run.visitMethodInsn(Opcodes.INVOKESPECIAL, "test/Lib", "<init>", "()V", false);
+    run.visitInsn(Opcodes.ICONST_2);
+    run.visitTypeInsn(Opcodes.NEW, "java/lang/Object");
+    run.visitInsn(Opcodes.DUP);
+    run.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "test/Lib", "takeVirtual", "(IL" + missing + ";)V", false);
+    run.visitLabel(skip);
+    run.visitIntInsn(Opcodes.BIPUSH, 42);
+    run.visitInsn(Opcodes.IRETURN);
+    run.visitMaxs(4, 0);
+    run.visitEnd();
+    writer.visitEnd();
+    byte[] caller = writer.toByteArray();
+
+    ApkClassConverter.ClassHierarchy hierarchy = hierarchy(lib, caller);
+    byte[] fixed = ApkClassConverter.rewrite(caller, hierarchy, new ApkClassConverter.Summary());
+    byte[] fixedLib = ApkClassConverter.rewrite(lib, hierarchy, new ApkClassConverter.Summary());
+
+    assertEquals(42, invoke(Map.of("test/Caller", fixed, "test/Lib", fixedLib), "test.Caller"));
+    int bridged = 0;
+    for (var insn : method(fixed, "run").instructions) {
+      if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
+          && call.name.startsWith("$sim$missingArgs$")) {
+        assertEquals(Opcodes.INVOKESTATIC, call.getOpcode());
+        bridged++;
+      }
+    }
+    assertEquals("both calls go through a bridge", 2, bridged);
+  }
+
+  @Test
+  public void objectCloneOnAnotherClassVerifiesAndCallsTheReceiversClone() throws Exception {
+    // Fossify Commons, as R8 left it: `linkedHashSet.clone()` rebound to Object.clone(), protected,
+    // which HotSpot rejects on a receiver that is not the calling class ("Bad access to protected
+    // data"), failing the whole class; ART allows it.
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Copier", null, "java/lang/Object", null);
+    MethodVisitor run =
+        writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()I", null, null);
+    run.visitCode();
+    run.visitTypeInsn(Opcodes.NEW, "java/util/LinkedHashSet");
+    run.visitInsn(Opcodes.DUP);
+    run.visitMethodInsn(
+        Opcodes.INVOKESPECIAL, "java/util/LinkedHashSet", "<init>", "()V", false);
+    run.visitVarInsn(Opcodes.ASTORE, 0);
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitLdcInsn("a");
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/util/LinkedHashSet", "add", "(Ljava/lang/Object;)Z", false);
+    run.visitInsn(Opcodes.POP);
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/lang/Object", "clone", "()Ljava/lang/Object;", false);
+    run.visitTypeInsn(Opcodes.CHECKCAST, "java/util/HashSet");
+    run.visitVarInsn(Opcodes.ASTORE, 1);
+    // The copy is HashSet's: a new set with the same element, not the same object.
+    run.visitVarInsn(Opcodes.ALOAD, 0);
+    run.visitLdcInsn("b");
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/util/LinkedHashSet", "add", "(Ljava/lang/Object;)Z", false);
+    run.visitInsn(Opcodes.POP);
+    run.visitVarInsn(Opcodes.ALOAD, 1);
+    run.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/util/HashSet", "size", "()I", false);
+    run.visitInsn(Opcodes.IRETURN);
+    run.visitMaxs(2, 2);
+    run.visitEnd();
+    writer.visitEnd();
+    byte[] copier = writer.toByteArray();
+
+    byte[] fixed =
+        ApkClassConverter.rewrite(copier, hierarchy(copier), new ApkClassConverter.Summary());
+    assertEquals(1, invoke(Map.of("test/Copier", fixed), "test.Copier"));
+  }
+
+  @Test
+  public void theAppReadsArtsVmVersion() throws Exception {
+    // AndroidX MultiDex skips its legacy install only for a VM version it parses as 2.1+ (ART's
+    // 2.1.0); the host's (21.0.5+11) sent KeePassDX into patching a pathList the simulator's
+    // class loader does not have.
+    ClassWriter writer = new ClassWriter(0);
+    writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "test/Vm", null, "java/lang/Object", null);
+    MethodVisitor run =
+        writer.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "run", "()Ljava/lang/Object;", null, null);
+    run.visitCode();
+    run.visitLdcInsn("java.vm.version");
+    run.visitMethodInsn(
+        Opcodes.INVOKESTATIC,
+        "java/lang/System",
+        "getProperty",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitLdcInsn("java.vm.version");
+    run.visitLdcInsn("none");
+    run.visitMethodInsn(
+        Opcodes.INVOKESTATIC,
+        "java/lang/System",
+        "getProperty",
+        "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/lang/String",
+        "concat",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitLdcInsn("java.vm.name");
+    run.visitMethodInsn(
+        Opcodes.INVOKESTATIC,
+        "java/lang/System",
+        "getProperty",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/lang/String",
+        "concat",
+        "(Ljava/lang/String;)Ljava/lang/String;",
+        false);
+    run.visitInsn(Opcodes.ARETURN);
+    run.visitMaxs(3, 0);
+    run.visitEnd();
+    writer.visitEnd();
+    byte[] vm = writer.toByteArray();
+
+    byte[] fixed = ApkClassConverter.rewrite(vm, hierarchy(vm), new ApkClassConverter.Summary());
+    assertEquals(
+        "2.1.02.1.0" + System.getProperty("java.vm.name"),
+        invoke(Map.of("test/Vm", fixed), "test.Vm"));
+  }
+
+  @Test
   public void framesAndMaximaAreComputedForAVerifyingJvm() throws Exception {
     // `run` merges an ArrayList and a LinkedList into one local (needing a frame whose type is
     // their common superclass) and declares a max stack of 1 for code that needs 3.

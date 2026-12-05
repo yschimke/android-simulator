@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import java.lang.reflect.Field;
+import org.chromium.support_lib_glue.SupportLibReflectionUtil;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -235,8 +236,18 @@ public final class WebViews {
       ClassLoader loader = factoryType.getClassLoader();
       Object statics =
           Proxy.newProxyInstance(loader, new Class<?>[] {staticsType}, WebViews::staticsCall);
-      // No support library glue: androidx.webkit finds none, and reports its features unsupported.
-      ClassLoader webViewClassLoader = new ClassLoader(null) {};
+      // The support library glue androidx.webkit loads from the WebView's class loader: the
+      // settings features the framework's own WebSettings carry (WebViewSupportGlue).
+      ClassLoader webViewClassLoader =
+          new ClassLoader(null) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+              if (name.equals(SupportLibReflectionUtil.class.getName())) {
+                return SupportLibReflectionUtil.class;
+              }
+              throw new ClassNotFoundException(name);
+            }
+          };
       InvocationHandler handler =
           (proxy, method, args) ->
               switch (method.getName()) {

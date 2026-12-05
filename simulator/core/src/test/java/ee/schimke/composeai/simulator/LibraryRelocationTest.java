@@ -86,6 +86,44 @@ public class LibraryRelocationTest {
   }
 
   @Test
+  public void aRelocatedPackagesNameAsAPrefixMovesWithIt() {
+    // Bouncy Castle's provider builds "org.bouncycastle.jcajce.provider.digest." + "GOST3411$Mappings"
+    // and loads it: the app's copy, without the classes R8 removed, not the simulator's.
+    Set<String> packages = Set.of("org/bouncycastle/jcajce/provider/digest");
+    assertEquals(
+        "composeai.relocated.org.bouncycastle.jcajce.provider.digest.",
+        LibraryRelocation.packagePrefix("org.bouncycastle.jcajce.provider.digest.", packages));
+    assertEquals(
+        "composeai/relocated/org/bouncycastle/jcajce/provider/digest/",
+        LibraryRelocation.packagePrefix("org/bouncycastle/jcajce/provider/digest/", packages));
+    assertNull(LibraryRelocation.packagePrefix("org.bouncycastle.jcajce.provider.", packages));
+    assertNull(LibraryRelocation.packagePrefix("org.bouncycastle.jcajce.provider.digest", packages));
+    assertNull(LibraryRelocation.packagePrefix(".", packages));
+  }
+
+  @Test
+  public void anAppsOwnBouncyCastleIsAlwaysRelocated() throws Exception {
+    // The sandbox serves org.bouncycastle from the simulator's class path, never the APK.
+    // Gadgetbridge's org.bouncycastle.shaded classes, which the simulator's copy lacks, were not
+    // found; nothing collides with the runtime, yet they move, so the app's copy is the one used.
+    Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
+    Path app =
+        jar(
+            "app",
+            Map.of(
+                "org/bouncycastle/shaded/Util", util("org/bouncycastle/shaded/Util", 42, true),
+                "app/Main", main(callStatic("org/bouncycastle/shaded/Util", "g"))));
+
+    LibraryRelocation.Result result = relocate(app, runtime, List.of());
+
+    assertEquals(Set.of("org/bouncycastle/shaded"), result.packages);
+    Map<String, byte[]> classes = classes(out());
+    assertTrue(classes.containsKey("composeai/relocated/org/bouncycastle/shaded/Util"));
+    assertFalse(classes.containsKey("org/bouncycastle/shaded/Util"));
+    assertEquals(42, run(runtime, out(), "app.Main"));
+  }
+
+  @Test
   public void aMemberOnlyTheAppsCopyHasRelocatesItsPackage() throws Exception {
     // As `Joiner.<init>(String, int)` or `ImmutableSet.$r8$clinit`: the app's copy has `g`.
     Path runtime = jar("runtime", Map.of("com/google/common/Util", util(7, false)));
