@@ -33,6 +33,11 @@ public enum class AppSimulatorDevice(
 ) {
   PHONE("phone", "phone", "w360dp-h640dp-hdpi"),
   WATCH("watch", "wear", "w227dp-h227dp-round-watch-xhdpi"),
+  TV("tv", "tv", "w960dp-h540dp-large-land-television-xhdpi-dpad"),
+  GLIMMER("glimmer", "glimmer", "w450dp-h394dp-small-land-night-mdpi-finger-dpad"),
+  XR("xr", "xr", "w1024dp-h640dp-large-land-night-xhdpi"),
+  QUEST("quest", "quest", "w1024dp-h640dp-large-land-night-xhdpi"),
+  CAR("car", "car", "w1024dp-h768dp-land-car-mdpi"),
 }
 
 /**
@@ -1113,6 +1118,19 @@ public object AppSimulatorLauncher {
           val background = deviceProperties[SimulatorJvm.PROPERTY_DEVICE_BACKGROUND] == "true"
           if (launch.launcher || (!background && showsWearSurfaces(launch, device, apk))) {
             put(SimulatorJvm.PROPERTY_LAUNCHER, "true")
+          }
+          if (
+            !background &&
+              (device == AppSimulatorDevice.PHONE || device == AppSimulatorDevice.GLIMMER)
+          ) {
+            val projected = ApkPackage.projectedActivity(apk)
+            if (projected != null) {
+              if (device == AppSimulatorDevice.GLIMMER) {
+                put(SimulatorJvm.PROPERTY_LAUNCH_ACTIVITY, projected)
+              } else {
+                put(SimulatorJvm.PROPERTY_PROJECTED_GLASSES, "true")
+              }
+            }
           }
           launch.webview?.let { put(SimulatorJvm.PROPERTY_WEBVIEW, it) }
           hubAddress?.let { putAll(SimulatorJvm.dataLayerProperties(it, device.id)) }

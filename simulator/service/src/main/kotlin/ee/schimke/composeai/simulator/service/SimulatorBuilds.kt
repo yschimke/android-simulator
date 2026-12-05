@@ -668,14 +668,11 @@ class SimulatorBuildRegistry(
             return@use UnpackResult.Invalid("archive entry '$name' has an unsafe path")
           }
           val device =
-            when (name) {
-              "phone.apk" -> SimulatorDevice.PHONE
-              "watch.apk" -> SimulatorDevice.WATCH
-              else ->
-                return@use UnpackResult.Invalid(
-                  "unexpected archive entry '$name' (only phone.apk and watch.apk are allowed)",
-                )
-            }
+            SimulatorDevice.entries.firstOrNull { "${it.id}.apk" == name }
+              ?: return@use UnpackResult.Invalid(
+                "unexpected archive entry '$name' (expected one of " +
+                  "${SimulatorDevice.entries.joinToString(", ") { "${it.id}.apk" }})",
+              )
           if (extracted.containsKey(device)) {
             return@use UnpackResult.Invalid("duplicate archive entry '$name'")
           }
@@ -695,9 +692,9 @@ class SimulatorBuildRegistry(
               ?: return@use UnpackResult.Invalid(
                 "'$name' is not a valid Android APK (missing AndroidManifest.xml or classes*.dex)",
               )
-          if (device == SimulatorDevice.PHONE && info.watch) {
+          if (device != SimulatorDevice.WATCH && info.watch) {
             return@use UnpackResult.Invalid(
-              "phone.apk declares android.hardware.type.watch; put it in watch.apk",
+              "$name declares android.hardware.type.watch; put it in watch.apk",
             )
           }
           if (device == SimulatorDevice.WATCH && !info.watch) {
@@ -714,7 +711,7 @@ class SimulatorBuildRegistry(
               installedAtEpochMillis = clock(),
             )
         }
-        if (apks.isEmpty()) UnpackResult.Invalid("archive contains neither phone.apk nor watch.apk")
+        if (apks.isEmpty()) UnpackResult.Invalid("archive contains no device APKs")
         else UnpackResult.Ok(apks)
       }
     }

@@ -84,7 +84,7 @@ class WebPreviewShots {
     registry.installApk("demo", SimulatorDevice.PHONE, SimulatorFixtures.phoneApk())
     registry.installApk("demo", SimulatorDevice.WATCH, SimulatorFixtures.watchApk())
     registry.putConfig("demo", SimulatorAppConfig(label = "Demo"))
-    for (device in SimulatorDevice.entries) {
+    for (device in listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)) {
       startupShots.store("demo", null, frame(device, splash(device)))
     }
     val engine =

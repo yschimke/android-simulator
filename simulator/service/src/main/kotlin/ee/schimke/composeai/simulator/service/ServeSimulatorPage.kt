@@ -247,8 +247,16 @@ private fun simulatorThumb(app: SimulatorAppSummaryV1, taken: Map<String, Long>)
   fun img(device: String) =
     """<img class="shot $device" loading="lazy" alt="" """ +
       """src="/simulator/${html(app.appId)}/startup/$device.png?t=${taken.getValue(device)}">"""
-  val devices = listOf("phone", "watch").filter { it in taken }
-  val primaryDevice = if ("phone" in app.packages || "phone" in app.modes) "phone" else "watch"
+  val pairedDevices = listOf("phone", "watch").filter { it in taken }
+  val devices =
+    if (pairedDevices.isNotEmpty()) pairedDevices
+    else SimulatorDevice.entries.map { it.id }.filter { it in taken }.take(1)
+  val primaryDevice =
+    when {
+      "phone" in app.packages || "phone" in app.modes -> "phone"
+      "watch" in app.packages || "watch" in app.modes -> "watch"
+      else -> app.packages.keys.firstOrNull() ?: app.modes.firstOrNull() ?: "phone"
+    }
   val inner =
     when {
       devices.isEmpty() ->
@@ -323,9 +331,18 @@ private fun simulatorAppItem(app: SimulatorAppSummaryV1, taken: Map<String, Long
 
 /** The launch button label for each device mode. */
 private val SIMULATOR_MODE_BUTTONS =
-  mapOf("phone" to "Phone", "watch" to "Watch", "paired" to "Paired")
+  mapOf(
+    "phone" to "Phone",
+    "watch" to "Watch",
+    "paired" to "Paired",
+    "tv" to "TV",
+    "glimmer" to "Glasses",
+    "xr" to "XR",
+    "quest" to "Quest",
+    "car" to "Car",
+  )
 
-/** The index's launch button icon for each device mode: a phone, a watch, and the two together. */
+/** The index's launch button icon for each device mode. */
 private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
   fun phoneAt(x: Int) =
     """<rect x="$x" y="2" width="9" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/>""" +
@@ -334,12 +351,30 @@ private val SIMULATOR_MODE_ICONS: Map<String, String> = run {
     """<path d="M${cx - 2} ${10 - r - 2.5}h4M${cx - 2} ${10 + r + 2.5}h4" stroke="currentColor" """ +
       """stroke-width="1.8" stroke-linecap="round"/>""" +
       """<circle cx="$cx" cy="10" r="$r" fill="none" stroke="currentColor" stroke-width="1.6"/>"""
+  fun tv() =
+    """<rect x="2" y="4" width="16" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>""" +
+      """<path d="M7 17h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>"""
+  fun glasses() =
+    """<rect x="2" y="7" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>""" +
+      """<rect x="12" y="7" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/>""" +
+      """<path d="M8 9.5h4" stroke="currentColor" stroke-width="1.6"/>"""
+  fun headset() =
+    """<path d="M3 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2.5l-1.5-2h-2l-1.5 2H5a2 2 0 0 1-2-2z" """ +
+      """fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>"""
+  fun car() =
+    """<path d="M3 12l1.5-4.5A2 2 0 0 1 6.4 6h7.2a2 2 0 0 1 1.9 1.5L17 12v4h-2v-1.5H5V16H3z" """ +
+      """fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>"""
   fun svg(body: String) =
     """<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">$body</svg>"""
   mapOf(
     "phone" to svg(phoneAt(5)),
     "watch" to svg(watchAt(10, 5)),
     "paired" to svg(phoneAt(1) + watchAt(15, 3)),
+    "tv" to svg(tv()),
+    "glimmer" to svg(glasses()),
+    "xr" to svg(headset()),
+    "quest" to svg(headset()),
+    "car" to svg(car()),
   )
 }
 

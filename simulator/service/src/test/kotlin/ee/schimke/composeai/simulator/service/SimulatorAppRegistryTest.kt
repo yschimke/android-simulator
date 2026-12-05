@@ -178,4 +178,46 @@ class SimulatorAppRegistryTest {
     assertTrue(!File(dir.toFile(), "demo").exists())
     assertEquals(Result.NotFound, registry.delete("demo"))
   }
+
+  @Test
+  fun `additional form-factor APKs expose their modes and release assets`() {
+    for (device in
+      listOf(
+        SimulatorDevice.TV,
+        SimulatorDevice.GLIMMER,
+        SimulatorDevice.XR,
+        SimulatorDevice.QUEST,
+        SimulatorDevice.CAR,
+      )) {
+      val ok =
+        assertIs<Result.Ok>(
+          registry.installApk(
+            "ha",
+            device,
+            SimulatorFixtures.phoneApk("com.example.${device.id}"),
+          ),
+        )
+      assertTrue(device.id in ok.app.modes, "${device.id} in ${ok.app.modes}")
+      assertIs<Result.Invalid>(
+        registry.installApk("ha", device, SimulatorFixtures.watchApk()),
+        "Wear APK is refused on ${device.id}",
+      )
+    }
+    val release =
+      SimulatorReleaseSource(
+        repository = "acme/ha",
+        tvAsset = "ha-tv-{tag}.apk",
+        glimmerAsset = "ha-glasses-{tag}.apk",
+        questAsset = "ha-quest-{tag}.apk",
+      )
+    assertNull(release.problem())
+    assertEquals(
+      mapOf(
+        SimulatorDevice.TV to "ha-tv-{tag}.apk",
+        SimulatorDevice.GLIMMER to "ha-glasses-{tag}.apk",
+        SimulatorDevice.QUEST to "ha-quest-{tag}.apk",
+      ),
+      release.assets(),
+    )
+  }
 }

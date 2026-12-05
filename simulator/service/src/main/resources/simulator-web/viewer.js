@@ -1392,7 +1392,7 @@
       }
       wrap.appendChild(name); root.appendChild(wrap);
       // Showing AI glasses' display: the wheel and the arrows stroke its touchpad, as on the glasses.
-      const glasses = (d.displays || []).some((x) => x.id === d.display && x.name === 'ProjectionDisplay');
+      const glasses = device === 'glimmer' || (d.displays || []).some((x) => x.id === d.display && x.name === 'ProjectionDisplay');
       const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0, glasses };
       screens.set(device, s); size(s);
       wireInput(s, allowed);

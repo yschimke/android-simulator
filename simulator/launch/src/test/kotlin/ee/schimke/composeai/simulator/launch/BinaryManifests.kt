@@ -16,6 +16,7 @@ internal object BinaryManifests {
     processes: List<String> = emptyList(),
     extraStrings: List<String> = emptyList(),
     hasCode: Boolean? = null,
+    activities: List<Pair<String, String?>> = emptyList(),
   ): ByteArray {
     val strings = mutableListOf("manifest", "package", pkg, "application", "service", "process")
     fun index(s: String) =
@@ -24,9 +25,19 @@ internal object BinaryManifests {
     // In the pool only, as a `<property android:name>` would put it there.
     extraStrings.forEach(::index)
     val application = hasCode?.let { listOf(index("hasCode") to index("$it")) }.orEmpty()
+    val activityElements = activities.map { (name, displayCategory) ->
+      val attrs = buildList {
+        add(index("name") to index(name))
+        if (displayCategory != null) {
+          add(index("requiredDisplayCategory") to index(displayCategory))
+        }
+      }
+      element(index("activity"), attrs)
+    }
     val elements =
       listOf(element(0, listOf(1 to 2)), element(3, application)) +
-        processes.map { element(4, listOf(5 to index(it))) }
+        processes.map { element(4, listOf(5 to index(it))) } +
+        activityElements
     val pool = stringPool(strings)
     val body = pool + elements.fold(ByteArray(0)) { a, b -> a + b }
     return header(0x0003, 8, 8 + body.size) + body

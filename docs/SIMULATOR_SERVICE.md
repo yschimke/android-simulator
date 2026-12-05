@@ -138,7 +138,8 @@ An app's config may name where its APKs come from, instead of an upload:
              "versions": 3}}
 ```
 
-- **Assets** are named per device, with `{version}` for the tag without a leading `v` and `{tag}`
+- **Assets** are named per device (`phoneAsset`, `watchAsset`, `tvAsset`, `glimmerAsset`,
+  `xrAsset`, `questAsset`, `carAsset`), with `{version}` for the tag without a leading `v` and `{tag}`
   for the tag as it is. A release counts when it is published, is not a prerelease (unless
   `prereleases`), has every asset named, and its tag is a plain name (letters, digits, `.`, `_`,
   `+`, `-`).
@@ -167,8 +168,8 @@ An app's config may name where its APKs come from, instead of an upload:
 
 ## The session protocol
 
-`POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired"}` (and `"version"`, for
-an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`,
+`POST /api/simulator/v1/apps/{app}/sessions {"mode":"phone|watch|paired|tv|glimmer|xr|quest|car"}`
+(and `"version"`, for an app [fed by releases](#apps-from-github-releases)) → `201` with `sessionId`,
 `secret`, `socketPath`, `statusPath`, `commandPath`, `screenshotPath`, and `pending`. Then:
 
 - Socket `…/sessions/{id}/ws?secret=…`. Server → client: `stage` (queued with `queueAhead`,
@@ -196,7 +197,8 @@ starts now:
 `{"devices":[{"device":"phone","profile":"foldable"},{"device":"watch","profile":"watch-small","sdk":35,"start":false}]}`.
 The devices named make the mode. Profiles: `phone` (the default, 360×640 dp), `phone-large`,
 `foldable`, `foldable-folded` and `tablet`; `watch-large` (the default, 227 dp round),
-`watch-small` (192 dp round) and `watch-square`. A phone may also take `fit-WxH-DPI`, a display
+`watch-small` (192 dp round) and `watch-square`; `tv` (960×540 dp), `glimmer` (450×394 dp),
+`xr` (1024×640 dp), `quest` (1024×640 dp) and `car` (1024×768 dp). A phone may also take `fit-WxH-DPI`, a display
 W×H dp at DPI dpi (240–1600 dp, 120–640 dpi), such as `fit-412x915-420`: the viewer's **Full
 screen** button on a phone browser starts the phone with its own screen's size and density this way,
 so the app fills the screen one to one, and a touch screen also offers it as "This screen" in the

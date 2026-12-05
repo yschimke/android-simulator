@@ -30,5 +30,14 @@ class SimulatorDeviceProfileTest {
     assertNull(SimulatorDeviceProfile.of("fit-412x915-420-x"))
   }
 
+  @Test
+  fun `every device form factor has a default profile and launcher mapping`() {
+    for (device in SimulatorDevice.entries) {
+      val profile = SimulatorDeviceProfile.default(device)
+      assertEquals(device, profile.device)
+      assertEquals(device, device.launcherDevice().serverDevice())
+    }
+  }
+
   private fun SimulatorDeviceProfile.setup() = SimulatorDeviceSetup(profile = id).launcherSetup()!!
 }

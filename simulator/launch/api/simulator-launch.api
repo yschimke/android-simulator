@@ -81,8 +81,13 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorApp {
 }
 
 public final class ee/schimke/composeai/simulator/launch/AppSimulatorDevice : java/lang/Enum {
+	public static final field CAR Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+	public static final field GLIMMER Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public static final field PHONE Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+	public static final field QUEST Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+	public static final field TV Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public static final field WATCH Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
+	public static final field XR Lee/schimke/composeai/simulator/launch/AppSimulatorDevice;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getFormFactor ()Ljava/lang/String;
 	public final fun getId ()Ljava/lang/String;
@@ -385,11 +390,13 @@ public final class ee/schimke/composeai/simulator/launch/SimulatorJvm {
 	public static final field PROPERTY_DISABLE_PLUGINS Ljava/lang/String;
 	public static final field PROPERTY_FORM_FACTOR Ljava/lang/String;
 	public static final field PROPERTY_LAUNCHER Ljava/lang/String;
+	public static final field PROPERTY_LAUNCH_ACTIVITY Ljava/lang/String;
 	public static final field PROPERTY_NETWORK Ljava/lang/String;
 	public static final field PROPERTY_NO_LAUNCH Ljava/lang/String;
 	public static final field PROPERTY_PROCESS Ljava/lang/String;
 	public static final field PROPERTY_PROCESSES Ljava/lang/String;
 	public static final field PROPERTY_PROCESS_DATA Ljava/lang/String;
+	public static final field PROPERTY_PROJECTED_GLASSES Ljava/lang/String;
 	public static final field PROPERTY_PROXY_PORT Ljava/lang/String;
 	public static final field PROPERTY_PROXY_SOCKET Ljava/lang/String;
 	public static final field PROPERTY_QUALIFIERS Ljava/lang/String;

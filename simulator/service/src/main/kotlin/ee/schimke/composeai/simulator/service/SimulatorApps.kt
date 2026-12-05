@@ -14,7 +14,12 @@ import kotlinx.serialization.json.JsonObject
 /** A device of a simulator session. The ids are the CLI's own `--pair` device names. */
 enum class SimulatorDevice(val id: String) {
   PHONE("phone"),
-  WATCH("watch");
+  WATCH("watch"),
+  TV("tv"),
+  GLIMMER("glimmer"),
+  XR("xr"),
+  QUEST("quest"),
+  CAR("car");
 
   companion object {
     fun of(id: String?): SimulatorDevice? = entries.firstOrNull { it.id == id }
@@ -22,13 +27,19 @@ enum class SimulatorDevice(val id: String) {
 }
 
 /**
- * What one session runs: a phone, a watch, or both paired over the simulated Wearable Data Layer
- * (`android-simulator phone.apk --pair watch.apk`).
+ * What one session runs: a single form factor (phone, watch, TV, AI glasses, XR, Quest, or car), or
+ * a phone and watch paired over the simulated Wearable Data Layer (`android-simulator phone.apk
+ * --pair watch.apk`).
  */
 enum class SimulatorMode(val id: String, val devices: List<SimulatorDevice>) {
   PHONE("phone", listOf(SimulatorDevice.PHONE)),
   WATCH("watch", listOf(SimulatorDevice.WATCH)),
-  PAIRED("paired", listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH));
+  PAIRED("paired", listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)),
+  TV("tv", listOf(SimulatorDevice.TV)),
+  GLIMMER("glimmer", listOf(SimulatorDevice.GLIMMER)),
+  XR("xr", listOf(SimulatorDevice.XR)),
+  QUEST("quest", listOf(SimulatorDevice.QUEST)),
+  CAR("car", listOf(SimulatorDevice.CAR));
 
   companion object {
     fun of(id: String?): SimulatorMode? = entries.firstOrNull { it.id == id }
@@ -236,26 +247,34 @@ data class SimulatorReleaseSource(
   /** How many of the newest releases stay installed and selectable. */
   val versions: Int = 3,
   val prereleases: Boolean = false,
+  val tvAsset: String? = null,
+  val glimmerAsset: String? = null,
+  val xrAsset: String? = null,
+  val questAsset: String? = null,
+  val carAsset: String? = null,
 ) {
   /** Whether [other] names the same files: releases installed from one are the other's too. */
   fun sameFiles(other: SimulatorReleaseSource?): Boolean =
-    other != null &&
-      repository == other.repository &&
-      phoneAsset == other.phoneAsset &&
-      watchAsset == other.watchAsset
+    other != null && repository == other.repository && assets() == other.assets()
 
   /** The asset each device's APK is, by device. */
   fun assets(): Map<SimulatorDevice, String> =
     listOfNotNull(
         phoneAsset?.let { SimulatorDevice.PHONE to it },
         watchAsset?.let { SimulatorDevice.WATCH to it },
+        tvAsset?.let { SimulatorDevice.TV to it },
+        glimmerAsset?.let { SimulatorDevice.GLIMMER to it },
+        xrAsset?.let { SimulatorDevice.XR to it },
+        questAsset?.let { SimulatorDevice.QUEST to it },
+        carAsset?.let { SimulatorDevice.CAR to it },
       )
       .toMap()
 
   fun problem(): String? {
     if (!REPOSITORY.matches(repository)) return "repository is owner/name on github.com"
-    if (phoneAsset == null && watchAsset == null) return "name a phoneAsset, a watchAsset or both"
-    listOfNotNull(phoneAsset, watchAsset)
+    val named = assets().values
+    if (named.isEmpty()) return "name at least one device asset"
+    named
       .firstOrNull { !ASSET.matches(it) }
       ?.let {
         return "asset '$it' is not an .apk file name ({version} and {tag} stand for the release's)"
@@ -503,7 +522,7 @@ class SimulatorAppRegistry(
             "${info.packageName} does not declare android.hardware.type.watch; install it as the phone app",
           )
         }
-        if (device == SimulatorDevice.PHONE && info.watch) {
+        if (device != SimulatorDevice.WATCH && info.watch) {
           return Result.Invalid("${info.packageName} is a Wear OS app; install it as the watch app")
         }
         val sha = sha256(temp)

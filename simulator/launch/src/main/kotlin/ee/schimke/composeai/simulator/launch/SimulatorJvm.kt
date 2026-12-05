@@ -50,6 +50,10 @@ public object SimulatorJvm {
   /** A display preset (`--device`: `phone`, `foldable`, …), which wins over the qualifiers. */
   public const val PROPERTY_DEVICE_PRESET: String = "composeai.simulator.device"
   public const val PROPERTY_FORM_FACTOR: String = "composeai.simulator.formFactor"
+  /** Explicit activity to start instead of the launcher (e.g. a Glimmer projected activity). */
+  public const val PROPERTY_LAUNCH_ACTIVITY: String = "composeai.simulator.launchActivity"
+  /** Connects a projected AI-glasses display and Glasses Core on a phone launch. */
+  public const val PROPERTY_PROJECTED_GLASSES: String = "composeai.simulator.projectedGlasses"
   public const val PROPERTY_CONTROL: String = "composeai.simulator.control"
   public const val PROPERTY_NETWORK: String = "composeai.simulator.network"
   public const val PROPERTY_LAUNCHER: String = "composeai.simulator.launcher"

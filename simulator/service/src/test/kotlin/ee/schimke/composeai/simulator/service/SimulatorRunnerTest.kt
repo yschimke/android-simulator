@@ -321,6 +321,7 @@ class SimulatorRunnerTest {
       mapOf(
         SimulatorDevice.PHONE to SimulatorDeviceSetup(profile = "tablet"),
         SimulatorDevice.WATCH to SimulatorDeviceSetup(profile = "watch-small", sdk = 34),
+        SimulatorDevice.TV to SimulatorDeviceSetup(profile = "tv"),
       )
     assertEquals(setups, SimulatorRunner.setupsOf(SimulatorRunner.setupsJson(setups)))
     fun refused(json: String) =
@@ -331,6 +332,6 @@ class SimulatorRunnerTest {
       }
     refused("""{"phone":{"profile":"watch-small"}}""")
     refused("""{"watch":{"sdk":21}}""")
-    refused("""{"tv":{}}""")
+    refused("""{"unknown":{}}""")
   }
 }
