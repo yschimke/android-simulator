@@ -302,12 +302,12 @@ final class KeyboardFocus {
           traps.add(trap);
           break;
         }
-      } else {
-        stuck = 0;
+        continue;
       }
+      stuck = 0;
       lastKey = cur.key;
       if (!seen.add(cur.key)) {
-        // Cycled back to an already-visited node.
+        // Cycled back to an already-visited node after moving through others.
         break;
       }
       order.add(cur);
