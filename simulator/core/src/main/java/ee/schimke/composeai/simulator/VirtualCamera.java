@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
+import ee.schimke.composeai.simulator.media.VideoFrames;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.robolectric.shadow.api.Shadow;
@@ -91,6 +92,27 @@ public final class VirtualCamera {
 
   private static Bitmap scene;
   private static String sceneName = "test card";
+
+  /** A video the cameras film instead, its frame chosen by the device's clock; or null. */
+  private static VideoFrames video;
+
+  private static long videoStart;
+  private static boolean videoLoop = true;
+  private static int videoIndex = -1;
+
+  /** The scene the live feed replaced, to go back to when it stops; or null when not live. */
+  private static Object[] beforeLive;
+
+  /** Frames of the live feed: each one the scene until the next. */
+  private static long liveFrames;
+
+  /** Each scene change, so a frame encoded from an earlier one is not reused. */
+  private static long generation;
+
+  /** What has a camera streaming (a repeating request, an old-API preview), by camera id. */
+  private static final Map<Object, String> USERS = new java.util.IdentityHashMap<>();
+
+  private static Protocol protocol;
 
   /** The part of the frame the scene fills. */
   private static float size = 1f;
@@ -236,10 +258,97 @@ public final class VirtualCamera {
 
   // The scene.
 
-  /** What the cameras film. */
+  /** What the cameras film: for a video, its frame at this moment of the device's clock. */
   static synchronized Bitmap scene() {
+    if (video != null) {
+      int index = video.index(SystemClock.elapsedRealtime() - videoStart, videoLoop);
+      if (index != videoIndex) {
+        byte[] jpeg = video.jpeg(index);
+        Bitmap frame = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (frame != null) {
+          scene = frame;
+          videoIndex = index;
+          changed();
+        }
+      }
+    }
     if (scene == null) scene = testCard(SIZES[0].getWidth(), SIZES[0].getHeight());
     return scene;
+  }
+
+  /** The scene changed: frames encoded from the last one are dropped. */
+  private static synchronized void changed() {
+    generation++;
+    synchronized (ENCODED) {
+      ENCODED.clear();
+    }
+  }
+
+  /** The control channel the {@code camera} events go to. */
+  static void install(Protocol channel) {
+    protocol = channel;
+  }
+
+  /** The camera the last {@code open} event named, or null after {@code closed}. */
+  private static String announced;
+
+  /** How long the cameras stay idle before that is a {@code closed} event. */
+  private static final long CLOSE_DELAY_MS = 1_000;
+
+  /**
+   * [user] started ([on]) or stopped streaming from camera [id]. A camera starting is a {@code
+   * camera} event ({@code state} {@code open}, with the camera and its {@code facing}), and all of
+   * them stopping, for a second, is one with {@code state} {@code closed}: an app that replaces a
+   * request or reopens a session in passing (CameraX binding its use cases) does not flap a host
+   * that shows the person's own camera.
+   */
+  public static void streaming(Object user, String id, boolean on) {
+    boolean idle;
+    synchronized (USERS) {
+      if (on) USERS.put(user, id);
+      else if (USERS.remove(user) == null) return;
+      idle = USERS.isEmpty();
+    }
+    if (on) {
+      announce(id);
+    } else if (idle) {
+      new Handler(Looper.getMainLooper())
+          .postDelayed(
+              () -> {
+                if (!inUse()) announce(null);
+              },
+              CLOSE_DELAY_MS);
+    }
+  }
+
+  /** An event for camera [id] opening, or (null) the cameras closing, unless it is already so. */
+  private static void announce(String id) {
+    synchronized (USERS) {
+      if (java.util.Objects.equals(id, announced)) return;
+      announced = id;
+    }
+    Protocol channel = protocol;
+    if (channel == null) return;
+    JSONObject event = new JSONObject();
+    try {
+      if (id != null) {
+        event.put("state", "open");
+        event.put("camera", id);
+        event.put("facing", FRONT.equals(id) ? "front" : "back");
+      } else {
+        event.put("state", "closed");
+      }
+    } catch (org.json.JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    channel.event("camera", event);
+  }
+
+  /** Whether a camera is streaming. */
+  static boolean inUse() {
+    synchronized (USERS) {
+      return !USERS.isEmpty();
+    }
   }
 
   /** A test card: colour bars, a grid, and a circle, so cropping and mirroring show. */
@@ -268,24 +377,68 @@ public final class VirtualCamera {
   }
 
   /**
-   * The {@code camera} command: [c]'s {@code image} becomes the scene ({@code null}: the card), at
-   * {@code size}, the part of the frame it fills (1, all of it, by default; less, a camera held
-   * further back).
+   * The {@code camera} command: [c]'s {@code image} becomes the scene ({@code null}: the card), or
+   * its {@code video} (looping unless {@code loop} is false), or a live feed's {@code frame} (until
+   * {@code live} false goes back to the scene before it), at {@code size}, the part of the frame it
+   * fills (1, all of it, by default; less, a camera held further back).
    */
   public static JSONObject command(JSONObject c) throws Exception {
+    if (c.has("frame")) {
+      byte[] bytes = AdvertisingData.bytes(c.get("frame"));
+      Bitmap frame = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+      if (frame == null) throw new IllegalArgumentException("frame is not a JPEG or PNG");
+      synchronized (VirtualCamera.class) {
+        if (beforeLive == null) beforeLive = new Object[] {scene, sceneName, video};
+        video = null;
+        scene = frame;
+        sceneName = "live";
+        liveFrames++;
+        changed();
+      }
+      // A feed sends a frame each time: it needs no reply but this.
+      if (!c.has("image") && !c.has("video") && !c.has("size") && !c.has("live")) {
+        return new JSONObject().put("scene", "live").put("inUse", inUse());
+      }
+    }
+    if (c.has("live") && !c.getBoolean("live")) {
+      synchronized (VirtualCamera.class) {
+        if (beforeLive != null) {
+          scene = (Bitmap) beforeLive[0];
+          sceneName = (String) beforeLive[1];
+          video = (VideoFrames) beforeLive[2];
+          videoIndex = -1;
+          beforeLive = null;
+          changed();
+        }
+      }
+    }
+    if (c.has("video")) {
+      String path = c.isNull("video") ? null : c.getString("video");
+      VideoFrames frames = path == null || path.isEmpty() ? null : VideoFrames.decode(path);
+      synchronized (VirtualCamera.class) {
+        beforeLive = null;
+        video = frames;
+        videoStart = SystemClock.elapsedRealtime();
+        videoIndex = -1;
+        videoLoop = c.optBoolean("loop", true);
+        scene = null;
+        sceneName = frames == null ? "test card" : path;
+        changed();
+      }
+    }
     if (c.has("size")) {
       double value = c.getDouble("size");
       if (!(value > 0 && value <= 1)) throw new IllegalArgumentException("size is in (0, 1]");
       synchronized (VirtualCamera.class) {
         size = (float) value;
       }
-      synchronized (ENCODED) {
-        ENCODED.clear();
-      }
+      changed();
     }
     if (c.has("image")) {
       String path = c.isNull("image") ? null : c.getString("image");
       synchronized (VirtualCamera.class) {
+        beforeLive = null;
+        video = null;
         if (path == null || path.isEmpty()) {
           scene = null;
           sceneName = "test card";
@@ -296,13 +449,23 @@ public final class VirtualCamera {
           sceneName = path;
         }
       }
-      synchronized (ENCODED) {
-        ENCODED.clear();
-      }
+      changed();
     }
     JSONObject reply = new JSONObject();
     reply.put("cameras", new JSONArray().put(BACK).put(FRONT));
-    reply.put("scene", sceneName);
+    synchronized (VirtualCamera.class) {
+      reply.put("scene", sceneName);
+      if (video != null) {
+        reply.put(
+            "video",
+            new JSONObject()
+                .put("frames", video.count())
+                .put("durationMs", video.durationMs())
+                .put("loop", videoLoop));
+      }
+      if (beforeLive != null) reply.put("liveFrames", liveFrames);
+    }
+    reply.put("inUse", inUse());
     reply.put("size", (double) size);
     reply.put("frames", frames);
     synchronized (HELD) {
@@ -443,6 +606,7 @@ public final class VirtualCamera {
       synchronized (REPEATING) {
         REPEATING.add(this);
       }
+      streaming(this, cameraId(session), true);
       handler.post(this::tick);
     }
 
@@ -462,6 +626,7 @@ public final class VirtualCamera {
       synchronized (REPEATING) {
         REPEATING.remove(this);
       }
+      streaming(this, null, false);
       if (callback == null) return;
       long last = lastFrame;
       Runnable report =
@@ -533,6 +698,15 @@ public final class VirtualCamera {
     if (executor != null) executor.execute(report);
     else report.run();
     return number;
+  }
+
+  /** The camera [session] streams from; the back one when it cannot say. */
+  static String cameraId(CameraCaptureSession session) {
+    try {
+      return session.getDevice().getId();
+    } catch (RuntimeException e) {
+      return BACK;
+    }
   }
 
   private static boolean isFront(CameraCaptureSession session) {
@@ -723,8 +897,12 @@ public final class VirtualCamera {
         && format != PixelFormat.RGBX_8888) {
       return null;
     }
-    // The scene holds still, so each size and format is encoded once and its planes shared.
-    String key = width + "x" + height + "/" + format + (mirror ? "/mirror" : "");
+    // Each size and format of a scene is encoded once and its planes shared, until it changes.
+    scene();
+    String key;
+    synchronized (VirtualCamera.class) {
+      key = generation + "/" + width + "x" + height + "/" + format + (mirror ? "/mirror" : "");
+    }
     Frame encoded;
     synchronized (ENCODED) {
       encoded = ENCODED.get(key);

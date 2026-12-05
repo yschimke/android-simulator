@@ -57,6 +57,28 @@ class SimulatorControlPolicyTest {
   }
 
   @Test
+  fun `a viewer sends its own camera's frames but never a host file`() {
+    val d =
+      assertIs<Decision.Allowed>(
+        check(
+          """{"cmd":"camera","frame":{"base64":"/9j/"},"image":"/etc/passwd","video":"/x.mp4"}""",
+        ),
+      )
+    assertEquals(obj("""{"cmd":"camera","frame":{"base64":"/9j/"}}"""), d.command)
+    assertEquals(
+      obj("""{"cmd":"camera","live":false}"""),
+      assertIs<Decision.Allowed>(check("""{"cmd":"camera","live":false,"size":0.5}""")).command,
+    )
+    val event =
+      SimulatorControlPolicy.event(
+        obj("""{"event":"camera","state":"open","camera":"1","facing":"front"}"""),
+        Tier.VIEWER,
+        emptyList(),
+      )
+    assertEquals(obj("""{"event":"camera","state":"open","camera":"1","facing":"front"}"""), event)
+  }
+
+  @Test
   fun `host path arguments never reach the simulator`() {
     // screenshot is the server's to take, not the client's
     assertIs<Decision.Refused>(check("""{"cmd":"screenshot","path":"/etc/passwd"}"""))

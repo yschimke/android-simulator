@@ -67,6 +67,69 @@ class DesktopBrokerTest {
 
   private fun broker(links: String = "ask") = DesktopBroker(host, device, links, { "Sample" })
 
+  /** A camera that films one frame when opened, and records being closed. */
+  private class FakeCamera : HostCamera {
+    var opened = 0
+    var closed = 0
+
+    override fun open(
+      facing: String,
+      onFrame: (ByteArray) -> Unit,
+      onEnd: (String?) -> Unit,
+    ): AutoCloseable {
+      opened++
+      onFrame(byteArrayOf(1, 2, 3))
+      return AutoCloseable { closed++ }
+    }
+  }
+
+  @Test
+  fun `the app films with this computer's camera only once the person allows it`() {
+    val camera = FakeCamera()
+    DesktopBroker(host, device, "ask", { "Sample" }, camera = camera).use { broker ->
+      repeat(2) {
+        broker.onEvent(event("""{"event":"camera","state":"open","camera":"0","facing":"back"}"""))
+        broker.drain()
+        assertEquals(1, camera.opened - it)
+        assertEquals(
+          event("""{"cmd":"camera","frame":{"base64":"AQID"}}"""),
+          sent.last { c -> c.containsKey("frame") },
+        )
+        broker.onEvent(event("""{"event":"camera","state":"closed"}"""))
+        broker.drain()
+        assertEquals(it + 1, camera.closed)
+        assertEquals(event("""{"cmd":"camera","live":false}"""), sent.last())
+      }
+      assertEquals(1, host.confirms)
+    }
+  }
+
+  @Test
+  fun `a person who says no keeps the test card`() {
+    val camera = FakeCamera()
+    host.confirmAnswer = false
+    DesktopBroker(host, device, "ask", { "Sample" }, camera = camera).use { broker ->
+      broker.onEvent(event("""{"event":"camera","state":"open","camera":"1","facing":"front"}"""))
+      broker.onEvent(event("""{"event":"camera","state":"closed"}"""))
+      broker.onEvent(event("""{"event":"camera","state":"open","camera":"1","facing":"front"}"""))
+      broker.drain()
+      assertEquals(0, camera.opened)
+      assertEquals(1, host.confirms)
+      assertTrue(sent.isEmpty())
+    }
+  }
+
+  @Test
+  fun `an ffmpeg multipart stream splits into its JPEGs`() {
+    val stream =
+      "--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 3\r\n\r\nabc\r\n" +
+        "--ffmpeg\r\nContent-type: image/jpeg\r\nContent-length: 2\r\n\r\nde\r\n"
+    val input = java.io.DataInputStream(stream.byteInputStream())
+    assertEquals("abc", FfmpegCamera.nextPart(input)!!.decodeToString())
+    assertEquals("de", FfmpegCamera.nextPart(input)!!.decodeToString())
+    assertEquals(null, FfmpegCamera.nextPart(input))
+  }
+
   @Test
   fun `a link opens in the browser after asking once`() {
     broker().use { broker ->

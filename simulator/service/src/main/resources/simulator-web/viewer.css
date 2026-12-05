@@ -156,3 +156,6 @@ body:has(.sim.embed) .sim-footer,body.fs .sim-footer{display:none}
 .logcat-bar input{font:inherit;border:1px solid var(--edge);background:var(--panel);color:var(--fg);border-radius:8px;padding:6px 10px;min-width:200px;flex:1}
 .logcat-rows{max-height:360px;overflow:auto;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:var(--panel);border:1px solid var(--edge);border-radius:8px;padding:6px 10px}
 .logcat-rows .l-V,.logcat-rows .l-D{color:var(--muted)}.logcat-rows .l-W{color:#b06000}.logcat-rows .l-E,.logcat-rows .l-F{color:#d93025}
+.camera-ask{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--muted);border-radius:6px}
+.camera-ask[hidden]{display:none}
+.camera-ask.live #sim-camera-text::before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#d93025}

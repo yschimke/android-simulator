@@ -420,6 +420,14 @@ object SimulatorControlPolicy {
       "back" to Spec(Tier.VIEWER),
       "home" to Spec(Tier.VIEWER),
       "text" to Spec(Tier.VIEWER, mapOf("text" to Arg.Text(2_000))),
+      // The person's own camera, which their browser asked them for: its frames, and its end. A
+      // scene from a host file (`image`, `video`) is the simulator operator's, not this server's.
+      "camera" to
+        Spec(
+          Tier.VIEWER,
+          mapOf("frame" to Arg.Bytes(CAMERA_FRAME_BYTES), "live" to Arg.Flag),
+          operatorArgs = mapOf("size" to Arg.Num(0.05, 1.0)),
+        ),
       "rotary" to
         Spec(
           Tier.VIEWER,
@@ -651,6 +659,9 @@ object SimulatorControlPolicy {
       "clipboard" to Spec(Tier.OPERATOR, mapOf("text" to Arg.Text(10_000), "clear" to Arg.Flag)),
     )
 
+  /** The largest camera frame a viewer sends: a JPEG of a few hundred kilobytes at most. */
+  const val CAMERA_FRAME_BYTES = 1024 * 1024
+
   /** Command names [tier] may send, for the lane message and the API's discovery. */
   fun commands(tier: Tier): List<String> =
     SPECS.filterValues { allows(tier, it.tier) }.keys.sorted()
@@ -764,6 +775,7 @@ object SimulatorControlPolicy {
       "service" to setOf("state", "service"),
       "datalayer" to setOf("kind", "path", "type"),
       "controls" to setOf("panel"),
+      "camera" to setOf("state", "camera", "facing"),
     )
 
   /** [event] as [tier] may see it, or null when it is not shown. */

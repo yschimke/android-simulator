@@ -691,6 +691,7 @@
       case 'event': {
         const e = m.event || {};
         if (e.event === 'controls') { showPanel(m.device, e.panel); break; }
+        if (e.event === 'camera') cameraEvent(m.device, e);
         log('[' + m.device + '] ' + (e.event || '?') + ' ' + JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'event'))));
         toParent('event', { device: m.device, event: e });
         break;
@@ -703,6 +704,89 @@
       case 'error': log('error: ' + (m.message || '')); break;
       case 'ended': if (session) forgetLaunch(session.sessionId); ended(m); break;
     }
+  }
+
+  // The person's own camera, for an app that films: when the app starts streaming from a camera
+  // the page asks whether to use theirs (once a session), and only then does the browser ask its
+  // own permission. Frames go only while the app streams; when it stops, so does the camera, and
+  // the device goes back to the scene it had.
+  const cam = { choice: null, open: false, facing: 'back', device: null, stream: null, video: null, canvas: null, timer: 0, busy: false };
+  function cameraUi(state, text) {
+    const box = $('sim-camera');
+    if (!box) return;
+    box.hidden = !state;
+    box.classList.toggle('live', state === 'live');
+    $('sim-camera-text').textContent = text || '';
+    $('sim-camera-mine').hidden = state !== 'ask';
+    $('sim-camera-card').textContent = state === 'live' ? 'Stop' : 'Test card';
+    $('sim-camera-card').hidden = state !== 'ask' && state !== 'live';
+  }
+  function cameraEvent(device, e) {
+    if (e.state === 'open') {
+      cam.open = true; cam.device = device; cam.facing = e.facing || 'back';
+      if (cam.choice === 'mine') startCamera();
+      else if (cam.choice == null) cameraUi('ask', 'The app opened its ' + cam.facing + ' camera.');
+    } else if (e.state === 'closed') {
+      cam.open = false;
+      stopCamera(true);
+      cameraUi(null);
+    }
+  }
+  async function startCamera() {
+    if (cam.stream || cam.starting) return;
+    const media = navigator.mediaDevices;
+    if (!media || !media.getUserMedia) { cam.choice = 'card'; cameraUi(null); log('camera: this page cannot use a camera (it needs https)'); return; }
+    cam.starting = true;
+    let stream;
+    try {
+      stream = await media.getUserMedia({ audio: false, video: { facingMode: cam.facing === 'front' ? 'user' : 'environment', width: { ideal: 640 }, height: { ideal: 480 } } });
+    } catch (err) {
+      cam.starting = false; cam.choice = 'card'; cameraUi(null);
+      log('camera: not shared (' + ((err && err.name) || err) + ')');
+      return;
+    }
+    cam.starting = false;
+    // The app let go of the camera while the browser asked.
+    if (!cam.open || cam.choice !== 'mine' || !session) { stream.getTracks().forEach((t) => t.stop()); return; }
+    cam.stream = stream;
+    cam.video = document.createElement('video');
+    cam.video.muted = true; cam.video.playsInline = true; cam.video.srcObject = stream;
+    cam.video.play().catch(() => {});
+    cam.canvas = document.createElement('canvas');
+    cam.timer = setInterval(sendCameraFrame, 100);
+    cameraUi('live', 'Sending your camera');
+  }
+  function sendCameraFrame() {
+    const v = cam.video;
+    if (!v || cam.busy || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
+    const scale = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+    cam.canvas.width = Math.round(v.videoWidth * scale);
+    cam.canvas.height = Math.round(v.videoHeight * scale);
+    cam.canvas.getContext('2d').drawImage(v, 0, 0, cam.canvas.width, cam.canvas.height);
+    cam.busy = true;
+    cam.canvas.toBlob((blob) => {
+      if (!blob || !cam.stream) { cam.busy = false; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        cam.busy = false;
+        const url = String(reader.result);
+        if (cam.stream) fire('camera', { frame: { base64: url.slice(url.indexOf(',') + 1) } }, cam.device);
+      };
+      reader.onerror = () => { cam.busy = false; };
+      reader.readAsDataURL(blob);
+    }, 'image/jpeg', 0.7);
+  }
+  function stopCamera(tellDevice) {
+    clearInterval(cam.timer); cam.timer = 0; cam.busy = false;
+    const was = !!cam.stream;
+    if (cam.stream) cam.stream.getTracks().forEach((t) => t.stop());
+    cam.stream = null; cam.video = null; cam.canvas = null;
+    if (was && tellDevice && session) fire('camera', { live: false }, cam.device);
+  }
+  function cameraReset() { stopCamera(false); cam.choice = null; cam.open = false; cameraUi(null); }
+  if ($('sim-camera')) {
+    $('sim-camera-mine').onclick = () => { cam.choice = 'mine'; cameraUi('ask', 'Waiting for the browser…'); startCamera(); };
+    $('sim-camera-card').onclick = () => { cam.choice = 'card'; stopCamera(true); cameraUi(null); };
   }
 
   // Control panels: a plugin's (or the simulator's own) user-facing values, such as Health
@@ -1498,7 +1582,7 @@
     if (!session) return;
     const reason = m.reason || (m.stage === 'live' ? '' : 'The session ended.');
     session = null; clearInterval(timer); $('sim-remaining').textContent = '';
-    controlsReset(true); logcatReset();
+    controlsReset(true); logcatReset(); cameraReset();
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();

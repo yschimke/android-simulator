@@ -30,6 +30,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
@@ -108,7 +109,12 @@ class WebPreviewShots {
             .launch(
               // Without a library path the build's JVM was given: Playwright's Chromium brings
               // its own, and another glib or libmount stops it starting.
-              BrowserType.LaunchOptions().setEnv(System.getenv() - "LD_LIBRARY_PATH"),
+              BrowserType.LaunchOptions()
+                .setEnv(System.getenv() - "LD_LIBRARY_PATH")
+                // A camera of Chromium's own (a test pattern), for the camera's states.
+                .setArgs(
+                  listOf("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"),
+                ),
             )
         walk(browser, "http://127.0.0.1:$port", out)
         browser.close()
@@ -260,6 +266,61 @@ class WebPreviewShots {
     runtime.answers.remove("logcat")
     controls.close()
     runtime.answers.remove("controls")
+
+    // The person's own camera: asked when the app opens one, then (the browser's permission
+    // granted) its frames sent while the app streams, and stopped when it closes.
+    val camera = browser.newContext(contextOptions().setPermissions(listOf("camera")))
+    page = camera.newPage()
+    watch(page)
+    page.navigate("$base/simulator/demo?mode=phone")
+    await(".device.pending.phone button.go")
+    page.click(".device.pending.phone button.go")
+    await(".device.live.phone")
+    fun cameraEvent(state: String) =
+      runtime.processes
+        .last()
+        .emit(
+          SimulatorDevice.PHONE,
+          buildJsonObject {
+            put("event", "camera")
+            put("state", state)
+            if (state == "open") {
+              put("camera", "0")
+              put("facing", "back")
+            }
+          },
+        )
+    cameraEvent("open")
+    await("#sim-camera-mine")
+    shot("viewer-camera-ask", "Viewer: the app opened a camera; the person is asked")
+    page.click("#sim-camera-mine")
+    await("#sim-camera.live")
+    shot("viewer-camera-live", "Viewer: the person's own camera, sent to the app")
+    fun cameraCommands() =
+      runtime.commands.filter { (it.command["cmd"] as? JsonPrimitive)?.content == "camera" }
+    val deadline = System.currentTimeMillis() + 10_000
+    while (
+      cameraCommands().none { "frame" in it.command } && System.currentTimeMillis() < deadline
+    ) {
+      Thread.sleep(100)
+    }
+    assertTrue(cameraCommands().any { "frame" in it.command }, "no camera frame reached the device")
+    cameraEvent("closed")
+    page.waitForSelector(
+      "#sim-camera",
+      Page.WaitForSelectorOptions().setState(WaitForSelectorState.HIDDEN).setTimeout(5_000.0),
+    )
+    while (
+      cameraCommands().none { "live" in it.command } && System.currentTimeMillis() < deadline
+    ) {
+      Thread.sleep(100)
+    }
+    assertEquals(
+      kotlinx.serialization.json.JsonPrimitive(false),
+      cameraCommands().last().command["live"],
+      "the device was not told the camera stopped",
+    )
+    camera.close()
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {

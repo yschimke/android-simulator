@@ -1804,8 +1804,14 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
 
     fun isDropSafe(m: JsonObject): Boolean =
       m["id"] == null &&
-        (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
-        (m["action"] as? JsonPrimitive)?.contentOrNull == "move"
+        ((m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
+          (m["action"] as? JsonPrimitive)?.contentOrNull == "move" || isCameraFrame(m))
+
+    /** A live camera frame and nothing else: the next one replaces it. */
+    fun isCameraFrame(m: JsonObject): Boolean =
+      (m["cmd"] as? JsonPrimitive)?.contentOrNull == "camera" &&
+        m.containsKey("frame") &&
+        m.keys.all { it in setOf("type", "cmd", "device", "frame") }
 
     fun isTouchUp(m: JsonObject): Boolean =
       (m["cmd"] as? JsonPrimitive)?.contentOrNull == "touch" &&
@@ -1842,6 +1848,7 @@ internal class SocketCommandQueue(private val maxSize: Int = 128) {
         return null
       }
       return when (cmd) {
+        "camera" -> if (isCameraFrame(prev) && isCameraFrame(next)) next else null
         "touch" ->
           if (
             (prev["action"] as? JsonPrimitive)?.contentOrNull == "move" &&
