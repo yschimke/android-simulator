@@ -119,10 +119,18 @@ public final class PrefsInspector {
     for (String name : dataStoreNames(context)) ds.put(name);
     JSONArray proto = new JSONArray();
     for (String name : protoDataStoreNames(context)) proto.put(name);
+    JSONObject detected = new JSONObject();
+    for (Map.Entry<String, DataStoreRegistry.LiveEntry> e :
+        DataStoreRegistry.allByName().entrySet()) {
+      if (e.getValue().valueClass() != null) {
+        detected.put(e.getKey(), e.getValue().valueClass().getName());
+      }
+    }
     JSONObject out = new JSONObject();
     out.put("sharedPreferences", prefs);
     out.put("dataStores", ds);
     out.put("protoDataStores", proto);
+    if (detected.length() > 0) out.put("detectedSchemas", detected);
     return out;
   }
 
@@ -353,14 +361,21 @@ public final class PrefsInspector {
     String name = c.getString("name");
     File file = protoDataStoreFile(context, name);
     byte[] bytes = file.isFile() ? Files.readAllBytes(file.toPath()) : new byte[0];
+    Class<?> protoCls = resolveProtoClass(context, file, c.optString("protoClass", "").trim());
+    ProtoSchema.MessageSchema schema = protoCls != null ? ProtoSchema.introspect(protoCls) : null;
+
     JSONObject out = new JSONObject();
     out.put("name", file.getName());
     out.put("store", "proto");
     out.put("exists", file.isFile());
-    out.put("proto", ProtoWire.decodeToJson(bytes));
-    String protoClass = c.optString("protoClass", "").trim();
-    if (!protoClass.isEmpty() && bytes.length > 0) {
-      String parsed = tryReflectiveParseFrom(context, protoClass, bytes);
+    if (protoCls != null) out.put("protoClass", protoCls.getName());
+    if (schema != null) {
+      out.put("proto", ProtoSchema.decodeWithSchema(bytes, schema));
+    } else {
+      out.put("proto", ProtoWire.decodeToJson(bytes));
+    }
+    if (protoCls != null && bytes.length > 0) {
+      String parsed = tryReflectiveParseFrom(protoCls, bytes);
       if (parsed != null) out.put("protoToString", parsed);
     }
     return out;
@@ -371,19 +386,31 @@ public final class PrefsInspector {
     String name = c.getString("name");
     String field = c.optString("field", c.optString("key", "")).trim();
     File file = protoDataStoreFile(context, name);
+    Class<?> protoCls = resolveProtoClass(context, file, c.optString("protoClass", "").trim());
+    ProtoSchema.MessageSchema schema = protoCls != null ? ProtoSchema.introspect(protoCls) : null;
     byte[] existing = file.isFile() ? Files.readAllBytes(file.toPath()) : new byte[0];
     byte[] updated;
     if (!c.has("value") || c.isNull("value")) {
-      updated = ProtoWire.removeFieldPath(existing, field);
+      String numericPath = ProtoSchema.resolveNumericPath(schema, field);
+      updated = ProtoWire.removeFieldPath(existing, numericPath);
     } else {
       Object val = c.get("value");
       String type = c.optString("type", "").trim();
-      updated = ProtoWire.setFieldPath(existing, field, val, type);
+      ProtoSchema.ResolvedEdit edit = ProtoSchema.resolveEdit(schema, field, val, type);
+      updated = ProtoWire.setFieldPath(existing, edit.numericPath(), edit.coercedValue(), edit.protoType());
     }
     File parent = file.getParentFile();
     if (parent != null) parent.mkdirs();
     Files.write(file.toPath(), updated);
-    return getProtoDataStore(context, new JSONObject().put("name", file.getName()));
+    boolean liveUpdated = DataStoreRegistry.tryLiveUpdate(file, updated);
+    JSONObject resp =
+        getProtoDataStore(
+            context,
+            new JSONObject()
+                .put("name", file.getName())
+                .put("protoClass", protoCls == null ? "" : protoCls.getName()));
+    resp.put("liveUpdated", liveUpdated);
+    return resp;
   }
 
   private static JSONObject removeProtoDataStore(Context context, JSONObject c)
@@ -391,36 +418,59 @@ public final class PrefsInspector {
     String name = c.getString("name");
     String field = c.optString("field", c.optString("key", "")).trim();
     File file = protoDataStoreFile(context, name);
+    Class<?> protoCls = resolveProtoClass(context, file, c.optString("protoClass", "").trim());
+    ProtoSchema.MessageSchema schema = protoCls != null ? ProtoSchema.introspect(protoCls) : null;
+    String numericPath = ProtoSchema.resolveNumericPath(schema, field);
+    boolean liveUpdated = false;
     if (file.isFile()) {
-      byte[] updated = ProtoWire.removeFieldPath(Files.readAllBytes(file.toPath()), field);
+      byte[] updated = ProtoWire.removeFieldPath(Files.readAllBytes(file.toPath()), numericPath);
       Files.write(file.toPath(), updated);
+      liveUpdated = DataStoreRegistry.tryLiveUpdate(file, updated);
     }
     return new JSONObject()
         .put("name", file.getName())
         .put("store", "proto")
-        .put("removedField", field);
+        .put("removedField", field)
+        .put("liveUpdated", liveUpdated);
   }
 
   private static JSONObject clearProtoDataStore(Context context, JSONObject c)
       throws IOException, JSONException {
     String name = c.getString("name");
     File file = protoDataStoreFile(context, name);
+    boolean liveUpdated = false;
     if (file.isFile()) {
       Files.write(file.toPath(), new byte[0]);
+      liveUpdated = DataStoreRegistry.tryLiveUpdate(file, new byte[0]);
     }
-    return new JSONObject().put("name", file.getName()).put("store", "proto").put("cleared", true);
+    return new JSONObject()
+        .put("name", file.getName())
+        .put("store", "proto")
+        .put("cleared", true)
+        .put("liveUpdated", liveUpdated);
   }
 
-  private static String tryReflectiveParseFrom(Context context, String className, byte[] bytes) {
+  private static Class<?> resolveProtoClass(Context context, File file, String explicitClassName) {
+    if (explicitClassName != null && !explicitClassName.isEmpty()) {
+      try {
+        ClassLoader cl =
+            context != null ? context.getClassLoader() : PrefsInspector.class.getClassLoader();
+        return Class.forName(explicitClassName, false, cl);
+      } catch (Throwable ignored) {
+        return null;
+      }
+    }
+    DataStoreRegistry.LiveEntry entry = DataStoreRegistry.find(file);
+    return entry != null ? entry.valueClass() : null;
+  }
+
+  private static String tryReflectiveParseFrom(Class<?> cls, byte[] bytes) {
     try {
-      ClassLoader cl =
-          context != null ? context.getClassLoader() : PrefsInspector.class.getClassLoader();
-      Class<?> cls = Class.forName(className, false, cl);
       Method parseFrom = cls.getMethod("parseFrom", byte[].class);
       Object msg = parseFrom.invoke(null, (Object) bytes);
       return msg == null ? null : msg.toString();
-    } catch (Throwable t) {
-      return "error: " + t.getClass().getSimpleName() + ": " + t.getMessage();
+    } catch (Throwable ignored) {
+      return null;
     }
   }
 
