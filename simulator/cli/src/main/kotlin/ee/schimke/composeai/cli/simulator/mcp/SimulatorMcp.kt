@@ -1598,7 +1598,8 @@ class SimulatorMcp(
           "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
           "{record?, clear?, exchange?, har?, netlog?, replay?, replayMiss?, ignoreQueryParams?, " +
           "matchBody?, routes?, addRoute?, clearRoutes?} (the network inspector, HAR replay and " +
-          "per-route fault injection); pcap " +
+          "per-route fault injection); navigation {clear?} (Jetpack Navigation graphs, current " +
+          "destination, back stack, fragments and visited/unvisited screen coverage); pcap " +
           "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
           "(opens the window's tool); localization {allowList?} (audits overflows, missing " +
           "translations, hard-coded strings). Phone system UI: statusBar; navigationBar {mode?: " +
@@ -2092,6 +2093,7 @@ class SimulatorMcp(
         "usb",
         "http",
         "prefs",
+        "navigation",
         "pcap",
         "inspector",
         "controls",

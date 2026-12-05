@@ -123,6 +123,7 @@ class SimulatorCommandSchemaTest {
         """{"cmd":"controls","op":"set","panel":"location","key":"lat","value":51.5}""",
         """{"cmd":"usb","op":"attach","vendorId":4660,"productId":22136}""",
         """{"cmd":"http","record":true}""",
+        """{"cmd":"navigation","clear":false}""",
         """{"cmd":"pcap","path":"/tmp/app.pcap"}""",
         """{"cmd":"inspector","open":"layout"}""",
         """{"cmd":"webview","eval":"document.title"}""",

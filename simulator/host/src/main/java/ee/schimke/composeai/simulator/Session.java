@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import ee.schimke.composeai.simulator.inspect.HttpExchange;
 import ee.schimke.composeai.simulator.inspect.HttpInspector;
+import ee.schimke.composeai.simulator.inspect.NavigationInspector;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -28,6 +29,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.PriorityQueue;
@@ -366,6 +368,9 @@ public final class Session {
                     .put("source", "networkReplay")
                     .put("message", message)
                     .object()));
+    // Jetpack Navigation destination changes, as NavController dispatches them.
+    NavigationInspector.attach(app);
+    NavigationInspector.addListener(event -> protocol.event("navigation", event));
     this.background = new BackgroundWork(app, protocol, navigator);
     this.clock = DeviceClock.ensure(app);
     this.clock.attachSession(
@@ -1001,6 +1006,8 @@ public final class Session {
         return HttpInspector.command(c);
       case "prefs":
         return ee.schimke.composeai.simulator.inspect.PrefsInspector.command(app, c);
+      case "navigation":
+        return navigation(c);
       case "audio":
         return AudioControl.command(app, c);
       case "pcap":
@@ -1482,6 +1489,33 @@ public final class Session {
         .put("receivers", names(pkg.receivers))
         .put("providers", names(pkg.providers))
         .object();
+  }
+
+  private JSONObject navigation(JSONObject c) throws JSONException {
+    if (c.optBoolean("clear", false)) NavigationInspector.clear();
+    int displayId = displays.target(c);
+    Navigator.Entry top = navigator.top(displayId);
+    List<String> stack = new ArrayList<>();
+    for (Navigator.Entry entry : navigator.backStack()) {
+      if (entry.displayId == displayId && entry.isApps()) {
+        stack.add(entry.activity().getClass().getName());
+      }
+    }
+    List<String> declared = new ArrayList<>();
+    try {
+      PackageInfo pkg =
+          app.getPackageManager()
+              .getPackageInfo(app.getPackageName(), PackageManager.GET_ACTIVITIES);
+      if (pkg.activities != null) {
+        for (ComponentInfo act : pkg.activities) {
+          if (act.enabled) declared.add(act.name);
+        }
+      }
+    } catch (PackageManager.NameNotFoundException ignored) {
+      // Leave declared list empty.
+    }
+    return NavigationInspector.snapshot(
+        app, top == null ? null : top.activity(), stack, declared);
   }
 
   private static JSONArray names(ComponentInfo[] components) {
