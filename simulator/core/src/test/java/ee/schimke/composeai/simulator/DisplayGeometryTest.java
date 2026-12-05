@@ -102,4 +102,40 @@ public class DisplayGeometryTest {
     assertArrayEquals(
         new int[] {640, 800, 640, 800}, DisplayGeometry.splitHalves(1280, 800, null));
   }
+
+  @Test
+  public void aHingeAngleGivesTheEmulatorsPostures() {
+    assertEquals("shut", DisplayGeometry.postureAt(0f));
+    assertEquals("shut", DisplayGeometry.postureAt(29.9f));
+    assertEquals("half-opened", DisplayGeometry.postureAt(30f));
+    assertEquals("half-opened", DisplayGeometry.postureAt(90f));
+    assertEquals("flat", DisplayGeometry.postureAt(150f));
+    assertEquals("flat", DisplayGeometry.postureAt(180f));
+  }
+
+  @Test
+  public void foldTargetsAreNamedAngles() {
+    assertEquals(180f, DisplayGeometry.hingeTarget("Open"), 0f);
+    assertEquals(180f, DisplayGeometry.hingeTarget("unfold"), 0f);
+    assertEquals(90f, DisplayGeometry.hingeTarget("half_opened"), 0f);
+    assertEquals(0f, DisplayGeometry.hingeTarget("close"), 0f);
+    assertEquals(0f, DisplayGeometry.hingeTarget("fold"), 0f);
+  }
+
+  @Test(expected = IllegalArgumentException.class)
+  public void anUnknownFoldTargetIsAnError() {
+    DisplayGeometry.hingeTarget("tabletop");
+  }
+
+  @Test
+  public void theHingeEasesInAndOut() {
+    assertEquals(0f, DisplayGeometry.ease(0f), 0f);
+    assertEquals(0.5f, DisplayGeometry.ease(0.5f), 1e-6f);
+    assertEquals(1f, DisplayGeometry.ease(1f), 1e-6f);
+    assertEquals(1f, DisplayGeometry.ease(2f), 1e-6f);
+    // Slow at the start: a tenth of the time is under a tenth of the way.
+    assertEquals(true, DisplayGeometry.ease(0.1f) < 0.1f);
+    assertEquals(true, DisplayGeometry.foldable("foldable-folded"));
+    assertEquals(false, DisplayGeometry.foldable("phone"));
+  }
 }

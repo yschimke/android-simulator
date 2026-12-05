@@ -36,16 +36,34 @@ final class DeviceDisplay {
   private final Foldables folds = Foldables.INSTANCE;
   /** Surface.ROTATION_*: quarter turns from the natural orientation. */
   private int rotation;
-  private String preset = System.getProperty(DisplayGeometry.DEVICE_PROPERTY);
+  private String preset = launchPreset();
 
   /** The launch's density, which a preset without its own returns to (after {@code desktop}). */
   private final String launchDensity;
+
+  /**
+   * A foldable's hinge, in degrees: 0 shut, 180 open flat; NaN on a device with no hinge (any but
+   * the {@code foldable} presets).
+   */
+  private float hingeAngle = Float.NaN;
+
+  /** The hinge turning now ({@link #fold}), or null. */
+  private HingeTurn turning;
 
   DeviceDisplay(Application app, Navigator navigator) {
     this.app = app;
     this.navigator = navigator;
     this.launchDensity =
         DisplayGeometry.densityQualifier(app.getResources().getDisplayMetrics().densityDpi);
+    if (DisplayGeometry.foldable(preset)) {
+      hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(preset) ? 0f : 180f;
+    }
+  }
+
+  /** The launch's preset by its own name ({@code --device}), or null for none. */
+  private static String launchPreset() {
+    String device = System.getProperty(DisplayGeometry.DEVICE_PROPERTY);
+    return device == null || device.isBlank() ? null : DisplayGeometry.preset(device).name;
   }
 
   /** The control-channel commands this class owns, or null when [name] is not one of them. */
@@ -55,7 +73,7 @@ final class DeviceDisplay {
         {
           int width = c.getInt("widthDp");
           int height = c.getInt("heightDp");
-          preset = null;
+          noHinge();
           // A window dragged to a new size has no fold, unless the command gives it one.
           if (c.has("posture")) {
             setPosture(c);
@@ -72,6 +90,8 @@ final class DeviceDisplay {
       case "posture":
         setPosture(c);
         return describe();
+      case "fold":
+        return fold(c);
       case "uimode":
         return uimode(c);
       case "fontScale":
@@ -95,6 +115,7 @@ final class DeviceDisplay {
       case "device":
       case "rotate":
       case "posture":
+      case "fold":
       case "fontScale":
       case "uimode":
         return true;
@@ -149,9 +170,12 @@ final class DeviceDisplay {
     RuntimeEnvironment.setQualifiers(effective);
     Configuration after = app.getResources().getConfiguration();
     if (after.screenWidthDp != width || after.screenHeightDp != height) {
-      preset = null;
+      noHinge();
       rotation = 0;
       folds.set(Foldables.NONE, null, 0f);
+    } else if (!Float.isNaN(hingeAngle)) {
+      // Same screens, maybe a new density: the hinge's state again, so its pixels follow.
+      hingeEvent(false);
     }
     configurationChanged();
     return describe();
@@ -193,10 +217,19 @@ final class DeviceDisplay {
     // Presets are given in their natural orientation; a device starts upright.
     rotation = 0;
     // The preset's own fold: a zero-width one, whatever hinge or axis was set before.
-    folds.set(p.posture, Foldables.NONE.equals(p.posture) ? null : "vertical", 0f);
+    // A foldable's fold runs top to bottom upright, whatever an earlier posture turned it to.
+    boolean upright = !Foldables.NONE.equals(p.posture) || DisplayGeometry.foldable(p.name);
+    folds.set(p.posture, upright ? "vertical" : null, 0f);
     String d = density != null ? density : p.density != null ? p.density : launchDensity;
+    stopTurning();
     resize(p.widthDp, p.heightDp, d);
     preset = p.name;
+    if (DisplayGeometry.foldable(p.name)) {
+      hingeAngle = DisplayGeometry.FOLDABLE_SHUT.equals(p.name) ? 0f : 180f;
+      hingeEvent(false);
+    } else {
+      hingeGone();
+    }
     return describe();
   }
 
@@ -244,6 +277,194 @@ final class DeviceDisplay {
     Float hinge = c.has("hingeDp") ? (float) c.getDouble("hingeDp") : null;
     String posture = c.has("posture") ? c.getString("posture") : c.getString("value");
     folds.set(posture, c.has("orientation") ? c.getString("orientation") : null, hinge);
+    // An open foldable's hinge follows a posture set by name; a shut one stays on its cover screen.
+    if (!Float.isNaN(hingeAngle) && hingeAngle >= DisplayGeometry.SHUT_BELOW) {
+      stopTurning();
+      String now = folds.posture();
+      if (now.equals("flat")) hingeAngle = 180f;
+      else if (!now.equals(Foldables.NONE)) hingeAngle = 90f;
+      hingeEvent(false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The hinge
+
+  /**
+   * {@code fold}: turns a foldable's hinge to {@code angle} (0 shut to 180 flat) or to a named
+   * {@code value} ({@code open}, {@code half}, {@code close}), over {@code durationMs} (800 for a
+   * named one, else at once), as a hand opens or closes it. On the way the device does what a
+   * foldable does: below {@link DisplayGeometry#SHUT_BELOW} degrees the app moves to the cover
+   * screen (the {@code foldable-folded} display, with no fold), above it back to the inner one,
+   * where the fold is half-opened up to {@link DisplayGeometry#FLAT_FROM} degrees and flat from
+   * there. Each such change is a configuration change, as on a device. Replies at once; a {@code
+   * fold} event follows each step that changes the posture, and the end.
+   */
+  private JSONObject fold(JSONObject c) throws JSONException {
+    if (Float.isNaN(hingeAngle)) {
+      throw new IllegalStateException(
+          "only a foldable has a hinge: start with --device foldable, or send device foldable");
+    }
+    float target;
+    long duration;
+    if (c.has("angle")) {
+      target = (float) Math.max(0, Math.min(180, c.getDouble("angle")));
+      duration = c.optLong("durationMs", 0);
+    } else {
+      target = DisplayGeometry.hingeTarget(c.getString("value"));
+      duration = c.optLong("durationMs", DEFAULT_FOLD_MS);
+    }
+    stopTurning();
+    if (duration <= 0 || target == hingeAngle) {
+      turnTo(target);
+      hingeEvent(false);
+    } else {
+      turning = new HingeTurn(hingeAngle, target, Math.min(duration, MAX_FOLD_MS));
+      hingeEvent(true);
+      turning.step();
+    }
+    return describe();
+  }
+
+  /** A hinge turning from one angle to another over a time, a step a frame on the main thread. */
+  private final class HingeTurn implements Runnable {
+    final float from;
+    final float to;
+    final long durationMs;
+    final long start = android.os.SystemClock.uptimeMillis();
+    final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    HingeTurn(float from, float to, long durationMs) {
+      this.from = from;
+      this.to = to;
+      this.durationMs = durationMs;
+    }
+
+    void step() {
+      run();
+    }
+
+    @Override
+    public void run() {
+      if (turning != this) return;
+      float t = (android.os.SystemClock.uptimeMillis() - start) / (float) durationMs;
+      if (t >= 1f) {
+        turning = null;
+        turnTo(to);
+        hingeEvent(false);
+        return;
+      }
+      turnTo(from + (to - from) * DisplayGeometry.ease(t));
+      handler.postDelayed(this, FOLD_STEP_MS);
+    }
+
+    void cancel() {
+      handler.removeCallbacks(this);
+    }
+  }
+
+  private void stopTurning() {
+    if (turning == null) return;
+    turning.cancel();
+    turning = null;
+  }
+
+  /** A display change that ends the foldable: no preset, no hinge. */
+  private void noHinge() {
+    stopTurning();
+    preset = null;
+    hingeGone();
+  }
+
+  /** The device has no hinge any more: a {@code fold} event with {@code state} {@code none}. */
+  private void hingeGone() {
+    if (Float.isNaN(hingeAngle)) return;
+    hingeAngle = Float.NaN;
+    Protocol protocol = navigator.protocol();
+    if (protocol != null) protocol.event("fold", new Protocol.Json().put("state", "none").object());
+  }
+
+  /**
+   * The hinge at [angle]: where that crosses into another posture, the display changes as a
+   * foldable's does (to or from the cover screen, the fold half-opened or flat).
+   */
+  private void turnTo(float angle) {
+    String before = DisplayGeometry.postureAt(hingeAngle);
+    hingeAngle = angle;
+    String after = DisplayGeometry.postureAt(angle);
+    if (before.equals(after)) return;
+    boolean landscape = rotation % 2 == 1;
+    if (after.equals("shut")) {
+      // Onto the cover screen: its own size, in the same orientation, with no fold.
+      DisplayGeometry.Preset shut = DisplayGeometry.preset(DisplayGeometry.FOLDABLE_SHUT);
+      // No fold on the cover screen; its axis is kept for when the inner screen opens again.
+      folds.set(Foldables.NONE, null, null);
+      preset = shut.name;
+      resize(
+          landscape ? shut.heightDp : shut.widthDp,
+          landscape ? shut.widthDp : shut.heightDp,
+          null);
+      if (!before.equals("shut")) event("posture", after);
+      return;
+    }
+    if (before.equals("shut")) {
+      // Onto the inner screen first, so the fold is never reported across the cover screen.
+      DisplayGeometry.Preset open = DisplayGeometry.preset(DisplayGeometry.FOLDABLE_OPEN);
+      preset = open.name;
+      resize(
+          landscape ? open.heightDp : open.widthDp,
+          landscape ? open.widthDp : open.heightDp,
+          null);
+    }
+    // Opened from shut, the fold runs as the device is held: top to bottom upright, across when
+    // turned; within the inner screen it keeps the axis it has (a posture may have set it).
+    folds.set(after, before.equals("shut") ? (landscape ? "horizontal" : "vertical") : null, null);
+    event("posture", after);
+  }
+
+  /** A {@code fold} event: the hinge's angle and posture, and where it is turning to. */
+  private void hingeEvent(boolean starting) {
+    event(starting ? "turning" : "set", null);
+  }
+
+  private void event(String state, String posture) {
+    if (Float.isNaN(hingeAngle)) return;
+    Protocol protocol = navigator.protocol();
+    if (protocol == null) return;
+    JSONObject body = hinge();
+    try {
+      body.put("state", state);
+      if (posture != null) body.put("changed", posture);
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+    protocol.event("fold", body);
+  }
+
+  /**
+   * The hinge as {@code describe} and the {@code fold} event give it: its angle, the posture that
+   * gives, which screen the app is on, both screens' sizes in their natural (portrait)
+   * orientation, and while it turns, where to and how long the turn takes.
+   */
+  private JSONObject hinge() {
+    DisplayGeometry.Preset open = DisplayGeometry.preset(DisplayGeometry.FOLDABLE_OPEN);
+    DisplayGeometry.Preset shut = DisplayGeometry.preset(DisplayGeometry.FOLDABLE_SHUT);
+    String posture = DisplayGeometry.postureAt(hingeAngle);
+    Protocol.Json json =
+        new Protocol.Json()
+            .put("angle", Math.round(hingeAngle * 10) / 10.0)
+            .put("posture", posture)
+            .put("screen", posture.equals("shut") ? "outer" : "inner")
+            .put("innerDp", new org.json.JSONArray().put(open.widthDp).put(open.heightDp))
+            .put("outerDp", new org.json.JSONArray().put(shut.widthDp).put(shut.heightDp))
+            .put("density", app.getResources().getDisplayMetrics().density);
+    if (turning != null) {
+      json.put("from", turning.from)
+          .put("to", turning.to)
+          .put("durationMs", turning.durationMs)
+          .put("elapsedMs", android.os.SystemClock.uptimeMillis() - turning.start);
+    }
+    return json.object();
   }
 
   /**
@@ -251,7 +472,7 @@ final class DeviceDisplay {
    * density change keeps the pixel size. An override has no preset and no fold.
    */
   void overrideSize(int widthPx, int heightPx, int dpi) {
-    preset = null;
+    noHinge();
     rotation = 0;
     folds.set(Foldables.NONE, null, null);
     resize(widthPx * 160 / dpi, heightPx * 160 / dpi, dpi + "dpi");
@@ -265,7 +486,7 @@ final class DeviceDisplay {
       device(launchPreset, null);
       return;
     }
-    preset = null;
+    noHinge();
     folds.set(Foldables.NONE, null, null);
     RuntimeEnvironment.setQualifiers(launchQualifiers);
     configurationChanged();
@@ -277,12 +498,14 @@ final class DeviceDisplay {
     final int heightDp;
     final String preset;
     final Foldables.Saved fold;
+    final float hingeAngle;
 
-    Saved(int widthDp, int heightDp, String preset, Foldables.Saved fold) {
+    Saved(int widthDp, int heightDp, String preset, Foldables.Saved fold, float hingeAngle) {
       this.widthDp = widthDp;
       this.heightDp = heightDp;
       this.preset = preset;
       this.fold = fold;
+      this.hingeAngle = hingeAngle;
     }
   }
 
@@ -293,7 +516,9 @@ final class DeviceDisplay {
 
   Saved save() {
     Configuration config = app.getResources().getConfiguration();
-    return new Saved(config.screenWidthDp, config.screenHeightDp, preset, folds.save());
+    stopTurning();
+    return new Saved(
+        config.screenWidthDp, config.screenHeightDp, preset, folds.save(), hingeAngle);
   }
 
   /**
@@ -301,7 +526,7 @@ final class DeviceDisplay {
    * it: a foldable splits along its fold, which is the edge between the two windows.
    */
   void splitTo(int widthDp, int heightDp) {
-    preset = null;
+    noHinge();
     folds.set(Foldables.NONE, null, null);
     resize(widthDp, heightDp, null);
   }
@@ -309,8 +534,10 @@ final class DeviceDisplay {
   /** The whole display again, as it was before a split ([saved]). */
   void restore(Saved saved) {
     preset = saved.preset;
+    hingeAngle = saved.hingeAngle;
     folds.restore(saved.fold);
     resize(saved.widthDp, saved.heightDp, null);
+    hingeEvent(false);
   }
 
   /**
@@ -398,6 +625,7 @@ final class DeviceDisplay {
         .put("night", night(config))
         .put("locale", config.getLocales().get(0).toLanguageTag())
         .put("fold", folds.describe())
+        .put("hinge", Float.isNaN(hingeAngle) ? null : hinge())
         .put("qualifiers", RuntimeEnvironment.getQualifiers())
         .object();
   }
@@ -409,6 +637,14 @@ final class DeviceDisplay {
   private static boolean night(Configuration config) {
     return (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
   }
+
+  /** How long a named fold takes when the command gives no {@code durationMs}. */
+  private static final long DEFAULT_FOLD_MS = 800;
+
+  private static final long MAX_FOLD_MS = 60_000;
+
+  /** A hinge step's interval: about one a frame. */
+  private static final long FOLD_STEP_MS = 16;
 
   private static String density(JSONObject c) {
     if (!c.has("density")) return null;

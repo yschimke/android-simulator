@@ -688,4 +688,35 @@ class BodiesTest {
     assertTrue(turned.pick(450.0, 300.0, 800, 600)!!.first > 0.5)
     assertTrue(turned.pick(400.0, 280.0, 800, 600)!!.second < 0.5)
   }
+
+  @Test
+  fun theSimulatorsFoldableIsBuiltRoundItsTwoScreens() {
+    // The `foldable` presets at hdpi: 673x841 dp open, 411x891 dp shut.
+    val fold = Bodies.foldable(1010 to 1262, 617 to 1337, 240)
+    assertEquals(1010 to 1262, fold.screen(Display.INNER)!!.px)
+    assertEquals(617 to 1337, fold.screen(Display.OUTER)!!.px)
+    assertNotNull(fold.fold)
+    assertTrue(fold === Bodies.foldable(1010 to 1262, 617 to 1337, 240))
+    // The panels are wide enough for the cover screen on the back of one.
+    assertTrue(fold.width / 2f >= fold.screen(Display.OUTER)!!.width)
+  }
+
+  @Test
+  fun theDevicesOwnScreenShowsTheFrameHalfOpenAndIsPickedOnEitherHalf() {
+    val fold = Bodies.foldable(1010 to 1262, 617 to 1337, 240)
+    val half = DeviceScene(fold, Orbit.FRONT, 120f, display = Display.INNER)
+    assertEquals(Display.INNER, half.lit?.display)
+    // Square on, the left half (panel 0) lies flat towards the camera: a press left of centre
+    // lands on the frame's left half, near its middle height.
+    val (u, v) = half.pick(330.0, 300.0, 800, 600)!!
+    assertTrue(u < 0.5 && abs(v - 0.5) < 0.05, "$u, $v")
+    // The right half is turned away by 60 degrees but still faces the camera: a press there lands
+    // on the frame's right half.
+    val right = half.pick(450.0, 300.0, 800, 600)
+    assertTrue(right != null && right.first > 0.5, "$right")
+    // Shut, the device shows its cover screen, seen from behind.
+    val shut = DeviceScene(fold, Orbit.FRONT.turned(180f, 0f), 0f, display = Display.OUTER)
+    assertEquals(Display.OUTER, shut.lit?.display)
+    assertNotNull(shut.pick(400.0, 300.0, 800, 600))
+  }
 }

@@ -897,7 +897,8 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`?, `orientation`?, `hingeDp`? | resizes the display, as dragging a resizable emulator or a desktop window does; the window has no fold unless `posture` gives it one |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold (a zero-width one, whatever hinge was set before), upright |
 | `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it |
-| `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports |
+| `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports; on an open foldable its hinge follows (180° flat, 90° half-opened) |
+| `fold` | `value`? (`open`, `half`, `close`) or `angle`? (0 shut to 180 flat), `durationMs`? (800 for a named `value`, else 0; at most 60000) | turns a foldable's hinge ([below](#display-fold-and-device-state)), as a hand opens or closes it: below 30° the app is on the cover screen, from 30° the inner one, half-opened up to 150° and flat from there. Replies at once; `fold` events follow |
 | `fontScale` | `value` | the system font size, as a configuration change |
 | `display` | `size`? (`"WxH"` px or `reset`), `density`? (dpi or `reset`) | without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density` |
 | `displays` | `action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`? | the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display) |
@@ -1838,6 +1839,25 @@ The presets are Android Studio's reference devices: `phone` 411×891dp, `foldabl
 with a flat vertical fold, `foldable-folded` its 411×891dp outer screen with none, `tablet`
 1280×800dp, `desktop` 1920×1080dp at mdpi. The others use the launch's density (the window
 draws one device pixel per screen pixel). `launch --device <preset>` starts on one.
+
+**A foldable's hinge.** On `foldable` and `foldable-folded` the device has a hinge, at an angle
+from 0° (shut) to 180° (open flat), and `fold` turns it: `{"cmd":"fold","value":"close"}` shuts it
+over 800 ms, `{"cmd":"fold","value":"open","durationMs":1500}` opens it more slowly, and
+`{"cmd":"fold","angle":100}` sets it at once. The angle decides what the device does, by the
+emulator's foldable postures: below 30° the app is on the cover screen (`foldable-folded`'s
+411×891dp, no fold), from 30° on the inner screen (673×841dp) with a `HALF_OPENED` fold, and from
+150° with a `FLAT` one. Crossing a boundary is a configuration change, as on a device, so an app
+that keeps its state through one keeps it across a fold; turning within one only moves the hinge.
+The turn eases in and out, a step a frame on the main thread. A turned display (`rotate`) keeps
+its orientation as it folds, and the fold's axis turns with it, so a landscape device half-opened
+is in tabletop. `display` reports the hinge as `hinge` (`angle`, `posture`: `shut`,
+`half-opened` or `flat`, `screen`: `inner` or `outer`, both screens' sizes `innerDp` and
+`outerDp`, the `density`, and while it turns `from`, `to`, `durationMs` and `elapsedMs`), and each
+change is a `fold` event carrying the same with a `state`: `turning` as a turn starts, `posture`
+when it crosses a boundary (`changed`), `set` when it ends, and `none` when the device stops
+being a foldable (`device phone`, a `resize`). The emulator console's `fold` and `unfold`, and
+Android Studio's hinge angle and posture controls (`setPhysicalModel` `HINGE_ANGLE0`, `POSTURE`),
+set it at once.
 
 **Folds** reach the app through Jetpack WindowManager, the way a device's do. A device's system
 image ships the WindowManager *extensions* (`androidx.window.extensions`), which apps compile
@@ -3673,6 +3693,15 @@ resizes the picture, not the device, and **Rotate** turns the device inside it. 
 command answers `view` (`flat` or `3d`), and in 3D the `orbit`, the `body` and where its numbers
 came from (`bodySource`).
 
+A foldable (`--device foldable` or `foldable-folded`) is drawn round its own two screens: the
+inner one across both halves on the front, the cover one on the back of the left half. Its hinge
+follows the device's as `fold` turns it, frame by frame, with the app on the screen the device is
+using, bent across the hinge while half-opened; as it shuts the view swings round to the cover
+screen, and back as it opens. The Device menu's **Fold** item opens it flat (⇧⌘/Ctrl+U), half
+opens it (⇧⌘/Ctrl+H) or closes it (⇧⌘/Ctrl+F). While the device is a foldable its screens are its
+own: the window takes the size of the one in use rather than resizing the device, and **Rotate**
+turns the device. In 3D the `desktop` command adds the `hinge` angle drawn and the `screen` in use.
+
 A body is drawn from published dimensions: the screen size the device's frame stands for picks the
 table's row (a Pixel 9 for 1080 × 2424), and any other size gets a generic body built round its
 screen. Nothing on it is a vendor asset. The bodies and their table are ported from
@@ -3689,7 +3718,8 @@ menu item says why and the window stays flat. To look at every body,
 foldable opening first, as frames for a video in `build/turntables/<body>/`
 (`ffmpeg -framerate 30 -i %03d.png -pix_fmt yuv420p turntable.mp4`). `-PbodyFilter=<text>` takes
 only the bodies whose names hold it. The UI previews (`desktopPreviews`) render a sheet of bodies
-and a foldable's turntable as a GIF, so a PR that changes how a body draws shows it.
+and a foldable's turntable as GIFs, and the desktop window's 3D view of the `foldable` device
+folding and opening, so a PR that changes how a body draws shows it.
 
 ### Installing an app
 
@@ -3920,7 +3950,7 @@ adb uninstall com.example
 ```
 android-simulator --adb   (this process: the device)
  ├─ adb transport   127.0.0.1:5555    the adbd protocol: shell (v1, v2), exec, abb_exec, sync
- ├─ console         127.0.0.1:5554    avd name/path/id, geo fix, power, rotate, kill
+ ├─ console         127.0.0.1:5554    avd name/path/id, geo fix, power, rotate, fold, unfold, kill
  ├─ emulator gRPC   127.0.0.1:8554    EmulatorController: display frames, touch, keys
  │   └─ discovery file  <registration dir>/pid_<pid>.ini, AVD dir with config.ini
  └─ simulator JVM   --control stdio   what runs on the device; replaced on install
@@ -4008,7 +4038,7 @@ endpoint implements `EmulatorController` from Studio's own `emulator_controller.
 | `getStatus`, `getVmState`, `getDisplayConfigurations` | booted state, the hardware config, `getprop`; one display |
 | `getScreenshot`, `streamScreenshot` | `screenshot`, as PNG, RGB888 or RGBA8888, scaled to fit the requested size; the stream sends a frame when the display changes, at most 15 a second; a local client's shared-memory file is written when it names one |
 | `sendTouch`, `sendMouse`, `streamInputEvent` | `touch` down / move / up (the first pointer), `key` (W3C key names: `GoHome`, `GoBack`, `AppSwitch`, `Power`, `Enter`, `AudioVolumeUp` / `Down` / `Mute`, arrows…) or `text`; the wheel turns a watch's crown (`rotary`) |
-| `setGps`, `setPhysicalModel` (heart rate, wrist tilt, rotation) | `location`, `health`, `tilt`, `rotate` (Studio's Rotate Left / Right: the z angle in quarter turns); every frame's `format.rotation` reports the display's rotation |
+| `setGps`, `setPhysicalModel` (heart rate, wrist tilt, rotation, hinge angle, posture) | `location`, `health`, `tilt`, `rotate` (Studio's Rotate Left / Right: the z angle in quarter turns), `fold` (`HINGE_ANGLE0` as `angle`; `POSTURE` 1, 2, 3 as `close`, `half`, `open`; at once); every frame's `format.rotation` reports the display's rotation |
 | `setVmState` | shut down or reboot the device |
 | `streamNotification` | boot completed |
 
@@ -5799,7 +5829,8 @@ What does not, or not yet:
   extensions' `WindowAreaComponent`, which `Foldables` does not provide, so it reports them
   unsupported. Activities on a removed display finish rather than move to the default display. A configuration change reaches the top activity; activities below it in the back
   stack keep the old configuration until they are next shown, and are not recreated then. The
-  fold is always at the middle of the window. Location reaches the platform `LocationManager`
+  fold is always at the middle of the window. A foldable's hinge angle reaches the app only as its
+  posture and display: there is no `Sensor.TYPE_HINGE_ANGLE`. Location reaches the platform `LocationManager`
   and Play services' simulated fused provider (`gmsLocation`). Time zone and wall-clock changes
   (`clock`) reach the app and framework; host JDK TLS/HTTPS certificate validation stays on host
   real time so long jumps do not make real servers look expired.

@@ -90,6 +90,7 @@ class DesktopPreviewShots {
       phone.show3d(false)
       bodies(out)
       turntable(out)
+      folding(out)
     } else {
       System.err.println("desktop previews: no 3D view here; skipping its shot")
     }
@@ -198,6 +199,73 @@ class DesktopPreviewShots {
   }
 
   /**
+   * The desktop window's 3D view of the `foldable` device as the simulator folds it: the real
+   * window, fed the hinge as the simulator reports it and the frame of the screen the app is on
+   * (the cover screen below 30 degrees), from shut to open flat and back, as an animated GIF. The
+   * view turns round to the cover screen as it shuts.
+   */
+  private fun folding(out: File) {
+    // The simulator's foldable presets at hdpi: 673x841 dp open, 411x891 dp shut.
+    val inner = 1010 to 1262
+    val outer = 617 to 1337
+    val frames = File(dir, "foldable")
+    writeFrame(frames, appScreen(outer.first, outer.second))
+    val window = DesktopWindow(frames, "Foldable", GIF_SIZE / 2, GIF_SIZE / 2, Input)
+    window.show()
+    val started = java.util.concurrent.CompletableFuture<Boolean>()
+    window.show3d(true) { started.complete(it) }
+    check(started.get(120, java.util.concurrent.TimeUnit.SECONDS)) { "no 3D view" }
+    val innerScreen = appScreen(inner.first, inner.second)
+    val outerScreen = appScreen(outer.first, outer.second)
+    var captured = 1L
+    var onOuter = true
+    val opening =
+      (0..23).map { 180f * (0.5f - 0.5f * kotlin.math.cos(Math.PI.toFloat() * it / 23)) }
+    val angles = List(4) { 0f } + opening + List(6) { 180f } + opening.reversed() + List(4) { 0f }
+    val pictures = angles.map { angle ->
+      val outerNow = angle < 30f
+      if (outerNow != onOuter) {
+        onOuter = outerNow
+        writeFrame(frames, if (outerNow) outerScreen else innerScreen, ++captured)
+      }
+      window.hinge(Hinge(angle, inner, outer, 240))
+      val screen = if (outerNow) "outer" else "inner"
+      awaitPainted(timeoutMs = 60_000) {
+        val d = window.describe()
+        d["hinge"] == angle && d["screen"] == screen && window.picture3d() != null
+      }
+      copy(window.picture3d()!!)
+    }
+    window.close()
+    AnimatedGif.write(pictures, delayMs = 60, File(out, "desktop-device-folding.gif"))
+    shots +=
+      Shot(
+        "desktop-device-folding",
+        "Desktop: the 3D view, the foldable device folding and opening",
+      )
+  }
+
+  private fun copy(image: BufferedImage): BufferedImage =
+    BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_RGB).also {
+      it.createGraphics().apply { drawImage(image, 0, 0, null) }.dispose()
+    }
+
+  /** The app laid out at a [w] by [h] pixel screen's own shape (its shorter side 360 dp). */
+  private fun appScreen(w: Int, h: Int): BufferedImage {
+    val dp = 360.0 / minOf(w, h)
+    val source = phoneScreen((w * dp).toInt(), (h * dp).toInt())
+    return BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also {
+      val g = it.createGraphics()
+      g.setRenderingHint(
+        RenderingHints.KEY_INTERPOLATION,
+        RenderingHints.VALUE_INTERPOLATION_BILINEAR,
+      )
+      g.drawImage(source, 0, 0, w, h, null)
+      g.dispose()
+    }
+  }
+
+  /**
    * What [body]'s [screen] (its front one by default) shows, at its pixels: the watch face on a
    * watch; elsewhere the app, laid out at the screen's own shape (its shorter side 360 dp), so
    * nothing is cropped or stretched: a foldable's cover screen gets a narrower layout than its
@@ -266,17 +334,19 @@ class DesktopPreviewShots {
   }
 
   /** One frame of [image] in the file the simulator shares with the shell, as FrameStream does. */
-  private fun writeFrame(file: File, image: BufferedImage) {
+  /** [image] as the simulator's frame file holds it: frame [captured] (1, 2, …) of [file]. */
+  private fun writeFrame(file: File, image: BufferedImage, captured: Long = 1) {
     val (w, h) = image.width to image.height
     RandomAccessFile(file, "rw").use { raf ->
-      val size = FrameReader.HEADER + w * h * 4L
+      // Never shorter: the window's reader may have the file mapped.
+      val size = maxOf(FrameReader.HEADER + w * h * 4L, raf.length())
       raf.setLength(size)
       val map = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0, size)
       map.order(ByteOrder.LITTLE_ENDIAN)
       map.putInt(0, FrameReader.MAGIC)
       map.putInt(4, 1)
-      map.putInt(FrameReader.CAPACITY, w * h)
-      map.putLong(FrameReader.SEQUENCE, 1)
+      map.putInt(FrameReader.CAPACITY, ((size - FrameReader.HEADER) / 4).toInt())
+      map.putLong(FrameReader.SEQUENCE, 2 * captured - 1)
       for (y in 0 until h) {
         for (x in 0 until w) {
           val rgb = image.getRGB(x, y)
@@ -289,11 +359,11 @@ class DesktopPreviewShots {
       }
       map.putInt(FrameReader.WIDTH, w)
       map.putInt(FrameReader.HEIGHT, h)
-      map.putLong(FrameReader.CAPTURED, 1)
+      map.putLong(FrameReader.CAPTURED, captured)
       map.putInt(FrameReader.ORDER, FrameReader.BGRA)
       map.putInt(FrameReader.WRITE_MICROS, 120)
-      map.putLong(FrameReader.FRAMES, 1)
-      map.putLong(FrameReader.SEQUENCE, 2)
+      map.putLong(FrameReader.FRAMES, captured)
+      map.putLong(FrameReader.SEQUENCE, 2 * captured)
       map.force()
     }
   }

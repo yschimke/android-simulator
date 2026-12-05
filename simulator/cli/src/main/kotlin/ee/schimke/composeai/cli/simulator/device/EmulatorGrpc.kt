@@ -284,6 +284,28 @@ internal class EmulatorGrpc(
             val quarters = Math.floorMod(Math.round(z / 90f), 4)
             device.simulator().request("rotate", "value" to JsonPrimitive(quarters * 90))
           }
+          // Studio's foldable controls: the hinge's angle, in degrees, or a posture (1 closed, 2
+          // half-opened, 3 opened), set at once as the emulator sets them.
+          PhysicalModelValue.PhysicalType.HINGE_ANGLE0 ->
+            device
+              .simulator()
+              .request(
+                "fold",
+                "angle" to JsonPrimitive(value.toDouble()),
+                "durationMs" to JsonPrimitive(0),
+              )
+          PhysicalModelValue.PhysicalType.POSTURE -> {
+            val fold =
+              when (Math.round(value)) {
+                1 -> "close"
+                2 -> "half"
+                3 -> "open"
+                else -> throw UnsupportedOperationException("posture ${Math.round(value)}")
+              }
+            device
+              .simulator()
+              .request("fold", "value" to JsonPrimitive(fold), "durationMs" to JsonPrimitive(0))
+          }
           else -> throw UnsupportedOperationException("physical model ${request.target}")
         }
         Empty.getDefaultInstance()

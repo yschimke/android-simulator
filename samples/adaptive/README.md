@@ -36,6 +36,8 @@ simulator/cli/build/install/android-simulator/bin/android-simulator \
 {"cmd":"posture","value":"tabletop"}
 {"cmd":"screenshot","path":"/tmp/tabletop.png"}
 {"cmd":"device","value":"foldable-folded"}
+{"cmd":"fold","value":"open","durationMs":1500}
+{"cmd":"fold","value":"close"}
 {"cmd":"device","value":"tablet"}
 {"cmd":"resize","widthDp":700,"heightDp":800}
 ```

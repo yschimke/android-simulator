@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.body.Bodies
 import ee.schimke.composeai.simulator.body.Body
 import ee.schimke.composeai.simulator.body.DeviceRenderer
 import ee.schimke.composeai.simulator.body.DeviceScene
+import ee.schimke.composeai.simulator.body.Display
 import ee.schimke.composeai.simulator.body.FormFactor
 import ee.schimke.composeai.simulator.body.Orbit
 import java.awt.Color
@@ -23,7 +24,10 @@ import kotlin.math.roundToInt
  * stays usable at any angle.
  *
  * The body is the table's for the frame's size when the table has one ([Bodies.forScreen]), or one
- * built round the screen; it follows the frame when the device rotates or resizes.
+ * built round the screen; it follows the frame when the device rotates or resizes. A foldable
+ * ([hinge]) is built round its own two screens ([Bodies.foldable]) and drawn at its hinge's angle,
+ * turning as the simulator turns it, with the frame on the screen the device is using. As it shuts
+ * the view turns round to its cover screen, on the back.
  */
 internal class DeviceView3D(
   private val panel: JComponent,
@@ -56,6 +60,15 @@ internal class DeviceView3D(
   private var generation = 0
   /** Whether the view is wanted on: [stop] while the renderer is still loading cancels it. */
   @Volatile private var wanted = false
+
+  /** The device's hinge, when it is a foldable; null otherwise. */
+  @Volatile private var hinge: Hinge? = null
+
+  /** The device's hinge as the simulator last reported it, or null for a device without one. */
+  fun hinge(state: Hinge?) {
+    hinge = state
+    request()
+  }
 
   private class Drawn(
     val scene: DeviceScene,
@@ -174,6 +187,12 @@ internal class DeviceView3D(
           put("body", it.name)
           put("bodySource", it.note)
         }
+        drawn?.let { d ->
+          if (d.scene.body.fold != null) {
+            put("hinge", d.scene.hingeDegrees)
+            put("screen", d.scene.lit?.display?.name?.lowercase() ?: "none")
+          }
+        }
         renderer?.let { putAll(runCatching { it.describe() }.getOrDefault(emptyMap())) }
       }
 
@@ -204,9 +223,28 @@ internal class DeviceView3D(
       val screen = current?.first
       val frameW = screen?.width ?: body?.screenPx?.first ?: DEFAULT_FRAME.first
       val frameH = screen?.height ?: body?.screenPx?.second ?: DEFAULT_FRAME.second
-      val chosen = bodyFor(frameW, frameH, scale())
+      val folding = hinge
+      val now = System.nanoTime()
       val scene =
-        DeviceScene(chosen, orbit, quarterTurns = Bodies.quarterTurns(chosen, frameW, frameH))
+        if (folding != null) {
+          val chosen = Bodies.foldable(folding.innerPx, folding.outerPx, folding.dpi)
+          body = chosen
+          // Not a body for this frame's size alone: a phone of the same size must not find it.
+          bodyKey = null
+          val angle = folding.angleAt(now)
+          // The frame's size says which screen the device is on: the cover screen's, or the inner.
+          val display = if (folding.isOuter(frameW, frameH)) Display.OUTER else Display.INNER
+          DeviceScene(
+            chosen,
+            facing(orbit, angle),
+            hingeDegrees = angle,
+            quarterTurns = Bodies.quarterTurns(chosen, frameW, frameH, display),
+            display = display,
+          )
+        } else {
+          val chosen = bodyFor(frameW, frameH, scale())
+          DeviceScene(chosen, orbit, quarterTurns = Bodies.quarterTurns(chosen, frameW, frameH))
+        }
       val picture = runCatching {
         renderer!!.render(
           scene,
@@ -227,7 +265,19 @@ internal class DeviceView3D(
       if (!current(run)) break
       drawn = Drawn(scene, picture, frameW, frameH)
       panel.repaint()
+      // While the hinge turns, the next picture is wanted at once.
+      if (folding != null && folding.turning(now)) request()
     }
+  }
+
+  /**
+   * [orbit] turned round as a foldable shuts: over the last [TURN_ROUND_FROM] degrees the view
+   * swings to the back, where the cover screen is, and back again as it opens.
+   */
+  private fun facing(orbit: Orbit, angle: Float): Orbit {
+    val t = ((TURN_ROUND_FROM - angle) / TURN_ROUND_FROM).coerceIn(0f, 1f)
+    val swing = 180f * (0.5f - 0.5f * kotlin.math.cos(Math.PI.toFloat() * t))
+    return if (swing == 0f) orbit else orbit.turned(swing, 0f)
   }
 
   private fun bodyFor(frameW: Int, frameH: Int, scale: Double): Body {
@@ -261,11 +311,82 @@ internal class DeviceView3D(
 
   companion object {
     private const val DEGREES_PER_POINT = 0.4f
+    /** Below this hinge angle, degrees, the view turns towards a foldable's cover screen. */
+    private const val TURN_ROUND_FROM = 45f
     private const val MIN_RENDER_SCALE = 2.0
     private const val ZOOM_PER_NOTCH = 1.1
     /** A screen this many dp across its narrower side is a tablet's. */
     private const val TABLET_DP = 600
     /** A phone's screen, for a body before the first frame. */
     private val DEFAULT_FRAME = 1080 to 2400
+  }
+}
+
+/**
+ * A foldable's hinge as the simulator reports it (its `fold` event, or the `display` command's
+ * `hinge`): the angle now, the device's two screens in pixels (natural orientation) and its
+ * density, and, while it turns, from where to where over how long, from [startNanos].
+ */
+internal data class Hinge(
+  val angle: Float,
+  val innerPx: Pair<Int, Int>,
+  val outerPx: Pair<Int, Int>,
+  val dpi: Int,
+  val from: Float? = null,
+  val to: Float? = null,
+  val durationMs: Long = 0,
+  val startNanos: Long = 0,
+) {
+  /** The angle at [nanos] ([System.nanoTime]): along the turn, eased as the simulator eases it. */
+  fun angleAt(nanos: Long): Float {
+    if (from == null || to == null || durationMs <= 0) return angle
+    val t = ((nanos - startNanos) / 1e6 / durationMs).toFloat().coerceIn(0f, 1f)
+    val eased = (0.5 - 0.5 * kotlin.math.cos(Math.PI * t)).toFloat()
+    return from + (to - from) * eased
+  }
+
+  fun turning(nanos: Long): Boolean =
+    to != null && durationMs > 0 && nanos - startNanos < durationMs * 1_000_000L
+
+  /** Whether a [w] by [h] frame is the cover screen's (either way round). */
+  fun isOuter(w: Int, h: Int): Boolean {
+    val (ow, oh) = outerPx
+    fun near(a: Int, b: Int) = kotlin.math.abs(a - b) <= 2
+    return (near(w, ow) && near(h, oh)) || (near(w, oh) && near(h, ow))
+  }
+
+  companion object {
+    /**
+     * The hinge in a `fold` event or `hinge` object, received at [nowNanos]; null for one with
+     * `state` `none` or none at all.
+     */
+    fun parse(json: kotlinx.serialization.json.JsonObject?, nowNanos: Long): Hinge? {
+      if (json == null) return null
+      fun num(key: String) =
+        (json[key] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toDoubleOrNull()
+      fun size(key: String, density: Double): Pair<Int, Int>? {
+        val a = json[key] as? kotlinx.serialization.json.JsonArray ?: return null
+        val w = a.getOrNull(0)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+        val h = a.getOrNull(1)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+        val wd = w?.toDoubleOrNull() ?: return null
+        val hd = h?.toDoubleOrNull() ?: return null
+        return Math.round(wd * density).toInt() to Math.round(hd * density).toInt()
+      }
+      val angle = num("angle") ?: return null
+      val density = num("density") ?: return null
+      val inner = size("innerDp", density) ?: return null
+      val outer = size("outerDp", density) ?: return null
+      val elapsed = num("elapsedMs")?.toLong() ?: 0L
+      return Hinge(
+        angle.toFloat(),
+        inner,
+        outer,
+        Math.round(density * 160).toInt(),
+        num("from")?.toFloat(),
+        num("to")?.toFloat(),
+        num("durationMs")?.toLong() ?: 0L,
+        nowNanos - elapsed * 1_000_000L,
+      )
+    }
   }
 }

@@ -86,6 +86,12 @@ internal interface DesktopInput {
 
   /** The device's font size, as a multiple of the default ([scale] 1.0). */
   fun fontScale(scale: Double) {}
+
+  /** A foldable's hinge to [value] (`open`, `half`, `close`), turned as a hand turns it. */
+  fun fold(value: String) {}
+
+  /** The device turned a quarter clockwise, as its `rotate` command turns it. */
+  fun rotate() {}
 }
 
 /**
@@ -133,6 +139,9 @@ internal interface ShellWindow {
 
   /** The device's display settings as it reported them, for the window's menus to show. */
   fun displaySettings(night: Boolean, fontScale: Double) {}
+
+  /** A foldable's hinge as the simulator reported it; null for a device without one. */
+  fun hinge(state: Hinge?) {}
 
   /** Saves the frame on the screen as a PNG; null without one, or a window that does not. */
   fun saveScreenshot(): File? = null
@@ -229,6 +238,16 @@ internal class DesktopWindow(
   private val nightItem = javax.swing.JCheckBoxMenuItem("Dark theme")
   private val fontGroup = javax.swing.ButtonGroup()
   private val fontItems = LinkedHashMap<Double, javax.swing.JRadioButtonMenuItem>()
+  private val foldMenu = javax.swing.JMenu("Fold").apply { isEnabled = false }
+
+  /**
+   * Whether the device is a foldable: its screens are its own, so the window follows the device's
+   * size ([followFrame]) rather than setting it, and turning it is the device's `rotate`.
+   */
+  @Volatile private var foldable = false
+
+  /** The last frame's size, for [followFrame]. */
+  private var frameSize: Dimension? = null
   private val recordingTimer =
     Timer(500) {
       recording
@@ -441,7 +460,40 @@ internal class DesktopWindow(
     fontItems[nearest]?.isSelected = true
   }
 
+  override fun hinge(state: Hinge?) {
+    val became = state != null && !foldable
+    foldable = state != null
+    view3d.hinge(state)
+    SwingUtilities.invokeLater {
+      foldMenu.isEnabled = state != null
+      // A frame may have come before the device said it folds: the window takes its size now.
+      val frame = frameSize
+      if (became && frame != null) {
+        frameSize = null
+        followFrame(frame.width, frame.height)
+      }
+    }
+  }
+
+  /**
+   * A foldable's window takes the size of the screen it is on, as that changes (folded, opened,
+   * turned): the flat view shows the frame at its own size.
+   */
+  private fun followFrame(width: Int, height: Int) {
+    val size = Dimension(width, height)
+    if (size == frameSize) return
+    frameSize = size
+    if (!foldable || view3d.on) return
+    val s = scale
+    resizePanel((width / s).roundToInt(), (height / s).roundToInt())
+  }
+
   private fun rotate() {
+    if (foldable) {
+      // Its screens are the device's own: the device turns, and the window follows.
+      input.rotate()
+      return
+    }
     if (view3d.on) {
       // The window keeps its size: the device turns inside the 3D view.
       val image = synchronized(lock) { (pending ?: shown)?.image } ?: return
@@ -487,6 +539,31 @@ internal class DesktopWindow(
           javax.swing.JMenuItem("Rotate").apply {
             accelerator = shortcut(KeyEvent.VK_O)
             addActionListener { rotate() }
+          },
+        )
+      }
+      if (!glasses) {
+        add(
+          foldMenu.apply {
+            toolTipText = "A foldable's hinge, turned as a hand turns it"
+            add(
+              javax.swing.JMenuItem("Open flat").apply {
+                accelerator = shortcut(KeyEvent.VK_U)
+                addActionListener { input.fold("open") }
+              },
+            )
+            add(
+              javax.swing.JMenuItem("Half open").apply {
+                accelerator = shortcut(KeyEvent.VK_H)
+                addActionListener { input.fold("half") }
+              },
+            )
+            add(
+              javax.swing.JMenuItem("Close").apply {
+                accelerator = shortcut(KeyEvent.VK_F)
+                addActionListener { input.fold("close") }
+              },
+            )
           },
         )
       }
@@ -601,10 +678,18 @@ internal class DesktopWindow(
       }
     } else {
       view3d.stop()
-      // In 3D the window and the device were sized apart: the device takes the window's size again.
-      val size = panel.size
-      if (resizesDevice && size.width > 0 && size.height > 0) {
-        input.resize(size.width, size.height, dpi)
+      val frame = frameSize
+      if (foldable && frame != null) {
+        // A foldable's screen may have changed while in 3D: the window takes its size now.
+        frameSize = null
+        followFrame(frame.width, frame.height)
+      } else {
+        // In 3D the window and the device were sized apart: the device takes the window's size
+        // again.
+        val size = panel.size
+        if (resizesDevice && size.width > 0 && size.height > 0) {
+          input.resize(size.width, size.height, dpi)
+        }
       }
       done(false)
     }
@@ -625,6 +710,8 @@ internal class DesktopWindow(
           continue
         }
         idle = 0
+        val (w, h) = next.image.width to next.image.height
+        SwingUtilities.invokeLater { followFrame(w, h) }
         recording?.frame(next.image)
         synchronized(lock) {
           pending?.let { spare.addLast(it.image) }

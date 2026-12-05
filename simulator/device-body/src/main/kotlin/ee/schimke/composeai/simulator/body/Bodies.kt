@@ -152,6 +152,42 @@ object Bodies {
   }
 
   /**
+   * A book-style foldable built round its two screens: the inner one ([innerPx], unfolded, in its
+   * natural orientation) on the front across both panels, the cover one ([outerPx]) on the back of
+   * panel 0, both at [dpi]. The simulator's `foldable` device, whose screens no published row has.
+   */
+  fun foldable(innerPx: Pair<Int, Int>, outerPx: Pair<Int, Int>, dpi: Int): Body {
+    val ppi = if (dpi > 0) dpi.toFloat() else 160f
+    val (w, h) = innerPx
+    val shape = Table.referenceShape(Platform.ANDROID, FormFactor.FOLDABLE)
+    val id =
+      Table.genericId(
+        Platform.ANDROID,
+        FormFactor.FOLDABLE,
+        w,
+        h,
+        ppi,
+        shape,
+        outerPx,
+        Table.HingeSpec(),
+      )
+    synchronized(generics) {
+      return generics.getOrPut(id) {
+        Table.generic(
+          Platform.ANDROID,
+          FormFactor.FOLDABLE,
+          w,
+          h,
+          ppi,
+          shape,
+          outerPx,
+          Table.HingeSpec(),
+        )
+      }
+    }
+  }
+
+  /**
    * The row of [formFactor] showing a [w] by [h] screen: exact first, then within the tolerance.
    */
   private fun row(w: Int, h: Int, formFactor: FormFactor, round: Boolean): Body? {

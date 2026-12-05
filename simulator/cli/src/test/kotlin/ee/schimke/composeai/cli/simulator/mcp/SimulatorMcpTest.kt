@@ -1620,6 +1620,7 @@ class SimulatorMcpTest {
         "device",
         "rotate",
         "posture",
+        "fold",
         "fontScale",
         "displays",
         "split",
@@ -1627,7 +1628,7 @@ class SimulatorMcpTest {
         "touch",
         "snapshotData",
       )
-    assertThat(properties.keys).containsAtLeast("lng", "until", "quietMs", "display")
+    assertThat(properties.keys).containsAtLeast("lng", "until", "quietMs", "display", "angle")
 
     val screenshot = mcp.toolDefs().single { it.name == SimulatorMcp.SCREENSHOT }
     val shotProps = screenshot.inputSchema.jsonObject["properties"]!!.jsonObject
