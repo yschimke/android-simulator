@@ -79,14 +79,15 @@ dependencies {
 
   implementation(libs.kotlinx.serialization.json)
   implementation(libs.kotlinx.coroutines.core)
-  // The desktop Controls window: control panels as Remote Compose documents, played by rc-players'
-  // CMP player in a Swing `ComposePanel`, with Skia for every OS the distribution runs on.
+  // The Compose Multiplatform desktop shell (device window, controls, logcat, desk clock, glasses,
+  // remote viewer) and Skia for Linux and macOS (Windows desktop support is deferred).
   implementation(project(":simulator-controls-player"))
+  implementation(libs.jetbrains.compose.desktop)
+  implementation(libs.jetbrains.compose.material3)
   runtimeOnly(libs.skiko.runtime.linux.x64)
   runtimeOnly(libs.skiko.runtime.linux.arm64)
   runtimeOnly(libs.skiko.runtime.macos.x64)
   runtimeOnly(libs.skiko.runtime.macos.arm64)
-  runtimeOnly(libs.skiko.runtime.windows.x64)
   // `android-simulator mcp serve`: the `simulator_*` MCP tools, over stdio.
   implementation(libs.mcp.kotlin.sdk.server)
   implementation(libs.ktor.client.core)
@@ -140,6 +141,21 @@ dependencies {
   testImplementation(kotlin("test"))
   testImplementation(libs.junit)
   testImplementation(libs.truth)
+}
+
+configurations.named("runtimeClasspath") {
+  resolutionStrategy.dependencySubstitution {
+    substitute(module("org.jetbrains.compose.runtime:runtime"))
+      .using(module("androidx.compose.runtime:runtime:1.13.0"))
+      .because(
+        "org.jetbrains.compose.runtime 1.13.0 is an empty shim whose jar filename collides with androidx.compose.runtime in distTar",
+      )
+    substitute(module("org.jetbrains.compose.runtime:runtime-saveable"))
+      .using(module("androidx.compose.runtime:runtime-saveable:1.13.0"))
+      .because(
+        "org.jetbrains.compose.runtime 1.13.0 is an empty shim whose jar filename collides with androidx.compose.runtime in distTar",
+      )
+  }
 }
 
 @CacheableTask

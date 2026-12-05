@@ -8,9 +8,9 @@ import ee.schimke.composeai.simulator.body.Display
 import ee.schimke.composeai.simulator.body.FormFactor
 import ee.schimke.composeai.simulator.body.Orbit
 import java.awt.Color
+import java.awt.Dimension
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
-import javax.swing.JComponent
 import javax.swing.SwingUtilities
 import kotlin.math.max
 import kotlin.math.min
@@ -19,9 +19,9 @@ import kotlin.math.roundToInt
 /**
  * The desktop window's 3D view: the device's body in perspective ([DeviceScene]), with the app's
  * live frame on its screen, drawn by Filament ([FilamentDeviceView]) on a thread of its own and
- * shown by [panel] in place of the flat frame. Dragging beside the body orbits it, the wheel there
- * zooms, and a press on the drawn screen is cast back onto the device ([devicePoint]), so the app
- * stays usable at any angle.
+ * shown by the Compose canvas in place of the flat frame. Dragging beside the body orbits it, the
+ * wheel there zooms, and a press on the drawn screen is cast back onto the device ([devicePoint]),
+ * so the app stays usable at any angle.
  *
  * The body is the table's for the frame's size when the table has one ([Bodies.forScreen]), or one
  * built round the screen; it follows the frame when the device rotates or resizes. A foldable
@@ -30,7 +30,9 @@ import kotlin.math.roundToInt
  * the view turns round to its cover screen, on the back.
  */
 internal class DeviceView3D(
-  private val panel: JComponent,
+  private val panelSize: () -> Dimension,
+  private val onRedraw: () -> Unit,
+  private val background: () -> Color = { Color.WHITE },
   /** Host pixels per window point. */
   private val scale: () -> Double,
   /**
@@ -125,7 +127,7 @@ internal class DeviceView3D(
       generation++
       signal.notifyAll()
     }
-    panel.repaint()
+    onRedraw()
   }
 
   private fun current(run: Int) = on && synchronized(signal) { run == generation }
@@ -216,8 +218,9 @@ internal class DeviceView3D(
         }
       if (!mine || !current(run)) break
       val s = renderScale()
-      val width = (panel.width * s).roundToInt()
-      val height = (panel.height * s).roundToInt()
+      val size = panelSize()
+      val width = (size.width * s).roundToInt()
+      val height = (size.height * s).roundToInt()
       if (width <= 0 || height <= 0) continue
       val current = frame(::copyOf)
       val screen = current?.first
@@ -252,7 +255,7 @@ internal class DeviceView3D(
           current?.second ?: -1L,
           width,
           height,
-          panel.background ?: Color.WHITE,
+          background(),
         )
       }
         .getOrElse {
@@ -264,7 +267,7 @@ internal class DeviceView3D(
         }
       if (!current(run)) break
       drawn = Drawn(scene, picture, frameW, frameH)
-      panel.repaint()
+      onRedraw()
       // While the hinge turns, the next picture is wanted at once.
       if (folding != null && folding.turning(now)) request()
     }

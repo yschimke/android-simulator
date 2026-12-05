@@ -1,9 +1,9 @@
 name: Desktop installers
 
 # The CLI as desktop installers, built by jpackage on each OS with a Java 21 runtime of its own
-# (`:simulator-cli:packageInstaller`): a .deb on Linux, an .msi on Windows, and a .dmg for Apple
-# silicon Macs. There is no Intel Mac installer: Intel Macs are not supported. Each is staged as
-# android-simulator-<version>-<platform>.<ext> beside a SHA256SUMS-<platform>
+# (`:simulator-cli:packageInstaller`): a .deb on Linux and a .dmg for Apple silicon Macs.
+# Intel Macs and Windows desktop installers are not built (Windows support is deferred). Each is
+# staged as android-simulator-<version>-<platform>.<ext> beside a SHA256SUMS-<platform>
 # (scripts/stage-desktop-installer.py).
 #
 # release.yml calls this with the release tag and `upload: true`, which attaches them to the draft
@@ -46,9 +46,6 @@ jobs:
           - os: ubuntu-latest
             platform: linux-x64
             format: deb
-          - os: windows-latest
-            platform: windows-x64
-            format: msi
           - os: macos-15
             platform: macos-arm64
             format: dmg

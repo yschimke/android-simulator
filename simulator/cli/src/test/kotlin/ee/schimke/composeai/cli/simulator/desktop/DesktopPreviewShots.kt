@@ -9,7 +9,6 @@ import ee.schimke.composeai.simulator.body.Orbit
 import ee.schimke.composeai.simulator.body.Screen
 import java.awt.BasicStroke
 import java.awt.Color
-import java.awt.Component
 import java.awt.Font
 import java.awt.GraphicsEnvironment
 import java.awt.RenderingHints
@@ -24,7 +23,6 @@ import java.nio.channels.FileChannel
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import javax.swing.JDialog
-import javax.swing.RootPaneContainer
 import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlinx.serialization.json.JsonObject
@@ -292,24 +290,7 @@ class DesktopPreviewShots {
 
   /** [window]'s contents, without the host's decorations, as a PNG. */
   private fun paint(window: Window, file: File) {
-    var image: BufferedImage? = null
-    SwingUtilities.invokeAndWait {
-      val root: Component = (window as RootPaneContainer).rootPane
-      root.validate()
-      image =
-        BufferedImage(root.width * SCALE, root.height * SCALE, BufferedImage.TYPE_INT_RGB).also {
-          val g = it.createGraphics()
-          // Twice the window's size, as a high-density screen draws it, for a sharp review.
-          g.scale(SCALE.toDouble(), SCALE.toDouble())
-          g.setRenderingHint(
-            RenderingHints.KEY_INTERPOLATION,
-            RenderingHints.VALUE_INTERPOLATION_BILINEAR,
-          )
-          root.paint(g)
-          g.dispose()
-        }
-    }
-    ImageIO.write(image!!, "png", file)
+    ImageIO.write(captureComposeWindow(window, SCALE), "png", file)
   }
 
   private fun awaitPainted(timeoutMs: Long = 15_000, condition: () -> Boolean) {
@@ -318,7 +299,8 @@ class DesktopPreviewShots {
       check(System.currentTimeMillis() < deadline) { "never painted" }
       Thread.sleep(50)
     }
-    // Whatever the last frame queued on the EDT, done.
+    // Let Compose/Skiko flush the updated state to the SkiaLayer framebuffer.
+    Thread.sleep(100)
     SwingUtilities.invokeAndWait {}
   }
 
