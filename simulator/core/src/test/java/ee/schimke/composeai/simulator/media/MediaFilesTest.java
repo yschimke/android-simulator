@@ -188,6 +188,27 @@ public class MediaFilesTest {
   }
 
   @Test
+  public void avcAndHevcSamplesGetStartCodesInPlaceOfTheirLengths() throws Exception {
+    // clip-1s.mkv's avcC says 4-byte lengths: the first frame's become start codes.
+    MediaFiles.Track video = MediaFiles.read(fixture("clip-1s.mkv")).get(0);
+    assertEquals(4, video.nalLengthSize);
+    MediaFiles.Sample first = video.samples.get(0);
+    byte[] raw = Arrays.copyOfRange(Files.readAllBytes(fixture("clip-1s.mkv")), (int) first.offset(), (int) first.offset() + first.size());
+    byte[] annexB = MediaFiles.toAnnexB(raw, 4);
+    assertEquals(raw.length, annexB.length);
+    assertArrayEquals(new byte[] {0, 0, 0, 1}, Arrays.copyOf(annexB, 4));
+    // 2-byte lengths grow by two bytes a unit.
+    assertArrayEquals(
+        new byte[] {0, 0, 0, 1, 0x65, 0x11, 0, 0, 0, 1, 0x41},
+        MediaFiles.toAnnexB(new byte[] {0, 2, 0x65, 0x11, 0, 1, 0x41}, 2));
+    // Lengths that run past the sample: left as they are.
+    byte[] broken = {0, 9, 0x65};
+    assertArrayEquals(broken, MediaFiles.toAnnexB(broken, 2));
+    // Audio tracks are served as they are.
+    assertEquals(0, MediaFiles.read(fixture("clip-1s.mkv")).get(1).nalLengthSize);
+  }
+
+  @Test
   public void matroskaHevcHasItsParameterSetsBehindStartCodes() throws Exception {
     // As Android's extractor gives the hvcC record: every NAL unit of its arrays in csd-0.
     MediaFiles.Track video = MediaFiles.read(fixture("hevc-64.mkv")).get(0);

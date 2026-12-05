@@ -80,6 +80,7 @@ final class Matroska {
     final List<MediaFiles.Sample> samples = new ArrayList<>();
     long defaultDurationNs;
     boolean encoded;
+    int nalLengthSize;
   }
 
   private Matroska(Reader in) {
@@ -121,6 +122,7 @@ final class Matroska {
       }
       if (durationUs > 0) track.format.put("durationUs", durationUs);
       track.samples.addAll(entry.samples);
+      track.nalLengthSize = entry.nalLengthSize;
       tracks.add(track);
     }
     return tracks.isEmpty() ? null : tracks;
@@ -211,6 +213,12 @@ final class Matroska {
       entry.format.put("frame-rate", (int) Math.round(1e9 / entry.defaultDurationNs));
     }
     codecConfig(mime, codecPrivate, entry.format);
+    // Frames as the avcC or hvcC record says: NAL units behind lengths of this many bytes, which
+    // the extractor turns into start codes (only where the record was read: csd-0 isn't it).
+    if (codecPrivate != null && entry.format.get("csd-0") != codecPrivate) {
+      if (mime.equals("video/avc")) entry.nalLengthSize = (codecPrivate[4] & 3) + 1;
+      else if (mime.equals("video/hevc")) entry.nalLengthSize = (codecPrivate[21] & 3) + 1;
+    }
     if (mime.equals("audio/opus") && entry.format.containsKey("csd-0")) {
       // Android's Opus config: csd-1 the codec delay and csd-2 the seek preroll, in nanoseconds
       // as native-order 64-bit integers.
