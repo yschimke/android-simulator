@@ -157,9 +157,11 @@ public class SimulatorShadowMediaPlayer extends ShadowMediaPlayer {
   protected void setDataSource(java.io.FileDescriptor fd, long offset, long length)
       throws IOException {
     if (fd != null && fd.valid() && length > 0 && length <= Integer.MAX_VALUE) {
-      try (java.io.FileInputStream in = new java.io.FileInputStream(fd)) {
+      // Positional reads through a stream that is never closed: the descriptor is the app's, which
+      // may read other slices from it, and closing a stream over it would close it.
+      java.nio.channels.FileChannel channel = new java.io.FileInputStream(fd).getChannel();
+      try {
         java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate((int) length);
-        java.nio.channels.FileChannel channel = in.getChannel();
         while (bytes.hasRemaining() && channel.read(bytes, offset + bytes.position()) > 0) {}
         if (bindMemory(bytes.array())) return;
       } catch (IOException | RuntimeException ignored) {
