@@ -155,7 +155,9 @@ final class MainThreadWatch {
   private Thread watchdog;
 
   // The current run of samples in app code: only the watchdog thread touches these.
-  private long runStart = -1;
+  private long runMs = -1;
+  private long lastAt;
+  private boolean lastWasApp;
   private StackTraceElement runFrame;
   private boolean runReported;
   private StackTraceElement lastBlocking;
@@ -181,7 +183,7 @@ final class MainThreadWatch {
                 if (findings == null
                     || !(findings.on("anr.main-stall")
                         || findings.on("anr.main-thread-blocking"))) {
-                  runStart = -1;
+                  runMs = -1;
                   lastBlocking = null;
                   continue;
                 }
@@ -194,24 +196,32 @@ final class MainThreadWatch {
   }
 
   /**
-   * Judges one sample taken at [nowMs]. A run of samples in app code (class loading in between
-   * neither breaks nor lengthens it) that lasts {@link #STALL_MS} is a stall, reported while it
-   * goes on, as an ANR is; the same blocking call in two samples running is a blocking finding.
+   * Judges one sample taken at [nowMs]. A run of samples in app code that adds up to {@link
+   * #STALL_MS} is a stall, reported while it goes on, as an ANR is; the same blocking call in two
+   * samples running is a blocking finding. Class loading neither breaks a run nor adds to it: only
+   * the time from one app sample to the next counts, and a sample's interval after loading.
    */
   void sample(StackTraceElement[] stack, Thread.State state, long nowMs) {
     Verdict verdict = classify(stack, state, appPrefixes);
-    if (verdict.kind == Kind.LOADING) return;
+    if (verdict.kind == Kind.LOADING) {
+      lastWasApp = false;
+      return;
+    }
     if (verdict.kind == Kind.OTHER) {
-      runStart = -1;
+      runMs = -1;
       lastBlocking = null;
       return;
     }
-    if (runStart < 0) {
-      runStart = nowMs;
+    if (runMs < 0) {
+      runMs = SAMPLE_EVERY_MS;
       runFrame = verdict.appFrame;
       runReported = false;
+    } else {
+      runMs += lastWasApp ? nowMs - lastAt : SAMPLE_EVERY_MS;
     }
-    long held = nowMs - runStart + SAMPLE_EVERY_MS;
+    lastAt = nowMs;
+    lastWasApp = true;
+    long held = runMs;
     if (!runReported && held >= STALL_MS) {
       runReported = true;
       Findings.report(

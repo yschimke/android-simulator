@@ -161,9 +161,10 @@ final class FindingWatch {
     if (activity == null || activity.getWindow() == null) return;
     View decor = activity.getWindow().getDecorView();
     if (decor == null || !decor.isShown()) return;
-    Hierarchy.Node root = new Hierarchy().root(decor);
-    if (root == null) return;
-    FindingScan.Node node = convert(root);
+    // The activity's window and its dialogs and popups, top-most last.
+    List<FindingScan.Node> windows = new ArrayList<>();
+    for (Hierarchy.Node root : new Hierarchy().windowsOf(decor)) windows.add(convert(root));
+    if (windows.isEmpty()) return;
     DisplayMetrics metrics = app.getResources().getDisplayMetrics();
     FindingScan.Screen screen =
         new FindingScan.Screen(metrics.widthPixels, metrics.heightPixels, metrics.density);
@@ -182,7 +183,7 @@ final class FindingWatch {
     // pixels count when a rule reads them (a colour can change with the tree as it was).
     int signature =
         java.util.Objects.hash(
-            signature(node),
+            signature(windows),
             findings.enabledIds(),
             screen.width,
             screen.height,
@@ -197,8 +198,6 @@ final class FindingWatch {
     }
     lastSignature = signature;
     try {
-      List<FindingScan.Node> windows = new ArrayList<>();
-      windows.add(node);
       for (FindingScan.Hit hit : FindingScan.scan(windows, screen, findings::on, pixels)) {
         findings.add(hit.id, hit.subject, hit.summary, hit.confidence, hit.evidence);
       }
@@ -247,6 +246,12 @@ final class FindingWatch {
     node.flags.addAll(from.flags);
     for (Hierarchy.Node child : from.children) node.add(convert(child));
     return node;
+  }
+
+  private static int signature(List<FindingScan.Node> windows) {
+    int hash = 1;
+    for (FindingScan.Node window : windows) hash = hash * 31 + signature(window);
+    return hash;
   }
 
   private static int signature(FindingScan.Node node) {

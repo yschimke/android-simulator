@@ -85,12 +85,33 @@ final class Hierarchy {
     return SystemWork.run(() -> walk(hiddenWindowTokens, displayId));
   }
 
-  /** Snapshots one window's views from [root] ({@link SystemWork}); null when it isn't shown. */
-  Node root(View root) {
+  /**
+   * Snapshots an activity's windows ({@link SystemWork}), top-most last: [decor]'s and those shown
+   * on its behalf, its dialogs and popups, which carry its window token. Not the simulator's own
+   * windows (its status and navigation bars), which have tokens of their own.
+   */
+  List<Node> windowsOf(View decor) {
     return SystemWork.run(
         () -> {
           count = 0;
-          return view(root, 0);
+          List<Node> windows = new ArrayList<>();
+          Object token = decor.getApplicationWindowToken();
+          for (View root : WindowInspector.getGlobalWindowViews()) {
+            if (!root.isShown()) continue;
+            boolean own =
+                root == decor || (token != null && token == root.getApplicationWindowToken());
+            if (!own && root.getLayoutParams() instanceof android.view.WindowManager.LayoutParams) {
+              own =
+                  token != null
+                      && token
+                          == ((android.view.WindowManager.LayoutParams) root.getLayoutParams())
+                              .token;
+            }
+            if (!own) continue;
+            Node node = view(root, 0);
+            if (node != null) windows.add(node);
+          }
+          return windows;
         });
   }
 

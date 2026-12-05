@@ -195,6 +195,18 @@ public class MainThreadWatchTest {
   }
 
   @Test
+  public void secondsSpentLoadingClassesDoNotCountTowardAStall() throws Exception {
+    List<JSONObject> found = installFindings();
+    MainThreadWatch watch = new MainThreadWatch(Thread.currentThread(), "com.example.notes");
+    // Half a second of app code, five seconds instrumenting a class, half a second more.
+    long t = 0;
+    for (; t < 500; t += 50) watch.sample(SAVING, Thread.State.RUNNABLE, t);
+    for (; t < 5_500; t += 50) watch.sample(LOADING, Thread.State.RUNNABLE, t);
+    for (; t < 6_000; t += 50) watch.sample(SAVING, Thread.State.RUNNABLE, t);
+    assertTrue(found.toString(), found.isEmpty());
+  }
+
+  @Test
   public void aBlockingCallMustBeSeenTwiceRunning() throws Exception {
     List<JSONObject> found = installFindings();
     MainThreadWatch watch = new MainThreadWatch(Thread.currentThread(), "com.example.notes");

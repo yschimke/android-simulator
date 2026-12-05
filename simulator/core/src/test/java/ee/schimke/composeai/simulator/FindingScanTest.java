@@ -8,6 +8,7 @@ import ee.schimke.composeai.simulator.FindingScan.Node;
 import ee.schimke.composeai.simulator.FindingScan.Screen;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.Test;
 
@@ -230,6 +231,32 @@ public class FindingScanTest {
     assertEquals(1, hits.size());
     assertTrue(
         hits.get(0).summary, hits.get(0).summary.startsWith("\"Faint\" has a contrast of 1.9"));
+  }
+
+  @Test
+  public void aDialogIsJudgedButNotAsOverlappingWhatItCovers() {
+    Node activity =
+        new Node("DecorView", 0, 0, 1080, 2400)
+            .add(new Node("Text", 100, 1000, 900, 1100).text("Faint behind the dialog"));
+    Node dialog =
+        new Node("DecorView", 90, 900, 990, 1300)
+            .add(new Node("Text", 120, 1000, 960, 1100).text("Delete this note?"))
+            .add(new Node("ImageButton", 120, 1150, 170, 1200).flag("clickable"));
+    List<Node> windows = List.of(activity, dialog);
+    // The dialog's own controls are judged, the dialog's text over the activity's is not an
+    // overlap.
+    List<Hit> hits =
+        FindingScan.scan(
+            windows, phone(), Set.of("text.overlap", "a11y.missing-label")::contains, null);
+    assertEquals(
+        List.of("a11y.missing-label"), hits.stream().map(h -> h.id).collect(Collectors.toList()));
+    // Only the top window's pixels are judged: under it, the activity is dimmed.
+    List<Hit> contrast =
+        FindingScan.scan(
+            windows, phone(), "a11y.contrast"::equals, n -> text(0xffffffff, 0xffeeeeee));
+    assertEquals(
+        List.of("Text|Delete this note?"),
+        contrast.stream().map(h -> h.subject).collect(Collectors.toList()));
   }
 
   /** 10 x 10 pixels of [background] with a 3-pixel-high bar of [foreground], as a line of text. */

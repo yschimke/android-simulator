@@ -36,6 +36,9 @@ final class FindingScan {
     final List<Node> children = new ArrayList<>();
     Node parent;
 
+    /** Which of the scanned windows it is in, bottom-most 0. */
+    int window;
+
     Node(String cls, int left, int top, int right, int bottom) {
       this.cls = cls;
       this.left = left;
@@ -157,19 +160,28 @@ final class FindingScan {
   static final float STRETCHED_TEXT_DP = 720f;
   static final float STRETCHED_BUTTON_DP = 600f;
 
-  /** Every hit on [windows] of a rule [on] accepts. [pixels] may be null (no contrast check). */
+  /**
+   * Every hit on [windows] (top-most last) of a rule [on] accepts. [pixels] may be null (no
+   * contrast check). The pixel rules judge only the top-most window: under a dialog the screen is
+   * dimmed or covered, and its pixels are not the nodes'.
+   */
   static List<Hit> scan(List<Node> windows, Screen screen, Predicate<String> on, Pixels pixels) {
     List<Node> all = new ArrayList<>();
-    for (Node window : windows) collect(window, all);
+    for (int i = 0; i < windows.size(); i++) {
+      windows.get(i).window = i;
+      collect(windows.get(i), all);
+    }
+    List<Node> top = new ArrayList<>();
+    for (Node n : all) if (n.window == windows.size() - 1) top.add(n);
     List<Hit> hits = new ArrayList<>();
     if (on.test("a11y.touch-target")) touchTargets(all, screen, hits);
     if (on.test("a11y.missing-label")) missingLabels(all, screen, hits);
     if (on.test("text.overlap")) overlaps(all, screen, hits);
-    if (on.test("wear.round-clip") && screen.round) roundClip(all, screen, pixels, hits);
+    if (on.test("wear.round-clip") && screen.round) roundClip(top, screen, pixels, hits);
     if (on.test("e2e.under-system-bar")) systemBars(all, screen, hits);
     if (on.test("e2e.ime-covers-field")) ime(all, screen, hits);
     if (on.test("adaptive.stretched")) stretched(all, screen, hits);
-    if (on.test("a11y.contrast") && pixels != null) contrast(all, screen, pixels, hits);
+    if (on.test("a11y.contrast") && pixels != null) contrast(top, screen, pixels, hits);
     return hits;
   }
 
@@ -177,6 +189,7 @@ final class FindingScan {
     into.add(node);
     for (Node child : node.children) {
       child.parent = node;
+      child.window = node.window;
       collect(child, into);
     }
   }
@@ -278,7 +291,7 @@ final class FindingScan {
                   + " has no text or content description"
                   + (n.has("checked") || n.has("unchecked")
                       ? ": a toggle's label beside it must be merged into it (toggleable on the"
-                            + " row)"
+                          + " row)"
                       : ""),
               "high",
               evidence(n)));
@@ -292,6 +305,8 @@ final class FindingScan {
       for (int j = i + 1; j < texts.size(); j++) {
         Node a = texts.get(i);
         Node b = texts.get(j);
+        // A dialog's text over the activity's is the dialog covering it, not an overlap.
+        if (a.window != b.window) continue;
         if (a.descendantOf(b) || b.descendantOf(a) || a.text.equals(b.text)) continue;
         int w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
         int h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
