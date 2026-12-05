@@ -5,7 +5,8 @@ fuzz: it connects a peer, listens to what the app sends (the paths it messages, 
 puts, the capabilities it looks for), and answers with mutations of the same: messages on the paths
 the app uses and on near misses, data items with fields missing, of the wrong type, empty, huge or
 nested, requests left unanswered until they time out, the peer leaving mid-request and coming back
-with other capabilities. It stops at the first app error and prints the frames that led to it.
+with other capabilities. Now and then it taps something on screen too, since many apps only send
+once a person does something, and what they send then is what it learns the paths from. It stops at the first app error and prints the frames that led to it.
 
     python3 examples/datalayer_fuzz.py wear-debug.apk --rounds 300 --seed 3
 """
@@ -17,7 +18,7 @@ import base64
 import json
 import random
 
-from _proto import Simulator, SimulatorError
+from _proto import Simulator, SimulatorError, clickables, label_of
 
 SEED_PATHS = ["/start", "/sync", "/data", "/config", "/ping"]
 SEED_CAPABILITIES = ["phone_app", "wear_app", "verify_remote_app"]
@@ -100,6 +101,16 @@ def main() -> None:
             if rng.random() < 0.3:
                 path = near_miss(rng, path)
             roll = rng.random()
+            if roll < 0.1:
+                labels = [label_of(n) for n in clickables(sim)]
+                if labels:
+                    label = rng.choice(labels)
+                    try:
+                        sim.tap(label)
+                    except SimulatorError:
+                        pass
+                    sent.append({"tap": label})
+                    continue
             if pending and roll < 0.2:
                 frame = {"action": "reply", "requestId": pending.pop(0), **payload(rng, maps)}
                 if rng.random() < 0.3:
