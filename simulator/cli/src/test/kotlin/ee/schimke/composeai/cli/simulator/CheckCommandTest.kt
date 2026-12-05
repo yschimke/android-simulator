@@ -25,4 +25,18 @@ class CheckCommandTest {
     assertEquals(listOf("app.apk", "--state", "pool.yaml"), rest)
     assertEquals("app.apk", firstSimulatorPositional(rest))
   }
+
+  @Test
+  fun localizationIsOptInUnlessLocalesOrOnlyLocalizationIsGiven() {
+    assertEquals(emptyList(), CheckCommand.resolveLocales(null, null))
+    assertEquals(emptyList(), CheckCommand.resolveLocales(null, setOf("firstFrame")))
+    assertEquals(
+      ee.schimke.composeai.simulator.testing.CommonChecks.DEFAULT_LOCALES,
+      CheckCommand.resolveLocales(null, setOf("localization")),
+    )
+    assertEquals(
+      listOf("en-XA", "de-DE"),
+      CheckCommand.resolveLocales("en-XA, de-DE", null),
+    )
+  }
 }

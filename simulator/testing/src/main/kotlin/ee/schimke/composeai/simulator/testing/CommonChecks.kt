@@ -392,7 +392,9 @@ public class CommonChecks(
    * missing translations, and hard-coded strings.
    */
   private fun localization(): String {
-    if (locales.isEmpty()) return "${SKIP}no locales configured"
+    if (locales.isEmpty()) {
+      return "${SKIP}no locales configured: pass --locales (or --only localization)"
+    }
     val baseline =
       runCatching { sim.command("localization") }.getOrNull()
         ?: return "${SKIP}this simulator has no localization command"
