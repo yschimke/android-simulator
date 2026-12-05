@@ -35,6 +35,8 @@ final class Matroska {
   private static final int CODEC_PRIVATE = 0x63A2;
   private static final int DEFAULT_DURATION = 0x23E383;
   private static final int CONTENT_ENCODINGS = 0x6D80;
+  private static final int CODEC_DELAY = 0x56AA;
+  private static final int SEEK_PRE_ROLL = 0x56BB;
   private static final int VIDEO = 0xE0;
   private static final int PIXEL_WIDTH = 0xB0;
   private static final int PIXEL_HEIGHT = 0xBA;
@@ -42,6 +44,7 @@ final class Matroska {
   private static final int TRANSFER_CHARACTERISTICS = 0x55BA;
   private static final int AUDIO = 0xE1;
   private static final int SAMPLING_FREQUENCY = 0xB5;
+  private static final int OUTPUT_SAMPLING_FREQUENCY = 0x78B5;
   private static final int CHANNELS = 0x9F;
   private static final int BIT_DEPTH = 0x6264;
   private static final int CLUSTER = 0x1F43B675;
@@ -170,6 +173,8 @@ final class Matroska {
     int type = 0;
     String codec = null;
     byte[] codecPrivate = null;
+    long codecDelayNs = 0;
+    long seekPreRollNs = 0;
     Entry entry = new Entry();
     Map<String, Object> media = new LinkedHashMap<>();
     while (in.position() < end) {
@@ -183,6 +188,8 @@ final class Matroska {
         case CODEC_PRIVATE -> codecPrivate = in.bytes((int) size);
         case DEFAULT_DURATION -> entry.defaultDurationNs = readUnsigned(size);
         case CONTENT_ENCODINGS -> entry.encoded = true;
+        case CODEC_DELAY -> codecDelayNs = readUnsigned(size);
+        case SEEK_PRE_ROLL -> seekPreRollNs = readUnsigned(size);
         case VIDEO -> video(next, media);
         case AUDIO -> audio(next, media);
         default -> {}
@@ -204,6 +211,12 @@ final class Matroska {
       entry.format.put("frame-rate", (int) Math.round(1e9 / entry.defaultDurationNs));
     }
     codecConfig(mime, codecPrivate, entry.format);
+    if (mime.equals("audio/opus") && entry.format.containsKey("csd-0")) {
+      // Android's Opus config: csd-1 the codec delay and csd-2 the seek preroll, in nanoseconds
+      // as native-order 64-bit integers.
+      entry.format.put("csd-1", nativeLong(codecDelayNs));
+      entry.format.put("csd-2", nativeLong(seekPreRollNs));
+    }
     entries.put(number, entry);
   }
 
@@ -237,16 +250,19 @@ final class Matroska {
   private void audio(long end, Map<String, Object> format) throws IOException {
     int channels = 1;
     double sampleRate = 8000;
+    double outputRate = 0;
     while (in.position() < end) {
       int id = readId();
       long size = readSize();
       long next = in.position() + size;
       if (id == SAMPLING_FREQUENCY) sampleRate = readFloat(size);
+      // SBR's real rate, where the core's is half of it.
+      else if (id == OUTPUT_SAMPLING_FREQUENCY) outputRate = readFloat(size);
       else if (id == CHANNELS) channels = (int) readUnsigned(size);
       else if (id == BIT_DEPTH) format.put("bits-per-sample", (int) readUnsigned(size));
       in.seek(next);
     }
-    format.put("sample-rate", (int) Math.round(sampleRate));
+    format.put("sample-rate", (int) Math.round(outputRate > 0 ? outputRate : sampleRate));
     format.put("channel-count", channels);
   }
 
@@ -306,6 +322,10 @@ final class Matroska {
       }
       default -> format.put("csd-0", priv);
     }
+  }
+
+  private static byte[] nativeLong(long value) {
+    return ByteBuffer.allocate(8).order(java.nio.ByteOrder.nativeOrder()).putLong(value).array();
   }
 
   private static final byte[] START_CODE = {0, 0, 0, 1};

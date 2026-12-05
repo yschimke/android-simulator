@@ -214,6 +214,9 @@ public class MediaFilesTest {
     assertEquals(1, track.format.get("channel-count"));
     assertEquals(1_008_000L, track.format.get("durationUs"));
     assertEquals("OpusHead", new String((byte[]) track.format.get("csd-0"), 0, 8));
+    // CodecDelay and SeekPreRoll, as native-order nanoseconds.
+    assertEquals(6_500_000L, nativeLong(track.format.get("csd-1")));
+    assertEquals(80_000_000L, nativeLong(track.format.get("csd-2")));
     // ffprobe: 51 packets, the first 300 bytes.
     assertEquals(51, track.samples.size());
     assertEquals(300, track.samples.get(0).size());
@@ -289,7 +292,13 @@ public class MediaFilesTest {
             element(0xD7, 1),
             element(0x83, 2),
             element(0x86, "A_PCM/INT/LIT".getBytes()),
-            element(0xE1, element(0x9F, 2), element(0x6264, 24)));
+            element(
+                0xE1,
+                element(0x9F, 2),
+                element(0x6264, 24),
+                // As SBR writes them: the core's rate, then the real one.
+                element(0xB5, java.nio.ByteBuffer.allocate(4).putFloat(24_000f).array()),
+                element(0x78B5, java.nio.ByteBuffer.allocate(4).putFloat(48_000f).array())));
     byte[] laced = concat(new byte[] {(byte) 0x81, 0, 0, 0x04, 2}, fill(3 * 6));
     byte[] group = element(0xA0, element(0xA1, laced), element(0x9B, 60));
     byte[] file =
@@ -303,6 +312,7 @@ public class MediaFilesTest {
     MediaFiles.Track pcm = MediaFiles.read(mka.toPath()).get(0);
     assertEquals("audio/raw", pcm.mime());
     assertEquals(21, pcm.format.get("pcm-encoding")); // AudioFormat.ENCODING_PCM_24BIT_PACKED
+    assertEquals(48_000, pcm.format.get("sample-rate"));
     List<Long> times = new java.util.ArrayList<>();
     for (MediaFiles.Sample sample : pcm.samples) times.add(sample.timeUs());
     assertEquals(List.of(0L, 20_000L, 40_000L), times);
@@ -351,6 +361,10 @@ public class MediaFilesTest {
       at += part.length;
     }
     return out;
+  }
+
+  private static long nativeLong(Object csd) {
+    return java.nio.ByteBuffer.wrap((byte[]) csd).order(java.nio.ByteOrder.nativeOrder()).getLong();
   }
 
   private static Path fixture(String name) throws URISyntaxException {
