@@ -80,4 +80,24 @@ public class FormFactorLaunchTest {
     System.setProperty(FormFactor.PROPERTY, "tv");
     assertEquals("com.example.MainActivity", ApkAppLoader.firstActivity(app).name);
   }
+
+  @Test
+  public void questLaunchPrefersOculusVrCategoryOverPhoneLauncher() {
+    registerActivity("com.example.PhoneActivity", Intent.CATEGORY_LAUNCHER);
+    registerActivity("com.example.QuestActivity", "com.oculus.intent.category.VR");
+
+    System.setProperty(FormFactor.PROPERTY, "phone");
+    assertEquals("com.example.PhoneActivity", ApkAppLoader.firstActivity(app).name);
+
+    System.setProperty(FormFactor.PROPERTY, "quest");
+    assertEquals("com.example.QuestActivity", ApkAppLoader.firstActivity(app).name);
+  }
+
+  @Test
+  public void questLaunchStartsVrOnlyActivity() {
+    registerActivity("com.example.QuestOnlyActivity", "com.oculus.intent.category.VR");
+
+    System.setProperty(FormFactor.PROPERTY, "quest");
+    assertEquals("com.example.QuestOnlyActivity", ApkAppLoader.firstActivity(app).name);
+  }
 }

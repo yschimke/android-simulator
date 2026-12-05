@@ -235,11 +235,13 @@ internal class VirtualDevice(
   fun properties(): Map<String, String> {
     val wear = config.formFactor == ApkFormFactor.WEAR
     val tv = config.formFactor == ApkFormFactor.TV
+    val quest = config.formFactor == ApkFormFactor.QUEST
     val abi = if (System.getProperty("os.arch").contains("aarch64")) "arm64-v8a" else "x86_64"
     val model =
       when {
         wear -> "Compose Preview Watch"
         tv -> "Compose Preview TV"
+        quest -> "Compose Preview Quest"
         else -> "Compose Preview Simulator"
       }
     val characteristics =

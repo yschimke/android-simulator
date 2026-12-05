@@ -206,6 +206,14 @@ internal class PackageInstaller(private val device: VirtualDevice) {
       add("android.hardware.screen.landscape")
       add(ApkFormFactor.LEANBACK_FEATURE)
       add("android.hardware.type.television")
+    } else if (device.config.formFactor == ApkFormFactor.XR) {
+      add("android.hardware.screen.landscape")
+      add("android.software.xr.api.spatial")
+      add("android.software.xr.api.openxr")
+    } else if (device.config.formFactor == ApkFormFactor.QUEST) {
+      add("android.hardware.screen.landscape")
+      add(ApkFormFactor.VR_HEADTRACKING_FEATURE)
+      add("oculus.hardware.standalone_vr")
     } else if (device.config.formFactor == ApkFormFactor.CAR) {
       add("android.hardware.screen.landscape")
       add(ApkFormFactor.AUTOMOTIVE_FEATURE)

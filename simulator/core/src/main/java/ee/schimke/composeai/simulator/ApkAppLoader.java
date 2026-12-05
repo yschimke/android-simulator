@@ -193,6 +193,14 @@ public final class ApkAppLoader implements Runnable {
       List<ResolveInfo> tvFound = application.getPackageManager().queryIntentActivities(leanback, 0);
       if (!tvFound.isEmpty()) return firstInManifestOrder(application, tvFound);
     }
+    if (FormFactor.current() == FormFactor.QUEST) {
+      Intent vr =
+          new Intent(Intent.ACTION_MAIN)
+              .addCategory("com.oculus.intent.category.VR")
+              .setPackage(application.getPackageName());
+      List<ResolveInfo> vrFound = application.getPackageManager().queryIntentActivities(vr, 0);
+      if (!vrFound.isEmpty()) return firstInManifestOrder(application, vrFound);
+    }
     // The app's own: a paired phone also has the simulator's Wear OS companion app installed.
     Intent launcher =
         new Intent(Intent.ACTION_MAIN)

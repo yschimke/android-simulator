@@ -101,6 +101,7 @@ internal class ApkLauncherInfo(
         ?: activities.firstOrNull {
           hasMainCategory(it, "android.intent.category.LEANBACK_LAUNCHER")
         }
+        ?: activities.firstOrNull { hasMainCategory(it, "com.oculus.intent.category.VR") }
     }
   }
 }

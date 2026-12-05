@@ -152,6 +152,10 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       shadow.setSystemFeature("android.hardware.xr.input.hand_tracking", true);
       shadow.setSystemFeature("android.hardware.xr.input.eye_tracking", true);
     }
+    if (FormFactor.current() == FormFactor.QUEST) {
+      shadow.setSystemFeature("android.hardware.vr.headtracking", true);
+      shadow.setSystemFeature("oculus.hardware.standalone_vr", true);
+    }
   }
 
   /**

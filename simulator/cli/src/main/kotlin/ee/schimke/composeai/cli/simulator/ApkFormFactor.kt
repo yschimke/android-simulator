@@ -28,6 +28,10 @@ import java.util.zip.ZipFile
  *   references Jetpack XR's spatial UI (`androidx.xr.compose`, `androidx.xr.scenecore`) alone is
  *   not enough: a phone app adds it for an optional spatial mode and runs on phones (Home Assistant
  *   RemoteCompose's does), where its tests expect a phone's status bar and keyboard.
+ * - **Quest**: a required `<uses-feature android:name="android.hardware.vr.headtracking">`, or an
+ *   activity with `com.oculus.intent.category.VR` and no phone-only `CATEGORY_LAUNCHER` activity. A
+ *   phone app that adds a separate Quest VR activity stays a phone; `--form-factor quest` starts
+ *   its VR activity.
  * - **Car**: a required `<uses-feature android:name="android.hardware.type.automotive">` (an
  *   Android Automotive OS app), or a Car App Library `CarAppService` in an APK with no launcher
  *   activity. A phone app that adds a `CarAppService` for Android Auto stays a phone;
@@ -68,6 +72,12 @@ internal enum class ApkFormFactor(
    * same configuration.
    */
   XR("xr", "w1024dp-h640dp-large-land-night-xhdpi"),
+
+  /**
+   * A Meta Quest Horizon OS 2D panel: 1024×640dp (2048×1280 px at xhdpi), `large`, landscape and
+   * `night`.
+   */
+  QUEST("quest", "w1024dp-h640dp-large-land-night-xhdpi"),
 
   /**
    * A car's centre display: the Android Automotive OS emulator's 1024×768 landscape panel at
@@ -138,7 +148,7 @@ internal enum class ApkFormFactor(
           return it
         }
       }
-      return decode(FileFacts.remember(apk, "form-factor-7") { encode(inspectNow(apk)) })
+      return decode(FileFacts.remember(apk, "form-factor-8") { encode(inspectNow(apk)) })
         ?: inspectNow(apk)
     }
 
@@ -239,6 +249,16 @@ internal enum class ApkFormFactor(
       if (singleLeanbackLauncher && (LEANBACK_FEATURE in signals.features || touchscreenOptional)) {
         return TV
       }
+      if (VR_HEADTRACKING_FEATURE in signals.requiredFeatures) return QUEST
+      val hasVrLauncher = activities.any { OCULUS_VR_CATEGORY in it.categories }
+      if (
+        hasVrLauncher &&
+          activities.none {
+            LAUNCHER_CATEGORY in it.categories && OCULUS_VR_CATEGORY !in it.categories
+          }
+      ) {
+        return QUEST
+      }
       if (signals.projectedActivities.isNotEmpty()) return GLIMMER
       // Required only: `required="false"` is Android XR's differentiated app, a phone app with an
       // optional spatial mode, which a phone installs and runs as a phone.
@@ -285,6 +305,8 @@ internal enum class ApkFormFactor(
     const val LEANBACK_FEATURE = "android.software.leanback"
     const val TOUCHSCREEN_FEATURE = "android.hardware.touchscreen"
     const val LEANBACK_LAUNCHER_CATEGORY = "android.intent.category.LEANBACK_LAUNCHER"
+    const val VR_HEADTRACKING_FEATURE = "android.hardware.vr.headtracking"
+    const val OCULUS_VR_CATEGORY = "com.oculus.intent.category.VR"
     const val XR_FEATURE_PREFIX = "android.software.xr.api."
     const val AUTOMOTIVE_FEATURE = "android.hardware.type.automotive"
     /** The Car App Library's `CarAppService` action, which a car's templates host binds. */

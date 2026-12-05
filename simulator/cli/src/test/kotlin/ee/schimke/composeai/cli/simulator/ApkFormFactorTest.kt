@@ -373,9 +373,85 @@ class ApkFormFactorTest {
   }
 
   @Test
+  fun `vr headtracking or oculus vr launcher detects quest without stealing hybrid phone apps`() {
+    val headtracking =
+      ManifestSignals.read(
+        manifest(Element("uses-feature", mapOf("name" to ApkFormFactor.VR_HEADTRACKING_FEATURE))),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(headtracking, emptySequence()))
+
+    val optionalHeadtracking =
+      ManifestSignals.read(
+        manifest(
+          Element(
+            "uses-feature",
+            mapOf("name" to ApkFormFactor.VR_HEADTRACKING_FEATURE, "required" to false),
+          ),
+        ),
+      )
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(optionalHeadtracking, emptySequence()))
+
+    val vrOnly =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "ee.schimke.terrazzo.quest.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.OCULUS_VR_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(vrOnly, emptySequence()))
+
+    val vrWithLauncher =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "ee.schimke.terrazzo.quest.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories =
+                listOf(ApkFormFactor.OCULUS_VR_CATEGORY, "android.intent.category.LAUNCHER"),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.classify(vrWithLauncher, emptySequence()))
+
+    val hybridPhoneAndQuest =
+      ManifestSignals(
+        components =
+          listOf(
+            ManifestSignals.Component(
+              "activity",
+              "com.example.MainActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf("android.intent.category.LAUNCHER"),
+            ),
+            ManifestSignals.Component(
+              "activity",
+              "com.example.QuestActivity",
+              actions = listOf("android.intent.action.MAIN"),
+              categories = listOf(ApkFormFactor.OCULUS_VR_CATEGORY),
+            ),
+          ),
+      )
+    assertEquals(ApkFormFactor.PHONE, ApkFormFactor.classify(hybridPhoneAndQuest, emptySequence()))
+
+    assertEquals("w1024dp-h640dp-large-land-night-xhdpi", ApkFormFactor.byId("quest")?.qualifiers)
+    assertEquals(
+      Triple(2048, 1280, 320),
+      AndroidSimulatorCommand.displayPixels(ApkFormFactor.QUEST.qualifiers),
+    )
+  }
+
+  @Test
   fun `form factors are named for the flag`() {
     assertEquals(ApkFormFactor.WEAR, ApkFormFactor.byId("Wear"))
     assertEquals(ApkFormFactor.TV, ApkFormFactor.byId("TV"))
+    assertEquals(ApkFormFactor.QUEST, ApkFormFactor.byId("Quest"))
     assertEquals(null, ApkFormFactor.byId("unknown"))
     assertEquals("w227dp-h227dp-round-watch-xhdpi", ApkFormFactor.WEAR.qualifiers)
   }

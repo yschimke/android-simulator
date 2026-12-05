@@ -1822,6 +1822,7 @@ class AndroidSimulatorCommand(
             when (formFactor) {
               ApkFormFactor.WEAR -> "Compose_Preview_Watch"
               ApkFormFactor.TV -> "Compose_Preview_TV"
+              ApkFormFactor.QUEST -> "Compose_Preview_Quest"
               else -> "Compose_Preview_Phone"
             },
           dir =
@@ -4009,11 +4010,12 @@ class AndroidSimulatorCommand(
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
                               (default by form factor; e.g. w411dp-h891dp-xxhdpi-night).
-        --form-factor <f>     phone | wear | tv | glimmer | xr | car; detected from the APK when absent.
+        --form-factor <f>     phone | wear | tv | glimmer | xr | quest | car; detected from the APK when absent.
                               phone ${ApkFormFactor.PHONE.qualifiers}, wear ${ApkFormFactor.WEAR.qualifiers}
                               (drawn round), tv ${ApkFormFactor.TV.qualifiers} (1080p Android TV),
                               glimmer ${ApkFormFactor.GLIMMER.qualifiers},
                               xr ${ApkFormFactor.XR.qualifiers} (a home-space panel),
+                              quest ${ApkFormFactor.QUEST.qualifiers} (a Horizon OS 2D panel),
                               car ${ApkFormFactor.CAR.qualifiers} (a Car App Library
                               app's templates, drawn by the simulator's car host).
         --device <preset>     Start as phone, foldable (open, with its fold), foldable-folded,

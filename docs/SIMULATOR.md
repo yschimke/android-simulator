@@ -540,7 +540,7 @@ compiles against gives it the real stub. `android.support`, `android.arch` and
 ## Form factors
 
 `launch` reads the APK's binary manifest and its dex for the device it was built for, and picks the
-display and the input that device has. `--form-factor phone|wear|tv|glimmer|xr|car` overrides the
+display and the input that device has. `--form-factor phone|wear|tv|glimmer|xr|quest|car` overrides the
 detection, `--qualifiers` the display.
 
 | Form factor | Detected by | Display | Input beyond touch |
@@ -550,6 +550,7 @@ detection, `--qualifiers` the display.
 | tv | a required `<uses-feature android:name="android.software.leanback">`, a `LEANBACK_LAUNCHER` activity with no `LAUNCHER`, or a single-launcher APK whose launcher carries `LEANBACK_LAUNCHER` alongside TV signals (`leanback`, `touchscreen required="false"`, or `androidx.tv` / `androidx.leanback` code) | `w960dp-h540dp-large-land-television-xhdpi-dpad`, 1080p Android TV (1920×1080 at 320 dpi) in the `television` UI mode | D-pad (`key`) |
 | glimmer | an activity whose `requiredDisplayCategory` is `xr_projected`, or code referencing `androidx.xr.glimmer` | `w450dp-h394dp-small-land-night-mdpi-finger-dpad`, the AI glasses emulator's projected display (450×394 at 160 dpi) | `touchpad` (the glasses' touchpad) |
 | xr | a required `<uses-feature android:name="android.software.xr.api.*">` (one with `required="false"`, or code referencing `androidx.xr.compose` / `androidx.xr.scenecore` alone, is a phone app's optional spatial mode, and stays a phone) | `w1024dp-h640dp-large-land-night-xhdpi`, the Android XR emulator's Home Space panel (2048×1280 at 320 dpi) | |
+| quest | a required `<uses-feature android:name="android.hardware.vr.headtracking">`, or a `com.oculus.intent.category.VR` activity with no phone-only `LAUNCHER` | `w1024dp-h640dp-large-land-night-xhdpi`, a Meta Quest Horizon OS 2D panel (2048×1280 at 320 dpi) | |
 | car | a required `<uses-feature android:name="android.hardware.type.automotive">` (Android Automotive OS), or a Car App Library `CarAppService` in an APK with no launcher activity (a phone app that adds Android Auto stays a phone) | `w1024dp-h768dp-land-car-mdpi`, the AAOS emulator's landscape panel in the `car` UI mode | the car host's back |
 
 **Wear.** The display is Android Studio's `wearos_large_round`, with the `round` and `watch`
@@ -689,8 +690,15 @@ XR's `Session` cannot be created, so `requestFullSpace()` answers `Unsupported` 
 in Home Space. On the emulator the same request takes the app's task to Full Space
 (`full-space-managed`) with its configuration unchanged, and `SpatialPanel`s and `Orbiter`s become
 windows of their own placed in 3D. Full Space, `Subspace` / `SpatialPanel` layout, anchors and
-ARCore (the emulator image has no perception service either), and Meta's Spatial SDK (Quest apps,
-which need Horizon OS's native runtime) are not simulated.
+ARCore (the emulator image has no perception service either) are not simulated.
+
+**Quest.** A Meta Quest 2D panel app runs on a landscape `1024×640dp` (`2048×1280` at `xhdpi`)
+`night` panel, with `PackageManager` reporting `android.hardware.vr.headtracking` and
+`oculus.hardware.standalone_vr`. Launch resolves `com.oculus.intent.category.VR` before falling back
+to `CATEGORY_LAUNCHER`, so a phone app that also declares a Quest VR activity stays a phone by
+default and opens its VR activity under `--form-factor quest`. Meta Spatial SDK activities
+(`AppSystemActivity`, `MRUKFeature`, `VRFeature`) still require Horizon OS's native runtime and
+cannot start under Robolectric.
 
 **Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
 display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
