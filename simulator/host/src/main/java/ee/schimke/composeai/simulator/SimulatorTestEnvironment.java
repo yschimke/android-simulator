@@ -749,8 +749,13 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
           // The app has no wear-phone-interactions.
         }
       }
+      // Default location (Mountain View, matching Android Emulator, or --location), before plugins'
+      // launch-state baselines, privacy canaries, providers and Application.onCreate().
+      SimulatorLocations.reset();
+      DeviceState.seedDefaultLocation(app);
       // Early plugin initialization (Play Billing binder, Block Store, Restore Credentials,
-      // Google account state, and any app plugins) before backup restore agents and providers.
+      // Google account state, GMS Location, and any app plugins) before backup restore agents and
+      // providers.
       SimulatorPluginHost pluginHost =
           SimulatorPluginHost.initialize(
               SystemImageProfile.current(), android.os.Build.VERSION.SDK_INT);

@@ -287,6 +287,26 @@ public final class GmsLocation {
   GmsLocation(Context context, Executor main) {
     this.context = context;
     this.main = main;
+    // Inherit any platform default fix seeded before plugins started, then apply any explicit
+    // --state gmsLocation baseline on top so explicit launch state always wins.
+    if (context != null) {
+      android.location.LocationManager lm =
+          context.getSystemService(android.location.LocationManager.class);
+      if (lm != null) {
+        Location seeded = null;
+        try {
+          seeded = lm.getLastKnownLocation("fused");
+        } catch (IllegalArgumentException ignored) {
+          // Pre-API 31 without a registered fused provider.
+        }
+        if (seeded == null) {
+          seeded = lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER);
+        }
+        if (seeded != null) {
+          this.lastLocation = new Location(seeded);
+        }
+      }
+    }
     // The launch state's section, now: before Application.onCreate, so the app's first read sees it.
     baseline.apply(this::handle);
   }

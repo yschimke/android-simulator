@@ -2,6 +2,7 @@ package ee.schimke.composeai.simulator.gms.location;
 
 import ee.schimke.composeai.simulator.plugin.PluginEnvironment;
 import ee.schimke.composeai.simulator.plugin.PluginSessionContext;
+import ee.schimke.composeai.simulator.plugin.PluginStartupContext;
 import ee.schimke.composeai.simulator.plugin.SandboxContribution;
 import ee.schimke.composeai.simulator.plugin.SimulatorCapability;
 import ee.schimke.composeai.simulator.plugin.SimulatorPlugin;
@@ -33,6 +34,11 @@ public final class GmsLocationPlugin implements SimulatorPlugin {
         .addShadow(
             ShadowActivityRecognition.ACTIVITY_RECOGNITION,
             SHADOW_PKG + "ShadowActivityRecognition");
+  }
+
+  @Override
+  public void onBeforeProviders(PluginStartupContext context) {
+    engine = GmsLocation.install(context.application());
   }
 
   @Override
