@@ -181,6 +181,10 @@ public final class SimulatorSandbox {
                 SimulatorShadowSurface.class,
                 // EGL14 whose tokens a host build's native OpenGL ES renders for (Rive's Compose API).
                 SimulatorShadowEGL14.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowEGLImpl.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowGLSurfaceView.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowGLES20.class,
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowGLImpl.class,
                 SimulatorShadowSurfaceTexture.class,
                 SimulatorShadowRemoteViewsAdapter.class,
                 SimulatorShadowCompanionDeviceManager.class,
@@ -588,7 +592,10 @@ public final class SimulatorSandbox {
         .addInstrumentedPackage("com.android.internal.")
         .addInstrumentedPackage("org.apache.http.")
         .addInstrumentedPackage("org.ccil.cowan.tagsoup.")
-        .addInstrumentedPackage("org.kxml2.");
+        .addInstrumentedPackage("org.kxml2.")
+        // EGL10 and its implementation, from the SDK rather than android.jar's stubs.
+        .addInstrumentedPackage("javax.microedition.khronos.")
+        .addInstrumentedPackage("com.google.android.gles_jni.");
     return new AppLibraryConfiguration(builder);
   }
 
@@ -596,11 +603,13 @@ public final class SimulatorSandbox {
    * Robolectric's configuration, but acquiring {@link #APP_PACKAGES}: app libraries that live under a
    * prefix Robolectric never acquires because the JDK owns most of it. JNA is `com.sun.jna`; left
    * to the parent class loader, which has none of the APK's classes, the app's first use of it
-   * fails with NoClassDefFoundError. The builder's collections are passed as they are: `build()`
+   * fails with NoClassDefFoundError. {@code javax.microedition.khronos} is the platform's own: EGL10
+   * and the old GL interfaces, which Robolectric acquires only one class of, so that a game's
+   * {@code EGLContext.getEGL()} found {@code android.jar}'s stub. The builder's collections are passed as they are: `build()`
    * only deduplicates them.
    */
   static final class AppLibraryConfiguration extends InstrumentationConfiguration {
-    static final List<String> APP_PACKAGES = List.of("com.sun.jna.");
+    static final List<String> APP_PACKAGES = List.of("com.sun.jna.", "javax.microedition.khronos.");
 
     AppLibraryConfiguration(InstrumentationConfiguration.Builder builder) {
       super(

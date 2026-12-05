@@ -5521,7 +5521,11 @@ What does not, or not yet:
   against the real Local Emulator Suite (`--firebase-emulator`) plus local FCM, Remote Config,
   Analytics and Crashlytics support ([above](#firebase)).
 - **GPU content.** No video producer for a `TextureView` (the cameras draw theirs: `camera` above), and Java's own `GLES20` calls
-  do nothing. GL from native code the simulator serves a host build of can render: Rive's Compose
+  draw nothing. A `GLSurfaceView` or game engine (libGDX) still runs: `EGL10` gives it a display,
+  the config it asks for, a context and a window surface, its GL thread calls the renderer at 60
+  frames a second, and `GLES20` answers its setup as a small GPU would (a version string, limits,
+  names, compiled shaders and linked programs). The game's loop, input, audio and lifecycle work
+  (Shattered Pixel Dungeon plays its title music); its screen stays black. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
   into the `TextureView`. A `TextureView` does get a
   texture: its first draw makes it and calls `onSurfaceTextureAvailable`, as on a device, and a

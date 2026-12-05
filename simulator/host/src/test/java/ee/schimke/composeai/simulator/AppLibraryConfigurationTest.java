@@ -18,6 +18,16 @@ public class AppLibraryConfigurationTest {
     assertTrue(config.shouldAcquire("com.sun.jna.Library$Handler"));
   }
 
+  /** EGL10 from the SDK, which has its implementation, not android.jar's stubs. */
+  @Test
+  public void acquiresThePlatformsEgl10() {
+    InstrumentationConfiguration robolectric = new InstrumentationConfiguration.Builder().build();
+    assertFalse(robolectric.shouldAcquire("javax.microedition.khronos.egl.EGLContext"));
+    assertTrue(config.shouldAcquire("javax.microedition.khronos.egl.EGLContext"));
+    assertTrue(config.shouldAcquire("javax.microedition.khronos.egl.EGL10"));
+    assertFalse(config.shouldAcquire("javax.net.ssl.SSLContext"));
+  }
+
   @Test
   public void leavesTheJdksOwnPackagesToTheParent() {
     assertFalse(config.shouldAcquire("com.sun.net.httpserver.HttpServer"));
