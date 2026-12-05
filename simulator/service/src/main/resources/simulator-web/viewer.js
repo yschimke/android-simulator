@@ -798,7 +798,7 @@
   // The person's own microphone, as their camera: asked when the app starts recording (once a
   // session), then the browser's permission; its sound goes as 16-bit mono at the browser's rate,
   // only while the app records.
-  const mic = { choice: null, open: false, device: null, stream: null, ctx: null, node: null, starting: false };
+  const mic = { choice: null, open: false, devices: new Set(), stream: null, ctx: null, node: null, starting: false };
   function micUi(state, text) {
     const box = $('sim-mic');
     if (!box) return;
@@ -810,12 +810,16 @@
   }
   function micEvent(device, e) {
     if (e.state === 'open') {
-      mic.open = true; mic.device = device;
+      // Each device recording (a phone and its watch can both) hears the person's microphone.
+      mic.devices.add(device); mic.open = true;
       if (mic.choice === 'mine') startMic();
       else if (mic.choice == null) micUi('ask', 'The app is recording sound.');
     } else if (e.state === 'closed') {
+      if (!mic.devices.delete(device)) return;
+      if (mic.stream && session) fire('microphone', { live: false }, device);
+      if (mic.devices.size) return;
       mic.open = false;
-      stopMic(true);
+      stopMic(false);
       micUi(null);
     }
   }
@@ -848,7 +852,8 @@
       for (let i = 0; i < input.length; i++) view.setInt16(i * 2, Math.max(-1, Math.min(1, input[i])) * 32767, true);
       let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      fire('microphone', { samples: { base64: btoa(bin) }, rate: Math.round(mic.ctx.sampleRate) }, mic.device);
+      const args = { samples: { base64: btoa(bin) }, rate: Math.round(mic.ctx.sampleRate) };
+      mic.devices.forEach((d) => fire('microphone', args, d));
     };
     source.connect(mic.node);
     // Connected so it runs; it writes nothing, so nothing is heard.
@@ -861,9 +866,9 @@
     if (mic.stream) mic.stream.getTracks().forEach((t) => t.stop());
     if (mic.ctx) mic.ctx.close().catch(() => {});
     mic.stream = null; mic.ctx = null; mic.node = null;
-    if (was && tellDevice && session) fire('microphone', { live: false }, mic.device);
+    if (was && tellDevice && session) mic.devices.forEach((d) => fire('microphone', { live: false }, d));
   }
-  function micReset() { stopMic(false); mic.choice = null; mic.open = false; micUi(null); }
+  function micReset() { stopMic(false); mic.choice = null; mic.open = false; mic.devices.clear(); micUi(null); }
   if ($('sim-mic')) {
     $('sim-mic-mine').onclick = () => { mic.choice = 'mine'; micUi('wait', 'Waiting for the browser…'); startMic(); };
     $('sim-mic-quiet').onclick = () => { mic.choice = 'quiet'; stopMic(true); micUi(null); };

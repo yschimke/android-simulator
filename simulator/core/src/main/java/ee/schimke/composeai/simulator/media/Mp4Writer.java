@@ -154,24 +154,32 @@ public final class Mp4Writer implements AutoCloseable {
   }
 
   private byte[] moov(long mdatStart) {
+    // One timeline for every track: a track starting later than the first keeps its delay.
+    long startUs = Long.MAX_VALUE;
+    for (Track t : tracks) if (!t.samples.isEmpty()) startUs = Math.min(startUs, t.samples.get(0).timeUs);
+    if (startUs == Long.MAX_VALUE) startUs = 0;
     long movieDurationMs = 0;
-    for (Track t : tracks) movieDurationMs = Math.max(movieDurationMs, durationUs(t) / 1000);
+    for (Track t : tracks) {
+      movieDurationMs = Math.max(movieDurationMs, (delayUs(t, startUs) + durationUs(t)) / 1000);
+    }
     Box moov = new Box("moov");
     Box mvhd = new Box("mvhd").u32(0).u32(0).u32(0).u32(1000).u32(movieDurationMs);
     mvhd.u32(0x0001_0000).u16(0x0100).u16(0).u32(0).u32(0).matrix();
     for (int i = 0; i < 6; i++) mvhd.u32(0);
     mvhd.u32(tracks.size() + 1);
     moov.add(mvhd);
-    for (int i = 0; i < tracks.size(); i++) moov.add(trak(i + 1, tracks.get(i), mdatStart));
+    for (int i = 0; i < tracks.size(); i++) {
+      moov.add(trak(i + 1, tracks.get(i), mdatStart, delayUs(tracks.get(i), startUs)));
+    }
     return moov.bytes();
   }
 
-  private Box trak(int id, Track t, long mdatStart) {
+  private Box trak(int id, Track t, long mdatStart, long delayUs) {
     long durationUs = durationUs(t);
     int width = integer(t.format, "width", 0);
     int height = integer(t.format, "height", 0);
     Box tkhd = new Box("tkhd").u32(0x0000_0003).u32(0).u32(0).u32(id).u32(0);
-    tkhd.u32(durationUs / 1000).u32(0).u32(0).u16(0).u16(0).u16(t.audio() ? 0x0100 : 0);
+    tkhd.u32((delayUs + durationUs) / 1000).u32(0).u32(0).u16(0).u16(0).u16(t.audio() ? 0x0100 : 0);
     tkhd.u16(0).matrix().u32((long) width << 16).u32((long) height << 16);
     long scale = t.timescale();
     Box mdhd = new Box("mdhd").u32(0).u32(0).u32(0).u32(scale).u32(durationUs * scale / 1_000_000);
@@ -184,9 +192,15 @@ public final class Mp4Writer implements AutoCloseable {
             : new Box("vmhd").u32(1).u16(0).u16(0).u16(0).u16(0);
     Box dinf = new Box("dinf").add(new Box("dref").u32(0).u32(1).add(new Box("url ").u32(1)));
     Box minf = new Box("minf").add(header).add(dinf).add(stbl(t, mdatStart));
-    return new Box("trak")
-        .add(tkhd)
-        .add(new Box("mdia").add(mdhd).add(hdlr).add(minf));
+    Box trak = new Box("trak").add(tkhd);
+    if (delayUs / 1000 > 0) {
+      // An empty edit for the delay, then the media from its first sample.
+      Box elst = new Box("elst").u32(0).u32(2);
+      elst.u32(delayUs / 1000).u32(0xFFFF_FFFFL).u32(0x0001_0000);
+      elst.u32(durationUs / 1000).u32(0).u32(0x0001_0000);
+      trak.add(new Box("edts").add(elst));
+    }
+    return trak.add(new Box("mdia").add(mdhd).add(hdlr).add(minf));
   }
 
   private Box stbl(Track t, long mdatStart) {
@@ -271,6 +285,11 @@ public final class Mp4Writer implements AutoCloseable {
       avcC.u8(0);
     }
     return avc1.add(avcC);
+  }
+
+  /** How long after the movie's start [t]'s first sample is. */
+  private static long delayUs(Track t, long startUs) {
+    return t.samples.isEmpty() ? 0 : Math.max(0, t.samples.get(0).timeUs - startUs);
   }
 
   private static long durationUs(Track t) {
