@@ -37,10 +37,14 @@ public final class OkHttpHook {
   static final String CHAIN_METHOD = "getResponseWithInterceptorChain$okhttp";
 
   static final String CLIENT = "okhttp3/OkHttpClient";
+  static final String INTERCEPTORS = "interceptors";
   static final String NETWORK_INTERCEPTORS = "networkInterceptors";
   static final String LIST_GETTER = "()Ljava/util/List;";
 
-  /** The in-sandbox side, whose static {@code networkInterceptors(List): List} the call reaches. */
+  /**
+   * The in-sandbox side, whose static {@code interceptors(List): List} and {@code
+   * networkInterceptors(List): List} the call reaches.
+   */
   public static final String INSPECTOR = "ee/schimke/composeai/simulator/inspect/HttpInspector";
 
   /** {@code hooked <version>}, or {@code skipped: <why>}; absent before OkHttp loads. */
@@ -72,21 +76,27 @@ public final class OkHttpHook {
     int major = major(version);
     if (major < MIN_MAJOR) return skip(realCall, "OkHttp " + version + " (the inspector needs 5)");
     try {
-      int[] sites = new int[1];
+      int[] netSites = new int[1];
+      int[] appSites = new int[1];
       ClassReader reader = new ClassReader(realCall);
-      // One static call is added after the getter, List in and List out: no local, stack depth or
+      // One static call is added after each getter, List in and List out: no local, stack depth or
       // frame changes, so the writer copies the rest as it is.
       ClassWriter writer = new ClassWriter(reader, 0);
-      reader.accept(new Rewriter(writer, sites), 0);
-      if (sites[0] != 1) {
+      reader.accept(new Rewriter(writer, appSites, netSites), 0);
+      if (netSites[0] != 1) {
         return skip(
             realCall,
             "OkHttp "
                 + version
                 + ": "
-                + sites[0]
+                + netSites[0]
                 + " networkInterceptors() reads in "
                 + CHAIN_METHOD);
+      }
+      if (appSites[0] != 1) {
+        return skip(
+            realCall,
+            "OkHttp " + version + ": " + appSites[0] + " interceptors() reads in " + CHAIN_METHOD);
       }
       System.setProperty(STATUS_PROPERTY, "hooked " + version);
       return writer.toByteArray();
@@ -161,13 +171,15 @@ public final class OkHttpHook {
     }
   }
 
-  /** Counts and rewrites the chain method's {@code networkInterceptors()} reads. */
+  /** Counts and rewrites the chain method's {@code interceptors()} and {@code networkInterceptors()} reads. */
   private static final class Rewriter extends ClassVisitor {
-    private final int[] sites;
+    private final int[] appSites;
+    private final int[] netSites;
 
-    Rewriter(ClassVisitor next, int[] sites) {
+    Rewriter(ClassVisitor next, int[] appSites, int[] netSites) {
       super(Opcodes.ASM9, next);
-      this.sites = sites;
+      this.appSites = appSites;
+      this.netSites = netSites;
     }
 
     @Override
@@ -182,16 +194,25 @@ public final class OkHttpHook {
           super.visitMethodInsn(opcode, owner, method, descriptor, itf);
           if (opcode == Opcodes.INVOKEVIRTUAL
               && CLIENT.equals(owner)
-              && NETWORK_INTERCEPTORS.equals(method)
               && LIST_GETTER.equals(descriptor)) {
-            // The app's list is on the stack; the inspector's choice replaces it.
-            super.visitMethodInsn(
-                Opcodes.INVOKESTATIC,
-                INSPECTOR,
-                NETWORK_INTERCEPTORS,
-                "(Ljava/util/List;)Ljava/util/List;",
-                false);
-            sites[0]++;
+            if (NETWORK_INTERCEPTORS.equals(method)) {
+              // The app's list is on the stack; the inspector's choice replaces it.
+              super.visitMethodInsn(
+                  Opcodes.INVOKESTATIC,
+                  INSPECTOR,
+                  NETWORK_INTERCEPTORS,
+                  "(Ljava/util/List;)Ljava/util/List;",
+                  false);
+              netSites[0]++;
+            } else if (INTERCEPTORS.equals(method)) {
+              super.visitMethodInsn(
+                  Opcodes.INVOKESTATIC,
+                  INSPECTOR,
+                  INTERCEPTORS,
+                  "(Ljava/util/List;)Ljava/util/List;",
+                  false);
+              appSites[0]++;
+            }
           }
         }
       };

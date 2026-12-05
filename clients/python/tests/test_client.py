@@ -55,6 +55,27 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(netlog, self.sim.save_netlog(netlog))
         self.assertTrue(self.sim.start_pcap(os.path.join(out, "n.pcapng"))["capturing"])
         self.assertEqual({"capturing": False, "stop": True, "summary": True}, self.sim.stop_pcap(True))
+        replayed = self.sim.replay_network(
+            os.path.join(out, "n.har"),
+            miss="pass",
+            ignore_query_params=["ts"],
+            match_body=True,
+        )
+        self.assertEqual(os.path.join(out, "n.har"), replayed["replay"])
+        self.assertEqual("pass", replayed["replayMiss"])
+        self.assertEqual(["ts"], replayed["ignoreQueryParams"])
+        self.assertTrue(replayed["matchBody"])
+        routed = self.sim.set_network_routes(
+            [
+                {
+                    "match": {"method": "GET", "url": "https://api.example.com/v1/feed*"},
+                    "respond": {"status": 503, "delayMs": 2000},
+                }
+            ]
+        )
+        self.assertEqual(503, routed["routes"][0]["respond"]["status"])
+        self.assertTrue(self.sim.clear_network_routes()["clearRoutes"])
+        self.assertIsNone(self.sim.replay_network(None)["replay"])
 
     def test_labels_resolve_to_text_then_description_then_contained_text(self):
         self.assertEqual("Sign in", self.sim.find("Sign in")[0]["text"])

@@ -153,6 +153,13 @@ public final class NetworkSim {
     }
     instance.writeSettings();
     instance.apply(false);
+    for (JSONObject entry : LaunchState.take("network")) {
+      try {
+        instance.command(entry);
+      } catch (JSONException e) {
+        throw new IllegalStateException("invalid launch state 'network': " + e.getMessage(), e);
+      }
+    }
   }
 
   /** The instance; created on first use if {@link #connect} has not run (a test, say). */
@@ -185,7 +192,9 @@ public final class NetworkSim {
    * {@code mode}, {@code wifi} / {@code data} / {@code airplane} (radios), {@code metered} (true,
    * false, or null for the transport's own), {@code cellular} (generation), {@code downKbps} /
    * {@code upKbps} (the capabilities' estimates), {@code latencyMs} / {@code kbps} (the real
-   * traffic), {@code block} (hosts), {@code dataSaver}. Each optional; returns the state.
+   * traffic), {@code block} (hosts), {@code dataSaver}, plus {@code routes} / {@code addRoute} /
+   * {@code clearRoutes} / {@code replay} / {@code replayMiss} / {@code ignoreQueryParams} / {@code
+   * matchBody}. Each optional; returns the state.
    */
   JSONObject command(JSONObject c) throws JSONException {
     boolean airplaneBefore = model.airplane;
@@ -206,6 +215,11 @@ public final class NetworkSim {
       blocked = list;
     }
     if (c.has("dataSaver")) setDataSaver(c.getBoolean("dataSaver"));
+    try {
+      ee.schimke.composeai.simulator.inspect.HttpReplay.applyCommand(c);
+    } catch (java.io.IOException e) {
+      throw new IllegalArgumentException(e.getMessage(), e);
+    }
     writeSettings();
     apply(true);
     if (model.airplane != airplaneBefore) airplaneBroadcast();
@@ -806,6 +820,8 @@ public final class NetworkSim {
         .put("networks", list)
         .put("callbacks", order.size())
         .put("traffic", traffic.object())
+        .put("routes", ee.schimke.composeai.simulator.inspect.HttpReplay.routeCount())
+        .put("replay", ee.schimke.composeai.simulator.inspect.HttpReplay.replayStatus())
         .object();
   }
 

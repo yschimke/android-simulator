@@ -39,6 +39,8 @@ internal object StateFiles {
   private const val LAUNCH = "launch"
   private const val SERVICES = "services"
   private const val PEER = "peer"
+  private const val NETWORK = "network"
+  private const val HTTP = "http"
 
   /** [entry] with `dir` absolute: [file]'s directory, or its `dir` resolved against that. */
   private fun withDir(entry: JsonObject, file: File): JsonObject {
@@ -47,6 +49,55 @@ internal object StateFiles {
       given?.let { File(it).let { d -> if (d.isAbsolute) d else File(file.parentFile, it) } }
         ?: file.parentFile
     return JsonObject(entry + ("dir" to JsonPrimitive(dir.absoluteFile.normalize().path)))
+  }
+
+  /** Resolves a relative file path against [file]'s directory (falling back to CWD if present). */
+  private fun resolvePath(raw: String, file: File): String {
+    val given = File(raw)
+    if (given.isAbsolute) return given.normalize().path
+    val relativeToFile = File(file.parentFile, raw).absoluteFile.normalize()
+    if (relativeToFile.exists()) return relativeToFile.path
+    val relativeToCwd = given.absoluteFile.normalize()
+    if (relativeToCwd.exists()) return relativeToCwd.path
+    return relativeToFile.path
+  }
+
+  /** Resolves `replay` / `replay.har` and `routes[].respond.bodyFile` relative to [file]. */
+  private fun withNetworkPaths(entry: JsonObject, file: File): JsonObject {
+    var updated = entry
+    val replay = updated["replay"]
+    if (replay is JsonPrimitive && replay.isString && replay.content.isNotBlank()) {
+      updated = JsonObject(updated + ("replay" to JsonPrimitive(resolvePath(replay.content, file))))
+    } else if (replay is JsonObject) {
+      val har = replay["har"]
+      if (har is JsonPrimitive && har.isString && har.content.isNotBlank()) {
+        val nextReplay =
+          JsonObject(replay + ("har" to JsonPrimitive(resolvePath(har.content, file))))
+        updated = JsonObject(updated + ("replay" to nextReplay))
+      }
+    }
+    val routes = updated["routes"]
+    if (routes is JsonArray) {
+      val nextRoutes =
+        JsonArray(routes.map { el -> if (el is JsonObject) withRoutePaths(el, file) else el })
+      updated = JsonObject(updated + ("routes" to nextRoutes))
+    }
+    val addRoute = updated["addRoute"]
+    if (addRoute is JsonObject) {
+      updated = JsonObject(updated + ("addRoute" to withRoutePaths(addRoute, file)))
+    }
+    return updated
+  }
+
+  private fun withRoutePaths(route: JsonObject, file: File): JsonObject {
+    val respond = route["respond"] as? JsonObject ?: return route
+    val bodyFile = respond["bodyFile"]
+    if (bodyFile is JsonPrimitive && bodyFile.isString && bodyFile.content.isNotBlank()) {
+      val nextRespond =
+        JsonObject(respond + ("bodyFile" to JsonPrimitive(resolvePath(bodyFile.content, file))))
+      return JsonObject(route + ("respond" to nextRespond))
+    }
+    return route
   }
 
   /** Flags a file cannot set: they choose the files themselves, or belong to the caller. */
@@ -285,8 +336,20 @@ internal object StateFiles {
       }
       val entries = into.sections.getOrPut(key) { mutableListOf() }
       // A peer's command runs from its file's directory (or `dir`, relative to it), as a service's.
+      // Network/http replay and bodyFile paths resolve against the state file's directory too.
       val place: (JsonObject) -> JsonObject =
-        if (key == PEER) { entry -> withDir(entry, file) } else { entry -> entry }
+        when (key) {
+          PEER -> { entry ->
+            withDir(entry, file)
+          }
+          NETWORK,
+          HTTP -> { entry ->
+            withNetworkPaths(entry, file)
+          }
+          else -> { entry ->
+            entry
+          }
+        }
       when (value) {
         is JsonObject -> entries += place(value)
         is JsonArray ->

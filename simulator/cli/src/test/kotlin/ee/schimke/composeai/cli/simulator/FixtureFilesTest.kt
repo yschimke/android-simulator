@@ -175,6 +175,40 @@ class FixtureFilesTest {
   }
 
   @Test
+  fun networkRoutesAndReplayPathsResolveRelativeToStateFile() {
+    val sub = File(dir, "net").apply { mkdirs() }
+    val body = File(sub, "profile.json").apply { writeText("{\"partial\":true}") }
+    val har =
+      File(sub, "traffic.har").apply { writeText("{\"log\":{\"version\":\"1.2\",\"entries\":[]}}") }
+    val state =
+      file(
+        "net/faults.yaml",
+        """
+        schema: android-simulator-state/v1
+        launch:
+          networkReplay: ${har.path}
+          networkReplayMiss: pass
+        network:
+          replay: traffic.har
+          routes:
+            - match: { url: "*/v1/profile" }
+              respond: { status: 200, bodyFile: profile.json }
+        """,
+      )
+    val resolved = StateFiles.resolve(listOf(state))
+    assertEquals(
+      mapOf("--network-replay" to listOf(har.path), "--network-replay-miss" to listOf("pass")),
+      resolved.launch,
+    )
+    val root = Json.parseToJsonElement(resolved.state!!).jsonObject
+    val net = root["network"]!!.jsonArray[0].jsonObject
+    assertEquals(har.canonicalPath, File(net["replay"]!!.jsonPrimitive.content).canonicalPath)
+    val route = net["routes"]!!.jsonArray[0].jsonObject
+    val bodyFile = route["respond"]!!.jsonObject["bodyFile"]!!.jsonPrimitive.content
+    assertEquals(body.canonicalPath, File(bodyFile).canonicalPath)
+  }
+
+  @Test
   fun aServiceNeedsSomethingToStartOrWaitFor() {
     val bad = file("bad.yaml", "services:\n  - name: nothing\n")
     val e = assertFailsWith<IllegalArgumentException> { StateFiles.resolve(listOf(bad)) }
