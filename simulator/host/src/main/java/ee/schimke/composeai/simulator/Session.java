@@ -351,6 +351,14 @@ public final class Session {
             protocol.event("http", HttpInspector.summary(exchange));
           }
         });
+    ee.schimke.composeai.simulator.inspect.HttpReplay.setMissListener(
+        message ->
+            protocol.event(
+                "error",
+                new Protocol.Json()
+                    .put("source", "networkReplay")
+                    .put("message", message)
+                    .object()));
     this.background = new BackgroundWork(app, protocol, navigator);
     this.clock = DeviceClock.ensure(app);
     this.clock.attachSession(

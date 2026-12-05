@@ -120,6 +120,9 @@ for line in sys.stdin:
             result["har"] = c["har"]
         if "netlog" in c:
             result["netlog"] = c["netlog"]
+        for key in ("replay", "replayMiss", "ignoreQueryParams", "matchBody", "routes", "clearRoutes"):
+            if key in c:
+                result[key] = c[key]
         out({"id": ident, "ok": True, "result": result})
     elif name == "pcap":
         if "path" in c:

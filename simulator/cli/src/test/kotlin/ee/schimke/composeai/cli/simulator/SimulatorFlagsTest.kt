@@ -18,6 +18,8 @@ class SimulatorFlagsTest {
         "--app",
         "--allow-host-ports",
         "--dwf-runtime",
+        "--network-replay",
+        "--network-replay-miss",
         "--pair-module",
         "--record",
         "--report-dir",

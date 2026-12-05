@@ -298,6 +298,122 @@ public class HttpInspectorTest {
     assertTrue(status.getString("hook"), status.getString("hook").startsWith("hooked 5."));
   }
 
+  @Test
+  public void recordAndReplayHarRoundTripPreservesRedactionAndDecodesGzip() throws Exception {
+    // 1. Record real traffic (JSON with Set-Cookie, gzip, and two POSTs with distinct bodies).
+    call("record", true);
+    assertEquals("{\"ok\":true}", call("get", base + "/json?a=1&ts=100"));
+    assertEquals("hello gzip", call("get", base + "/gzip"));
+    assertEquals("{\"n\":1}", call("post", base + "/echo", "{\"n\":1}"));
+    assertEquals("{\"n\":2}", call("post", base + "/echo", "{\"n\":2}"));
+    File har = new File(temp.getRoot(), "recorded.har");
+    call("command", "{\"har\":" + JSONObject.quote(har.getPath()) + "}");
+    call("record", false);
+    call("clear");
+
+    // 2. Load the HAR back with ts ignored; replay answers without hitting network interceptors.
+    JSONObject loaded =
+        new JSONObject(
+            (String)
+                call(
+                    "command",
+                    new JSONObject()
+                        .put("replay", har.getPath())
+                        .put("ignoreQueryParams", new JSONArray().put("ts"))
+                        .toString()));
+    assertEquals(4, loaded.getJSONObject("replay").getInt("entries"));
+    assertEquals("fail", loaded.getJSONObject("replay").getString("miss"));
+
+    // Different `ts` query param matches; redacted Set-Cookie stays redacted.
+    assertEquals(
+        "200|" + HttpInspector.REDACTED + "|{\"ok\":true}",
+        call("getStatusAndBody", base + "/json?ts=999&a=1"));
+    // Gzip response replays cleanly as decoded text.
+    assertEquals("hello gzip", call("get", base + "/gzip"));
+    // Distinct POST bodies match their own recorded responses.
+    assertEquals("{\"n\":2}", call("post", base + "/echo", "{\"n\":2}"));
+    assertEquals("{\"n\":1}", call("post", base + "/echo", "{\"n\":1}"));
+    // Network interceptors never ran: no socket was opened.
+    assertEquals(0, call("appInterceptorRuns"));
+    assertEquals(0, call("clientInterceptors"));
+
+    // 3. Unmatched request under default miss=fail throws IOException and notifies miss listener.
+    List<String> misses = new ArrayList<>();
+    call("setMissListener", (java.util.function.Consumer<String>) misses::add);
+    boolean threw = false;
+    try {
+      call("get", base + "/never-recorded");
+    } catch (IOException expected) {
+      threw = true;
+      assertTrue(expected.getMessage(), expected.getMessage().contains("network replay miss"));
+    }
+    assertTrue("expected replay miss IOException", threw);
+    assertEquals(1, misses.size());
+
+    // 4. Switching replayMiss=pass lets unmatched requests hit the real server.
+    call("command", "{\"replayMiss\":\"pass\"}");
+    assertEquals("{\"ok\":true}", call("get", base + "/json"));
+    assertEquals(1, call("appInterceptorRuns"));
+  }
+
+  @Test
+  public void perRouteRulesInjectStatusDelayBodyFileAndFaultsAndClearCleanly() throws Exception {
+    File profileFile = new File(temp.getRoot(), "profile-missing-fields.json");
+    Files.writeString(profileFile.toPath(), "{\"partial\":true}");
+
+    JSONObject cfg =
+        new JSONObject()
+            .put(
+                "routes",
+                new JSONArray()
+                    .put(
+                        new JSONObject()
+                            .put(
+                                "match",
+                                new JSONObject().put("method", "GET").put("url", base + "/json*"))
+                            .put("respond", new JSONObject().put("status", 503).put("delayMs", 50)))
+                    .put(
+                        new JSONObject()
+                            .put("match", new JSONObject().put("url", "*/v1/profile"))
+                            .put(
+                                "respond",
+                                new JSONObject()
+                                    .put("status", 200)
+                                    .put("bodyFile", profileFile.getPath())))
+                    .put(
+                        new JSONObject()
+                            .put("match", new JSONObject().put("host", "*.analytics.example"))
+                            .put("fail", "connectionReset")));
+
+    JSONObject status = new JSONObject((String) call("command", cfg.toString()));
+    assertEquals(3, status.getInt("routes"));
+
+    // 1. 503 with delayMs on /json
+    long t0 = System.nanoTime();
+    assertEquals("503||", call("getStatusAndBody", base + "/json"));
+    long elapsedMs = (System.nanoTime() - t0) / 1_000_000;
+    assertTrue("expected >= 40ms delay, got " + elapsedMs, elapsedMs >= 40);
+
+    // 2. bodyFile served for a completely offline host (no DNS/socket!)
+    assertEquals(
+        "200||{\"partial\":true}",
+        call("getStatusAndBody", "https://offline.invalid/v1/profile"));
+
+    // 3. connectionReset throws SocketException
+    boolean resetThrew = false;
+    try {
+      call("get", "https://events.analytics.example/collect");
+    } catch (java.net.SocketException expected) {
+      resetThrew = true;
+    }
+    assertTrue("expected SocketException", resetThrew);
+
+    // 4. Clearing routes lets /json recover against the real server
+    JSONObject cleared = new JSONObject((String) call("command", "{\"clearRoutes\":true}"));
+    assertEquals(0, cleared.getInt("routes"));
+    assertEquals("{\"ok\":true}", call("get", base + "/json"));
+  }
+
   private static JSONArray list() throws Exception {
     return new JSONObject((String) call("command", "{\"limit\":100}")).getJSONArray("exchanges");
   }

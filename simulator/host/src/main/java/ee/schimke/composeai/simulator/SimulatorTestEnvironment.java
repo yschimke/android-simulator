@@ -670,6 +670,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       sharedPrefsDir(app);
       DeviceClock.installEarly(app);
       NetworkSim.connect(app);
+      ee.schimke.composeai.simulator.inspect.HttpInspector.install();
       Permissions.grantInstallTime(app);
       // A restart's snapshot: the runtime grants the app had, as a reinstall keeps them.
       if (AppProcesses.isMain()) Permissions.restoreGrants(app);

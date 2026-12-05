@@ -116,6 +116,8 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--model",
     "--module",
     "--network",
+    "--network-replay",
+    "--network-replay-miss",
     "--output",
     "--pair",
     "--pair-module",

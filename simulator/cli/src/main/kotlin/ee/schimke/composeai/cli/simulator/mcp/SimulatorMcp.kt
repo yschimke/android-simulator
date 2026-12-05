@@ -457,6 +457,8 @@ class SimulatorMcp(
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
       args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
       args.string("network")?.let { addAll(listOf("--network", it)) }
+      args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
+      args.string("networkReplayMiss")?.let { addAll(listOf("--network-replay-miss", it)) }
       args.string("java")?.let { addAll(listOf("--java", it)) }
       args.string("dataLayer")?.let { addAll(listOf("--data-layer", it)) }
       args.string("fingerprint")?.let { addAll(listOf("--fingerprint", it)) }
@@ -1432,6 +1434,8 @@ class SimulatorMcp(
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
             "sdk":{"type":"integer","description":"Android API level to simulate (default 35)."},
             "network":{"type":"string","description":"Start on wifi (default), cellular, ethernet, vpn, captive (no internet) or offline; append ,airplane (or just airplane) for airplane mode."},
+            "networkReplay":{"type":"string","description":"Path to a HAR 1.2 recording to replay for matching OkHttp 5 requests without hitting the network."},
+            "networkReplayMiss":{"type":"string","enum":["fail","pass","error"],"description":"What an unmatched request does under networkReplay: fail (default), pass, or error."},
             "java":{"type":"string","description":"JDK 21+ home or java binary, when the default JDK is older."},
             "dataLayer":{"type":"string","enum":["agent"],"description":"Simulate the Wearable Data Layer with you as the peer: what the app sends arrives as datalayer events of kind send; simulator_command dataLayer {action} connects a peer, puts data items, sends messages and replies."},
             "fingerprint":{"type":"string","description":"Build.FINGERPRINT in place of Robolectric's 'robolectric', which some apps check to skip real work under tests."},
@@ -1585,7 +1589,9 @@ class SimulatorMcp(
           "Input and inspection: scroll {x, y, vscroll?, hscroll?} (a mouse wheel); nodeAt " +
           "{x, y} (the node drawn at a pixel); touchpad {gesture?: tap|swipe_forward|" +
           "swipe_backward|swipe_up|swipe_down | x1,y1,x2,y2} (the AI glasses' touchpad); http " +
-          "{record?, clear?, exchange?, har?, netlog?} (the network inspector's exchanges); pcap " +
+          "{record?, clear?, exchange?, har?, netlog?, replay?, replayMiss?, ignoreQueryParams?, " +
+          "matchBody?, routes?, addRoute?, clearRoutes?} (the network inspector, HAR replay and " +
+          "per-route fault injection); pcap " +
           "{path? | stop?, summary?} (a Wireshark capture); inspector {open: network|layout} " +
           "(opens the window's tool); localization {allowList?} (audits overflows, missing " +
           "translations, hard-coded strings). Phone system UI: statusBar; navigationBar {mode?: " +
