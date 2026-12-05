@@ -127,14 +127,160 @@ public class MediaFilesTest {
       assertTrue(name, MediaFiles.mayRead(head, head.length));
     }
     assertTrue(MediaFiles.mayRead(Arrays.copyOf(mpeg1LayerIiiMono64k(), 12), 12));
-    // An MPEG-TS packet, a Matroska header and an HLS playlist are not fetched to be read.
+    byte[] mkv = Arrays.copyOf(Files.readAllBytes(fixture("clip-1s.mkv")), 12);
+    assertTrue(MediaFiles.mayRead(mkv, 12));
+    // An MPEG-TS packet and an HLS playlist are not fetched to be read.
     byte[] ts = new byte[12];
     ts[0] = 0x47;
     assertFalse(MediaFiles.mayRead(ts, 12));
-    byte[] mkv = {0x1a, 0x45, (byte) 0xdf, (byte) 0xa3, 0, 0, 0, 0, 0, 0, 0, 0};
-    assertFalse(MediaFiles.mayRead(mkv, 12));
     assertFalse(MediaFiles.mayRead("#EXTM3U\n#EXT-X".getBytes(), 12));
     assertFalse(MediaFiles.mayRead(new byte[4], 4));
+  }
+
+  @Test
+  public void matroskaHasItsVideoAndAudioTracksAndFrames() throws Exception {
+    // ffmpeg: 160x90 H.264 at 25 fps with a keyframe every 10 frames, and 48 kHz stereo AAC.
+    Path file = fixture("clip-1s.mkv");
+    List<MediaFiles.Track> tracks = MediaFiles.read(file);
+    assertEquals(2, tracks.size());
+    MediaFiles.Track video = tracks.get(0);
+    assertEquals("video/avc", video.mime());
+    assertEquals(160, video.format.get("width"));
+    assertEquals(90, video.format.get("height"));
+    assertEquals(25, video.format.get("frame-rate"));
+    assertEquals(1_021_000L, video.format.get("durationUs"));
+    // The avcC record: configuration version 1, then the profile.
+    assertEquals(1, ((byte[]) video.format.get("csd-0"))[0]);
+    // ffprobe: 25 packets, keyframes at 0, 0.4 and 0.8 s, the first 2175 bytes.
+    assertEquals(25, video.samples.size());
+    assertEquals(2175, video.samples.get(0).size());
+    assertEquals(40_000L, video.samples.get(1).timeUs());
+    List<Long> keyframes = new java.util.ArrayList<>();
+    for (MediaFiles.Sample sample : video.samples) if (sample.sync()) keyframes.add(sample.timeUs());
+    assertEquals(List.of(0L, 400_000L, 800_000L), keyframes);
+    // A frame's bytes are the frame: an H.264 access unit, 4-byte NAL lengths first.
+    byte[] first = new byte[video.samples.get(0).size()];
+    try (java.io.RandomAccessFile in = new java.io.RandomAccessFile(file.toFile(), "r")) {
+      in.seek(video.samples.get(0).offset());
+      in.readFully(first);
+    }
+    long nalLength =
+        ((first[0] & 0xffL) << 24) | ((first[1] & 0xff) << 16) | ((first[2] & 0xff) << 8)
+            | (first[3] & 0xff);
+    assertTrue("first NAL " + nalLength, nalLength > 0 && nalLength < first.length);
+
+    MediaFiles.Track audio = tracks.get(1);
+    assertEquals("audio/mp4a-latm", audio.mime());
+    assertEquals(48_000, audio.format.get("sample-rate"));
+    assertEquals(2, audio.format.get("channel-count"));
+    // AAC-LC, 48 kHz, stereo: an AudioSpecificConfig of 0x11 0x90.
+    assertArrayEquals(
+        new byte[] {0x11, (byte) 0x90},
+        Arrays.copyOf((byte[]) audio.format.get("csd-0"), 2));
+    assertEquals(48, audio.samples.size());
+    assertEquals(288, audio.samples.get(0).size());
+    // The block's own time: ffprobe shows -0.021 s, having applied the track's CodecDelay.
+    assertEquals(0L, audio.samples.get(0).timeUs());
+    assertTrue(audio.samples.stream().allMatch(MediaFiles.Sample::sync));
+  }
+
+  @Test
+  public void webmOpusHasItsHeaderAsConfig() throws Exception {
+    List<MediaFiles.Track> tracks = MediaFiles.read(fixture("tone-1s.webm"));
+    assertEquals(1, tracks.size());
+    MediaFiles.Track track = tracks.get(0);
+    assertEquals("audio/opus", track.mime());
+    assertEquals(48_000, track.format.get("sample-rate"));
+    assertEquals(1, track.format.get("channel-count"));
+    assertEquals(1_008_000L, track.format.get("durationUs"));
+    assertEquals("OpusHead", new String((byte[]) track.format.get("csd-0"), 0, 8));
+    // ffprobe: 51 packets, the first 300 bytes.
+    assertEquals(51, track.samples.size());
+    assertEquals(300, track.samples.get(0).size());
+  }
+
+  @Test
+  public void matroskaLacedFramesAndUnknownSizedClustersAreRead() throws IOException {
+    // One audio track of 20 ms frames, in a segment and a cluster of unknown size, as a live
+    // recording writes them: a block of three Xiph-laced frames, one of three EBML-laced frames,
+    // one of two fixed-size frames, and a BlockGroup without lacing.
+    byte[] track =
+        element(
+            0xAE,
+            element(0xD7, 1),
+            element(0x83, 2),
+            element(0x86, "A_MPEG/L3".getBytes()),
+            element(0x23E383, 20_000_000),
+            element(0xE1, element(0x9F, 1)));
+    byte[] xiph = concat(new byte[] {(byte) 0x81, 0, 0, 0x02, 2, 10, (byte) 255, 1}, fill(10 + 256 + 7));
+    byte[] ebml =
+        concat(
+            new byte[] {(byte) 0x81, 0, 60, 0x06, 2, (byte) 0x88, (byte) 0xC2}, // 8, then 8 + 3
+            fill(8 + 11 + 5));
+    byte[] fixed = concat(new byte[] {(byte) 0x81, 0, 120, 0x04, 1}, fill(2 * 6));
+    byte[] group = element(0xA0, element(0xA1, concat(new byte[] {(byte) 0x81, 0, (byte) 160, 0}, fill(9))));
+    byte[] cluster =
+        concat(
+            new byte[] {0x1F, 0x43, (byte) 0xB6, 0x75, 0x01, (byte) 0xff, (byte) 0xff, (byte) 0xff,
+              (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff},
+            element(0xE7, 0),
+            element(0xA3, xiph),
+            element(0xA3, ebml),
+            element(0xA3, fixed),
+            group);
+    byte[] file =
+        concat(
+            element(0x1A45DFA3, element(0x4282, "matroska".getBytes())),
+            new byte[] {0x18, 0x53, (byte) 0x80, 0x67, 0x01, (byte) 0xff, (byte) 0xff, (byte) 0xff,
+              (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff},
+            element(0x1654AE6B, track),
+            cluster);
+    File mkv = File.createTempFile("laced", ".mka");
+    mkv.deleteOnExit();
+    Files.write(mkv.toPath(), file);
+
+    List<MediaFiles.Track> tracks = MediaFiles.read(mkv.toPath());
+    assertEquals(1, tracks.size());
+    List<MediaFiles.Sample> samples = tracks.get(0).samples;
+    assertEquals("audio/mpeg", tracks.get(0).mime());
+    List<Integer> sizes = new java.util.ArrayList<>();
+    List<Long> times = new java.util.ArrayList<>();
+    for (MediaFiles.Sample sample : samples) {
+      sizes.add(sample.size());
+      times.add(sample.timeUs());
+    }
+    assertEquals(List.of(10, 256, 7, 8, 11, 5, 6, 6, 9), sizes);
+    assertEquals(
+        List.of(0L, 20_000L, 40_000L, 60_000L, 80_000L, 100_000L, 120_000L, 140_000L, 160_000L),
+        times);
+    // Frames follow each other within their block.
+    assertEquals(samples.get(0).offset() + 10, samples.get(1).offset());
+    assertEquals(samples.get(3).offset() + 8, samples.get(4).offset());
+    // No Duration: the last frame's time stands in.
+    assertEquals(160_000L, tracks.get(0).format.get("durationUs"));
+  }
+
+  /** An EBML element: [id] as written (marker bits kept), an 8-byte size, then [parts]. */
+  private static byte[] element(int id, byte[]... parts) {
+    byte[] body = concat(parts);
+    int idLength = id > 0xffffff ? 4 : id > 0xffff ? 3 : id > 0xff ? 2 : 1;
+    byte[] out = new byte[idLength + 8 + body.length];
+    for (int i = 0; i < idLength; i++) out[i] = (byte) (id >>> (8 * (idLength - 1 - i)));
+    out[idLength] = 0x01;
+    for (int i = 0; i < 7; i++) out[idLength + 1 + i] = (byte) ((long) body.length >>> (8 * (6 - i)));
+    System.arraycopy(body, 0, out, idLength + 8, body.length);
+    return out;
+  }
+
+  /** An unsigned integer element, in four bytes. */
+  private static byte[] element(int id, int value) {
+    return element(id, new byte[] {(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value});
+  }
+
+  private static byte[] fill(int length) {
+    byte[] out = new byte[length];
+    Arrays.fill(out, (byte) 0x5a);
+    return out;
   }
 
   /** A silent MPEG-1 layer III frame header: 64 kbps, 44.1 kHz, mono, no padding. */
