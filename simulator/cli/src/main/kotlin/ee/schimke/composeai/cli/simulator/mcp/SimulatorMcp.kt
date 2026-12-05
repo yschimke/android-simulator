@@ -2057,6 +2057,7 @@ class SimulatorMcp(
         "webview",
         "usb",
         "http",
+        "prefs",
         "pcap",
         "inspector",
         "controls",
