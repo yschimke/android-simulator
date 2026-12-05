@@ -65,6 +65,25 @@ public final class HttpInspector {
   private HttpInspector() {}
 
   /**
+   * Called by OkHttp 5's rewritten {@code RealCall} with the client's application interceptors,
+   * once per call: [appList] itself unless replay or per-route rules are active, else a copy with
+   * {@link OkHttpReplay} last (after the app's own application interceptors, before {@code
+   * ConnectInterceptor}).
+   */
+  public static List<Object> interceptors(List<Object> appList) {
+    if (!HttpReplay.active()) return appList;
+    try {
+      List<Object> list = new ArrayList<>(appList.size() + 1);
+      list.addAll(appList);
+      list.add(OkHttpReplay.INSTANCE);
+      return list;
+    } catch (RuntimeException | LinkageError e) {
+      inspectorFailed(e);
+      return appList;
+    }
+  }
+
+  /**
    * Called by OkHttp 5's rewritten {@code RealCall} with the client's network interceptors, once
    * per call: [appList] itself unless recording, else a copy with the inspector last.
    */
@@ -78,6 +97,21 @@ public final class HttpInspector {
     } catch (RuntimeException | LinkageError e) {
       inspectorFailed(e);
       return appList;
+    }
+  }
+
+  /**
+   * Installs launch-time network replay and {@code --state} {@code http} sections before {@code
+   * Application.onCreate()}.
+   */
+  public static void install() {
+    HttpReplay.installFromProperties();
+    for (JSONObject entry : ee.schimke.composeai.simulator.LaunchState.take("http")) {
+      try {
+        command(entry);
+      } catch (IOException | org.json.JSONException e) {
+        throw new IllegalStateException("invalid launch state 'http': " + e.getMessage(), e);
+      }
     }
   }
 
@@ -171,6 +205,7 @@ public final class HttpInspector {
   public static JSONObject command(JSONObject c) throws IOException, org.json.JSONException {
     if (c.has("record")) record(c.getBoolean("record"));
     if (c.optBoolean("clear", false)) clear();
+    HttpReplay.applyCommand(c);
     boolean redact = c.optBoolean("redact", true);
     if (c.has("exchange")) {
       long id = c.getLong("exchange");
@@ -201,12 +236,14 @@ public final class HttpInspector {
     return status;
   }
 
-  /** Recording, the hook's state and the count kept. */
+  /** Recording, the hook's state, replay/routes state and the count kept. */
   public static JSONObject status() {
     return new Protocol.Json()
         .put("recording", recording)
         .put("hook", hook() == null ? "OkHttp not loaded" : hook())
         .put("kept", exchanges().size())
+        .put("replay", HttpReplay.replayStatus())
+        .put("routes", HttpReplay.routeCount())
         .put("inspectorError", lastFailure)
         .object();
   }

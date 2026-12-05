@@ -789,7 +789,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
-| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50) | the [network inspector](#inspecting-traffic): `recording`, `hook`, `kept` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
+| `http` | `record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`? | the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets |
 | `pcap` | `path`? (starts a capture there), `stop`?, `summary`? | a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed |
 | `inspector` | `open` (`network` or `layout`) | opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless` |
 | `tap` | `x`,`y` or selector, `index`? | touch down/up at the point or the node's center |
@@ -1966,8 +1966,41 @@ Only OkHttp 5 is hooked. The version comes from the APK's `okhttp3.OkHttp.VERSIO
 below, a release build whose R8 renamed or inlined OkHttp, and a `RealCall` that is not the shape
 OkHttp 5 has are left byte for byte, and `http` says why (`hook`: `hooked 5.4.0`, or `skipped:
 OkHttp 4.12.0 (the inspector needs 5)`). `--no-inspect-network` turns the rewrite off. Traffic
-that is not OkHttp's (`HttpURLConnection`, Ktor CIO, a WebView) is not seen. `samples/network`
+that is not OkHttp's (`HttpURLConnection`, Ktor CIO, Cronet, a WebView) is not seen. `samples/network`
 is an app to try it on.
+
+#### Network replay and fault injection
+
+The same OkHttp 5 hook can answer matching requests from a HAR 1.2 recording or from per-route
+rules without opening a socket, so CI runs stay hermetic and work even with `--network offline`:
+
+- **Replay from launch**: `--network-replay <file.har>` (and `--network-replay-miss fail|pass|error`,
+  default `fail`). A HAR written by `http {"har": "..."}` loads back unchanged, keeping redacted
+  credential headers (`<redacted>`) redacted. Requests match by method, URL (query-order
+  insensitive, with optional `ignoreQueryParams`), and request body when multiple entries share a
+  URL (or always when `matchBody: true`). Unmatched requests fail and emit an `error` event
+  (`fail`), emit `error` and hit the real network (`error`), or pass through quietly (`pass`).
+- **Mid-flow control (`http` or `network`)**: set or clear `replay`, `replayMiss`,
+  `ignoreQueryParams`, `matchBody`, `routes`, `addRoute`, `clearRoutes`, or `resetReplay` at any
+  point during a session or scenario.
+- **Per-route rules in `--state` fixtures** (applied before `Application.onCreate()`):
+
+```yaml
+network:
+  routes:
+    - match: { method: GET, url: "https://api.example.com/v1/feed*" }
+      respond: { status: 503, delayMs: 2000 }
+    - match: { url: "*/v1/profile" }
+      respond: { status: 200, bodyFile: fixtures/profile-missing-fields.json }
+    - match: { host: "*.analytics.example" }
+      fail: connectionReset
+```
+
+Per-route rules run before HAR replay in list order (first match wins). `fail` accepts
+`connectionReset`, `timeout`, `dnsError`, `eof`, `tlsError`, or an object `{kind, message?,
+delayMs?}`. `match` supports `method`, `url`, `host`, `path`, `bodyContains`, `headers`, and
+`times`. Only OkHttp 5 HTTP calls are intercepted; `HttpURLConnection`, Ktor CIO, Cronet, gRPC and
+WebSockets are not covered by this hook.
 
 #### Chrome NetLog
 

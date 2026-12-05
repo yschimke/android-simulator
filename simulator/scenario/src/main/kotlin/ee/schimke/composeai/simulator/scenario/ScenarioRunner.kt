@@ -669,6 +669,7 @@ object ScenarioRunner {
         "swipe" to "swipe",
         "scroll" to "scroll",
         "longPress" to "longPress",
+        "http" to "http",
       )
     for ((stepKey, cmdName) in directCommands) {
       val payload = step[stepKey] ?: continue

@@ -1283,6 +1283,23 @@ class AndroidSimulatorCommand(
             "--inspect-network" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
+        networkReplay =
+          args.flagValue("--network-replay")?.let { raw ->
+            if ("--no-inspect-network" in args) {
+              fail("--network-replay cannot be used with --no-inspect-network")
+            }
+            val file = File(raw).absoluteFile.normalize()
+            if (!file.isFile) fail("no such --network-replay HAR file: $raw")
+            file.path
+          },
+        networkReplayMiss =
+          args.flagValue("--network-replay-miss")?.let { raw ->
+            val mode = raw.trim().lowercase()
+            if (mode !in setOf("fail", "pass", "error")) {
+              fail("unknown --network-replay-miss $raw (fail, pass, error)")
+            }
+            mode
+          },
         pcap = args.flagValue("--pcap")?.let { File(it).absolutePath },
         displays = args.flagValuesAll("--display"),
         // A device with nothing started on it, or one showing or pushing a watch face, shows its
@@ -2862,6 +2879,10 @@ class AndroidSimulatorCommand(
     val findingsIgnore: String? = null,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
+    /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
+    val networkReplay: String? = null,
+    /** What an unmatched request does in replay mode: `fail`, `pass`, or `error`. */
+    val networkReplayMiss: String? = null,
     /** A Wireshark capture (pcapng) of the app's connections from launch (`--pcap <file>`). */
     val pcap: String? = null,
     /** Set for each simulator of `--pair`: the hub both connect to. */
@@ -3673,6 +3694,8 @@ class AndroidSimulatorCommand(
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
         NetworkInspection.READY -> {}
       }
+      options.networkReplay?.let { properties["composeai.simulator.networkReplay"] = it }
+      options.networkReplayMiss?.let { properties["composeai.simulator.networkReplayMiss"] = it }
       options.pcap?.let { properties["composeai.simulator.pcap"] = it }
       if (options.launcher) properties["composeai.simulator.launcher"] = "true"
       if (options.globalStatusBar) properties["composeai.simulator.globalStatusBar"] = "true"
@@ -3905,6 +3928,13 @@ class AndroidSimulatorCommand(
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
         --no-inspect-network  Leave the app's OkHttp untouched: no inspector at all.
+        --network-replay <file.har>
+                              Replay matching OkHttp 5 requests from a HAR 1.2 recording
+                              without hitting the network (works with --network offline).
+        --network-replay-miss <mode>
+                              What an unmatched request does under --network-replay: fail
+                              (default, fails the call and emits an `error` event), pass
+                              (hits the real network) or error (emits `error` and passes).
         --pcap <file>         Write a Wireshark capture (pcapng) of the app's TCP connections
                               from launch; a named pipe streams it to a live Wireshark.
         --qualifiers <q>      Resource qualifiers for the display, Robolectric syntax
