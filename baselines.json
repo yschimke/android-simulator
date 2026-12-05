@@ -28,7 +28,7 @@
     "functionName": "LocationPanelPreview",
     "module": "simulator-controls-previews",
     "renderBasename": "LocationPanelPreview_Location-00601f6b.png",
-    "sha256": "f1b09d4b609a7484f547c6cfa799f450a38afc19d73c290b42171fcdb59cef0a",
+    "sha256": "69dd9606b07be91ced2467f4cc8775139b68f0ef4d0701011ebd024e85c8d670",
     "sourceFile": "src/main/kotlin/ee/schimke/composeai/simulator/controls/previews/ControlPanelPreviews.kt"
   },
   "simulator-controls-previews/ee.schimke.composeai.simulator.controls.previews.NativePanelPreviewsKt.HealthServicesDefaultNativePanelPreview_Health Services, default": {
