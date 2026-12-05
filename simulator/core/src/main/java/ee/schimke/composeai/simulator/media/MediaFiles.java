@@ -12,8 +12,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Reads a media file's tracks and samples, for {@link SimulatorShadowMediaExtractor}: MP3, WAV and
- * (non-fragmented) MP4 / M4A, the containers an app's own files most often are. Pure Java over the
+ * Reads a media file's tracks and samples, for {@link SimulatorShadowMediaExtractor}: MP3, WAV,
+ * (non-fragmented) MP4 / M4A and Matroska / WebM ({@link Matroska}), the containers an app's own
+ * files most often are. Pure Java over the
  * file's bytes, with no framework types, so it is tested on the host JVM; the shadow turns each
  * {@link Track#format} into a {@code MediaFormat}.
  *
@@ -27,6 +28,13 @@ public final class MediaFiles {
     public final Map<String, Object> format = new LinkedHashMap<>();
     public final List<Sample> samples = new ArrayList<>();
 
+    /**
+     * For AVC or HEVC samples stored with NAL unit length prefixes of this many bytes, 0 for
+     * samples served as they are: Android's extractor gives them in Annex B, start codes in place
+     * of the lengths ({@link #toAnnexB}).
+     */
+    public int nalLengthSize;
+
     String mime() {
       return (String) format.get("mime");
     }
@@ -34,6 +42,30 @@ public final class MediaFiles {
 
   /** A sample: where it is in the file, its presentation time and whether it is a sync sample. */
   public record Sample(long offset, int size, long timeUs, boolean sync) {}
+
+  /**
+   * [sample] with each [lengthSize]-byte NAL unit length replaced by a 4-byte start code, as
+   * Android's extractors give AVC and HEVC; as it is when its lengths don't add up.
+   */
+  public static byte[] toAnnexB(byte[] sample, int lengthSize) {
+    if (lengthSize < 1 || lengthSize > 4) return sample;
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(sample.length + 16);
+    int at = 0;
+    while (at < sample.length) {
+      if (at + lengthSize > sample.length) return sample;
+      long length = 0;
+      for (int i = 0; i < lengthSize; i++) length = (length << 8) | (sample[at + i] & 0xff);
+      at += lengthSize;
+      if (length > sample.length - at) return sample;
+      out.write(0);
+      out.write(0);
+      out.write(0);
+      out.write(1);
+      out.write(sample, at, (int) length);
+      at += (int) length;
+    }
+    return out.toByteArray();
+  }
 
   /** {@code MediaExtractor.SEEK_TO_PREVIOUS_SYNC}, {@code NEXT_SYNC}, {@code CLOSEST_SYNC}. */
   static final int SEEK_PREVIOUS = 0;
@@ -69,18 +101,25 @@ public final class MediaFiles {
 
   /**
    * Whether a stream starting with [head] (its first 12 bytes or more) may be a container {@link
-   * #read} reads: an MP4 ({@code ftyp}), a WAV, or an MP3 (an ID3 tag or a frame header). An MPEG-TS,
-   * Matroska or HLS stream is not, so it need not be fetched to find that out.
+   * #read} reads: an MP4 ({@code ftyp}), a Matroska or WebM file, a WAV, or an MP3 (an ID3 tag or a
+   * frame header). An MPEG-TS or HLS stream is not, so it need not be fetched to find that out.
    */
   public static boolean mayRead(byte[] head, int length) {
     if (length < 12) return false;
     if (head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') return true;
+    if (isMatroska(head)) return true;
     if (head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
         && head[8] == 'W' && head[9] == 'A' && head[10] == 'V' && head[11] == 'E') {
       return true;
     }
     if (head[0] == 'I' && head[1] == 'D' && head[2] == '3') return true;
     return mp3Frame(head, 0) != null;
+  }
+
+  /** Whether [head] starts with the EBML header every Matroska and WebM file starts with. */
+  private static boolean isMatroska(byte[] head) {
+    return ((head[0] & 0xff) << 24 | (head[1] & 0xff) << 16 | (head[2] & 0xff) << 8 | (head[3] & 0xff))
+        == Matroska.EBML;
   }
 
   /** The tracks of [file], or null when it is not a container this reads. */
@@ -92,6 +131,7 @@ public final class MediaFiles {
       in.readFully(head);
     }
     if (head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') return mp4(file);
+    if (isMatroska(head)) return Matroska.read(file);
     if (head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F'
         && head[8] == 'W' && head[9] == 'A' && head[10] == 'V' && head[11] == 'E') {
       return wav(file);
@@ -246,7 +286,7 @@ public final class MediaFiles {
   }
 
   /** {@code AudioFormat.ENCODING_PCM_*} for a WAV format tag and sample size. */
-  private static Integer pcmEncoding(int format, int bits) {
+  static Integer pcmEncoding(int format, int bits) {
     if (format == 3 && bits == 32) return 4; // float
     if (format != 1 && format != 0xfffe) return null;
     return switch (bits) {

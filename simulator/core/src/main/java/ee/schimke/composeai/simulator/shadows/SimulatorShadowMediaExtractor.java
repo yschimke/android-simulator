@@ -209,18 +209,11 @@ public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
   @Override
   protected int readSampleData(ByteBuffer byteBuf, int offset) {
     if (file == null) return super.readSampleData(byteBuf, offset);
-    MediaFiles.Sample sample = current();
-    if (sample == null) return -1;
-    if (byteBuf.capacity() - offset < sample.size()) {
+    byte[] bytes = currentBytes();
+    if (bytes == null) return -1;
+    if (byteBuf.capacity() - offset < bytes.length) {
       throw new IllegalArgumentException(
-          "readSampleData: buffer of " + byteBuf.capacity() + " too small for " + sample.size());
-    }
-    byte[] bytes = new byte[sample.size()];
-    try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
-      in.seek(sample.offset());
-      in.readFully(bytes);
-    } catch (IOException e) {
-      return -1;
+          "readSampleData: buffer of " + byteBuf.capacity() + " too small for " + bytes.length);
     }
     // As on a device since API 21: position and limit bracket the sample just read.
     byteBuf.clear();
@@ -249,7 +242,12 @@ public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
   protected long getSampleSize() {
     if (file == null) return 0;
     MediaFiles.Sample sample = current();
-    return sample == null ? -1 : sample.size();
+    if (sample == null) return -1;
+    int lengthSize = tracks.get(order.get(cursor)[0]).nalLengthSize;
+    // Annex B is the same size when the lengths it replaces were 4 bytes.
+    if (lengthSize == 0 || lengthSize == 4) return sample.size();
+    byte[] bytes = currentBytes();
+    return bytes == null ? -1 : bytes.length;
   }
 
   @Implementation
@@ -280,6 +278,20 @@ public class SimulatorShadowMediaExtractor extends ShadowMediaExtractor {
     tracks = null;
     selected.clear();
     order.clear();
+  }
+
+  /** The current sample's bytes as the platform gives them (AVC and HEVC in Annex B); null at the end. */
+  private byte[] currentBytes() {
+    MediaFiles.Sample sample = current();
+    if (sample == null) return null;
+    byte[] bytes = new byte[sample.size()];
+    try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+      in.seek(sample.offset());
+      in.readFully(bytes);
+    } catch (IOException e) {
+      return null;
+    }
+    return MediaFiles.toAnnexB(bytes, tracks.get(order.get(cursor)[0]).nalLengthSize);
   }
 
   private MediaFiles.Sample current() {

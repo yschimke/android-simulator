@@ -442,6 +442,29 @@ public class SimulatorAudioShadowsTest {
     assertTrue("decoded 6s MP3 under backpressure", decodeFileAsync(longMp3, 3) > 500_000);
   }
 
+  @Test
+  public void matroskaAvcSamplesAreReadInAnnexB() throws Exception {
+    // The media tests' 1 s H.264 + AAC clip: 25 frames, NAL units behind 4-byte lengths.
+    File mkv = new File("src/test/resources/media/clip-1s.mkv");
+    assertTrue(mkv.getAbsolutePath(), mkv.isFile());
+
+    MediaExtractor extractor = new MediaExtractor();
+    extractor.setDataSource(mkv.getAbsolutePath());
+    extractor.selectTrack(0);
+    java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(1 << 20);
+    int frames = 0;
+    do {
+      long size = extractor.getSampleSize();
+      int read = extractor.readSampleData(buffer, 0);
+      assertEquals(size, read);
+      // Each NAL unit behind a start code, where the file has its length.
+      assertEquals(0x00000001, buffer.getInt(0));
+      frames++;
+    } while (extractor.advance());
+    assertEquals(25, frames);
+    extractor.release();
+  }
+
   private static void awaitNonSilentFrames(long target, long timeoutMs) throws InterruptedException {
     long deadline = System.currentTimeMillis() + timeoutMs;
     while (System.currentTimeMillis() < deadline) {
