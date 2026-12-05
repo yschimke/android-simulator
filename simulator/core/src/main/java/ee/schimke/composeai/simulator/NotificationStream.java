@@ -203,7 +203,8 @@ final class NotificationStream {
     if (Build.VERSION.SDK_INT >= 33
         && Permissions.targetSdk(app) >= 33
         && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED) {
+            != PackageManager.PERMISSION_GRANTED
+        && !isMediaSession(item.notification)) {
       return "POST_NOTIFICATIONS denied";
     }
     if (!manager().areNotificationsEnabled()) return "notifications disabled for the app";
@@ -212,6 +213,20 @@ final class NotificationStream {
       return "channel " + channel.getId() + " is blocked";
     }
     return null;
+  }
+
+  /**
+   * Whether [notification] is a media session's: a media style with its session token, which
+   * Android 13 shows without {@code POST_NOTIFICATIONS} (a podcast app's player, AntennaPod's).
+   */
+  static boolean isMediaSession(Notification notification) {
+    if (notification.extras == null
+        || notification.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION) == null) {
+      return false;
+    }
+    String template = notification.extras.getString(Notification.EXTRA_TEMPLATE);
+    return template != null && template.endsWith("MediaStyle")
+        || template != null && template.endsWith("MediaCustomViewStyle");
   }
 
   NotificationChannel channel(Notification notification) {

@@ -2003,6 +2003,7 @@ class SimulatorMcp(
         "roles",
         "sms",
         "camera",
+        "toasts",
         "biometric",
         "speech",
         "credentials",

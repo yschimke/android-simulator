@@ -529,6 +529,7 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
                   // is off until the app turns it on, as on a device. A change after this is
                   // queued behind it.
                   opened.scriptsEnabled(settings.getJavaScriptEnabled());
+                  opened.wideViewPort(settings.getUseWideViewPort());
                   opened.acceptCookies(SimulatorCookieManager.get().acceptCookie());
                   if (settings.getBlockNetworkLoads()) opened.networkBlocked(true);
                   page.set(opened);
@@ -1665,6 +1666,10 @@ final class WebViewProviderHandler implements InvocationHandler, WebViewTab.Clie
 
   void acceptCookies(boolean accept) {
     run(t -> t.acceptCookies(accept));
+  }
+
+  void wideViewPort(boolean wide) {
+    run(t -> t.wideViewPort(wide));
   }
 
   void scriptsEnabled(boolean enabled) {
