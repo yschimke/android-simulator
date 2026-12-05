@@ -230,7 +230,8 @@ class BodiesTest {
       "wearos_large_round",
       Bodies.forScreen(454, 454, 320, FormFactor.WATCH, round = true).id,
     )
-    assertEquals("wearos_rect", Bodies.forScreen(402, 476, 320, FormFactor.WATCH).id)
+    // No table row is a rectangular watch: one is built round its screen.
+    assertTrue(!Bodies.forScreen(402, 476, 320, FormFactor.WATCH).published)
     assertEquals("tv_1080p", Bodies.forScreen(1920, 1080, 320, FormFactor.TV).id)
     assertEquals(Bodies.named("Pixel 9"), Bodies.named("pixel_9"))
     assertNull(Bodies.named("no such phone"))
@@ -649,5 +650,42 @@ class BodiesTest {
       // A click at the view's corner misses a portrait phone's screen.
       assertNull(DeviceScene(b, Orbit.FRONT).pick(0.0, 0.0, 800, 600))
     }
+  }
+
+  @Test
+  fun aFoldableShowsTheFrameOnlyFlatOrShut() {
+    val fold = Bodies.named("Pixel 9 Pro Fold")!!
+    val hinge = fold.fold!!.hinge
+    assertEquals(Display.INNER, DeviceScene(fold).lit?.display)
+    assertEquals(Display.OUTER, DeviceScene(fold, hingeDegrees = hinge.min).lit?.display)
+    assertNull(DeviceScene(fold, hingeDegrees = 110f).lit)
+    assertNull(DeviceScene(fold, hingeDegrees = 110f).pick(400.0, 300.0, 800, 600))
+    // The dual-screen device has no cover screen: shut, nothing shows.
+    val duo = Bodies.named("Dual-screen (Surface Duo-style)")!!
+    assertNull(DeviceScene(duo, hingeDegrees = duo.fold!!.hinge.min).lit)
+  }
+
+  @Test
+  fun aShutFoldableIsPickedOnItsCoverScreenFromBehind() {
+    val fold = Bodies.named("Pixel 9 Pro Fold")!!
+    val shut = fold.fold!!.hinge.min
+    val behind = Orbit.FRONT.turned(180f, 0f)
+    // Framed on the shut body: its cover screen fills the middle of the view.
+    val (u, v) = DeviceScene(fold, behind, shut).pick(400.0, 300.0, 800, 600)!!
+    assertTrue(abs(u - 0.5) < 0.02 && abs(v - 0.5) < 0.02, "$u, $v")
+    // Left of centre as seen is left of the frame: the cover screen reads upright from behind.
+    assertTrue(DeviceScene(fold, behind, shut).pick(370.0, 300.0, 800, 600)!!.first < 0.5)
+    // From the front a shut foldable's cover screen faces away.
+    assertNull(DeviceScene(fold, Orbit.FRONT, shut).pick(400.0, 300.0, 800, 600))
+    // A landscape frame on the cover screen turns the other way, so it reads upright from behind.
+    val turns = Bodies.quarterTurns(fold, 2424, 1080, Display.OUTER)
+    assertEquals(1, turns)
+    val turned = DeviceScene(fold, behind, shut, turns)
+    assertEquals(-1, turned.turnSign)
+    val (tu, tv) = turned.pick(400.0, 300.0, 800, 600)!!
+    assertTrue(abs(tu - 0.5) < 0.02 && abs(tv - 0.5) < 0.02, "$tu, $tv")
+    // Seen upright, right of centre is right of the frame, and above centre is its top.
+    assertTrue(turned.pick(450.0, 300.0, 800, 600)!!.first > 0.5)
+    assertTrue(turned.pick(400.0, 280.0, 800, 600)!!.second < 0.5)
   }
 }

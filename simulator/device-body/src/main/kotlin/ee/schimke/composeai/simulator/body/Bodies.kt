@@ -135,7 +135,7 @@ object Bodies {
     if (short < MIN_SCREEN_MM) ppi = min(w, h) * MM_PER_INCH / MIN_SCREEN_MM
     val long = max(w, h) * MM_PER_INCH / ppi
     if (long > MAX_SCREEN_MM) ppi = max(w, h) * MM_PER_INCH / MAX_SCREEN_MM
-    // A watch face that isn't round is square-cornered, as the SDK's square Wear OS profiles are.
+    // A watch face that isn't round is drawn square-cornered.
     val shape =
       when {
         round -> Shape.ROUND
@@ -179,10 +179,10 @@ object Bodies {
    * How many quarter turns counter-clockwise (seen from the front) [body] is drawn at so its screen
    * reads the way a [widthPx] by [heightPx] frame does: 1 when the frame is landscape and the
    * screen portrait or the other way round, else 0. Turned, a screen uv (u, v) samples the frame at
-   * (v, 1 - u).
+   * (v, 1 - u). The screen is [display] (a foldable's cover screen, say), else the front one.
    */
-  fun quarterTurns(body: Body, widthPx: Int, heightPx: Int): Int {
-    val (sw, sh) = body.screenPx
+  fun quarterTurns(body: Body, widthPx: Int, heightPx: Int, display: Display? = null): Int {
+    val (sw, sh) = display?.let { body.screen(it)?.px } ?: body.screenPx
     if (sw == sh || widthPx == heightPx) return 0
     return if ((sw > sh) != (widthPx > heightPx)) 1 else 0
   }

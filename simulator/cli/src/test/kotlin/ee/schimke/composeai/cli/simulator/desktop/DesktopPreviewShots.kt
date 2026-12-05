@@ -3,8 +3,10 @@ package ee.schimke.composeai.cli.simulator.desktop
 import ee.schimke.composeai.simulator.body.Bodies
 import ee.schimke.composeai.simulator.body.Body
 import ee.schimke.composeai.simulator.body.DeviceScene
+import ee.schimke.composeai.simulator.body.Display
 import ee.schimke.composeai.simulator.body.FormFactor
 import ee.schimke.composeai.simulator.body.Orbit
+import ee.schimke.composeai.simulator.body.Screen
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Component
@@ -120,8 +122,9 @@ class DesktopPreviewShots {
   }
 
   /**
-   * The 3D view's bodies side by side, each with an app on its screen: a phone, a foldable half
-   * open, a tablet, round and square watches, a TV, a car's head unit and a dual-screen device.
+   * The 3D view's bodies side by side, each with an app on its screen: a phone, a foldable open
+   * flat and shut (its cover screen, from behind), a tablet, a round watch, a TV, a car's head unit
+   * and a dual-screen device.
    */
   private fun bodies(out: File) {
     val renderer = FilamentDeviceView.renderer().getOrThrow()
@@ -135,12 +138,16 @@ class DesktopPreviewShots {
     g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
     g.font = Font(Font.SANS_SERIF, Font.PLAIN, 20 * SCALE)
     g.color = Color(0x44, 0x47, 0x4E)
-    SHEET_BODIES.forEachIndexed { i, (name, hinge) ->
-      val body = Bodies.named(name) ?: error("no body $name")
+    SHEET_BODIES.forEachIndexed { i, sheetBody ->
+      val body = Bodies.named(sheetBody.body) ?: error("no body ${sheetBody.body}")
+      val scene =
+        if (sheetBody.shut) DeviceScene(body, Orbit.BEHIND, hingeDegrees = body.fold!!.hinge.min)
+        else DeviceScene(body)
+      val name = sheetBody.label
       val image =
         renderer.render(
-          DeviceScene(body, Orbit(), hingeDegrees = hinge),
-          screenFor(body),
+          scene,
+          screenFor(body, scene.lit),
           i + 1L,
           cell,
           cell,
@@ -157,33 +164,47 @@ class DesktopPreviewShots {
   }
 
   /**
-   * A foldable opening and turning a full circle, as an animated GIF: what the 3D view's lighting
-   * and materials look like from every side.
+   * A foldable shut, its cover screen on, turning round, opening and turning a full circle, as an
+   * animated GIF: what the 3D view's lighting and materials look like from every side. Its screens
+   * are dark part way open, as a real one's are.
    */
   private fun turntable(out: File) {
     val renderer = FilamentDeviceView.renderer().getOrThrow()
     val body = Bodies.named(TURNTABLE_BODY) ?: error("no body $TURNTABLE_BODY")
     val hinge = body.fold!!.hinge
-    val screen = screenFor(body)
+    val inner = screenFor(body)
+    val cover = screenFor(body, body.screen(Display.OUTER))
     val scenes =
-      (0 until 16).map { i ->
-        val t = (0.5 - 0.5 * kotlin.math.cos(Math.PI * i / 15)).toFloat()
-        DeviceScene(body, Orbit(), hingeDegrees = hinge.min + (180f - hinge.min) * t)
-      } + (0 until 36).map { i -> DeviceScene(body, Orbit(yaw = Orbit.DEFAULT_YAW + 10f * i)) }
+      // Shut, the cover screen towards the camera, then turned round to the front.
+      List(4) { DeviceScene(body, Orbit.BEHIND, hingeDegrees = hinge.min) } +
+        (1..12).map { i ->
+          DeviceScene(body, Orbit.BEHIND.turned(15f * i, 0f), hingeDegrees = hinge.min)
+        } +
+        (1 until 16).map { i ->
+          val t = (0.5 - 0.5 * kotlin.math.cos(Math.PI * i / 15)).toFloat()
+          DeviceScene(body, Orbit(), hingeDegrees = hinge.min + (180f - hinge.min) * t)
+        } +
+        (0 until 36).map { i -> DeviceScene(body, Orbit(yaw = Orbit.DEFAULT_YAW + 10f * i)) }
     // The comment shows it 420 points wide: twice that less a little, for a high-density screen,
-    // at a size a GIF of 52 frames keeps to.
-    val frames = scenes.map { renderer.render(it, screen, 1L, GIF_SIZE, GIF_SIZE, Color.WHITE) }
+    // at a size a GIF of 67 frames keeps to. Each pose gets the frame its screen in use shows, at
+    // that screen's own size.
+    val frames = scenes.map {
+      val screen = if (it.lit?.display == Display.OUTER) cover else inner
+      renderer.render(it, screen, if (screen === cover) 2L else 1L, GIF_SIZE, GIF_SIZE, Color.WHITE)
+    }
     AnimatedGif.write(frames, delayMs = 80, File(out, "desktop-device-turntable.gif"))
     shots +=
       Shot("desktop-device-turntable", "Desktop: the 3D view, a foldable opening and turning")
   }
 
   /**
-   * What [body]'s screen shows, at its pixels: the watch face on a watch; elsewhere the app, laid
-   * out at the screen's own shape (its shorter side 360 dp), so nothing is cropped or stretched.
+   * What [body]'s [screen] (its front one by default) shows, at its pixels: the watch face on a
+   * watch; elsewhere the app, laid out at the screen's own shape (its shorter side 360 dp), so
+   * nothing is cropped or stretched: a foldable's cover screen gets a narrower layout than its
+   * inner one.
    */
-  private fun screenFor(body: Body): BufferedImage {
-    val (w, h) = body.screenPx
+  private fun screenFor(body: Body, screen: Screen? = null): BufferedImage {
+    val (w, h) = screen?.px ?: body.screenPx
     val source =
       if (body.formFactor == FormFactor.WATCH) watchFace()
       else {
@@ -362,21 +383,27 @@ class DesktopPreviewShots {
     }
   }
 
+  private data class SheetBody(
+    val body: String,
+    val shut: Boolean = false,
+    val label: String = body,
+  )
+
   private companion object {
     const val SCALE = 2
     const val TURNTABLE_BODY = "Pixel 9 Pro Fold"
     const val GIF_SIZE = 720
-    /** The contact sheet's bodies, each with its hinge angle (180, flat, for all but the fold). */
+    /** The contact sheet's bodies: open flat, or a foldable [shut] and seen from behind. */
     val SHEET_BODIES =
       listOf(
-        "Pixel 9" to 180f,
-        "Pixel 9 Pro Fold" to 110f,
-        "Pixel Tablet" to 180f,
-        "Wear OS Large Round" to 180f,
-        "Wear OS Square" to 180f,
-        "Television (1080p)" to 180f,
-        "Generic Android car (1024x768)" to 180f,
-        "Dual-screen (Surface Duo-style)" to 150f,
+        SheetBody("Pixel 9"),
+        SheetBody("Pixel 9 Pro Fold"),
+        SheetBody("Pixel 9 Pro Fold", shut = true, label = "Pixel 9 Pro Fold (shut)"),
+        SheetBody("Pixel Tablet"),
+        SheetBody("Wear OS Large Round"),
+        SheetBody("Television (1080p)"),
+        SheetBody("Generic Android car (1024x768)"),
+        SheetBody("Dual-screen (Surface Duo-style)"),
       )
     val ACCENT = Color(0x67, 0x50, 0xA4)
     val LOG =
