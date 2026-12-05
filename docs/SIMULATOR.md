@@ -1243,11 +1243,25 @@ Robolectric records what an app schedules and runs none of it; here the system's
 cycle, over every context's `AlarmManager` and `JobScheduler` (each context caches its own, where a
 device has one service).
 
+**Clock & fast-forward.** The `clock` command works on every form factor (`set`, `advance`,
+`advanceMs`, `rate`, `freeze`/`frozen`, `timeZone`, `autoTime`, `is24Hour`, `reset`, plus the Wear
+watchface shorthands `time`, `timeMillis`, `iso`, `hour`/`minute`/`second`). Converted app code
+(`System.currentTimeMillis()`, `java.time.*.now()`, `Clock.system*()`, `Calendar.getInstance()`)
+and the instrumented Android framework (`WallTimeInterceptor`) all read the same simulated wall
+clock, while host JDK TLS/HTTPS stays on host real time so long jumps do not invalidate real server
+certificates. `clock` with `set` jumps the wall clock and broadcasts `ACTION_TIME_CHANGED` (and
+sets `AUTO_TIME` off unless `autoTime: true`); `clock` with `advance` (ISO-8601 like `P30D`,
+`PT2H`, `P1W`, or shorthand like `30d`, `2h`) moves both wall time and monotonic time
+(`SystemClock.elapsedRealtime()` / `uptimeMillis()` and the main `Looper`) together, stepping
+chronologically through due alarms, `JobScheduler` jobs, WorkManager periodic work, Doze
+maintenance windows, DST transitions (`ACTION_TIMEZONE_CHANGED`) and plugin timers (Play Billing
+subscription renewals/expiries). A `--state` `clock:` section applies before `Application.onCreate()`.
+
 **Alarms** go off when due on their own clock (`RTC*` on the wall clock, `ELAPSED_REALTIME*` on
 elapsed time): a `PendingIntent` is sent as the system sends it (a broadcast reaches manifest
 receivers, an activity the back stack), an `OnAlarmListener` runs on its handler or executor, and a
-repeating alarm is set again an interval later. Each firing is an `alarm` event. The clock cannot be
-moved forward, so an alarm an hour out waits an hour: `alarms` `fire` delivers it now. Exact alarms
+repeating alarm is set again an interval later. Each firing is an `alarm` event. `clock` `advance`
+steps through alarms on schedule; `alarms` `fire` still delivers one immediately. Exact alarms
 are allowed when the manifest asks for `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM`
 (`canScheduleExactAlarms` true, as on a device that granted them); `alarms` `exact: false` revokes
 them, and `true` grants them with `ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED`.
@@ -1257,8 +1271,17 @@ network, an unmetered one, charging, idle), or once their deadline passes whatev
 the `JobService` is created and bound, and `startJob` goes through its own `JobServiceEngine`, so
 `onStartJob`, `jobFinished` and `onStopJob` behave as on a device. A one-off job leaves the
 schedule as it starts; a periodic one runs again an interval later. `job` events report
-`started` and `finished` (with `wantsReschedule`). WorkManager's `SystemJobService` jobs are left
-alone, since WorkManager runs its work in-process here (`jobs` says so).
+`started` and `finished` (with `wantsReschedule`). WorkManager runs its work in-process and its
+periodic schedule steps forward during `clock` `advance`, emitting `job` events as each run
+completes.
+
+**Doze and App Standby.** `idle` (`{enabled, whitelist?, maintenance?}`) puts the device into Doze
+mode (`PowerManager.isDeviceIdleMode()` and `ACTION_DEVICE_IDLE_MODE_CHANGED`). For non-whitelisted
+apps, Doze blocks app network access outside maintenance windows, defers standard alarms and jobs
+until a maintenance window (1h, 2h, 4h, then every 6h for 5 minutes during `clock` `advance`), and
+throttles `set*AndAllowWhileIdle` alarms to once every 9 minutes. `standby` (`{bucket: active |
+working_set | frequent | rare | restricted}`) sets `UsageStatsManager`'s App Standby bucket and
+throttles alarms and jobs to the platform's bucket cadence.
 
 **Downloads** enqueued with `DownloadManager` wait for a network, then fetch on a thread of their
 own over the simulated network (the `network` command's offline, slow and blocked hosts apply),
@@ -5513,12 +5536,12 @@ What does not, or not yet:
   stored without `setShouldBackupToCloud` across an uninstall is not modelled: a `reinstall` keeps only
   the cloud's. Block Store's E2EE (`blockstore` `e2ee`) does not follow the screen lock, as a device's
   does; Restore Credentials and the backup rules do.
-- **Background work.** Alarms, jobs and downloads run ([above](#alarms-jobs-and-downloads)), but
-  there is no Doze, App Standby bucket or battery optimisation deferring them; a job's
-  battery-not-low, storage-not-low and content-URI triggers are not checked, and a
-  `jobFinished(params, true)` retry waits its initial backoff each time, not a growing one; a download has no notification, and is neither
-  paused nor retried. A foreground service's type is not checked against its manifest
-  declaration or permissions.
+- **Background work.** Alarms, jobs, downloads, Doze (`idle`) and App Standby buckets (`standby`)
+  run ([above](#alarms-jobs-and-downloads)), but a job's battery-not-low, storage-not-low and
+  content-URI triggers are not checked, and a `jobFinished(params, true)` retry waits its initial
+  backoff each time, not a growing one; a download has no notification, and is neither paused nor
+  retried. A foreground service's type is not checked against its manifest declaration or
+  permissions.
 - **Several apps.** Each `--install`ed app is a manifest to the others and a target of App
   Functions calls ([above](#several-apps-on-one-device)), and its activities start in its own
   simulator, which comes on screen ([switching](#switching-between-them)); broadcasts, content
@@ -5568,8 +5591,9 @@ What does not, or not yet:
   unsupported. Activities on a removed display finish rather than move to the default display. A configuration change reaches the top activity; activities below it in the back
   stack keep the old configuration until they are next shown, and are not recreated then. The
   fold is always at the middle of the window. Location reaches the platform `LocationManager`
-  and Play services' simulated fused provider (`gmsLocation`). Time zone changes reach `java.util.TimeZone` and
-  the broadcast; the wall clock itself follows Robolectric's simulated clock and cannot be set.
+  and Play services' simulated fused provider (`gmsLocation`). Time zone and wall-clock changes
+  (`clock`) reach the app and framework; host JDK TLS/HTTPS certificate validation stays on host
+  real time so long jumps do not make real servers look expired.
 - **Wear.** The [system UI](#wear-system-ui) hosts androidx `CanvasRenderer` watch faces headless
   (a `GlesRenderer` needs EGL, which Robolectric lacks), Declarative / Watch Face Format faces (via
   `--dwf-runtime` or built-in Remote Compose compilation), Watch Face Push slots, same-APK and

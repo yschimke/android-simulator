@@ -59,7 +59,7 @@ public final class WallTimeInterceptor extends Interceptor {
   @Override
   public Function<Object, Object> handle(MethodSignature signature) {
     if (signature.methodName.equals("currentTimeMillis")) {
-      return (theClass, value, params) -> System.currentTimeMillis();
+      return (theClass, value, params) -> SimulatorClock.nowMillis();
     }
     return robolectric.handle(signature);
   }
@@ -68,7 +68,8 @@ public final class WallTimeInterceptor extends Interceptor {
   public MethodHandle getMethodHandle(String methodName, MethodType type)
       throws NoSuchMethodException, IllegalAccessException {
     if (methodName.equals("currentTimeMillis")) {
-      return LOOKUP.findStatic(System.class, "currentTimeMillis", MethodType.methodType(long.class));
+      return LOOKUP.findStatic(
+          SimulatorClock.class, "nowMillis", MethodType.methodType(long.class));
     }
     return robolectric.getMethodHandle(methodName, type);
   }

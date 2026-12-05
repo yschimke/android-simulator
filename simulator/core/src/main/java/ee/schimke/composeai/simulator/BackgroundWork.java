@@ -15,6 +15,7 @@ final class BackgroundWork {
 
   private final Protocol protocol;
   private final Navigator navigator;
+  private final PowerIdle powerIdle;
   private final Alarms alarms;
   private final Jobs jobs;
   private final Downloads downloads;
@@ -23,9 +24,22 @@ final class BackgroundWork {
   BackgroundWork(Application app, Protocol protocol, Navigator navigator) {
     this.protocol = protocol;
     this.navigator = navigator;
-    this.alarms = new Alarms(app, protocol, navigator);
-    this.jobs = new Jobs(app, protocol);
+    this.powerIdle = new PowerIdle(app, protocol, navigator);
+    this.alarms = new Alarms(app, protocol, navigator, powerIdle);
+    this.jobs = new Jobs(app, protocol, powerIdle);
     this.downloads = new Downloads(app, protocol, navigator);
+  }
+
+  PowerIdle powerIdle() {
+    return powerIdle;
+  }
+
+  Alarms alarms() {
+    return alarms;
+  }
+
+  Jobs jobs() {
+    return jobs;
   }
 
   /** The commands this class owns, or null when [name] is not one of them. */
@@ -37,14 +51,17 @@ final class BackgroundWork {
         return jobs.command(c);
       case "downloads":
         return downloads.command();
+      case "idle":
+      case "standby":
+        return powerIdle.command(name, c);
       default:
         return null;
     }
   }
 
-  /** {@code alarms} and {@code jobs} can run app code that changes the UI. */
+  /** {@code alarms}, {@code jobs}, {@code idle} and {@code standby} can change the UI. */
   static boolean changesUi(String name) {
-    return name.equals("alarms") || name.equals("jobs");
+    return name.equals("alarms") || name.equals("jobs") || PowerIdle.changesUi(name);
   }
 
   void cycle() {

@@ -1566,8 +1566,11 @@ class SimulatorMcp(
           "Format faces, binds local or --install cross-app ComplicationDataSourceService " +
           "providers or inline fake complications, drives user style/flavor configurations, " +
           "inspects and applies watch face palette colors, and manages Watch Face Push slots); " +
-          "clock {time? (ISO-8601 or HH:mm[:ss]), timeMillis?, timeZone?, is24Hour?, frozen?, " +
-          "rate?, dstMode?, reset?} (pins or scales watch time); health {heartRate?, " +
+          "clock {set?, advance?, advanceMs?, time?, timeMillis?, timeZone?, is24Hour?, autoTime?, " +
+          "frozen?, freeze?, rate?, reset?} (device-wide wall & monotonic clock on every form " +
+          "factor; advance steps through due alarms, jobs, WorkManager, Doze windows and plugin " +
+          "timers); idle {enabled?, whitelist?, maintenance?} (Doze mode); standby {bucket?} " +
+          "(App Standby bucket: active|working_set|frequent|rare|restricted); health {heartRate?, " +
           "heartRateAccuracy?, steps?, stepGoal?, distanceMeters?, calories?, floors?} (feeds " +
           "watch faces, SensorManager listeners, tiles and widgets); weather {available?, " +
           "condition?, temperature?, temperatureHigh?, temperatureLow?, temperatureUnit?, " +
@@ -1628,7 +1631,15 @@ class SimulatorMcp(
             "policy":{"type":"string","enum":["grant","deny","accept","reject","ask","succeed","cancel","auto"],"description":"permissions: grant|deny|ask; wifi/bluetooth/companion: accept|reject|ask; biometric: ask|succeed|cancel; speech/pick: ask|cancel; credentials: auto|ask|cancel"},"grant":{"type":"array","items":{"type":"string"}},"deny":{"type":"array","items":{"type":"string"}},"reset":{"type":"boolean"},
             "command":{"type":["string","array"],"items":{"type":"string"},"description":"shell: an adb shell command line; peer: the process to run, a list or a line run by sh -c"},
             "op":{"type":"string"},"namespace":{"type":"string","enum":["system","secure","global"]},
-            "set":{"type":"object","description":"appSettings: settings to change, each a boolean (unrestrictedBattery, exactAlarms, overlay, writeSettings, installUnknownApps, allFilesAccess, fullScreenIntent, notifications)"},
+            "set":{"type":["object","string","integer"],"description":"appSettings: settings map; clock: ISO-8601 instant/date or epoch ms to set wall clock (ticks forward)"},
+            "advance":{"type":["string","integer"],"description":"clock: ISO-8601 duration/period (P30D, PT2H, P1W) or shorthand (30d, 2h) to fast-forward time through due alarms, jobs, WorkManager and plugin timers"},
+            "advanceMs":{"type":"integer","description":"clock: milliseconds to fast-forward"},
+            "freeze":{"type":"boolean","description":"clock: alias for frozen"},
+            "autoTime":{"type":"boolean","description":"clock: Settings.Global.AUTO_TIME toggle"},
+            "enabled":{"type":"boolean","description":"idle: enable or disable Doze mode"},
+            "whitelist":{"type":"boolean","description":"idle: ignore battery optimizations for the app"},
+            "maintenance":{"type":"boolean","description":"idle: enter or leave a Doze maintenance window"},
+            "bucket":{"type":["string","integer"],"description":"standby: App Standby bucket (active|working_set|frequent|rare|restricted)"},
             "channels":{"type":"object","description":"appSettings: a notification channel id to its importance: none|min|low|default|high"},
             "path":{"type":"string"},"to":{"type":"string"},"from":{"type":"string"},"recursive":{"type":"boolean"},
             "values":{"type":"object"},"filters":{"type":"object"},"default":{"type":"string"},"regex":{"type":"string"},"tail":{"type":"integer"},
@@ -2039,6 +2050,8 @@ class SimulatorMcp(
         "tiles",
         "watchface",
         "clock",
+        "idle",
+        "standby",
         "health",
         "weather",
         "accel",

@@ -118,6 +118,7 @@ public final class NetworkSim {
   private long kbps;
   private List<String> blocked = Collections.emptyList();
   private boolean dataSaver;
+  private boolean dozeRestricted;
 
   private List<SimNetwork> networks = new ArrayList<>();
   private int nextNetId = 100;
@@ -315,7 +316,7 @@ public final class NetworkSim {
       for (Registration r : order) r.peer = null;
     }
 
-    NetworkGate.configure(model.internet(), latencyMs, kbps, blocked);
+    NetworkGate.configure(model.internet() && !dozeRestricted, latencyMs, kbps, blocked);
     telephony();
     wifi.refresh();
     if (oldDefault != newDefault) {
@@ -327,6 +328,13 @@ public final class NetworkSim {
       app.sendBroadcast(change);
     }
     if (notify) sync();
+  }
+
+  /** Restricts or restores app network access when Doze mode enters or leaves a maintenance window. */
+  void setDozeRestricted(boolean restricted) {
+    if (this.dozeRestricted == restricted) return;
+    this.dozeRestricted = restricted;
+    NetworkGate.configure(model.internet() && !dozeRestricted, latencyMs, kbps, blocked);
   }
 
   private String key(Transport transport) {

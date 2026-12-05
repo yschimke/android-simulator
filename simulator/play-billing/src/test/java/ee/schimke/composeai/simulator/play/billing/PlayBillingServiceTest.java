@@ -174,4 +174,40 @@ public class PlayBillingServiceTest {
     assertEquals(1, details.size());
     assertTrue(details.get(0), details.get(0).contains("100 gems"));
   }
+
+  @Test
+  public void subscriptionTimerRenewsAndExpiresOnClockAdvance() throws Exception {
+    long start = 1780304400000L; // 2026-06-01T09:00:00Z
+    ee.schimke.composeai.simulator.SimulatorHooks.setClockSource(() -> start);
+    try {
+      billing.command(
+          new JSONObject()
+              .put("action", "addProduct")
+              .put("productId", "pro_weekly")
+              .put("type", "subs")
+              .put("billingPeriod", "P7D"));
+      billing.command(
+          new JSONObject()
+              .put("action", "grant")
+              .put("productId", "pro_weekly")
+              .put("type", "subs"));
+      PlayBillingService.PurchaseRecord sub = billing.activePurchases("subs").get(0);
+      long sevenDays = 7L * 86_400_000L;
+      assertEquals(sevenDays, billing.nextTimerInMs(start));
+
+      // Auto-renews at day 7.
+      billing.processSubscriptionTimers(start + sevenDays);
+      PlayBillingService.PurchaseRecord renewed = billing.activePurchases("subs").get(0);
+      assertEquals(start + sevenDays, renewed.purchaseTime);
+      assertEquals(start + 2 * sevenDays, renewed.expiresAtMillis);
+
+      // Cancel -> expires at day 14.
+      billing.command(new JSONObject().put("action", "cancel").put("productId", "pro_weekly"));
+      billing.processSubscriptionTimers(start + 2 * sevenDays);
+      assertTrue(billing.activePurchases("subs").isEmpty());
+      assertEquals(Long.MAX_VALUE, billing.nextTimerInMs(start + 2 * sevenDays));
+    } finally {
+      ee.schimke.composeai.simulator.SimulatorHooks.setClockSource(null);
+    }
+  }
 }

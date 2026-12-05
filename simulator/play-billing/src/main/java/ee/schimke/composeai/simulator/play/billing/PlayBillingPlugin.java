@@ -44,4 +44,18 @@ public final class PlayBillingPlugin implements SimulatorPlugin {
     PlayBillingService current = service != null ? service : PlayBillingService.current();
     return current != null ? current.command(payload) : null;
   }
+
+  @Override
+  public long nextTimerInMs(long wallNowMs, long elapsedNowMs) {
+    PlayBillingService current = service != null ? service : PlayBillingService.current();
+    return current != null ? current.nextTimerInMs(wallNowMs) : Long.MAX_VALUE;
+  }
+
+  @Override
+  public void onCycle() {
+    PlayBillingService current = service != null ? service : PlayBillingService.current();
+    if (current != null) {
+      current.processSubscriptionTimers(ee.schimke.composeai.simulator.SimulatorClock.nowMillis());
+    }
+  }
 }
