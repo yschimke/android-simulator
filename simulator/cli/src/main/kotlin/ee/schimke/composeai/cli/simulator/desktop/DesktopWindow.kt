@@ -461,9 +461,18 @@ internal class DesktopWindow(
   }
 
   override fun hinge(state: Hinge?) {
+    val became = state != null && !foldable
     foldable = state != null
     view3d.hinge(state)
-    SwingUtilities.invokeLater { foldMenu.isEnabled = state != null }
+    SwingUtilities.invokeLater {
+      foldMenu.isEnabled = state != null
+      // A frame may have come before the device said it folds: the window takes its size now.
+      val frame = frameSize
+      if (became && frame != null) {
+        frameSize = null
+        followFrame(frame.width, frame.height)
+      }
+    }
   }
 
   /**
