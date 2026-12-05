@@ -417,6 +417,7 @@ public final class Session {
     // WebView on the host Chromium: its events go to the control channel.
     if (WebViews.enabled()) WebViews.install(protocol);
     Toasts.install(protocol);
+    VirtualCamera.install(protocol);
     new Handoffs(app, protocol, navigator);
     this.appActions = new AppActions(app, navigator);
     this.appFunctions = new AppFunctions(app, protocol);

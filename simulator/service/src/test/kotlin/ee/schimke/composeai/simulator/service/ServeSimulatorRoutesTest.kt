@@ -1439,6 +1439,21 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `a newer camera frame replaces one still queued`() {
+    val queue = SocketCommandQueue()
+    queue.enqueue(json("""{"type":"command","cmd":"camera","frame":{"base64":"AAAA"}}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"camera","frame":{"base64":"BBBB"}}"""))
+    queue.enqueue(json("""{"type":"command","cmd":"camera","live":false}"""))
+    assertEquals(
+      listOf(
+        json("""{"type":"command","cmd":"camera","frame":{"base64":"BBBB"}}"""),
+        json("""{"type":"command","cmd":"camera","live":false}"""),
+      ),
+      queue.snapshot(),
+    )
+  }
+
+  @Test
   fun `coalesced timed moves keep the samples they replace`() {
     val queue = SocketCommandQueue()
     queue.enqueue(

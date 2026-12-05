@@ -35,7 +35,10 @@ internal fun interface DeviceLink {
  *   save dialog, and the document the app then writes is copied to the chosen file each time it
  *   changes ([mirrors]);
  * - **`clipboard`**: the app's clip goes onto the host's clipboard, and the host's comes to the app
- *   when the window gains focus or before a paste ([syncClipboard]).
+ *   when the window gains focus or before a paste ([syncClipboard]);
+ * - **`camera`**, the app streaming from a camera: the person is asked (once a session) whether it
+ *   may use this computer's camera, which then films for it until the app stops, or else it sees
+ *   the simulator's own scene.
  *
  * Events are handled one at a time on a thread of the broker's own, so a dialog waiting for the
  * person never holds up the simulator's output.
@@ -58,6 +61,8 @@ internal class DesktopBroker(
    * the app's sandbox.
    */
   private val copyOut: (source: File, target: File) -> Unit = ::copyAtomically,
+  /** This computer's camera, for an app that films and a person who said it may. */
+  private val camera: HostCamera = FfmpegCamera,
 ) : AutoCloseable {
 
   private val worker = Executors.newSingleThreadExecutor { r ->
@@ -94,6 +99,7 @@ internal class DesktopBroker(
         "handoff" -> ::handoff
         "pick" -> ::pick
         "clipboard" -> ::clipboard
+        "camera" -> ::camera
         else -> return false
       }
     worker.execute { runCatching { handler(event) }.onFailure { host.notice("${it.message}") } }
@@ -246,6 +252,81 @@ internal class DesktopBroker(
     device.send(answer).get(COMMAND_TIMEOUT_MS, TimeUnit.MILLISECONDS)
   }
 
+  /** Whether the person let the app use this computer's camera; null until asked. */
+  @Volatile private var cameraAllowed: Boolean? = null
+  private val filmingLock = Any()
+  private var filming: AutoCloseable? = null
+  private val frameInFlight = java.util.concurrent.atomic.AtomicBoolean()
+
+  private fun camera(event: JsonObject) {
+    when (event.string("state")) {
+      "open" -> {
+        synchronized(filmingLock) { if (filming != null) return }
+        val allowed =
+          cameraAllowed
+            ?: host
+              .confirm(
+                "Camera",
+                "${appName()} wants to use the camera. Use this computer's camera? " +
+                  "If not, it sees a test card.",
+              )
+              .also { cameraAllowed = it }
+        if (!allowed) return
+        val opened =
+          try {
+            camera.open(event.string("facing") ?: "back", ::sendFrame, ::filmingEnded)
+          } catch (e: Exception) {
+            cameraAllowed = false
+            host.notice("Could not use your camera (${e.message}): ${appName()} sees a test card")
+            return
+          }
+        synchronized(filmingLock) { filming = opened }
+        host.notice("${appName()} is using your camera")
+      }
+      "closed" -> stopFilming()
+    }
+  }
+
+  /** A frame from the camera, unless the last is still on its way: the app wants the newest. */
+  private fun sendFrame(jpeg: ByteArray) {
+    if (!frameInFlight.compareAndSet(false, true)) return
+    val command = buildJsonObject {
+      put("cmd", "camera")
+      put(
+        "frame",
+        buildJsonObject { put("base64", java.util.Base64.getEncoder().encodeToString(jpeg)) },
+      )
+    }
+    runCatching { device.send(command).whenComplete { _, _ -> frameInFlight.set(false) } }
+      .onFailure { frameInFlight.set(false) }
+  }
+
+  private fun filmingEnded(why: String?) {
+    synchronized(filmingLock) { filming = null }
+    if (why != null) {
+      host.notice("Your camera stopped: $why")
+      endLive()
+    }
+  }
+
+  private fun stopFilming() {
+    val was = synchronized(filmingLock) { filming.also { filming = null } } ?: return
+    runCatching { was.close() }
+    endLive()
+  }
+
+  /** The device back to its own scene. */
+  private fun endLive() {
+    runCatching {
+      device.send(
+        buildJsonObject {
+          put("cmd", "camera")
+          put("live", false)
+        },
+      )
+    }
+  }
+
   private fun clipboard(event: JsonObject) {
     val text = event.string("text") ?: return
     if (text == lastClip) return
@@ -275,6 +356,7 @@ internal class DesktopBroker(
   }
 
   override fun close() {
+    runCatching { stopFilming() }
     runCatching { syncMirrors() }
     mirrorTimer.shutdownNow()
     worker.shutdownNow()

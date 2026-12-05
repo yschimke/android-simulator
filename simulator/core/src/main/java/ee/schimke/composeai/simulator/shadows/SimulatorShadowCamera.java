@@ -47,6 +47,8 @@ public class SimulatorShadowCamera extends ShadowCamera {
     super.startPreview();
     if (!pumping) {
       pumping = true;
+      int id = ReflectionHelpers.getField(this, "id");
+      VirtualCamera.streaming(this, String.valueOf(id), true);
       main.post(this::tick);
     }
   }
@@ -98,6 +100,7 @@ public class SimulatorShadowCamera extends ShadowCamera {
   }
 
   private void stop() {
+    if (pumping) VirtualCamera.streaming(this, null, false);
     pumping = false;
     main.removeCallbacksAndMessages(null);
   }

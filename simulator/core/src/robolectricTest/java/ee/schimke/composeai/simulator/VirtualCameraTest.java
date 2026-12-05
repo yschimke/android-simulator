@@ -10,6 +10,7 @@ import android.app.Application;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -43,7 +44,7 @@ public class VirtualCameraTest {
   public void install() throws Exception {
     app = RuntimeEnvironment.getApplication();
     VirtualCamera.install(app);
-    VirtualCamera.command(new JSONObject().put("image", "").put("size", 1));
+    VirtualCamera.command(new JSONObject().put("image", "").put("size", 1).put("live", false));
   }
 
   /** A back and a front camera, each saying which way it faces and what it streams. */
@@ -145,6 +146,104 @@ public class VirtualCameraTest {
     repeating[0].start();
     shadowOf(android.os.Looper.getMainLooper()).idle();
     assertEquals(List.of("completed " + started[0]), ends);
+  }
+
+  /** A video is filmed at the device's time: its frame for each moment, holding the last. */
+  @Test
+  public void aVideoShowsItsFrameForTheDevicesTime() throws Exception {
+    String ffmpeg = ee.schimke.composeai.simulator.media.HostCodecs.ffmpegPath();
+    org.junit.Assume.assumeNotNull("ffmpeg required for a video scene", ffmpeg);
+    java.io.File video = java.io.File.createTempFile("scene", ".mkv");
+    video.deleteOnExit();
+    ProcessBuilder builder =
+        new ProcessBuilder(
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=red:s=160x120:d=1:r=30",
+                "-f", "lavfi", "-i", "color=blue:s=160x120:d=1:r=30",
+                "-filter_complex", "[0][1]concat=n=2:v=1",
+                "-c:v", "mjpeg", video.getAbsolutePath())
+            .redirectErrorStream(true);
+    builder.environment().remove("LD_LIBRARY_PATH");
+    Process make = builder.start();
+    String output = new String(make.getInputStream().readAllBytes());
+    assertEquals(output, 0, make.waitFor());
+
+    JSONObject reply =
+        VirtualCamera.command(
+            new JSONObject().put("video", video.getAbsolutePath()).put("loop", false));
+    assertEquals(60, reply.getJSONObject("video").getInt("frames"));
+    assertEquals(Color.RED, centre());
+    shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1_500));
+    assertEquals(Color.BLUE, centre());
+    shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5));
+    assertEquals(Color.BLUE, centre());
+  }
+
+  /** A live feed's frames are the scene until it stops, and then the scene before it is back. */
+  @Test
+  public void aLiveFeedIsTheSceneUntilItStops() throws Exception {
+    Bitmap green = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888);
+    green.eraseColor(Color.GREEN);
+    java.io.ByteArrayOutputStream jpeg = new java.io.ByteArrayOutputStream();
+    green.compress(Bitmap.CompressFormat.JPEG, 95, jpeg);
+    String base64 = java.util.Base64.getEncoder().encodeToString(jpeg.toByteArray());
+
+    JSONObject reply =
+        VirtualCamera.command(new JSONObject().put("frame", new JSONObject().put("base64", base64)));
+    assertEquals("live", reply.getString("scene"));
+    assertEquals(Color.GREEN, centre());
+    reply = VirtualCamera.command(new JSONObject().put("live", false));
+    assertEquals("test card", reply.getString("scene"));
+  }
+
+  /**
+   * A camera starting is a {@code camera} event, and all of them stopping for a second is another;
+   * one replaced in passing is neither.
+   */
+  @Test
+  public void streamingFromACameraIsAnEvent() throws Exception {
+    Protocol protocol = Protocol.create();
+    List<JSONObject> events = new ArrayList<>();
+    protocol.addListener(events::add);
+    VirtualCamera.install(protocol);
+    Object preview = new Object();
+    Object reader = new Object();
+    VirtualCamera.streaming(preview, "1", true);
+    VirtualCamera.streaming(reader, "1", true);
+    VirtualCamera.streaming(preview, null, false);
+    assertEquals(1, events.size());
+    // Replaced in passing: no event either way.
+    VirtualCamera.streaming(reader, null, false);
+    VirtualCamera.streaming(preview, "1", true);
+    shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+    assertEquals(1, events.size());
+    VirtualCamera.streaming(preview, null, false);
+    assertEquals(1, events.size());
+    shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2));
+    assertEquals(2, events.size());
+    assertEquals("camera", events.get(0).getString("event"));
+    assertEquals("open", events.get(0).getString("state"));
+    assertEquals("front", events.get(0).getString("facing"));
+    assertEquals("closed", events.get(1).getString("state"));
+  }
+
+  /** The colour at the middle of a frame, to the nearest of a few. */
+  private static int centre() {
+    int pixel = VirtualCamera.frame(160, 120, false).getPixel(80, 60);
+    int[] colours = {Color.RED, Color.GREEN, Color.BLUE, Color.WHITE, Color.BLACK};
+    int best = pixel;
+    int distance = Integer.MAX_VALUE;
+    for (int colour : colours) {
+      int d =
+          Math.abs(Color.red(pixel) - Color.red(colour))
+              + Math.abs(Color.green(pixel) - Color.green(colour))
+              + Math.abs(Color.blue(pixel) - Color.blue(colour));
+      if (d < distance) {
+        distance = d;
+        best = colour;
+      }
+    }
+    return distance < 120 ? best : pixel;
   }
 
   @Test
