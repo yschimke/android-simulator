@@ -141,5 +141,62 @@ final class DisplayGeometry {
     return new int[] {widthDp, heightDp / 2, widthDp, heightDp - heightDp / 2};
   }
 
+  /** The open foldable's preset, and the same device shut, on its cover screen. */
+  static final String FOLDABLE_OPEN = "foldable";
+
+  static final String FOLDABLE_SHUT = "foldable-folded";
+
+  /** Whether [preset] is one of the foldable's two: a device with a hinge to turn. */
+  static boolean foldable(String preset) {
+    return FOLDABLE_OPEN.equals(preset) || FOLDABLE_SHUT.equals(preset);
+  }
+
+  /**
+   * Below this hinge angle (degrees) a foldable is shut, on its cover screen, as the emulator's
+   * foldables define their postures (0-30, 30-150, 150-180).
+   */
+  static final float SHUT_BELOW = 30f;
+
+  /** From this hinge angle up a foldable lies flat; between the two it is half-opened. */
+  static final float FLAT_FROM = 150f;
+
+  /** The posture a foldable's hinge at [angle] degrees puts it in: shut, half-opened or flat. */
+  static String postureAt(float angle) {
+    if (angle < SHUT_BELOW) return "shut";
+    if (angle < FLAT_FROM) return "half-opened";
+    return "flat";
+  }
+
+  /**
+   * The hinge angle a named fold target turns to: {@code open} (also {@code flat}, {@code
+   * unfold}) 180, {@code half} ({@code half-opened}) 90 and {@code close} ({@code closed}, {@code
+   * shut}, {@code fold}) 0.
+   */
+  static float hingeTarget(String value) {
+    switch (value.trim().toLowerCase(java.util.Locale.ROOT).replace('_', '-')) {
+      case "open":
+      case "flat":
+      case "unfold":
+        return 180f;
+      case "half":
+      case "half-opened":
+        return 90f;
+      case "close":
+      case "closed":
+      case "shut":
+      case "fold":
+        return 0f;
+      default:
+        throw new IllegalArgumentException(
+            "unknown fold " + value + " (open, half, close, or an angle 0-180)");
+    }
+  }
+
+  /** Ease in and out: [t] from 0 to 1 as a hinge turned by hand moves, slow at both ends. */
+  static float ease(float t) {
+    float c = Math.max(0f, Math.min(1f, t));
+    return (float) (0.5 - 0.5 * Math.cos(Math.PI * c));
+  }
+
   private DisplayGeometry() {}
 }

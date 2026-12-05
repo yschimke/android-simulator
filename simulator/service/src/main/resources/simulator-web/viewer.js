@@ -1377,7 +1377,13 @@
         const fold = foldState.get(foldKey) || { open: d.profile === 'foldable', posture: 0 };
         foldState.set(foldKey, fold);
         const postures = ['flat', 'book', 'tabletop'];
-        if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
+        // The hinge turned as a hand turns it, the app moving between the screens on the way; a
+        // session without `fold` switches between the two reference devices instead.
+        if (allowed.has('fold')) button('⧉', 'Fold or unfold', () => {
+          fold.open = !fold.open; fold.posture = 0;
+          command('fold', { value: fold.open ? 'open' : 'close' }, device);
+        });
+        else if (allowed.has('device')) button('⧉', 'Fold or unfold', () => {
           fold.open = !fold.open; fold.posture = 0;
           command('device', { value: fold.open ? 'foldable' : 'foldable-folded' }, device);
         });

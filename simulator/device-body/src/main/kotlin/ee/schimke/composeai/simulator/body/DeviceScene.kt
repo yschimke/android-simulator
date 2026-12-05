@@ -63,8 +63,10 @@ data class SceneCamera(
  * ([camera]) frames the whole body whatever the view's shape, and [pick] casts a point of the view
  * onto the screen in use ([lit]), so a press there is a touch on the device.
  *
- * A foldable's screens are in use only where a real one's are: the inner screen open flat, the
- * cover screen shut. Part way open neither shows the frame.
+ * Which screen shows the frame is [display]'s when given: the device's own, as the simulator
+ * reports it, so a half-opened foldable shows the app on its bent inner screen. Without one, a
+ * foldable's screens are in use only where a still picture of one reads clearly: the inner screen
+ * open flat, the cover screen shut, neither part way.
  */
 class DeviceScene(
   val body: Body,
@@ -76,10 +78,12 @@ class DeviceScene(
    * at (v, 1 - u). The turn is counter-clockwise as the screen in use is seen ([turnSign]).
    */
   val quarterTurns: Int = 0,
+  /** The screen the device shows its frame on ([Display.INNER], [Display.OUTER]); null to pose. */
+  val display: Display? = null,
 ) {
 
-  /** The screen showing the frame: the body's front screen, or a foldable's for its pose. */
-  val lit: Screen? = litScreen()
+  /** The screen showing the frame: [display]'s, the body's front screen, or a foldable's pose's. */
+  val lit: Screen? = display?.let { body.screen(it) } ?: if (display == null) litScreen() else null
 
   /** Which way the screen in use faces once posed: true towards +z, the body's front. */
   private val litFacesFront: Boolean = lit?.let { facesFront(it) } ?: true
@@ -160,19 +164,47 @@ class DeviceScene(
       turn(eye, -turnSign)
       turn(dir, -turnSign)
     }
-    // Into the screen's panel as authored, flat: undo the hinge's turn of panel 1.
-    panelTransform(screen)?.let { m ->
-      unmove(eye, m, true)
-      unmove(dir, m, false)
+    // A screen across the hinge (a foldable's inner one) is bent there: each half is on its own
+    // panel, and the nearer hit wins.
+    val panels = if (spansHinge(screen)) listOf(0, 1) else listOf(panelOf(screen))
+    var best: Pair<Double, Pair<Double, Double>>? = null
+    for (panel in panels) {
+      val hit = pickOn(screen, panel, eye, dir) ?: continue
+      if (best == null || hit.first < best.first) best = hit
+    }
+    val (fu, fv) = best?.second ?: return null
+    return if (quarterTurns % 2 == 1) fv to 1 - fu else fu to fv
+  }
+
+  /**
+   * Where the ray ([eye], [dir], in the body's frame) meets [screen]'s part on [panel]: its
+   * distance along the ray and the screen's (u, v); null when it misses that part or meets its
+   * back.
+   */
+  private fun pickOn(
+    screen: Screen,
+    panel: Int,
+    eye: DoubleArray,
+    dir: DoubleArray,
+  ): Pair<Double, Pair<Double, Double>>? {
+    val e = eye.copyOf()
+    val d = dir.copyOf()
+    // Into the panel as authored, flat: undo the hinge's turn of panel 1.
+    if (panel == 1) {
+      body.fold?.hinge?.transform(hingeDegrees)?.let { m ->
+        unmove(e, m, true)
+        unmove(d, m, false)
+      }
     }
     val front = screen.face == Face.FRONT
     val z = if (front) body.depth / 2.0 else -body.depth / 2.0
     // The screen faces +z (front) or -z (back): a ray that reaches it travels into the face from
     // the side it faces.
-    if (if (front) dir[2] >= 0 || eye[2] <= z else dir[2] <= 0 || eye[2] >= z) return null
-    val s = (z - eye[2]) / dir[2]
-    val px = eye[0] + dir[0] * s
-    val py = eye[1] + dir[1] * s
+    if (if (front) d[2] >= 0 || e[2] <= z else d[2] <= 0 || e[2] >= z) return null
+    val s = (z - e[2]) / d[2]
+    val px = e[0] + d[0] * s
+    val py = e[1] + d[1] * s
+    if (body.fold != null && body.panelAt(px.toFloat(), py.toFloat()) != panel) return null
     val (l, rt, bottom, top) = screen.rect()
     val across = (px - l) / (rt - l)
     // As the mesh's uvs run: a back screen reads upright from behind.
@@ -180,8 +212,19 @@ class DeviceScene(
     val fv = (top - py) / (top - bottom)
     if (fu !in 0.0..1.0 || fv !in 0.0..1.0) return null
     if (screen.shape == Shape.ROUND && (fu - 0.5).sq() + (fv - 0.5).sq() > 0.25) return null
-    return if (quarterTurns % 2 == 1) fv to 1 - fu else fu to fv
+    return s to (fu to fv)
   }
+
+  /** Whether [screen] runs across a foldable's hinge, a half on each panel. */
+  private fun spansHinge(screen: Screen): Boolean {
+    val hinge = body.fold?.hinge ?: return false
+    val (l, r, bottom, top) = screen.rect()
+    return if (hinge.vertical) hinge.at in l..r else hinge.at in bottom..top
+  }
+
+  /** The panel [screen] is on; panel 0, which stays put, for one across the hinge. */
+  private fun panelOf(screen: Screen): Int =
+    if (spansHinge(screen)) 0 else body.panelAt(screen.centerX, screen.centerY)
 
   private fun litScreen(): Screen? {
     val fold = body.fold ?: return body.screens.firstOrNull { it.face == Face.FRONT }
@@ -198,7 +241,7 @@ class DeviceScene(
   /** The hinge's transform of [screen]'s panel, when the screen is on panel 1 of a foldable. */
   private fun panelTransform(screen: Screen): FloatArray? {
     val fold = body.fold ?: return null
-    if (body.panelAt(screen.centerX, screen.centerY) != 1) return null
+    if (panelOf(screen) != 1) return null
     return fold.hinge.transform(hingeDegrees)
   }
 

@@ -478,6 +478,31 @@ object SimulatorControlPolicy {
           mapOf("value" to FOLD.getValue("posture")) + (FOLD - "posture"),
           devices = setOf(SimulatorDevice.PHONE),
         ),
+      // A foldable's hinge, turned as a hand turns it, over at most a few seconds.
+      "fold" to
+        Spec(
+          Tier.VIEWER,
+          mapOf(
+            "value" to
+              Arg.Text(
+                11,
+                setOf(
+                  "open",
+                  "flat",
+                  "unfold",
+                  "half",
+                  "half-opened",
+                  "close",
+                  "closed",
+                  "shut",
+                  "fold",
+                ),
+              ),
+            "angle" to Arg.Num(0.0, 180.0),
+            "durationMs" to DURATION,
+          ),
+          devices = setOf(SimulatorDevice.PHONE),
+        ),
       "device" to
         Spec(
           Tier.VIEWER,

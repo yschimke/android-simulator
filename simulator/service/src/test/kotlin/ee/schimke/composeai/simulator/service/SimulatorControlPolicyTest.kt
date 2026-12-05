@@ -420,6 +420,12 @@ class SimulatorControlPolicyTest {
     assertIs<Decision.Refused>(check("""{"cmd":"posture","value":"twisted"}"""))
     assertIs<Decision.Refused>(check("""{"cmd":"posture","value":"flat"}""", watch))
 
+    // The hinge, turned over a bounded time.
+    assertIs<Decision.Allowed>(check("""{"cmd":"fold","value":"close","durationMs":800}"""))
+    assertIs<Decision.Allowed>(check("""{"cmd":"fold","angle":90}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"fold","angle":270}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"fold","value":"close","durationMs":600000}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"fold","value":"close"}""", watch))
     assertIs<Decision.Allowed>(check("""{"cmd":"device","value":"foldable-folded"}"""))
     assertIs<Decision.Refused>(check("""{"cmd":"device","value":"wall"}"""))
     // A density changes what the session costs: the operator's, and dropped for a viewer.

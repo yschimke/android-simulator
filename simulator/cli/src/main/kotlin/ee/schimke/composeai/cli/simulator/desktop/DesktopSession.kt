@@ -231,12 +231,14 @@ internal class DesktopSession(
     when ((json["event"] as? JsonPrimitive)?.contentOrNull) {
       "ready" -> {
         ready = true
-        // The window may have been sized by the window manager before the app was there.
-        val size = window.panelSizeDp()
-        if (window.resizesDevice && size.width > 0 && size.height > 0) {
-          resize(size.width, size.height, window.dpi)
+        // The window may have been sized by the window manager before the app was there; a
+        // foldable keeps its own screens ([readDisplay] finds out which it is first).
+        readDisplay {
+          val size = window.panelSizeDp()
+          if (window.resizesDevice && size.width > 0 && size.height > 0) {
+            resize(size.width, size.height, window.dpi)
+          }
         }
-        readDisplay()
         if (glassesWindow != null) findGlasses()
         // The control panels there are: each shows in the Controls window, which opens by itself
         // once the app uses one. Off this thread, which carries the reply.
@@ -266,6 +268,7 @@ internal class DesktopSession(
             window.setTitle(it)
           }
       "screen" -> (json["state"] as? JsonPrimitive)?.contentOrNull?.let(window::screenState)
+      "fold" -> hinge(Hinge.parse(json, System.nanoTime()))
       "controls" -> (json["panel"] as? JsonObject)?.let(window::controls)
       "watchface" ->
         if (
@@ -616,8 +619,27 @@ internal class DesktopSession(
     recordExecutor?.execute { rec.onCommand(cmd) }
   }
 
+  /** The device's hinge, while it is a foldable: its display is its own, not the window's. */
+  @Volatile private var foldable = false
+
+  private fun hinge(state: Hinge?) {
+    foldable = state != null
+    window.hinge(state)
+  }
+
+  override fun fold(value: String) =
+    fire(
+      buildJsonObject {
+        put("cmd", "fold")
+        put("value", value)
+      },
+    )
+
+  override fun rotate() = fire(buildJsonObject { put("cmd", "rotate") })
+
   override fun resize(widthDp: Int, heightDp: Int, dpi: Int) {
-    if (!ready) return
+    // A foldable's screens are its own: the window follows them rather than setting them.
+    if (!ready || foldable) return
     val size = Triple(widthDp, heightDp, dpi)
     if (size == lastResize) return
     lastResize = size
@@ -673,9 +695,14 @@ internal class DesktopSession(
       },
     )
 
-  /** The device's dark theme and font size, for the window's menus. */
-  private fun readDisplay() {
+  /**
+   * The device's dark theme and font size, for the window's menus, and its hinge when it is a
+   * foldable; then [then], told or not.
+   */
+  private fun readDisplay(then: () -> Unit = {}) {
     send(buildJsonObject { put("cmd", "display") }).whenComplete { result, _ ->
+      result?.let { hinge(Hinge.parse(it["hinge"] as? JsonObject, System.nanoTime())) }
+      then()
       result ?: return@whenComplete
       val night = result["night"]?.jsonPrimitive?.booleanOrNull ?: return@whenComplete
       val scale = result["fontScale"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: 1.0
@@ -809,6 +836,7 @@ internal class DesktopSession(
           "pick",
           "clipboard",
           "screen",
+          "fold",
           "watchface",
           "controls",
           "error",

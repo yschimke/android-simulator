@@ -1165,10 +1165,11 @@ class AppSimulatorLauncherTest {
   /**
    * A responsive app on the real simulator: `adaptive.apk`, built from `samples/adaptive` (that
    * README has the commands), taken from a phone to an open foldable, its book and tabletop
-   * postures, folded, a tablet and a free-size window. Each layout the app chooses is logged as a
-   * `STATE` line under the tag `AdaptiveSample`. Its activity has no no-argument constructor and
-   * declares no `configChanges`, so every change re-creates it through the app's
-   * `AppComponentFactory`, from its saved state. Off unless `APP_SIMULATOR_E2E_DIR` holds it.
+   * postures, folded, its hinge opened and shut again, a tablet and a free-size window. Each layout
+   * the app chooses is logged as a `STATE` line under the tag `AdaptiveSample`. Its activity has no
+   * no-argument constructor and declares no `configChanges`, so every change re-creates it through
+   * the app's `AppComponentFactory`, from its saved state. Off unless `APP_SIMULATOR_E2E_DIR` holds
+   * it.
    */
   @Test
   fun `a responsive app follows the fold, rotation and window size, re-created by its factory`() {
@@ -1238,6 +1239,14 @@ class AppSimulatorLauncherTest {
         command("posture", "value" to "tabletop")
         expect("841x673dp", "nav=NavigationBar", "dest=PLAYER", "player=tabletop", "tabletop=true")
         command("device", "value" to "foldable-folded")
+        expect("411x891dp", "class=COMPACT", "dest=PLAYER", "fold=none")
+        // The hinge, turned: onto the inner screen as it opens, half-opened at 90 degrees, and
+        // back to the cover screen as it shuts.
+        command("fold", "value" to "open", "durationMs" to 400)
+        expect("673x841dp", "class=MEDIUM", "dest=PLAYER", "fold=FLAT,VERTICAL")
+        command("fold", "angle" to 90)
+        expect("673x841dp", "fold=HALF_OPENED,VERTICAL", "separating=true")
+        command("fold", "value" to "close", "durationMs" to 400)
         expect("411x891dp", "class=COMPACT", "dest=PLAYER", "fold=none")
         command("tap", "text" to "Inbox")
         command("device", "value" to "tablet")

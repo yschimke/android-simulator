@@ -89,7 +89,8 @@ internal class EmulatorConsole(
     when (words[0]) {
       "auth" -> "OK"
       "ping" -> "I am alive!\nOK"
-      "help" -> "Android console commands:\n\n    avd, geo, power, rotate, ping, kill, quit\nOK"
+      "help" ->
+        "Android console commands:\n\n    avd, geo, power, rotate, fold, unfold, ping, kill, quit\nOK"
       "kill" -> "OK: killing emulator, bye bye"
       "avd" ->
         when (words.getOrNull(1)) {
@@ -132,6 +133,18 @@ internal class EmulatorConsole(
         }
       "rotate" -> {
         device.simulator().request("rotate")
+        "OK"
+      }
+      // A foldable's hinge, as the emulator's console shuts and opens one: at once.
+      "fold",
+      "unfold" -> {
+        device
+          .simulator()
+          .request(
+            "fold",
+            "value" to JsonPrimitive(if (words[0] == "fold") "close" else "open"),
+            "durationMs" to JsonPrimitive(0),
+          )
         "OK"
       }
       else -> "KO: unknown command, try 'help'"

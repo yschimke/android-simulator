@@ -28,6 +28,7 @@ import ee.schimke.composeai.simulator.body.Bodies
 import ee.schimke.composeai.simulator.body.Body
 import ee.schimke.composeai.simulator.body.DeviceRenderer
 import ee.schimke.composeai.simulator.body.DeviceScene
+import ee.schimke.composeai.simulator.body.Display
 import ee.schimke.composeai.simulator.body.Mesh
 import ee.schimke.composeai.simulator.body.MeshPart
 import ee.schimke.composeai.simulator.body.Role
@@ -288,6 +289,7 @@ class FilamentDeviceRenderer : DeviceRenderer {
     val body: Body,
     val hinge: Float,
     val turns: Int,
+    val lit: Display?,
     val entities: IntArray,
     val buffers: List<Pair<VertexBuffer, IndexBuffer>>,
     val instances: List<MaterialInstance>,
@@ -297,7 +299,10 @@ class FilamentDeviceRenderer : DeviceRenderer {
   private fun show(next: DeviceScene) {
     shown
       ?.takeIf {
-        it.body == next.body && it.hinge == next.hingeDegrees && it.turns == next.quarterTurns
+        it.body == next.body &&
+          it.hinge == next.hingeDegrees &&
+          it.turns == next.quarterTurns &&
+          it.lit == next.lit?.display
       }
       ?.let {
         return
@@ -347,7 +352,16 @@ class FilamentDeviceRenderer : DeviceRenderer {
       entities[i] = entity
     }
     shown =
-      Shown(next.body, next.hingeDegrees, next.quarterTurns, entities, buffers, instances, screens)
+      Shown(
+        next.body,
+        next.hingeDegrees,
+        next.quarterTurns,
+        next.lit?.display,
+        entities,
+        buffers,
+        instances,
+        screens,
+      )
   }
 
   private fun bounds(mesh: Mesh): Box {
