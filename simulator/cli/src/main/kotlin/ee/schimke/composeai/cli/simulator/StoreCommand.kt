@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
 import ee.schimke.composeai.simulator.scenario.StoreScreenshots
 import java.io.File
+import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
@@ -29,13 +30,7 @@ import kotlinx.serialization.json.jsonObject
  */
 internal class StoreCommand(
   private val args: List<String>,
-  private val runSimulator: (List<String>) -> Int = { cliArgs ->
-    runCatching {
-      AndroidSimulatorCommand(cliArgs, invokedAs = "android-simulator").run()
-      0
-    }
-      .getOrElse { 1 }
-  },
+  private val runSimulator: (List<String>) -> Int = ::launchSimulatorSubprocess,
 ) {
 
   data class TargetSpec(
@@ -794,14 +789,29 @@ internal class StoreCommand(
       return if (f.isAbsolute || baseDir == null) f else File(baseDir, raw).normalize()
     }
 
+    private val prettyJson = Json { prettyPrint = true }
+
+    private fun launchSimulatorSubprocess(cliArgs: List<String>): Int {
+      val java = ProcessHandle.current().info().command().orElse("java")
+      val jvmArgs = ManagementFactory.getRuntimeMXBean().inputArguments
+      val command =
+        listOf(java) +
+          jvmArgs +
+          listOf(
+            "-cp",
+            System.getProperty("java.class.path"),
+            "ee.schimke.composeai.cli.simulator.SimulatorMainKt",
+          ) +
+          cliArgs
+      return ProcessBuilder(command).inheritIO().start().waitFor()
+    }
+
     private fun printValidationReport(
       report: StoreScreenshots.ValidationReport,
       asJson: Boolean,
     ) {
       if (asJson) {
-        println(
-          Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), report.toJson()),
-        )
+        println(prettyJson.encodeToString(JsonObject.serializer(), report.toJson()))
         return
       }
       val status = if (report.ok) "PASS" else "FAIL"
