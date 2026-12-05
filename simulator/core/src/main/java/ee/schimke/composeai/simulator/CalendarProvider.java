@@ -357,7 +357,7 @@ public final class CalendarProvider extends ContentProvider {
             CalendarContract.Instances.END_DAY,
             CalendarContract.Instances.START_MINUTE,
             CalendarContract.Instances.END_MINUTE)) {
-      db.execSQL("ALTER TABLE temp.instances_view ADD COLUMN " + column);
+      db.execSQL("ALTER TABLE temp.instances_view ADD COLUMN " + column + " INTEGER");
     }
     String[] viewColumns = columns(view).toArray(new String[0]);
     try (Cursor events =
@@ -374,8 +374,8 @@ public final class CalendarProvider extends ContentProvider {
                 : events.getLong(dtEndAt);
         if (end < rangeBegin || begin > rangeEnd) continue;
         ContentValues row = new ContentValues();
+        // Each event has one instance (there is no recurrence), which keeps the event's _id.
         for (int i = 0; i < names.length; i++) {
-          if (names[i].equals("_id")) continue;
           switch (events.getType(i)) {
             case Cursor.FIELD_TYPE_INTEGER -> row.put(names[i], events.getLong(i));
             case Cursor.FIELD_TYPE_FLOAT -> row.put(names[i], events.getDouble(i));

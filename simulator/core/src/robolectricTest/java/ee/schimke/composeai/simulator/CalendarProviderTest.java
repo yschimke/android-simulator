@@ -129,6 +129,25 @@ public class CalendarProviderTest {
       assertEquals(day, c.getLong(2));
       assertEquals(9 * 60 + 30, c.getInt(3));
     }
+    // An instance keeps its event's _id, and bound numeric arguments match its columns.
+    Uri when =
+        Instances.CONTENT_URI
+            .buildUpon()
+            .appendPath(Long.toString(start - 86_400_000L))
+            .appendPath(Long.toString(start + 86_400_000L))
+            .build();
+    try (Cursor c =
+        resolver.query(
+            when,
+            new String[] {Instances._ID, Instances.BEGIN},
+            Instances.EVENT_ID + "=? AND " + Instances.BEGIN + ">=?",
+            new String[] {Long.toString(id), Long.toString(start)},
+            null)) {
+      assertEquals(1, c.getCount());
+      c.moveToFirst();
+      assertEquals(id, c.getLong(0));
+      assertEquals(start, c.getLong(1));
+    }
     Uri later =
         Instances.CONTENT_BY_DAY_URI
             .buildUpon()
