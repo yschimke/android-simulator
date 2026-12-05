@@ -63,7 +63,25 @@ internal object LaunchTopology {
     return App(device, File(spec.substring(colon + 1)).absoluteFile, named = true)
   }
 
-  fun isWatch(device: String): Boolean = device == "watch" || device.startsWith("watch-")
+  /**
+   * The form factor implied by a `--app` device name (`watch`, `tv`, `glimmer`, `glasses`, `xr`,
+   * `quest`, `car`, `phone`, or `<name>-…`); null for a custom name so APK detection decides.
+   */
+  fun formFactorHint(device: String): ApkFormFactor? {
+    fun matches(prefix: String): Boolean = device == prefix || device.startsWith("$prefix-")
+    return when {
+      matches("watch") -> ApkFormFactor.WEAR
+      matches("tv") -> ApkFormFactor.TV
+      matches("glimmer") || matches("glasses") -> ApkFormFactor.GLIMMER
+      matches("xr") -> ApkFormFactor.XR
+      matches("quest") -> ApkFormFactor.QUEST
+      matches("car") -> ApkFormFactor.CAR
+      matches("phone") -> ApkFormFactor.PHONE
+      else -> null
+    }
+  }
+
+  fun isWatch(device: String): Boolean = formFactorHint(device) == ApkFormFactor.WEAR
 
   /** The devices of [apps], in the order their first app appears. */
   fun devices(apps: List<App>): List<String> = apps.map { it.device }.distinct()

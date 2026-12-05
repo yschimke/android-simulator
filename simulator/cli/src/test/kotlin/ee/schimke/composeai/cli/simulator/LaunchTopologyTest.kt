@@ -31,6 +31,22 @@ class LaunchTopologyTest {
   }
 
   @Test
+  fun `device names hint at their form factor`() {
+    assertEquals(ApkFormFactor.WEAR, LaunchTopology.formFactorHint("watch"))
+    assertEquals(ApkFormFactor.WEAR, LaunchTopology.formFactorHint("watch-2"))
+    assertEquals(ApkFormFactor.TV, LaunchTopology.formFactorHint("tv"))
+    assertEquals(ApkFormFactor.TV, LaunchTopology.formFactorHint("tv-living-room"))
+    assertEquals(ApkFormFactor.GLIMMER, LaunchTopology.formFactorHint("glasses"))
+    assertEquals(ApkFormFactor.GLIMMER, LaunchTopology.formFactorHint("glimmer-1"))
+    assertEquals(ApkFormFactor.XR, LaunchTopology.formFactorHint("xr"))
+    assertEquals(ApkFormFactor.QUEST, LaunchTopology.formFactorHint("quest"))
+    assertEquals(ApkFormFactor.CAR, LaunchTopology.formFactorHint("car"))
+    assertEquals(ApkFormFactor.PHONE, LaunchTopology.formFactorHint("phone-2"))
+    assertEquals(null, LaunchTopology.formFactorHint("tablet"))
+    assertEquals(null, LaunchTopology.formFactorHint("livingroom"))
+  }
+
+  @Test
   fun `a pair keeps its phone and watch names`() {
     val apps = listOf(app("phone", "a"), app("watch", "w"))
     val (names, aliases) = LaunchTopology.names(apps) { it.nameWithoutExtension }

@@ -3806,6 +3806,7 @@ class AndroidSimulatorCommand(
       hasWatch: Boolean,
       pairQualifiers: String?,
       app: LaunchTopology.App,
+      inspect: (File) -> ApkFormFactor.Detected = ApkFormFactor::inspect,
     ): Options {
       var own = options
       if (app.device != topology.first().device && HOME_PROPERTY in own.properties) {
@@ -3823,6 +3824,26 @@ class AndroidSimulatorCommand(
             device = null,
             displays = emptyList(),
             widgets = emptyList(),
+          )
+      } else if (app.device != primaryDevice && !watch) {
+        val firstOnDevice = topology.first { it.device == app.device }
+        val detected = inspect(firstOnDevice.apk)
+        val targetForm = LaunchTopology.formFactorHint(app.device) ?: detected.formFactor
+        own =
+          own.copy(
+            qualifiers = targetForm.qualifiers,
+            formFactor = targetForm.id,
+            launchActivity =
+              detected.projectedActivity.takeIf { targetForm == ApkFormFactor.GLIMMER },
+            projectedGlasses =
+              detected.projectedActivity != null && targetForm == ApkFormFactor.PHONE,
+            device = null,
+            displays = emptyList(),
+            widgets = emptyList(),
+            globalStatusBar = false,
+            tiles = emptyList(),
+            watchface = null,
+            wffApks = emptyList(),
           )
       } else if (hasWatch && !watch) {
         own =
@@ -3844,7 +3865,7 @@ class AndroidSimulatorCommand(
           app.process == null &&
           LaunchTopology.isFirstOnDevice(topology, app) &&
           own.properties["composeai.simulator.autoSurfaces"] != "false" &&
-          ApkFormFactor.inspect(app.apk).hasWearSurfaces
+          inspect(app.apk).hasWearSurfaces
       ) {
         own = own.copy(launcher = true)
       }
