@@ -2396,6 +2396,81 @@ that leaves the app gets it restarted first. In a JVM test, the same suite is
 `CommonChecks(sim, outDir).run()` in `:simulator-testing` (`Simulator.startCli` launches through the
 CLI, fixtures included).
 
+With `--findings <rules>` the runtime findings below also judge every step's screen (the dark theme,
+the 2× font, right to left, each screen the navigation sweep opens), and each rule the launch turned
+on is a result of its own, `findings:<rule id>`. It fails when a `warn` or `error` rule found
+something and lists what, with the skill that fixes it; an `info` rule passes and lists what it found.
+`--only findings` runs just those.
+
+### Runtime findings (`--findings`)
+
+Opt-in. `--findings <rules>` has the simulator watch the running app for problems and report each as
+a **finding**: what is wrong, where, the rule it broke and, where one covers it, the
+[Android skill](https://developer.android.com/tools/agents/android-skills) and section that fixes it
+(`android skills add <id>`). It is meant for an agent's loop: run the app, read the findings, load
+the named skill, fix, run again. Nothing is checked until a rule is turned on.
+
+`<rules>` is `all`, a group, or rule ids, comma-separated and repeatable; `--findings-ignore <rules>`
+leaves some off again (`--findings all --findings-ignore a11y.contrast,back`). The `findings`
+command changes both while the app runs.
+
+| Rule | Group | Severity | What breaks it | Fix |
+| --- | --- | --- | --- | --- |
+| `crash.uncaught` | crash | error | an uncaught exception, on any thread, with the app's frame | — |
+| `app.error` | app | warn | an `error` event: an activity, service or broadcast the app starts can't run | — |
+| `app.fgs-not-started` | app | error | `startForegroundService()` without `startForeground()` in time | `glance-appwidget-updates-and-memory` |
+| `state.unparcelable` | state | error | `kill` finds saved state that does not parcel | `adaptive` (step 6) |
+| `perm.ignored` | perm | warn | a permission request the platform ignores | `android-permissions-security` |
+| `anr.main-stall` | anr | warn | app code holds the main thread for 2 s or more | `anr-audit-and-fix` (path B) |
+| `anr.main-thread-blocking` | anr | warn | app code on the main thread in disk or network I/O, a sleep, a wait or a lock | `anr-audit-and-fix` (path A) |
+| `compose.recomposition-loop` | compose | info | Compose recomposes 20+ times a second for 5 s, with no input, while the screen's pixels do not change | `jetpack-compose-performance` |
+| `back.predictive-disabled` | back | info | a resumed activity without the callback API (`enableOnBackInvokedCallback`) | `navigation-event` |
+| `a11y.touch-target` | a11y | warn | a clickable under 48 × 48 dp | — |
+| `a11y.missing-label` | a11y | warn | a clickable with no text or content description in it (a toggle whose label is a sibling) | — |
+| `a11y.contrast` | a11y | warn | text under 4.5:1 against its background (3:1 for large text), from the screen's pixels | — |
+| `text.overlap` | text | warn | two pieces of text overlapping by a quarter or more (a large font scale, say) | — |
+| `wear.round-clip` | wear | warn | on a round screen, text or a control reaching outside the circle, by its bounds or by text pixels drawn past it | `wear-compose-m3` (scaffolds, `TransformingLazyColumn` padding) |
+| `e2e.under-system-bar` | e2e | warn | text or a control drawn under the status or navigation bar | `edge-to-edge` (step 3) |
+| `e2e.ime-covers-field` | e2e | error | the keyboard covering the focused text field | `edge-to-edge` (IME) |
+| `adaptive.stretched` | adaptive | info | on a window 840 dp or wider, a button over 600 dp or a paragraph over 720 dp wide | `adaptive` (steps 2 and 4) |
+
+The **passive** rules (crash to back) watch the app's events, its main thread and its recomposer as it
+runs. The **screen** rules (a11y to adaptive) judge the top activity's window once nothing has been
+sent to it for half a second, at most once a second and only when the screen changed, or at once with
+`findings {"scan": true}`. Each finding is reported once per rule and subject (a node's label or test
+tag, an exception's app frame), as an event:
+
+```json
+{"event":"finding","seq":3,"id":"a11y.missing-label","severity":"warn","confidence":"high",
+ "summary":"a clickable View (wifi) has no text or content description: a toggle's label beside it must be merged into it (toggleable on the row)",
+ "subject":"android.view.View|wifi","rule":"Clickable elements have text or a content description.",
+ "doc":"https://developer.android.com/guide/topics/ui/accessibility/apps",
+ "evidence":{"cls":"android.view.View","bounds":[105,90,183,162],"resourceId":"wifi"},
+ "activity":"com.example.SettingsActivity"}
+```
+
+A rule a skill covers carries `"skill":{"id":"wear-compose-m3","section":"…","install":"android skills
+add wear-compose-m3"}` in place of `doc`.
+
+```
+→ {"cmd":"findings"}                                   every finding so far, the rules on, and next
+→ {"cmd":"findings","since":3}                         those after seq 3
+→ {"cmd":"findings","scan":true}                       judge the screen now, then answer
+→ {"cmd":"findings","enable":"a11y,wear","ignore":"a11y.contrast"}
+→ {"cmd":"findings","rules":true}                      every rule, its skill, and whether it is on
+→ {"cmd":"findings","clear":true}                      forget what was found (it is reported again)
+→ {"cmd":"findings","reset":true}                      every rule off
+```
+
+The MCP tools take `findings` and `findingsIgnore` at launch; `simulator_logs` returns the `finding`
+events, and `simulator_command` sends `findings`. The clients have `sim.findings(since=…, scan=…)`
+(Python) and `sim.findings(since, scan)` (Kotlin).
+
+Times are the simulator's, not a device's: the main-thread rules report the stack, not a frame budget,
+and leave out Robolectric instrumenting a class on first use. The contrast reads the screen's own
+pixels, so a font the simulator draws differently can move it. Each finding says how sure it is
+(`confidence`); an `info` rule is a prompt to look, not a bug.
+
 ### Scenarios
 
 `--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and

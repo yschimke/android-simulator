@@ -85,6 +85,15 @@ final class Hierarchy {
     return SystemWork.run(() -> walk(hiddenWindowTokens, displayId));
   }
 
+  /** Snapshots one window's views from [root] ({@link SystemWork}); null when it isn't shown. */
+  Node root(View root) {
+    return SystemWork.run(
+        () -> {
+          count = 0;
+          return view(root, 0);
+        });
+  }
+
   private List<Node> walk(Set<Object> hiddenWindowTokens, int displayId) {
     count = 0;
     List<Node> windows = new ArrayList<>();

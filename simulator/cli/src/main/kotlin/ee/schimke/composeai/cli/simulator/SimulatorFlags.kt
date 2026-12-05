@@ -98,6 +98,8 @@ private val SIMULATOR_VALUE_FLAGS: Set<String> =
     "--firebase-project",
     "--flavor",
     "--font-scale",
+    "--findings",
+    "--findings-ignore",
     "--form-factor",
     "--gradle-arg",
     "--grpc-port",

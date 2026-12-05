@@ -1,0 +1,148 @@
+package ee.schimke.composeai.simulator;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.json.JSONObject;
+import org.junit.Test;
+
+/** How a sample of the main thread's stack is judged. */
+public class MainThreadWatchTest {
+
+  private static final List<String> APP = MainThreadWatch.appPrefixes("com.example.notes");
+
+  private static StackTraceElement frame(String cls, String method) {
+    return new StackTraceElement(cls, method, cls + ".java", 1);
+  }
+
+  private static StackTraceElement[] stack(StackTraceElement... frames) {
+    return frames;
+  }
+
+  @Test
+  public void theAppsPackagesAreItsOwnAndItsOrganisations() {
+    assertEquals(List.of("com.example.notes.", "com.example."), APP);
+    assertEquals(List.of("org.app."), MainThreadWatch.appPrefixes("org.app"));
+    // Never the framework's, whatever the app is called.
+    assertEquals(
+        List.of("com.google.android.apps.maps."),
+        MainThreadWatch.appPrefixes("com.google.android.apps.maps"));
+  }
+
+  @Test
+  public void anIdleLoopIsNotTheApps() {
+    MainThreadWatch.Verdict verdict =
+        MainThreadWatch.classify(
+            stack(
+                frame("jdk.internal.misc.Unsafe", "park"),
+                frame("android.os.MessageQueue", "nativePollOnce"),
+                frame("android.os.Looper", "loop")),
+            Thread.State.WAITING,
+            APP);
+    assertEquals(MainThreadWatch.Kind.OTHER, verdict.kind);
+    assertNull(verdict.appFrame);
+  }
+
+  @Test
+  public void appCodeRunningIsTheApps() {
+    MainThreadWatch.Verdict verdict =
+        MainThreadWatch.classify(
+            stack(
+                frame("java.util.ArrayList", "sort"),
+                frame("com.example.notes.NoteList", "sortAll"),
+                frame("android.view.View", "performClick")),
+            Thread.State.RUNNABLE,
+            APP);
+    assertEquals(MainThreadWatch.Kind.APP, verdict.kind);
+    assertEquals("sortAll", verdict.appFrame.getMethodName());
+  }
+
+  @Test
+  public void diskReadsSleepsAndLocksBlock() {
+    MainThreadWatch.Verdict io =
+        MainThreadWatch.classify(
+            stack(
+                frame("java.io.FileInputStream", "readBytes"),
+                frame("java.io.FileInputStream", "read"),
+                frame("com.example.data.Store", "load"),
+                frame("android.app.Activity", "performCreate")),
+            Thread.State.RUNNABLE,
+            APP);
+    assertEquals(MainThreadWatch.Kind.BLOCKING, io.kind);
+    assertTrue(io.reason, io.reason.startsWith("I/O in java.io.FileInputStream"));
+    assertEquals("com.example.data.Store", io.appFrame.getClassName());
+
+    MainThreadWatch.Verdict sleep =
+        MainThreadWatch.classify(
+            stack(
+                frame("java.lang.Thread", "sleep"), frame("com.example.notes.Splash", "onCreate")),
+            Thread.State.TIMED_WAITING,
+            APP);
+    assertEquals(MainThreadWatch.Kind.BLOCKING, sleep.kind);
+
+    MainThreadWatch.Verdict lock =
+        MainThreadWatch.classify(
+            stack(frame("com.example.notes.Cache", "get")), Thread.State.BLOCKED, APP);
+    assertEquals("blocked on a lock", lock.reason);
+  }
+
+  @Test
+  public void aSleepOnTheWatchedThreadBetweenTurnsIsAFinding() throws Exception {
+    Protocol protocol = Protocol.create();
+    List<JSONObject> found = new CopyOnWriteArrayList<>();
+    protocol.addListener(
+        line -> {
+          if ("finding".equals(line.optString("event"))) found.add(line);
+        });
+    System.setProperty(Findings.PROPERTY, "anr");
+    try {
+      Findings.install(protocol);
+    } finally {
+      System.clearProperty(Findings.PROPERTY);
+    }
+    // This test's own package plays the app's: the sleep below is "app code" on its main thread.
+    Thread main =
+        new Thread(
+            () -> {
+              MainThreadWatch watch =
+                  new MainThreadWatch(Thread.currentThread(), "ee.schimke.composeai.simulator");
+              watch.turnEnded();
+              sleepLikeAnApp(600);
+              watch.turnStarted();
+              watch.stop();
+            });
+    main.start();
+    main.join(10_000);
+    assertEquals(1, found.size());
+    JSONObject finding = found.get(0);
+    assertEquals("anr.main-thread-blocking", finding.getString("id"));
+    assertTrue(
+        finding.getString("summary"), finding.getString("summary").contains("sleepLikeAnApp"));
+    assertEquals("anr-audit-and-fix", finding.getJSONObject("skill").getString("id"));
+  }
+
+  private static void sleepLikeAnApp(long ms) {
+    try {
+      Thread.sleep(ms);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  @Test
+  public void robolectricLoadingAClassIsNotTheAppsDoing() {
+    MainThreadWatch.Verdict verdict =
+        MainThreadWatch.classify(
+            stack(
+                frame(
+                    "org.robolectric.internal.bytecode.SandboxClassLoader", "maybeInstrumentClass"),
+                frame("java.lang.ClassLoader", "loadClass"),
+                frame("com.example.notes.Editor", "<init>")),
+            Thread.State.RUNNABLE,
+            APP);
+    assertEquals(MainThreadWatch.Kind.OTHER, verdict.kind);
+  }
+}

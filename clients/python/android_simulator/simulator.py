@@ -567,6 +567,28 @@ class Simulator:
         """`permissions`: `policy="grant"`, `grant=[…]`, `deny=[…]`, `answer=…`."""
         return self.cmd("permissions", **args, **_device(device))
 
+    def findings(
+        self,
+        *,
+        since: int = 0,
+        scan: bool = False,
+        enable: str | list[str] | None = None,
+        ignore: str | list[str] | None = None,
+        device: str | None = None,
+    ) -> dict:
+        """`findings`: the runtime findings after `since` (a `seq`; pass the answer's `next`).
+        `scan` judges the screen now; `enable` / `ignore` turn rules on and off (`all`, a group
+        such as `a11y`, or rule ids). Off until the launch's `--findings` or an `enable` turns a
+        rule on. Each finding names the rule it broke and the Android skill that fixes it."""
+        args: dict[str, Any] = {"since": since}
+        if scan:
+            args["scan"] = True
+        if enable is not None:
+            args["enable"] = enable
+        if ignore is not None:
+            args["ignore"] = ignore
+        return self.cmd("findings", **args, **_device(device))
+
     def notifications(self, device: str | None = None) -> list[dict]:
         """The notifications posted and showing."""
         return self.cmd("notifications", **_device(device)).get("notifications") or []

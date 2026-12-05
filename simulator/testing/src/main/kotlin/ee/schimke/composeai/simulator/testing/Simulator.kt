@@ -444,6 +444,21 @@ public class Simulator(
     on: AppSimulatorDevice = device,
   ): JsonObject = command("permissions", *args, on = on)
 
+  /**
+   * The runtime findings after [since] (a `seq`; pass the answer's `next`), with [scan] judging the
+   * screen first. Off until the launch's `--findings` (or a `findings` command's `enable`) turns a
+   * rule on; each names the rule it broke and the Android skill that fixes it.
+   */
+  public fun findings(
+    since: Int = 0,
+    scan: Boolean = false,
+    on: AppSimulatorDevice = device,
+  ): List<JsonObject> =
+    command("findings", "since" to since, "scan" to scan, on = on)["findings"]
+      ?.jsonArray
+      .orEmpty()
+      .map { it.jsonObject }
+
   /** The notifications posted and showing. */
   public fun notifications(on: AppSimulatorDevice = device): List<JsonObject> =
     command("notifications", on = on)["notifications"]?.jsonArray.orEmpty().map { it.jsonObject }

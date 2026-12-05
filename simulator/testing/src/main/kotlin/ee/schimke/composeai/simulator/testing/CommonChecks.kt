@@ -60,9 +60,77 @@ public class CommonChecks(
         "ignoredPermissions" to ::ignoredPermissions,
       )
     check(checks.map { it.first } == NAMES) { "NAMES is out of step with the checks" }
-    return checks
-      .filter { only == null || it.first in only }
-      .map { (name, check) -> run(name, check) }
+    val results =
+      checks.filter { only == null || it.first in only }.map { (name, check) -> run(name, check) }
+    return if (only == null || FINDINGS in only) results + findings() else results
+  }
+
+  /** Whether the simulator answers `findings` (null until asked). */
+  private var findingsSupported: Boolean? = null
+
+  /**
+   * Judges the screen as it is now for the findings rules the launch turned on (`--findings`): each
+   * step's screen is the one its perturbation (dark theme, 2x font, right to left) shows.
+   */
+  private fun scanFindings(): JsonObject? {
+    if (findingsSupported == false) return null
+    return runCatching { sim.command("findings", "scan" to true) }
+      .onSuccess { findingsSupported = true }
+      .onFailure { findingsSupported = false }
+      .getOrNull()
+  }
+
+  /**
+   * One result per findings rule the launch turned on: failed when a `warn` or `error` rule found
+   * something, passed (listing what it found) for an `info` rule; skipped, as one `findings`
+   * result, when no rule is on.
+   */
+  private fun findings(): List<CheckResult> {
+    val answer =
+      scanFindings()
+        ?: return listOf(
+          CheckResult(FINDINGS, CheckOutcome.SKIPPED, "this simulator has no findings command"),
+        )
+    val enabled = answer["enabled"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+    if (enabled.isEmpty()) {
+      return listOf(
+        CheckResult(
+          FINDINGS,
+          CheckOutcome.SKIPPED,
+          "no findings rules are on: launch with --findings all (or a group, e.g. a11y,wear)",
+        ),
+      )
+    }
+    val found =
+      answer["findings"]?.jsonArray?.map { it.jsonObject }.orEmpty().groupBy { it.string("id") }
+    return enabled.map { id ->
+      val hits = found[id].orEmpty()
+      val name = "$FINDINGS:$id"
+      if (hits.isEmpty()) return@map CheckResult(name, CheckOutcome.PASSED, "nothing found")
+      val first = hits.first()
+      val skill = first["skill"] as? JsonObject
+      val fix =
+        if (skill != null) {
+          "fix: the ${skill.string("id")} skill, ${skill.string("section")}" +
+            " (${skill.string("install")})"
+        } else {
+          "see ${first.string("doc")}"
+        }
+      val message =
+        (hits.take(MAX_FINDINGS_LISTED).map { hit ->
+            val activity = hit.string("activity")?.let { " [$it]" } ?: ""
+            "${hit.string("summary")}$activity"
+          } +
+            listOfNotNull(
+              (hits.size - MAX_FINDINGS_LISTED).takeIf { it > 0 }?.let { "... and $it more" },
+              first.string("rule"),
+              fix,
+            ))
+          .joinToString("\n")
+      val outcome =
+        if (first.string("severity") == "info") CheckOutcome.PASSED else CheckOutcome.FAILED
+      CheckResult(name, outcome, message)
+    }
   }
 
   public companion object {
@@ -86,11 +154,19 @@ public class CommonChecks(
 
     /** Fails on a name in [only] that is no check, so a misspelling never runs nothing. */
     public fun requireKnown(only: Set<String>?) {
-      val unknown = only.orEmpty() - NAMES.toSet()
+      val unknown = only.orEmpty() - NAMES.toSet() - FINDINGS
       require(unknown.isEmpty()) {
-        "no check named ${unknown.joinToString()}; the checks are ${NAMES.joinToString()}"
+        "no check named ${unknown.joinToString()}; the checks are ${(NAMES + FINDINGS).joinToString()}"
       }
     }
+
+    /**
+     * The runtime findings (`--findings`), after the other checks: one result per rule, named
+     * `findings:<rule id>`.
+     */
+    public const val FINDINGS: String = "findings"
+
+    private const val MAX_FINDINGS_LISTED = 10
   }
 
   private val shots = mutableListOf<File>()
@@ -126,7 +202,11 @@ public class CommonChecks(
 
   private fun fail(message: String): Nothing = throw CheckFailed(message)
 
-  private fun shot(name: String): File = sim.screenshot(File(out, "$name.png")).also { shots += it }
+  private fun shot(name: String): File =
+    sim.screenshot(File(out, "$name.png")).also {
+      shots += it
+      scanFindings()
+    }
 
   /** Fails with the app's errors since [mark], each as its kind and message. */
   private fun noErrors(mark: Int, doing: String) {
