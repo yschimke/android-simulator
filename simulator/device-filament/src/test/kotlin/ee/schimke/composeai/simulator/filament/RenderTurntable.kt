@@ -15,9 +15,10 @@ import kotlin.math.sin
 
 /**
  * `renderTurntable`: a body turning a full circle, as numbered PNG frames for a video (`ffmpeg -i
- * %03d.png`), in `<out>/<body>/`. A foldable opens from shut to flat first. Arguments: the output
- * directory, a body name filter, and optionally a PNG to show on the screen (scaled to it; the test
- * pattern otherwise). Needs filament-jni on `java.library.path` (`-PfilamentJniDir`).
+ * %03d.png`), in `<out>/<body>/`. A foldable opens from shut to flat first, its screens dark part
+ * way. Arguments: the output directory, a body name filter, and optionally a PNG to show on the
+ * screen (scaled to it; the test pattern otherwise). Needs filament-jni on `java.library.path`
+ * (`-PfilamentJniDir`).
  */
 fun main(args: Array<String>) {
   val ok = runCatching { renderTurntables(args) }.onFailure { it.printStackTrace() }.isSuccess
@@ -40,15 +41,18 @@ private fun renderTurntables(args: Array<String>) {
           deleteRecursively()
           mkdirs()
         }
-      val (w, h) = body.screenPx
-      val picture = screen?.let { fit(it, w, h) } ?: testPattern(w, h)
+      // Each screen's picture at its own size: a foldable's cover screen is narrower.
+      val pictures = HashMap<Pair<Int, Int>, BufferedImage>()
       var n = 0
       fun frame(scene: DeviceScene) {
-        val image = renderer.render(scene, picture, 1L, SIZE, SIZE, Color.WHITE)
+        val (w, h) = scene.lit?.px ?: body.screenPx
+        val picture =
+          pictures.getOrPut(w to h) { screen?.let { fit(it, w, h) } ?: testPattern(w, h) }
+        val image = renderer.render(scene, picture, (w * 31 + h).toLong(), SIZE, SIZE, Color.WHITE)
         ImageIO.write(image, "png", File(dir, "%03d.png".format(n++)))
       }
       body.fold?.hinge?.let { hinge ->
-        // From shut (or as far as it closes) to flat.
+        // From shut (or as far as it closes) to flat: the cover screen on shut, the inner one flat.
         for (i in 0 until HINGE_FRAMES) {
           val t = ease(i / (HINGE_FRAMES - 1f))
           frame(DeviceScene(body, Orbit(), hingeDegrees = hinge.min + (180f - hinge.min) * t))

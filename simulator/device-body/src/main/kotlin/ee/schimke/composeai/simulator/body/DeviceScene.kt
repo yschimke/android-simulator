@@ -4,6 +4,7 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -40,6 +41,9 @@ data class Orbit(
 
     /** Square on to the screen. */
     val FRONT = Orbit(0f, 0f)
+
+    /** Three-quarters on from behind: a foldable's cover screen, shut. */
+    val BEHIND = Orbit().turned(180f, 0f)
   }
 }
 
@@ -57,26 +61,56 @@ data class SceneCamera(
 /**
  * What the 3D view shows: [body] seen from [orbit], a foldable opened to [hingeDegrees]. The camera
  * ([camera]) frames the whole body whatever the view's shape, and [pick] casts a point of the view
- * onto the body's screen, so a press there is a touch on the device.
+ * onto the screen in use ([lit]), so a press there is a touch on the device.
+ *
+ * A foldable's screens are in use only where a real one's are: the inner screen open flat, the
+ * cover screen shut. Part way open neither shows the frame.
  */
 class DeviceScene(
   val body: Body,
   val orbit: Orbit = Orbit(),
   val hingeDegrees: Float = 180f,
   /**
-   * Quarter turns counter-clockwise about z the body is drawn at ([Bodies.quarterTurns]): 1 when
-   * the frame is landscape on a body whose row is portrait, or the other way round. The screen's
-   * (u, v) then shows the frame at (v, 1 - u).
+   * Quarter turns the body is drawn at ([Bodies.quarterTurns]): 1 when the frame is landscape on a
+   * screen whose row is portrait, or the other way round. The screen's (u, v) then shows the frame
+   * at (v, 1 - u). The turn is counter-clockwise as the screen in use is seen ([turnSign]).
    */
   val quarterTurns: Int = 0,
 ) {
+
+  /** The screen showing the frame: the body's front screen, or a foldable's for its pose. */
+  val lit: Screen? = litScreen()
+
+  /** Which way the screen in use faces once posed: true towards +z, the body's front. */
+  private val litFacesFront: Boolean = lit?.let { facesFront(it) } ?: true
+
+  /**
+   * The quarter turn's direction about z: +1 counter-clockwise as seen from the front, -1 when the
+   * screen in use faces the back, so it turns counter-clockwise as seen there.
+   */
+  val turnSign: Int
+    get() = if (litFacesFront) 1 else -1
+
+  /** The posed body's bounds (min x, y, z, max x, y, z), mm, before the quarter turn. */
+  private val bounds: FloatArray = poseBounds()
 
   /** The camera for a view [width] by [height] pixels. */
   fun camera(width: Int, height: Int): SceneCamera {
     val aspect = width.toDouble() / max(1, height)
     val radius =
       0.5 *
-        sqrt(body.width.toDouble().sq() + body.height.toDouble().sq() + body.depth.toDouble().sq())
+        sqrt(
+          (bounds[3] - bounds[0]).toDouble().sq() +
+            (bounds[4] - bounds[1]).toDouble().sq() +
+            (bounds[5] - bounds[2]).toDouble().sq(),
+        )
+    val center =
+      doubleArrayOf(
+        (bounds[0] + bounds[3]) / 2.0,
+        (bounds[1] + bounds[4]) / 2.0,
+        (bounds[2] + bounds[5]) / 2.0,
+      )
+    if (quarterTurns % 2 == 1) turn(center, turnSign)
     val halfY = Math.toRadians(FOV_Y / 2)
     // The bounding sphere fits the narrower of the two fields, with a margin.
     val halfFit = if (aspect >= 1) halfY else kotlin.math.atan(tan(halfY) * aspect)
@@ -85,13 +119,13 @@ class DeviceScene(
     val pitch = Math.toRadians(orbit.pitch.toDouble())
     val eye =
       doubleArrayOf(
-        distance * sin(yaw) * cos(pitch),
-        distance * sin(pitch),
-        distance * cos(yaw) * cos(pitch),
+        center[0] + distance * sin(yaw) * cos(pitch),
+        center[1] + distance * sin(pitch),
+        center[2] + distance * cos(yaw) * cos(pitch),
       )
     return SceneCamera(
       eye = eye,
-      target = doubleArrayOf(0.0, 0.0, 0.0),
+      target = center,
       up = doubleArrayOf(0.0, 1.0, 0.0),
       fovY = FOV_Y,
       near = max(1.0, distance - radius * 2),
@@ -101,12 +135,13 @@ class DeviceScene(
 
   /**
    * Where the view's point ([x], [y] pixels from its top left, in a view [width] by [height]) falls
-   * on the screen, as fractions of it from its top left (u right, v down); null off the screen or
-   * when the screen faces away.
+   * on the screen in use, as fractions of the frame from its top left (u right, v down); null off
+   * the screen, when it faces away, or when no screen is in use.
    */
   fun pick(x: Double, y: Double, width: Int, height: Int): Pair<Double, Double>? {
+    val screen = lit ?: return null
     val camera = camera(width, height)
-    val eye = camera.eye
+    val eye = camera.eye.copyOf()
     val f = normalize(sub(camera.target, eye))
     val r = normalize(cross(f, camera.up))
     val u = cross(r, f)
@@ -121,37 +156,117 @@ class DeviceScene(
         f[2] + r[2] * nx + u[2] * ny,
       )
     if (quarterTurns % 2 == 1) {
-      // Into the body's own frame: the body turned +90° about z, so the ray turns -90°.
-      unturn(eye)
-      unturn(dir)
+      // Into the body's own frame: undo the quarter turn.
+      turn(eye, -turnSign)
+      turn(dir, -turnSign)
     }
-    val screen = body.screen
-    // The screen faces +z: a ray that reaches it travels towards -z from in front of it.
-    if (dir[2] >= 0 || eye[2] <= screen.z) return null
-    val s = (screen.z - eye[2]) / dir[2]
+    // Into the screen's panel as authored, flat: undo the hinge's turn of panel 1.
+    panelTransform(screen)?.let { m ->
+      unmove(eye, m, true)
+      unmove(dir, m, false)
+    }
+    val front = screen.face == Face.FRONT
+    val z = if (front) body.depth / 2.0 else -body.depth / 2.0
+    // The screen faces +z (front) or -z (back): a ray that reaches it travels into the face from
+    // the side it faces.
+    if (if (front) dir[2] >= 0 || eye[2] <= z else dir[2] <= 0 || eye[2] >= z) return null
+    val s = (z - eye[2]) / dir[2]
     val px = eye[0] + dir[0] * s
     val py = eye[1] + dir[1] * s
-    val left = screen.centerX - screen.width / 2.0
-    val top = screen.centerY + screen.height / 2.0
-    val fu = (px - left) / screen.width
-    val fv = (top - py) / screen.height
+    val (l, rt, bottom, top) = screen.rect()
+    val across = (px - l) / (rt - l)
+    // As the mesh's uvs run: a back screen reads upright from behind.
+    val fu = if (front) across else 1 - across
+    val fv = (top - py) / (top - bottom)
     if (fu !in 0.0..1.0 || fv !in 0.0..1.0) return null
-    if (screen.round && (fu - 0.5).sq() + (fv - 0.5).sq() > 0.25) return null
+    if (screen.shape == Shape.ROUND && (fu - 0.5).sq() + (fv - 0.5).sq() > 0.25) return null
     return if (quarterTurns % 2 == 1) fv to 1 - fu else fu to fv
+  }
+
+  private fun litScreen(): Screen? {
+    val fold = body.fold ?: return body.screens.firstOrNull { it.face == Face.FRONT }
+    val hinge = fold.hinge
+    val angle = hingeDegrees.coerceIn(hinge.min, hinge.max)
+    return when {
+      kotlin.math.abs(angle - HingeAxis.FLAT) <= HINGE_SLACK ->
+        body.screens.firstOrNull { it.face == Face.FRONT }
+      angle <= hinge.min + HINGE_SLACK -> body.screen(Display.OUTER)
+      else -> null
+    }
+  }
+
+  /** The hinge's transform of [screen]'s panel, when the screen is on panel 1 of a foldable. */
+  private fun panelTransform(screen: Screen): FloatArray? {
+    val fold = body.fold ?: return null
+    if (body.panelAt(screen.centerX, screen.centerY) != 1) return null
+    return fold.hinge.transform(hingeDegrees)
+  }
+
+  private fun facesFront(screen: Screen): Boolean {
+    val out = if (screen.face == Face.FRONT) 1f else -1f
+    // The z of the face's normal once its panel is turned: column 2's z.
+    val m = panelTransform(screen) ?: return out > 0
+    return m[10] * out > 0
+  }
+
+  private fun poseBounds(): FloatArray {
+    val b =
+      floatArrayOf(
+        Float.MAX_VALUE,
+        Float.MAX_VALUE,
+        Float.MAX_VALUE,
+        -Float.MAX_VALUE,
+        -Float.MAX_VALUE,
+        -Float.MAX_VALUE,
+      )
+    val turnOne = body.fold?.hinge?.transform(hingeDegrees)
+    val d = body.depth / 2f
+    for ((i, p) in body.panels().withIndex()) {
+      val m = if (i == 1) turnOne else null
+      for (sx in listOf(-1f, 1f)) for (sy in listOf(-1f, 1f)) for (sz in listOf(-1f, 1f)) {
+        val x = p.centerX + sx * p.width / 2f
+        val y = p.centerY + sy * p.height / 2f
+        val z = sz * d
+        val q =
+          if (m == null) floatArrayOf(x, y, z)
+          else FloatArray(3) { k -> m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k] }
+        for (k in 0..2) {
+          b[k] = min(b[k], q[k])
+          b[3 + k] = max(b[3 + k], q[k])
+        }
+      }
+    }
+    return b
   }
 
   companion object {
     /** A long lens's narrow field, so the body reads as a product shot, not a wide-angle selfie. */
     const val FOV_Y = 28.0
     private const val MARGIN = 1.08
+    /** How near flat or shut, degrees, a foldable's hinge is still taken as flat or shut. */
+    const val HINGE_SLACK = 1f
 
     private fun Double.sq() = this * this
 
-    /** [a] turned -90° about z, in place. */
-    private fun unturn(a: DoubleArray) {
+    /** [a] turned a quarter about z, in place: counter-clockwise for [sign] 1, else clockwise. */
+    private fun turn(a: DoubleArray, sign: Int) {
       val x = a[0]
-      a[0] = a[1]
-      a[1] = -x
+      if (sign > 0) {
+        a[0] = -a[1]
+        a[1] = x
+      } else {
+        a[0] = a[1]
+        a[1] = -x
+      }
+    }
+
+    /** [a] taken back through the rigid column-major transform [m]: a point, or a direction. */
+    private fun unmove(a: DoubleArray, m: FloatArray, point: Boolean) {
+      val v =
+        if (point) doubleArrayOf(a[0] - m[12], a[1] - m[13], a[2] - m[14])
+        else doubleArrayOf(a[0], a[1], a[2])
+      // The inverse of a rotation is its transpose: dot with each column.
+      for (k in 0..2) a[k] = m[4 * k] * v[0] + m[4 * k + 1] * v[1] + m[4 * k + 2] * v[2]
     }
 
     private fun sub(a: DoubleArray, b: DoubleArray) =

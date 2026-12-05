@@ -313,10 +313,12 @@ class FilamentDeviceRenderer : DeviceRenderer {
       buffers += vb to ib
       val instance =
         if (part.role == Role.SCREEN) {
+          // Only the screen in use shows the frame; the rest are dark glass.
+          val lit = next.lit?.display == part.display
           screenMaterial.createInstance().also {
-            it.setParameter("frame", screenTexture ?: black, TextureSampler())
-            it.setParameter("turned", if (next.quarterTurns % 2 == 1) 1f else 0f)
-            screens += it
+            it.setParameter("frame", if (lit) screenTexture ?: black else black, TextureSampler())
+            it.setParameter("turned", if (lit && next.quarterTurns % 2 == 1) 1f else 0f)
+            if (lit) screens += it
           }
         } else {
           bodyMaterial.createInstance().also { finish(it, part) }
@@ -332,12 +334,13 @@ class FilamentDeviceRenderer : DeviceRenderer {
         .castShadows(false)
         .build(engine, entity)
       if (next.quarterTurns % 2 == 1) {
-        // A quarter turn counter-clockwise about z, column-major.
+        // A quarter turn about z, column-major: counter-clockwise as the screen in use is seen.
+        val s = next.turnSign.toFloat()
         val transforms = engine.transformManager
         transforms.create(entity)
         transforms.setTransform(
           transforms.getInstance(entity),
-          floatArrayOf(0f, 1f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
+          floatArrayOf(0f, s, 0f, 0f, -s, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f),
         )
       }
       scene.addEntity(entity)
