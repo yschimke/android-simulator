@@ -16,8 +16,7 @@ pkgrel=1
 pkgdesc='Run Android APKs on the JVM with Robolectric simulator, as a desktop window or for agents'
 arch=('any')
 url='https://github.com/yschimke/android-simulator'
-# The repository has no license file yet.
-license=('LicenseRef-unknown')
+license=('Apache-2.0')
 # Java 21 runs both the CLI and the simulator; a full runtime (not headless) for the --desktop window.
 depends=('java-runtime>=21' 'sh' 'findutils')
 optdepends=('android-sdk: the platform android.jar the simulator links against (or set ANDROID_HOME)'

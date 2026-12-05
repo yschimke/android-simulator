@@ -132,3 +132,8 @@ Requires JDK 17+ for Gradle and an Android SDK platform (`ANDROID_HOME` with `pl
 ```sh
 ./gradlew check :simulator-cli:installDist
 ```
+
+## License
+
+Apache License, Version 2.0: see [`LICENSE`](LICENSE). The `host-natives/` libraries carry their
+upstream projects' licences in their `NOTICE` files.
