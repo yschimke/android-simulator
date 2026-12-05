@@ -57,4 +57,44 @@ public class SimulatorShadowTelephonyManager extends ShadowTelephonyManager {
     super.isDataEnabled();
     return NetworkSim.get().model.data;
   }
+
+  @Implementation
+  @Override
+  protected String getDeviceId() {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "TelephonyManager.getDeviceId", "device_id", "Device or other IDs", null);
+    return super.getDeviceId();
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.O)
+  @Override
+  protected String getImei() {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "TelephonyManager.getImei", "device_id", "Device or other IDs", null);
+    return super.getImei();
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.O)
+  @Override
+  protected String getMeid() {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "TelephonyManager.getMeid", "device_id", "Device or other IDs", null);
+    return super.getMeid();
+  }
+
+  @Implementation
+  @Override
+  protected String getSubscriberId() {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "TelephonyManager.getSubscriberId", "device_id", "Device or other IDs", null);
+    return super.getSubscriberId();
+  }
+
+  @Implementation
+  @Override
+  protected String getLine1Number() {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "TelephonyManager.getLine1Number", "phone_number", "Personal info", null);
+    return super.getLine1Number();
+  }
 }

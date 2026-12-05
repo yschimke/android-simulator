@@ -57,12 +57,18 @@ public final class HttpInspector {
   static final String REDACTED = "<redacted>";
 
   private static volatile boolean recording = Boolean.getBoolean(RECORD_PROPERTY);
+  private static volatile boolean captureCallerStack;
   private static final AtomicLong ids = new AtomicLong();
   private static final ArrayDeque<HttpExchange> exchanges = new ArrayDeque<>();
   private static final List<Consumer<HttpExchange>> listeners = new CopyOnWriteArrayList<>();
   private static volatile String lastFailure;
 
   private HttpInspector() {}
+
+  /** Controls whether each recorded exchange captures its calling stack trace (for privacy audit). */
+  public static void captureCallerStack(boolean on) {
+    captureCallerStack = on;
+  }
 
   /**
    * Called by OkHttp 5's rewritten {@code RealCall} with the client's application interceptors,
@@ -166,6 +172,8 @@ public final class HttpInspector {
       byte[] body,
       long bodySize,
       String omitted) {
+    StackTraceElement[] callerStack =
+        captureCallerStack ? Thread.currentThread().getStackTrace() : null;
     HttpExchange exchange =
         new HttpExchange(
             ids.incrementAndGet(),
@@ -177,7 +185,8 @@ public final class HttpInspector {
             type,
             body,
             bodySize,
-            omitted);
+            omitted,
+            callerStack);
     synchronized (exchanges) {
       exchanges.addLast(exchange);
       while (exchanges.size() > MAX_EXCHANGES) exchanges.removeFirst();

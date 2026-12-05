@@ -159,6 +159,11 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
   @Implementation
   @Override
   public java.util.List<android.content.pm.PackageInfo> getInstalledPackages(int flags) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "PackageManager.getInstalledPackages",
+        "installed_apps",
+        "App info and performance",
+        "flags=" + flags);
     java.util.List<android.content.pm.PackageInfo> all = super.getInstalledPackages(flags);
     all.removeIf(p -> ee.schimke.composeai.simulator.PackageVisibility.hidden(p.packageName));
     return all;
@@ -167,6 +172,11 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
   @Implementation
   @Override
   protected java.util.List<ApplicationInfo> getInstalledApplications(int flags) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "PackageManager.getInstalledApplications",
+        "installed_apps",
+        "App info and performance",
+        "flags=" + flags);
     java.util.List<ApplicationInfo> all = super.getInstalledApplications(flags);
     all.removeIf(a -> ee.schimke.composeai.simulator.PackageVisibility.hidden(a.packageName));
     return all;
@@ -176,6 +186,11 @@ public class SimulatorShadowPackageManager extends ShadowApplicationPackageManag
   @Override
   protected java.util.List<android.content.pm.ResolveInfo> queryIntentActivities(
       android.content.Intent intent, int flags) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
+        "PackageManager.queryIntentActivities",
+        "installed_apps",
+        "App info and performance",
+        intent != null ? intent.getAction() : null);
     return ee.schimke.composeai.simulator.PackageVisibility.filter(
         super.queryIntentActivities(intent, flags));
   }

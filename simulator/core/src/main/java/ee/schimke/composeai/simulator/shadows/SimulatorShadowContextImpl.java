@@ -121,6 +121,7 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
   @Implementation
   @Override
   protected android.content.ComponentName startService(Intent service) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordIntent("service", service);
     android.content.ComponentName intercepted = SimulatorHooks.interceptStartService(service);
     if (intercepted != null) return intercepted;
     if (DeviceServices.ownerOf(service) != null) return DeviceServices.start(service, false);
@@ -141,6 +142,7 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
   @Implementation
   @Override
   protected void sendBroadcast(Intent intent) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordIntent("broadcast", intent);
     if (SimulatorHooks.interceptBroadcast(intent)) return;
     // The device's other apps get it too; one naming another app is that app's alone.
     if (DeviceBroadcasts.send(intent, null)) return;
@@ -150,6 +152,7 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
   @Implementation
   @Override
   protected void sendBroadcast(Intent intent, String receiverPermission) {
+    ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordIntent("broadcast", intent);
     if (SimulatorHooks.interceptBroadcast(intent)) return;
     if (DeviceBroadcasts.send(intent, receiverPermission)) return;
     // The receivers are the app's own, so they hold the permission when the app does; when it does

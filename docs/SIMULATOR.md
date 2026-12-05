@@ -2549,6 +2549,49 @@ and leave out Robolectric instrumenting a class on first use. The contrast reads
 pixels, so a font the simulator draws differently can move it. Each finding says how sure it is
 (`confidence`); an `info` rule is a prompt to look, not a bug.
 
+### Privacy and Data Safety audit (`android-simulator privacy`, `--privacy-canaries`)
+
+Opt-in. `--privacy-canaries` (or a `privacy` section in `--state`) seeds the simulated device with
+unique, marked fake values — account email and name, phone number, precise location, contacts,
+Android ID, Advertising ID, IMEI, clipboard text, and a file in shared storage — turns on network
+inspection, logs sensitive API reads with calling stacks, and scans outgoing HTTP requests (URL,
+headers, body, including gzip), Firebase/Ads SDK telemetry, written files, logcat lines, and
+inter-app intents for those canaries in raw, URL-encoded, Base64, Base64URL, SHA-256, SHA-1, and
+MD5 forms.
+
+Each sensitive API access and egress hit is attributed to an SDK using a package-prefix table
+enriched with Maven coordinates discovered in the APK (`META-INF/*.version`, `*.kotlin_module`,
+`pom.properties`, `firebase-*.properties`), and emitted as a `privacy` event (`kind`: `access`,
+`egress`, or `tracker`).
+
+```sh
+android-simulator privacy app.apk \
+  --out build/simulator-privacy \
+  --consent-label "Accept" \
+  --declared play-data-safety.csv
+```
+
+- `--consent-label <label>` runs `noTrackingBeforeConsent`: fails (exit 1) if any request to a
+  known tracker host or any canary egress leaves before `<label>` is tapped, then taps `<label>`
+  and continues auditing post-consent behaviour.
+- `--declared <csv|json>` compares observed egress against a Play Console Data Safety CSV export
+  (or simple CSV/JSON) and fails (exit 1) when sent data types are not declared.
+- Writes `privacy-report.json` and `privacy-report.html` grouped by Play Data Safety category and
+  by SDK, with an explicit **What Was Not Observed** section noting native code, WebViews, custom
+  encryption, and unexercised code paths.
+
+In a `--scenario` file, `noTrackingBeforeConsent: "Accept"` (or `{ label: "Accept", allowHosts: […],
+extraTrackerHosts: […] }`) asserts no tracking occurred before tapping the consent button; in
+`android-simulator check`, `--only noTrackingBeforeConsent` runs the same check. Over the control
+channel:
+
+```
+→ {"cmd":"privacy","scan":true}                        scan logs/files/sockets and return snapshot
+→ {"cmd":"privacy","canaries":true}                    seed default canaries and start auditing
+→ {"cmd":"privacy","consentGranted":true,"consentLabel":"Accept"}
+→ {"cmd":"privacy","clear":true}                       clear recorded accesses and egress hits
+```
+
 ### Scenarios
 
 `--scenario <file>` runs steps over the control channel with no client, writes `report.json` (and

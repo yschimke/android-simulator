@@ -152,6 +152,11 @@ class AndroidSimulatorCommand(
       CheckCommand(commandLine.drop(1)).run()
       return
     }
+    // `android-simulator privacy <apk>`: privacy and Data Safety audit with canary egress scan.
+    if (commandLine.firstOrNull() == "privacy") {
+      PrivacyCommand(commandLine.drop(1)).run()
+      return
+    }
     // `android-simulator open <apk>`: what a file manager's "Open with" runs. A watch face opens
     // as a desk clock, anything else as a desktop app.
     if (args.firstOrNull() == "open") {
@@ -1296,10 +1301,11 @@ class AndroidSimulatorCommand(
           "--screen-reader" in args ||
             scenarioInputMode == INPUT_MODE_SCREEN_READER ||
             scenarioInputMode == INPUT_MODE_SWITCH,
+        privacyCanaries = "--privacy-canaries" in args,
         inspectNetwork =
           when {
             "--no-inspect-network" in args -> NetworkInspection.OFF
-            "--inspect-network" in args -> NetworkInspection.RECORD
+            "--inspect-network" in args || "--privacy-canaries" in args -> NetworkInspection.RECORD
             else -> NetworkInspection.READY
           },
         networkReplay =
@@ -2901,6 +2907,8 @@ class AndroidSimulatorCommand(
     val findingsIgnore: String? = null,
     /** Start with the simulated screen reader enabled (`--screen-reader`). */
     val screenReader: Boolean = false,
+    /** Seed marked canary data and enable privacy/egress auditing (`--privacy-canaries`). */
+    val privacyCanaries: Boolean = false,
     /** The network inspector: whether OkHttp 5 is hooked, and whether it records from launch. */
     val inspectNetwork: NetworkInspection = NetworkInspection.READY,
     /** HAR 1.2 file replayed by the OkHttp 5 hook from launch (`--network-replay <file.har>`). */
@@ -3714,6 +3722,7 @@ class AndroidSimulatorCommand(
       options.findings?.let { properties["composeai.simulator.findings"] = it }
       options.findingsIgnore?.let { properties["composeai.simulator.findingsIgnore"] = it }
       if (options.screenReader) properties["composeai.simulator.screenReader"] = "true"
+      if (options.privacyCanaries) properties["composeai.simulator.privacyCanaries"] = "true"
       when (options.inspectNetwork) {
         NetworkInspection.OFF -> properties["composeai.simulator.okhttpHook.enabled"] = "false"
         NetworkInspection.RECORD -> properties["composeai.simulator.inspectNetwork"] = "true"
@@ -3954,6 +3963,10 @@ class AndroidSimulatorCommand(
         --input-mode <mode>   How label `tap` steps in a --scenario run: touch (default),
                               screen-reader (linear traversal + ACTION_CLICK), keyboard
                               (Tab focus + Enter/Space), or switch (actionable scanning).
+        --privacy-canaries    Seed marked fake canary data (email, name, phone, location, contacts,
+                              Android ID, Advertising ID, IMEI, clipboard, shared file), record
+                              sensitive API reads with calling stacks, and scan HTTP/SDK/file/log/
+                              intent egress per SDK (`privacy` events and the `privacy` command).
         --inspect-network     Record the app's OkHttp 5 traffic from launch (the `http`
                               command, `http` events, the window's Tools → Network
                               Inspector, HAR export). Without it, recording starts when asked.
