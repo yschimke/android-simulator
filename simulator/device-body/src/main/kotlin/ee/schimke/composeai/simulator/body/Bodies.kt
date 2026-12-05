@@ -122,7 +122,13 @@ object Bodies {
     if (short < MIN_SCREEN_MM) ppi = min(w, h) * MM_PER_INCH / MIN_SCREEN_MM
     val long = max(w, h) * MM_PER_INCH / ppi
     if (long > MAX_SCREEN_MM) ppi = max(w, h) * MM_PER_INCH / MAX_SCREEN_MM
-    val shape = if (round) Shape.ROUND else Table.referenceShape(Platform.ANDROID, formFactor)
+    // A watch face that isn't round is square-cornered, as the SDK's square Wear OS profiles are.
+    val shape =
+      when {
+        round -> Shape.ROUND
+        formFactor == FormFactor.WATCH -> Shape.RECTANGLE
+        else -> Table.referenceShape(Platform.ANDROID, formFactor)
+      }
     val id = Table.genericId(Platform.ANDROID, formFactor, w, h, ppi, shape, null, Table.HingeSpec())
     synchronized(generics) {
       return generics.getOrPut(id) {

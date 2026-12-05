@@ -583,9 +583,14 @@ internal class DesktopWindow(
 
   private fun toggle3d(on: Boolean) {
     if (on) {
-      if (!view3d.start()) threeDItem.isSelected = false
+      view3d.start { started -> if (!started) threeDItem.isSelected = false }
     } else {
       view3d.stop()
+      // In 3D the window and the device were sized apart: the device takes the window's size again.
+      val size = panel.size
+      if (resizesDevice && size.width > 0 && size.height > 0) {
+        input.resize(size.width, size.height, dpi)
+      }
     }
     panel.repaint()
   }

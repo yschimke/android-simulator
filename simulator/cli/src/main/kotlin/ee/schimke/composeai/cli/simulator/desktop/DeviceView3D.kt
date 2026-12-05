@@ -10,6 +10,7 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import javax.swing.JComponent
+import javax.swing.SwingUtilities
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -46,9 +47,14 @@ internal class DeviceView3D(
   @Volatile private var renderer: DeviceRenderer? = null
   private val signal = Object()
   private var dirty = false
-  private var thread: Thread? = null
-  /** The frame the renderer reads, copied out of the window's recycled images. */
-  private var copy: BufferedImage? = null
+  /**
+   * Which run of the render loop is current: each [start] begins a new one, and a loop from an
+   * earlier run (still finishing a picture when the view was turned off and on) stops at its next
+   * look and never shows what it drew.
+   */
+  private var generation = 0
+  /** Whether the view is wanted on: [stop] while the renderer is still loading cancels it. */
+  @Volatile private var wanted = false
 
   private class Drawn(
     val scene: DeviceScene,
@@ -57,32 +63,57 @@ internal class DeviceView3D(
     val frameH: Int,
   )
 
-  /** Turns the view on; false, with a notice saying why, when the renderer could not be loaded. */
-  fun start(): Boolean {
-    if (on) return true
-    val loaded = FilamentDeviceView.renderer()
-    val r = loaded.getOrElse {
-      notice("No 3D view: ${it.message ?: it.javaClass.simpleName}")
-      return false
-    }
-    renderer = r
-    on = true
-    thread =
-      Thread(::loop, "desktop-3d").apply {
+  /**
+   * Turns the view on. The renderer loads (filament-jni fetched on first use, Filament started) off
+   * the event thread; [done] is called on the event thread with whether the view came on, after a
+   * notice saying why when it did not.
+   */
+  fun start(done: (Boolean) -> Unit) {
+    if (on) return done(true)
+    wanted = true
+    notice("Starting the 3D view…")
+    Thread(
+        {
+          val loaded = FilamentDeviceView.renderer()
+          SwingUtilities.invokeLater {
+            val r = loaded.getOrElse {
+              wanted = false
+              notice("No 3D view: ${it.message ?: it.javaClass.simpleName}")
+              return@invokeLater done(false)
+            }
+            // Turned off again while it loaded.
+            if (!wanted) return@invokeLater done(false)
+            renderer = r
+            val run = synchronized(signal) { ++generation }
+            on = true
+            Thread({ loop(run) }, "desktop-3d").apply {
+              isDaemon = true
+              start()
+            }
+            request()
+            done(true)
+          }
+        },
+        "desktop-3d-load",
+      )
+      .apply {
         isDaemon = true
         start()
       }
-    request()
-    return true
   }
 
   fun stop() {
+    wanted = false
     on = false
     drawn = null
-    synchronized(signal) { signal.notifyAll() }
-    thread = null
+    synchronized(signal) {
+      generation++
+      signal.notifyAll()
+    }
     panel.repaint()
   }
+
+  private fun current(run: Int) = on && synchronized(signal) { run == generation }
 
   /** The picture to draw, at host pixels; null until the first is ready. */
   fun image(): BufferedImage? = drawn?.image
@@ -137,13 +168,23 @@ internal class DeviceView3D(
         renderer?.let { putAll(runCatching { it.describe() }.getOrDefault(emptyMap())) }
       }
 
-  private fun loop() {
-    while (on) {
+  private fun loop(run: Int) {
+    /** The frame the renderer reads, copied out of the window's recycled images; this run's own. */
+    var copy: BufferedImage? = null
+    fun copyOf(image: BufferedImage): BufferedImage =
+      copyInto(
+          copy?.takeIf {
+            it.width == image.width && it.height == image.height && it.type == image.type
+          },
+          image,
+        )
+        .also { copy = it }
+    while (current(run)) {
       synchronized(signal) {
-        while (on && !dirty) signal.wait()
+        while (on && run == generation && !dirty) signal.wait()
         dirty = false
       }
-      if (!on) break
+      if (!current(run)) break
       val s = scale()
       val width = (panel.width * s).roundToInt()
       val height = (panel.height * s).roundToInt()
@@ -165,10 +206,13 @@ internal class DeviceView3D(
         )
       }
         .getOrElse {
-          notice("The 3D view stopped: ${it.message ?: it.javaClass.simpleName}")
-          on = false
+          if (current(run)) {
+            notice("The 3D view stopped: ${it.message ?: it.javaClass.simpleName}")
+            on = false
+          }
           break
         }
+      if (!current(run)) break
       drawn = Drawn(scene, picture, frameW, frameH)
       panel.repaint()
     }
@@ -190,11 +234,9 @@ internal class DeviceView3D(
     }
   }
 
-  /** [image]'s pixels in an image of the same size and type this view keeps for the renderer. */
-  private fun copyOf(image: BufferedImage): BufferedImage {
-    val target =
-      copy?.takeIf { it.width == image.width && it.height == image.height && it.type == image.type }
-        ?: BufferedImage(image.width, image.height, image.type).also { copy = it }
+  /** [image]'s pixels in [reuse] when given (the same size and type), else in a new image. */
+  private fun copyInto(reuse: BufferedImage?, image: BufferedImage): BufferedImage {
+    val target = reuse ?: BufferedImage(image.width, image.height, image.type)
     val from = image.raster.dataBuffer
     val to = target.raster.dataBuffer
     if (from is DataBufferInt && to is DataBufferInt) {
