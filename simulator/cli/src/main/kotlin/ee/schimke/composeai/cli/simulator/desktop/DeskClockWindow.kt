@@ -1,12 +1,53 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.awt.awtEventOrNull
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import java.awt.AlphaComposite
-import java.awt.Color
 import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Frame
-import java.awt.Graphics
-import java.awt.Graphics2D
 import java.awt.GraphicsDevice
 import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
@@ -14,9 +55,7 @@ import java.awt.Point
 import java.awt.RenderingHints
 import java.awt.SystemTray
 import java.awt.TrayIcon
-import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
-import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowAdapter
@@ -24,14 +63,6 @@ import java.awt.event.WindowEvent
 import java.awt.geom.Ellipse2D
 import java.awt.image.BufferedImage
 import java.io.File
-import javax.swing.ButtonGroup
-import javax.swing.JCheckBoxMenuItem
-import javax.swing.JComponent
-import javax.swing.JFrame
-import javax.swing.JMenu
-import javax.swing.JMenuItem
-import javax.swing.JPopupMenu
-import javax.swing.JRadioButtonMenuItem
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.WindowConstants
@@ -43,12 +74,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * The desk clock's window: a watch face and nothing else, round, undecorated and (by default) on
- * top of other windows, dragged by the face and sized with the wheel or the right-click menu.
+ * The desk clock's Compose Multiplatform window: a watch face and nothing else, round, undecorated
+ * and (by default) on top of other windows, dragged by the face and sized with the wheel or the
+ * right-click menu.
  *
- * - **Shape.** With per-pixel translucency (most compositing desktops, macOS, Windows) the face is
- *   drawn into a disc with an antialiased edge on a transparent window; with only shaped windows,
- *   the window is cut to an ellipse ([Frame.setShape], a hard edge); with neither (X11 without a
+ * - **Shape.** With per-pixel translucency (most compositing desktops, macOS) the face is drawn
+ *   into a disc with an antialiased edge on a transparent window; with only shaped windows, the
+ *   window is cut to an ellipse ([Frame.setShape], a hard edge); with neither (X11 without a
  *   compositor and no SHAPE extension), it is the square frame with the watch's black corners.
  * - **Ambient.** With no pointer over the face for [ambientAfterS] seconds, the screen locked
  *   ([HostIdle]), or the window minimized or hidden, the watch goes to ambient ([input]'s
@@ -83,11 +115,10 @@ internal class DeskClockWindow(
   private val shape: String = "auto",
 ) : ShellWindow {
 
-  val frame = JFrame(title)
+  val frame: ComposeWindow = onEdt { ComposeWindow() }
   override val owner: Frame
     get() = frame
 
-  private val face = FacePanel()
   @Volatile private var closed = false
   private val stats = DesktopWindow.FrameStats()
 
@@ -106,6 +137,14 @@ internal class DeskClockWindow(
   private val translucent: Boolean
   private val shaped: Boolean
 
+  private var faceBitmap by mutableStateOf<ImageBitmap?>(null)
+  private var menuOpen by mutableStateOf(false)
+  private var menuOffset by mutableStateOf(DpOffset.Zero)
+  private var menuPage by mutableStateOf<MenuPage>(MenuPage.Root)
+  private var onTopState by mutableStateOf(alwaysOnTop)
+  private var ambientChecked by mutableStateOf(false)
+  private var sizeState by mutableStateOf(initialSizePt)
+
   override val scale: Double
     get() = frame.graphicsConfiguration?.defaultTransform?.scaleX?.takeIf { it > 0 } ?: 1.0
 
@@ -117,11 +156,23 @@ internal class DeskClockWindow(
     get() = false
 
   private var trayIcon: TrayIcon? = null
+  private val idleTimer = Timer(1_000) { checkIdle() }
 
-  // Before init, which builds the menu.
-  private val menu = JPopupMenu()
-  private val sizeItems = mutableMapOf<Int, JRadioButtonMenuItem>()
-  private val ambientItem = JCheckBoxMenuItem("Ambient now")
+  private sealed interface MenuPage {
+    data object Root : MenuPage
+
+    data object Size : MenuPage
+
+    data object Style : MenuPage
+
+    data class StyleSetting(val id: String) : MenuPage
+
+    data object Flavor : MenuPage
+
+    data object Complications : MenuPage
+
+    data class ComplicationSlot(val id: Int) : MenuPage
+  }
 
   init {
     val device = GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice
@@ -144,31 +195,36 @@ internal class DeskClockWindow(
             )
           }
           .getOrDefault(false)
-    frame.isUndecorated = true
-    frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
-    if (translucent) frame.background = Color(0, 0, 0, 0) else frame.background = Color.BLACK
-    face.isOpaque = !translucent
-    face.background = Color.BLACK
-    face.isFocusable = true
-    frame.contentPane.add(face)
-    if (icons.isNotEmpty()) frame.iconImages = icons
-    frame.addWindowListener(
-      object : WindowAdapter() {
-        override fun windowClosing(e: WindowEvent) = input.closing()
+    onEdt {
+      frame.title = title
+      frame.isUndecorated = true
+      frame.isTransparent = translucent
+      frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
+      if (!translucent) frame.background = java.awt.Color.BLACK
+      if (icons.isNotEmpty()) frame.iconImages = icons
+      frame.addWindowListener(
+        object : WindowAdapter() {
+          override fun windowClosing(e: WindowEvent) = input.closing()
 
-        override fun windowIconified(e: WindowEvent) = toAmbient()
+          override fun windowIconified(e: WindowEvent) = toAmbient()
 
-        override fun windowDeiconified(e: WindowEvent) = activity()
-      },
-    )
-    installInput()
+          override fun windowDeiconified(e: WindowEvent) = activity()
+        },
+      )
+      frame.setContent { SimulatorDesktopTheme { Content() } }
+    }
   }
 
   override fun show() {
     SwingUtilities.invokeLater {
       val saved = if (fullScreen) null else State.read(stateFile)
-      if (saved != null) sizePt = saved.sizePt.coerceIn(DeskClock.MIN_SIZE, DeskClock.MAX_SIZE)
-      frame.isAlwaysOnTop = if (fullScreen) true else saved?.onTop ?: alwaysOnTop
+      if (saved != null) {
+        sizePt = saved.sizePt.coerceIn(DeskClock.MIN_SIZE, DeskClock.MAX_SIZE)
+        sizeState = sizePt
+      }
+      val top = if (fullScreen) true else saved?.onTop ?: alwaysOnTop
+      frame.isAlwaysOnTop = top
+      onTopState = top
       if (fullScreen) {
         val screen = frame.graphicsConfiguration.bounds
         frame.bounds = screen
@@ -196,7 +252,6 @@ internal class DeskClockWindow(
         frame.location = place
       }
       frame.isVisible = true
-      face.requestFocusInWindow()
       if (fullScreen) startedAt = System.nanoTime()
       if (tray) installTray()
     }
@@ -205,7 +260,7 @@ internal class DeskClockWindow(
       start()
     }
     // Once a second: is anyone looking?
-    Timer(1_000) { checkIdle() }.start()
+    idleTimer.start()
     Thread(
         {
           while (!closed) {
@@ -221,6 +276,7 @@ internal class DeskClockWindow(
 
   override fun close() {
     closed = true
+    idleTimer.stop()
     SwingUtilities.invokeLater {
       if (!fullScreen) State(frame.x, frame.y, sizePt, frame.isAlwaysOnTop).write(stateFile)
       trayIcon?.let { runCatching { SystemTray.getSystemTray().remove(it) } }
@@ -230,8 +286,8 @@ internal class DeskClockWindow(
 
   override fun setTitle(title: String) = SwingUtilities.invokeLater { frame.title = title }
 
-  /** No status line: a notice goes to the face's tooltip for a while. */
-  override fun notice(message: String) = SwingUtilities.invokeLater { face.toolTipText = message }
+  /** No status line on the desk clock. */
+  override fun notice(message: String) = Unit
 
   override fun panelSizeDp(): Dimension = Dimension(sizePt, sizePt)
 
@@ -250,10 +306,7 @@ internal class DeskClockWindow(
   override fun screenState(state: String) {
     screen = state
     if (state == "on") ambientAsked = false
-    SwingUtilities.invokeLater {
-      ambientItem.isSelected = state != "on"
-      face.repaint()
-    }
+    SwingUtilities.invokeLater { ambientChecked = state != "on" }
   }
 
   override fun describe(): Map<String, Any> =
@@ -282,20 +335,19 @@ internal class DeskClockWindow(
     val size = pt.coerceIn(DeskClock.MIN_SIZE, DeskClock.MAX_SIZE)
     val centre = Point(frame.x + frame.width / 2, frame.y + frame.height / 2)
     sizePt = size
+    sizeState = size
     frame.setSize(size, size)
     if (shaped) frame.shape = Ellipse2D.Double(0.0, 0.0, size.toDouble(), size.toDouble())
     if (keepCentre && frame.isShowing) frame.setLocation(centre.x - size / 2, centre.y - size / 2)
-    rendered = null
-    sizeItems[size]?.isSelected = true
-    face.revalidate()
-    face.repaint()
   }
 
   /** Where the face is drawn in the window, in points. */
   private fun faceBox(): java.awt.Rectangle {
-    if (!fullScreen) return java.awt.Rectangle(0, 0, face.width, face.height)
-    val side = (minOf(face.width, face.height) * FULL_SCREEN_FACE).roundToInt()
-    return java.awt.Rectangle((face.width - side) / 2, (face.height - side) / 2, side, side)
+    val w = frame.width.coerceAtLeast(1)
+    val h = frame.height.coerceAtLeast(1)
+    if (!fullScreen) return java.awt.Rectangle(0, 0, w, h)
+    val side = (minOf(w, h) * FULL_SCREEN_FACE).roundToInt()
+    return java.awt.Rectangle((w - side) / 2, (h - side) / 2, side, side)
   }
 
   // ---- ambient ---------------------------------------------------------------------------------
@@ -322,7 +374,7 @@ internal class DeskClockWindow(
       if (ambientAfterS > 0 && secondsSince(startedAt) >= ambientAfterS) toAmbient()
       return
     }
-    val over = pointerOverFace() || menu.isVisible
+    val over = pointerOverFace() || menuOpen
     if (over) {
       if (!holdAmbient) activity()
     } else {
@@ -356,17 +408,12 @@ internal class DeskClockWindow(
 
   private val lock = Any()
   private var latest: FrameReader.Frame? = null
-  /** [latest] drawn at the window's size, in a disc: redrawn only when either changes. */
-  private var rendered: BufferedImage? = null
-  private var renderedFrom: FrameReader.Frame? = null
   private var lastTray = 0L
 
   private fun pollFrames() {
     FrameReader(frames).use { reader ->
       var idlePolls = 0
       while (!closed) {
-        // A new image each frame, not a recycled one: the panel may still be drawing the last,
-        // and a face draws a frame a second.
         val next = reader.read()
         if (next == null) {
           idlePolls++
@@ -380,8 +427,12 @@ internal class DeskClockWindow(
           continue
         }
         idlePolls = 0
+        val composeImage = next.image.toComposeImageBitmap()
         synchronized(lock) { latest = next }
-        face.repaint()
+        SwingUtilities.invokeLater {
+          faceBitmap = composeImage
+          stats.painted(next)
+        }
         updateTray(next.image)
       }
     }
@@ -402,7 +453,7 @@ internal class DeskClockWindow(
     val out = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
     val g = out.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-    g.color = Color.WHITE
+    g.color = java.awt.Color.WHITE
     g.fill(Ellipse2D.Double(0.0, 0.0, w.toDouble(), h.toDouble()))
     g.composite = AlphaComposite.SrcIn
     g.setRenderingHint(
@@ -416,281 +467,383 @@ internal class DeskClockWindow(
     return out
   }
 
-  private inner class FacePanel : JComponent() {
-    override fun getPreferredSize() = Dimension(sizePt, sizePt)
-
-    override fun paintComponent(g: Graphics) {
-      val g2 = g as Graphics2D
-      val box = faceBox()
-      if (isOpaque || fullScreen) {
-        g2.color = Color.BLACK
-        g2.fillRect(0, 0, width, height)
-      } else {
-        // A translucent window keeps what was painted: clear it first.
-        g2.composite = AlphaComposite.Clear
-        g2.fillRect(0, 0, width, height)
-        g2.composite = AlphaComposite.SrcOver
-      }
-      val current = synchronized(lock) { latest } ?: return
-      val s = scale
-      val w = (box.width * s).roundToInt().coerceAtLeast(1)
-      val h = (box.height * s).roundToInt().coerceAtLeast(1)
-      val image =
-        rendered?.takeIf { renderedFrom === current && it.width == w && it.height == h }
-          ?: disc(current.image, w, h).also {
-            rendered = it
-            renderedFrom = current
-          }
-      g2.drawImage(image, box.x, box.y, box.width, box.height, null)
-      stats.painted(current)
-    }
-  }
-
-  // ---- input -----------------------------------------------------------------------------------
-
-  private fun buildMenu() {
-    val sizes = JMenu("Size")
-    val group = ButtonGroup()
-    for ((name, pt) in DeskClock.SIZES) {
-      val item = JRadioButtonMenuItem(name.replaceFirstChar { it.uppercase() })
-      item.isSelected = pt == sizePt
-      item.addActionListener { applySize(pt, keepCentre = true) }
-      group.add(item)
-      sizes.add(item)
-      sizeItems[pt] = item
-    }
-    menu.add(sizes)
-    val style = JMenu("Style")
-    menu.add(style)
-    val complications = JMenu("Complications")
-    menu.add(complications)
-    val onTop = JCheckBoxMenuItem("Always on top")
-    menu.addPopupMenuListener(
-      object : javax.swing.event.PopupMenuListener {
-        override fun popupMenuWillBecomeVisible(e: javax.swing.event.PopupMenuEvent) {
-          onTop.isSelected = frame.isAlwaysOnTop
-          fillStyle(style)
-          fillComplications(complications)
-        }
-
-        override fun popupMenuWillBecomeInvisible(e: javax.swing.event.PopupMenuEvent) = Unit
-
-        override fun popupMenuCanceled(e: javax.swing.event.PopupMenuEvent) = Unit
-      },
-    )
-    onTop.addActionListener { frame.isAlwaysOnTop = onTop.isSelected }
-    if (!fullScreen) menu.add(onTop)
-    ambientItem.addActionListener {
-      if (ambientItem.isSelected) {
-        holdAmbient = true
-        toAmbient()
-      } else {
-        holdAmbient = false
-        activity()
-      }
-    }
-    menu.add(ambientItem)
-    menu.add(JMenuItem("Back to the face").apply { addActionListener { input.home() } })
-    menu.addSeparator()
-    menu.add(JMenuItem("Close").apply { addActionListener { input.closing() } })
-  }
-
-  /**
-   * The "Complications" submenu: a submenu for each of the face's slots, with what it can show
-   * ([DeskClockComplications.options]); the slot's choice is ticked.
-   */
-  private fun fillComplications(into: JMenu) {
-    into.removeAll()
-    val model = input.complications()
-    val slots = model?.slots().orEmpty()
-    into.isEnabled = slots.isNotEmpty()
-    if (model == null || slots.isEmpty()) return
-    for (slot in slots) {
-      val title = "Slot ${slot.id}" + if (slot.where.isEmpty()) "" else " (${slot.where})"
-      val sub = JMenu(title)
-      val group = ButtonGroup()
-      val chosen = model.choice(slot.id)
-      for (option in model.options(slot)) {
-        val item = JRadioButtonMenuItem(option.label)
-        item.isSelected = option.value == chosen
-        item.addActionListener { model.choose(slot.id, option.value) }
-        group.add(item)
-        sub.add(item)
-      }
-      into.add(sub)
-    }
-  }
-
-  /**
-   * The "Style" submenu: the face's flavors (Watch Face Format presets), then each of its settings:
-   * a list as a submenu of options (a colour's with its swatch), an on/off as a check.
-   */
-  private fun fillStyle(into: JMenu) {
-    into.removeAll()
-    val model = input.style()
-    val settings = model?.settings().orEmpty()
-    val flavors = model?.flavors().orEmpty()
-    into.isEnabled = settings.isNotEmpty() || flavors.isNotEmpty()
-    if (model == null || !into.isEnabled) return
-    if (flavors.isNotEmpty()) {
-      val sub = JMenu("Flavor")
-      val group = ButtonGroup()
-      for (flavor in flavors) {
-        val item = JRadioButtonMenuItem(flavor.name)
-        item.isSelected = flavor.id == model.flavor()
-        item.addActionListener { model.chooseFlavor(flavor.id) }
-        group.add(item)
-        sub.add(item)
-      }
-      into.add(sub)
-      into.addSeparator()
-    }
-    for (setting in settings) {
-      if (setting.kind == "BOOLEAN") {
-        val on = DeskClockStyle.isOn(setting.value)
-        into.add(
-          JCheckBoxMenuItem(setting.name, on).apply {
-            addActionListener { model.choose(setting.id, (!on).toString()) }
-          },
-        )
-        continue
-      }
-      val sub = JMenu(setting.name)
-      val group = ButtonGroup()
-      for (option in setting.options) {
-        val item = JRadioButtonMenuItem(option.name)
-        item.isSelected = option.id == setting.value || option.name == setting.value
-        swatch(option.colors)?.let { item.icon = it }
-        item.addActionListener { model.choose(setting.id, option.id) }
-        group.add(item)
-        sub.add(item)
-      }
-      into.add(sub)
-    }
-    into.addSeparator()
-    into.add(
-      JMenuItem("Reset to the face's defaults").apply { addActionListener { model.reset() } },
-    )
-  }
-
-  /** A colour option's swatch: its colours side by side, `#AARRGGBB` each. */
-  private fun swatch(colors: List<String>): javax.swing.Icon? {
-    val parsed = colors.mapNotNull { c ->
-      c.removePrefix("#").toLongOrNull(16)?.let { Color(it.toInt(), true) }
-    }
-    if (parsed.isEmpty()) return null
-    val size = 12
-    val image = BufferedImage(size * parsed.size, size, BufferedImage.TYPE_INT_ARGB)
-    val g = image.createGraphics()
-    parsed.forEachIndexed { i, color ->
-      g.color = color
-      g.fillRect(i * size, 0, size, size)
-    }
-    g.dispose()
-    return javax.swing.ImageIcon(image)
-  }
-
-  private fun installInput() {
-    buildMenu()
-    val mouse =
-      object : MouseAdapter() {
-        var pressedOnScreen: Point? = null
-        var windowAt: Point? = null
-        var dragging = false
-
-        override fun mousePressed(e: MouseEvent) {
-          face.requestFocusInWindow()
-          if (e.isPopupTrigger) {
-            menu.show(face, e.x, e.y)
-            return
-          }
-          if (e.button != MouseEvent.BUTTON1) return
-          pressedOnScreen = e.locationOnScreen
-          windowAt = frame.location
-          dragging = false
-        }
-
-        override fun mouseDragged(e: MouseEvent) {
-          val start = pressedOnScreen ?: return
-          val dx = e.xOnScreen - start.x
-          val dy = e.yOnScreen - start.y
-          if (!dragging && abs(dx) + abs(dy) < DRAG_SLOP) return
-          dragging = true
-          if (fullScreen) return
-          val at = windowAt ?: return
-          frame.setLocation(at.x + dx, at.y + dy)
-        }
-
-        override fun mouseReleased(e: MouseEvent) {
-          if (e.isPopupTrigger) {
-            menu.show(face, e.x, e.y)
-            return
-          }
-          if (e.button != MouseEvent.BUTTON1 || pressedOnScreen == null) return
-          pressedOnScreen = null
-          if (fullScreen) {
-            input.closing()
-            return
-          }
-          if (dragging) return
-          val wasDozing = dozing
-          holdAmbient = false
-          activity()
-          // A watch's first touch in ambient wakes it and goes no further.
-          if (wasDozing) return
-          devicePoint(e)?.let { (x, y) -> input.faceTap(x, y) }
-        }
-
-        override fun mouseMoved(e: MouseEvent) {
-          if (fullScreen) {
-            val start = fullScreenPointer ?: e.locationOnScreen.also { fullScreenPointer = it }
-            if (
-              secondsSince(startedAt) > SCREENSAVER_GRACE_S &&
-                hypot(
-                  (e.xOnScreen - start.x).toDouble(),
-                  (e.yOnScreen - start.y).toDouble(),
-                ) > SCREENSAVER_MOVE_PX
-            ) {
-              input.closing()
-            }
-            return
-          }
-          if (!holdAmbient) activity()
-        }
-
-        override fun mouseWheelMoved(e: MouseWheelEvent) {
-          if (fullScreen) return
-          val next = (sizePt * WHEEL_STEP.pow(-e.preciseWheelRotation)).roundToInt()
-          applySize(next, keepCentre = true)
-        }
-      }
-    face.addMouseListener(mouse)
-    face.addMouseMotionListener(mouse)
-    face.addMouseWheelListener(mouse)
-    face.addKeyListener(
-      object : KeyAdapter() {
-        override fun keyPressed(e: KeyEvent) {
-          if (fullScreen) {
-            input.closing()
-            return
-          }
-          when (e.keyCode) {
-            KeyEvent.VK_ESCAPE -> input.home()
-            KeyEvent.VK_A -> {
-              holdAmbient = true
-              toAmbient()
-            }
-            KeyEvent.VK_PLUS,
-            KeyEvent.VK_EQUALS -> applySize((sizePt * WHEEL_STEP).roundToInt(), true)
-            KeyEvent.VK_MINUS -> applySize((sizePt / WHEEL_STEP).roundToInt(), true)
-          }
-        }
-      },
-    )
-    face.cursor = if (fullScreen) face.cursor else Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-  }
+  // ---- Compose UI ------------------------------------------------------------------------------
 
   private var fullScreenPointer: Point? = null
+
+  @OptIn(ExperimentalComposeUiApi::class)
+  @Composable
+  private fun Content() {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    val bgColor = if (translucent) Color.Transparent else Color.Black
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(bgColor)
+          .let {
+            if (fullScreen) it
+            else it.pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)))
+          }
+          .focusRequester(focusRequester)
+          .focusable()
+          .onPreviewKeyEvent { keyEvent ->
+            val awt = keyEvent.awtEventOrNull as? KeyEvent ?: return@onPreviewKeyEvent false
+            if (awt.id != KeyEvent.KEY_PRESSED) return@onPreviewKeyEvent false
+            if (fullScreen) {
+              input.closing()
+              return@onPreviewKeyEvent true
+            }
+            when (awt.keyCode) {
+              KeyEvent.VK_ESCAPE -> {
+                input.home()
+                true
+              }
+              KeyEvent.VK_A -> {
+                holdAmbient = true
+                toAmbient()
+                true
+              }
+              KeyEvent.VK_PLUS,
+              KeyEvent.VK_EQUALS -> {
+                applySize((sizePt * WHEEL_STEP).roundToInt(), true)
+                true
+              }
+              KeyEvent.VK_MINUS -> {
+                applySize((sizePt / WHEEL_STEP).roundToInt(), true)
+                true
+              }
+              else -> false
+            }
+          }
+          .pointerInput(Unit) {
+            var pressedOnScreen: Point? = null
+            var windowAt: Point? = null
+            var dragging = false
+            awaitPointerEventScope {
+              while (true) {
+                val event = awaitPointerEvent()
+                val awt = event.awtEventOrNull
+                when (event.type) {
+                  PointerEventType.Press -> {
+                    focusRequester.requestFocus()
+                    val me = awt as? MouseEvent ?: continue
+                    if (me.isPopupTrigger || me.button == MouseEvent.BUTTON3) {
+                      menuPage = MenuPage.Root
+                      menuOffset = DpOffset(me.x.dp, me.y.dp)
+                      menuOpen = true
+                      continue
+                    }
+                    if (me.button != MouseEvent.BUTTON1) continue
+                    pressedOnScreen = me.locationOnScreen
+                    windowAt = frame.location
+                    dragging = false
+                  }
+                  PointerEventType.Move -> {
+                    val me = awt as? MouseEvent ?: continue
+                    val start = pressedOnScreen
+                    if (start != null) {
+                      val dx = me.xOnScreen - start.x
+                      val dy = me.yOnScreen - start.y
+                      if (!dragging && abs(dx) + abs(dy) < DRAG_SLOP) continue
+                      dragging = true
+                      if (!fullScreen) {
+                        windowAt?.let { at -> frame.setLocation(at.x + dx, at.y + dy) }
+                      }
+                    } else if (fullScreen) {
+                      val origin =
+                        fullScreenPointer ?: me.locationOnScreen.also { fullScreenPointer = it }
+                      if (
+                        secondsSince(startedAt) > SCREENSAVER_GRACE_S &&
+                          hypot(
+                            (me.xOnScreen - origin.x).toDouble(),
+                            (me.yOnScreen - origin.y).toDouble(),
+                          ) > SCREENSAVER_MOVE_PX
+                      ) {
+                        input.closing()
+                      }
+                    } else {
+                      if (!holdAmbient) activity()
+                    }
+                  }
+                  PointerEventType.Release -> {
+                    val me = awt as? MouseEvent ?: continue
+                    if (me.isPopupTrigger) {
+                      menuPage = MenuPage.Root
+                      menuOffset = DpOffset(me.x.dp, me.y.dp)
+                      menuOpen = true
+                      continue
+                    }
+                    if (me.button != MouseEvent.BUTTON1 || pressedOnScreen == null) continue
+                    pressedOnScreen = null
+                    if (fullScreen) {
+                      input.closing()
+                      continue
+                    }
+                    if (dragging) continue
+                    val wasDozing = dozing
+                    holdAmbient = false
+                    activity()
+                    // A watch's first touch in ambient wakes it and goes no further.
+                    if (wasDozing) continue
+                    devicePoint(me)?.let { (x, y) -> input.faceTap(x, y) }
+                  }
+                  PointerEventType.Scroll -> {
+                    if (fullScreen) continue
+                    val we = awt as? MouseWheelEvent ?: continue
+                    val next = (sizePt * WHEEL_STEP.pow(-we.preciseWheelRotation)).roundToInt()
+                    applySize(next, keepCentre = true)
+                  }
+                }
+              }
+            }
+          },
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val current = faceBitmap ?: return@Canvas
+        val side =
+          if (fullScreen) minOf(size.width, size.height) * FULL_SCREEN_FACE.toFloat()
+          else minOf(size.width, size.height)
+        val left = (size.width - side) / 2f
+        val top = (size.height - side) / 2f
+        val clip = Path().apply { addOval(Rect(left, top, left + side, top + side)) }
+        clipPath(clip) {
+          drawImage(
+            image = current,
+            dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+            dstSize =
+              IntSize(side.roundToInt().coerceAtLeast(1), side.roundToInt().coerceAtLeast(1)),
+            filterQuality = FilterQuality.High,
+          )
+        }
+      }
+
+      ContextMenu()
+    }
+  }
+
+  @Composable
+  private fun ContextMenu() {
+    DropdownMenu(
+      expanded = menuOpen,
+      onDismissRequest = { menuOpen = false },
+      offset = menuOffset,
+    ) {
+      when (val page = menuPage) {
+        MenuPage.Root -> {
+          DropdownMenuItem(text = { Text("Size ▸") }, onClick = { menuPage = MenuPage.Size })
+          val styleModel = input.style()
+          val hasStyle =
+            styleModel != null &&
+              (styleModel.settings().isNotEmpty() || styleModel.flavors().isNotEmpty())
+          DropdownMenuItem(
+            text = { Text("Style ▸") },
+            enabled = hasStyle,
+            onClick = { menuPage = MenuPage.Style },
+          )
+          val compModel = input.complications()
+          val hasComps = compModel != null && compModel.slots().isNotEmpty()
+          DropdownMenuItem(
+            text = { Text("Complications ▸") },
+            enabled = hasComps,
+            onClick = { menuPage = MenuPage.Complications },
+          )
+          if (!fullScreen) {
+            DropdownMenuItem(
+              text = { Text((if (onTopState) "✓ " else "   ") + "Always on top") },
+              onClick = {
+                val next = !onTopState
+                onTopState = next
+                frame.isAlwaysOnTop = next
+                menuOpen = false
+              },
+            )
+          }
+          DropdownMenuItem(
+            text = { Text((if (ambientChecked) "✓ " else "   ") + "Ambient now") },
+            onClick = {
+              val next = !ambientChecked
+              ambientChecked = next
+              if (next) {
+                holdAmbient = true
+                toAmbient()
+              } else {
+                holdAmbient = false
+                activity()
+              }
+              menuOpen = false
+            },
+          )
+          DropdownMenuItem(
+            text = { Text("Back to the face") },
+            onClick = {
+              input.home()
+              menuOpen = false
+            },
+          )
+          HorizontalDivider()
+          DropdownMenuItem(
+            text = { Text("Close") },
+            onClick = {
+              menuOpen = false
+              input.closing()
+            },
+          )
+        }
+        MenuPage.Size -> {
+          DropdownMenuItem(text = { Text("◂ Back") }, onClick = { menuPage = MenuPage.Root })
+          HorizontalDivider()
+          for ((name, pt) in DeskClock.SIZES) {
+            val label = name.replaceFirstChar { it.uppercase() }
+            DropdownMenuItem(
+              text = { Text((if (pt == sizeState) "● " else "   ") + label) },
+              onClick = {
+                applySize(pt, keepCentre = true)
+                menuOpen = false
+              },
+            )
+          }
+        }
+        MenuPage.Style -> {
+          DropdownMenuItem(text = { Text("◂ Back") }, onClick = { menuPage = MenuPage.Root })
+          HorizontalDivider()
+          val model = input.style()
+          if (model != null) {
+            if (model.flavors().isNotEmpty()) {
+              DropdownMenuItem(
+                text = { Text("Flavor ▸") },
+                onClick = { menuPage = MenuPage.Flavor },
+              )
+              HorizontalDivider()
+            }
+            for (setting in model.settings()) {
+              if (setting.kind == "BOOLEAN") {
+                val on = DeskClockStyle.isOn(setting.value)
+                DropdownMenuItem(
+                  text = { Text((if (on) "✓ " else "   ") + setting.name) },
+                  onClick = {
+                    model.choose(setting.id, (!on).toString())
+                    menuOpen = false
+                  },
+                )
+              } else {
+                DropdownMenuItem(
+                  text = { Text("${setting.name} ▸") },
+                  onClick = { menuPage = MenuPage.StyleSetting(setting.id) },
+                )
+              }
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+              text = { Text("Reset to the face's defaults") },
+              onClick = {
+                model.reset()
+                menuOpen = false
+              },
+            )
+          }
+        }
+        MenuPage.Flavor -> {
+          DropdownMenuItem(text = { Text("◂ Style") }, onClick = { menuPage = MenuPage.Style })
+          HorizontalDivider()
+          val model = input.style()
+          if (model != null) {
+            for (flavor in model.flavors()) {
+              DropdownMenuItem(
+                text = { Text((if (flavor.id == model.flavor()) "● " else "   ") + flavor.name) },
+                onClick = {
+                  model.chooseFlavor(flavor.id)
+                  menuOpen = false
+                },
+              )
+            }
+          }
+        }
+        is MenuPage.StyleSetting -> {
+          DropdownMenuItem(text = { Text("◂ Style") }, onClick = { menuPage = MenuPage.Style })
+          HorizontalDivider()
+          val model = input.style()
+          val setting = model?.settings()?.firstOrNull { it.id == page.id }
+          if (model != null && setting != null) {
+            for (option in setting.options) {
+              val selected = option.id == setting.value || option.name == setting.value
+              DropdownMenuItem(
+                text = {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text((if (selected) "● " else "   ") + option.name)
+                    ColorSwatch(option.colors)
+                  }
+                },
+                onClick = {
+                  model.choose(setting.id, option.id)
+                  menuOpen = false
+                },
+              )
+            }
+          }
+        }
+        MenuPage.Complications -> {
+          DropdownMenuItem(text = { Text("◂ Back") }, onClick = { menuPage = MenuPage.Root })
+          HorizontalDivider()
+          val model = input.complications()
+          if (model != null) {
+            for (slot in model.slots()) {
+              val title = "Slot ${slot.id}" + if (slot.where.isEmpty()) "" else " (${slot.where})"
+              DropdownMenuItem(
+                text = { Text("$title ▸") },
+                onClick = { menuPage = MenuPage.ComplicationSlot(slot.id) },
+              )
+            }
+          }
+        }
+        is MenuPage.ComplicationSlot -> {
+          DropdownMenuItem(
+            text = { Text("◂ Complications") },
+            onClick = { menuPage = MenuPage.Complications },
+          )
+          HorizontalDivider()
+          val model = input.complications()
+          val slot = model?.slots()?.firstOrNull { it.id == page.id }
+          if (model != null && slot != null) {
+            val chosen = model.choice(slot.id)
+            for (option in model.options(slot)) {
+              DropdownMenuItem(
+                text = { Text((if (option.value == chosen) "● " else "   ") + option.label) },
+                onClick = {
+                  model.choose(slot.id, option.value)
+                  menuOpen = false
+                },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Composable
+  private fun ColorSwatch(colors: List<String>) {
+    val parsed = colors.mapNotNull { c ->
+      c.removePrefix("#").toLongOrNull(16)?.let { Color(it.toInt()) }
+    }
+    if (parsed.isEmpty()) return
+    Row(
+      modifier =
+        Modifier.border(
+          0.5.dp,
+          MaterialTheme.colorScheme.outline,
+          RoundedCornerShape(2.dp),
+        ),
+    ) {
+      for (color in parsed) {
+        Box(modifier = Modifier.size(12.dp).background(color))
+      }
+    }
+  }
 
   /** [e] in the device's pixels, or null when it is off the face. */
   private fun devicePoint(e: MouseEvent): Pair<Int, Int>? {

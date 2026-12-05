@@ -1,28 +1,47 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateMap
-import androidx.compose.ui.awt.ComposePanel
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeDialog
+import androidx.compose.ui.unit.dp
 import ee.schimke.composeai.rcplayer.runtime.RcNamedValue
 import ee.schimke.composeai.simulator.controls.ControlPanelDocument
 import ee.schimke.composeai.simulator.controls.NativeControlPanelDocument
 import ee.schimke.composeai.simulator.controls.player.NativePanelPlayer
 import ee.schimke.composeai.simulator.controls.player.setNativeValues
-import java.awt.BorderLayout
-import java.awt.Color
 import java.awt.Dimension
 import java.awt.Frame
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
-import javax.swing.BorderFactory
-import javax.swing.Box
-import javax.swing.BoxLayout
-import javax.swing.JDialog
-import javax.swing.JPanel
-import javax.swing.JScrollPane
 import javax.swing.SwingUtilities
+import javax.swing.WindowConstants
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -31,8 +50,8 @@ import kotlinx.serialization.json.intOrNull
 
 /**
  * The simulator's control panels (`controls`: Health Services' steps and heart rate, the device's
- * location, a plugin's own) in a tool window beside the device's, each one a Remote Compose
- * document played by rc-players' CMP player ([RcComposePlayer] in a Swing [ComposePanel]).
+ * location, a plugin's own) in a Compose Multiplatform tool window beside the device's, each one a
+ * Remote Compose document played by rc-players' CMP player ([NativePanelPlayer]).
  *
  * A panel's document draws the whole panel, header included: its plugin's own
  * (`ControlPanel.document()`, captured at the plugin's build and fetched once through [document])
@@ -51,34 +70,28 @@ internal class ControlsWindow(
   /** A panel's own document, or null for the generated one. Blocks: never on the EDT. */
   private val document: (panel: String) -> ByteArray? = { null },
 ) {
-  private val dialog = JDialog(owner, "Controls", false)
-  private val list = JPanel()
-  private val showIdle = javax.swing.JCheckBox()
-  private val panels = LinkedHashMap<String, PanelView>()
+  @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+  private val dialog: ComposeDialog = onEdt { ComposeDialog(owner, false) }
+  private val panels = mutableStateMapOf<String, PanelState>()
+  private var showIdle by mutableStateOf(false)
   /** The person closed the window: a panel becoming active no longer opens it. */
   @Volatile private var dismissed = false
   private var placed = false
 
   init {
-    list.layout = BoxLayout(list, BoxLayout.Y_AXIS)
-    list.border = BorderFactory.createEmptyBorder(8, 8, 8, 8)
-    val scroll = JScrollPane(list)
-    scroll.border = null
-    // Swing scrolls a pixel a notch by default: a panel is hundreds tall.
-    scroll.verticalScrollBar.unitIncrement = 24
-    dialog.contentPane.add(scroll, BorderLayout.CENTER)
-    // Panels the app is not using are hidden until the person asks for them.
-    showIdle.border = BorderFactory.createEmptyBorder(6, 8, 0, 8)
-    showIdle.addActionListener { relayout() }
-    dialog.contentPane.add(showIdle, BorderLayout.NORTH)
-    dialog.defaultCloseOperation = javax.swing.WindowConstants.HIDE_ON_CLOSE
-    dialog.addWindowListener(
-      object : WindowAdapter() {
-        override fun windowClosing(e: WindowEvent) {
-          dismissed = true
-        }
-      },
-    )
+    onEdt {
+      dialog.title = "Controls"
+      dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
+      dialog.size = Dimension(WINDOW_WIDTH, MIN_HEIGHT)
+      dialog.addWindowListener(
+        object : WindowAdapter() {
+          override fun windowClosing(e: WindowEvent) {
+            dismissed = true
+          }
+        },
+      )
+      dialog.setContent { SimulatorDesktopTheme { Content() } }
+    }
   }
 
   val isEmpty: Boolean
@@ -109,42 +122,21 @@ internal class ControlsWindow(
       // face's own) gets a new view, with a document written for them.
       val stale = panels[id]?.takeIf { it.controlsJson != panel["controls"].toString() }
       if (stale != null) panels.remove(id)
-      val view =
-        panels[id]
-          ?: PanelView(id, panel).also {
-            panels[id] = it
-            relayout()
-          }
-      val wasActive = view.isActive
-      val becameActive = view.update(panel)
-      if (view.isActive != wasActive) relayout()
+      val state = panels[id] ?: PanelState(id, panel).also { panels[id] = it }
+      val wasActive = state.isActive
+      val becameActive = state.update(panel)
+      if ((state.isActive != wasActive || stale != null) && dialog.isVisible) fit()
       if (becameActive && !dismissed && !dialog.isVisible) reveal()
     }
   }
 
-  private fun relayout() {
-    list.removeAll()
-    val idle = panels.values.count { !it.isActive }
-    showIdle.text =
-      if (idle == 1) "Show 1 panel the app is not using"
-      else "Show $idle panels the app is not using"
-    showIdle.isVisible = idle > 0
-    panels.values
-      .filter { it.isActive || showIdle.isSelected }
-      .sortedWith(compareBy({ it.order }, { it.id }))
-      .forEach {
-        list.add(it.root)
-        list.add(Box.createVerticalStrut(8))
-      }
-    list.revalidate()
-    list.repaint()
-    if (dialog.isVisible) fit()
-  }
-
-  /** Packs to the panels shown, but no taller than 720: past that, the list scrolls. */
+  /** Sizes to the panels shown, but no taller than [MAX_HEIGHT]: past that, the list scrolls. */
   private fun fit() {
-    dialog.pack()
-    dialog.size = Dimension(maxOf(dialog.width, 400), minOf(maxOf(dialog.height, 200), 720))
+    val visible = panels.values.filter { it.isActive || showIdle }
+    val idleHeader = if (panels.values.any { !it.isActive }) 44 else 0
+    val panelsHeight = visible.sumOf { it.heightDp + 17 }
+    val height = (idleHeader + panelsHeight + 16).coerceIn(MIN_HEIGHT, MAX_HEIGHT)
+    dialog.size = Dimension(maxOf(dialog.width, WINDOW_WIDTH), height)
   }
 
   private fun reveal() {
@@ -159,34 +151,100 @@ internal class ControlsWindow(
 
   fun close() = SwingUtilities.invokeLater { dialog.dispose() }
 
-  private inner class PanelView(val id: String, described: JsonObject) {
+  @Composable
+  private fun Content() {
+    val all = panels.values.toList()
+    val idleCount = all.count { !it.isActive }
+    val visible =
+      all.filter { it.isActive || showIdle }.sortedWith(compareBy({ it.order }, { it.id }))
+    val scrollState = rememberScrollState()
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        if (idleCount > 0) {
+          val label =
+            if (idleCount == 1) "Show 1 panel the app is not using"
+            else "Show $idleCount panels the app is not using"
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .clickable {
+                  showIdle = !showIdle
+                  if (dialog.isVisible) fit()
+                }
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Checkbox(
+              checked = showIdle,
+              onCheckedChange = {
+                showIdle = it
+                if (dialog.isVisible) fit()
+              },
+            )
+            Text(text = label, style = MaterialTheme.typography.bodySmall)
+          }
+          HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          Column(
+            modifier =
+              Modifier.fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            visible.forEachIndexed { index, panel ->
+              Box(
+                modifier =
+                  Modifier.width(ControlPanelDocument.WIDTH_DP.dp).height(panel.heightDp.dp),
+              ) {
+                panel.Player()
+              }
+              if (index < visible.lastIndex) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+              }
+            }
+            if (visible.isEmpty()) {
+              Spacer(Modifier.height(12.dp))
+              Text(
+                text = "No active control panels",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+              )
+            }
+          }
+          VerticalScrollbar(
+            adapter = rememberScrollbarAdapter(scrollState),
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+          )
+        }
+      }
+    }
+  }
+
+  private inner class PanelState(val id: String, described: JsonObject) {
     val order = (described["order"] as? JsonPrimitive)?.intOrNull ?: 0
     /** The controls this view was written for, as the simulator listed them. */
     val controlsJson: String = described["controls"].toString()
-    val root = JPanel(BorderLayout())
     private val controls = NativeControlPanelDocument.controls(described)
     /** The document's named values, as the simulator last reported the panel. */
     private val namedValues: SnapshotStateMap<String, RcNamedValue> = mutableStateMapOf()
-    private val bytes = mutableStateOf<ByteArray?>(null)
-    private var active: Boolean? = null
+    private var bytes by mutableStateOf<ByteArray?>(null)
+    var heightDp by mutableStateOf(NativeControlPanelDocument.heightDp(controls))
+      private set
+
+    private var active by mutableStateOf<Boolean?>(null)
 
     /** Whether the app is using this panel's service, as the simulator last said. */
     val isActive: Boolean
       get() = active == true
 
     init {
-      // The document draws the panel's header (its title and whether it is in use): the window
-      // only separates one panel from the next.
-      root.border = BorderFactory.createMatteBorder(0, 0, 1, 0, Color.GRAY)
-      root.alignmentX = 0f
       setNativeValues(namedValues, controls, described)
-
-      val player = ComposePanel()
-      player.preferredSize =
-        Dimension(ControlPanelDocument.WIDTH_DP, NativeControlPanelDocument.heightDp(controls))
-      player.setContent { Player() }
-      root.add(player, BorderLayout.CENTER)
-
       // Captured (or fetched) off the EDT: either can take a moment, and fetching waits on the
       // simulator's reply.
       val own = (described["document"] as? JsonPrimitive)?.booleanOrNull == true
@@ -199,11 +257,9 @@ internal class ControlsWindow(
               .getOrNull()
             SwingUtilities.invokeLater {
               // A plugin's own document is as tall as it says; the default one, as its controls.
-              made?.let(NativeControlPanelDocument::heightDp)?.let {
-                player.preferredSize = Dimension(ControlPanelDocument.WIDTH_DP, it)
-                root.revalidate()
-              }
-              bytes.value = made
+              made?.let(NativeControlPanelDocument::heightDp)?.let { heightDp = it }
+              bytes = made
+              if (dialog.isVisible) fit()
             }
           },
           "controls-document-$id",
@@ -213,8 +269,8 @@ internal class ControlsWindow(
     }
 
     @Composable
-    private fun Player() {
-      val document = bytes.value ?: return
+    fun Player() {
+      val document = bytes ?: return
       NativePanelPlayer(
         document,
         controls,
@@ -231,5 +287,11 @@ internal class ControlsWindow(
       active = now
       return now && was != true
     }
+  }
+
+  private companion object {
+    val WINDOW_WIDTH = maxOf(ControlPanelDocument.WIDTH_DP + 32, 400)
+    const val MIN_HEIGHT = 200
+    const val MAX_HEIGHT = 720
   }
 }

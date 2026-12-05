@@ -1,36 +1,67 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeDialog
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ee.schimke.composeai.cli.simulator.device.LogcatEntry
 import ee.schimke.composeai.cli.simulator.device.LogcatOptions
-import java.awt.BorderLayout
-import java.awt.Color
-import java.awt.Component
 import java.awt.Dimension
-import java.awt.FlowLayout
-import java.awt.Font
 import java.awt.Frame
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.swing.BorderFactory
-import javax.swing.JButton
-import javax.swing.JComboBox
-import javax.swing.JDialog
-import javax.swing.JLabel
-import javax.swing.JPanel
-import javax.swing.JScrollPane
-import javax.swing.JTable
-import javax.swing.JTextField
-import javax.swing.JToggleButton
-import javax.swing.ListSelectionModel
-import javax.swing.RowFilter
 import javax.swing.SwingUtilities
 import javax.swing.Timer
-import javax.swing.UIManager
-import javax.swing.event.DocumentEvent
-import javax.swing.event.DocumentListener
-import javax.swing.table.AbstractTableModel
-import javax.swing.table.DefaultTableCellRenderer
-import javax.swing.table.TableRowSorter
+import javax.swing.WindowConstants
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -38,9 +69,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 
 /**
- * The app's logcat in a tool window beside the device's (View › Logcat): each entry's time, level,
- * tag and message, coloured by level, filtered by a minimum level and by text in the tag or
- * message.
+ * The app's logcat in a Compose Multiplatform tool window beside the device's (View › Logcat): each
+ * entry's time, level, tag and message, coloured by level, filtered by a minimum level and by text
+ * in the tag or message.
  *
  * While the window shows, it asks the simulator every [POLL_MS] for what was logged since it last
  * asked ([dump]: `logcat` `dump` with `since`, whose `next` is where the next ask starts), so each
@@ -55,15 +86,15 @@ internal class LogcatWindow(
    */
   private val dump: (since: Int, tail: Int?, generation: Int?) -> JsonObject?,
 ) {
-  private val dialog = JDialog(owner, "Logcat", false)
-  private val model = EntriesModel()
-  private val table = JTable(model)
-  private val sorter = TableRowSorter(model)
-  private val scroll = JScrollPane(table)
-  private val level = JComboBox(LEVELS.map { it.second }.toTypedArray())
-  private val filter = JTextField(18)
-  private val pause = JToggleButton("Pause")
-  private val status = JLabel(" ")
+  @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+  private val dialog: ComposeDialog = onEdt { ComposeDialog(owner, false) }
+  private val entries = mutableStateListOf<LogcatEntry>()
+  private var selectedLevel by mutableStateOf('V')
+  private var filterText by mutableStateOf("")
+  private var paused by mutableStateOf(false)
+  private var errorNotice by mutableStateOf<String?>(null)
+  private var expandedRow by mutableStateOf<Int?>(null)
+
   private val inFlight = AtomicBoolean(false)
   /** The index to ask from next; 0 before the first ask. */
   @Volatile private var since = 0
@@ -75,62 +106,19 @@ internal class LogcatWindow(
   private val timer = Timer(POLL_MS) { poll() }
 
   init {
-    table.rowSorter = sorter
-    table.font = Font(Font.MONOSPACED, Font.PLAIN, table.font.size)
-    table.rowHeight = table.getFontMetrics(table.font).height + 2
-    table.autoResizeMode = JTable.AUTO_RESIZE_LAST_COLUMN
-    table.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
-    table.setShowGrid(false)
-    table.intercellSpacing = Dimension(6, 0)
-    table.setDefaultRenderer(Any::class.java, LevelRenderer())
-    for ((index, width) in listOf(150, 28, 160, 600).withIndex()) {
-      table.columnModel.getColumn(index).preferredWidth = width
+    onEdt {
+      dialog.title = "Logcat"
+      dialog.defaultCloseOperation = WindowConstants.HIDE_ON_CLOSE
+      dialog.size = Dimension(900, 420)
+      dialog.addComponentListener(
+        object : ComponentAdapter() {
+          override fun componentShown(e: ComponentEvent) = syncTimer()
+
+          override fun componentHidden(e: ComponentEvent) = syncTimer()
+        },
+      )
+      dialog.setContent { SimulatorDesktopTheme { Content() } }
     }
-    table.columnModel.getColumn(1).maxWidth = 40
-    for (column in 0 until model.columnCount) sorter.setSortable(column, false)
-
-    level.addActionListener { refilter() }
-    filter.toolTipText = "Only entries whose tag or message contains this"
-    filter.document.addDocumentListener(
-      object : DocumentListener {
-        override fun insertUpdate(e: DocumentEvent) = refilter()
-
-        override fun removeUpdate(e: DocumentEvent) = refilter()
-
-        override fun changedUpdate(e: DocumentEvent) = refilter()
-      },
-    )
-    pause.addActionListener {
-      pause.text = if (pause.isSelected) "Resume" else "Pause"
-      syncTimer()
-      syncStatus()
-    }
-    val clear = JButton("Clear")
-    clear.toolTipText = "Empty this window; the device's log is kept"
-    clear.addActionListener {
-      model.clear()
-      syncStatus()
-    }
-
-    val bar = JPanel(FlowLayout(FlowLayout.LEFT, 6, 4))
-    bar.add(level)
-    bar.add(JLabel("Filter:"))
-    bar.add(filter)
-    bar.add(pause)
-    bar.add(clear)
-    bar.add(status)
-    scroll.border = BorderFactory.createEmptyBorder()
-    dialog.contentPane.add(bar, BorderLayout.NORTH)
-    dialog.contentPane.add(scroll, BorderLayout.CENTER)
-    dialog.defaultCloseOperation = javax.swing.WindowConstants.HIDE_ON_CLOSE
-    dialog.size = Dimension(900, 420)
-    dialog.addComponentListener(
-      object : java.awt.event.ComponentAdapter() {
-        override fun componentShown(e: java.awt.event.ComponentEvent) = syncTimer()
-
-        override fun componentHidden(e: java.awt.event.ComponentEvent) = syncTimer()
-      },
-    )
   }
 
   val isVisible: Boolean
@@ -161,7 +149,7 @@ internal class LogcatWindow(
   }
 
   private fun syncTimer() {
-    if (dialog.isVisible && !pause.isSelected) {
+    if (dialog.isVisible && !paused) {
       if (!timer.isRunning) {
         timer.start()
         poll()
@@ -185,9 +173,10 @@ internal class LogcatWindow(
           SwingUtilities.invokeLater {
             inFlight.set(false)
             if (reply == null) {
-              status.text = "The simulator did not answer"
+              errorNotice = "The simulator did not answer"
               return@invokeLater
             }
+            errorNotice = null
             onDump(reply)
           }
         },
@@ -199,109 +188,255 @@ internal class LogcatWindow(
 
   /** A `logcat` `dump` reply: its `entries`, and `next` to ask from. */
   private fun onDump(reply: JsonObject) {
-    if ((reply["reset"] as? JsonPrimitive)?.booleanOrNull == true) model.clear()
+    if ((reply["reset"] as? JsonPrimitive)?.booleanOrNull == true) {
+      entries.clear()
+      expandedRow = null
+    }
     (reply["next"] as? JsonPrimitive)?.intOrNull?.let { since = it }
     (reply["generation"] as? JsonPrimitive)?.intOrNull?.let { generation = it }
-    val entries =
+    val added =
       (reply["entries"] as? JsonArray).orEmpty().mapNotNull {
         (it as? JsonObject)?.let(LogcatEntry::of)
       }
-    if (entries.isNotEmpty()) {
-      val bar = scroll.verticalScrollBar
-      val atBottom = bar.value + bar.visibleAmount >= bar.maximum - table.rowHeight * 2
-      model.add(entries)
-      if (atBottom) {
-        SwingUtilities.invokeLater {
-          table.scrollRectToVisible(table.getCellRect(table.rowCount - 1, 0, true))
-        }
+    if (added.isNotEmpty()) {
+      entries.addAll(added)
+      val over = entries.size - MAX_ENTRIES
+      if (over > 0) {
+        entries.removeRange(0, over)
+        expandedRow = null
       }
     }
-    syncStatus()
   }
 
-  private fun refilter() {
-    val minimum = LogcatOptions.priority(LEVELS[level.selectedIndex].first)
-    val needle = filter.text.trim().lowercase(Locale.ROOT)
-    sorter.rowFilter =
-      object : RowFilter<EntriesModel, Int>() {
-        override fun include(row: Entry<out EntriesModel, out Int>): Boolean {
-          val entry = row.model.entry(row.identifier)
-          if (LogcatOptions.priority(entry.level) < minimum) return false
-          return needle.isEmpty() ||
+  @Composable
+  private fun Content() {
+    val dark = isSystemInDarkTheme()
+    val filtered by remember {
+      derivedStateOf {
+        val minimum = LogcatOptions.priority(selectedLevel)
+        val needle = filterText.trim().lowercase(Locale.ROOT)
+        entries.filter { entry ->
+          if (LogcatOptions.priority(entry.level) < minimum) return@filter false
+          needle.isEmpty() ||
             entry.tag.lowercase(Locale.ROOT).contains(needle) ||
             entry.message.lowercase(Locale.ROOT).contains(needle)
         }
       }
-    syncStatus()
-  }
-
-  private fun syncStatus() {
-    val parts = mutableListOf<String>()
-    if (model.rowCount > 0) parts += "${table.rowCount} of ${model.rowCount}"
-    if (pause.isSelected) parts += "paused"
-    status.text = parts.joinToString(" · ").ifEmpty { " " }
-  }
-
-  /** The entries shown, oldest first, at most [MAX_ENTRIES]. */
-  internal class EntriesModel : AbstractTableModel() {
-    private val entries = ArrayList<LogcatEntry>()
-
-    fun entry(row: Int): LogcatEntry = entries[row]
-
-    fun add(added: List<LogcatEntry>) {
-      val first = entries.size
-      entries.addAll(added)
-      val over = entries.size - MAX_ENTRIES
-      if (over > 0) {
-        entries.subList(0, over).clear()
-        fireTableDataChanged()
-      } else {
-        fireTableRowsInserted(first, entries.size - 1)
+    }
+    val listState = rememberLazyListState()
+    val atBottom by remember {
+      derivedStateOf {
+        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        listState.layoutInfo.totalItemsCount == 0 ||
+          last >= listState.layoutInfo.totalItemsCount - 2
+      }
+    }
+    LaunchedEffect(filtered.size) {
+      if (filtered.isNotEmpty() && atBottom) {
+        listState.scrollToItem(filtered.lastIndex)
       }
     }
 
-    fun clear() {
-      entries.clear()
-      fireTableDataChanged()
-    }
+    val statusText =
+      errorNotice
+        ?: buildList {
+            if (entries.isNotEmpty()) add("${filtered.size} of ${entries.size}")
+            if (paused) add("paused")
+          }
+          .joinToString(" · ")
 
-    override fun getRowCount() = entries.size
-
-    override fun getColumnCount() = COLUMNS.size
-
-    override fun getColumnName(column: Int) = COLUMNS[column]
-
-    override fun getValueAt(row: Int, column: Int): Any {
-      val entry = entries[row]
-      return when (column) {
-        0 -> entry.time
-        1 -> entry.level.toString()
-        2 -> entry.tag
-        // One line in the table; the whole of it (a stack trace) in its tooltip.
-        else -> entry.message.replace('\n', ' ')
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Toolbar(statusText)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        HeaderRow()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(filtered) { index, entry ->
+              val expanded = expandedRow == index
+              val fg = levelColor(entry.level, dark) ?: MaterialTheme.colorScheme.onSurface
+              val bg =
+                if (expanded) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                else if (index % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                else Color.Transparent
+              Row(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .background(bg)
+                    .clickable { expandedRow = if (expanded) null else index }
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.Top,
+              ) {
+                Text(
+                  text = entry.time,
+                  style = MonoStyle,
+                  color = fg.copy(alpha = 0.85f),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.width(142.dp),
+                )
+                Text(
+                  text = entry.level.toString(),
+                  style = MonoStyle.copy(fontWeight = FontWeight.Bold),
+                  color = fg,
+                  textAlign = TextAlign.Center,
+                  maxLines = 1,
+                  modifier = Modifier.width(26.dp),
+                )
+                Text(
+                  text = entry.tag,
+                  style = MonoStyle,
+                  color = fg,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.width(154.dp).padding(end = 6.dp),
+                )
+                Text(
+                  text = if (expanded) entry.message else entry.message.replace('\n', ' '),
+                  style = MonoStyle,
+                  color = fg,
+                  maxLines = if (expanded) Int.MAX_VALUE else 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+          }
+          VerticalScrollbar(
+            adapter = rememberScrollbarAdapter(listState),
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+          )
+        }
       }
     }
   }
 
-  private inner class LevelRenderer : DefaultTableCellRenderer() {
-    override fun getTableCellRendererComponent(
-      table: JTable,
-      value: Any?,
-      isSelected: Boolean,
-      hasFocus: Boolean,
-      row: Int,
-      column: Int,
-    ): Component {
-      super.getTableCellRendererComponent(table, value, isSelected, false, row, column)
-      val entry = model.entry(table.convertRowIndexToModel(row))
-      if (!isSelected) foreground = colour(entry.level) ?: table.foreground
-      font = if (column == 1) table.font.deriveFont(Font.BOLD) else table.font
-      horizontalAlignment = if (column == 1) CENTER else LEFT
-      toolTipText =
-        if (column == 3 && entry.message.contains('\n'))
-          "<html><pre>" + escape(entry.message) + "</pre></html>"
-        else if (column == 2) entry.tag else null
-      return this
+  @Composable
+  private fun Toolbar(statusText: String) {
+    var levelMenuOpen by remember { mutableStateOf(false) }
+    val levelLabel = LEVELS.first { it.first == selectedLevel }.second
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Box {
+          OutlinedButton(
+            onClick = { levelMenuOpen = true },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp),
+          ) {
+            Text(text = "$levelLabel ▾", style = MaterialTheme.typography.labelMedium)
+          }
+          DropdownMenu(expanded = levelMenuOpen, onDismissRequest = { levelMenuOpen = false }) {
+            for ((code, name) in LEVELS) {
+              DropdownMenuItem(
+                text = { Text(name, style = MaterialTheme.typography.bodyMedium) },
+                onClick = {
+                  selectedLevel = code
+                  levelMenuOpen = false
+                },
+              )
+            }
+          }
+        }
+
+        Box(
+          modifier =
+            Modifier.width(240.dp)
+              .height(32.dp)
+              .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp))
+              .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+              .padding(horizontal = 8.dp),
+          contentAlignment = Alignment.CenterStart,
+        ) {
+          if (filterText.isEmpty()) {
+            Text(
+              text = "Filter tag or message…",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          BasicTextField(
+            value = filterText,
+            onValueChange = { filterText = it },
+            singleLine = true,
+            textStyle =
+              MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+
+        if (paused) {
+          FilledTonalButton(
+            onClick = {
+              paused = false
+              syncTimer()
+            },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp),
+          ) {
+            Text("Resume", style = MaterialTheme.typography.labelMedium)
+          }
+        } else {
+          OutlinedButton(
+            onClick = {
+              paused = true
+              syncTimer()
+            },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp),
+          ) {
+            Text("Pause", style = MaterialTheme.typography.labelMedium)
+          }
+        }
+
+        OutlinedButton(
+          onClick = {
+            entries.clear()
+            expandedRow = null
+          },
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+          modifier = Modifier.height(32.dp),
+        ) {
+          Text("Clear", style = MaterialTheme.typography.labelMedium)
+        }
+
+        Spacer(Modifier.weight(1f))
+
+        if (statusText.isNotEmpty()) {
+          Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+
+  @Composable
+  private fun HeaderRow() {
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      val style =
+        MaterialTheme.typography.labelSmall.copy(
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      Text("Time", style = style, modifier = Modifier.width(142.dp))
+      Text("", style = style, modifier = Modifier.width(26.dp))
+      Text("Tag", style = style, modifier = Modifier.width(154.dp))
+      Text("Message", style = style, modifier = Modifier.weight(1f))
     }
   }
 
@@ -310,28 +445,20 @@ internal class LogcatWindow(
     /** The first ask's last entries: older ones are left out. */
     const val FIRST_TAIL = 1000
     const val MAX_ENTRIES = 5000
-    private val COLUMNS = listOf("Time", "", "Tag", "Message")
+    private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
     private val LEVELS =
       listOf('V' to "Verbose", 'D' to "Debug", 'I' to "Info", 'W' to "Warn", 'E' to "Error")
 
-    private fun dark(): Boolean {
-      val background = UIManager.getColor("Table.background") ?: return false
-      return (background.red + background.green + background.blue) / 3 < 128
-    }
-
-    private fun colour(level: Char): Color? =
+    private fun levelColor(level: Char, dark: Boolean): Color? =
       when (level) {
-        'V' -> Color.GRAY
-        'D' -> if (dark()) Color(0x7C, 0xAC, 0xF8) else Color(0x1E, 0x6F, 0xD9)
+        'V' -> Color(0xFF7A7A7A)
+        'D' -> if (dark) Color(0xFF7CACF8) else Color(0xFF1E6FD9)
         'I' -> null
-        'W' -> if (dark()) Color(0xFD, 0xD6, 0x63) else Color(0xB2, 0x6A, 0x00)
+        'W' -> if (dark) Color(0xFFFDD663) else Color(0xFFB26A00)
         'E',
         'F',
-        'A' -> if (dark()) Color(0xF2, 0x8B, 0x82) else Color(0xC5, 0x22, 0x1F)
+        'A' -> if (dark) Color(0xFFF28B82) else Color(0xFFC5221F)
         else -> null
       }
-
-    private fun escape(text: String) =
-      text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
   }
 }

@@ -1,28 +1,53 @@
 package ee.schimke.composeai.cli.simulator.desktop
 
-import java.awt.BorderLayout
-import java.awt.Color
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.awt.awtEventOrNull
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import java.awt.Dimension
-import java.awt.Graphics
-import java.awt.Graphics2D
-import java.awt.RenderingHints
 import java.awt.Toolkit
-import java.awt.event.ComponentAdapter
-import java.awt.event.ComponentEvent
 import java.awt.event.InputEvent
-import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
-import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.awt.image.BufferedImage
 import java.io.File
-import javax.swing.BorderFactory
-import javax.swing.JComponent
-import javax.swing.JFrame
-import javax.swing.JLabel
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.WindowConstants
@@ -154,11 +179,12 @@ internal interface ShellWindow {
 }
 
 /**
- * The desktop shell's window: the app's frames, read from the simulator's frame file ([frames], by
- * [FrameReader]) and drawn one device pixel per screen pixel, so [scale] is the host's own (2 on a
- * Retina or 200% screen) and the device's density follows it ([dpi]). Resizing the window resizes
- * the device's display, once a drag has rested for [RESIZE_DEBOUNCE_MS]; until the app redraws at
- * the new size, the last frame stays where it was, not stretched.
+ * The desktop shell's Compose Multiplatform window: the app's frames, read from the simulator's
+ * frame file ([frames], by [FrameReader]) and drawn one device pixel per screen pixel, so [scale]
+ * is the host's own (2 on a Retina or 200% screen) and the device's density follows it ([dpi]).
+ * Resizing the window resizes the device's display, once a drag has rested for
+ * [RESIZE_DEBOUNCE_MS]; until the app redraws at the new size, the last frame stays where it was,
+ * not stretched.
  *
  * Mouse and keys go to [input] in device pixels: the left button touches, the right one long
  * presses (Android's context menu), the wheel scrolls under the pointer, typed characters are typed
@@ -188,11 +214,10 @@ internal class DesktopWindow(
    */
   private val glasses: Boolean = false,
 ) : ShellWindow {
-  val frame = JFrame(title)
+  val frame: ComposeWindow = onEdt { ComposeWindow() }
   override val owner: java.awt.Frame
     get() = frame
 
-  private val panel = FramePanel()
   private val controlPanels =
     ControlsWindow(
       frame,
@@ -200,10 +225,15 @@ internal class DesktopWindow(
       document = input::controlDocument,
     )
   private val logcat = LogcatWindow(frame, input::logcat)
-  private val status = JLabel(" ")
   private val stats = FrameStats()
   @Volatile private var closed = false
   @Volatile var showStats = false
+
+  private var statusText by mutableStateOf(" ")
+  private var displayBitmap by mutableStateOf<ImageBitmap?>(null)
+  private var threeDBitmap by mutableStateOf<ImageBitmap?>(null)
+  private var threeDOn by mutableStateOf(false)
+  @Volatile private var canvasSizeDp = Dimension(initialWidthDp, initialHeightDp)
 
   /** Host pixels per window point: the screen's scale factor. */
   override val scale: Double
@@ -215,15 +245,24 @@ internal class DesktopWindow(
   private val strokes = GlassesInput.Throttle()
 
   private val threeDItem = javax.swing.JCheckBoxMenuItem("3D device")
-  private val view3d =
+  private val view3d: DeviceView3D =
     DeviceView3D(
-      panel,
+      panelSize = { canvasSizeDp },
+      onRedraw = {
+        val img = view3dImage()
+        SwingUtilities.invokeLater {
+          threeDBitmap = img
+          threeDOn = view3d.on
+        }
+      },
       scale = { scale },
       frame = { copier ->
         synchronized(lock) { (pending ?: shown)?.let { copier(it.image) to frameVersion } }
       },
       notice = ::notice,
     )
+
+  private fun view3dImage(): ImageBitmap? = view3d.image()?.toComposeImageBitmap()
 
   /** The device's density for this screen: 160 dpi a window point. */
   override val dpi: Int
@@ -254,55 +293,59 @@ internal class DesktopWindow(
         ?.takeUnless { noticeTimer.isRunning }
         ?.let {
           val s = it.elapsedMs / 1000
-          status.text =
+          statusText =
             "● Recording %d:%02d · %s".format(s / 60, s % 60, it.format.extension.uppercase())
         }
     }
 
-  init {
-    panel.preferredSize = Dimension(initialWidthDp, initialHeightDp)
-    panel.background = Color.WHITE
-    panel.isFocusable = true
-    panel.focusTraversalKeysEnabled = false
-    status.border = BorderFactory.createEmptyBorder(2, 6, 2, 6)
-    frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
-    frame.contentPane.add(panel, BorderLayout.CENTER)
-    frame.contentPane.add(status, BorderLayout.SOUTH)
-    frame.jMenuBar = menus()
-    frame.addWindowListener(
-      object : WindowAdapter() {
-        override fun windowClosing(e: WindowEvent) {
-          input.closing()
-        }
+  private val resizeDebounce =
+    Timer(RESIZE_DEBOUNCE_MS) {
+        val size = canvasSizeDp
+        if (size.width > 0 && size.height > 0) input.resize(size.width, size.height, dpi)
+      }
+      .apply { isRepeats = false }
 
-        override fun windowActivated(e: WindowEvent) {
-          input.focusGained()
-        }
-      },
-    )
-    installInput()
-    if (glasses) frame.isResizable = false else installResize()
-    if (icons.isNotEmpty()) {
-      frame.iconImages = icons
-      // The Dock's (macOS) and taskbar's icon, where the platform lets an app set it.
-      runCatching {
-        if (
-          java.awt.Taskbar.isTaskbarSupported() &&
-            java.awt.Taskbar.getTaskbar().isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)
-        ) {
-          java.awt.Taskbar.getTaskbar().iconImage = icons.maxBy { it.getWidth(null) }
+  init {
+    onEdt {
+      frame.title = title
+      frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
+      frame.contentPane.preferredSize =
+        Dimension(initialWidthDp, initialHeightDp + STATUS_HEIGHT_DP)
+      frame.jMenuBar = menus()
+      frame.addWindowListener(
+        object : WindowAdapter() {
+          override fun windowClosing(e: WindowEvent) {
+            input.closing()
+          }
+
+          override fun windowActivated(e: WindowEvent) {
+            input.focusGained()
+          }
+        },
+      )
+      if (glasses) frame.isResizable = false
+      if (icons.isNotEmpty()) {
+        frame.iconImages = icons
+        // The Dock's (macOS) and taskbar's icon, where the platform lets an app set it.
+        runCatching {
+          if (
+            java.awt.Taskbar.isTaskbarSupported() &&
+              java.awt.Taskbar.getTaskbar().isSupported(java.awt.Taskbar.Feature.ICON_IMAGE)
+          ) {
+            java.awt.Taskbar.getTaskbar().iconImage = icons.maxBy { it.getWidth(null) }
+          }
         }
       }
+      frame.setContent { SimulatorDesktopTheme { Content() } }
     }
   }
 
   override fun show() {
     SwingUtilities.invokeLater {
-      frame.pack()
+      sizeComposeWindowContent(frame, canvasSizeDp.width, canvasSizeDp.height + STATUS_HEIGHT_DP)
       frame.setLocationRelativeTo(null)
       val placed = frame.location
       frame.isVisible = true
-      panel.requestFocusInWindow()
       // Placed again once shown: without a window manager (Xvfb), the first configure event can
       // leave Java believing the window is at (0, 0) when it is where it was put, and every click
       // the panel's position is worked out from would miss. A no-op where the two agree.
@@ -319,6 +362,7 @@ internal class DesktopWindow(
 
   override fun close() {
     closed = true
+    resizeDebounce.stop()
     view3d.stop()
     stopRecording()
     controlPanels.close()
@@ -332,26 +376,25 @@ internal class DesktopWindow(
 
   /** A message for the status line, shown for a few seconds. */
   override fun notice(message: String) = SwingUtilities.invokeLater {
-    status.text = message
+    statusText = message
     noticeTimer.restart()
   }
 
   /** The panel's size in window points, which is the device's in dp. */
-  override fun panelSizeDp(): Dimension = panel.size
+  override fun panelSizeDp(): Dimension = canvasSizeDp
 
   /** Where the panel's top-left corner is on the screen, in window points; null while hidden. */
   override fun panelOnScreen(): java.awt.Point? = onEdt {
-    if (!panel.isShowing) return@onEdt null
-    // The frame's location as Java placed it, and the panel's offset in it: the peer's own answer
-    // (locationOnScreen) can lag the move, without a window manager, until the X server confirms.
-    val offset = SwingUtilities.convertPoint(panel, 0, 0, frame)
+    if (!frame.isShowing) return@onEdt null
+    val content = frame.contentPane
+    val offset = SwingUtilities.convertPoint(content, 0, 0, frame)
     java.awt.Point(frame.x + offset.x, frame.y + offset.y)
   }
 
   /** Sizes the window so the panel, and so the device, is [widthDp] by [heightDp]. */
   override fun resizePanel(widthDp: Int, heightDp: Int) = SwingUtilities.invokeLater {
-    panel.preferredSize = Dimension(widthDp, heightDp)
-    frame.pack()
+    canvasSizeDp = Dimension(widthDp, heightDp)
+    sizeComposeWindowContent(frame, widthDp, heightDp + STATUS_HEIGHT_DP)
     // Grown past the screen's edge: back onto it, title bar first.
     val screen = frame.graphicsConfiguration.bounds
     val x = frame.x.coerceAtMost(screen.x + screen.width - frame.width).coerceAtLeast(screen.x)
@@ -359,24 +402,203 @@ internal class DesktopWindow(
     frame.setLocation(x, y)
   }
 
-  private fun <T> onEdt(body: () -> T): T {
-    if (SwingUtilities.isEventDispatchThread()) return body()
-    var result: T? = null
-    SwingUtilities.invokeAndWait { result = body() }
-    @Suppress("UNCHECKED_CAST")
-    return result as T
-  }
-
   override fun stats() = stats.snapshot()
 
   override fun describe(): Map<String, Any> = view3d.describe()
 
   private val noticeTimer =
-    Timer(NOTICE_MS) { status.text = if (showStats) stats.line() else " " }
+    Timer(NOTICE_MS) { statusText = if (showStats) stats.line() else " " }
       .apply { isRepeats = false }
 
-  // ---- screenshots, recordings and display settings
-  // ----------------------------------------------
+  // ---- Compose UI ------------------------------------------------------------------------------
+
+  @OptIn(ExperimentalComposeUiApi::class)
+  @Composable
+  private fun Content() {
+    val focusRequester = remember { FocusRequester() }
+    val shortcutMask = remember { Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+      Box(
+        modifier =
+          Modifier.weight(1f)
+            .fillMaxWidth()
+            .background(Color.White)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onSizeChanged { size ->
+              val s = scale
+              val wDp = (size.width / s).roundToInt()
+              val hDp = (size.height / s).roundToInt()
+              if (wDp > 0 && hDp > 0) {
+                val changed = canvasSizeDp.width != wDp || canvasSizeDp.height != hDp
+                canvasSizeDp = Dimension(wDp, hDp)
+                if (changed) {
+                  if (view3d.on) view3d.request()
+                  else if (!glasses && frame.isShowing) resizeDebounce.restart()
+                }
+              }
+            }
+            .onPreviewKeyEvent { keyEvent ->
+              val awt = keyEvent.awtEventOrNull as? KeyEvent ?: return@onPreviewKeyEvent false
+              when (awt.id) {
+                KeyEvent.KEY_PRESSED -> {
+                  if (glasses) {
+                    GlassesInput.gestureForKey(awt.keyCode, awt.modifiersEx)?.let {
+                      // A held key repeats faster than a stroke plays: at most one per stroke.
+                      if (strokes.pass()) input.touchpad(it)
+                      return@onPreviewKeyEvent true
+                    }
+                  }
+                  val shortcut = awt.modifiersEx and shortcutMask != 0
+                  KeyMapping.key(awt.keyCode, shortcut, awt.isShiftDown)?.let {
+                    input.key(it)
+                    return@onPreviewKeyEvent true
+                  }
+                  false
+                }
+                KeyEvent.KEY_TYPED -> {
+                  if (
+                    glasses && (awt.keyChar == ' ' || awt.keyChar == '\n') && awt.modifiersEx == 0
+                  ) {
+                    return@onPreviewKeyEvent true
+                  }
+                  val modifiers = awt.modifiersEx and (shortcutMask or InputEvent.ALT_DOWN_MASK)
+                  if (modifiers != 0 && awt.modifiersEx and InputEvent.ALT_GRAPH_DOWN_MASK == 0) {
+                    return@onPreviewKeyEvent false
+                  }
+                  if (KeyMapping.typeable(awt.keyChar)) {
+                    input.text(awt.keyChar.toString())
+                    return@onPreviewKeyEvent true
+                  }
+                  false
+                }
+                else -> false
+              }
+            }
+            .pointerInput(Unit) {
+              var down = false
+              var orbiting = false
+              var lastX = 0
+              var lastY = 0
+              var last: Pair<Int, Int> = 0 to 0
+              awaitPointerEventScope {
+                while (true) {
+                  val event = awaitPointerEvent()
+                  val awt = event.awtEventOrNull
+                  when (event.type) {
+                    PointerEventType.Press -> {
+                      focusRequester.requestFocus()
+                      val me = awt as? MouseEvent ?: continue
+                      val point = landing(me)
+                      when (me.button) {
+                        MouseEvent.BUTTON1 -> {
+                          if (point == null) {
+                            orbiting = view3d.on
+                            lastX = me.x
+                            lastY = me.y
+                          } else {
+                            down = true
+                            last = point
+                            input.touch("down", point.first, point.second)
+                          }
+                        }
+                        MouseEvent.BUTTON3 -> point?.let { input.longPress(it.first, it.second) }
+                        4 -> input.key(KeyMapping.Key("BACK"))
+                      }
+                    }
+                    PointerEventType.Move -> {
+                      val me = awt as? MouseEvent ?: continue
+                      if (orbiting) {
+                        view3d.turn(me.x - lastX, me.y - lastY)
+                        lastX = me.x
+                        lastY = me.y
+                      } else if (down) {
+                        val (x, y) = (landing(me) ?: last).also { last = it }
+                        input.touch("move", x, y)
+                      }
+                    }
+                    PointerEventType.Release -> {
+                      val me = awt as? MouseEvent ?: continue
+                      if (me.button != MouseEvent.BUTTON1) continue
+                      orbiting = false
+                      if (!down) continue
+                      down = false
+                      val (x, y) = landing(me) ?: last
+                      input.touch("up", x, y)
+                    }
+                    PointerEventType.Scroll -> {
+                      val we = awt as? MouseWheelEvent ?: continue
+                      if (glasses) {
+                        val gesture = GlassesInput.gestureForWheel(we.wheelRotation) ?: continue
+                        if (strokes.pass()) input.touchpad(gesture)
+                        continue
+                      }
+                      val (x, y) =
+                        landing(we)
+                          ?: run {
+                            view3d.zoom(-we.preciseWheelRotation)
+                            continue
+                          }
+                      val notches = -we.preciseWheelRotation
+                      if (we.isShiftDown) input.scroll(x, y, 0.0, notches)
+                      else input.scroll(x, y, notches, 0.0)
+                    }
+                  }
+                }
+              }
+            },
+      ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          val s = scale
+          if (threeDOn) {
+            val bmp = threeDBitmap
+            if (bmp != null) {
+              val r = view3d.renderScale()
+              val dst =
+                IntSize(
+                  (bmp.width * density / r).roundToInt().coerceAtLeast(1),
+                  (bmp.height * density / r).roundToInt().coerceAtLeast(1),
+                )
+              drawImage(image = bmp, dstSize = dst, filterQuality = FilterQuality.Medium)
+            }
+          } else {
+            val bmp = displayBitmap
+            if (bmp != null) {
+              val dst =
+                IntSize(
+                  (bmp.width * density / s).roundToInt().coerceAtLeast(1),
+                  (bmp.height * density / s).roundToInt().coerceAtLeast(1),
+                )
+              drawImage(image = bmp, dstSize = dst, filterQuality = FilterQuality.Medium)
+            }
+          }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth().height(STATUS_HEIGHT_DP.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+
+  // ---- screenshots, recordings and display settings --------------------------------------------
 
   /** The frame on the screen now, copied; null before the first. */
   fun currentFrame(): BufferedImage? =
@@ -501,7 +723,7 @@ internal class DesktopWindow(
       input.resize((image.height / s).roundToInt(), (image.width / s).roundToInt(), dpi)
       return
     }
-    val size = panel.size
+    val size = canvasSizeDp
     if (size.width > 0 && size.height > 0) resizePanel(size.height, size.width)
   }
 
@@ -640,7 +862,7 @@ internal class DesktopWindow(
             javax.swing.JCheckBoxMenuItem("Frame stats").apply {
               addActionListener {
                 showStats = isSelected
-                status.text = if (showStats) stats.line() else " "
+                statusText = if (showStats) stats.line() else " "
               }
             },
           )
@@ -668,16 +890,19 @@ internal class DesktopWindow(
   }
 
   /** The 3D view's picture on show, at host pixels; null when it is off or not drawn yet. */
-  internal fun picture3d(): BufferedImage? = view3d.image()
+  internal fun picture3d(): BufferedImage? = if (threeDBitmap != null) view3d.image() else null
 
   private fun toggle3d(on: Boolean, done: (Boolean) -> Unit = {}) {
     if (on) {
       view3d.start { started ->
         if (!started) threeDItem.isSelected = false
+        threeDOn = started
         done(started)
       }
     } else {
       view3d.stop()
+      threeDOn = false
+      threeDBitmap = null
       val frame = frameSize
       if (foldable && frame != null) {
         // A foldable's screen may have changed while in 3D: the window takes its size now.
@@ -686,14 +911,13 @@ internal class DesktopWindow(
       } else {
         // In 3D the window and the device were sized apart: the device takes the window's size
         // again.
-        val size = panel.size
+        val size = canvasSizeDp
         if (resizesDevice && size.width > 0 && size.height > 0) {
           input.resize(size.width, size.height, dpi)
         }
       }
       done(false)
     }
-    panel.repaint()
   }
 
   private fun pollFrames() {
@@ -711,64 +935,32 @@ internal class DesktopWindow(
         }
         idle = 0
         val (w, h) = next.image.width to next.image.height
-        SwingUtilities.invokeLater { followFrame(w, h) }
         recording?.frame(next.image)
+        val composeImage = next.image.toComposeImageBitmap()
         synchronized(lock) {
           pending?.let { spare.addLast(it.image) }
           pending = next
           frameVersion++
         }
         view3d.request()
-        panel.repaint()
-      }
-    }
-  }
-
-  private inner class FramePanel : JComponent() {
-    override fun paintComponent(g: Graphics) {
-      val current =
-        synchronized(lock) {
-          pending?.let { next ->
-            shown?.let { spare.addLast(it.image) }
-            shown = next
-            pending = null
+        SwingUtilities.invokeLater {
+          followFrame(w, h)
+          synchronized(lock) {
+            pending?.let { p ->
+              shown?.let { spare.addLast(it.image) }
+              shown = p
+              pending = null
+            }
           }
-          shown
+          displayBitmap = composeImage
+          stats.painted(next)
+          if (showStats && !noticeTimer.isRunning) statusText = stats.line()
         }
-      g.color = background
-      g.fillRect(0, 0, width, height)
-      val g2 = g as Graphics2D
-      val s = scale
-      if (view3d.on) {
-        view3d.image()?.let {
-          // Drawn at view3d.renderScale(): scaled down to the host's pixels, filtered.
-          val r = view3d.renderScale()
-          g2.setRenderingHint(
-            RenderingHints.KEY_INTERPOLATION,
-            RenderingHints.VALUE_INTERPOLATION_BILINEAR,
-          )
-          g2.drawImage(it, 0, 0, (it.width / r).roundToInt(), (it.height / r).roundToInt(), null)
-        }
-        current?.let(stats::painted)
-        if (showStats && !noticeTimer.isRunning) status.text = stats.line()
-        return
       }
-      if (current == null) return
-      val w = current.image.width / s
-      val h = current.image.height / s
-      if (s != 1.0) {
-        g2.setRenderingHint(
-          RenderingHints.KEY_INTERPOLATION,
-          RenderingHints.VALUE_INTERPOLATION_BILINEAR,
-        )
-      }
-      g2.drawImage(current.image, 0, 0, w.roundToInt(), h.roundToInt(), null)
-      stats.painted(current)
-      if (showStats && !noticeTimer.isRunning) status.text = stats.line()
     }
   }
 
-  // ---- input -----------------------------------------------------------------------------------
+  // ---- input helpers ---------------------------------------------------------------------------
 
   private fun devicePoint(e: MouseEvent): Pair<Int, Int> =
     (e.x * scale).roundToInt() to (e.y * scale).roundToInt()
@@ -776,127 +968,6 @@ internal class DesktopWindow(
   /** Where [e] lands on the device: on the flat frame, or cast onto the 3D view's screen. */
   private fun landing(e: MouseEvent): Pair<Int, Int>? =
     if (view3d.on) view3d.devicePoint(e.x, e.y) else devicePoint(e)
-
-  private fun installInput() {
-    val mouse =
-      object : MouseAdapter() {
-        var down = false
-        /** The 3D view's: the drag turns the body, and where it last was. */
-        var orbiting = false
-        var lastX = 0
-        var lastY = 0
-        /** The last point a touch reached on the device: a 3D drag off the screen stays there. */
-        var last: Pair<Int, Int> = 0 to 0
-
-        override fun mousePressed(e: MouseEvent) {
-          panel.requestFocusInWindow()
-          val point = landing(e)
-          when (e.button) {
-            MouseEvent.BUTTON1 -> {
-              if (point == null) {
-                orbiting = view3d.on
-                lastX = e.x
-                lastY = e.y
-                return
-              }
-              down = true
-              last = point
-              input.touch("down", point.first, point.second)
-            }
-            MouseEvent.BUTTON3 -> point?.let { input.longPress(it.first, it.second) }
-            // The mouse's back button.
-            4 -> input.key(KeyMapping.Key("BACK"))
-          }
-        }
-
-        override fun mouseDragged(e: MouseEvent) {
-          if (orbiting) {
-            view3d.turn(e.x - lastX, e.y - lastY)
-            lastX = e.x
-            lastY = e.y
-            return
-          }
-          if (!down) return
-          val (x, y) = (landing(e) ?: last).also { last = it }
-          input.touch("move", x, y)
-        }
-
-        override fun mouseReleased(e: MouseEvent) {
-          if (e.button != MouseEvent.BUTTON1) return
-          orbiting = false
-          if (!down) return
-          down = false
-          val (x, y) = landing(e) ?: last
-          input.touch("up", x, y)
-        }
-
-        override fun mouseWheelMoved(e: MouseWheelEvent) {
-          if (glasses) {
-            val gesture = GlassesInput.gestureForWheel(e.wheelRotation) ?: return
-            if (strokes.pass()) input.touchpad(gesture)
-            return
-          }
-          // Beside the 3D view's screen, the wheel zooms.
-          val (x, y) =
-            landing(e)
-              ?: run {
-                view3d.zoom(-e.preciseWheelRotation)
-                return
-              }
-          // AWT's positive rotation scrolls down; Android's positive VSCROLL scrolls up.
-          val notches = -e.preciseWheelRotation
-          if (e.isShiftDown) input.scroll(x, y, 0.0, notches) else input.scroll(x, y, notches, 0.0)
-        }
-      }
-    panel.addMouseListener(mouse)
-    panel.addMouseMotionListener(mouse)
-    panel.addMouseWheelListener(mouse)
-    val shortcutMask = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
-    panel.addKeyListener(
-      object : KeyAdapter() {
-        override fun keyPressed(e: KeyEvent) {
-          if (glasses) {
-            GlassesInput.gestureForKey(e.keyCode, e.modifiersEx)?.let {
-              // A held key repeats faster than a stroke plays: at most one per stroke's length.
-              if (strokes.pass()) input.touchpad(it)
-              e.consume()
-              return
-            }
-          }
-          val shortcut = e.modifiersEx and shortcutMask != 0
-          KeyMapping.key(e.keyCode, shortcut, e.isShiftDown)?.let {
-            input.key(it)
-            e.consume()
-          }
-        }
-
-        override fun keyTyped(e: KeyEvent) {
-          // Enter's and Space's characters, which tapped the touchpad.
-          if (glasses && (e.keyChar == ' ' || e.keyChar == '\n') && e.modifiersEx == 0) return
-          val modifiers = e.modifiersEx and (shortcutMask or InputEvent.ALT_DOWN_MASK)
-          if (modifiers != 0 && e.modifiersEx and InputEvent.ALT_GRAPH_DOWN_MASK == 0) return
-          if (KeyMapping.typeable(e.keyChar)) input.text(e.keyChar.toString())
-        }
-      },
-    )
-  }
-
-  private fun installResize() {
-    val debounce =
-      Timer(RESIZE_DEBOUNCE_MS) {
-          val size = panel.size
-          if (size.width > 0 && size.height > 0) input.resize(size.width, size.height, dpi)
-        }
-        .apply { isRepeats = false }
-    panel.addComponentListener(
-      object : ComponentAdapter() {
-        override fun componentResized(e: ComponentEvent) {
-          // In 3D the picture follows the window; the device keeps its size.
-          if (view3d.on) view3d.request() else if (panel.isShowing) debounce.restart()
-        }
-      },
-    )
-  }
 
   /** Frames drawn per second and how long each took from capture to the screen. */
   class FrameStats {
@@ -948,6 +1019,7 @@ internal class DesktopWindow(
 
   companion object {
     const val DEFAULT_DPI = 160
+    private const val STATUS_HEIGHT_DP = 24
     /** The Font size menu's choices: Android's own steps, and two larger. */
     val FONT_SCALES =
       listOf(
