@@ -442,6 +442,46 @@ public class DisplayListsTest {
     assertEquals(0, replayed.getPixel(30, 30));
   }
 
+  /**
+   * A vector drawable draws itself natively, past the canvas's Java draw methods: recorded, it is
+   * the drawable's pixels, tinted as a notification's icons are.
+   */
+  @Test
+  @Config(shadows = ee.schimke.composeai.simulator.shadows.SimulatorShadowVectorDrawable.class)
+  public void aVectorDrawableIsItsPixels() throws Exception {
+    android.content.res.Resources res = RuntimeEnvironment.getApplication().getResources();
+    int id = res.getIdentifier("ic_expand_notification", "drawable", "android");
+    for (boolean tinted : new boolean[] {false, true}) {
+      android.graphics.drawable.Drawable icon = res.getDrawable(id, null).mutate();
+      assertTrue(icon.getClass().getName(), icon instanceof android.graphics.drawable.VectorDrawable);
+      if (tinted) icon.setTint(0xff1565c0);
+      icon.setBounds(6, 6, 42, 42);
+      Bitmap direct = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+      icon.draw(new Canvas(direct));
+      assertTrue("the icon draws", opaque(direct) > 20);
+      int differing =
+          roundTrip(
+              48,
+              48,
+              canvas -> {
+                canvas.drawColor(Color.WHITE);
+                canvas.translate(3, 2);
+                icon.draw(canvas);
+              });
+      assertTrue((tinted ? "tinted: " : "") + differing + " pixels differ", differing < 6);
+    }
+  }
+
+  private static int opaque(Bitmap bitmap) {
+    int count = 0;
+    for (int y = 0; y < bitmap.getHeight(); y++) {
+      for (int x = 0; x < bitmap.getWidth(); x++) {
+        if (Color.alpha(bitmap.getPixel(x, y)) > 128) count++;
+      }
+    }
+    return count;
+  }
+
   /** Before API 29 (no {@code Paint.getBlendMode}), a layer with a plain paint is still a layer. */
   @Test
   @Config(sdk = 28)

@@ -182,6 +182,9 @@ public final class SimulatorSandbox {
                 // the Surface a texture makes.
                 SimulatorShadowTextureView.class,
                 SimulatorShadowSurface.class,
+                // A vector drawable drawn into a display list as its pixels: it draws natively,
+                // past the recording canvas's draw methods.
+                ee.schimke.composeai.simulator.shadows.SimulatorShadowVectorDrawable.class,
                 // EGL14 whose tokens a host build's native OpenGL ES renders for (Rive's Compose API).
                 SimulatorShadowEGL14.class,
                 ee.schimke.composeai.simulator.shadows.SimulatorShadowEGLImpl.class,
