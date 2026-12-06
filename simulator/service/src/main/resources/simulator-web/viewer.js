@@ -197,6 +197,11 @@
   const profileOf = (id) => PROFILES.find((p) => p.id === id);
   const sdkLabel = (l) => (ANDROID[l] ? 'Android ' + ANDROID[l] + ' (API ' + l + ')' : 'API ' + l);
 
+  // The app's startup screens, by name (a device's for its default display, else a display's
+  // profile), each when it was taken; null until the app's summary says, when only the default's
+  // is asked for, as before there was one per display.
+  let startupShots = null;
+
   function initPlan(modes, wanted) {
     available = DEVICES.filter((d) => modes.includes(d) || (PAIRED_DEVICES.includes(d) && modes.includes('paired')));
     pairable = modes.includes('paired');
@@ -231,11 +236,17 @@
     screen.style.width = Math.round(prof.w * scale) + 'px';
     screen.style.height = Math.round(prof.h * scale) + 'px';
     screen.appendChild(el('div', 'splash', ((document.title || cfg.appId).trim().charAt(0) || '?').toUpperCase()));
-    // The app's startup screen, as the index shows it: there is none for a build, or before a first run.
-    if (cfg.appId.indexOf(':') < 0) {
+    // The app's startup screen on the display it is about to start, never another display's
+    // stretched to fit: there is none for a build, or before a first run on that display. The
+    // default display's is the device's own name (as the index shows it); another preset's is its
+    // profile's; one sized to this screen has the default's.
+    const preset = p.profile && !/^fit-/.test(p.profile) && p.profile !== (profilesOf(device)[0] || {}).id;
+    const shotName = preset ? p.profile : device;
+    const taken = startupShots ? startupShots[shotName] : preset ? undefined : 0;
+    if (cfg.appId.indexOf(':') < 0 && taken !== undefined) {
       const img = new Image(); img.alt = ''; img.className = 'shot';
       img.onerror = () => img.remove();
-      img.src = '/simulator/' + encodeURIComponent(cfg.appId) + '/startup/' + device + '.png';
+      img.src = '/simulator/' + encodeURIComponent(cfg.appId) + '/startup/' + encodeURIComponent(shotName) + '.png' + (taken ? '?t=' + taken : '');
       screen.appendChild(img);
     }
     const scrim = el('div', 'scrim');
@@ -471,7 +482,7 @@
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { appDownloadable = !!app.downloadable; $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
+      if (app) { startupShots = app.startupShots || {}; appDownloadable = !!app.downloadable; $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
     } catch (_) {}
   }
 

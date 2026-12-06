@@ -720,8 +720,13 @@ class ServeSimulatorRoutesTest {
     val (code, _) = call("/simulator/demo/startup/phone.png")
     assertEquals(200, code)
     assertEquals(404, call("/simulator/demo/startup/watch.png").first, "no watch shot yet")
-    assertEquals(404, call("/simulator/demo/startup/tablet.png").first)
+    assertEquals(404, call("/simulator/demo/startup/tablet.png").first, "no tablet shot yet")
+    simulator!!.startupShots!!.store("demo", null, frame, SimulatorDeviceProfile.of("tablet")!!)
+    assertEquals(200, call("/simulator/demo/startup/tablet.png").first, "a display's own shot")
+    assertFalse(call("/").second.contains("/startup/tablet.png"), "the index shows the default's")
+    assertEquals(404, call("/simulator/demo/startup/fit-412x915-420.png").first)
     signedIn = null
+    assertEquals(404, call("/simulator/demo/startup/tablet.png").first)
     assertEquals(404, call("/simulator/demo/startup/phone.png").first, "signed out: nothing")
   }
 
