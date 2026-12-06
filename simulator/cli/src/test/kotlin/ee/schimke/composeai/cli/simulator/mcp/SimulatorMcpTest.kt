@@ -100,6 +100,48 @@ class SimulatorMcpTest {
     }
 
   @Test
+  fun `targets lists launched apks and build outputs under the client's roots`() {
+    val project = tmp.newFolder("project")
+    File(project, "app/build/outputs/apk/debug").mkdirs()
+    File(project, "app/build/outputs/apk/debug/app-debug.apk").writeText("apk")
+    val launched = apk()
+    val withRoots =
+      SimulatorMcp(
+        start = { _, _ -> ProcessBuilder("bash", "-c", fake).start() },
+        readyTimeoutMs = 10_000,
+        commandTimeoutMs = 10_000,
+        bridgeFile = null,
+        roots = { listOf(project) },
+        recentFile = File(tmp.root, "recent.json"),
+      )
+    try {
+      runBlocking {
+        val launch =
+          withRoots.handle(
+            SimulatorMcp.LAUNCH,
+            buildJsonObject {
+              put("apk", launched.path)
+              put("headless", true)
+            },
+          )!!
+        assertThat(launch.isError).isNull()
+        val result = withRoots.handle(SimulatorMcp.TARGETS, JsonObject(emptyMap()))!!
+        val targets = result.structuredContent!!["targets"]!!.jsonArray.map { it.jsonObject }
+        assertThat(targets.map { it["name"]!!.jsonPrimitive.content })
+          .containsExactly("app", "app-debug")
+          .inOrder()
+        assertThat(targets.map { it["recent"]!!.jsonPrimitive.boolean })
+          .containsExactly(true, false)
+          .inOrder()
+      }
+      val def = withRoots.toolDefs().single { it.name == SimulatorMcp.TARGETS }
+      assertThat(def.meta.toString()).isEqualTo("""{"ui":{"visibility":["app"]}}""")
+    } finally {
+      withRoots.shutdown()
+    }
+  }
+
+  @Test
   fun `launch starts the cli on the apk with the control channel and returns ready info`() {
     val apk = apk()
     val result =

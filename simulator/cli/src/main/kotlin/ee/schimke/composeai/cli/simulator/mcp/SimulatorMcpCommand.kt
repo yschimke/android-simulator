@@ -50,6 +50,7 @@ internal class SimulatorMcpCommand(private val args: List<String>) {
       SimulatorMcp(
         appFunctions = appFunctions,
         onToolsChanged = { sessions.forEach { it.notifyToolListChanged() } },
+        roots = { session.rootDirectories() },
       )
     session =
       McpSession(
