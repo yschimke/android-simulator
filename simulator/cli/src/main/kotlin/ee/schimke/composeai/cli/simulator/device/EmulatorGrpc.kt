@@ -1,6 +1,8 @@
 package ee.schimke.composeai.cli.simulator.device
 
 import com.android.emulator.control.AndroidEvent
+import com.android.emulator.control.AudioFormat
+import com.android.emulator.control.AudioPacket
 import com.android.emulator.control.BatteryState
 import com.android.emulator.control.BootCompletedNotification
 import com.android.emulator.control.BrightnessValue
@@ -49,6 +51,8 @@ import com.android.emulator.control.WheelEvent
 import com.google.protobuf.ByteString
 import com.google.protobuf.Empty
 import ee.schimke.composeai.cli.simulator.ApkFormFactor
+import ee.schimke.composeai.cli.simulator.desktop.FfmpegMicrophone
+import ee.schimke.composeai.cli.simulator.desktop.HostMicrophone
 import io.grpc.Metadata
 import io.grpc.Server
 import io.grpc.ServerCall
@@ -74,10 +78,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 /**
  * The emulator's gRPC `EmulatorController` and `UiController` services (Android Studio's
@@ -86,7 +93,7 @@ import kotlinx.serialization.json.jsonPrimitive
  * window and Extended Controls use to show displays, fold/unfold foldables, switch resizable
  * display modes, drive Glimmer (AI glasses) touchpad clicks/swipes, pass mouse/touch/pen/wheel/key
  * input, configure battery, GPS, clipboard, SMS, fingerprint, virtual sensors, brightness,
- * microphone, multi-display, and stream notifications and logcat.
+ * microphone, audio streaming/injection, multi-display, and stream notifications and logcat.
  *
  * Calls must carry `authorization: Bearer <token>`, the token the discovery file names, as the
  * emulator's do.
@@ -95,6 +102,7 @@ internal class EmulatorGrpc(
   private val device: VirtualDevice,
   port: Int,
   private val token: String,
+  private val hostMicrophone: HostMicrophone = FfmpegMicrophone,
 ) : AutoCloseable {
 
   private val notificationSubscribers =
@@ -102,6 +110,10 @@ internal class EmulatorGrpc(
   private val clipboardSubscribers = CopyOnWriteArraySet<ServerCallStreamObserver<ClipData>>()
   private val physicalOverrides = ConcurrentHashMap<PhysicalModelValue.PhysicalType, List<Float>>()
   private val secondaryBrightness = ConcurrentHashMap<BrightnessValue.LightType, Int>()
+  private val micLock = Any()
+  private val micDeliveryLock = Any()
+  private var activeHostMic: AutoCloseable? = null
+  private var hostMicGeneration = 0
 
   @Volatile
   private var currentPosture: Posture.PostureValue =
@@ -142,6 +154,7 @@ internal class EmulatorGrpc(
   }
 
   override fun close() {
+    stopHostMicrophone(notifySimulator = false)
     server.shutdownNow()
   }
 
@@ -900,6 +913,150 @@ internal class EmulatorGrpc(
         Empty.getDefaultInstance()
       }
 
+    override fun streamAudio(request: AudioFormat, response: StreamObserver<AudioPacket>) {
+      val observer = response as ServerCallStreamObserver<AudioPacket>
+      val dstRate =
+        request.samplingRate.toInt().takeIf { it > 0 } ?: EmulatorAudio.DEFAULT_OUTPUT_RATE
+      val dstChannels = if (request.channels == AudioFormat.Channels.Mono) 1 else 2
+      val dstSampleFormat =
+        when (request.format) {
+          AudioFormat.SampleFormat.AUD_FMT_U8 -> AudioFormat.SampleFormat.AUD_FMT_U8
+          else -> AudioFormat.SampleFormat.AUD_FMT_S16
+        }
+      val packetFormat =
+        AudioFormat.newBuilder()
+          .setSamplingRate(dstRate.toLong())
+          .setChannels(
+            if (dstChannels == 1) AudioFormat.Channels.Mono else AudioFormat.Channels.Stereo,
+          )
+          .setFormat(dstSampleFormat)
+          .setMode(request.mode)
+          .build()
+      Thread(
+          {
+            try {
+              var seq =
+                runCatching {
+                  device
+                    .simulator(timeoutMs = 2_000)
+                    .request(
+                      "audio",
+                      "pull" to JsonPrimitive(true),
+                      "sinceSeq" to JsonPrimitive(-1L),
+                      "pcm" to JsonPrimitive(false),
+                      "settleMs" to JsonPrimitive(0),
+                    )["seq"]
+                    ?.jsonPrimitive
+                    ?.longOrNull
+                }
+                  .getOrNull() ?: 0L
+              while (!observer.isCancelled && !device.exit.isDone) {
+                val reply = runCatching {
+                  device
+                    .simulator(timeoutMs = 2_000)
+                    .request(
+                      "audio",
+                      "pull" to JsonPrimitive(true),
+                      "sinceSeq" to JsonPrimitive(seq),
+                      "pcm" to JsonPrimitive(true),
+                      "settleMs" to JsonPrimitive(0),
+                    )
+                }
+                  .getOrNull()
+                if (reply == null) {
+                  Thread.sleep(AUDIO_POLL_IDLE_MS)
+                  continue
+                }
+                val nextSeq = reply["seq"]?.jsonPrimitive?.longOrNull
+                if (nextSeq != null) seq = nextSeq
+                val encoded = reply["pcmBase64"]?.jsonPrimitive?.contentOrNull
+                if (!encoded.isNullOrEmpty()) {
+                  val rawPcm16 = Base64.getDecoder().decode(encoded)
+                  val srcRate =
+                    reply["sampleRate"]?.jsonPrimitive?.intOrNull
+                      ?: EmulatorAudio.DEFAULT_OUTPUT_RATE
+                  val srcChannels = reply["channels"]?.jsonPrimitive?.intOrNull ?: 2
+                  val converted =
+                    EmulatorAudio.pcm16ToFormat(
+                      rawPcm16,
+                      srcRate,
+                      srcChannels,
+                      dstRate,
+                      dstChannels,
+                      dstSampleFormat,
+                    )
+                  if (converted.isNotEmpty() && !observer.isCancelled) {
+                    val packet =
+                      AudioPacket.newBuilder()
+                        .setFormat(packetFormat)
+                        .setTimestamp(System.nanoTime() / 1_000L)
+                        .setAudio(ByteString.copyFrom(converted))
+                        .build()
+                    synchronized(observer) { observer.onNext(packet) }
+                  }
+                  Thread.sleep(AUDIO_POLL_ACTIVE_MS)
+                } else {
+                  Thread.sleep(AUDIO_POLL_IDLE_MS)
+                }
+              }
+              if (!observer.isCancelled) observer.onCompleted()
+            } catch (e: Exception) {
+              if (!observer.isCancelled) {
+                observer.onError(Status.INTERNAL.withDescription(e.message).asException())
+              }
+            }
+          },
+          "grpc-audio-out",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+    }
+
+    override fun injectAudio(response: StreamObserver<Empty>): StreamObserver<AudioPacket> =
+      object : StreamObserver<AudioPacket> {
+        private var injectedAny = false
+        private var queuedUntilNanos = 0L
+
+        override fun onNext(value: AudioPacket) {
+          val raw = value.audio.toByteArray()
+          if (raw.isEmpty()) return
+          val fmt = value.format
+          val rate =
+            fmt.samplingRate.toInt().takeIf { it > 0 }?.coerceIn(8_000, 192_000)
+              ?: EmulatorAudio.DEFAULT_INPUT_RATE
+          val channels = if (fmt.channels == AudioFormat.Channels.Stereo) 2 else 1
+          val pcm16Mono = EmulatorAudio.formatToPcm16Mono(raw, channels, fmt.format)
+          if (pcm16Mono.isEmpty()) return
+          injectedAny = true
+          runCatching {
+            sendMicrophoneSamples(pcm16Mono, rate)
+            val frames = pcm16Mono.size / 2
+            val durationNanos = frames.toLong() * 1_000_000_000L / rate.toLong()
+            val now = System.nanoTime()
+            queuedUntilNanos =
+              (maxOf(queuedUntilNanos, now) + durationNanos).coerceAtMost(
+                now + MAX_MIC_DRAIN_NANOS,
+              )
+          }
+            .onFailure { device.log("gRPC injectAudio: ${it.message}") }
+        }
+
+        override fun onError(t: Throwable) {
+          if (injectedAny) endLiveMicrophone()
+        }
+
+        override fun onCompleted() {
+          if (injectedAny) {
+            drainUntil(queuedUntilNanos)
+            endLiveMicrophone()
+          }
+          response.onNext(Empty.getDefaultInstance())
+          response.onCompleted()
+        }
+      }
+
     override fun getMicrophoneState(request: Empty, response: StreamObserver<MicrophoneState>) =
       answer(response) {
         MicrophoneState.newBuilder().setRealAudioEnabled(microphoneEnabled).build()
@@ -908,6 +1065,11 @@ internal class EmulatorGrpc(
     override fun setMicrophoneState(request: MicrophoneState, response: StreamObserver<Empty>) =
       answer(response) {
         microphoneEnabled = request.realAudioEnabled
+        if (request.realAudioEnabled) {
+          startHostMicrophone()
+        } else {
+          stopHostMicrophone(notifySimulator = true)
+        }
         broadcastNotification(Notification.newBuilder().setMicrophoneState(request).build())
         Empty.getDefaultInstance()
       }
@@ -1368,6 +1530,108 @@ internal class EmulatorGrpc(
     return true
   }
 
+  private fun startHostMicrophone() {
+    val generation =
+      synchronized(micLock) {
+        if (activeHostMic != null) return
+        ++hostMicGeneration
+      }
+    val opened =
+      try {
+        hostMicrophone.open(
+          onSamples = { pcm ->
+            synchronized(micDeliveryLock) {
+              val active = synchronized(micLock) { hostMicGeneration == generation }
+              if (!active) return@synchronized
+              runCatching { sendMicrophoneSamples(pcm, FfmpegMicrophone.RATE) }
+                .onFailure { device.log("gRPC host mic: ${it.message}") }
+            }
+          },
+          onEnd = { why ->
+            val wasCurrent =
+              synchronized(micLock) {
+                if (hostMicGeneration != generation) false
+                else {
+                  activeHostMic = null
+                  hostMicGeneration++
+                  true
+                }
+              }
+            if (wasCurrent && why != null) {
+              device.log("gRPC host mic stopped: $why")
+              synchronized(micDeliveryLock) {
+                if (synchronized(micLock) { activeHostMic == null }) endLiveMicrophone()
+              }
+            }
+          },
+        )
+      } catch (e: Exception) {
+        device.log("gRPC host mic unavailable: ${e.message}")
+        return
+      }
+    val stale =
+      synchronized(micLock) {
+        if (hostMicGeneration == generation) {
+          activeHostMic = opened
+          false
+        } else {
+          true
+        }
+      }
+    if (stale) runCatching { opened.close() }
+  }
+
+  private fun stopHostMicrophone(notifySimulator: Boolean) {
+    val was =
+      synchronized(micLock) {
+        activeHostMic.also {
+          activeHostMic = null
+          hostMicGeneration++
+        }
+      }
+    if (was != null) {
+      runCatching { was.close() }
+      if (notifySimulator) {
+        synchronized(micDeliveryLock) {
+          if (synchronized(micLock) { activeHostMic == null }) endLiveMicrophone()
+        }
+      }
+    }
+  }
+
+  private fun drainUntil(deadlineNanos: Long) {
+    while (!device.exit.isDone) {
+      val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+      if (remainingMs <= 0L) return
+      try {
+        Thread.sleep(minOf(remainingMs, 50L))
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        return
+      }
+    }
+  }
+
+  private fun sendMicrophoneSamples(pcm16Mono: ByteArray, rate: Int) {
+    device
+      .simulator(timeoutMs = 2_000)
+      .request(
+        "microphone",
+        "rate" to JsonPrimitive(rate),
+        "samples" to
+          buildJsonObject { put("base64", Base64.getEncoder().encodeToString(pcm16Mono)) },
+        "settleMs" to JsonPrimitive(0),
+      )
+  }
+
+  private fun endLiveMicrophone() {
+    runCatching {
+      device
+        .simulator(timeoutMs = 2_000)
+        .request("microphone", "live" to JsonPrimitive(false), "settleMs" to JsonPrimitive(0))
+    }
+  }
+
   private fun <T> answer(response: StreamObserver<T>, body: () -> T) {
     try {
       response.onNext(body())
@@ -1386,6 +1650,9 @@ internal class EmulatorGrpc(
     const val VERSION = "36.1.9.0 (build_id compose-preview-simulator)"
 
     private const val FRAME_INTERVAL_MS = 66L
+    private const val AUDIO_POLL_ACTIVE_MS = 10L
+    private const val AUDIO_POLL_IDLE_MS = 25L
+    private const val MAX_MIC_DRAIN_NANOS = 10_000_000_000L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
 
