@@ -2,7 +2,8 @@
 
 **Status:** first slice. `:simulator-world` serves `thermalservice` (`IThermalService`) from a
 process of its own; an app's `PowerManager` reads the device's thermal status and headroom from it
-and hears its changes. Nothing launches a world yet: the CLI wiring is the next step (below).
+and hears its changes. `android-simulator --world` launches one per device (below); without the
+flag nothing changes.
 
 ## Why
 
@@ -97,13 +98,23 @@ Where Robolectric shadows the *manager* method itself, the binder is never reach
 shadow sends that method back to the framework's code while the world serves the service
 (`SimulatorShadowPowerManager` for `getCurrentThermalStatus` and the listener methods).
 
+## Launching it
+
+`android-simulator <app.apk> --world` gives every device of the launch a bus (a `DataLayerHub`,
+which a device of one app otherwise goes without) and starts a `World` serving `ThermalService` on
+it, in the CLI's own JVM, before any app joins. Each simulator gets `composeai.simulator.world=true`
+and the bus, and logs `world: serving [thermalservice]` once it has installed the world's services.
+A lone app launches as a device then (`launchTopology`), named `phone` as a plain launch is; paths
+that launch one simulator directly (`--android-test` shards) take no world. The flag is opt-in
+while the world serves one service: without it a launch is as before.
+
 ## Next
 
-- **Launch it.** `android-simulator` starts a hub for every launch with a world, starts `World` (in
-  the CLI's JVM, or a JVM of its own in a sandbox), and passes `composeai.simulator.world=true` and
-  the bus to each simulator. `Session` already installs the world's services once the app joins the
-  bus; the install should move before `Application.onCreate` (`DeviceBus.joinEarly`) so managers an
-  app creates while starting see them too.
+- **Earlier install.** `Session` installs the world's services once the app joins the bus; the
+  install should move before `Application.onCreate` (`DeviceBus.joinEarly`) so managers an app
+  creates while starting see them too.
+- **Sandboxes.** A sandboxed device reaches its bus over a Unix socket; the world joins the same
+  way (`World.connect` takes the path), or runs in a JVM of its own inside the sandbox.
 - **Control.** `thermal` (and each later service's state) as control-channel commands and
   `--state` sections, answered by the world, so one setting reaches every app on the device.
 - **More services.** Ones whose state is device-wide and whose managers Robolectric leaves to the

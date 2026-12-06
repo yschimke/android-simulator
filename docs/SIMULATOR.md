@@ -4682,6 +4682,11 @@ runtime permissions, which the default process shares with the others. Each app 
 JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` checks all of this,
 and with the interop pair, what another app reaches in its `:remote` process.
 
+`--world` adds the device's world to each device's bus: a process serving system services to every
+app on the device over binder-wire/1, as `system_server` does, starting with `thermalservice`, so
+every app's `PowerManager` reads one thermal status. See
+[`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md).
+
 ### A directory of apps, started when needed
 
 `--apps <dir>` installs every APK in a directory on the phone, and starts none of them until

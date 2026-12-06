@@ -65,6 +65,7 @@ dependencies {
   // The converted-APK cache, converter, simulator JVM command line and Data Layer hub, shared with
   // `AppSimulatorLauncher` for hosts that launch simulators themselves.
   implementation(project(":simulator-launch"))
+  implementation(project(":simulator-world"))
   implementation(project(":simulator-scenario"))
   // The 3D device view's bodies, camera and renderer contract; the renderer is `lib-filament/`.
   implementation(project(":simulator-device-body"))

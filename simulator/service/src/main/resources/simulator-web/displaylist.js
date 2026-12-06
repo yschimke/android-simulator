@@ -322,7 +322,9 @@
    * strike-through).
    */
   function text(ctx, string, x, y, paint, rtl, scale, part) {
-    const size = paint.size || 12;
+    const size = paint.size ?? 12;
+    // Text of size 0 draws nothing, as on Android (a canvas would take its default size).
+    if (!(size > 0)) return;
     ctx.save();
     ctx.font = `${paint.italic ? 'italic ' : ''}${paint.weight || 400} ${size}px ${paint.family || 'sans-serif'}`;
     ctx.textAlign = paint.align || 'left';
