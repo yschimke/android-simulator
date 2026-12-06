@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -63,7 +64,7 @@ public class DisplayListsTest {
   }
 
   @Test
-  public void shapesTextAndImagesAreOperationsAndAGradientIsPixels() throws Exception {
+  public void shapesTextImagesAndAGradientAreOperations() throws Exception {
     JSONObject frame = DisplayLists.record(tree(RuntimeEnvironment.getApplication()));
     Set<String> names = names(frame.getJSONArray("ops"));
     for (String name :
@@ -71,9 +72,10 @@ public class DisplayListsTest {
       assertTrue(name + " in " + names, names.contains(name));
     }
     assertTrue("text as text: " + frame.getJSONArray("ops"), hasText(frame, "Display lists"));
-    // The gradient background alone has a shader: its pixels are an image, as the bitmap is.
-    assertEquals(1, frame.getInt("rasters"));
-    assertEquals(2, frame.getJSONObject("images").length());
+    // The gradient background is a paint's shader, drawn by the frontend: no pixels but the image.
+    assertEquals(0, frame.getInt("rasters"));
+    assertEquals(1, frame.getJSONObject("images").length());
+    assertTrue(frame.getJSONArray("ops").toString(), frame.getJSONArray("ops").toString().contains("\"shader\""));
   }
 
   @Test
@@ -424,10 +426,10 @@ public class DisplayListsTest {
     wedge.close();
     DisplayLists.Images images = new DisplayLists.Images();
     DisplayListCanvas recorder = new DisplayListCanvas(60, 60, images);
-    // A gradient is a raster.
+    // A repeating gradient is a raster.
     Paint gradient = new Paint();
     gradient.setShader(
-        new android.graphics.LinearGradient(0, 0, 20, 0, Color.RED, Color.RED, android.graphics.Shader.TileMode.CLAMP));
+        new android.graphics.LinearGradient(0, 0, 20, 0, Color.RED, Color.RED, android.graphics.Shader.TileMode.REPEAT));
     recorder.drawRect(0, 0, 20, 20, gradient);
     assertTrue(names(recorder.ops()).contains("raster"));
     JSONObject frame = new JSONObject().put("images", images.drain()).put("ops", recorder.ops());
@@ -647,13 +649,106 @@ public class DisplayListsTest {
     assertEquals(new JSONArray().put(id).toString(), empty.getJSONArray("dropped").toString());
   }
 
-  /** A frame of one gradient (a raster) of [color], recorded against [images]. */
+  /** Each gradient Canvas 2D draws is an operation, drawn again as Android draws it. */
+  @Test
+  public void gradientsAreOperations() throws Exception {
+    android.graphics.Shader.TileMode clamp = android.graphics.Shader.TileMode.CLAMP;
+    int[] colors = {0xffc62828, 0xff1565c0, 0xff2e7d32};
+    float[] stops = {0f, 0.3f, 1f};
+    Matrix turned = new Matrix();
+    turned.setRotate(30, 60, 60);
+    turned.postScale(0.8f, 0.8f, 60, 60);
+    android.graphics.Shader[] shaders = {
+      new android.graphics.LinearGradient(10, 10, 110, 70, colors, stops, clamp),
+      new android.graphics.LinearGradient(0, 0, 0, 120, 0xff6a1b9a, 0xff00838f, clamp),
+      new android.graphics.RadialGradient(60, 60, 50, colors, null, clamp),
+      new android.graphics.RadialGradient(
+          40, 50, 5, 60, 60, 55,
+          new long[] {Color.pack(0xffc62828), Color.pack(0xff1565c0)}, null, clamp),
+      new android.graphics.SweepGradient(60, 60, colors, null),
+      rotated(new android.graphics.SweepGradient(60, 60, colors, stops), turned),
+      rotated(new android.graphics.LinearGradient(10, 60, 110, 60, colors, null, clamp), turned),
+    };
+    for (android.graphics.Shader shader : shaders) {
+      Paint paint = new Paint();
+      paint.setShader(shader);
+      DisplayListCanvas[] recorded = new DisplayListCanvas[1];
+      int differing =
+          roundTrip(
+              120,
+              120,
+              canvas -> {
+                if (canvas instanceof DisplayListCanvas) recorded[0] = (DisplayListCanvas) canvas;
+                canvas.drawColor(Color.WHITE);
+                canvas.drawRoundRect(5, 5, 115, 115, 12, 12, paint);
+              });
+      assertEquals(shader.getClass().getSimpleName(), 0, recorded[0].rasters());
+      assertTrue(shader.getClass().getSimpleName() + ": " + differing, differing < 40);
+    }
+  }
+
+  /** A gradient's alpha is its colors' times its paint's, as Android draws it. */
+  @Test
+  public void aTranslucentGradientKeepsItsPaintsAlpha() throws Exception {
+    Paint paint = new Paint();
+    paint.setShader(
+        new android.graphics.LinearGradient(
+            0, 0, 100, 0, 0xffffffff, 0x00000000, android.graphics.Shader.TileMode.CLAMP));
+    paint.setAlpha(128);
+    int differing =
+        roundTrip(
+            100,
+            40,
+            canvas -> {
+              canvas.drawColor(0xff1565c0);
+              canvas.drawRect(0, 0, 100, 40, paint);
+            });
+    assertTrue("" + differing, differing < 10);
+  }
+
+  /**
+   * What Canvas 2D cannot draw as Android does stays pixels: a repeating gradient, one under a
+   * skewing local matrix, a bitmap's pixels, and text, which the frontend draws in its own space.
+   */
+  @Test
+  public void otherShadersAndGradientTextArePixels() throws Exception {
+    android.graphics.Shader.TileMode clamp = android.graphics.Shader.TileMode.CLAMP;
+    Matrix skew = new Matrix();
+    skew.setSkew(0.5f, 0);
+    Bitmap tile = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+    android.graphics.Shader[] shaders = {
+      new android.graphics.LinearGradient(
+          0, 0, 10, 0, Color.RED, Color.BLUE, android.graphics.Shader.TileMode.MIRROR),
+      rotated(new android.graphics.LinearGradient(0, 0, 10, 0, Color.RED, Color.BLUE, clamp), skew),
+      new android.graphics.BitmapShader(tile, clamp, clamp),
+    };
+    for (android.graphics.Shader shader : shaders) {
+      Paint paint = new Paint();
+      paint.setShader(shader);
+      DisplayListCanvas canvas = new DisplayListCanvas(50, 50, new DisplayLists.Images());
+      canvas.drawRect(0, 0, 50, 50, paint);
+      assertEquals(shader.toString(), 1, canvas.rasters());
+    }
+    Paint text = new Paint();
+    text.setTextSize(20);
+    text.setShader(new android.graphics.LinearGradient(0, 0, 50, 0, Color.RED, Color.BLUE, clamp));
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 50, new DisplayLists.Images());
+    canvas.drawText("Hi", 10, 30, text);
+    assertEquals(1, canvas.rasters());
+  }
+
+  private static android.graphics.Shader rotated(android.graphics.Shader shader, Matrix matrix) {
+    shader.setLocalMatrix(matrix);
+    return shader;
+  }
+
+  /** A frame of one repeating gradient (a raster) of [color], recorded against [images]. */
   private static JSONObject gradientFrame(DisplayLists.Images images, int color) {
     DisplayListCanvas canvas = new DisplayListCanvas(40, 40, images);
     Paint gradient = new Paint();
     gradient.setShader(
         new android.graphics.LinearGradient(
-            0, 0, 20, 0, color, color, android.graphics.Shader.TileMode.CLAMP));
+            0, 0, 20, 0, color, color, android.graphics.Shader.TileMode.REPEAT));
     canvas.drawRect(0, 0, 20, 20, gradient);
     return DisplayLists.frame(canvas, 40, 40, images);
   }

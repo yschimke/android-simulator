@@ -58,7 +58,28 @@ A paint is `{"c": ARGB, "s": "stroke"|"fillStroke" (fill when absent), "w", "cap
 `scaleX`, `skewX`, `underline`, `strike` and `fakeBold`. A path's conics (circles and arcs) become
 cubics. A frontend skips an op it doesn't know.
 
-Anything else is pixels: a paint with a shader (gradients), a color filter, a mask filter, a path
+A shape's paint may carry a gradient, which the frontend draws with Canvas 2D's gradients; the
+paint's color then counts for its alpha alone, as on Android:
+
+```json
+{"c": -16777216, "shader": {"t": "linear", "p": [0, 0, 540, 960], "colors": [-15062420, -10508128], "stops": [0, 1]}}
+```
+
+| `t` | `p` |
+|---|---|
+| `linear` | `x0 y0 x1 y1` |
+| `radial` | `x0 y0 r0 x1 y1 r1`: from the start circle to the end one (Android's two-point conical gradient; a plain radial one starts from its center, radius 0) |
+| `sweep` | `cx cy start`: `start` in radians, clockwise from +x |
+
+Points are in the draw's own space: the shader's local matrix is applied to them, which works when it
+keeps circles round (rotation, uniform scale, translation). `stops` (0 to 1, never decreasing) are
+absent when the colors are evenly spaced. Android blends a gradient's colors premultiplied, and
+Chromium's canvas unpremultiplied; `displaylist.js` cuts each span between stops of different alpha
+into steps blended as Android blends them, so a fade to transparent matches.
+
+Anything else is pixels: a shader other than such a gradient (a bitmap, a composed shader, a
+repeating, mirrored or decal gradient, one under a skewing local matrix), a gradient on text or a
+hairline (drawn in another space than the gradient's), a color filter, a mask filter, a path
 effect, a non-`srcOver` blend mode, a perspective matrix, a `Picture`, glyph runs, nine-patches,
 vertices, or mesh drawing. Each falls back to a `raster` op. A frame counts its `draws` and how many
 of them were `rasters`.
@@ -70,6 +91,10 @@ of them were `rasters`.
   a gradient.
 - In Chromium, `displaylist.js` draws the same frame with 0.37% of pixels differing by more than a
   little. Nearly all of those are text, drawn with the browser's fonts.
+- In Chromium, each kind of gradient (linear with stops, radial, two-point conical, sweep, a
+  rotated and scaled one, a fade to transparent alone and under a half-alpha paint) matches
+  Android's own drawing within 3 levels per channel. The one exception is a single pixel on a
+  rotated sweep's seam.
 
 ## Cost
 
@@ -95,33 +120,33 @@ the same screen once the frontend has the frame before it:
 
 | Scene | Size | Screenshot ms | Frame ms | PNG KiB | Frame KiB | Images | Rasters | Ops | Draws (rasters) | Steady KiB | Steady ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| sysui/app | 540×960 | 30 | 24 | 32.2 | 7.8 | 0% | 39% | 61% | 23 (3) | 4.6 | 15 |
-| sysui/shade | 540×960 | 33 | 31 | 64.5 | 24.1 | 12% | 21% | 67% | 75 (9) | 15.8 | 27 |
-| sysui/home | 540×960 | 41 | 52 | 66.2 | 80.3 | 0% | 96% | 4% | 12 (4) | 2.0 | 14 |
-| sysui/drawer | 540×960 | 39 | 76 | 16.8 | 84.8 | 0% | 95% | 5% | 17 (6) | 3.1 | 21 |
-| wearsysui/launch | 454×454 | 29 | 7 | 23.1 | 1.1 | 0% | 0% | 100% | 7 (0) | 1.1 | 6 |
-| adaptive/launch | 540×960 | 43 | 25 | 60.8 | 11.1 | 0% | 0% | 100% | 55 (0) | 11.1 | 26 |
+| sysui/app | 540×960 | 43 | 31 | 32.0 | 7.8 | 0% | 39% | 61% | 23 (3) | 4.6 | 19 |
+| sysui/shade | 540×960 | 38 | 36 | 64.1 | 24.1 | 12% | 21% | 67% | 75 (9) | 15.8 | 28 |
+| sysui/home | 540×960 | 48 | 11 | 66.2 | 10.0 | 0% | 76% | 24% | 12 (3) | 2.1 | 12 |
+| sysui/drawer | 540×960 | 29 | 12 | 16.7 | 14.6 | 0% | 75% | 25% | 17 (5) | 3.3 | 11 |
+| wearsysui/launch | 454×454 | 20 | 5 | 23.1 | 1.1 | 0% | 0% | 100% | 7 (0) | 1.1 | 5 |
+| adaptive/launch | 540×960 | 32 | 20 | 60.8 | 11.1 | 0% | 0% | 100% | 55 (0) | 11.1 | 22 |
 
 | Scene | Prepare ms | Draw 1× ms | Draw 2× ms | PNG decode ms | PNG draw 1× ms | PNG draw 2× ms |
 |---|---:|---:|---:|---:|---:|---:|
-| sysui/app | 1.4 | 7.2 | 27.5 | 4.2 | 0.3 | 18.3 |
-| sysui/shade | 2.2 | 11.7 | 29.4 | 4.6 | 0.4 | 24.9 |
-| sysui/home | 9.4 | 4.7 | 23.6 | 5.8 | 0.3 | 26.1 |
-| sysui/drawer | 12.2 | 4.5 | 23.9 | 3.6 | 0.3 | 17.4 |
-| wearsysui/launch | 0.0 | 1.1 | 2.7 | 1.7 | 0.1 | 10.8 |
-| adaptive/launch | 0.0 | 6.3 | 18.8 | 4.4 | 0.3 | 17.3 |
+| sysui/app | 1.2 | 6.7 | 22.1 | 3.2 | 0.3 | 18.7 |
+| sysui/shade | 1.7 | 8.0 | 26.4 | 3.6 | 0.3 | 17.4 |
+| sysui/home | 1.1 | 5.6 | 20.7 | 5.0 | 0.3 | 18.0 |
+| sysui/drawer | 1.4 | 5.9 | 21.8 | 4.0 | 0.3 | 18.7 |
+| wearsysui/launch | 0.0 | 0.9 | 2.7 | 1.7 | 0.1 | 6.9 |
+| adaptive/launch | 0.0 | 5.9 | 17.0 | 3.6 | 0.3 | 16.8 |
 
 What it says:
-- **Recording costs what a screenshot costs**, 7–76 ms here. (`displayList` is a read, as
+- **Recording costs what a screenshot costs, or less**, 5–36 ms here. (`displayList` is a read, as
   `screenshot` is: it does not wait the 250 ms settle of a command that changes the screen.)
 - **A frame of views and text is 2–20× smaller than its PNG**: 1.1 KiB against 23 KiB for the
   watch, 11 KiB against 61 KiB for the adaptive app.
-- **Rasters decide the first frame.** The launcher's wallpaper is one full-screen raster (69 KiB of
-  base64), so the home screen and drawer start larger than their PNGs. A raster is an image by its
-  pixels, so the next frames of a quiet screen send its id alone: the home screen's steady frame is
-  2.0 KiB against 80 KiB, the drawer's 3.1 KiB against 85 KiB. Before rasters had ids, every frame
-  carried them, and a steady frame was as large as the first. Next: draw gradients as operations,
-  so the first frame is small too.
+- **Rasters decide the first frame, and gradients are no longer rasters.** The launcher's wallpaper,
+  a full-screen gradient, was one 69 KiB raster; as a gradient op it is a few dozen bytes. The home
+  screen's first frame is 10 KiB against 80 KiB before (66 KiB as a PNG), and the drawer's 15 KiB
+  against 85 KiB. What is still pixels there is three small rasters around the app icons. A raster
+  is an image by its pixels, so the next frames of a quiet screen send its id alone: about 2–3 KiB
+  for the home screen and drawer.
 - **The browser draws a display list at 2× in about the time it scales the PNG to 2×** (19–30 ms in
   software Chromium), with text and edges drawn at that scale rather than magnified. At 1× the PNG is
   a blit (under 1 ms) and the display list is 1–12 ms.
@@ -139,7 +164,8 @@ What it says:
   where Canvas 2D has an equivalent (`globalCompositeOperation`), or rasterize the draw together with
   its destination.
 - **Compose** draws onto the same software canvas, so its shapes and text record as ops. How
-  much of a real Compose screen falls back to rasters (gradients, shadows, `graphicsLayer` effects)
+  much of a real Compose screen falls back to rasters (shadows, `graphicsLayer` effects, brushes
+  that are not gradients)
   hasn't been measured yet.
 - **Paths** are read with `PathIterator`, which needs API 34 or later. On earlier levels a drawn path
   is a raster, and so is every draw under a path clip, clipped by the path itself, until the clip is
