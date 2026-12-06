@@ -324,8 +324,12 @@ changes are feature requests. The Compose Multiplatform player (rc-players' CMP)
 2. **Window groups.** Bracket `Displays.drawInto`'s steps with `group`/`end`. Make the transcoder
    write per group. Stream `base`/`patch` over the socket. The `?render=rc` page puts groups
    together and reloads. Check `size`/`crc32`.
-3. **Text values.** When a window group differs only in its strings, send `values`. Add
-   `RcdPlayer.applyUpdate` to rc-players.
+3. **Text values.** When a window group differs only in its strings, send `values`, but only if
+   every changed draw's other arguments are unchanged too. A left-aligned run's draw carries the
+   string's length as its end and context end (`DisplayListRc.text`), and its RTL flag is inferred
+   from the string; `applyUpdate` changes neither. So a string of the same length and direction
+   is a `values` update, and anything else replaces the group. Add `RcdPlayer.applyUpdate` to
+   rc-players.
 
 To measure it, extend `.github/benchmarks/display_list_benchmark.py --rc`. Its steady frames today
 are frames where nothing changed. Add scenes where a little changes: the shade's clock across a
