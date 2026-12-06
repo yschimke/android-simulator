@@ -24,6 +24,52 @@
     return [Math.min(l, r), Math.min(t, b), Math.max(l, r), Math.max(t, b)];
   }
 
+  // Android's gradients blend premultiplied colors and Chromium's canvas unpremultiplied ones: they
+  // differ where a stop is translucent (Android's fade from white to transparent black stays white
+  // as it fades; the canvas's grays). Spans between stops of different alpha are cut into steps
+  // blended as Android blends them.
+  const STEPS = 16;
+
+  function channels(c) {
+    const v = c >>> 0;
+    return [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+  }
+
+  function rgba([a, r, g, b]) {
+    return `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a / 255})`;
+  }
+
+  /** [from] to [to] at [t], blended premultiplied, as unpremultiplied [a, r, g, b]. */
+  function premulMix(from, to, t) {
+    const a = from[0] + (to[0] - from[0]) * t;
+    if (a === 0) return [0, 0, 0, 0];
+    const channel = (j) => (from[j] * from[0] + (to[j] * to[0] - from[j] * from[0]) * t) / a;
+    return [a, channel(1), channel(2), channel(3)];
+  }
+
+  /** [shader] (a displaylist/1 gradient) as a CanvasGradient of [ctx], or null. */
+  function gradient(ctx, shader) {
+    const p = shader.p;
+    let g;
+    if (shader.t === 'linear') g = ctx.createLinearGradient(p[0], p[1], p[2], p[3]);
+    else if (shader.t === 'radial') g = ctx.createRadialGradient(p[0], p[1], p[2], p[3], p[4], p[5]);
+    else if (shader.t === 'sweep' && ctx.createConicGradient) g = ctx.createConicGradient(p[2], p[0], p[1]);
+    else return null;
+    const colors = shader.colors.map(channels);
+    const n = colors.length;
+    const stops = shader.stops || colors.map((_, i) => (n === 1 ? 0 : i / (n - 1)));
+    for (let i = 0; i < n; i++) {
+      g.addColorStop(stops[i], rgba(colors[i]));
+      if (i + 1 < n && colors[i][0] !== colors[i + 1][0]) {
+        for (let k = 1; k < STEPS; k++) {
+          const t = k / STEPS;
+          g.addColorStop(stops[i] + (stops[i + 1] - stops[i]) * t, rgba(premulMix(colors[i], colors[i + 1], t)));
+        }
+      }
+    }
+    return g;
+  }
+
   async function decode(png) {
     const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
     return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -79,8 +125,10 @@
         const once = style === 'fillStroke' && alpha < 1;
         const target = once ? new OffscreenCanvas(width, height).getContext('2d') : current;
         if (once) target.setTransform(current.getTransform());
-        const paintColor = argb(once ? (color | 0xff000000) : color);
-        target.globalAlpha = 1;
+        // A gradient takes the paint's alpha alone, as Android draws it.
+        const shaded = paint.shader ? gradient(target, paint.shader) : null;
+        const paintColor = shaded || argb(once ? (color | 0xff000000) : color);
+        target.globalAlpha = shaded && !once ? alpha : 1;
         if (style !== 'stroke') {
           target.fillStyle = paintColor;
           fill(target);
@@ -196,7 +244,12 @@
             }
             break;
           case 'paint':
-            fillScreen(op[1].c ?? 0xff000000);
+            if (op[1].shader) {
+              // The whole clip through the gradient, in the space it was recorded in.
+              apply(op[1], (c) => c.fillRect(-HUGE, -HUGE, 2 * HUGE, 2 * HUGE), () => {});
+            } else {
+              fillScreen(op[1].c ?? 0xff000000);
+            }
             break;
           case 'rect': {
             const p = new Path2D();

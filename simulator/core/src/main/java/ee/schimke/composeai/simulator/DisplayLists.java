@@ -284,8 +284,16 @@ public final class DisplayLists {
   static JSONObject paint(Paint paint, boolean text) {
     JSONObject out = new JSONObject();
     if (paint == null) return out;
-    if (paint.getShader() != null
-        || paint.getColorFilter() != null
+    // A gradient the frontend draws itself; any other shader is pixels. Text and hairlines are
+    // drawn in another space than the gradient's, so theirs stay pixels too.
+    JSONObject gradient = null;
+    if (paint.getShader() != null) {
+      boolean hairline = paint.getStyle() != Paint.Style.FILL && paint.getStrokeWidth() == 0f;
+      if (text || hairline) return null;
+      gradient = gradient(paint.getShader());
+      if (gradient == null) return null;
+    }
+    if (paint.getColorFilter() != null
         || paint.getMaskFilter() != null
         || paint.getPathEffect() != null) {
       return null;
@@ -298,7 +306,9 @@ public final class DisplayLists {
       return null;
     }
     try {
+      // With a gradient, the color's alpha alone counts, as on Android.
       out.put("c", paint.getColor());
+      if (gradient != null) out.put("shader", gradient);
       Paint.Style style = paint.getStyle();
       if (style != Paint.Style.FILL) {
         out.put("s", style == Paint.Style.STROKE ? "stroke" : "fillStroke");
@@ -437,6 +447,191 @@ public final class DisplayLists {
   }
 
   /** A float as JSON has it: a number, to a thousandth; a non-finite one as its name. */
+  /**
+   * [shader] as a gradient the frontend draws itself, or null when it is pixels. Canvas 2D's
+   * gradients clamp and take no matrix, so only a clamped linear, radial (two-point conical) or
+   * sweep gradient qualifies, under a local matrix that keeps circles round (rotation, uniform
+   * scale, translation): its points are given in the draw's own space.
+   *
+   * <pre>
+   * {"t": "linear", "p": [x0, y0, x1, y1], "colors": [argb…], "stops": [0…1]?}
+   * {"t": "radial", "p": [x0, y0, r0, x1, y1, r1], …}  // from the start circle to the end one
+   * {"t": "sweep", "p": [cx, cy, start], …}             // start in radians, clockwise from +x
+   * </pre>
+   */
+  static JSONObject gradient(android.graphics.Shader shader) {
+    try {
+      Matrix local = new Matrix();
+      shader.getLocalMatrix(local);
+      float[] m = new float[9];
+      local.getValues(m);
+      if (m[Matrix.MPERSP_0] != 0f || m[Matrix.MPERSP_1] != 0f || m[Matrix.MPERSP_2] != 1f) {
+        return null;
+      }
+      float a = m[Matrix.MSCALE_X];
+      float b = m[Matrix.MSKEW_Y];
+      if (Math.abs(a - m[Matrix.MSCALE_Y]) > 1e-4f || Math.abs(b + m[Matrix.MSKEW_X]) > 1e-4f) {
+        return null;
+      }
+      float scale = (float) Math.hypot(a, b);
+      if (scale == 0f) return null;
+      JSONArray points = new JSONArray();
+      String type;
+      if (shader instanceof android.graphics.LinearGradient) {
+        if (!clamps(shader)) return null;
+        float[] p = {
+          field(shader, "mX0"), field(shader, "mY0"), field(shader, "mX1"), field(shader, "mY1")
+        };
+        local.mapPoints(p);
+        // Canvas 2D draws a gradient of no length as nothing; Android does not.
+        if (p[0] == p[2] && p[1] == p[3]) return null;
+        for (float v : p) points.put(number(v));
+        type = "linear";
+      } else if (shader instanceof android.graphics.RadialGradient) {
+        if (!clamps(shader)) return null;
+        float[] center = {field(shader, "mX"), field(shader, "mY")};
+        float radius = field(shader, "mRadius");
+        // API 31's two-point conical form starts from a focal circle; before it, from the center.
+        float[] focal = center.clone();
+        float focalRadius = 0f;
+        try {
+          focal = new float[] {field(shader, "mFocalX"), field(shader, "mFocalY")};
+          focalRadius = field(shader, "mFocalRadius");
+        } catch (RuntimeException older) {
+          // No focal circle on this API level.
+        }
+        local.mapPoints(center);
+        local.mapPoints(focal);
+        if (focal[0] == center[0] && focal[1] == center[1] && focalRadius == radius) return null;
+        points
+            .put(number(focal[0]))
+            .put(number(focal[1]))
+            .put(number(focalRadius * scale))
+            .put(number(center[0]))
+            .put(number(center[1]))
+            .put(number(radius * scale));
+        type = "radial";
+      } else if (shader instanceof android.graphics.SweepGradient) {
+        float[] center = {field(shader, "mCx"), field(shader, "mCy")};
+        local.mapPoints(center);
+        points
+            .put(number(center[0]))
+            .put(number(center[1]))
+            .put(number((float) Math.atan2(b, a)));
+        type = "sweep";
+      } else {
+        return null;
+      }
+      int[] colors = colors(shader);
+      if (colors == null || colors.length == 0) return null;
+      JSONArray argb = new JSONArray();
+      for (int color : colors) argb.put(color);
+      JSONObject out = new JSONObject().put("t", type).put("p", points).put("colors", argb);
+      float[] positions = org.robolectric.util.ReflectionHelpers.getField(shader, "mPositions");
+      if (positions != null) {
+        if (positions.length != colors.length) return null;
+        // Pinned into [0, 1] and never back, as Skia takes them.
+        JSONArray stops = new JSONArray();
+        float last = 0f;
+        for (float position : positions) {
+          last = Math.max(last, Math.min(1f, Math.max(0f, position)));
+          stops.put(number(last));
+        }
+        out.put("stops", stops);
+      }
+      return out;
+    } catch (JSONException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** Whether [shader] clamps past its ends, as Canvas 2D's gradients do. */
+  private static boolean clamps(android.graphics.Shader shader) {
+    Object tile = org.robolectric.util.ReflectionHelpers.getField(shader, "mTileMode");
+    return tile == android.graphics.Shader.TileMode.CLAMP;
+  }
+
+  private static float field(Object owner, String name) {
+    Object value = org.robolectric.util.ReflectionHelpers.getField(owner, name);
+    return (Float) value;
+  }
+
+  /** [shader]'s colors as ARGB, however its constructor took them. */
+  private static int[] colors(android.graphics.Shader shader) {
+    long[] longs = org.robolectric.util.ReflectionHelpers.getField(shader, "mColorLongs");
+    if (longs != null) {
+      int[] colors = new int[longs.length];
+      for (int i = 0; i < longs.length; i++) colors[i] = android.graphics.Color.toArgb(longs[i]);
+      return colors;
+    }
+    int[] ints = org.robolectric.util.ReflectionHelpers.getField(shader, "mColors");
+    if (ints != null) return ints;
+    if (shader instanceof android.graphics.RadialGradient) {
+      return new int[] {
+        org.robolectric.util.ReflectionHelpers.<Integer>getField(shader, "mCenterColor"),
+        org.robolectric.util.ReflectionHelpers.<Integer>getField(shader, "mEdgeColor")
+      };
+    }
+    return new int[] {
+      org.robolectric.util.ReflectionHelpers.<Integer>getField(shader, "mColor0"),
+      org.robolectric.util.ReflectionHelpers.<Integer>getField(shader, "mColor1")
+    };
+  }
+
+  /** The shader [gradient] describes, for {@link #replay}. */
+  static android.graphics.Shader shaderOf(JSONObject gradient) {
+    try {
+      JSONArray p = gradient.getJSONArray("p");
+      JSONArray list = gradient.getJSONArray("colors");
+      int[] colors = new int[list.length()];
+      for (int i = 0; i < colors.length; i++) colors[i] = list.getInt(i);
+      JSONArray stopList = gradient.optJSONArray("stops");
+      float[] stops = null;
+      if (stopList != null) {
+        stops = new float[stopList.length()];
+        for (int i = 0; i < stops.length; i++) stops[i] = (float) stopList.getDouble(i);
+      }
+      // One color is that color everywhere; the constructors want two.
+      if (colors.length == 1) {
+        colors = new int[] {colors[0], colors[0]};
+        stops = null;
+      }
+      android.graphics.Shader.TileMode clamp = android.graphics.Shader.TileMode.CLAMP;
+      switch (gradient.getString("t")) {
+        case "linear":
+          return new android.graphics.LinearGradient(
+              f(p, 0), f(p, 1), f(p, 2), f(p, 3), colors, stops, clamp);
+        case "radial":
+          {
+            boolean centered = f(p, 0) == f(p, 3) && f(p, 1) == f(p, 4) && f(p, 2) == 0f;
+            if (centered || Build.VERSION.SDK_INT < 31) {
+              return new android.graphics.RadialGradient(
+                  f(p, 3), f(p, 4), f(p, 5), colors, stops, clamp);
+            }
+            long[] packed = new long[colors.length];
+            for (int i = 0; i < colors.length; i++) {
+              packed[i] = android.graphics.Color.pack(colors[i]);
+            }
+            return new android.graphics.RadialGradient(
+                f(p, 0), f(p, 1), f(p, 2), f(p, 3), f(p, 4), f(p, 5), packed, stops, clamp);
+          }
+        case "sweep":
+          {
+            android.graphics.SweepGradient sweep =
+                new android.graphics.SweepGradient(f(p, 0), f(p, 1), colors, stops);
+            Matrix start = new Matrix();
+            start.setRotate((float) Math.toDegrees(f(p, 2)), f(p, 0), f(p, 1));
+            sweep.setLocalMatrix(start);
+            return sweep;
+          }
+        default:
+          return null;
+      }
+    } catch (JSONException e) {
+      return null;
+    }
+  }
+
   static Object number(float value) {
     if (Float.isNaN(value) || Float.isInfinite(value)) return Float.toString(value);
     float rounded = Math.round(value * 1000f) / 1000f;
@@ -629,6 +824,8 @@ public final class DisplayLists {
   static Paint paintOf(JSONObject p) {
     Paint paint = new Paint();
     paint.setColor(p.optInt("c", 0xff000000));
+    JSONObject gradient = p.optJSONObject("shader");
+    if (gradient != null) paint.setShader(shaderOf(gradient));
     String style = p.optString("s", "fill");
     paint.setStyle(
         style.equals("stroke")
