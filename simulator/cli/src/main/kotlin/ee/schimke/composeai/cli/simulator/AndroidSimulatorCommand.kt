@@ -3065,10 +3065,24 @@ class AndroidSimulatorCommand(
         fetcher = HostNativesProvision.fetcherFor(environment.httpClientFactory),
         noNetwork = environment.isOffline(),
       )
-    if (resolved.dirs.isEmpty()) return HostNatives(emptyList(), emptyMap())
+    // The APK's other x86_64 libraries (its own C or C++), readied for glibc beside them.
+    val rest =
+      BionicLibraries.standInsForRest()?.let { standIns ->
+        BionicLibraries.prepare(
+          apk,
+          standIns,
+          HostNativesProvision.cacheRoot(),
+          skip = resolved.served,
+        )
+      }
+    val dirs = resolved.dirs + listOfNotNull(rest)
+    if (dirs.isEmpty()) return HostNatives(emptyList(), emptyMap())
+    val properties =
+      if (rest == null) resolved.properties
+      else resolved.properties + (BionicLibraries.PROPERTY to rest.absolutePath)
     return HostNatives(
-      withJvmLibraryPath(resolved.dirs, System.getProperty("java.library.path")),
-      resolved.properties,
+      withJvmLibraryPath(dirs, System.getProperty("java.library.path")),
+      properties,
     )
   }
 
