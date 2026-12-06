@@ -918,16 +918,19 @@ internal class EmulatorGrpc(
       response: StreamObserver<Empty>,
     ) =
       answer(response) {
+        if (
+          device.config.formFactor != ApkFormFactor.XR &&
+            device.config.formFactor != ApkFormFactor.QUEST
+        ) {
+          throw UnsupportedOperationException(
+            "virtual scene camera rotation is only supported on XR form factors",
+          )
+        }
         synchronized(virtualCameraLock) {
           virtualCameraPitchRad += request.x
           virtualCameraYawRad += request.y
         }
-        if (
-          device.config.formFactor == ApkFormFactor.XR ||
-            device.config.formFactor == ApkFormFactor.QUEST
-        ) {
-          xrHeadRotation(request)
-        }
+        xrHeadRotation(request)
         Empty.getDefaultInstance()
       }
 
@@ -936,15 +939,18 @@ internal class EmulatorGrpc(
       response: StreamObserver<Empty>,
     ) =
       answer(response) {
+        if (
+          device.config.formFactor != ApkFormFactor.XR &&
+            device.config.formFactor != ApkFormFactor.QUEST
+        ) {
+          throw UnsupportedOperationException(
+            "virtual scene camera velocity is only supported on XR form factors",
+          )
+        }
         synchronized(virtualCameraLock) {
           virtualCameraVelocity = Triple(request.x, request.y, request.z)
         }
-        if (
-          device.config.formFactor == ApkFormFactor.XR ||
-            device.config.formFactor == ApkFormFactor.QUEST
-        ) {
-          xrHeadVelocity(request)
-        }
+        xrHeadVelocity(request)
         Empty.getDefaultInstance()
       }
 

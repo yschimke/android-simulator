@@ -307,15 +307,26 @@ class EmulatorExtendedServicesTest {
             .response,
         )
 
-        val broadcasts =
-          commands().filter {
-            it["cmd"]?.jsonPrimitive?.contentOrNull == "broadcast" &&
-              it["action"]?.jsonPrimitive?.contentOrNull == "android.intent.action.PHONE_STATE"
-          }
-        val states = broadcasts.map {
-          it["extras"]?.jsonObject?.get("state")?.jsonPrimitive?.contentOrNull
-        }
+        val telephonyCmds =
+          commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" }
+        assertTrue(
+          telephonyCmds.any { it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199" },
+          telephonyCmds.toString(),
+        )
+        val states = telephonyCmds.mapNotNull { it["callState"]?.jsonPrimitive?.contentOrNull }
         assertEquals(listOf("RINGING", "OFFHOOK", "OFFHOOK", "OFFHOOK", "IDLE"), states)
+
+        // Virtual scene camera rotation/velocity are XR-only and report UNIMPLEMENTED on PHONE.
+        val rotErr =
+          assertFailsWith<StatusRuntimeException> {
+            stub.rotateVirtualSceneCamera(RotationRadian.newBuilder().setY(0.1f).build())
+          }
+        assertEquals(io.grpc.Status.Code.UNIMPLEMENTED, rotErr.status.code)
+        val velErr =
+          assertFailsWith<StatusRuntimeException> {
+            stub.setVirtualSceneCameraVelocity(Velocity.newBuilder().setZ(0.5f).build())
+          }
+        assertEquals(io.grpc.Status.Code.UNIMPLEMENTED, velErr.status.code)
       } finally {
         channel.shutdownNow()
       }

@@ -1,21 +1,54 @@
 package ee.schimke.composeai.simulator.shadows;
 
-import ee.schimke.composeai.simulator.NetworkSim;
+import android.content.Context;
 import android.os.Build;
 import android.telephony.ServiceState;
 import android.telephony.TelephonyManager;
+import ee.schimke.composeai.simulator.NetworkSim;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowTelephonyManager;
 
 /**
- * Robolectric's {@code TelephonyManager} shadow, answering the mobile network's type, data state
- * and service state from {@link NetworkSim} for every instance (Robolectric keeps them per
- * instance). The permission checks stay Robolectric's. Added to the shadow map by {@link
- * SimulatorSandbox}.
+ * Robolectric's {@code TelephonyManager} shadow, answering the mobile network's type, data state,
+ * service state from {@link NetworkSim}, and configured line number / call state for every instance
+ * (Robolectric keeps them per instance). The permission checks stay Robolectric's. Added to the
+ * shadow map by {@link SimulatorSandbox}.
  */
 @Implements(TelephonyManager.class)
 public class SimulatorShadowTelephonyManager extends ShadowTelephonyManager {
+
+  private static volatile String configuredLine1Number;
+  private static volatile int configuredCallState = TelephonyManager.CALL_STATE_IDLE;
+  private static volatile boolean callStateConfigured;
+
+  public static void setConfiguredLine1Number(Context app, String number) {
+    configuredLine1Number = number;
+    TelephonyManager tm = app.getSystemService(TelephonyManager.class);
+    if (tm != null) {
+      ShadowTelephonyManager shadow = Shadow.extract(tm);
+      shadow.setLine1Number(number);
+    }
+  }
+
+  public static void setConfiguredCallState(Context app, int callState, String incomingNumber) {
+    configuredCallState = callState;
+    callStateConfigured = true;
+    TelephonyManager tm = app.getSystemService(TelephonyManager.class);
+    if (tm != null) {
+      ShadowTelephonyManager shadow = Shadow.extract(tm);
+      shadow.setCallState(callState, incomingNumber);
+    }
+  }
+
+  public static String configuredLine1Number() {
+    return configuredLine1Number;
+  }
+
+  public static int configuredCallState() {
+    return configuredCallState;
+  }
 
   @Implementation(minSdk = Build.VERSION_CODES.N)
   @Override
@@ -95,6 +128,22 @@ public class SimulatorShadowTelephonyManager extends ShadowTelephonyManager {
   protected String getLine1Number() {
     ee.schimke.composeai.simulator.privacy.PrivacyAudit.recordAccess(
         "TelephonyManager.getLine1Number", "phone_number", "Personal info", null);
-    return super.getLine1Number();
+    String value = super.getLine1Number();
+    String override = configuredLine1Number;
+    return override != null ? override : value;
+  }
+
+  @Implementation
+  @Override
+  protected int getCallState() {
+    int value = super.getCallState();
+    return callStateConfigured ? configuredCallState : value;
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.S)
+  @Override
+  protected int getCallStateForSubscription() {
+    int value = super.getCallStateForSubscription();
+    return callStateConfigured ? configuredCallState : value;
   }
 }

@@ -1,12 +1,13 @@
 package ee.schimke.composeai.cli.simulator.device
 
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * Simulated GSM voice call state shared between gRPC (`sendPhone`, `setPhoneNumber`) and the
  * emulator console (`gsm call`, `gsm accept`, `gsm hold`, `gsm cancel`, `gsm list`). State changes
- * broadcast `android.intent.action.PHONE_STATE` into the running simulator.
+ * update `TelephonyManager` (call state, listeners, and line 1 number) and broadcast
+ * `android.intent.action.PHONE_STATE` inside the running simulator.
  */
 internal class PhoneCalls(private val device: VirtualDevice) {
 
@@ -33,6 +34,10 @@ internal class PhoneCalls(private val device: VirtualDevice) {
   fun setPhoneNumber(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
     phoneNumber = number
+    runCatching {
+      device.simulator().request("telephony", "phoneNumber" to JsonPrimitive(number))
+    }
+      .onFailure { device.log("telephony phoneNumber update failed: ${it.message}") }
     return Outcome.OK
   }
 
@@ -42,7 +47,7 @@ internal class PhoneCalls(private val device: VirtualDevice) {
       if (number in calls) return Outcome.INVALID_ACTION
       calls[number] = State.INCOMING
     }
-    broadcastPhoneState("RINGING", number)
+    updateTelephonyState("RINGING", number)
     return Outcome.OK
   }
 
@@ -56,7 +61,7 @@ internal class PhoneCalls(private val device: VirtualDevice) {
       }
       calls[number] = State.ACTIVE
     }
-    broadcastPhoneState("OFFHOOK", number)
+    updateTelephonyState("OFFHOOK", number)
     return Outcome.OK
   }
 
@@ -66,7 +71,7 @@ internal class PhoneCalls(private val device: VirtualDevice) {
       if (calls[number] != State.ACTIVE) return Outcome.INVALID_ACTION
       calls[number] = State.HELD
     }
-    broadcastPhoneState("OFFHOOK", number)
+    updateTelephonyState("OFFHOOK", number)
     return Outcome.OK
   }
 
@@ -79,7 +84,7 @@ internal class PhoneCalls(private val device: VirtualDevice) {
       }
       calls[number] = State.ACTIVE
     }
-    broadcastPhoneState("OFFHOOK", number)
+    updateTelephonyState("OFFHOOK", number)
     return Outcome.OK
   }
 
@@ -96,27 +101,17 @@ internal class PhoneCalls(private val device: VirtualDevice) {
           else -> "IDLE" to null
         }
       }
-    broadcastPhoneState(nextState.first, nextState.second)
+    updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
   }
 
   @Synchronized fun list(): List<Call> = calls.entries.map { Call(it.key, it.value) }
 
-  private fun broadcastPhoneState(state: String, number: String?) {
-    val extras = buildMap {
-      put("state", JsonPrimitive(state))
-      if (number != null) put("incoming_number", JsonPrimitive(number))
-    }
-    runCatching {
-      device
-        .simulator()
-        .request(
-          "broadcast",
-          "action" to JsonPrimitive("android.intent.action.PHONE_STATE"),
-          "extras" to JsonObject(extras),
-        )
-    }
-      .onFailure { device.log("phone state broadcast failed: ${it.message}") }
+  private fun updateTelephonyState(state: String, number: String?) {
+    val fields = mutableListOf<Pair<String, JsonElement>>("callState" to JsonPrimitive(state))
+    if (number != null) fields += "incomingNumber" to JsonPrimitive(number)
+    runCatching { device.simulator().request("telephony", *fields.toTypedArray()) }
+      .onFailure { device.log("telephony state update failed: ${it.message}") }
   }
 
   companion object {
