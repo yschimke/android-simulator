@@ -1119,6 +1119,20 @@ internal class DesktopWindow(
             group.add(radio)
             add(radio)
           }
+          addSeparator()
+          // Airplane mode is the radios, not a network: its own switch, over whichever mode.
+          add(
+            JCheckBoxMenuItem("Airplane mode").apply {
+              addActionListener {
+                val on = isSelected
+                run(
+                  "Network",
+                  command("network") { put("airplane", on) },
+                  "Airplane mode ${if (on) "on" else "off"}",
+                )
+              }
+            },
+          )
         },
       )
     }
@@ -1471,7 +1485,6 @@ internal class DesktopWindow(
         "wifi" to "Wi‑Fi",
         "cellular" to "Mobile data",
         "offline" to "Offline",
-        "airplane" to "Airplane mode",
       )
     // The strip's icons: SVG path data on a 20-point grid, as the web viewer's.
     private const val ICON_POWER = "M10 3v6M6.2 5.6a6 6 0 1 0 7.6 0"
