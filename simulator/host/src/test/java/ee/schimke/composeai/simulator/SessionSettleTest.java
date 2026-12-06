@@ -31,5 +31,9 @@ public class SessionSettleTest {
     assertTrue(
         SessionSettle.changesUi("telephony", new JSONObject().put("op", "incoming")));
     assertFalse(SessionSettle.changesUi("info", new JSONObject().put("x", 1)));
+    assertFalse(SessionSettle.changesUi("prefs", new JSONObject()));
+    assertFalse(SessionSettle.changesUi("prefs", new JSONObject().put("op", "get")));
+    assertTrue(SessionSettle.changesUi("prefs", new JSONObject().put("op", "set")));
+    assertTrue(SessionSettle.changesUi("prefs", new JSONObject().put("op", "clear")));
   }
 }

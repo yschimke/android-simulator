@@ -56,6 +56,13 @@ final class SessionSettle {
       case "dataLayer":
       case "weather":
         return acts(command);
+      // A preference edit reaches the app's listeners (a settings screen redraws); list and get
+      // only read.
+      case "prefs":
+        {
+          String op = command == null ? "list" : command.optString("op", "list").trim();
+          return op.equals("set") || op.equals("remove") || op.equals("clear");
+        }
       default:
         return false;
     }
