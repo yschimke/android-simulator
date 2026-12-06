@@ -26,46 +26,66 @@ final class SessionSettle {
   private static final Set<String> ADDRESSING =
       Set.of("id", "cmd", "device", "display", "package", "settleMs");
 
+  /** Commands that only read: they answer without a settle whatever they carry. */
+  private static final Set<String> READS =
+      Set.of(
+          "info",
+          "hierarchy",
+          "screenshot",
+          "plugins",
+          "version",
+          "ping",
+          "find",
+          "nodeAt",
+          "activities",
+          "components",
+          "services",
+          "systemImage",
+          "getprop",
+          "accessibility");
+
   /**
-   * Whether [name], one of the commands the session's own list leaves out, changes the UI: gestures
-   * and input focus always; commands that read a state bare and change it with arguments (a
-   * permission answer resumes the activity that asked, an incoming call or text shows its screen)
-   * only when [command] carries more than its addressing, so a bare read answers at once.
+   * Commands that read a state when sent bare and change it with arguments: a permission answer
+   * resumes the activity that asked, an incoming call or text shows its screen.
+   */
+  private static final Set<String> READ_BARE =
+      Set.of(
+          "permissions",
+          "appops",
+          "appSettings",
+          "roles",
+          "sms",
+          "telephony",
+          "credentials",
+          "companion",
+          "camera",
+          "microphone",
+          "audio",
+          "localization",
+          "playServices",
+          "dataLayer",
+          "weather",
+          "toasts",
+          "findings",
+          "logcat",
+          "packages",
+          "http",
+          "navigation");
+
+  /**
+   * Whether [name], a command the session's own engines do not classify, changes the UI. Reads
+   * answer at once; everything else settles, as every command did before reads were told apart, so
+   * a command nobody listed errs toward a correct screenshot rather than a fast one.
    */
   static boolean changesUi(String name, JSONObject command) {
-    switch (name) {
-      case "touch":
-      case "scroll":
-      case "zoom":
-      case "focus":
-      case "screenReader":
-        return true;
-      case "permissions":
-      case "appops":
-      case "appSettings":
-      case "roles":
-      case "sms":
-      case "telephony":
-      case "credentials":
-      case "companion":
-      case "camera":
-      case "microphone":
-      case "audio":
-      case "localization":
-      case "playServices":
-      case "dataLayer":
-      case "weather":
-        return acts(command);
-      // A preference edit reaches the app's listeners (a settings screen redraws); list and get
-      // only read.
-      case "prefs":
-        {
-          String op = command == null ? "list" : command.optString("op", "list").trim();
-          return op.equals("set") || op.equals("remove") || op.equals("clear");
-        }
-      default:
-        return false;
+    if (READS.contains(name)) return false;
+    if (READ_BARE.contains(name)) return acts(command);
+    if (name.equals("prefs")) {
+      // A preference edit reaches the app's listeners (a settings screen redraws).
+      String op = command == null ? "list" : command.optString("op", "list").trim();
+      return op.equals("set") || op.equals("remove") || op.equals("clear");
     }
+    return true;
   }
 
   private static boolean acts(JSONObject command) {

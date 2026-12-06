@@ -243,16 +243,18 @@ public class SimulatorPluginsTest {
     SimulatorPluginHost host = SimulatorPluginHost.forTest(env, plugins);
     assertTrue(host.changesUi("greedy", new JSONObject()));
     assertTrue(host.changesUi("splash", new JSONObject()));
-    // Reads answer without waiting out a settle, whatever another plugin says about its own.
+    // No plugin answers for a command it does not handle, whatever it says about its own.
     for (String read : List.of("info", "hierarchy", "screenshot", "plugins", "logcat")) {
-      assertFalse(read, host.changesUi(read, new JSONObject()));
+      assertNull(read, host.changesUi(read, new JSONObject()));
     }
-    assertFalse(host.changesUi("home", new JSONObject()));
+    assertNull(host.changesUi("home", new JSONObject()));
     // A plugin may decide by the payload: Firebase settles after delivering a message, not after a
     // read.
     assertTrue(host.changesUi("firebase", new JSONObject().put("action", "fcmSend")));
     assertFalse(host.changesUi("firebase", new JSONObject().put("action", "fcmMessages")));
     assertFalse(host.changesUi("firebase", new JSONObject()));
+    assertTrue(host.changesUi("firebase", new JSONObject().put("action", "fcmRotateToken")));
+    assertTrue(host.changesUi("firebase", new JSONObject().put("action", "clear")));
   }
 
   @Test
@@ -324,7 +326,7 @@ public class SimulatorPluginsTest {
     host.onBeforeApplicationCreate(null);
     host.onSessionStart(null, null, null);
     assertTrue(host.changesUi("acme", new JSONObject()));
-    assertFalse(host.changesUi("other", new JSONObject()));
+    assertNull(host.changesUi("other", new JSONObject()));
 
     JSONObject reply = host.handleCommand("acme", new JSONObject().put("msg", "hi"));
     assertNotNull(reply);

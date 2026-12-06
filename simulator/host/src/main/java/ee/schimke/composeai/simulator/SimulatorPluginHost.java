@@ -122,17 +122,18 @@ final class SimulatorPluginHost {
   }
 
   /**
-   * Returns whether the plugin that handles {@code (commandName, payload)} reports it as changing
-   * UI state. Only that plugin is asked: one whose {@code changesUi} answers for every name must
-   * not hold every other command (a read such as {@code info} or {@code hierarchy}) for a settle.
+   * Whether the plugin that handles {@code (commandName, payload)} reports it as changing UI state,
+   * or null when no plugin handles it. Only that plugin is asked: one whose {@code changesUi}
+   * answers for every name must not hold every other command (a read such as {@code info} or {@code
+   * hierarchy}) for a settle.
    */
-  boolean changesUi(String commandName, JSONObject payload) {
+  Boolean changesUi(String commandName, JSONObject payload) {
     for (SimulatorPlugin plugin : plugins) {
       if (plugin.handlesCommand(commandName, payload)) {
         return plugin.changesUi(commandName, payload);
       }
     }
-    return false;
+    return null;
   }
 
   /**

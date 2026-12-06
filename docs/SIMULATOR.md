@@ -5746,8 +5746,10 @@ each pull request; locally, `compose-render render --module :simulator-controls-
   `onBeforeApplicationCreate`, `onSessionStart`) took, with the plugins' total beside the list;
   `{"cmd":"controls"}` lists their control panels.
 - **UI settles:** a command waits out the UI settle only when the plugin that handles it says it
-  `changesUi` (by name, or by name and payload with `changesUi(name, payload)`, as Firebase's
-  `fcmSend` and writes do); no other plugin is asked, so reads (`info`, `hierarchy`) answer at once.
+  `changesUi` (by name, or by name and payload with `changesUi(name, payload)`, as Firebase does:
+  its reads answer at once, every other action settles); no other plugin is asked. The simulator's
+  own reads (`info`, `hierarchy`, `screenshot`, a bare `permissions`) answer at once; any command
+  not known to be a read settles.
 - **Over MCP:** `simulator_command`'s schema enumerates the built-in commands and the bundled
   plugins', but its `cmd` also takes any other name, so a plugin's command is sent like any other,
   with its arguments beside `cmd`. `plugins` is how an agent finds them, and an `unknown command`

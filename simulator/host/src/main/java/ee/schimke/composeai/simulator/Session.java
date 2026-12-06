@@ -810,8 +810,10 @@ public final class Session {
   }
 
   private boolean changesUi(String name, JSONObject command) {
-    if (plugins.changesUi(name, command)
-        || "controls".equals(name)
+    // A plugin's command: the plugin that handles it decides.
+    Boolean plugin = plugins.changesUi(name, command);
+    if (plugin != null) return plugin;
+    if ("controls".equals(name)
         || DeviceDisplay.changesUi(name)
         || DeviceState.changesUi(name)
         || Displays.changesUi(name)

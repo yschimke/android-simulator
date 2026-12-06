@@ -31,6 +31,11 @@ public class SessionSettleTest {
     assertTrue(
         SessionSettle.changesUi("telephony", new JSONObject().put("op", "incoming")));
     assertFalse(SessionSettle.changesUi("info", new JSONObject().put("x", 1)));
+    // A command nobody listed settles, as every command did before reads were told apart.
+    assertTrue(SessionSettle.changesUi("debugSurface", new JSONObject().put("op", "add-tile")));
+    assertTrue(SessionSettle.changesUi("someFutureCommand", new JSONObject()));
+    assertFalse(SessionSettle.changesUi("hierarchy", new JSONObject()));
+    assertFalse(SessionSettle.changesUi("screenshot", new JSONObject().put("path", "/tmp/x.png")));
     assertFalse(SessionSettle.changesUi("prefs", new JSONObject()));
     assertFalse(SessionSettle.changesUi("prefs", new JSONObject().put("op", "get")));
     assertTrue(SessionSettle.changesUi("prefs", new JSONObject().put("op", "set")));
