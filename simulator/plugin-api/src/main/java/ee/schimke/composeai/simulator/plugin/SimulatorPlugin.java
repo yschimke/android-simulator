@@ -116,6 +116,15 @@ public interface SimulatorPlugin {
   }
 
   /**
+   * Whether executing {@code commandName} with {@code payload} may change the UI. Override when only
+   * some of a command's operations do (a write that reaches the app, not a read). Defaults to
+   * {@link #changesUi(String)}.
+   */
+  default boolean changesUi(String commandName, JSONObject payload) {
+    return changesUi(commandName);
+  }
+
+  /**
    * Handles a control-channel command accepted by {@link #handlesCommand(String, JSONObject)}.
    *
    * @return JSON result object sent back to the control-channel client

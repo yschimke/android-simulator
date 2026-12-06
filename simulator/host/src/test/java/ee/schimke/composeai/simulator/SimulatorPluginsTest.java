@@ -248,6 +248,11 @@ public class SimulatorPluginsTest {
       assertFalse(read, host.changesUi(read, new JSONObject()));
     }
     assertFalse(host.changesUi("home", new JSONObject()));
+    // A plugin may decide by the payload: Firebase settles after delivering a message, not after a
+    // read.
+    assertTrue(host.changesUi("firebase", new JSONObject().put("action", "fcmSend")));
+    assertFalse(host.changesUi("firebase", new JSONObject().put("action", "fcmMessages")));
+    assertFalse(host.changesUi("firebase", new JSONObject()));
   }
 
   @Test

@@ -128,7 +128,9 @@ final class SimulatorPluginHost {
    */
   boolean changesUi(String commandName, JSONObject payload) {
     for (SimulatorPlugin plugin : plugins) {
-      if (plugin.handlesCommand(commandName, payload)) return plugin.changesUi(commandName);
+      if (plugin.handlesCommand(commandName, payload)) {
+        return plugin.changesUi(commandName, payload);
+      }
     }
     return false;
   }

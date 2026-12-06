@@ -58,6 +58,23 @@ public final class FirebasePlugin implements SimulatorPlugin {
     return false;
   }
 
+  /**
+   * Delivering a message starts the app's messaging service (a notification, a badge), and a write
+   * reaches the app's live listeners; every other operation only reads or configures the emulators.
+   */
+  @Override
+  public boolean changesUi(String commandName, JSONObject payload) {
+    switch (payload == null ? "" : payload.optString("action", "").trim()) {
+      case "fcmSend":
+      case "firestoreSet":
+      case "firestoreDelete":
+      case "databaseSet":
+        return true;
+      default:
+        return false;
+    }
+  }
+
   @Override
   public JSONObject handleCommand(String commandName, JSONObject payload) throws Exception {
     if (services == null) {
