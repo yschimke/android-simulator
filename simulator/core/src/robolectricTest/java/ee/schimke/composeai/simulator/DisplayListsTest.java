@@ -216,6 +216,38 @@ public class DisplayListsTest {
     assertTrue(recorded + " " + differing(winding, asRecorded), differing(winding, asRecorded) < 80);
   }
 
+  /**
+   * An even-odd path's crossing contours are recorded simplified as well, as contours that do not
+   * cross, for a player that winds a difference clip's contours by their nesting.
+   */
+  @Test
+  public void aDifferenceClipsEvenOddPathIsSimplified() throws Exception {
+    Path squares = new Path();
+    squares.setFillType(Path.FillType.EVEN_ODD);
+    squares.addRect(0, 0, 20, 20, Path.Direction.CW);
+    squares.addRect(10, 10, 30, 30, Path.Direction.CW);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipOutPath(squares);
+    JSONObject recorded = null;
+    JSONArray ops = canvas.ops();
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("clipPath")) {
+        recorded = ops.getJSONArray(i).getJSONObject(1);
+      }
+    }
+    // Two contours, a ring and its hole, where there were two crossing squares.
+    String d = recorded.getString("d");
+    assertEquals(d, 2, d.split("M").length - 1);
+    assertTrue(d, !d.startsWith("M0 0L20 0"));
+
+    Paint paint = new Paint();
+    Bitmap evenOdd = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+    new Canvas(evenOdd).drawPath(squares, paint);
+    Bitmap asRecorded = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+    new Canvas(asRecorded).drawPath(DisplayLists.pathOf(recorded), paint);
+    assertEquals(d, 0, differing(evenOdd, asRecorded));
+  }
+
   /** A clip made under perspective clips the draws under it, which are pixels, where it is. */
   @Test
   public void aClipUnderPerspectiveClipsWhereItIs() throws Exception {
@@ -440,6 +472,46 @@ public class DisplayListsTest {
     DisplayLists.replay(frame, canvas, new HashMap<>());
     assertEquals(Color.RED, replayed.getPixel(10, 10));
     assertEquals(0, replayed.getPixel(30, 30));
+  }
+
+  /**
+   * A vector drawable draws itself natively, past the canvas's Java draw methods: recorded, it is
+   * the drawable's pixels, tinted as a notification's icons are.
+   */
+  @Test
+  @Config(shadows = ee.schimke.composeai.simulator.shadows.SimulatorShadowVectorDrawable.class)
+  public void aVectorDrawableIsItsPixels() throws Exception {
+    android.content.res.Resources res = RuntimeEnvironment.getApplication().getResources();
+    int id = res.getIdentifier("ic_expand_notification", "drawable", "android");
+    for (boolean tinted : new boolean[] {false, true}) {
+      android.graphics.drawable.Drawable icon = res.getDrawable(id, null).mutate();
+      assertTrue(icon.getClass().getName(), icon instanceof android.graphics.drawable.VectorDrawable);
+      if (tinted) icon.setTint(0xff1565c0);
+      icon.setBounds(6, 6, 42, 42);
+      Bitmap direct = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+      icon.draw(new Canvas(direct));
+      assertTrue("the icon draws", opaque(direct) > 20);
+      int differing =
+          roundTrip(
+              48,
+              48,
+              canvas -> {
+                canvas.drawColor(Color.WHITE);
+                canvas.translate(3, 2);
+                icon.draw(canvas);
+              });
+      assertTrue((tinted ? "tinted: " : "") + differing + " pixels differ", differing < 6);
+    }
+  }
+
+  private static int opaque(Bitmap bitmap) {
+    int count = 0;
+    for (int y = 0; y < bitmap.getHeight(); y++) {
+      for (int x = 0; x < bitmap.getWidth(); x++) {
+        if (Color.alpha(bitmap.getPixel(x, y)) > 128) count++;
+      }
+    }
+    return count;
   }
 
   /** Before API 29 (no {@code Paint.getBlendMode}), a layer with a plain paint is still a layer. */

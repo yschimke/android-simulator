@@ -145,6 +145,65 @@ class DisplayListRcTest {
     assertEquals(0, winding(20f, 20f), "on its island")
   }
 
+  /**
+   * Crossing even-odd squares, as the recorder simplifies them for a difference clip: a ring, and a
+   * hole that starts on the ring's outline. The hole is outside the path, so it is drawn in.
+   */
+  @Test
+  fun aHoleTouchingItsRingIsStillAHole() {
+    val outside =
+      Path.outside(
+        Path.parse(
+          "M20 0L0 0L0 20L10 20L10 30L30 30L30 10L20 10L20 0ZM20 10L10 10L10 20L20 20L20 10Z",
+        ),
+      )
+    fun winding(x: Float, y: Float) =
+      outside.subpaths.sumOf { sub ->
+        val inside = if (sub === outside.subpaths.first()) true else sub.contains(x, y)
+        if (inside) (if (sub.area() > 0) 1 else -1) else 0
+      }
+    assertEquals(0, winding(5f, 5f), "in the first square")
+    assertEquals(0, winding(25f, 25f), "in the second square")
+    assertNotEquals(0, winding(15f, 15f), "where they cross")
+    assertNotEquals(0, winding(-5f, -5f), "beside them")
+  }
+
+  /** A curve holds what it bounds, not what its control points do. */
+  @Test
+  fun aCurveContainsAsTheCurveDoes() {
+    val k = 5.5228f
+    val round =
+      "M10 0C10 $k $k 10 0 10C-$k 10 -10 $k -10 0C-10 -$k -$k -10 0 -10C$k -10 10 -$k 10 0Z"
+    val circle = Path.parse(round).subpaths.single()
+    // Outside the radius-10 circle, inside the polygon of its control points.
+    assertTrue(!circle.contains(8.5f, 6.5f))
+    assertTrue(circle.contains(6f, 6f))
+    // So a separate rectangle there is no hole: it winds against the bounds, and is clipped out.
+    val outside = Path.outside(Path.parse("$round M8.5 6.5L9.5 6.5L9.5 7.5L8.5 7.5Z"))
+    val (bounds, ring, rect) = outside.subpaths
+    assertTrue((bounds.area() > 0) != (ring.area() > 0))
+    assertTrue((bounds.area() > 0) != (rect.area() > 0))
+  }
+
+  /** A hairline's shapes as paths, for stroking in device pixels: on the shape they stand for. */
+  @Test
+  fun shapesArePathsOnTheirOutline() {
+    fun onEllipse(path: Path, cx: Float, cy: Float, rx: Float, ry: Float) =
+      path.subpaths.single().segments.forEach { s ->
+        val dx = (s.endX - cx) / rx
+        val dy = (s.endY - cy) / ry
+        assertTrue(kotlin.math.abs(dx * dx + dy * dy - 1) < 1e-4, "${s.endX},${s.endY}")
+      }
+    onEllipse(Path.oval(0f, 0f, 40f, 20f), 20f, 10f, 20f, 10f)
+    onEllipse(Path.arc(0f, 0f, 40f, 20f, 30f, 200f, false), 20f, 10f, 20f, 10f)
+    val rounded = Path.rrect(0f, 0f, 40f, 20f, 5f, 5f).subpaths.single()
+    assertEquals(8, rounded.segments.size)
+    val moved = Path.rect(0f, 0f, 1f, 1f).mapped(Affine(100.0, 0.0, 0.0, 1.0, 5.0, 0.0))
+    assertEquals(105f, moved.subpaths.single().segments.first().endX)
+    assertTrue(Affine(0.0, 2.0, -2.0, 0.0, 3.0, 4.0).isSimilarity())
+    assertTrue(!Affine(100.0, 0.0, 0.0, 1.0, 0.0, 0.0).isSimilarity())
+  }
+
   @Test
   fun aRestartRetiresEveryIdAsAnOrphan() {
     val images = DisplayListImages("/i/", orphans = 1)
@@ -169,6 +228,25 @@ class DisplayListRcTest {
     assertEquals(1f, g.stops.last())
     // Red, at the old start, is now a quarter turn on.
     assertEquals(0.25f, g.stops[g.colors.indexOf(-65536)], 1e-6f)
+  }
+
+  /** Stops short of the ends hold their colors to them: the jump to red stays at the seam. */
+  @Test
+  fun aTurnedSweepKeepsItsClampedEnds() {
+    val g =
+      Gradient.of(
+        frame(
+          """{"t":"sweep","p":[0,0,${Math.PI / 2}],"colors":[-65536,-16776961],"stops":[0.2,0.8]}""",
+        ),
+      )!!
+    fun at(t: Float): Int {
+      val i = g.stops.indexOfFirst { it >= t }
+      return g.colors[i]
+    }
+    // Still solid blue a little before the turned start, red right after it.
+    assertEquals(-16776961, at(0.15f))
+    assertEquals(-16776961, at(0.25f))
+    assertEquals(-65536, g.colors[g.stops.lastIndexOf(0.25f)])
   }
 
   @Test

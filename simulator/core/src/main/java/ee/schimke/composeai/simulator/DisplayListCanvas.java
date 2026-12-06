@@ -454,22 +454,26 @@ public final class DisplayListCanvas extends Canvas {
     }
     // An inverse fill clips out the path's inside.
     if (svg.optBoolean("inverse")) op = "intersect".equals(op) ? "difference" : "intersect";
-    if ("difference".equals(op) && "winding".equals(svg.optString("fill"))) {
-      // A frontend subtracts a path as a big rectangle plus the path, even-odd (Canvas 2D has no
-      // clip-out), which counts overlapping contours wrong. Simplified, a path has none, and its
-      // even-odd and winding areas are the same.
+    if ("difference".equals(op)) {
+      // A frontend subtracts a path as a big rectangle plus the path (Canvas 2D has no clip-out):
+      // even-odd, which counts a winding path's overlapping contours wrong, or wound by nesting
+      // (Remote Compose), which counts an even-odd path's crossing contours wrong. Simplified, a
+      // path has neither, and its even-odd and winding areas are the same.
       JSONObject simple = DisplayLists.path(simplified(path));
       if (simple != null) svg = simple;
     }
     op("clipPath", svg, op);
   }
 
-  /** [path]'s inside as non-overlapping contours, its fill not inverse. */
+  /** [path]'s inside, by its own fill rule, as non-overlapping contours, its fill not inverse. */
   private static Path simplified(Path path) {
-    Path winding = new Path(path);
-    winding.setFillType(Path.FillType.WINDING);
+    Path inside = new Path(path);
+    boolean evenOdd =
+        path.getFillType() == Path.FillType.EVEN_ODD
+            || path.getFillType() == Path.FillType.INVERSE_EVEN_ODD;
+    inside.setFillType(evenOdd ? Path.FillType.EVEN_ODD : Path.FillType.WINDING);
     Path simple = new Path();
-    return simple.op(winding, winding, Path.Op.UNION) ? simple : winding;
+    return simple.op(inside, inside, Path.Op.UNION) ? simple : inside;
   }
 
   @SuppressWarnings("deprecation")
@@ -1025,6 +1029,16 @@ public final class DisplayListCanvas extends Canvas {
       return;
     }
     record.run();
+  }
+
+  /**
+   * A draw that does not go through this canvas's draw methods, recorded as its pixels: [pixels]
+   * drawn onto a canvas with this one's matrix and clip. For what hands the canvas's native pointer
+   * straight to native code, as {@code VectorDrawable.draw} does, which would otherwise draw into
+   * the bitmap that only keeps this canvas's state.
+   */
+  public void drawPixels(Consumer<Canvas> pixels) {
+    raster(pixels);
   }
 
   /** The call drawn here as pixels, the size of its clip bounds in device space. */
