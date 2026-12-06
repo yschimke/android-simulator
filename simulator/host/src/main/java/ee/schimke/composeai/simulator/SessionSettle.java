@@ -32,6 +32,7 @@ final class SessionSettle {
           "info",
           "hierarchy",
           "screenshot",
+          "displayList",
           "plugins",
           "version",
           "ping",

@@ -108,6 +108,26 @@ A lone app launches as a device then (`launchTopology`), named `phone` as a plai
 that launch one simulator directly (`--android-test` shards) take no world. The flag is opt-in
 while the world serves one service: without it a launch is as before.
 
+## Cost
+
+`./gradlew :simulator-core:worldBenchmark` (`WorldBenchmark`, left out of `robolectricTest`) times
+`PowerManager.getCurrentThermalStatus()` answered by the shadow in the app's JVM, then by the world
+over a loopback bus, and a status the world sets reaching the app's listener. `-Pbenchmark.calls`,
+`-Pbenchmark.warmup` and `-Pbenchmark.callbacks` change the counts. On a 4-core 2.1 GHz Xeon
+container, Java 17, SDK 34 (two runs agree within about 10%):
+
+| Path | Calls | Median µs | p90 µs | p99 µs | Mean µs |
+|---|---:|---:|---:|---:|---:|
+| in-process (shadow) | 10000 | 0.2 | 0.6 | 0.7 | 0.3 |
+| world (binder-wire/1) | 10000 | 134 | 180 | 290 | 140 |
+| world callback (set → listener) | 500 | 146 | 342 | 3886 | 358 |
+
+A world call costs about 130 µs, roughly 500 times the in-process path, and a device's own binder
+call is in the tens of µs. That is cheap for state an app reads now and then (thermal status,
+notifications, alarms) and too dear for a call made every frame, which should stay in the app's JVM.
+Most of it is the JSON frame and its two loopback hops through the hub. The callback's tail is the
+main looper being idled while it waits.
+
 ## Next
 
 - **Earlier install.** `Session` installs the world's services once the app joins the bus; the
