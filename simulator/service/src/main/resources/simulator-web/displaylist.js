@@ -120,14 +120,16 @@
         const style = paint.s || 'fill';
         const color = paint.c ?? 0xff000000;
         const alpha = ((color >>> 24) & 255) / 255;
-        // A translucent fill-and-stroke covers its shape once, as Android draws it: opaque into a
-        // layer of its own, composited with the paint's alpha.
-        const once = style === 'fillStroke' && alpha < 1;
+        // A fill-and-stroke covers its shape once, as Android draws it: its coverage goes opaque
+        // into a layer of its own, a gradient fills that coverage, and the layer is composited
+        // with the paint's alpha. Drawn twice, a translucent overlap would darken.
+        const once = style === 'fillStroke' && (alpha < 1 || !!paint.shader);
         const target = once ? new OffscreenCanvas(width, height).getContext('2d') : current;
         if (once) target.setTransform(current.getTransform());
         // A gradient takes the paint's alpha alone, as Android draws it.
         const shaded = paint.shader ? gradient(target, paint.shader) : null;
-        const paintColor = shaded || argb(once ? (color | 0xff000000) : color);
+        const paintColor = once && shaded ? '#000' : shaded || argb(once ? color | 0xff000000 : color);
+        const restoreAlpha = target.globalAlpha;
         target.globalAlpha = shaded && !once ? alpha : 1;
         if (style !== 'stroke') {
           target.fillStyle = paintColor;
@@ -142,7 +144,13 @@
           target.miterLimit = paint.miter ?? 4;
           stroke(target);
         }
+        target.globalAlpha = restoreAlpha;
         if (once) {
+          if (shaded) {
+            target.globalCompositeOperation = 'source-in';
+            target.fillStyle = shaded;
+            target.fillRect(-HUGE, -HUGE, 2 * HUGE, 2 * HUGE);
+          }
           current.save();
           current.setTransform(1, 0, 0, 1, 0, 0);
           current.globalAlpha = alpha;
@@ -246,7 +254,8 @@
           case 'paint':
             if (op[1].shader) {
               // The whole clip through the gradient, in the space it was recorded in.
-              apply(op[1], (c) => c.fillRect(-HUGE, -HUGE, 2 * HUGE, 2 * HUGE), () => {});
+              // drawPaint fills whatever the paint's style.
+              apply({ ...op[1], s: 'fill' }, (c) => c.fillRect(-HUGE, -HUGE, 2 * HUGE, 2 * HUGE), () => {});
             } else {
               fillScreen(op[1].c ?? 0xff000000);
             }
