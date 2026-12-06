@@ -259,6 +259,8 @@ final class DeviceDisplay {
     if (after.screenWidthDp != width || after.screenHeightDp != height) {
       noHinge();
       rotation = 0;
+      // A new display: the rotation from before an automatic turn no longer applies.
+      rotatedFrom = null;
       folds.set(Foldables.NONE, null, 0f);
     } else if (!Float.isNaN(hingeAngle)) {
       // Same screens, maybe a new density: the hinge's state again, so its pixels follow.
@@ -303,6 +305,8 @@ final class DeviceDisplay {
     DisplayGeometry.Preset p = DisplayGeometry.preset(name);
     // Presets are given in their natural orientation; a device starts upright.
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     // The preset's own fold: a zero-width one, whatever hinge or axis was set before.
     // A foldable's fold runs top to bottom upright, whatever an earlier posture turned it to.
     boolean upright = !Foldables.NONE.equals(p.posture) || DisplayGeometry.foldable(p.name);
@@ -647,6 +651,8 @@ final class DeviceDisplay {
   void overrideSize(int widthPx, int heightPx, int dpi) {
     noHinge();
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     folds.set(Foldables.NONE, null, null);
     resize(widthPx * 160 / dpi, heightPx * 160 / dpi, dpi + "dpi");
   }
@@ -654,6 +660,8 @@ final class DeviceDisplay {
   /** {@code wm size reset}: back to the launch's display, its preset and fold included. */
   void reset(String launchQualifiers) {
     rotation = 0;
+    // A new display: the rotation from before an automatic turn no longer applies.
+    rotatedFrom = null;
     String launchPreset = System.getProperty(DisplayGeometry.DEVICE_PROPERTY);
     if (launchPreset != null) {
       device(launchPreset, null);
