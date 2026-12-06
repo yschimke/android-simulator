@@ -46,7 +46,7 @@ is recorded twice.
 | `arc` | `l t r b start sweep useCenter`, paint |
 | `line` | `x0 y0 x1 y1`, paint |
 | `path` | `{"d": SVG path data, "fill": "winding" or "evenOdd", "inverse"?}`, paint |
-| `text` | string, `x y` (baseline), text paint, `ltr` or `rtl` |
+| `text` | string, `x y` (baseline), text paint, and for a run `ltr` or `rtl`: a run is laid out in that direction in the order given; text without one is laid out bidirectionally, as `drawText` does |
 | `image` | image id, source rect or null, destination rect, paint or null |
 | `raster` | `x y w h`, PNG, optional `erase`: a draw the format can't describe, as device pixels under the current clip; an `erase` raster is a mask whose alpha clears what is beneath it |
 

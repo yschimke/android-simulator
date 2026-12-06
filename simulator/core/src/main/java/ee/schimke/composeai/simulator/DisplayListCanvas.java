@@ -473,7 +473,16 @@ public final class DisplayListCanvas extends Canvas {
       float left, float top, float right, float bottom, float rx, float ry, Paint paint) {
     shape(
         paint,
-        p -> op("rrect", left, top, right, bottom, rx, ry, p),
+        p ->
+            op(
+                "rrect",
+                Math.min(left, right),
+                Math.min(top, bottom),
+                Math.max(left, right),
+                Math.max(top, bottom),
+                rx,
+                ry,
+                p),
         c -> c.drawRoundRect(left, top, right, bottom, rx, ry, paint));
   }
 
@@ -498,12 +507,21 @@ public final class DisplayListCanvas extends Canvas {
   public void drawOval(float left, float top, float right, float bottom, Paint paint) {
     shape(
         paint,
-        p -> op("oval", left, top, right, bottom, p),
+        p ->
+            op(
+                "oval",
+                Math.min(left, right),
+                Math.min(top, bottom),
+                Math.max(left, right),
+                Math.max(top, bottom),
+                p),
         c -> c.drawOval(left, top, right, bottom, paint));
   }
 
   @Override
   public void drawCircle(float cx, float cy, float radius, Paint paint) {
+    // A negative radius draws nothing.
+    if (radius < 0) return;
     shape(
         paint,
         p -> op("oval", cx - radius, cy - radius, cx + radius, cy + radius, p),
@@ -522,7 +540,17 @@ public final class DisplayListCanvas extends Canvas {
       boolean useCenter, Paint paint) {
     shape(
         paint,
-        p -> op("arc", left, top, right, bottom, startAngle, sweepAngle, useCenter, p),
+        p ->
+            op(
+                "arc",
+                Math.min(left, right),
+                Math.min(top, bottom),
+                Math.max(left, right),
+                Math.max(top, bottom),
+                startAngle,
+                sweepAngle,
+                useCenter,
+                p),
         c -> c.drawArc(left, top, right, bottom, startAngle, sweepAngle, useCenter, paint));
   }
 
@@ -591,17 +619,17 @@ public final class DisplayListCanvas extends Canvas {
 
   @Override
   public void drawText(char[] text, int index, int count, float x, float y, Paint paint) {
-    text(new String(text, index, count), x, y, false, paint, c -> c.drawText(text, index, count, x, y, paint));
+    text(new String(text, index, count), x, y, null, paint, c -> c.drawText(text, index, count, x, y, paint));
   }
 
   @Override
   public void drawText(String text, float x, float y, Paint paint) {
-    text(text, x, y, false, paint, c -> c.drawText(text, x, y, paint));
+    text(text, x, y, null, paint, c -> c.drawText(text, x, y, paint));
   }
 
   @Override
   public void drawText(String text, int start, int end, float x, float y, Paint paint) {
-    text(text.substring(start, end), x, y, false, paint, c -> c.drawText(text, start, end, x, y, paint));
+    text(text.substring(start, end), x, y, null, paint, c -> c.drawText(text, start, end, x, y, paint));
   }
 
   @Override
@@ -610,7 +638,7 @@ public final class DisplayListCanvas extends Canvas {
         text.subSequence(start, end).toString(),
         x,
         y,
-        false,
+        null,
         paint,
         c -> c.drawText(text, start, end, x, y, paint));
   }
@@ -629,7 +657,7 @@ public final class DisplayListCanvas extends Canvas {
         new String(text, index, count),
         x,
         y,
-        isRtl,
+        isRtl ? "rtl" : "ltr",
         paint,
         c -> c.drawTextRun(text, index, count, contextIndex, contextCount, x, y, isRtl, paint));
   }
@@ -647,7 +675,7 @@ public final class DisplayListCanvas extends Canvas {
         text.subSequence(start, end).toString(),
         x,
         y,
-        isRtl,
+        isRtl ? "rtl" : "ltr",
         paint,
         c -> c.drawTextRun(text, start, end, contextStart, contextEnd, x, y, isRtl, paint));
   }
@@ -692,8 +720,12 @@ public final class DisplayListCanvas extends Canvas {
                 glyphIds, glyphIdOffset, positions, positionOffset, glyphCount, font, paint));
   }
 
+  /**
+   * Text: [direction] is a run's ({@code ltr} or {@code rtl}), laid out in that direction in the
+   * order given; null for plain text, laid out bidirectionally as {@code drawText} lays it out.
+   */
   private void text(
-      String text, float x, float y, boolean rtl, Paint paint, Consumer<Canvas> pixels) {
+      String text, float x, float y, String direction, Paint paint, Consumer<Canvas> pixels) {
     JSONObject p = DisplayLists.paint(paint, true);
     if (p == null) {
       raster(pixels);
@@ -701,8 +733,8 @@ public final class DisplayListCanvas extends Canvas {
     }
     draw(
         () -> {
-          if (rtl) {
-            op("text", text, x, y, p, "rtl");
+          if (direction != null) {
+            op("text", text, x, y, p, direction);
           } else {
             op("text", text, x, y, p);
           }
@@ -816,7 +848,11 @@ public final class DisplayListCanvas extends Canvas {
 
   private void image(Bitmap bitmap, Rect src, RectF dst, Paint paint, Consumer<Canvas> pixels) {
     JSONObject p = paint == null ? new JSONObject() : DisplayLists.paint(paint, false);
-    if (p == null || bitmap.isRecycled() || bitmap.getConfig() == Bitmap.Config.HARDWARE) {
+    // An alpha-only bitmap is a mask of the paint's color, which an image op does not carry.
+    if (p == null
+        || bitmap.isRecycled()
+        || bitmap.getConfig() == Bitmap.Config.HARDWARE
+        || bitmap.getConfig() == Bitmap.Config.ALPHA_8) {
       raster(pixels);
       return;
     }

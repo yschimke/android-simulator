@@ -18,6 +18,11 @@
     return `rgba(${(v >>> 16) & 255},${(v >>> 8) & 255},${v & 255},${((v >>> 24) & 255) / 255})`;
   }
 
+  // [l, t, r, b] sorted, as Android draws inverted bounds.
+  function sorted(l, t, r, b) {
+    return [Math.min(l, r), Math.min(t, b), Math.max(l, r), Math.max(t, b)];
+  }
+
   async function decode(png) {
     const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
     return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
@@ -191,19 +196,22 @@
             break;
           }
           case 'rrect': {
+            const [l, t, r, b] = sorted(op[1], op[2], op[3], op[4]);
             const p = new Path2D();
-            p.roundRect(op[1], op[2], op[3] - op[1], op[4] - op[2], [{ x: op[5], y: op[6] }]);
+            p.roundRect(l, t, r - l, b - t, [{ x: Math.max(0, op[5]), y: Math.max(0, op[6]) }]);
             shape(p, op[7]);
             break;
           }
           case 'oval': {
+            const [l, t, r, b] = sorted(op[1], op[2], op[3], op[4]);
             const p = new Path2D();
-            p.ellipse((op[1] + op[3]) / 2, (op[2] + op[4]) / 2, (op[3] - op[1]) / 2, (op[4] - op[2]) / 2, 0, 0, 2 * Math.PI);
+            p.ellipse((l + r) / 2, (t + b) / 2, (r - l) / 2, (b - t) / 2, 0, 0, 2 * Math.PI);
             shape(p, op[5]);
             break;
           }
           case 'arc': {
-            const [, l, t, r, b, start, sweep, useCenter, paint] = op;
+            const [start, sweep, useCenter, paint] = op.slice(5);
+            const [l, t, r, b] = sorted(op[1], op[2], op[3], op[4]);
             const cx = (l + r) / 2;
             const cy = (t + b) / 2;
             const p = new Path2D();
@@ -230,8 +238,12 @@
             shape(new Path2D(op[1].d), op[2], op[1].fill === 'evenOdd' ? 'evenodd' : 'nonzero');
             break;
           case 'text': {
-            const [, string, x, y, paint] = op;
-            const rtl = op[5] === 'rtl';
+            const [, plain, x, y, paint, run] = op;
+            // A run is laid out in its direction in the order given: overridden, so the browser's
+            // bidi does not reorder it. Plain text is laid out bidirectionally, in the direction of
+            // its first strong character, as Android's drawText lays it out.
+            const rtl = run ? run === 'rtl' : firstStrongRtl(plain);
+            const string = run ? (rtl ? '\u202e' : '\u202d') + plain + '\u202c' : plain;
             apply(
               paint,
               (c) => text(c, string, x, y, paint, rtl, scale, 'fill'),
@@ -277,6 +289,15 @@
       }
       ctx.restore();
     }
+  }
+
+  /** Whether [string]'s first strongly directional character is right-to-left. */
+  function firstStrongRtl(string) {
+    for (const ch of string) {
+      if (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]|[\u{10800}-\u{10fff}]|[\u{1e800}-\u{1efff}]/u.test(ch)) return true;
+      if (/\p{L}/u.test(ch)) return false;
+    }
+    return false;
   }
 
   /**

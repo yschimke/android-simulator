@@ -47,10 +47,11 @@ import org.json.JSONObject;
  *   <li>{@code color argb [mode]} ({@code clear}, {@code src}), {@code paint paint}, {@code rect l t
  *       r b paint}, {@code rrect l t r b rx ry paint}, {@code oval l t r b paint}, {@code arc l t r b
  *       start sweep useCenter paint}, {@code line x0 y0 x1 y1 paint}, {@code path path paint};
- *   <li>{@code text string x y paint ["rtl"]}: the frontend shapes and draws it with its own fonts;
+ *   <li>{@code text string x y paint ["ltr"|"rtl"]}: the frontend shapes and draws it with its own
+ *       fonts, a run in its direction and order, text without one bidirectionally;
  *   <li>{@code image id src|null dst paint}: an image from the frame's (or an earlier frame's)
  *       {@code images};
- *   <li>{@code raster x y w h png}: a draw the format cannot describe, as its pixels, placed in
+ *   <li>{@code raster x y w h png ["erase"]}: a draw the format cannot describe, as its pixels, placed in
  *       device space (at identity) under the current clip.
  * </ul>
  *
@@ -433,9 +434,15 @@ public final class DisplayLists {
           {
             String text = op.getString(1);
             Paint paint = paintOf(op.getJSONObject(4));
-            boolean rtl = "rtl".equals(op.optString(5));
-            canvas.drawTextRun(
-                text, 0, text.length(), 0, text.length(), f(op, 2), f(op, 3), rtl, paint);
+            String direction = op.optString(5, null);
+            if (direction == null) {
+              // Plain text: laid out bidirectionally.
+              canvas.drawText(text, f(op, 2), f(op, 3), paint);
+            } else {
+              canvas.drawTextRun(
+                  text, 0, text.length(), 0, text.length(), f(op, 2), f(op, 3),
+                  "rtl".equals(direction), paint);
+            }
             break;
           }
         case "image":

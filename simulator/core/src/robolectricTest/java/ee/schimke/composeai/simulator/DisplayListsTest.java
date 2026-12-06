@@ -264,6 +264,64 @@ public class DisplayListsTest {
     }
   }
 
+  /** Plain text is laid out bidirectionally, as {@code drawText} does; a run keeps its order. */
+  @Test
+  public void plainTextKeepsItsBidiLayout() throws Exception {
+    Paint paint = new Paint();
+    paint.setTextSize(30);
+    String mixed = "abc \u05d0\u05d1\u05d2 12!";
+    int plain = roundTrip(300, 50, canvas -> canvas.drawText(mixed, 10, 40, paint));
+    assertTrue("plain " + plain, plain < 20);
+    int run =
+        roundTrip(
+            300,
+            50,
+            canvas ->
+                canvas.drawTextRun(mixed, 0, mixed.length(), 0, mixed.length(), 10, 40, false, paint));
+    assertTrue("run " + run, run < 20);
+  }
+
+  /** An alpha-only bitmap is a mask of its paint's color. */
+  @Test
+  public void anAlphaMaskIsDrawnInItsPaintsColor() throws Exception {
+    Bitmap mask = Bitmap.createBitmap(40, 40, Bitmap.Config.ALPHA_8);
+    new Canvas(mask).drawCircle(20, 20, 15, new Paint());
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    int differing =
+        roundTrip(
+            60,
+            60,
+            canvas -> {
+              canvas.drawColor(Color.WHITE);
+              canvas.drawBitmap(mask, 10, 10, paint);
+            });
+    assertTrue("" + differing, differing < 20);
+  }
+
+  /**
+   * Inverted bounds are drawn sorted, as Android draws them, and a negative radius draws nothing:
+   * a frontend is not sent geometry it cannot build.
+   */
+  @Test
+  public void invertedBoundsAreSortedAndANegativeCircleIsNothing() throws Exception {
+    Paint paint = new Paint();
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.drawOval(90, 80, 10, 20, paint);
+    canvas.drawArc(90, 80, 10, 20, 0, 90, true, paint);
+    canvas.drawRoundRect(90, 80, 10, 20, 5, 5, paint);
+    canvas.drawCircle(50, 50, -40, paint);
+    JSONArray ops = canvas.ops();
+    assertEquals(ops.toString(), 3, ops.length());
+    for (int i = 0; i < ops.length(); i++) {
+      JSONArray op = ops.getJSONArray(i);
+      float[] bounds = {
+        (float) op.getDouble(1), (float) op.getDouble(2), (float) op.getDouble(3), (float) op.getDouble(4)
+      };
+      assertTrue(op.toString(), java.util.Arrays.equals(new float[] {10, 20, 90, 80}, bounds));
+    }
+  }
+
   /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
   @Test
   @Config(sdk = 33)
