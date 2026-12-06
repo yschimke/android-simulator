@@ -695,6 +695,7 @@ public final class ApkClassConverter {
     static ClassInfo classInfo(BaseDexFileReader reader, Set<String> platformClasses) {
       Map<String, String> superOf = new HashMap<>();
       Map<String, Set<String>> existingInits = new HashMap<>();
+      Set<String> interfaces = new HashSet<>();
       ClassLoader host = ApkClassConverter.class.getClassLoader();
       DexFileNode headers =
           new DexFileNode() {
@@ -708,6 +709,7 @@ public final class ApkClassConverter {
               if (kept) {
                 superOf.put(className, superClass);
                 existingInits.put(className, inits);
+                if ((access & Opcodes.ACC_INTERFACE) != 0) interfaces.add(className);
               }
               DexClassNode node =
                   new DexClassNode(access, className, superClass, interfaceNames) {
@@ -734,7 +736,7 @@ public final class ApkClassConverter {
               | DexFileReader.SKIP_CODE
               | DexFileReader.SKIP_DEBUG
               | DexFileReader.SKIP_FIELD_CONSTANT);
-      return new ClassInfo(collectClzInfo(headers), superOf, existingInits);
+      return new ClassInfo(collectClzInfo(headers), superOf, existingInits, interfaces);
     }
 
     /**
@@ -820,15 +822,19 @@ public final class ApkClassConverter {
       final Map<String, Clz> classes;
       final Map<String, String> superOf;
       final Map<String, Set<String>> existingInits;
+      /** The APK's interfaces: no constructor is resolved through or synthesized on one. */
+      final Set<String> interfaces;
       final int baseVoidPad;
 
       ClassInfo(
           Map<String, Clz> classes,
           Map<String, String> superOf,
-          Map<String, Set<String>> existingInits) {
+          Map<String, Set<String>> existingInits,
+          Set<String> interfaces) {
         this.classes = classes;
         this.superOf = superOf;
         this.existingInits = existingInits;
+        this.interfaces = interfaces;
         int maxTrailing = 0;
         for (Set<String> inits : existingInits.values()) {
           for (String desc : inits) maxTrailing = Math.max(maxTrailing, trailingMarkers(desc));
@@ -880,7 +886,8 @@ public final class ApkClassConverter {
         String cur = fromDesc;
         Set<String> visited = new HashSet<>();
         while (cur != null && !cur.equals(targetAncestorDesc) && visited.add(cur)) {
-          if (!superOf.containsKey(cur)) return false;
+          // A forwarding <init> would be synthesized here, and an interface cannot have one.
+          if (!superOf.containsKey(cur) || interfaces.contains(cur)) return false;
           cur = superOf.get(cur);
         }
         return targetAncestorDesc.equals(cur);
@@ -898,6 +905,9 @@ public final class ApkClassConverter {
         String cur = owner;
         Set<String> visited = new HashSet<>();
         while (cur != null && visited.add(cur)) {
+          // A class built against a library whose superclass became an interface (Fresco's
+          // CloseableImage): the call is left as it is, and fails as on ART if it ever runs.
+          if (interfaces.contains(cur)) return owner;
           Set<String> inits = existingInits.get(cur);
           if (inits == null || inits.contains(initDesc)) return cur;
           cur = superOf.get(cur);

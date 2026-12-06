@@ -1352,6 +1352,40 @@ public class ApkClassConverterTest {
   }
 
   @Test
+  public void aSuperclassThatBecameAnInterfaceGetsNoConstructor() throws Exception {
+    Path platform = emptyJar();
+    // Status's APK: a class built against an older Fresco extends CloseableImage, an abstract
+    // class then and an interface now, and its constructor still calls CloseableImage.<init>()V.
+    // Resolving that call up the chain bridged it through the interface, which then had an
+    // <init> (ClassFormatError: Interface cannot have a method named <init>).
+    String was =
+        """
+        .class public interface abstract Lapp/Was;
+        .super Ljava/lang/Object;
+        .method public abstract size()I
+        .end method
+        """;
+    String stale =
+        """
+        .class public Lapp/Stale;
+        .super Lapp/Was;
+        .method public constructor <init>()V
+          .registers 1
+          invoke-direct {p0}, Lapp/Was;-><init>()V
+          return-void
+        .end method
+        """;
+    Path apk = apk("interface-super.apk", was, stale);
+    Path jar = temp.getRoot().toPath().resolve("interface-super.jar");
+    ApkClassConverter.convert(apk, jar, platform, null);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {jar.toUri().toURL()}, null)) {
+      Class<?> loaded = loader.loadClass("app.Was");
+      assertTrue(loaded.isInterface());
+      assertEquals(0, loaded.getDeclaredConstructors().length);
+    }
+  }
+
+  @Test
   public void aReusedCallerFollowsAConstructorThatWasDeletedOrAdded() throws Exception {
     Path platform = emptyJar();
     // Caller's smali never changes, but where its `Gone.<init>()V` goes does: to Gone's own while
