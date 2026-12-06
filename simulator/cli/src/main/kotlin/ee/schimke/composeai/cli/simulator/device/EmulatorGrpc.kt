@@ -175,7 +175,7 @@ internal class EmulatorGrpc(
   }
 
   /** Called when an external transport (e.g. `adb emu fold`) changes the device's posture. */
-  fun notifyPosture(postureName: String) {
+  fun notifyPosture(postureName: String, hingeAngle: Float? = null) {
     val value = postureValueOf(postureName)
     synchronized(streamStateLock) {
       currentPosture = value
@@ -186,7 +186,7 @@ internal class EmulatorGrpc(
         PhysicalModelValue.PhysicalType.POSTURE,
         listOf(value.number.toFloat()),
       )
-      defaultHingeAngleFor(value)?.let { broadcastHingeAngle(it) }
+      (hingeAngle ?: defaultHingeAngleFor(value))?.let { broadcastHingeAngle(it) }
     }
   }
 

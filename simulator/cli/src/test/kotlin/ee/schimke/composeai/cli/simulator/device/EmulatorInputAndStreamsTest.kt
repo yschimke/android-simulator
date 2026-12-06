@@ -426,7 +426,7 @@ class EmulatorInputAndStreamsTest {
 
         val postureEvents = CopyOnWriteArrayList<PhysicalModelValue>()
         val postureInitial = CountDownLatch(1)
-        val postureUpdates = CountDownLatch(3)
+        val postureUpdates = CountDownLatch(4)
         physCtx.run {
           asyncStub.streamPhysicalModel(
             PhysicalModelValue.newBuilder()
@@ -448,7 +448,7 @@ class EmulatorInputAndStreamsTest {
 
         val hingeEvents = CopyOnWriteArrayList<PhysicalModelValue>()
         val hingeInitial = CountDownLatch(1)
-        val hingeUpdates = CountDownLatch(3)
+        val hingeUpdates = CountDownLatch(4)
         physCtx.run {
           asyncStub.streamPhysicalModel(
             PhysicalModelValue.newBuilder()
@@ -488,6 +488,7 @@ class EmulatorInputAndStreamsTest {
         stub.setPosture(
           Posture.newBuilder().setValue(Posture.PostureValue.POSTURE_HALF_OPENED).build(),
         )
+        grpc.notifyPosture("half-opened", hingeAngle = 120f)
         grpc.notifyPosture("closed")
 
         assertTrue(lightUpdates.await(5, TimeUnit.SECONDS))
@@ -499,11 +500,12 @@ class EmulatorInputAndStreamsTest {
           listOf(
             Posture.PostureValue.POSTURE_OPENED.number.toFloat(),
             Posture.PostureValue.POSTURE_HALF_OPENED.number.toFloat(),
+            Posture.PostureValue.POSTURE_HALF_OPENED.number.toFloat(),
             Posture.PostureValue.POSTURE_CLOSED.number.toFloat(),
           ),
           postureEvents.map { it.value.dataList.first() },
         )
-        assertEquals(listOf(180f, 90f, 0f), hingeEvents.map { it.value.dataList.first() })
+        assertEquals(listOf(180f, 90f, 120f, 0f), hingeEvents.map { it.value.dataList.first() })
       } finally {
         sensorCtx.cancel(null)
         physCtx.cancel(null)

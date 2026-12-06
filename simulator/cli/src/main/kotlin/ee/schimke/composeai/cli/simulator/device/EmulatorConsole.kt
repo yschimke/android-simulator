@@ -36,6 +36,9 @@ internal class EmulatorConsole(
   private val avdPath: String,
   private val discoveryPath: () -> String?,
   private val onPostureChanged: (String) -> Unit = {},
+  private val onHingeAngleChanged: (String, Float) -> Unit = { posture, _ ->
+    onPostureChanged(posture)
+  },
 ) : AutoCloseable {
 
   private val server = ServerSocket(device.config.consolePort, 10, InetAddress.getLoopbackAddress())
@@ -437,7 +440,7 @@ internal class EmulatorConsole(
                 angle < 150.0 -> "half-opened"
                 else -> "flat"
               }
-            onPostureChanged(derived)
+            onHingeAngleChanged(derived, angle.toFloat())
           }
           "rotation" -> {
             val z = values.getOrNull(2) ?: values[0]
