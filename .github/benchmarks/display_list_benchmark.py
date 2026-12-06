@@ -18,6 +18,11 @@ is quiet:
 - in Chromium (Playwright, through `display_list_draw.js`): `prepare` (decoding the frame's images
   and rasters) and `draw` at 1x and 2x, against decoding the screenshot and drawing it scaled.
 
+With `--rc` (experimental), each scene's frame and steady-state frame are also written as Remote
+Compose documents (`:simulator-displaylist-rc`, their images as URLs): their sizes, and in Chromium
+(`display_list_rc_draw.js`) rc-players' TypeScript player loading and drawing the frame's document,
+and how many of its pixels differ from displaylist.js and from the screenshot.
+
 Prints a markdown table per measure, and writes them with the raw numbers to `--out`.
 """
 
@@ -154,6 +159,46 @@ def browser(rows: list[dict], out: Path, runs: int) -> None:
         row.update(timing)
 
 
+def remote_compose(rows: list[dict], runs: int) -> None:
+    """Adds each row's Remote Compose document sizes and Chromium timings (experimental)."""
+    gradle = [str(ROOT / "gradlew"), "-q", "-p", str(ROOT)]
+    subprocess.run([*gradle, ":simulator-service:stageRcPlayer"], check=True)
+    jobs = []
+    for row in rows:
+        frame = Path(row["frame"])
+        steady = frame.with_name(frame.name.replace(".displaylist.json", ".steady.displaylist.json"))
+        out = frame.with_name(frame.name.replace(".displaylist.json", ".rc"))
+        args = f"{out} /images/ {frame} {steady}"
+        subprocess.run(
+            [*gradle, ":simulator-displaylist-rc:displayListRc", f"--args={args}"], check=True
+        )
+        images = sum(f.stat().st_size for f in (out / "images").iterdir())
+        row.update(
+            {
+                "rcBytes": (out / "0.rc").stat().st_size,
+                "rcSteadyBytes": (out / "1.rc").stat().st_size,
+                "rcImageBytes": images,
+            }
+        )
+        jobs.append(
+            {"doc": str(out / "0.rc"), "images": str(out / "images"), "frame": row["frame"],
+             "png": row["png"]}
+        )
+    jobs_path = Path(rows[0]["frame"]).parents[1] / "rc-jobs.json"
+    jobs_path.write_text(json.dumps(jobs))
+    bundle = ROOT / "simulator/service/build/generated/rc-player/rc-player/bundle.js"
+    renderer = ROOT / "simulator/service/src/main/resources/simulator-web/displaylist.js"
+    result = subprocess.run(
+        ["node", str(Path(__file__).with_name("display_list_rc_draw.js")), str(bundle),
+         str(renderer), str(jobs_path), str(runs)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for row, timing in zip(rows, json.loads(result.stdout)):
+        row.update(timing)
+
+
 def kib(n: float) -> str:
     return f"{n / 1024:,.1f}"
 
@@ -188,6 +233,21 @@ def tables(rows: list[dict]) -> str:
                 f" {r['drawMs2']:.1f} | {r['pngDecodeMs']:.1f} | {r['pngDrawMs1']:.1f} |"
                 f" {r['pngDrawMs2']:.1f} |"
             )
+    if rows and "rcBytes" in rows[0]:
+        lines += [
+            "",
+            "| Scene | RC KiB | RC steady KiB | RC images KiB | Load cold ms | Load ms | Draw ms |"
+            " RC vs displaylist.js | RC vs screenshot | displaylist.js vs screenshot |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for r in rows:
+            lines.append(
+                f"| {r['app']}/{r['scene']} | {kib(r['rcBytes'])} | {kib(r['rcSteadyBytes'])} |"
+                f" {kib(r['rcImageBytes'])} | {r.get('rcLoadColdMs', 0):.1f} |"
+                f" {r.get('rcLoadMs', 0):.1f} | {r.get('rcDrawMs', 0):.1f} |"
+                f" {r.get('rcVsDisplayListPct', 0):.2f}% | {r.get('rcVsScreenshotPct', 0):.2f}% |"
+                f" {r.get('displayListVsScreenshotPct', 0):.2f}% |"
+            )
     return "\n".join(lines)
 
 
@@ -199,6 +259,7 @@ def main() -> int:
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--out", default="build/display-list-benchmark")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--rc", action="store_true", help="also Remote Compose documents (experimental)")
     args = ap.parse_args()
     out = Path(args.out).absolute()
     out.mkdir(parents=True, exist_ok=True)
@@ -208,6 +269,8 @@ def main() -> int:
         rows += measure_app(name, str(Path(apk).absolute()), args, out)
     if not args.no_browser:
         browser(rows, out, max(args.runs, 10))
+    if args.rc and rows:
+        remote_compose(rows, max(args.runs, 10))
     (out / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
     table = tables(rows)
     (out / "results.md").write_text(table + "\n")

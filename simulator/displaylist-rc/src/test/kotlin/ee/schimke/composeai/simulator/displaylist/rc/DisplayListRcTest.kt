@@ -1,0 +1,115 @@
+package ee.schimke.composeai.simulator.displaylist.rc
+
+import java.util.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+
+class DisplayListRcTest {
+  private val png1 = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))
+  private val png2 = Base64.getEncoder().encodeToString(byteArrayOf(4, 5, 6))
+
+  private fun frame(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
+
+  @Test
+  fun anImageIsAddressedByItsContent() {
+    val images = DisplayListImages("/i/")
+    images.take(
+      frame(
+        """{"images":{"1":{"png":"$png1","width":2,"height":3},"2":{"png":"$png1","width":2,"height":3}}}""",
+      ),
+    )
+    val one = assertNotNull(images.image("1"))
+    assertEquals(one.url, images.image("2")?.url)
+    assertEquals(2, one.width)
+    assertTrue(one.url.startsWith("/i/") && one.url.endsWith(".png"))
+    val sha = one.url.removePrefix("/i/").removeSuffix(".png")
+    assertEquals(3, images.png(sha)?.size)
+  }
+
+  @Test
+  fun aDroppedImageGoesFromTheNextFrame() {
+    val images = DisplayListImages("/i/", orphans = 0)
+    images.take(frame("""{"images":{"1":{"png":"$png1"}},"dropped":[1]}"""))
+    // Dropped by the frame that drew it last: still there for that frame.
+    val url = assertNotNull(images.image("1")).url
+    images.take(frame("""{"images":{"2":{"png":"$png2"}}}"""))
+    assertNull(images.image("1"))
+    assertNull(images.png(url.removePrefix("/i/").removeSuffix(".png")))
+    assertNotNull(images.image("2"))
+  }
+
+  @Test
+  fun aFrameIsADocument() {
+    val images = DisplayListImages("/i/")
+    val f =
+      frame(
+        """{"format":"displaylist/1","width":100,"height":80,"images":{"1":{"png":"$png1","width":4,"height":4}},
+        "ops":[["matrix",0.5,0.866,-0.866,0.5,10,20],["save"],["clipRect",0,0,50,50,"difference"],
+        ["rect",0,0,40,30,{"c":-16776961,"shader":{"t":"sweep","p":[20,15,1.0],"colors":[-65536,16711680]}}],
+        ["restore"],["text","Hello",5,40,{"c":-16777216,"size":12,"align":"center","scaleX":1.2}],
+        ["path",{"d":"M0 0L10 0Q10 10 0 10Z"},{"c":-16777216,"s":"stroke"}],
+        ["image",1,null,[0,0,4,4],null],["raster",1,2,4,4,1,"erase"],["unknown",1]]}""",
+      )
+    images.take(f)
+    val document = DisplayListRc(images::image).document(f)
+    assertTrue(document.size > 100)
+    // The image is a URL, never its bytes.
+    val url = images.image("1")!!.url
+    assertTrue(String(document, Charsets.ISO_8859_1).contains(url))
+  }
+
+  @Test
+  fun aMatrixIsTheDifferenceFromTheCurrentOne() {
+    val m = Affine(0.5, 0.866, -0.866, 0.5, 10.0, 20.0)
+    val back = m.inverse()!! * m
+    assertTrue(back.isIdentity())
+    assertNotEquals(Affine.IDENTITY, m)
+  }
+
+  @Test
+  fun aPathKeepsItsSegments() {
+    val path = Path.parse("M0 0L10 0Q10 10 0 10C-5 10 -5 0 0 0ZM20 20L30 30")
+    assertEquals(2, path.subpaths.size)
+    assertEquals(3, path.subpaths[0].segments.size)
+    assertTrue(path.subpaths[0].closed)
+    // Verb, start point, its own points: M(3) L(5) Q(7) C(9) Z(1), M(3) L(5).
+    assertEquals(3 + 5 + 7 + 9 + 1 + 3 + 5, path.floats().size)
+  }
+
+  @Test
+  fun outsideAPathWindsAgainstTheBounds() {
+    for (d in listOf("M0 0L10 0L10 10L0 10Z", "M0 0L0 10L10 10L10 0Z")) {
+      val outside = Path.outside(Path.parse(d))
+      val (bounds, hole) = outside.subpaths
+      assertTrue((bounds.area() > 0) != (hole.area() > 0), d)
+    }
+  }
+
+  @Test
+  fun aSweepsStartTurnsItsStops() {
+    val g =
+      Gradient.of(
+        frame("""{"t":"sweep","p":[0,0,${Math.PI / 2}],"colors":[-65536,-16776961]}"""),
+      )!!
+    assertEquals(0f, g.stops.first())
+    assertEquals(1f, g.stops.last())
+    // Red, at the old start, is now a quarter turn on.
+    assertEquals(0.25f, g.stops[g.colors.indexOf(-65536)], 1e-6f)
+  }
+
+  @Test
+  fun aFadeIsBlendedPremultiplied() {
+    val g = Gradient.of(frame("""{"t":"linear","p":[0,0,1,0],"colors":[-1,0]}"""))!!
+    assertEquals(Gradient.STEPS + 1, g.colors.size)
+    // White fading to transparent black stays white as it fades.
+    val mid = g.colors[Gradient.STEPS / 2]
+    assertEquals(0xffffff, mid and 0xffffff)
+  }
+}

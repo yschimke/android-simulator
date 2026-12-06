@@ -1,0 +1,27 @@
+package ee.schimke.composeai.simulator.displaylist.rc
+
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+
+/**
+ * Turns displaylist/1 frames, in order, into Remote Compose documents: `<frame>.json …` →
+ * `<out>/<n>.rc`, and their images as `<out>/images/<sha-256>.png`, named in the documents as
+ * `<prefix><sha-256>.png`.
+ *
+ *     Main <out> <prefix> <frame.json>…
+ */
+fun main(args: Array<String>) {
+  require(args.size >= 3) { "usage: <out> <prefix> <frame.json>…" }
+  val out = File(args[0]).apply { mkdirs() }
+  val imagesDir = File(out, "images").apply { mkdirs() }
+  val images = DisplayListImages(args[1])
+  val rc = DisplayListRc(images::image)
+  args.drop(2).forEachIndexed { n, path ->
+    val frame = Json.parseToJsonElement(File(path).readText()).jsonObject
+    images.take(frame)
+    File(out, "$n.rc").writeBytes(rc.document(frame))
+  }
+  // Every image still named, for a player to fetch.
+  images.all().forEach { (sha, png) -> File(imagesDir, "$sha.png").writeBytes(png) }
+}

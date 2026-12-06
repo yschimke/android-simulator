@@ -598,6 +598,75 @@
     s.wait.hidden = true;
   }
 
+  // Experimental (`?render=rc`): a device's own screen drawn by the Remote Compose player from
+  // the service's document of it (`displayList.rc`), not shown as the frame's picture. A frame
+  // still says when the screen changed; each change fetches one document, the latest wins. The
+  // documents' images are URLs, which the player does not fetch yet (rc-players 4.5.2 reads every
+  // bitmap as inline bytes): its paint context is taught to, keeping each image the page has seen.
+  const renderRc = new URLSearchParams(location.search).get('render') === 'rc';
+  const rcImages = new Map();
+  function rcTeach(player) {
+    const proto = Object.getPrototypeOf(player.paintContext);
+    if (proto.rcUrlBitmaps) return false;
+    const load = proto.loadBitmap;
+    proto.loadBitmap = function (id, encoding, type, w, h, bytes) {
+      if (encoding !== 1) return load.call(this, id, encoding, type, w, h, bytes);
+      if (this.bitmapPromises.has(id)) return;
+      const url = new TextDecoder().decode(bytes);
+      let image = rcImages.get(url);
+      if (!image) {
+        image = new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = url;
+        });
+        rcImages.set(url, image);
+        if (rcImages.size > 512) rcImages.delete(rcImages.keys().next().value);
+      }
+      this.bitmapPromises.set(id, image.then((img) => { if (img) this.bitmapCache.set(id, img); }));
+    };
+    proto.rcUrlBitmaps = true;
+    return true;
+  }
+  function rcFrame(s, device, w, h) {
+    const rc = s.rc || (s.rc = { busy: false, again: false });
+    if (rc.busy) { rc.again = true; return; }
+    rc.busy = true;
+    rcDraw(s, rc, device, w, h).catch((e) => log('render=rc: ' + (e && e.message || e))).finally(() => {
+      rc.busy = false;
+      if (rc.again) { rc.again = false; rcFrame(s, device, w, h); }
+    });
+  }
+  async function rcDraw(s, rc, device, w, h) {
+    const RC = await loadRcPlayer();
+    const r = await fetch(session.statusPath + '/displayList.rc?device=' + encodeURIComponent(device), {
+      headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const bytes = await r.arrayBuffer();
+    if (!rc.canvas) {
+      rc.canvas = document.createElement('canvas');
+      rc.player = new RC.RcdPlayer(rc.canvas);
+      rc.player.pause();
+      rc.player.setDensity(1);
+    }
+    const width = w || s.w, height = h || s.h;
+    if (width && height && (rc.canvas.width !== width || rc.canvas.height !== height)) {
+      rc.canvas.width = width; rc.canvas.height = height;
+    }
+    await rc.player.loadFromArrayBuffer(bytes);
+    // The first document loaded before the player knew URLs: once more.
+    if (rcTeach(rc.player)) await rc.player.loadFromArrayBuffer(bytes);
+    await rc.player.fontsReady();
+    rc.player.repaint();
+    if (s.canvas) {
+      if (s.canvas.isConnected) paintFrame(s, rc.canvas, rc.canvas.width, rc.canvas.height);
+    } else {
+      s.img.src = rc.canvas.toDataURL('image/png');
+      s.wait.hidden = true;
+    }
+  }
+
   function onBinaryFrame(buf) {
     if (!utf8 || buf.byteLength < 2) return;
     const metaLen = new DataView(buf).getUint16(0);
@@ -610,6 +679,7 @@
     }
     const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
+    if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
       if (s.canvas && s.canvas.isConnected) paintFrame(s, bmp, m.widthPx, m.heightPx, m.seq);
@@ -702,6 +772,7 @@
       }
       case 'frame': {
         const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
+        if (renderRc && m.display == null) { ackFrame(m.seq); rcFrame(s, m.device, m.widthPx, m.heightPx); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();

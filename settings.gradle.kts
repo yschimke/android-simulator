@@ -167,6 +167,10 @@ include(":simulator-controls-previews")
 
 project(":simulator-controls-previews").projectDir = file("simulator/controls-previews")
 
+include(":simulator-displaylist-rc")
+
+project(":simulator-displaylist-rc").projectDir = file("simulator/displaylist-rc")
+
 include(":simulator-controls-rc")
 
 project(":simulator-controls-rc").projectDir = file("simulator/controls-rc")

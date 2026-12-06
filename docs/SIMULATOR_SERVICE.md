@@ -191,6 +191,11 @@ An app's config may name where its APKs come from, instead of an upload:
   `swipe_up`, `swipe_down`, `tap`), a viewer command, rather than scrolling or typing.
 - `POST …/commands` (header `X-Simulator-Session-Secret`): one command, answered — the agent's route.
 - `GET …/screenshot?device=watch`: the current PNG.
+- Experimental: `GET …/displayList.rc?device=watch` (the session's secret): the screen as a Remote
+  Compose document, its images URLs under `…/displayList/{device}/{token}/{sha-256}.png`. The
+  viewer page with `?render=rc` draws each device's own screen from these documents with the Remote
+  Compose player, rather than showing the frames' pictures
+  ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)).
 
 In place of `mode`, a start may name each device with its display and API level, and whether it
 starts now:

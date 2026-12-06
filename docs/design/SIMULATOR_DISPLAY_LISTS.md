@@ -175,3 +175,81 @@ What it says:
   space, and the draws under it are rastered through it until it is restored away.
 - **Frontend.** The next step is a `displayList` stream on the service's websocket, so the web device
   view redraws frames at its own scale, with screenshots as the fallback.
+
+## Experimental: Remote Compose
+
+A frame can also be a [Remote Compose](https://developer.android.com/jetpack/androidx/releases/compose-remote)
+document, so any Remote Compose player can draw what the app drew: the web page's TypeScript
+player (rc-players), the Compose Multiplatform one, or Android's own.
+`:simulator-displaylist-rc` writes each displaylist/1 frame as a document with androidx's creation
+API (`remote-creation-core`, at the version the wear simulator plays). Each operation becomes the
+Remote Compose operation that draws the same:
+
+- **Shapes, paths, clips, text and bitmaps** map one to one (`DrawRect`, `DrawRoundRect`,
+  `DrawOval`, `DrawArc`/`DrawSector`, `DrawLine`, `PathData` with `DrawPath`, `ClipRect`,
+  `ClipPath`, `DrawTextRun`/`DrawTextAnchored`, `DrawBitmap`/`DrawBitmapScaled`). A paint is a
+  `PaintBundle`, and only what changes from one draw to the next is written.
+- **The matrix.** displaylist/1 sets it absolutely and Remote Compose only concatenates, so the
+  writer tracks each save level's matrix and writes the difference as a translation, rotation,
+  scale and skew. A `raster` and a `color` (device pixels) are drawn under the matrix's inverse.
+- **A difference clip** is a clip to an enormous rectangle with the path inside it, wound the other
+  way, under the nonzero rule.
+- **Gradients** are blended premultiplied in steps, as `displaylist.js` does. A sweep's start angle
+  turns its stops, since Remote Compose's sweep starts at 0. A radial gradient from a circle inside
+  its end circle, both on one center, starts its stops at the inner circle.
+- **Images are URLs**, never bytes: `BitmapData` in its URL encoding, addressed by the image's
+  SHA-256 (`DisplayListImages`). A document names the images earlier frames sent rather than
+  carrying them, the same pixels always have the same address, and a player's HTTP cache keeps
+  them. There is no `dropped` to follow: a player keeps what its cache keeps.
+
+The service serves it for the web page's experimental `?render=rc`
+(`SimulatorRemoteDisplay`). `GET …/sessions/{id}/displayList.rc?device=` is the device's screen as
+a document, and its images are at `…/sessions/{id}/displayList/{device}/{token}/{sha-256}.png`
+(immutable, by a token that grants only them). The service is the frames' one reader: it keeps each
+image the device sends once, and asks for the whole frame again (`reset`) when a frame names an
+image it never had. With `?render=rc`, the page draws each device's own screen with the TypeScript
+player whenever a frame says the screen changed, instead of showing the frame's picture. The frames
+still flow, as the signal.
+
+rc-players 4.5.2 reads every bitmap as inline bytes, URL ones included. The page teaches its paint
+context URLs and keeps each image it has seen across documents, as the player should.
+
+### Cost and fidelity
+
+`display_list_benchmark.py --rc` writes each scene's frame and steady-state frame as documents and,
+through `display_list_rc_draw.js`, times the TypeScript player loading and drawing the frame's
+document in Chromium. It also counts the pixels that differ by more than 16 levels from
+`displaylist.js` drawing the same frame, and from the screenshot. The same frames as the tables
+above, at 1× (density 1):
+
+| Scene | RC KiB | RC steady KiB | RC images KiB | Load cold ms | Load ms | Draw ms | RC vs displaylist.js | RC vs screenshot | displaylist.js vs screenshot |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| sysui/app | 2.4 | 2.4 | 2.3 | 37.9 | 2.1 | 1.2 | 0.00% | 2.44% | 2.44% |
+| sysui/shade | 8.0 | 8.0 | 5.9 | 19.9 | 1.9 | 1.5 | 0.00% | 3.39% | 3.39% |
+| sysui/home | 1.4 | 1.4 | 5.7 | 8.2 | 0.7 | 3.0 | 0.01% | 0.15% | 0.16% |
+| sysui/drawer | 2.1 | 2.1 | 8.2 | 6.4 | 0.5 | 2.9 | 0.03% | 0.42% | 0.44% |
+| wearsysui/launch | 0.5 | 0.5 | 0.0 | 1.9 | 0.2 | 0.1 | 0.00% | 25.39% | 25.39% |
+| adaptive/launch | 5.0 | 5.0 | 0.0 | 7.0 | 1.2 | 1.4 | 4.83% | 5.43% | 4.90% |
+
+What it says:
+- **The same pixels as `displaylist.js`** on five of six scenes (under 0.05% differ). The sixth,
+  the adaptive app, differs by Compose's letter spacing: Remote Compose's canvas text has no letter
+  spacing (its `PaintBundle` carries typeface, weight and italic, but not spacing, as of
+  1.0.0-alpha25; only a laid-out text component's `TextStyle` has it, and rc-players 4.5.2 ignores
+  it there too). The watch's 25% is its round mask, which the screenshot has and both drawings lack.
+- **Documents are a third to a half the size of displaylist/1's JSON**: binary, and with images as
+  URLs. Because images are URLs, a steady frame is the same size as the first. The images are fetched
+  once, as PNGs, and then come from the cache.
+- **Loading is the cost**: the first load fetches and decodes the images (2–38 ms), and later loads
+  take 0.2–3 ms. A draw is 0.1–3 ms, under `displaylist.js`'s 1–8 ms, since the player keeps no
+  layer canvases.
+
+Open items:
+- **Scale.** The documents are in the display's pixels, and the player scales a document by its
+  density. At density 2 it stretches one unevenly, so the page draws at 1×, as the screenshots are.
+  Next: write the header's density behavior so a player scales the document to a HiDPI canvas.
+- **Player gaps (rc-players 4.5.2)**: URL bitmaps (taught by the page for now), a path's fill
+  rule, two-point conical gradients, letter spacing, and a fill-and-stroke drawn twice. Text
+  decorations (underline, strike-through, fake bold) are not written yet.
+- **A `saveLayer`** is a save whose alpha multiplies its draws until the restore. That differs from
+  a layer where the draws overlap.

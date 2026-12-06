@@ -252,6 +252,12 @@ class SimulatorSessions(
      * its own.
      */
     internal val viewDisplay = ConcurrentHashMap<SimulatorDevice, Int>()
+    /**
+     * Each device's screen as Remote Compose documents (experimental): [SimulatorRemoteDisplay].
+     */
+    internal val remoteDisplays = ConcurrentHashMap<SimulatorDevice, SimulatorRemoteDisplay>()
+    /** Grants reading [remoteDisplays]' images, which a player fetches without the secret. */
+    internal val remoteImageToken: String = token(16)
     /** A hibernated session's top activity and its saved state, per device. */
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
     /** A handed-over session's display settings, applied once as it first boots. */
@@ -2009,6 +2015,7 @@ class SimulatorSessions(
         "hierarchy",
         "nodeAt",
         "wait",
+        "displayList",
       )
     private const val SCREENSHOT_TIMEOUT_MILLIS = 30_000L
     /** How long after a fresh boot goes live its startup screen is taken: past a splash. */
