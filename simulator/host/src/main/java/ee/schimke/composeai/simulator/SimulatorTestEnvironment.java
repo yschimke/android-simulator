@@ -143,7 +143,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       shadow.setSystemFeature(PackageManager.FEATURE_TELEVISION, true);
     }
     if (type == Configuration.UI_MODE_TYPE_CAR || FormFactor.current() == FormFactor.CAR) {
-      shadow.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
+      CarSystemServices.install(app);
     }
     if (FormFactor.current() == FormFactor.XR) {
       shadow.setSystemFeature("android.software.xr.api.spatial", true);
