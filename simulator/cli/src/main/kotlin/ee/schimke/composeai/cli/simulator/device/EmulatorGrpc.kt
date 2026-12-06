@@ -1226,9 +1226,7 @@ internal class EmulatorGrpc(
     val list = reply?.get("displays") as? JsonArray
     if (list != null && list.isNotEmpty()) {
       val objects = list.mapNotNull { it as? JsonObject }
-      device.displayIds.retainSimulatorIds(
-        objects.mapNotNull { it["id"]?.jsonPrimitive?.intOrNull }.toSet(),
-      )
+      device.displayIds.reconcile(objects.mapNotNull { it["id"]?.jsonPrimitive?.intOrNull })
       val builder = DisplayConfigurations.newBuilder().setMaxDisplays(4).setUserConfigurable(3)
       for (obj in objects) {
         val simId = obj["id"]?.jsonPrimitive?.intOrNull ?: 0

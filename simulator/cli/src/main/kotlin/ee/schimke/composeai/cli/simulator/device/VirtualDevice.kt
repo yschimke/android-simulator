@@ -356,6 +356,8 @@ internal class VirtualDevice(
     private val clientToSim = LinkedHashMap<Int, Int>()
     private val simToClient = LinkedHashMap<Int, Int>()
 
+    @Synchronized fun hasClientId(clientId: Int): Boolean = clientId == 0 || clientId in clientToSim
+
     @Synchronized
     fun toSimulatorId(clientId: Int): Int {
       if (clientId == 0) return 0
@@ -368,9 +370,12 @@ internal class VirtualDevice(
       simToClient[simId]?.let {
         return it
       }
-      if (simId !in clientToSim) return simId
+      if (simId !in clientToSim) {
+        bind(simId, simId)
+        return simId
+      }
       var candidate = 1
-      while (candidate in clientToSim || candidate in simToClient) candidate++
+      while (candidate in clientToSim) candidate++
       bind(candidate, simId)
       return candidate
     }
@@ -391,12 +396,32 @@ internal class VirtualDevice(
       return simId
     }
 
+    /**
+     * Reconciles mappings against the live simulator displays: drops removed displays, reserves
+     * identity IDs for unmapped displays whose ID is free, then allocates free fallback IDs for any
+     * remaining unmapped displays whose simulator ID collides with an existing client ID.
+     */
     @Synchronized
-    fun retainSimulatorIds(liveSimIds: Set<Int>) {
-      val stale = simToClient.keys.filter { it !in liveSimIds }
+    fun reconcile(liveSimIds: Collection<Int>) {
+      val liveSet = liveSimIds.toSet()
+      val stale = simToClient.keys.filter { it !in liveSet }
       for (simId in stale) {
         val clientId = simToClient.remove(simId)
         if (clientId != null) clientToSim.remove(clientId)
+      }
+      val unmapped = liveSimIds.filter { it != 0 && it !in simToClient }
+      val colliding = mutableListOf<Int>()
+      for (simId in unmapped) {
+        if (simId !in clientToSim) {
+          bind(simId, simId)
+        } else {
+          colliding += simId
+        }
+      }
+      for (simId in colliding) {
+        var candidate = 1
+        while (candidate in clientToSim) candidate++
+        bind(candidate, simId)
       }
     }
 
