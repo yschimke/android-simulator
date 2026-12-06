@@ -83,9 +83,10 @@ class Commands:
         **args: Any,
     ) -> Any:
         """`wait`: lets the app run; with `"until":"still"`, until the screen (`display`'s, else the
-        default display's) has stopped changing for `quietMs` (400), sampled once per quiet period
-        (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the
-        simulator's virtual clock) and `wallMs` (real time)
+        default display's) has stopped changing for `quietMs` (400), sampled at once and then once
+        per quiet period (two equal frames prove it, so a screen already at rest answers after one
+        quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's
+        virtual clock) and `wallMs` (real time)
           ms: or `settleMs`
         """
         return self._send(
