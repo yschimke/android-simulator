@@ -770,9 +770,12 @@ public final class Displays {
       ShadowView shadow = Shadow.extract(root.view);
       ReflectionHelpers.callInstanceMethod(
           shadow, "setDrawingTime", ClassParameter.from(long.class, SystemClock.uptimeMillis()));
+      // Each window in a layer of its own, as capture draws it into a bitmap of its own: a clear
+      // in one window clears that window, not the ones beneath it.
       int saved = canvas.save();
       canvas.translate(root.location.x, root.location.y);
       canvas.clipRect(0, 0, root.view.getWidth(), root.view.getHeight());
+      canvas.saveLayer(0, 0, root.view.getWidth(), root.view.getHeight(), null);
       root.view.draw(canvas);
       canvas.restoreToCount(saved);
       SimulatorShadowSurfaceView.drawFrames(

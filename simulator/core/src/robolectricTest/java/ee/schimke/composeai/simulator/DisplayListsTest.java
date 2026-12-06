@@ -226,6 +226,49 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aTextRunShapedWithItsNeighborsIsPixels() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 50, new DisplayLists.Images());
+    Paint paint = new Paint();
+    paint.setTextSize(20);
+    String word = "\u0645\u0631\u062d\u0628\u0627";
+    canvas.drawTextRun(word, 0, word.length(), 0, word.length(), 10, 30, true, paint);
+    canvas.drawTextRun(word, 1, 3, 0, word.length(), 10, 30, true, paint);
+    assertEquals(1, canvas.rasters());
+    assertTrue(hasText(new JSONObject().put("ops", canvas.ops()), word));
+  }
+
+  @Test
+  public void aWindowClearingItselfLeavesTheWindowBeneath() throws Exception {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    View red = new View(activity);
+    red.setBackgroundColor(Color.RED);
+    activity.setContentView(red);
+    android.app.Dialog dialog = new android.app.Dialog(activity);
+    dialog.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+    dialog.setContentView(
+        new View(activity) {
+          @Override
+          protected void onDraw(Canvas canvas) {
+            canvas.drawColor(Color.BLUE);
+            canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+          }
+        },
+        new ViewGroup.LayoutParams(100, 100));
+    dialog.show();
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+
+    JSONObject frame = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+    int width = frame.getInt("width");
+    int height = frame.getInt("height");
+    Bitmap replayed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    // Robolectric puts the dialog at the top left, its content below its title (0..100, 46..146):
+    // its cleared pixels show the activity's red beneath.
+    assertEquals(Color.RED, replayed.getPixel(50, 96));
+  }
+
+  @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     ImageView image = new ImageView(activity);

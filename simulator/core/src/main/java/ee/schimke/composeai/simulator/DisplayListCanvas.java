@@ -594,6 +594,12 @@ public final class DisplayListCanvas extends Canvas {
   public void drawTextRun(
       char[] text, int index, int count, int contextIndex, int contextCount, float x, float y,
       boolean isRtl, Paint paint) {
+    if (contextIndex < index || contextIndex + contextCount > index + count) {
+      // Shaped with characters outside the run (an Arabic word split by color): the frontend would
+      // shape the run alone, so it crosses as pixels.
+      raster(c -> c.drawTextRun(text, index, count, contextIndex, contextCount, x, y, isRtl, paint));
+      return;
+    }
     text(
         new String(text, index, count),
         x,
@@ -607,6 +613,11 @@ public final class DisplayListCanvas extends Canvas {
   public void drawTextRun(
       CharSequence text, int start, int end, int contextStart, int contextEnd, float x, float y,
       boolean isRtl, Paint paint) {
+    if (contextStart < start || contextEnd > end) {
+      // As above: a run shaped with its neighbors is pixels.
+      raster(c -> c.drawTextRun(text, start, end, contextStart, contextEnd, x, y, isRtl, paint));
+      return;
+    }
     text(
         text.subSequence(start, end).toString(),
         x,
