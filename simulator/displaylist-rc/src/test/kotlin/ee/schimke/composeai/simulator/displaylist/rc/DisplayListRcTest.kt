@@ -51,7 +51,7 @@ class DisplayListRcTest {
     val f =
       frame(
         """{"format":"displaylist/1","width":100,"height":80,"images":{"1":{"png":"$png1","width":4,"height":4}},
-        "ops":[["matrix",0.5,0.866,-0.866,0.5,10,20],["save"],["clipRect",0,0,50,50,"difference"],
+        "ops":[["color",-1],["color",0,"clear"],["matrix",0.5,0.866,-0.866,0.5,10,20],["save"],["clipRect",0,0,50,50,"difference"],
         ["rect",0,0,40,30,{"c":-16776961,"shader":{"t":"sweep","p":[20,15,1.0],"colors":[-65536,16711680]}}],
         ["restore"],["text","Hello",5,40,{"c":-16777216,"size":12,"align":"center","scaleX":1.2}],
         ["path",{"d":"M0 0L10 0Q10 10 0 10Z"},{"c":-16777216,"s":"stroke"}],

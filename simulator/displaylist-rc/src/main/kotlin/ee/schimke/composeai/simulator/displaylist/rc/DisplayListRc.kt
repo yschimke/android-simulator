@@ -106,7 +106,8 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
         "color" -> {
           val color = op.int(1)
           val blend =
-            when (op.str(2)) {
+            // drawColor's own mode, source-over, is left out.
+            when ((op.getOrNull(2) as? JsonPrimitive)?.content) {
               "clear" -> BLEND_CLEAR
               "src" -> BLEND_SRC
               else -> BLEND_SRC_OVER

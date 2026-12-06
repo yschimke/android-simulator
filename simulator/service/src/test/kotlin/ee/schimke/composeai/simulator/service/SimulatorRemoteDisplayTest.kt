@@ -49,4 +49,33 @@ class SimulatorRemoteDisplayTest {
     assertNotNull(display.document(read))
     assertEquals(listOf(true, false, true, false), resets)
   }
+
+  /** Another display's frames are another stream: each switch asks anew, its images all sent. */
+  @Test
+  fun anotherDisplayResets() {
+    val a = png(1, 1, 1)
+    val b = png(2, 2, 2)
+    val display = SimulatorRemoteDisplay("/i/")
+    val resets = ArrayList<Boolean>()
+    val frames =
+      ArrayDeque(
+        listOf(
+          frame(1, 1, """"1":{"png":"$a","width":2,"height":2}"""),
+          // The view switched to display B, whose image 1 is other pixels.
+          frame(2, 5),
+          frame(3, 1, """"1":{"png":"$b","width":2,"height":2}"""),
+          // And back to A, whose image 1 it already sent before.
+          frame(1, 2),
+          frame(4, 1, """"1":{"png":"$a","width":2,"height":2}"""),
+        ),
+      )
+    val read = { reset: Boolean ->
+      resets += reset
+      frames.removeFirst()
+    }
+    repeat(3) { assertNotNull(display.document(read)) }
+    assertEquals(listOf(true, false, true, false, true), resets)
+    val sha = display.images.image("1")!!.url.removePrefix("/i/").removeSuffix(".png")
+    assertEquals(listOf<Byte>(1, 1, 1), display.images.png(sha)!!.toList())
+  }
 }
