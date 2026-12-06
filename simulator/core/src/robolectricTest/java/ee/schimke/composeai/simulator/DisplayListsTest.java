@@ -213,6 +213,57 @@ public class DisplayListsTest {
     assertTrue(recorded + " " + differing(winding, asRecorded), differing(winding, asRecorded) < 80);
   }
 
+  /** A clip made under perspective clips the draws under it, which are pixels, where it is. */
+  @Test
+  public void aClipUnderPerspectiveClipsWhereItIs() throws Exception {
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    android.graphics.Matrix perspective = new android.graphics.Matrix();
+    perspective.setPolyToPoly(
+        new float[] {0, 0, 50, 0, 50, 50, 0, 50}, 0,
+        new float[] {10, 10, 100, 0, 100, 100, 10, 60}, 0,
+        4);
+    int differing =
+        roundTrip(
+            110,
+            110,
+            canvas -> {
+              canvas.drawColor(Color.WHITE);
+              canvas.save();
+              canvas.concat(perspective);
+              canvas.clipRect(0, 0, 50, 50);
+              canvas.drawRect(-20, -20, 80, 80, paint);
+              canvas.restore();
+            });
+    // Android clips a rect without anti-aliasing and a path with it: the slanted edges differ.
+    assertTrue("" + differing, differing < 200);
+  }
+
+  /** Clearing under a path clip the platform cannot walk clears only what the path lets through. */
+  @Test
+  @Config(sdk = 33)
+  public void aClearUnderAPathClipClearsOnlyThere() throws Exception {
+    Path circle = new Path();
+    circle.addCircle(50, 50, 30, Path.Direction.CW);
+    for (android.graphics.PorterDuff.Mode mode :
+        new android.graphics.PorterDuff.Mode[] {
+          android.graphics.PorterDuff.Mode.CLEAR, android.graphics.PorterDuff.Mode.SRC
+        }) {
+      int differing =
+          roundTrip(
+              100,
+              100,
+              canvas -> {
+                canvas.drawColor(0xffc62828);
+                canvas.save();
+                canvas.clipOutPath(circle);
+                canvas.drawColor(0x802e7d32, mode);
+                canvas.restore();
+              });
+      assertTrue(mode + ": " + differing, differing < 40);
+    }
+  }
+
   /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
   @Test
   @Config(sdk = 33)
@@ -380,6 +431,25 @@ public class DisplayListsTest {
       }
     }
     return bitmap;
+  }
+
+  /** Pixels differing between [scene] drawn directly and drawn from its display list. */
+  private static int roundTrip(int width, int height, java.util.function.Consumer<Canvas> scene)
+      throws Exception {
+    Bitmap direct = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    scene.accept(new Canvas(direct));
+    DisplayListCanvas recorder = new DisplayListCanvas(width, height, new DisplayLists.Images());
+    scene.accept(recorder);
+    JSONObject frame =
+        new JSONObject()
+            .put("format", DisplayLists.FORMAT)
+            .put("width", width)
+            .put("height", height)
+            .put("images", new JSONObject())
+            .put("ops", recorder.ops());
+    Bitmap replayed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    return differing(direct, replayed);
   }
 
   /** Pixels whose channels differ by more than a little anti-aliasing would. */

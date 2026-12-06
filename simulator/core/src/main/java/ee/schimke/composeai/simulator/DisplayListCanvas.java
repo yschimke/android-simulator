@@ -314,21 +314,47 @@ public final class DisplayListCanvas extends Canvas {
   }
 
   private void clip(float left, float top, float right, float bottom, String op) {
-    syncMatrix();
+    if (!syncMatrix() && isClip(op)) {
+      unwalkable(rectPath(left, top, right, bottom), op);
+      return;
+    }
     op("clipRect", left, top, right, bottom, op);
   }
 
+  private static Path rectPath(float left, float top, float right, float bottom) {
+    Path path = new Path();
+    path.addRect(left, top, right, bottom, Path.Direction.CW);
+    return path;
+  }
+
+  private static boolean isClip(String op) {
+    return "intersect".equals(op) || "difference".equals(op);
+  }
+
+  /**
+   * Keeps [path] (in local space), clipped with [op], as a clip in device space that the draws
+   * under it are rastered through.
+   */
+  private void unwalkable(Path path, String op) {
+    Path device = new Path();
+    path.transform(getMatrix(), device);
+    unwalkable.add(new UnwalkableClip(device, "difference".equals(op), getSaveCount()));
+  }
+
   private void clipPath(Path path, String op) {
-    syncMatrix();
+    // Under perspective the clip is somewhere the recorded (affine) matrix cannot place it: the
+    // draws under it are pixels anyway, clipped by it in device space.
+    if (!syncMatrix() && isClip(op)) {
+      unwalkable(path, op);
+      return;
+    }
     JSONObject svg = DisplayLists.path(path);
     if (svg == null) {
       // A path this platform cannot walk (before API 34): draws under it become pixels, clipped by
       // the path itself, until it is restored away. An intersection with the path's inside also
       // records its bounds, which the frontend can clip to; one with an inverse path's outside, or
       // a difference, records nothing.
-      Path device = new Path();
-      path.transform(getMatrix(), device);
-      unwalkable.add(new UnwalkableClip(device, "difference".equals(op), getSaveCount()));
+      unwalkable(path, op);
       if ("intersect".equals(op) && !path.isInverseFillType()) {
         RectF bounds = new RectF();
         path.computeBounds(bounds, true);
@@ -382,8 +408,7 @@ public final class DisplayListCanvas extends Canvas {
     if (mode == PorterDuff.Mode.SRC_OVER) {
       drawColor(color);
     } else if (mode == PorterDuff.Mode.CLEAR || mode == PorterDuff.Mode.SRC) {
-      String name = mode == PorterDuff.Mode.CLEAR ? "clear" : "src";
-      draw(() -> op("color", mode == PorterDuff.Mode.CLEAR ? 0 : color, name), null);
+      composite(mode == PorterDuff.Mode.CLEAR ? 0 : color, mode == PorterDuff.Mode.CLEAR);
     } else {
       raster(c -> c.drawColor(color, mode));
     }
@@ -394,7 +419,7 @@ public final class DisplayListCanvas extends Canvas {
     if (mode == BlendMode.SRC_OVER) {
       drawColor(color);
     } else if (mode == BlendMode.CLEAR || mode == BlendMode.SRC) {
-      draw(() -> op("color", mode == BlendMode.CLEAR ? 0 : color, mode == BlendMode.CLEAR ? "clear" : "src"), null);
+      composite(mode == BlendMode.CLEAR ? 0 : color, mode == BlendMode.CLEAR);
     } else {
       raster(c -> c.drawColor(color, mode));
     }
@@ -809,6 +834,24 @@ public final class DisplayListCanvas extends Canvas {
   // -----------------------------------------------------------------------------------------------
   // Recording
 
+  /**
+   * The clip's pixels replaced with [color] (a {@code clear} when [clear]): an op, or under a clip
+   * only pixels can carry, those pixels erased and then [color] drawn into them. The matrix does
+   * not matter: the clip is filled whatever it is.
+   */
+  private void composite(int color, boolean clear) {
+    if (unwalkable.isEmpty()) {
+      drawn++;
+      op("color", color, clear ? "clear" : "src");
+      return;
+    }
+    raster(c -> c.drawColor(0xff000000), "erase");
+    if (!clear && android.graphics.Color.alpha(color) != 0) {
+      drawn--;
+      raster(c -> c.drawColor(color), null);
+    }
+  }
+
   /** A shape drawn with [paint]: as an op the frontend draws, or as pixels it cannot. */
   private void shape(Paint paint, Consumer<JSONObject> record, Consumer<Canvas> pixels) {
     JSONObject p = DisplayLists.paint(paint, false);
@@ -840,6 +883,14 @@ public final class DisplayListCanvas extends Canvas {
 
   /** The call drawn here as pixels, the size of its clip bounds in device space. */
   private void raster(Consumer<Canvas> pixels) {
+    raster(pixels, null);
+  }
+
+  /**
+   * [pixels] as a raster op; with [mode] {@code erase}, the pixels are a mask whose alpha erases
+   * what is beneath them.
+   */
+  private void raster(Consumer<Canvas> pixels, String mode) {
     drawn++;
     if (pixels == null) return;
     Rect local = new Rect();
@@ -863,13 +914,12 @@ public final class DisplayListCanvas extends Canvas {
     canvas.clipRect(local);
     pixels.accept(canvas);
     rasters++;
-    op(
-        "raster",
-        bounds.left,
-        bounds.top,
-        bounds.width(),
-        bounds.height(),
-        DisplayLists.png(pixelsBitmap));
+    String png = DisplayLists.png(pixelsBitmap);
+    if (mode == null) {
+      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), png);
+    } else {
+      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), png, mode);
+    }
     pixelsBitmap.recycle();
   }
 

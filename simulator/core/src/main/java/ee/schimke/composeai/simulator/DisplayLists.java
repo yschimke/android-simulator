@@ -462,7 +462,14 @@ public final class DisplayLists {
             Bitmap pixels = BitmapFactory.decodeByteArray(png, 0, png.length);
             canvas.save();
             canvas.setMatrix(base);
-            canvas.drawBitmap(pixels, f(op, 1), f(op, 2), null);
+            Paint erase = null;
+            if ("erase".equals(op.optString(6))) {
+              // A mask: its alpha erases what is beneath it.
+              erase = new Paint();
+              erase.setXfermode(
+                  new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT));
+            }
+            canvas.drawBitmap(pixels, f(op, 1), f(op, 2), erase);
             canvas.restore();
             break;
           }

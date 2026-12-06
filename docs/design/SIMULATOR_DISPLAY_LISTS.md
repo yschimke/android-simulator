@@ -48,7 +48,7 @@ is recorded twice.
 | `path` | `{"d": SVG path data, "fill": "winding" or "evenOdd", "inverse"?}`, paint |
 | `text` | string, `x y` (baseline), text paint, `ltr` or `rtl` |
 | `image` | image id, source rect or null, destination rect, paint or null |
-| `raster` | `x y w h`, PNG: a draw the format can't describe, as device pixels under the current clip |
+| `raster` | `x y w h`, PNG, optional `erase`: a draw the format can't describe, as device pixels under the current clip; an `erase` raster is a mask whose alpha clears what is beneath it |
 
 A paint is `{"c": ARGB, "s": "stroke"|"fillStroke" (fill when absent), "w", "cap", "join",
 "miter", "aa", "filter"}`. A text paint also carries `size`, `family`, `weight`, `italic`, `align`, `letterSpacing`,
@@ -84,6 +84,9 @@ of them were `rasters`.
   hasn't been measured yet.
 - **Paths** are read with `PathIterator`, which needs API 34 or later. On earlier levels a drawn path
   is a raster, and so is every draw under a path clip, clipped by the path itself, until the clip is
-  restored away.
+  restored away. A `clear` or `src` fill under such a clip is an `erase` raster of the clip, then
+  the color as a raster.
+- **Perspective.** A draw or clip under a perspective matrix is pixels: a clip is kept in device
+  space, and the draws under it are rastered through it until it is restored away.
 - **Frontend.** The next step is a `displayList` stream on the service's websocket, so the web device
   view redraws frames at its own scale, with screenshots as the fallback.

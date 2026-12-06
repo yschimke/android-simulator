@@ -207,12 +207,14 @@
             const cx = (l + r) / 2;
             const cy = (t + b) / 2;
             const p = new Path2D();
-            if (useCenter) p.moveTo(cx, cy);
-            const from = (start * Math.PI) / 180;
             const full = Math.abs(sweep) >= 360;
+            // A full sweep is the whole oval, without radii to its center.
+            const wedge = useCenter && !full;
+            if (wedge) p.moveTo(cx, cy);
+            const from = (start * Math.PI) / 180;
             const to = full ? from + 2 * Math.PI * Math.sign(sweep || 1) : ((start + sweep) * Math.PI) / 180;
             p.ellipse(cx, cy, (r - l) / 2, (b - t) / 2, 0, from, to, sweep < 0);
-            if (useCenter) p.closePath();
+            if (wedge) p.closePath();
             shape(p, paint);
             break;
           }
@@ -258,6 +260,8 @@
             current.save();
             current.setTransform(base);
             current.imageSmoothingEnabled = scale !== 1;
+            // An erase raster is a mask: its alpha clears what is beneath it.
+            if (op[6] === 'erase') current.globalCompositeOperation = 'destination-out';
             current.drawImage(bitmap, op[1], op[2]);
             current.restore();
             break;
