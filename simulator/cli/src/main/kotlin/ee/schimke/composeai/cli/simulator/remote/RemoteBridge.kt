@@ -626,9 +626,12 @@ internal class RemoteBridge(
     thread(name = "remote-handoff", isDaemon = true) {
       runCatching {
         val code = server.handoff(s, "stream").string("code")!!
-        val url =
-          "${server.baseUrl}/simulator/${java.net.URLEncoder.encode(s.appId, Charsets.UTF_8)}" +
-            "?attach=${java.net.URLEncoder.encode(code, Charsets.UTF_8)}"
+        fun enc(v: String) = java.net.URLEncoder.encode(v, Charsets.UTF_8)
+        // A PR build's session (`build:<id>`) has its viewer at /b/<id>, an app's at /simulator.
+        val page =
+          if (s.appId.startsWith("build:")) "/b/${enc(s.appId.removePrefix("build:"))}"
+          else "/simulator/${enc(s.appId)}"
+        val url = "${server.baseUrl}$page?attach=${enc(code)}"
         java.awt.Desktop.getDesktop().browse(java.net.URI(url))
         // The browser has it now: closing this window must not end it there.
         handedOff = true
