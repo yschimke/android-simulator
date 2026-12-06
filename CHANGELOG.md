@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.35.0](https://github.com/yschimke/android-simulator/compare/v0.34.0...v0.35.0) (2026-12-06)
+
+
+### Features
+
+* **mcp:** expose an app's App Functions as MCP tools when enabled ([#404](https://github.com/yschimke/android-simulator/issues/404)) ([7203f51](https://github.com/yschimke/android-simulator/commit/7203f5188c216aa65683b14248116142d4b02942))
+* **mcp:** make the simulator App screen-first, drawing what the agent does ([#418](https://github.com/yschimke/android-simulator/issues/418)) ([2014d2a](https://github.com/yschimke/android-simulator/commit/2014d2aceb5cbf6223ddc5b57e5138470a67965c))
+* **mcp:** offer built and recent APKs to launch from the simulator App's idle screen ([#413](https://github.com/yschimke/android-simulator/issues/413)) ([f32d5e2](https://github.com/yschimke/android-simulator/commit/f32d5e2a6ddf017a04ccee8985c63d0cf70a9004))
+* **simulator:** continue sessions between the web viewer and the desktop app ([#407](https://github.com/yschimke/android-simulator/issues/407)) ([7ba9b26](https://github.com/yschimke/android-simulator/commit/7ba9b26d54a619cc53a3129d7eeb6a8f73a0fa4b))
+* **simulator:** draw Java OpenGL ES on the host's EGL ([#406](https://github.com/yschimke/android-simulator/issues/406)) ([fa00754](https://github.com/yschimke/android-simulator/commit/fa007542da48ea0454f13b837e7e728f3797adf0))
+* **simulator:** reorganise the viewer and desktop UI around toolbars, menus and a side panel ([#403](https://github.com/yschimke/android-simulator/issues/403)) ([0f93aff](https://github.com/yschimke/android-simulator/commit/0f93affb046e6bb6c160a7e81b468acae5f32af3))
+* **simulator:** run libGDX and Arc games and other GL apps: host natives, R8 constructors, app C beside host builds ([#410](https://github.com/yschimke/android-simulator/issues/410)) ([715381e](https://github.com/yschimke/android-simulator/commit/715381e7c548bb46296dffae40c21bd1a61f50c8))
+* **simulator:** serve system services from a world process over the device bus ([#411](https://github.com/yschimke/android-simulator/issues/411)) ([0f44fe4](https://github.com/yschimke/android-simulator/commit/0f44fe4e262484ac1f21a4ed6db583aae67a4ac6))
+* **simulator:** turn a phone's display for an activity locked to landscape or portrait ([#416](https://github.com/yschimke/android-simulator/issues/416)) ([06e9647](https://github.com/yschimke/android-simulator/commit/06e9647dbfbdab6426b420aa1c08753c4f92de5e))
+* **web:** show AI glasses beside the phone, with their touchpad ([#417](https://github.com/yschimke/android-simulator/issues/417)) ([06656bd](https://github.com/yschimke/android-simulator/commit/06656bd7ba10142fb39a62c65b1dfd4f18feb044))
+
+
+### Bug Fixes
+
+* **ci:** deflake LNReader, the XR velocity test and build-logic's ktfmt resolve ([#412](https://github.com/yschimke/android-simulator/issues/412)) ([cc4d055](https://github.com/yschimke/android-simulator/commit/cc4d055b6547b7135065db1816e6ee35c73e3075))
+* **mcp:** avoid disabling toolbar on Live polls and reset device/screen state on session switch or stop ([#402](https://github.com/yschimke/android-simulator/issues/402)) ([63bc655](https://github.com/yschimke/android-simulator/commit/63bc655d8c09f7c0623d51ba77a1133f6be1533e))
+* **mcp:** keep other devices' App Function calls across a restart, and one null branch ([#408](https://github.com/yschimke/android-simulator/issues/408)) ([0f86d0f](https://github.com/yschimke/android-simulator/commit/0f86d0f27f5bac3b7a705163201a00f7507a91f9))
+* **mcp:** queue the menu's Back and Home behind typing ([#419](https://github.com/yschimke/android-simulator/issues/419)) ([34a9103](https://github.com/yschimke/android-simulator/commit/34a9103886f28d616a6c018730eae48e463349c6))
+
+
+### Performance Improvements
+
+* **simulator:** answer reads without a UI settle and wait less for stillness ([#414](https://github.com/yschimke/android-simulator/issues/414)) ([045526f](https://github.com/yschimke/android-simulator/commit/045526fca90fa201380eaddf32f4d5f9f0acd6f4))
+* **simulator:** convert dex in parallel and cache the system apps' bundles ([#415](https://github.com/yschimke/android-simulator/issues/415)) ([2ebe872](https://github.com/yschimke/android-simulator/commit/2ebe8723a587141c4c5dff5780ac9b85fbca7ecf))
+
 ## [0.34.0](https://github.com/yschimke/android-simulator/compare/v0.33.0...v0.34.0) (2026-12-06)
 
 
