@@ -140,6 +140,7 @@ public final class ee/schimke/composeai/simulator/launch/AppSimulatorLaunch {
 	public static final field Companion Lee/schimke/composeai/simulator/launch/AppSimulatorLaunch$Companion;
 	public static final field DEFAULT_MAX_PROCESSES I
 	public static final field DEFAULT_SDK I
+	public static final field MAX_SDK I
 	public static final field MAX_STARTS I
 	public static final field MIN_SDK I
 	public synthetic fun <init> (Ljava/util/Map;Ljava/lang/String;ZLjava/lang/String;ILjava/util/Map;Ljava/util/Map;ZZLjava/lang/String;ILjava/util/List;Ljava/io/File;)V

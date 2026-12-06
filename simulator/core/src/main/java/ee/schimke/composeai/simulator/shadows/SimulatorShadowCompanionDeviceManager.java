@@ -118,6 +118,53 @@ public class SimulatorShadowCompanionDeviceManager extends ShadowCompanionDevice
     sync();
   }
 
+  /** Android 16 (API 36): removes the Bluetooth bond for an associated companion device. */
+  @Implementation(minSdk = 36)
+  protected boolean removeBond(int associationId) {
+    sync();
+    String address = synced.get(associationId);
+    if (address == null) {
+      throw new IllegalArgumentException("Association id " + associationId + " not found");
+    }
+    BluetoothSim sim = BluetoothSim.current();
+    if (sim != null) {
+      return sim.removeBond(address);
+    }
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app == null) return false;
+    android.bluetooth.BluetoothManager bm =
+        app.getSystemService(android.bluetooth.BluetoothManager.class);
+    android.bluetooth.BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+    if (adapter == null) return false;
+    java.util.Set<android.bluetooth.BluetoothDevice> bonded = adapter.getBondedDevices();
+    if (bonded == null) return false;
+    android.bluetooth.BluetoothDevice match = null;
+    for (android.bluetooth.BluetoothDevice device : bonded) {
+      if (address.equalsIgnoreCase(device.getAddress())) {
+        match = device;
+        break;
+      }
+    }
+    if (match == null) return false;
+    int previous = match.getBondState();
+    org.robolectric.shadows.ShadowBluetoothDevice shadowDevice =
+        org.robolectric.shadow.api.Shadow.extract(match);
+    shadowDevice.setBondState(android.bluetooth.BluetoothDevice.BOND_NONE);
+    java.util.Set<android.bluetooth.BluetoothDevice> remaining = new java.util.HashSet<>(bonded);
+    remaining.remove(match);
+    org.robolectric.shadows.ShadowBluetoothAdapter shadowAdapter =
+        org.robolectric.shadow.api.Shadow.extract(adapter);
+    shadowAdapter.setBondedDevices(remaining);
+    app.sendBroadcast(
+        new android.content.Intent(android.bluetooth.BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            .putExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE, match)
+            .putExtra(android.bluetooth.BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, previous)
+            .putExtra(
+                android.bluetooth.BluetoothDevice.EXTRA_BOND_STATE,
+                android.bluetooth.BluetoothDevice.BOND_NONE));
+    return true;
+  }
+
   @Implementation
   @Override
   protected void associate(

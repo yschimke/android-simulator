@@ -319,6 +319,7 @@ final class PermissionModel {
                 || (requested.contains(COARSE) && !granted.contains(COARSE)));
     boolean sensorsIgnored =
         sdk >= 33
+            && targetSdk >= 33
             && requested.contains(BODY_SENSORS_BACKGROUND)
             && requested.contains(BODY_SENSORS)
             && !granted.contains(BODY_SENSORS);
@@ -348,6 +349,7 @@ final class PermissionModel {
         ignore(d, "ACCESS_BACKGROUND_LOCATION needs foreground location granted first");
       } else if (name.equals(BODY_SENSORS_BACKGROUND)
           && sdk >= 33
+          && targetSdk >= 33
           && !granted.contains(BODY_SENSORS)) {
         ignore(d, "BODY_SENSORS_BACKGROUND needs BODY_SENSORS granted first");
       } else if (name.equals(FINE)

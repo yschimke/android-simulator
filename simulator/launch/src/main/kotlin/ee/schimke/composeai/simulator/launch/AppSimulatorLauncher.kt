@@ -222,6 +222,9 @@ public data class AppSimulatorLaunch(
     /** The level `android-simulator` simulates when not told otherwise. */
     public const val DEFAULT_SDK: Int = 36
 
+    /** The highest API level the bundled Robolectric supports (Android 17, API 37). */
+    public const val MAX_SDK: Int = 37
+
     /** The modes [webview] takes, as `--webview`. */
     public val WEBVIEW_MODES: List<String> = listOf("chromium", "none")
 
@@ -474,13 +477,13 @@ public object AppSimulatorLauncher {
 
   /**
    * The API levels a launch on [host] can run, from [AppSimulatorLaunch.MIN_SDK] to
-   * [AppSimulatorLaunch.DEFAULT_SDK]: those whose `android-all` is in the provisioned directory or,
-   * for a sandboxed simulator (which cannot download one), in Robolectric's Maven repository. An
+   * [AppSimulatorLaunch.MAX_SDK]: those whose `android-all` is in the provisioned directory or, for
+   * a sandboxed simulator (which cannot download one), in Robolectric's Maven repository. An
    * unsandboxed simulator resolves any level through Maven. Always the default level, which a
    * launch that names none runs.
    */
   public fun availableSdks(host: AppSimulatorHost = AppSimulatorHost()): List<Int> {
-    val levels = (AppSimulatorLaunch.MIN_SDK..AppSimulatorLaunch.DEFAULT_SDK).toList()
+    val levels = (AppSimulatorLaunch.MIN_SDK..AppSimulatorLaunch.MAX_SDK).toList()
     val environment =
       resolveEnvironment(host = host).first ?: return listOf(AppSimulatorLaunch.DEFAULT_SDK)
     if (host.sandbox == null) return levels

@@ -66,4 +66,89 @@ public class SimulatorShadowActivity extends ShadowActivity {
     return ee.schimke.composeai.simulator.PendingIntentTokens.createPendingResult(
         realActivity, requestCode, data, flags);
   }
+
+  public static final String PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY =
+      "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY";
+
+  /**
+   * Android 16 (API 36) ignores fixed orientation restrictions on large screens ({@code sw>=600dp})
+   * for apps targeting API 36+, except for {@code CATEGORY_GAME} or (on targetSdk 36 only) when
+   * {@code PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true} is declared. Android 17 (API 37,
+   * targetSdk 37+) removes the opt-out.
+   */
+  @Implementation
+  @Override
+  protected void setRequestedOrientation(int requestedOrientation) {
+    if (isFixedOrientation(requestedOrientation) && shouldIgnoreOrientationRestriction(realActivity)) {
+      return;
+    }
+    super.setRequestedOrientation(requestedOrientation);
+  }
+
+  @Implementation
+  @Override
+  protected int getRequestedOrientation() {
+    int current = super.getRequestedOrientation();
+    if (isFixedOrientation(current) && shouldIgnoreOrientationRestriction(realActivity)) {
+      return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    }
+    return current;
+  }
+
+  public static boolean isFixedOrientation(int orientation) {
+    switch (orientation) {
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT:
+      case android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  public static boolean shouldIgnoreOrientation(
+      int sdk, int targetSdk, int smallestWidthDp, int appCategory, boolean optOutProperty) {
+    if (sdk < 36 || targetSdk < 36) return false;
+    if (smallestWidthDp < 600) return false;
+    if (appCategory == android.content.pm.ApplicationInfo.CATEGORY_GAME) return false;
+    // Temporary opt-out honored on targetSdk 36 (Android 16), ignored at targetSdk 37+ (Android 17).
+    if (targetSdk == 36 && optOutProperty) return false;
+    return true;
+  }
+
+  private static boolean shouldIgnoreOrientationRestriction(android.app.Activity activity) {
+    if (activity == null || android.os.Build.VERSION.SDK_INT < 36) return false;
+    android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+    int targetSdk =
+        app != null
+            ? ee.schimke.composeai.simulator.Permissions.targetSdk(app)
+            : activity.getApplicationInfo().targetSdkVersion;
+    int swDp = activity.getResources().getConfiguration().smallestScreenWidthDp;
+    int category = activity.getApplicationInfo().category;
+    boolean optOut = hasRestrictedResizabilityOptOut(activity);
+    return shouldIgnoreOrientation(android.os.Build.VERSION.SDK_INT, targetSdk, swDp, category, optOut);
+  }
+
+  private static boolean hasRestrictedResizabilityOptOut(android.app.Activity activity) {
+    android.content.pm.PackageManager pm = activity.getPackageManager();
+    try {
+      android.content.pm.PackageManager.Property prop =
+          pm.getProperty(PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY, activity.getComponentName());
+      if (prop != null && prop.isBoolean()) return prop.getBoolean();
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) {
+    }
+    try {
+      android.content.pm.PackageManager.Property prop =
+          pm.getProperty(PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY, activity.getPackageName());
+      if (prop != null && prop.isBoolean()) return prop.getBoolean();
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException ignored) {
+    }
+    return false;
+  }
 }

@@ -223,17 +223,27 @@ final class NavigationBar {
               : side.equals("LEFT")
                   ? xy[0] >= size
                   : xy[0] + decor.getWidth() <= metrics.widthPixels - size;
-      if (clear) {
-        @SuppressWarnings("deprecation")
-        int color = window.getNavigationBarColor();
-        background = Color.alpha(color) == 0 ? Color.BLACK : color | 0xFF000000;
-      }
       WindowInsetsController controller = window.getInsetsController();
       darkIcons =
           controller != null
               && (controller.getSystemBarsAppearance()
                       & WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
                   != 0;
+      if (clear) {
+        @SuppressWarnings("deprecation")
+        int color = window.getNavigationBarColor();
+        background = Color.alpha(color) == 0 ? Color.BLACK : color | 0xFF000000;
+      } else if (mode == Mode.BUTTONS
+          && android.os.Build.VERSION.SDK_INT >= 35
+          && Permissions.targetSdk(app) >= 35) {
+        // Android 15 edge-to-edge: 3-button navigation draws an 80% translucent scrim unless the
+        // app explicitly disables navigation bar contrast enforcement.
+        if (!window.isNavigationBarContrastEnforced()) {
+          background = Color.TRANSPARENT;
+        } else {
+          background = darkIcons ? 0xCCF2F2F2 : 0xCC000000;
+        }
+      }
     }
     if (Color.alpha(background) != 0) {
       // Icons on a painted bar are as dark as it is light.
@@ -332,6 +342,23 @@ final class NavigationBar {
     private float downX;
     private float downY;
     private boolean swiped;
+    private android.window.OnBackInvokedCallback longPressBack;
+    private final Runnable startLongPressBack =
+        () -> {
+          if (mode != Mode.BUTTONS || android.os.Build.VERSION.SDK_INT < 36) return;
+          android.window.OnBackInvokedCallback cb =
+              SystemBack.swipeCallback(navigator, Display.DEFAULT_DISPLAY);
+          if (!(cb instanceof android.window.OnBackAnimationCallback)) return;
+          longPressBack = cb;
+          android.window.OnBackAnimationCallback anim =
+              (android.window.OnBackAnimationCallback) cb;
+          anim.onBackStarted(
+              new android.window.BackEvent(
+                  downX, downY, 0f, android.window.BackEvent.EDGE_LEFT));
+          anim.onBackProgressed(
+              new android.window.BackEvent(
+                  downX, downY, 0.5f, android.window.BackEvent.EDGE_LEFT));
+        };
 
     BarView(android.content.Context context, boolean vertical) {
       super(context);
@@ -397,20 +424,57 @@ final class NavigationBar {
           downX = event.getX();
           downY = event.getY();
           swiped = false;
+          cancelLongPressBack();
+          if (mode == Mode.BUTTONS
+              && android.os.Build.VERSION.SDK_INT >= 36
+              && buttonAt(event) == 0) {
+            postDelayed(startLongPressBack, ViewConfiguration.getLongPressTimeout());
+          }
           return true;
         case MotionEvent.ACTION_MOVE:
           if (mode == Mode.GESTURE && !swiped && inward(event) > slop * 2) {
             // Up from the handle: home, as gesture navigation's quick swipe.
             swiped = true;
             ui.keys.accept(KeyEvent.KEYCODE_HOME);
+          } else if (mode == Mode.BUTTONS
+              && (Math.abs(inward(event)) >= slop || buttonAt(event) != 0)) {
+            cancelLongPressBack();
           }
           return true;
         case MotionEvent.ACTION_UP:
+          removeCallbacks(startLongPressBack);
+          if (longPressBack != null) {
+            android.window.OnBackInvokedCallback cb = longPressBack;
+            longPressBack = null;
+            protocol.event(
+                "navigationBar", new Protocol.Json().put("pressed", "back").object());
+            cb.onBackInvoked();
+            return true;
+          }
           if (mode == Mode.BUTTONS && Math.abs(inward(event)) < slop) press(event);
+          return true;
+        case MotionEvent.ACTION_CANCEL:
+          cancelLongPressBack();
           return true;
         default:
           return true;
       }
+    }
+
+    private void cancelLongPressBack() {
+      removeCallbacks(startLongPressBack);
+      if (longPressBack != null) {
+        android.window.OnBackInvokedCallback cb = longPressBack;
+        longPressBack = null;
+        if (cb instanceof android.window.OnBackAnimationCallback) {
+          ((android.window.OnBackAnimationCallback) cb).onBackCancelled();
+        }
+      }
+    }
+
+    private int buttonAt(MotionEvent event) {
+      float along = vertical ? 1f - event.getY() / getHeight() : event.getX() / getWidth();
+      return Math.max(0, Math.min(2, (int) (along * 3)));
     }
 
     /** How far the finger moved away from the edge the bar is on. */
@@ -426,8 +490,7 @@ final class NavigationBar {
     }
 
     private void press(MotionEvent event) {
-      float along = vertical ? 1f - event.getY() / getHeight() : event.getX() / getWidth();
-      int button = Math.min(2, (int) (along * 3));
+      int button = buttonAt(event);
       int code =
           button == 0
               ? KeyEvent.KEYCODE_BACK

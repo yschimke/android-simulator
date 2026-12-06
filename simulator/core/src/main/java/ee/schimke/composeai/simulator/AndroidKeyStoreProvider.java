@@ -112,6 +112,42 @@ public final class AndroidKeyStoreProvider extends Provider {
     }
   }
 
+  /** Android 17 (API 37+): per-app Keystore limits (50,000 for apps targeting 37+, 200,000 otherwise). */
+  static final int API_37_APP_KEY_LIMIT = 50_000;
+  static final int API_37_LEGACY_KEY_LIMIT = 200_000;
+
+  /** Package-private override for unit tests so limit enforcement can be tested cheaply. */
+  static int testKeyLimit = -1;
+
+  static int keyLimit(int sdk, int targetSdk, boolean systemApp) {
+    if (testKeyLimit >= 0) return testKeyLimit;
+    if (sdk < 37) return Integer.MAX_VALUE;
+    return targetSdk >= 37 && !systemApp ? API_37_APP_KEY_LIMIT : API_37_LEGACY_KEY_LIMIT;
+  }
+
+  static void checkKeyLimit(String alias) throws KeyStoreException {
+    if (alias != null && keys.containsKey(alias)) return;
+    int sdk = 0;
+    int targetSdk = 0;
+    boolean systemApp = false;
+    try {
+      sdk = android.os.Build.VERSION.SDK_INT;
+      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+      if (app != null) {
+        targetSdk = Permissions.targetSdk(app);
+        systemApp =
+            (app.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+      }
+    } catch (Throwable ignored) {
+      // Plain JVM test without Robolectric runtime.
+    }
+    int limit = keyLimit(sdk, targetSdk, systemApp);
+    if (keys.size() >= limit) {
+      throw new KeyStoreException(
+          "AndroidKeyStore key limit exceeded (" + keys.size() + " >= " + limit + ")");
+    }
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Key generation
 
@@ -146,11 +182,14 @@ public final class AndroidKeyStoreProvider extends Provider {
     protected SecretKey engineGenerateKey() {
       if (alias == null) throw new IllegalStateException("not initialized");
       try {
+        checkKeyLimit(alias);
         KeyGenerator generator = KeyGenerator.getInstance(algorithm);
         if (size > 0) generator.init(size, random != null ? random : new SecureRandom());
         SecretKey key = generator.generateKey();
         keys.put(alias, new Stored(key, null));
         return key;
+      } catch (KeyStoreException e) {
+        throw new java.security.ProviderException(e);
       } catch (java.security.GeneralSecurityException e) {
         throw new IllegalStateException(e);
       }
@@ -248,6 +287,7 @@ public final class AndroidKeyStoreProvider extends Provider {
     public KeyPair generateKeyPair() {
       if (alias == null) throw new IllegalStateException("not initialized");
       try {
+        checkKeyLimit(alias);
         KeyPairGenerator generator = KeyPairGenerator.getInstance(algorithm);
         if (spec instanceof ECGenParameterSpec || spec instanceof RSAKeyGenParameterSpec) {
           generator.initialize(spec, random);
@@ -260,6 +300,8 @@ public final class AndroidKeyStoreProvider extends Provider {
         X509Certificate certificate = SelfSigned.certificate(pair, signature);
         keys.put(alias, new Stored(pair.getPrivate(), new Certificate[] {certificate}));
         return pair;
+      } catch (KeyStoreException e) {
+        throw new java.security.ProviderException(e);
       } catch (java.security.GeneralSecurityException e) {
         throw new IllegalStateException(e);
       }
@@ -329,6 +371,7 @@ public final class AndroidKeyStoreProvider extends Provider {
       if (key instanceof PrivateKey && (chain == null || chain.length == 0)) {
         throw new KeyStoreException("a private key needs its certificate chain");
       }
+      checkKeyLimit(alias);
       keys.put(alias, new Stored(key, chain == null ? null : chain.clone()));
     }
 
@@ -339,7 +382,9 @@ public final class AndroidKeyStoreProvider extends Provider {
     }
 
     @Override
-    public void engineSetCertificateEntry(String alias, Certificate cert) {
+    public void engineSetCertificateEntry(String alias, Certificate cert)
+        throws KeyStoreException {
+      checkKeyLimit(alias);
       keys.put(alias, new Stored(null, new Certificate[] {cert}));
     }
 

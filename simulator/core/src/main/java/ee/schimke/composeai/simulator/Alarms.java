@@ -50,21 +50,37 @@ final class Alarms {
     this.powerIdle = powerIdle;
   }
 
-  /** Before {@code Application.onCreate()}: exact alarms as the manifest's permissions grant. */
+  /**
+   * Before {@code Application.onCreate()}: exact alarms as the manifest's permissions grant.
+   * Starting on Android 14 (API 34), newly installed apps targeting API 33+ have {@code
+   * SCHEDULE_EXACT_ALARM} denied by default and only {@code USE_EXACT_ALARM} grants exact alarms
+   * automatically.
+   */
   static void grantExact(Application app) {
     if (Build.VERSION.SDK_INT < 31) return;
-    ShadowAlarmManager.setCanScheduleExactAlarms(requestsExact(app));
+    ShadowAlarmManager.setCanScheduleExactAlarms(defaultExactAllowed(app));
   }
 
-  private static boolean requestsExact(Application app) {
+  static boolean defaultExactAllowed(
+      boolean hasScheduleExact, boolean hasUseExact, int sdk, int targetSdk) {
+    if (sdk < 31) return true;
+    if (hasUseExact) return true;
+    if (!hasScheduleExact) return false;
+    return sdk < 34 || targetSdk < 33;
+  }
+
+  private static boolean defaultExactAllowed(Application app) {
     try {
       PackageInfo info =
           app.getPackageManager()
               .getPackageInfo(app.getPackageName(), PackageManager.GET_PERMISSIONS);
       if (info.requestedPermissions == null) return false;
       List<String> requested = Arrays.asList(info.requestedPermissions);
-      return requested.contains(Manifest.permission.SCHEDULE_EXACT_ALARM)
-          || requested.contains("android.permission.USE_EXACT_ALARM");
+      return defaultExactAllowed(
+          requested.contains(Manifest.permission.SCHEDULE_EXACT_ALARM),
+          requested.contains("android.permission.USE_EXACT_ALARM"),
+          Build.VERSION.SDK_INT,
+          Permissions.targetSdk(app));
     } catch (PackageManager.NameNotFoundException e) {
       return false;
     }

@@ -253,7 +253,9 @@ public final class DeviceBroadcasts {
     List<Step> chain = new ArrayList<>();
     if (!named || own) {
       List<Target> local = targets(intent, own, true);
-      for (int i = 0; i < local.size(); i++) chain.add(new Step(null, i, local.get(i).priority));
+      for (int i = 0; i < local.size(); i++) {
+        chain.add(new Step(null, i, effectivePriority(local.get(i).priority)));
+      }
     }
     boolean remote = false;
     for (String other : apps) {
@@ -269,14 +271,19 @@ public final class DeviceBroadcasts {
       JSONArray priorities = answer == null ? null : answer.optJSONArray("priorities");
       if (priorities == null) continue;
       for (int i = 0; i < priorities.length(); i++) {
-        chain.add(new Step(other, i, priorities.optInt(i)));
+        chain.add(new Step(other, i, effectivePriority(priorities.optInt(i))));
         remote = true;
       }
     }
     if (!remote && (!named || own)) return false;
     if (!own) grant(intent);
-    // Highest priority first; among equals, the order they were gathered in.
-    chain.sort(Comparator.comparingInt((Step s) -> s.priority).reversed());
+    // Before Android 16 (API 36), ordered broadcast priorities sort across all processes; from
+    // API 36, priority ordering is guaranteed only within the same process (and clamped to
+    // [-999, 999]), so each process's receivers are already sorted in priority order and stay
+    // grouped per process.
+    if (android.os.Build.VERSION.SDK_INT < 36) {
+      chain.sort(Comparator.comparingInt((Step s) -> s.priority).reversed());
+    }
     new Handler(Looper.getMainLooper())
         .post(
             () -> {
@@ -541,6 +548,16 @@ public final class DeviceBroadcasts {
     return targets(intent, named, false);
   }
 
+  /** Android 16 (API 36+): broadcast receiver priority is clamped to [-999, 999]. */
+  static int effectivePriority(int priority) {
+    return effectivePriority(priority, android.os.Build.VERSION.SDK_INT);
+  }
+
+  static int effectivePriority(int priority, int sdk) {
+    if (sdk < 36) return priority;
+    return Math.max(-999, Math.min(999, priority));
+  }
+
   /**
    * As {@link #targets(Intent, boolean)}; [own] is this app's own broadcast, which its receivers
    * registered {@code RECEIVER_NOT_EXPORTED} get too.
@@ -557,7 +574,7 @@ public final class DeviceBroadcasts {
       }
       out.add(
           new Target(
-              wrapper.intentFilter.getPriority(),
+              effectivePriority(wrapper.intentFilter.getPriority()),
               wrapper.broadcastReceiver,
               wrapper.context,
               null));
@@ -572,7 +589,7 @@ public final class DeviceBroadcasts {
             || AppProcesses.elsewhere(info.activityInfo) != null) {
           continue;
         }
-        out.add(new Target(info.priority, null, app, info.activityInfo.name));
+        out.add(new Target(effectivePriority(info.priority), null, app, info.activityInfo.name));
       }
     }
     out.sort(Comparator.comparingInt((Target t) -> t.priority).reversed());

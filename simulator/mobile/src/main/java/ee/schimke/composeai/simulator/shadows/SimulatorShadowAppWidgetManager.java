@@ -33,7 +33,10 @@ public class SimulatorShadowAppWidgetManager extends ShadowAppWidgetManager {
   @Override
   protected void updateAppWidget(int[] appWidgetIds, RemoteViews views) {
     WidgetHost host = host();
-    if (host == null) return;
+    if (host == null) {
+      WidgetHost.validateBitmapMemory(org.robolectric.RuntimeEnvironment.getApplication(), null, views);
+      return;
+    }
     for (int id : appWidgetIds) host.appUpdated(id, views, false);
   }
 
@@ -41,26 +44,41 @@ public class SimulatorShadowAppWidgetManager extends ShadowAppWidgetManager {
   @Override
   protected void updateAppWidget(int appWidgetId, RemoteViews views) {
     WidgetHost host = host();
-    if (host != null) host.appUpdated(appWidgetId, views, false);
+    if (host == null) {
+      WidgetHost.validateBitmapMemory(org.robolectric.RuntimeEnvironment.getApplication(), null, views);
+    } else {
+      host.appUpdated(appWidgetId, views, false);
+    }
   }
 
   @Implementation
   protected void updateAppWidget(ComponentName provider, RemoteViews views) {
     WidgetHost host = host();
-    if (host != null) host.appUpdated(provider, views);
+    if (host == null) {
+      WidgetHost.validateBitmapMemory(org.robolectric.RuntimeEnvironment.getApplication(), null, views);
+    } else {
+      host.appUpdated(provider, views);
+    }
   }
 
   @Implementation
   protected void partiallyUpdateAppWidget(int[] appWidgetIds, RemoteViews views) {
     WidgetHost host = host();
-    if (host == null) return;
+    if (host == null) {
+      WidgetHost.validateBitmapMemory(org.robolectric.RuntimeEnvironment.getApplication(), null, views);
+      return;
+    }
     for (int id : appWidgetIds) host.appUpdated(id, views, true);
   }
 
   @Implementation
   protected void partiallyUpdateAppWidget(int appWidgetId, RemoteViews views) {
     WidgetHost host = host();
-    if (host != null) host.appUpdated(appWidgetId, views, true);
+    if (host == null) {
+      WidgetHost.validateBitmapMemory(org.robolectric.RuntimeEnvironment.getApplication(), null, views);
+    } else {
+      host.appUpdated(appWidgetId, views, true);
+    }
   }
 
   @Implementation

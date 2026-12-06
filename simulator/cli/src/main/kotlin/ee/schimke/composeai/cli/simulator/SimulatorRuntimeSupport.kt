@@ -9,8 +9,8 @@ import java.util.Properties
  * keeping the module free of project dependencies on `:bundle-format` or `:cli`.
  */
 internal object SimulatorRuntimeSupport {
-  /** Ceiling of the bundled Robolectric's supported `android-all` range (API 36). */
-  const val MAX_SDK: Int = 36
+  /** Ceiling of the bundled Robolectric's supported `android-all` range (API 37). */
+  const val MAX_SDK: Int = 37
 
   /** Default SDK level when the user does not pass `--sdk`. */
   const val DEFAULT_SDK: Int = 36

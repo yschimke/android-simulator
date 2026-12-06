@@ -25,9 +25,24 @@ final class BackOptIn {
   private static final String ANDROID = "http://schemas.android.com/apk/res/android";
   private static final String ATTRIBUTE = "enableOnBackInvokedCallback";
 
+  private static final java.util.Set<Application> applied =
+      java.util.Collections.synchronizedSet(
+          java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
   private BackOptIn() {}
 
+  /**
+   * Whether the application-level predictive back flag should be set: explicit manifest value wins;
+   * when absent, Android 16 (API 36) enables predictive back by default for apps targeting 36+.
+   */
+  static boolean effectiveAppOptIn(Boolean manifestValue, int sdk, int targetSdk) {
+    if (manifestValue != null) return manifestValue;
+    return sdk >= 36 && targetSdk >= 36;
+  }
+
   static void apply(Application application) {
+    if (application == null || !applied.add(application)) return;
+    if (android.os.Build.VERSION.SDK_INT < 33) return;
     Boolean app;
     Map<String, Boolean> activities = new HashMap<>();
     try (XmlResourceParser manifest =
@@ -37,31 +52,34 @@ final class BackOptIn {
       System.err.println("Could not read the manifest's " + ATTRIBUTE + ": " + e);
       return;
     }
-    if (Boolean.TRUE.equals(app)) {
-      ApplicationInfo info = application.getApplicationInfo();
-      int flag =
-          ReflectionHelpers.getStaticField(
-              ApplicationInfo.class, "PRIVATE_FLAG_EXT_ENABLE_ON_BACK_INVOKED_CALLBACK");
-      int ext = ReflectionHelpers.getField(info, "privateFlagsExt");
-      ReflectionHelpers.setField(info, "privateFlagsExt", ext | flag);
-    }
-    if (activities.isEmpty()) return;
+    boolean enabledForApp =
+        effectiveAppOptIn(app, android.os.Build.VERSION.SDK_INT, Permissions.targetSdk(application));
+    ApplicationInfo info = application.getApplicationInfo();
+    int appFlag =
+        ReflectionHelpers.getStaticField(
+            ApplicationInfo.class, "PRIVATE_FLAG_EXT_ENABLE_ON_BACK_INVOKED_CALLBACK");
+    int ext = ReflectionHelpers.getField(info, "privateFlagsExt");
+    ReflectionHelpers.setField(
+        info, "privateFlagsExt", enabledForApp ? (ext | appFlag) : (ext & ~appFlag));
+    if (activities.isEmpty() || android.os.Build.VERSION.SDK_INT < 34) return;
     application.registerActivityLifecycleCallbacks(
         new Application.ActivityLifecycleCallbacks() {
           @Override
           public void onActivityPreCreated(Activity activity, Bundle state) {
             Boolean enabled = activities.get(activity.getClass().getName());
             if (enabled == null) return;
-            ActivityInfo info = ReflectionHelpers.getField(activity, "mActivityInfo");
-            if (info == null) return;
-            int flag =
+            ActivityInfo actInfo = ReflectionHelpers.getField(activity, "mActivityInfo");
+            if (actInfo == null) return;
+            int enableFlag =
                 ReflectionHelpers.getStaticField(
-                    ActivityInfo.class,
-                    enabled
-                        ? "PRIVATE_FLAG_ENABLE_ON_BACK_INVOKED_CALLBACK"
-                        : "PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK");
-            int flags = ReflectionHelpers.getField(info, "privateFlags");
-            ReflectionHelpers.setField(info, "privateFlags", flags | flag);
+                    ActivityInfo.class, "PRIVATE_FLAG_ENABLE_ON_BACK_INVOKED_CALLBACK");
+            int disableFlag =
+                ReflectionHelpers.getStaticField(
+                    ActivityInfo.class, "PRIVATE_FLAG_DISABLE_ON_BACK_INVOKED_CALLBACK");
+            int flags = ReflectionHelpers.getField(actInfo, "privateFlags");
+            flags &= ~(enableFlag | disableFlag);
+            ReflectionHelpers.setField(
+                actInfo, "privateFlags", flags | (enabled ? enableFlag : disableFlag));
           }
 
           @Override

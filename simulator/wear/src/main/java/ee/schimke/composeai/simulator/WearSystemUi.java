@@ -951,7 +951,7 @@ final class WearSystemUi implements SimulatorHooks.WearScreenListener {
         }
       }
     }
-    if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_NO_CLEAR)) == 0) {
+    if (stream.canDismiss(item)) {
       TextView dismiss = chip("Dismiss", v -> run(() -> stream.dismiss(item)));
       tag(dismiss, "notification_dismiss", item.key);
       card.addView(dismiss, wide());
