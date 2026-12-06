@@ -54,7 +54,10 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
     private val w = RemoteComposeWriter(width, height, "display", RcPlatformServices.None)
     private val pen = Pen(w)
     private val stack = ArrayList<Level>()
+    /** The frame's matrix now. */
     private var matrix = Affine.IDENTITY
+    /** The writer's matrix: [matrix], or the last invertible one while [matrix] is singular. */
+    private var canvas = Affine.IDENTITY
     private var alpha = 1.0
     private val bitmaps = HashMap<String, Int>()
 
@@ -65,7 +68,16 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
     }
 
     private fun op(op: JsonArray) {
-      when (op.str(0)) {
+      val name = op.str(0)
+      if (collapsed() && name in LOCAL) {
+        // Nothing shows through a singular matrix; an intersecting clip leaves nothing to draw in.
+        if (name == "clipRect" || name == "clipPath") {
+          if (op.str(if (name == "clipRect") 5 else 2) != "difference")
+            inDevice { w.clipRect(0f, 0f, 0f, 0f) }
+        }
+        return
+      }
+      when (name) {
         "save" -> save()
         "saveLayer" -> {
           save()
@@ -108,6 +120,8 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
         "paint" -> {
           val paint = op.obj(1)
           if (paint["shader"] != null) {
+            // A shader is in the matrix's coordinates: under a singular one, nothing.
+            if (collapsed()) return
             // drawPaint fills, whatever the paint's style.
             paint(paint, style = STYLE_FILL)
             w.drawRect(-HUGE, -HUGE, HUGE, HUGE)
@@ -170,22 +184,30 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
 
     private fun save() {
       w.save()
-      stack.add(Level(matrix, alpha))
+      stack.add(Level(matrix, canvas, alpha))
     }
 
     private fun restore() {
       val level = stack.removeLastOrNull() ?: return
       w.restore()
       matrix = level.matrix
+      canvas = level.canvas
       alpha = level.alpha
     }
 
-    /** Sets the matrix to [target], concatenating the difference from the current one. */
+    /**
+     * Sets the matrix to [target], concatenating the difference from the writer's. A singular
+     * [target] is not written: the writer keeps the last invertible matrix, to come back from, and
+     * what would draw under [target] is skipped ([collapsed]).
+     */
     private fun setMatrix(target: Affine) {
-      val inverse = matrix.inverse() ?: return
-      concat(inverse * target)
       matrix = target
+      if (target.inverse() == null) return
+      concat(canvas.inverse()!! * target)
+      canvas = target
     }
+
+    private fun collapsed(): Boolean = matrix.inverse() == null
 
     private fun concat(m: Affine) {
       if (m.isIdentity()) return
@@ -353,10 +375,13 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
     }
   }
 
-  private class Level(val matrix: Affine, val alpha: Double)
+  private class Level(val matrix: Affine, val canvas: Affine, val alpha: Double)
 
   internal companion object {
     const val HUGE = 1e7f
+    /** The operations in the matrix's coordinates, rather than in device pixels. */
+    val LOCAL =
+      setOf("clipRect", "clipPath", "rect", "rrect", "oval", "arc", "line", "path", "text", "image")
     const val EPS = 1e-9
     const val STYLE_FILL = 0
     const val STYLE_STROKE = 1

@@ -11,7 +11,9 @@ list is what the app drew: rectangles, paths, text and images, under a matrix an
 draws it again at its own scale (a browser at its `devicePixelRatio`, a zoomed inspector, a vector
 export). A frame that changes little is also small: images go once and are then referred to by id. A
 bitmap whose pixels change is sent again under its id, and a frame's `dropped` lists the ids of
-bitmaps the app no longer holds, which a frontend forgets after that frame. A raster (a draw the
+bitmaps the app no longer holds, which a frontend forgets after that frame. A display's frames are
+numbered (`stream`, and `seq` from 1 within it), so a frontend that sees a gap knows another reader
+took a frame, with any images it sent, and asks again with `reset`. A raster (a draw the
 format can't describe) is an image too, keyed by its pixels, so an unchanged one is sent once.
 This is the frontend-neutral half of the split. The app keeps running on the JVM, and what crosses to
 a frontend is data that any language can draw.

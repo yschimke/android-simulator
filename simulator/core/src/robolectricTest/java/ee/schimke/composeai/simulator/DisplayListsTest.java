@@ -524,6 +524,13 @@ public class DisplayListsTest {
 
     JSONObject second = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, false);
     assertEquals(0, second.getJSONObject("images").length());
+    // Numbered, so a reader sees a frame another took: one stream, counting from 1; reset starts anew.
+    assertEquals(1, first.getInt("seq"));
+    assertEquals(first.getLong("stream"), second.getLong("stream"));
+    assertEquals(2, second.getInt("seq"));
+    JSONObject again = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+    assertTrue(again.getLong("stream") != first.getLong("stream"));
+    assertEquals(1, again.getInt("seq"));
     assertEquals(
         imageIds(first.getJSONArray("ops")), imageIds(second.getJSONArray("ops")));
   }

@@ -90,6 +90,21 @@ public final class DisplayLists {
       }
     }
 
+    private static final java.util.concurrent.atomic.AtomicLong STREAMS =
+        new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * These images' frames: a stream of its own, numbered from 1, so a reader sees a frame it did not
+     * get (another reader of the display took it, with the images it sent) by a gap.
+     */
+    final long stream = STREAMS.incrementAndGet();
+
+    private int seq;
+
+    synchronized int nextSeq() {
+      return ++seq;
+    }
+
     private final Map<Bitmap, Entry> ids = new WeakHashMap<>();
     /** Each bitmap's id, by a reference that is queued once the app no longer holds the bitmap. */
     private final Map<java.lang.ref.Reference<Bitmap>, Integer> held = new HashMap<>();
@@ -261,6 +276,8 @@ public final class DisplayLists {
               .put("format", FORMAT)
               .put("width", width)
               .put("height", height)
+              .put("stream", images.stream)
+              .put("seq", images.nextSeq())
               .put("images", images.drain())
               .put("ops", canvas.ops())
               .put("draws", canvas.draws())

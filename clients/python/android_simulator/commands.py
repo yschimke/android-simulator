@@ -147,7 +147,8 @@ class Commands:
     ) -> Any:
         """`displayList`: the frame as drawing operations (`displaylist/1`), a frontend redraws at its
         own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A
-        display's images are sent once; `reset` sends them all again
+        display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq`
+        number a display's frames: a gap is a frame another reader took
         """
         return self._send(
             "displayList",

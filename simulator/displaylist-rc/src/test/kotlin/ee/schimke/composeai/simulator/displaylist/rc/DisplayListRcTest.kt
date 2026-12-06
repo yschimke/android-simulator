@@ -66,6 +66,17 @@ class DisplayListRcTest {
   }
 
   @Test
+  fun aSingularMatrixDrawsNothingAndIsLeft() {
+    val rc = DisplayListRc { null }
+    fun document(ops: String) =
+      rc.document(frame("""{"format":"displaylist/1","width":50,"height":50,"ops":[$ops]}"""))
+    val rect = """["rect",0,0,10,10,{"c":-16777216}]"""
+    val after = """["matrix",1,0,0,1,5,5],$rect"""
+    val singular = """["matrix",0,0,0,0,0,0],$rect,["clipRect",0,0,5,5,"difference"]"""
+    assertTrue(document(after).contentEquals(document("$singular,$after")))
+  }
+
+  @Test
   fun aMatrixIsTheDifferenceFromTheCurrentOne() {
     val m = Affine(0.5, 0.866, -0.866, 0.5, 10.0, 20.0)
     val back = m.inverse()!! * m
