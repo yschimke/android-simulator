@@ -1156,7 +1156,8 @@ class SimulatorMcp(
       val requestId =
         (result["requestId"] as? JsonPrimitive)?.contentOrNull
           ?: return error("${tool.name}: the simulator gave no requestId to wait on.")
-      val outcome = simulator.appFunctionResult(requestId, tool.entry.functionId)
+      val device = tool.entry.device
+      val outcome = simulator.appFunctionResult(device, requestId, tool.entry.functionId)
       return try {
         AppFunctionTools.result(tool, withTimeout(commandTimeoutMs) { outcome.await() })
       } catch (e: TimeoutCancellationException) {
@@ -1165,7 +1166,7 @@ class SimulatorMcp(
             "called back; its answer, if it comes, is an appFunction event (simulator_command).",
         )
       } finally {
-        simulator.forgetAppFunctionResult(requestId, tool.entry.functionId)
+        simulator.forgetAppFunctionResult(device, requestId, tool.entry.functionId)
       }
     } finally {
       simulator.endOp()
@@ -1214,11 +1215,40 @@ class SimulatorMcp(
     /** `appFunction` events by request id and function, for the calls waiting on them. */
     private val appFunctionResults = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
 
-    fun appFunctionResult(requestId: String, function: String): CompletableFuture<JsonObject> =
-      appFunctionResults.computeIfAbsent("$requestId|$function") { CompletableFuture() }
+    /**
+     * Keyed by device too: each device of a paired or multi-app launch is a JVM of its own, which
+     * numbers its requests from 1.
+     */
+    fun appFunctionResult(
+      device: String?,
+      requestId: String,
+      function: String,
+    ): CompletableFuture<JsonObject> =
+      synchronized(appFunctionResults) {
+        appFunctionResults.computeIfAbsent(resultKey(device, requestId, function)) {
+          CompletableFuture()
+        }
+      }
 
-    fun forgetAppFunctionResult(requestId: String, function: String) {
-      appFunctionResults.remove("$requestId|$function")
+    fun forgetAppFunctionResult(device: String?, requestId: String, function: String) {
+      synchronized(appFunctionResults) {
+        appFunctionResults.remove(resultKey(device, requestId, function))
+      }
+    }
+
+    /**
+     * The key for [device]'s result: an existing one for the same device under its other name (a
+     * target named `phone` whose events say `phone/<package>`, or the reverse), else its own.
+     */
+    private fun resultKey(device: String?, requestId: String, function: String): String {
+      val own = device.orEmpty()
+      val suffix = "|$requestId|$function"
+      return appFunctionResults.keys.firstOrNull { key ->
+        key.endsWith(suffix) &&
+          key.removeSuffix(suffix).let { other ->
+            other.startsWith("$own/") || own.startsWith("$other/")
+          }
+      } ?: "$own$suffix"
     }
 
     /** A new JVM numbers its requests from 1 again. */
@@ -1231,7 +1261,8 @@ class SimulatorMcp(
       if (appFunctionResults.size > MAX_EVENTS) {
         appFunctionResults.entries.removeIf { it.value.isDone }
       }
-      appFunctionResult(requestId, function).complete(message)
+      // The CLI tags a multi-device launch's events with the device they came from.
+      appFunctionResult(message.string("device"), requestId, function).complete(message)
     }
 
     @Volatile var lastUsedNanos: Long = System.nanoTime()

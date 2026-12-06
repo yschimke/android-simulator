@@ -5,6 +5,9 @@ import ee.schimke.composeai.cli.simulator.mcp.protocol.CallToolResult
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -203,6 +206,69 @@ class AppFunctionToolsTest {
     assertThat(mcp.toolDefs().map { it.name }).doesNotContain("app_add")
     val gone = runBlocking { mcp.handle("app_add", JsonObject(emptyMap())) }
     assertThat(gone).isNull()
+  }
+
+  /**
+   * A paired launch: each device's JVM numbers its requests from 1, and the watch answers both
+   * calls' events, its own first, while the phone's call still waits.
+   */
+  private fun pairedFake(): String =
+    """
+    echo '{"event":"launch","apps":["phone","watch"]}'
+    echo '{"event":"ready","device":"phone","package":"com.example.notes"}'
+    echo '{"event":"ready","device":"watch","package":"com.example.notes"}'
+    while IFS= read -r line; do
+      id=$(printf '%s' "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      case "${'$'}line" in
+        *'"describe":true'*)
+          printf '{"id":%s,"ok":true,"result":%s}\n' "${'$'}id" '$describe' ;;
+        *'"execute"'*'"device":"phone"'*)
+          echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"requestId\":1,\"pending\":true}}" ;;
+        *'"execute"'*'"device":"watch"'*)
+          echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"requestId\":1,\"pending\":true}}"
+          echo '{"event":"appFunction","device":"watch","requestId":1,"function":"com.example.notes.NoteFunctions#add","result":{"androidAppfunctionsReturnValue":2}}'
+          echo '{"event":"appFunction","device":"phone","requestId":1,"function":"com.example.notes.NoteFunctions#add","result":{"androidAppfunctionsReturnValue":1}}' ;;
+        *)
+          echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{}}" ;;
+      esac
+    done
+    """
+      .trimIndent()
+
+  @Test
+  fun `each device's call gets its own device's answer`() {
+    val mcp =
+      SimulatorMcp(
+          start = { _, _ -> ProcessBuilder("bash", "-c", pairedFake()).start() },
+          readyTimeoutMs = 10_000,
+          commandTimeoutMs = 10_000,
+          bridgeFile = null,
+          initialScreenshotTimeoutMs = 0,
+          appFunctions = true,
+        )
+        .also { server = it }
+    mcp.call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    fun toolOn(device: String) =
+      mcp.toolDefs().single {
+        it.name.endsWith("_add") &&
+          it.meta
+            ?.get(AppFunctionTools.META_KEY)
+            ?.jsonObject
+            ?.get("device")
+            ?.jsonPrimitive
+            ?.content == device
+      }
+
+    val phone = toolOn("phone")
+    val watch = toolOn("watch")
+    assertThat(phone.name).isNotEqualTo(watch.name)
+    runBlocking {
+      val onPhone = async(Dispatchers.IO) { mcp.handle(phone.name, JsonObject(emptyMap()))!! }
+      delay(500)
+      val onWatch = mcp.handle(watch.name, JsonObject(emptyMap()))!!
+      assertThat(onWatch.structuredContent!!["result"]!!.jsonPrimitive.int).isEqualTo(2)
+      assertThat(onPhone.await().structuredContent!!["result"]!!.jsonPrimitive.int).isEqualTo(1)
+    }
   }
 
   @Test
