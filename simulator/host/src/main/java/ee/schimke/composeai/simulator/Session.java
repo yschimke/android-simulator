@@ -866,7 +866,7 @@ public final class Session {
       case "sysprops":
         return true;
       default:
-        return false;
+        return SessionSettle.changesUi(name, command);
     }
   }
 
