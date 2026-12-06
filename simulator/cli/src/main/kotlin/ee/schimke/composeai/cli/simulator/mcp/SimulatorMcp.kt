@@ -34,6 +34,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -109,7 +110,16 @@ class SimulatorMcp(
   private val appFunctions: Boolean = defaultAppFunctions(),
   /** Sends `notifications/tools/list_changed`: the App Functions tools came or went. */
   private val onToolsChanged: () -> Unit = {},
+  /**
+   * The directories `simulator_targets` looks for built APKs in: the client's MCP roots, else this
+   * server's working directory.
+   */
+  private val roots: suspend () -> List<File> = { emptyList() },
+  /** Where launched APKs are remembered for `simulator_targets`; null remembers none. */
+  recentFile: File? = ApkTargets.defaultRecentFile(bridgeFile),
 ) {
+
+  private val apkTargets = ApkTargets(recentFile)
 
   private val simulators = ConcurrentHashMap<String, Simulator>()
   private val exitedSimulators =
@@ -178,6 +188,7 @@ class SimulatorMcp(
       reloadTool,
       adbTool,
       stopTool,
+      targetsTool,
     ) + appFunctionTools.values.map { it.def }
 
   fun resourceDescriptors(): List<ResourceDescriptor> =
@@ -224,6 +235,7 @@ class SimulatorMcp(
       RELOAD -> withContext(Dispatchers.IO) { withActiveOp(args) { reload(args) } }
       ADB -> withContext(Dispatchers.IO) { withActiveOp(args) { adb(args) } }
       STOP -> withContext(Dispatchers.IO) { stop(args) }
+      TARGETS -> targets()
       else -> appFunctionTools[name]?.let { callAppFunction(it, args) }
     }
 
@@ -583,6 +595,7 @@ class SimulatorMcp(
     }
     simulator.touch()
     simulators[id] = simulator
+    file?.let { withContext(Dispatchers.IO) { apkTargets.recordLaunch(it) } }
     if (simulator.exited && simulators.remove(id, simulator)) {
       synchronized(exitedSimulators) { exitedSimulators[id] = simulator }
     } else {
@@ -711,7 +724,8 @@ class SimulatorMcp(
             simulator,
             action = cmd,
             running = true,
-            device = args.string("device"),
+            device = args.string("device") ?: reply.device,
+            mark = actionMark(cmd, args, reply.result),
           ),
         )
       is Reply.Failed ->
@@ -719,6 +733,87 @@ class SimulatorMcp(
           "$cmd: ${reply.message}" + unknownCommandHint(simulator, reply.message),
           simulator.drainEvents(),
         )
+    }
+  }
+
+  /**
+   * What the MCP App draws on the screen for an input command, so the person watching sees where
+   * the agent acted: a tap or long press at `x`, `y` (where the simulator put it, for a tap by
+   * label), a swipe from `x1`, `y1` to `x2`, `y2`, or the text or key sent. `label` is the short
+   * caption ("tapped "Complete""). Null for every other command.
+   */
+  internal fun actionMark(cmd: String, args: JsonObject, result: JsonObject): JsonObject? {
+    fun num(o: JsonObject, key: String) = (o[key] as? JsonPrimitive)?.doubleOrNull
+    fun quoted(raw: String): String {
+      val text = raw.replace(Regex("\\s+"), " ").trim()
+      return "\u201c" +
+        text.take(MARK_TEXT_CHARS) +
+        (if (text.length > MARK_TEXT_CHARS) "\u2026" else "") +
+        "\u201d"
+    }
+    val display = (result["display"] ?: args["display"]) as? JsonPrimitive
+    return when (cmd) {
+      "tap",
+      "longPress" -> {
+        val x = num(result, "x") ?: num(args, "x") ?: return null
+        val y = num(result, "y") ?: num(args, "y") ?: return null
+        val node = result["node"] as? JsonObject
+        val name =
+          listOf("text", "desc", "resourceId")
+            .firstNotNullOfOrNull { (node?.get(it) as? JsonPrimitive)?.contentOrNull }
+            ?.takeIf { it.isNotBlank() } ?: args.string("text") ?: args.string("desc")
+        val verb = if (cmd == "tap") "tapped" else "long-pressed"
+        buildJsonObject {
+          put("kind", "tap")
+          put("x", x)
+          put("y", y)
+          display?.let { put("display", it) }
+          put("label", if (name != null) "$verb ${quoted(name)}" else verb)
+        }
+      }
+      "swipe" -> {
+        val x1 = num(args, "x1") ?: return null
+        val y1 = num(args, "y1") ?: return null
+        val x2 = num(args, "x2") ?: return null
+        val y2 = num(args, "y2") ?: return null
+        buildJsonObject {
+          put("kind", "swipe")
+          put("x1", x1)
+          put("y1", y1)
+          put("x2", x2)
+          put("y2", y2)
+          display?.let { put("display", it) }
+          put("label", "swiped")
+        }
+      }
+      "text" -> {
+        val text = args.string("text") ?: return null
+        buildJsonObject {
+          put("kind", "text")
+          put("label", "typed ${quoted(text)}")
+        }
+      }
+      "key",
+      "back",
+      "home" -> {
+        val key =
+          when (cmd) {
+            "back" -> "Back"
+            "home" -> "Home"
+            else ->
+              when (val k = args["key"]) {
+                is JsonArray ->
+                  k.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString(" ")
+                is JsonPrimitive -> k.content
+                else -> return null
+              }
+          }
+        buildJsonObject {
+          put("kind", "key")
+          put("label", key)
+        }
+      }
+      else -> null
     }
   }
 
@@ -1194,7 +1289,8 @@ class SimulatorMcp(
   // -----------------------------------------------------------------------------------------------
 
   private sealed interface Reply {
-    data class Ok(val result: JsonObject) : Reply
+    /** [device]: the paired simulator that answered, which a command naming none goes to. */
+    data class Ok(val result: JsonObject, val device: String? = null) : Reply
 
     data class Failed(val message: String) : Reply
   }
@@ -1370,7 +1466,10 @@ class SimulatorMcp(
         id != null -> {
           val reply =
             if ((message["ok"] as? JsonPrimitive)?.booleanOrNull == true) {
-              Reply.Ok(message["result"] as? JsonObject ?: JsonObject(emptyMap()))
+              Reply.Ok(
+                message["result"] as? JsonObject ?: JsonObject(emptyMap()),
+                (message["device"] as? JsonPrimitive)?.contentOrNull,
+              )
             } else {
               Reply.Failed((message["error"] as? JsonPrimitive)?.contentOrNull ?: "failed")
             }
@@ -1521,6 +1620,7 @@ class SimulatorMcp(
     device: String? = null,
     pngBase64: String? = null,
     screenshots: Map<String, String> = emptyMap(),
+    mark: JsonObject? = null,
   ): JsonObject = buildJsonObject {
     putJsonObject(RESULT_META_KEY) {
       put("simulator", simulator.id)
@@ -1532,6 +1632,7 @@ class SimulatorMcp(
         putJsonArray("devices") { devices.forEach { add(JsonPrimitive(it)) } }
       }
       device?.let { put("device", it) }
+      mark?.let { put("mark", it) }
       pngBase64?.let { put("pngBase64", it) }
       if (screenshots.isNotEmpty()) {
         putJsonObject("screenshots") {
@@ -2148,6 +2249,38 @@ class SimulatorMcp(
       destructiveHint = true,
     )
 
+  /**
+   * App-only (`ui.visibility = ["app"]`): the MCP App's idle screen lists these to launch with one
+   * click. The model finds APKs itself, so the tool stays out of its tool list.
+   */
+  private val targetsTool =
+    ToolDef(
+      name = TARGETS,
+      title = "Android simulator: APKs to launch",
+      meta =
+        buildJsonObject {
+          putJsonObject("ui") { putJsonArray("visibility") { add(JsonPrimitive("app")) } }
+        },
+      description =
+        "APKs the simulator view can offer to launch: ones launched before, then Gradle build " +
+          "outputs (build/outputs/apk) under the client's roots, newest first. For the view; " +
+          "find APKs yourself instead.",
+      inputSchema = schema("""{"type":"object","properties":{}}"""),
+      readOnlyHint = true,
+    )
+
+  private suspend fun targets(): CallToolResult {
+    val dirs =
+      roots().ifEmpty {
+        listOfNotNull(
+          File(".").absoluteFile.normalize().takeIf {
+            it.parentFile != null && it.path != System.getProperty("user.home")
+          },
+        )
+      }
+    return ok(ApkTargets.toJson(withContext(Dispatchers.IO) { apkTargets.find(dirs) }))
+  }
+
   private val stopTool =
     ToolDef(
       name = STOP,
@@ -2428,6 +2561,10 @@ class SimulatorMcp(
     const val UPDATE = "simulator_update"
     const val RELOAD = "simulator_reload"
     const val ADB = "simulator_adb"
+    const val TARGETS = "simulator_targets"
+
+    /** How much of typed text or a tapped label a mark's caption quotes. */
+    private const val MARK_TEXT_CHARS = 40
     /** The tools `tools/list` advertises, named for the CLI's `android-simulator` command. */
     val TOOL_NAMES: List<String> =
       listOf(
@@ -2442,6 +2579,7 @@ class SimulatorMcp(
         RELOAD,
         ADB,
         STOP,
+        TARGETS,
       )
 
     /**

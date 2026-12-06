@@ -100,6 +100,48 @@ class SimulatorMcpTest {
     }
 
   @Test
+  fun `targets lists launched apks and build outputs under the client's roots`() {
+    val project = tmp.newFolder("project")
+    File(project, "app/build/outputs/apk/debug").mkdirs()
+    File(project, "app/build/outputs/apk/debug/app-debug.apk").writeText("apk")
+    val launched = apk()
+    val withRoots =
+      SimulatorMcp(
+        start = { _, _ -> ProcessBuilder("bash", "-c", fake).start() },
+        readyTimeoutMs = 10_000,
+        commandTimeoutMs = 10_000,
+        bridgeFile = null,
+        roots = { listOf(project) },
+        recentFile = File(tmp.root, "recent.json"),
+      )
+    try {
+      runBlocking {
+        val launch =
+          withRoots.handle(
+            SimulatorMcp.LAUNCH,
+            buildJsonObject {
+              put("apk", launched.path)
+              put("headless", true)
+            },
+          )!!
+        assertThat(launch.isError).isNull()
+        val result = withRoots.handle(SimulatorMcp.TARGETS, JsonObject(emptyMap()))!!
+        val targets = result.structuredContent!!["targets"]!!.jsonArray.map { it.jsonObject }
+        assertThat(targets.map { it["name"]!!.jsonPrimitive.content })
+          .containsExactly("app", "app-debug")
+          .inOrder()
+        assertThat(targets.map { it["recent"]!!.jsonPrimitive.boolean })
+          .containsExactly(true, false)
+          .inOrder()
+      }
+      val def = withRoots.toolDefs().single { it.name == SimulatorMcp.TARGETS }
+      assertThat(def.meta.toString()).isEqualTo("""{"ui":{"visibility":["app"]}}""")
+    } finally {
+      withRoots.shutdown()
+    }
+  }
+
+  @Test
   fun `launch starts the cli on the apk with the control channel and returns ready info`() {
     val apk = apk()
     val result =
@@ -391,6 +433,7 @@ class SimulatorMcpTest {
   fun `a simulator that exits before ready reports its stderr`() {
     val failing =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder("bash", "-c", "echo 'needs Java 21+' >&2; exit 1").start()
         },
@@ -419,6 +462,7 @@ class SimulatorMcpTest {
     val directories = mutableListOf<File?>()
     val recording =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, directory ->
           directories += directory
           ProcessBuilder("bash", "-c", fake).start()
@@ -444,6 +488,7 @@ class SimulatorMcpTest {
     val child = AtomicReference<Process>()
     val slow =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder("bash", "-c", "echo converting >&2; sleep 60").start().also(child::set)
         },
@@ -569,6 +614,22 @@ class SimulatorMcpTest {
       }
       val event = command.structuredContent!!["events"]!!.jsonArray.single().jsonObject
       assertThat(event["device"]!!.jsonPrimitive.content).isEqualTo("watch")
+
+      // A command naming no device: the result names the device that answered, so the App draws
+      // the agent's tap on that screen rather than on whichever one the person last picked.
+      val untargeted = runBlocking {
+        paired.handle(
+          SimulatorMcp.COMMAND,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("x", 10)
+            put("y", 20)
+          },
+        )!!
+      }
+      val meta = untargeted.meta!!["compose-preview/simulator"]!!.jsonObject
+      assertThat(meta["device"]!!.jsonPrimitive.content).isEqualTo("watch")
+      assertThat(meta["mark"]!!.jsonObject["kind"]!!.jsonPrimitive.content).isEqualTo("tap")
 
       val logs = runBlocking {
         paired.handle(SimulatorMcp.LOGS, buildJsonObject { put("device", "watch") })!!
@@ -735,6 +796,7 @@ class SimulatorMcpTest {
     fastFindsNothing: Boolean = false,
   ) =
     SimulatorMcp(
+      bridgeFile = null,
       start = { _, _ ->
         val fakeReload =
           """
@@ -899,6 +961,7 @@ class SimulatorMcpTest {
     },
   ) =
     SimulatorMcp(
+      bridgeFile = null,
       start = { it, _ ->
         started += it
         ProcessBuilder("bash", "-c", script).start()
@@ -1084,6 +1147,7 @@ class SimulatorMcpTest {
     val timeouts = mutableListOf<Long>()
     val device =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ -> ProcessBuilder("bash", "-c", adbFake).start() },
         readyTimeoutMs = 10_000,
         commandTimeoutMs = 10_000,
@@ -1121,6 +1185,7 @@ class SimulatorMcpTest {
     val multiArgs = mutableListOf<List<String>>()
     val multiMcp =
       SimulatorMcp(
+        bridgeFile = null,
         start = { args, _ ->
           multiArgs += args
           ProcessBuilder(
@@ -1228,6 +1293,7 @@ class SimulatorMcpTest {
   fun `android_simulator_watchface_snapshot returns status and display png together`() {
     val wfMcp =
       SimulatorMcp(
+        bridgeFile = null,
         start = { _, _ ->
           ProcessBuilder(
               "bash",
@@ -1428,6 +1494,39 @@ class SimulatorMcpTest {
     assertThat(meta["action"]!!.jsonPrimitive.content).isEqualTo("open")
     assertThat(meta["running"]!!.jsonPrimitive.boolean).isTrue()
     assertThat(meta["simulator"]!!.jsonPrimitive.content).isEqualTo(simId)
+  }
+
+  @Test
+  fun `an input command's result marks where the agent acted, for the App to draw`() {
+    fun obj(text: String) = Json.parseToJsonElement(text).jsonObject
+    val tap =
+      mcp.actionMark(
+        "tap",
+        obj("""{"cmd":"tap","text":"Complete"}"""),
+        obj("""{"x":120.5,"y":300,"display":0,"node":{"text":"Complete","cls":"Button"}}"""),
+      )!!
+    assertThat(tap["kind"]!!.jsonPrimitive.content).isEqualTo("tap")
+    assertThat(tap["x"]!!.jsonPrimitive.content).isEqualTo("120.5")
+    assertThat(tap["display"]!!.jsonPrimitive.content).isEqualTo("0")
+    assertThat(tap["label"]!!.jsonPrimitive.content).isEqualTo("tapped \u201cComplete\u201d")
+
+    val swipe =
+      mcp.actionMark("swipe", obj("""{"x1":1,"y1":2,"x2":3,"y2":4}"""), obj("""{"steps":12}"""))!!
+    assertThat(listOf("x1", "y1", "x2", "y2").map { swipe[it]!!.jsonPrimitive.content })
+      .containsExactly("1.0", "2.0", "3.0", "4.0")
+      .inOrder()
+
+    val typed = mcp.actionMark("text", obj("""{"text":"${"a".repeat(50)}"}"""), obj("{}"))!!
+    assertThat(typed["label"]!!.jsonPrimitive.content)
+      .isEqualTo("typed \u201c${"a".repeat(40)}\u2026\u201d")
+    assertThat(
+        mcp
+          .actionMark("key", obj("""{"key":["DPAD_DOWN","ENTER"]}"""), obj("{}"))!!["label"]!!
+          .jsonPrimitive
+          .content,
+      )
+      .isEqualTo("DPAD_DOWN ENTER")
+    assertThat(mcp.actionMark("logcat", obj("{}"), obj("{}"))).isNull()
   }
 
   @Test

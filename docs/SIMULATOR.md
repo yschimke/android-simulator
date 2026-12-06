@@ -274,6 +274,11 @@ over every `classes*.dex`, with three repairs of its own:
   followed back through its moves and phis to its one `new`, the call is pointed at a forwarding
   constructor synthesised on the class, and an instance that might be anything else is left as
   it is. An R8-shrunk Compose app has hundreds of these (the system apps' clock, 704 sites).
+  R8 also leaves the call naming the class whose constructor it dropped (`new-instance Lq;`
+  then `invoke-direct Lq;-><init>()V`, with no such constructor on `q`): ART resolves it up the
+  chain, a JVM throws `NoSuchMethodError`. The call is resolved as ART does, to the nearest
+  ancestor that declares the constructor, and bridged the same way (Antimine's libGDX classes,
+  which R8 merged into `androidx.appcompat.widget.q`);
 
 Then an ASM pass makes the output acceptable to a *verifying* JVM:
 
@@ -291,10 +296,20 @@ Then an ASM pass makes the output acceptable to a *verifying* JVM:
 On the sample app that is 21,870 classes, 1,818 interface calls fixed, 0 failed methods, in about
 40 seconds; ASM's `BasicVerifier` passes every one of its 142,691 methods.
 
-The converter reads and translates one class at a time, keeping only the class-level facts
-(inner-class annotations, then each class's header) for the rest, and runs on a 1 GB serial heap,
-retried once on 3 GB if that runs out. dex2jar's own driver reads the whole APK into one tree
-first: Home Assistant needed 3.8 GB, and now converts in under 1 GB.
+The converter reads one class at a time, keeping only the class-level facts (inner-class
+annotations, then each class's header) for the rest, and runs on a 1 GB serial heap, retried once
+on 3 GB if that runs out. dex2jar's own driver reads the whole APK into one tree first: Home
+Assistant needed 3.8 GB, and now converts in under 1 GB.
+
+Translation runs on a thread per processor (`-Dcomposeai.converter.threads=n`, 1 for none), a few
+classes per thread in flight, while one thread reads the dex (dex2jar's reader decodes into a
+shared buffer) and writes each class in the APK's order. On 4 cores a 16,000-class debug build of
+the clock converts in 23 s instead of 33 s, and the R8-shrunk clock in 9 s instead of 11 s; the
+JIT's compiler threads take much of the rest. dex2jar walks hash sets of identity-hashed IR, whose
+order changes with the thread and with whatever ran before, so locals are numbered in the order the
+code first uses them and phi copies are placed in program order: the same APK converts to the same
+classes on any number of threads, except a rare expression dex2jar's `AggTransformer` folds
+differently (one class in each system app).
 
 **The cache** lives under `<cache>/composeai/simulator/<apk sha256>/<converter stamp>/`. The APK is
 keyed by content. The stamp covers the converter's own classes and the shared-library classes in
@@ -914,7 +929,7 @@ which this table and the Python client's `sim.commands` methods are generated fr
 | `playServices` | `state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`) | Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version |
 | `resize` | `widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`?, `orientation`?, `hingeDp`? | resizes the display, as dragging a resizable emulator or a desktop window does; the window has no fold unless `posture` gives it one |
 | `device` | `value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`? | switches to a reference device's size and fold (a zero-width one, whatever hinge was set before), upright |
-| `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it |
+| `rotate` | `value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn) | turns the display; the fold turns with it. A phone also turns by itself for the top activity's fixed orientation ([below](#display-fold-and-device-state)) |
 | `posture` | `value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`? | the fold the app's `WindowInfoTracker` reports; on an open foldable its hinge follows (180° flat, 90° half-opened) |
 | `fold` | `value`? (`open`, `half`, `close`) or `angle`? (0 shut to 180 flat), `durationMs`? (800 for a named `value`, else 0; at most 60000) | turns a foldable's hinge ([below](#display-fold-and-device-state)), as a hand opens or closes it: below 30° the app is on the cover screen, from 30° the inner one, half-opened up to 150° and flat from there. Replies at once; `fold` events follow |
 | `fontScale` | `value` | the system font size, as a configuration change |
@@ -1901,6 +1916,17 @@ no-argument constructor) and keeping its `ViewModel`s. A resize derives the smal
 (Robolectric's `+` merge would keep the old ones); locale, night mode and density carry over. Each
 reply is the `display` object. [`samples/adaptive`](../samples/adaptive) is a responsive,
 fold-aware app to try them on.
+
+A phone (tablets and foldables included) also turns its display for the top activity, as the
+window manager does. An activity locked to landscape or portrait (the manifest's
+`screenOrientation`, or `setRequestedOrientation`: `landscape`, `sensorLandscape`, `userPortrait`
+and the like) turns a display in the other orientation when it resumes or asks, so a landscape
+game (Pixel Wheels) fills a phone rather than being letterboxed in portrait. When an unlocked
+activity, the home screen included, is back on top, the display returns to where it was. A
+display command (`rotate`, `resize`, `device`, ...) is the user's choice and is kept. A TV, car,
+watch, headset and a `desktop` window keep their display, as on those devices. On Android 16 and
+later, a large screen ignores the lock as it does on a device (`sw` 600dp and up, `targetSdk` 36+,
+not a game).
 
 The presets are Android Studio's reference devices: `phone` 411×891dp, `foldable` 673×841dp open
 with a flat vertical fold, `foldable-folded` its 411×891dp outer screen with none, `tablet`
@@ -5816,7 +5842,10 @@ What does not, or not yet:
   `lib/x86_64` libraries, unrebuilt (since #286, #287 and #290). Their bionic imports bind to
   stand-ins the distribution ships in `lib-bionic/`, and packed relocations are unpacked at
   launch. `ANDROID_SIMULATOR_BIONIC=off` turns this off; a directory of stand-ins
-  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. How it works and what it covers:
+  (`host-natives/bionic/build.sh <dir>`) takes it for any APK with x86_64 libraries. Any other
+  APK's x86_64 libraries that no host build serves take the route too, loaded alongside the host
+  builds (an app's own C, such as Freebloks' `libktx` or Antimine's `libsgtatham`). How it works
+  and what it covers:
   [`design/SIMULATOR_BIONIC.md`](design/SIMULATOR_BIONIC.md).
 - **Google Play services, DRM** — Play services is reported installed but does not run
   ([above](#google-play-services)): its common clients (sign-in, Block Store, Restore Credentials,
@@ -5833,12 +5862,15 @@ What does not, or not yet:
   Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
   LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
   the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
-  `samples/gl` draws its triangle this way. The log says which at the first EGL use
+  `samples/gl` draws its triangle this way, and so does Shattered Pixel Dungeon (libGDX 1.14.1,
+  from F-Droid), title screen to the first floor, its `libgdx` and `libgdx-freetype` served as
+  libGDX's own desktop builds ([host builds](design/SIMULATOR_NATIVE_LIBRARIES.md#how-launch-serves-host-builds)).
+  The log says which at the first EGL use
   (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
   now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
-  work (Shattered Pixel Dungeon plays its title music) on a black screen. `EGL14` from Java still
+  work on a black screen. `EGL14` from Java still
   hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
   route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame

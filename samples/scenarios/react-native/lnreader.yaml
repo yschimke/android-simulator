@@ -3,14 +3,13 @@
 # the navigation works. CI's React Native job downloads the APK; run it with
 #   android-simulator LNReader-v2.1.4-universal.apk --scenario samples/scenarios/react-native/lnreader.yaml
 name: lnreader-library
+state: lnreader.state.yaml   # no update dialog from GitHub's latest release
 steps:
   - waitFor: { label: Complete, timeoutMs: 180000 }
     snapshot: welcome
   - tap: Complete
-  - waitFor: { label: This category is empty, timeoutMs: 60000 }
-  # With network, LNReader asks GitHub for a newer release and shows "New update available" over
-  # the library once there is one (v2.1.5 and later): dismiss it when it is there.
-  - tap: { label: Later, optional: true }
+  # No "New update available" dialog can cover the library: the state blocks GitHub's API, where
+  # LNReader looks for a newer release (an optional tap on Later raced the dialog's arrival).
   - waitFor: { label: This category is empty, timeoutMs: 60000 }
     snapshot: library
     expect:

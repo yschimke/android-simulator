@@ -72,6 +72,47 @@ class BionicLibrariesTest {
   }
 
   @Test
+  fun librariesAHostBuildStandsInForAreLeftOut() {
+    val root = Files.createTempDirectory("bionic").toFile()
+    val standIns = File(root, "stand-ins").apply { mkdirs() }
+    File(standIns, "libc.so").writeBytes(library())
+    File(standIns, "libbionicloader.so").writeBytes(byteArrayOf(1))
+    fun apk(name: String, vararg libraries: String) =
+      File(root, name).apply {
+        ZipOutputStream(outputStream()).use { zip ->
+          for (lib in libraries) {
+            zip.putNextEntry(ZipEntry("lib/x86_64/$lib"))
+            zip.write(library())
+          }
+        }
+      }
+    val cache = File(root, "cache")
+
+    val dir =
+      BionicLibraries.prepare(
+        apk("mixed.apk", "libgdx.so", "libsgtatham.so"),
+        standIns,
+        cache,
+        {},
+        "linux-x86_64",
+        skip = setOf("libgdx.so"),
+      )!!
+    val none =
+      BionicLibraries.prepare(
+        apk("served.apk", "libgdx.so"),
+        standIns,
+        cache,
+        {},
+        "linux-x86_64",
+        skip = setOf("libgdx.so"),
+      )
+
+    assertTrue(File(dir, "libsgtatham.so").isFile)
+    assertFalse(File(dir, "libgdx.so").exists())
+    assertNull(none)
+  }
+
+  @Test
   fun anotherHostIsLoggedAndGetsNothing() {
     val logs = mutableListOf<String>()
 
@@ -113,6 +154,19 @@ class BionicLibrariesTest {
       File("/stand-ins"),
       BionicLibraries.standInsFor(other, { "/stand-ins" }, { bundled }, "linux-x86_64"),
     )
+  }
+
+  @Test
+  fun theRestOfAnyApkTakesTheDistributionsStandInsOnLinuxX8664() {
+    val bundled = File("lib-bionic")
+    val noEnv: (String) -> String? = { null }
+
+    assertEquals(bundled, BionicLibraries.standInsForRest(noEnv, { bundled }, "linux-x86_64"))
+    assertNull(BionicLibraries.standInsForRest(noEnv, { bundled }, "macos-arm64"))
+    assertNull(BionicLibraries.standInsForRest(noEnv, { null }, "linux-x86_64"))
+    // Off, or every library bionic (standInsFor decides): no second route.
+    assertNull(BionicLibraries.standInsForRest({ "off" }, { bundled }, "linux-x86_64"))
+    assertNull(BionicLibraries.standInsForRest({ "/stand-ins" }, { bundled }, "linux-x86_64"))
   }
 
   @Test

@@ -4,6 +4,7 @@ import ee.schimke.composeai.simulator.Navigator;
 import android.os.Handler;
 import android.os.Looper;
 import org.robolectric.annotation.Implementation;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowActivity;
 
@@ -76,19 +77,33 @@ public class SimulatorShadowActivity extends ShadowActivity {
    * {@code PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true} is declared. Android 17 (API 37,
    * targetSdk 37+) removes the opt-out.
    */
+  /**
+   * Whether the app has asked for an orientation; until it does, the manifest's {@code
+   * screenOrientation} is the request, which Robolectric leaves out.
+   */
+  private boolean orientationRequested;
+
   @Implementation
   @Override
   protected void setRequestedOrientation(int requestedOrientation) {
     if (isFixedOrientation(requestedOrientation) && shouldIgnoreOrientationRestriction(realActivity)) {
       return;
     }
+    orientationRequested = true;
+    carriedOrientation = -2;
     super.setRequestedOrientation(requestedOrientation);
+    ee.schimke.composeai.simulator.RequestedOrientation.changed(realActivity);
   }
 
   @Implementation
   @Override
   protected int getRequestedOrientation() {
     int current = super.getRequestedOrientation();
+    if (carriedOrientation != -2) current = carriedOrientation;
+    if (!orientationRequested && realActivity.getParent() == null) {
+      android.content.pm.ActivityInfo info = manifestInfo(realActivity);
+      if (info != null) current = info.screenOrientation;
+    }
     if (isFixedOrientation(current) && shouldIgnoreOrientationRestriction(realActivity)) {
       return android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     }
@@ -133,6 +148,34 @@ public class SimulatorShadowActivity extends ShadowActivity {
     int category = activity.getApplicationInfo().category;
     boolean optOut = hasRestrictedResizabilityOptOut(activity);
     return shouldIgnoreOrientation(android.os.Build.VERSION.SDK_INT, targetSdk, swDp, category, optOut);
+  }
+
+  /**
+   * A relaunch (a configuration change the activity does not handle, {@code recreate()}) keeps
+   * what the app asked for with {@code setRequestedOrientation}, as the activity record does on a
+   * device: [to], the new instance, reports [from]'s request, not the manifest's.
+   */
+  public static void carryRequestedOrientation(
+      android.app.Activity from, android.app.Activity to) {
+    if (!(Shadow.extract(from) instanceof SimulatorShadowActivity old)
+        || !(Shadow.extract(to) instanceof SimulatorShadowActivity fresh)
+        || !old.orientationRequested) {
+      return;
+    }
+    fresh.orientationRequested = true;
+    fresh.carriedOrientation = old.getRequestedOrientation();
+  }
+
+  /** The request a relaunch carried over ({@link #carryRequestedOrientation}), or -2 for none. */
+  private int carriedOrientation = -2;
+
+  /** [activity]'s manifest entry, or null where the package manager has none. */
+  private static android.content.pm.ActivityInfo manifestInfo(android.app.Activity activity) {
+    try {
+      return activity.getPackageManager().getActivityInfo(activity.getComponentName(), 0);
+    } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+      return null;
+    }
   }
 
   private static boolean hasRestrictedResizabilityOptOut(android.app.Activity activity) {

@@ -12,7 +12,8 @@ of the library inside it. Two kinds of archive appear, both handled the same way
   pointing at the same archives, and reports the versions whose native API changed, which need a
   recipe bump (a new release) instead.
 - **Upstream host builds:** a library's own JVM artifact on Maven, at the same version as its
-  Android artifact (sqlite-bundled-jvm, ink-nativeloader-jvm, zstd-jni, JNA, libsignal-client). `watch` adds each new stable version, and records the GNU build
+  Android artifact (sqlite-bundled-jvm, ink-nativeloader-jvm, zstd-jni, JNA, libsignal-client,
+  libGDX's natives-desktop). `watch` adds each new stable version, and records the GNU build
   IDs of each version's Android libraries (`androidBuildIds`), by which the CLI recognises the
   exact build an APK carries.
 
@@ -326,9 +327,11 @@ def check_online(index: dict) -> list[str]:
     return errors
 
 
-def maven_url(repository: str, coordinate: str, version: str, ext: str = "jar") -> str:
+def maven_url(repository: str, coordinate: str, version: str, ext: str = "jar",
+              classifier: str | None = None) -> str:
     group, name = coordinate.split(":")
-    return f"{repository}/{group.replace('.', '/')}/{name}/{version}/{name}-{version}.{ext}"
+    suffix = f"-{classifier}" if classifier else ""
+    return f"{repository}/{group.replace('.', '/')}/{name}/{version}/{name}-{version}{suffix}.{ext}"
 
 
 def maven_versions(repository: str, coordinate: str) -> list[str]:
@@ -339,22 +342,30 @@ def maven_versions(repository: str, coordinate: str) -> list[str]:
 
 def android_build_ids(library: dict, version: str, fetch_bytes=fetch) -> list[str]:
     """Build IDs of [library]'s Android libraries at [version], every ABI, from its `android`
-    artifact: what the CLI matches an APK's copy against."""
+    artifact: what the CLI matches an APK's copy against.
+
+    The artifact is an AAR with its libraries under `jni/`, or, with `classifiers`, one jar per ABI
+    (libGDX's `gdx-platform-<version>-natives-arm64-v8a.jar`) with its libraries anywhere in it."""
     android = library.get("android")
     if not android:
         return []
-    url = maven_url(android.get("repository", GOOGLE_MAVEN), android["artifact"], version,
-                    android.get("ext", "aar"))
+    repository = android.get("repository", GOOGLE_MAVEN)
+    classifiers = android.get("classifiers")
+    if classifiers:
+        urls = [maven_url(repository, android["artifact"], version, "jar", c) for c in classifiers]
+    else:
+        urls = [maven_url(repository, android["artifact"], version, android.get("ext", "aar"))]
     ids = set()
-    with zipfile.ZipFile(io.BytesIO(fetch_bytes(url))) as aar:
-        for name in aar.namelist():
-            if not (name.startswith("jni/") and name.endswith(".so")):
-                continue
-            load = name.rsplit("/", 1)[-1].removeprefix("lib").removesuffix(".so")
-            if matches(library, load):
-                build_id = elf_build_id(aar.read(name))
-                if build_id:
-                    ids.add(build_id)
+    for url in urls:
+        with zipfile.ZipFile(io.BytesIO(fetch_bytes(url))) as archive:
+            for name in archive.namelist():
+                if not name.endswith(".so") or (not classifiers and not name.startswith("jni/")):
+                    continue
+                load = name.rsplit("/", 1)[-1].removeprefix("lib").removesuffix(".so")
+                if matches(library, load):
+                    build_id = elf_build_id(archive.read(name))
+                    if build_id:
+                        ids.add(build_id)
     return sorted(ids)
 
 
@@ -384,7 +395,8 @@ def watch(index: dict, fetch_versions=maven_versions, fetch_bytes=fetch) -> list
 
     An upstream block names the host artifact, `entries` (the library's path in it per platform,
     `{version}` filled in), and optionally `stable`, a regex for which versions count as stable
-    (zstd-jni's `1.5.7-9` are)."""
+    (zstd-jni's `1.5.7-9` are), and `classifier`, the jar's Maven classifier (libGDX's
+    `natives-desktop`)."""
     added = []
     for library in index["libraries"]:
         upstream = library.get("upstream")
@@ -396,7 +408,8 @@ def watch(index: dict, fetch_versions=maven_versions, fetch_bytes=fetch) -> list
         for version in fetch_versions(upstream["repository"], upstream["artifact"]):
             if version in have or not stable.match(version) or version_key(version) < since:
                 continue
-            url = maven_url(upstream["repository"], upstream["artifact"], version)
+            url = maven_url(upstream["repository"], upstream["artifact"], version,
+                            classifier=upstream.get("classifier"))
             try:
                 data = fetch_bytes(url)
             except Exception as e:  # noqa: BLE001

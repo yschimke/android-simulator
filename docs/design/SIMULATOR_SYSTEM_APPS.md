@@ -89,8 +89,9 @@ and no JVM until something opens or calls into one (lazy, as `--apps`' apps are)
 - **Which platform.** A bundle's classes are converted against the build machine's `android.jar`,
   and run on Robolectric's `android-all` like any conversion, so a bundle is not refused for
   another platform: `bundle.json` records it, and only the converter and shared-library stamps are
-  checked. Converting one APK against `android-36` and `android-37.0` gives the same classes but for
-  the local-variable slots of about a fifth of them.
+  checked. Converting one APK against `android-36` and `android-37.0` gives the same classes (the
+  local-variable slots of about a fifth of them used to differ, from the order of an identity-hashed
+  set; they are now numbered in the order the code uses them).
 - **Shrunk.** Each is an R8-minified release build, about 1 MB as an APK and 3.5 MB as a bundle.
   That needed the converter to follow a constructor R8 inlined through loops and branches
   (`ApkClassConverter.allocatedTypes`); before, the converted classes failed the JVM's verifier

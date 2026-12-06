@@ -231,6 +231,12 @@ class SimulatorSessions(
     internal val dirtyVersion = ConcurrentHashMap<SimulatorDevice, AtomicLong>()
     internal val capturedDirtyVersion = ConcurrentHashMap<SimulatorDevice, Long>()
     internal val lastChangeAt = ConcurrentHashMap<SimulatorDevice, Long>()
+    /**
+     * Frames of a device's other displays ([sideFrame]), shown beside its own: a phone's AI
+     * glasses. Keyed by device and display id.
+     */
+    internal val sideFrames = ConcurrentHashMap<Pair<SimulatorDevice, Int>, Frame>()
+    internal val sideCapturedDirtyVersion = ConcurrentHashMap<Pair<SimulatorDevice, Int>, Long>()
     @Volatile internal var supportsJpeg: Boolean = true
     @Volatile internal var supportsAudio: Boolean = true
     internal val frameLocks = SimulatorDevice.entries.associateWith { Any() }
@@ -324,6 +330,8 @@ class SimulatorSessions(
     val codec: String = "png",
     /** True when [digest] came from raw pixels (supports `ifNoneMatch` on `screenshot`). */
     val rawDigest: Boolean = false,
+    /** For a [sideFrame], the display it shows; null for the device's view. */
+    val display: Int? = null,
   ) {
     /** Decoded image bytes, cached once across binary WebSocket viewers and REST callers. */
     val bytes: ByteArray by
@@ -1388,6 +1396,8 @@ class SimulatorSessions(
       runCatching { process.close() }
       session.process = null
       session.frames.clear()
+      session.sideFrames.clear()
+      session.sideCapturedDirtyVersion.clear()
       session.dirtyVersion.clear()
       session.capturedDirtyVersion.clear()
       session.lastChangeAt.clear()
@@ -1560,6 +1570,38 @@ class SimulatorSessions(
   }
 
   /**
+   * The displays [device] has besides the one its view shows: a phone's connected AI glasses, an
+   * external display. A viewer that asks for them ([sideFrame]) shows each beside the device's own.
+   */
+  fun sideDisplays(session: Session, device: SimulatorDevice): List<ShownDisplay> {
+    val listed = session.displayLists[device] ?: return emptyList()
+    val shown = session.viewDisplay[device] ?: listed.first().id
+    return listed.filter { it.id != shown }
+  }
+
+  /**
+   * A frame of [display], one of [device]'s [sideDisplays], cached as [frame]'s are: one screenshot
+   * at a time per device, and none while nothing changed. A paused session is not woken for it.
+   */
+  fun sideFrame(
+    session: Session,
+    device: SimulatorDevice,
+    display: Int,
+    format: String = "png",
+    quality: Int = STREAM_JPEG_QUALITY,
+  ): Frame? {
+    val key = device to display
+    if (session.stage != SimulatorStage.LIVE) return session.sideFrames[key]
+    val process = enter(session) ?: return session.sideFrames[key]
+    try {
+      if (!process.alive) return null
+      return shoot(session, process, device, force = false, format, quality, side = display)
+    } finally {
+      session.inFlight.decrementAndGet()
+    }
+  }
+
+  /**
    * Pulls [device]'s live audio level and (when [wantPcm] is true) newly rendered 16-bit LE PCM
    * bytes after [sinceSeq]. Does not wake a paused session and gracefully disables itself for
    * simulators or fakes that do not support `audio` pull.
@@ -1631,16 +1673,28 @@ class SimulatorSessions(
     force: Boolean,
     format: String,
     quality: Int,
+    side: Int? = null,
   ): Frame? {
+    val key = side?.let { device to it }
+    fun store(frame: Frame): Frame = frame.also {
+      if (key != null) session.sideFrames[key] = it else session.frames[device] = it
+    }
+    fun captured(version: Long) {
+      if (key != null) session.sideCapturedDirtyVersion[key] = version
+      else session.capturedDirtyVersion[device] = version
+    }
     synchronized(session.frameLocks.getValue(device)) {
       val startedAt = clock()
-      val cached = session.frames[device]
+      val cached = if (key != null) session.sideFrames[key] else session.frames[device]
       val effectiveFormat = if (format == "jpeg" && session.supportsJpeg) "jpeg" else "png"
       // Upgrade a lossy streaming JPEG to lossless PNG once the screen settles, but never
       // downgrade an unchanged crisp PNG to JPEG when a periodic redraw briefly flips `isActive`.
       val upgradingToPng = cached != null && cached.codec == "jpeg" && effectiveFormat == "png"
       val dirtyVer = session.dirtyVersion[device]?.get() ?: 0L
-      val dirty = dirtyVer != (session.capturedDirtyVersion[device] ?: 0L)
+      val capturedVer =
+        if (key != null) session.sideCapturedDirtyVersion[key]
+        else session.capturedDirtyVersion[device]
+      val dirty = dirtyVer != (capturedVer ?: 0L)
       if (
         !force &&
           !dirty &&
@@ -1651,7 +1705,7 @@ class SimulatorSessions(
         return cached
       }
       val sendIfNoneMatch = cached != null && cached.rawDigest && !upgradingToPng
-      val shownDisplay = session.viewDisplay[device]
+      val shownDisplay = side ?: session.viewDisplay[device]
       val req =
         if (effectiveFormat == "png" && !sendIfNoneMatch && shownDisplay == null) {
           command("screenshot")
@@ -1671,8 +1725,8 @@ class SimulatorSessions(
       val shot =
         process.command(device, req, SCREENSHOT_TIMEOUT_MILLIS) as? JsonObject ?: return cached
       if ((shot["unchanged"] as? JsonPrimitive)?.booleanOrNull == true && cached != null) {
-        session.capturedDirtyVersion[device] = dirtyVer
-        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
+        captured(dirtyVer)
+        return store(cached.copy(takenAtMillis = startedAt))
       }
       val codec = (shot["codec"] as? JsonPrimitive)?.contentOrNull ?: "png"
       if (effectiveFormat == "jpeg" && codec != "jpeg") {
@@ -1688,13 +1742,13 @@ class SimulatorSessions(
       val rawDigest = (shot["digest"] as? JsonPrimitive)?.contentOrNull
       val digest = rawDigest ?: sha256(data)
       if (cached != null && cached.digest == digest && (cached.codec == codec || !upgradingToPng)) {
-        session.capturedDirtyVersion[device] = dirtyVer
-        return cached.copy(takenAtMillis = startedAt).also { session.frames[device] = it }
+        captured(dirtyVer)
+        return store(cached.copy(takenAtMillis = startedAt))
       }
       if (cached == null || cached.digest != digest) {
         session.lastChangeAt[device] = clock()
       }
-      session.capturedDirtyVersion[device] = dirtyVer
+      captured(dirtyVer)
       return Frame(
           device = device,
           seq = seq.incrementAndGet(),
@@ -1705,8 +1759,9 @@ class SimulatorSessions(
           takenAtMillis = startedAt,
           codec = codec,
           rawDigest = rawDigest != null,
+          display = side,
         )
-        .also { session.frames[device] = it }
+        .let(::store)
     }
   }
 

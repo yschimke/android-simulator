@@ -38,7 +38,20 @@ android {
     targetCompatibility = JavaVersion.VERSION_17
   }
   packaging { resources { excludes += "META-INF/*" } }
+  // `check` lints the debug variant in full; the release build's own lint-vital pass would only
+  // repeat it, for about half a minute, before every bundle.
+  lint { checkReleaseBuilds = false }
+  // No encrypted dependency report in the signing block: it is for Play, and it is encrypted afresh
+  // each build, so the same sources would make a different APK, and a new bundle, every time.
+  dependenciesInfo {
+    includeInApk = false
+    includeInBundle = false
+  }
 }
+
+// No Compose mapping file: it only retraces R8-shrunk Compose stack traces, and it costs the
+// release build a pass of its own over the classes.
+composeCompiler { includeComposeMappingFile = false }
 
 dependencies {
   implementation(platform(libs.compose.bom.stable))

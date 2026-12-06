@@ -1,0 +1,7 @@
+# LNReader asks GitHub for its latest release when the library opens, and offers a newer one in a
+# dialog over the screen. Whether it does depends on GitHub (a runner over the API's anonymous rate
+# limit gets no answer), so the scenario blocks the host: the library opens the same each run.
+schema: android-simulator-state/v1
+name: lnreader without the update check
+network:
+  block: [api.github.com]

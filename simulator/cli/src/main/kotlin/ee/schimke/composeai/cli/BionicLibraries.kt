@@ -96,6 +96,24 @@ object BionicLibraries {
   }
 
   /**
+   * The distribution's stand-ins for the libraries of [apk] that no host build stands in for, on
+   * Linux x86_64: an app's own C or C++ (Freebloks' `libktx`, Antimine's `libsgtatham`) loads as
+   * its Android build. Null when [ENV] is `off` or names a directory ([standInsFor] then decides
+   * for every library), or on any other host.
+   */
+  fun standInsForRest(
+    env: (String) -> String? = System::getenv,
+    bundled: () -> File? = {
+      ee.schimke.composeai.cli.simulator.SimulatorRuntimeSupport.locateSidecarDir(SIDECAR)
+    },
+    platform: String? = HostNativesProvision.currentPlatformToken(),
+  ): File? {
+    if (env(ENV)?.trim().orEmpty().isNotEmpty()) return null
+    if (platform != "linux-x86_64") return null
+    return bundled()
+  }
+
+  /**
    * The readied directory for [apk], or null (logged) when this host or APK cannot take the route:
    * not Linux x86_64, no x86_64 libraries in the APK, or the stand-ins missing.
    */
@@ -105,6 +123,8 @@ object BionicLibraries {
     cacheRoot: File,
     log: (String) -> Unit = { System.err.println(it) },
     platform: String? = HostNativesProvision.currentPlatformToken(),
+    /** File names (`libgdx.so`) left out: those a host build stands in for. */
+    skip: Set<String> = emptySet(),
   ): File? {
     if (platform != "linux-x86_64") {
       log("bionic: $ENV is set, but the APK's own libraries run only on Linux x86_64 ($platform)")
@@ -122,6 +142,7 @@ object BionicLibraries {
           .asSequence()
           .filter { !it.isDirectory && it.name.startsWith(ABI_DIR) && it.name.endsWith(".so") }
           .filter { '/' !in it.name.removePrefix(ABI_DIR) }
+          .filter { it.name.removePrefix(ABI_DIR) !in skip }
           .sortedBy { it.name }
           .toList()
       if (libraries.isEmpty()) return null

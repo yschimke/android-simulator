@@ -568,7 +568,7 @@
     ws = new WebSocket(scheme + '//' + location.host + session.socketPath + '?secret=' + encodeURIComponent(session.secret));
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
-      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true });
+      send({ type: 'hello', binary: canBitmap && !!utf8, codecs: ['jpeg', 'png'], ack: true, audio: true, displays: true });
       if (audioEnabled) send({ type: 'audio', enabled: true });
     };
     ws.onmessage = (e) => {
@@ -608,7 +608,7 @@
       onAudioPacket(m, new DataView(buf, 2 + metaLen));
       return;
     }
-    const s = screens.get(m.device);
+    const s = screens.get(screenKey(m.device, m.display));
     if (!s) { ackFrame(m.seq); return; }
     const blob = new Blob([new Uint8Array(buf, 2 + metaLen)], { type: 'image/' + (m.codec || 'png') });
     createImageBitmap(blob).then((bmp) => {
@@ -624,6 +624,11 @@
     return new Promise((resolve) => pending.set(id, resolve));
   }
 
+  // A device's own screen is keyed by the device; another of its displays (its AI glasses), shown
+  // beside it, by the device and that display.
+  function screenKey(device, display) { return display === undefined || display === null ? device : device + '@' + display; }
+
+  function outerFire(cmd, args, device) { fire(cmd, args, device); }
   function fire(cmd, args, device) { send(Object.assign({ type: 'command', cmd }, device ? { device } : {}, args || {})); }
 
   let scenarioRecording = false;
@@ -696,7 +701,7 @@
         break;
       }
       case 'frame': {
-        const s = screens.get(m.device); if (!s) { ackFrame(m.seq); break; }
+        const s = screens.get(screenKey(m.device, m.display)); if (!s) { ackFrame(m.seq); break; }
         const url = 'data:image/' + (m.codec || 'png') + ';base64,' + m.dataBase64;
         if (s.canvas) {
           const i = new Image();
@@ -1338,11 +1343,11 @@
       s.screen.style.height = Math.round(s.h * fill) + 'px';
       return;
     }
-    const maxH = Math.min(window.innerHeight - 200, s.device === 'watch' ? 360 : 720);
+    const maxH = Math.min(window.innerHeight - 200, s.device === 'watch' ? 360 : s.side ? 260 : 720);
     // Each device's share of the column, less its rail and the gap between devices.
     const n = screens.size || 1;
     const col = ($('sim-devices').clientWidth || window.innerWidth - 64) - 84 * n;
-    const maxW = Math.max(s.device === 'watch' ? 160 : 220, Math.min(s.device === 'watch' ? 360 : Infinity, col / n));
+    const maxW = s.side ? Math.min(280, Math.max(200, col / n)) : Math.max(s.device === 'watch' ? 160 : 220, Math.min(s.device === 'watch' ? 360 : Infinity, col / n));
     const scale = Math.min(maxH / s.h, maxW / s.w, 1);
     s.screen.style.width = Math.round(s.w * scale) + 'px';
     s.screen.style.height = Math.round(s.h * scale) + 'px';
@@ -1396,31 +1401,109 @@
       body.append(screen); if (rail.children.length) body.append(rail);
       wrap.append(body);
       wrap.addEventListener('focusin', () => focusDevice(device));
-      // A device with more than its own display (a phone's AI glasses): which one this view shows.
-      if (d.displays && d.displays.length > 1) {
-        const views = document.createElement('div'); views.className = 'views'; views.setAttribute('role', 'group'); views.setAttribute('aria-label', device + ' display');
-        d.displays.forEach((shown, i) => {
-          const b = document.createElement('button'); b.type = 'button';
-          b.textContent = i === 0 ? device[0].toUpperCase() + device.slice(1) : shown.name === 'ProjectionDisplay' ? 'Glasses' : shown.name;
-          b.title = shown.name + ' (' + shown.widthPx + '×' + shown.heightPx + ')';
-          const on = shown.id === d.display; b.setAttribute('aria-pressed', on ? 'true' : 'false'); if (on) b.className = 'on';
-          b.onclick = () => { if (!on) send({ type: 'view', device, display: shown.id }); wrap.focus(); };
-          views.appendChild(b);
-        });
-        wrap.appendChild(views);
-      }
+      // A device with more than its own display (a phone's AI glasses): its own here, each other one
+      // beside it (buildSideDisplay). A view another viewer switched to the glasses comes back.
+      const own = d.displays && d.displays.length > 1 ? d.displays[0] : null;
+      if (own && d.display !== undefined && d.display !== own.id) send({ type: 'view', device, display: own.id });
       wrap.appendChild(foot); root.appendChild(wrap);
       // Showing AI glasses' display: the wheel and the arrows stroke its touchpad, as on the glasses.
-      const glasses = device === 'glimmer' || (d.displays || []).some((x) => x.id === d.display && x.name === 'ProjectionDisplay');
-      const s = { device, wrap, screen, canvas, ctx, img, wait, w: d.widthPx, h: d.heightPx, drawnSeq: 0, glasses };
+      const glasses = device === 'glimmer';
+      const s = { device, wrap, screen, canvas, ctx, img, wait, w: own ? own.widthPx : d.widthPx, h: own ? own.heightPx : d.heightPx, drawnSeq: 0, glasses };
       screens.set(device, s); size(s);
       wireInput(s, allowed);
+      if (glasses) wrap.appendChild(touchpadStrip(s, allowed));
+      if (own) for (const shown of d.displays.slice(1)) buildSideDisplay(root, device, shown, allowed);
     }
     const first = screens.get(focused) || screens.values().next().value; if (first) { first.wrap.focus(); focusDevice(first.device); }
     statusBar();
   }
 
+  const isGlassesDisplay = (shown) => shown.name === 'ProjectionDisplay';
+
+  /** Another of [device]'s displays, beside its own: AI glasses, an external display. */
+  function buildSideDisplay(root, device, shown, allowed) {
+    const glasses = isGlassesDisplay(shown);
+    const label = glasses ? 'Glasses' : shown.name;
+    const wrap = document.createElement('div'); wrap.className = 'device live beside ' + device + (glasses ? ' glasses' : ''); wrap.tabIndex = 0;
+    const screen = document.createElement('div'); screen.className = 'screen';
+    let canvas = null, ctx = null, img = null;
+    if (canBitmap) {
+      canvas = document.createElement('canvas');
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', label + ' display');
+      canvas.width = shown.widthPx; canvas.height = shown.heightPx;
+      ctx = canvas.getContext('2d');
+      screen.appendChild(canvas);
+    } else {
+      img = document.createElement('img'); img.alt = label + ' display';
+      screen.appendChild(img);
+    }
+    const wait = document.createElement('div'); wait.className = 'wait'; wait.textContent = 'Waiting for a frame…';
+    screen.appendChild(wait);
+    const body = document.createElement('div'); body.className = 'body'; body.append(screen);
+    const foot = document.createElement('div'); foot.className = 'foot';
+    const name = document.createElement('div'); name.className = 'name'; name.textContent = label;
+    foot.append(name);
+    wrap.append(body);
+    wrap.addEventListener('focusin', () => focusDevice(device));
+    const s = { device, display: shown.id, side: true, fileKey: device + '-' + label.toLowerCase().replace(/\W+/g, '-'), wrap, screen, canvas, ctx, img, wait, w: shown.widthPx, h: shown.heightPx, drawnSeq: 0, glasses };
+    screens.set(screenKey(device, shown.id), s);
+    wireInput(s, allowed);
+    if (glasses) wrap.appendChild(touchpadStrip(s, allowed));
+    wrap.appendChild(foot); root.appendChild(wrap);
+    size(s);
+  }
+
+  /**
+   * The glasses' temple touchpad, under their display: a drag on it is a touch on the touchpad, at
+   * the speed it was made (forward is right, as on the glasses), and its buttons play one stroke.
+   */
+  function touchpadStrip(s, allowed) {
+    const strip = document.createElement('div'); strip.className = 'touchpad';
+    if (!allowed.has('touchpad')) return strip;
+    const send1 = (args) => fire('touchpad', s.display !== undefined ? Object.assign({ display: s.display }, args) : args, s.device);
+    const pad = document.createElement('div'); pad.className = 'pad'; pad.setAttribute('role', 'application');
+    pad.setAttribute('aria-label', 'Glasses touchpad: drag to swipe, click to tap');
+    pad.title = 'Touchpad: drag to swipe, click to tap';
+    const MAX_X = 1541, MAX_Y = 296;
+    const at = (e) => {
+      const r = pad.getBoundingClientRect();
+      return {
+        x: Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))) * MAX_X),
+        y: Math.round(Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 1))) * MAX_Y),
+      };
+    };
+    let down = null;
+    pad.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault(); s.wrap.focus();
+      if (asleep) { send({ type: 'wake' }); return; }
+      pad.setPointerCapture(e.pointerId); down = e.pointerId; pad.classList.add('down');
+      send1(Object.assign({ action: 'down' }, at(e)));
+    });
+    pad.addEventListener('pointermove', (e) => { if (e.pointerId === down) send1(Object.assign({ action: 'move' }, at(e))); });
+    const up = (e) => {
+      if (e.pointerId !== down) return;
+      down = null; pad.classList.remove('down');
+      send1(Object.assign({ action: 'up' }, at(e)));
+      setTimeout(() => send({ type: 'requestFrame' }), 120);
+    };
+    pad.addEventListener('pointerup', up); pad.addEventListener('pointercancel', up);
+    const keys = document.createElement('div'); keys.className = 'strokes';
+    for (const [text, gesture, title] of [['◀', 'swipe_backward', 'Swipe backward (←)'], ['Tap', 'tap', 'Tap (Enter)'], ['▶', 'swipe_forward', 'Swipe forward (→)'], ['▲', 'swipe_up', 'Swipe up (↑)'], ['▼', 'swipe_down', 'Swipe down (↓)']]) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = title; b.setAttribute('aria-label', title);
+      b.onclick = () => { send1({ gesture }); s.wrap.focus(); setTimeout(() => send({ type: 'requestFrame' }), 200); };
+      keys.appendChild(b);
+    }
+    const hint = document.createElement('div'); hint.className = 'hint';
+    hint.textContent = 'Drag to swipe, click to tap, on the display or the pad. Keys: ← → ↑ ↓ Enter, Esc Back.';
+    strip.append(pad, keys, hint);
+    return strip;
+  }
+
   function wireInput(s, allowed) {
+    // A command from this screen goes to its display: the device's own, or the one it shows beside.
+    const fire = (cmd, args, device) => outerFire(cmd, s.display !== undefined ? Object.assign({ display: s.display }, args || {}) : args, device);
     const point = (e) => {
       const r = s.screen.getBoundingClientRect();
       const bw = s.screen.clientLeft, bh = s.screen.clientTop;
@@ -1450,8 +1533,27 @@
       e.preventDefault(); s.wrap.focus();
       openMenu({ x: e.clientX, y: e.clientY }, screenMenu(s, point(e)));
     });
+    // Glasses have no touchscreen: on their display a drag is a touchpad stroke and a click a tap.
+    let glassesDown = null;
+    if (s.glasses) {
+      s.screen.addEventListener('pointerup', (e) => {
+        if (!glassesDown || e.pointerId !== glassesDown.id) return;
+        const dx = e.clientX - glassesDown.x, dy = e.clientY - glassesDown.y; glassesDown = null;
+        if (!allowed.has('touchpad')) return;
+        if (Math.hypot(dx, dy) < 12) stroke('tap');
+        else if (Math.abs(dx) >= Math.abs(dy)) stroke(dx > 0 ? 'swipe_forward' : 'swipe_backward');
+        else stroke(dy > 0 ? 'swipe_down' : 'swipe_up');
+        setTimeout(() => send({ type: 'requestFrame' }), 200);
+      });
+    }
     s.screen.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (s.glasses && !(inspect.picking && inspect.device === s.device)) {
+        e.preventDefault(); s.wrap.focus();
+        if (asleep) { send({ type: 'wake' }); return; }
+        s.screen.setPointerCapture(e.pointerId); glassesDown = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        return;
+      }
       // Picking an element for Inspect: the click chooses it and goes no further.
       if (inspect.picking && inspect.device === s.device) { e.preventDefault(); inspectPick(s, point(e), true); return; }
       e.preventDefault(); s.wrap.focus();
@@ -1558,7 +1660,7 @@
     const when = stamp();
     screens.forEach((s) => {
       if (typeof device === 'string' && s.device !== device) return;
-      const name = fileStem() + (screens.size > 1 ? s.device + '-' : '') + when + '.png';
+      const name = fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.png';
       if (s.canvas) {
         if (!s.drawnSeq && s.wait && !s.wait.hidden) return;
         s.canvas.toBlob((blob) => { if (blob) saveBlob(blob, name); }, 'image/png');
@@ -1979,6 +2081,15 @@
   }
   function screenMenu(s, pt) {
     const allowed = allowedNow();
+    if (s.side) {
+      // A screen beside the device's own (the glasses): its input names its display, and the
+      // device-wide actions (Home, rotate, inspect) stay on the device's own screen's menu.
+      const at = { display: s.display };
+      return [
+        allowed.has('text') && navigator.clipboard && navigator.clipboard.readText ? { label: 'Paste from my clipboard', run: () => pasteHost(s.device, at) } : null,
+        allowed.has('back') ? { label: 'Back', run: () => fire('back', at, s.device) } : null,
+      ];
+    }
     const acts = actionsOf(s.device);
     const pick = (id) => acts.find((a) => a.id === id);
     const items = [
@@ -1993,10 +2104,10 @@
     const theme = themeItem(s.device); if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
     return items;
   }
-  async function pasteHost(device) {
+  async function pasteHost(device, at) {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) { fire('text', { text: text.slice(0, 2000) }, device); nudge(); } else toast('Your clipboard has no text.');
+      if (text) { fire('text', Object.assign({ text: text.slice(0, 2000) }, at || {}), device); nudge(); } else toast('Your clipboard has no text.');
     } catch (_) { toast('The browser did not let the page read your clipboard.'); }
   }
   async function copyScreenshot(device) {
@@ -2360,7 +2471,7 @@
   function allEntries() {
     const list = globalActions().concat(deviceEntries(focused));
     // Every other device's actions too, named for it, in the palette.
-    screens.forEach((s) => { if (s.device !== focused) deviceEntries(s.device).forEach((e) => list.push(Object.assign({}, e, { keys: null }))); });
+    screens.forEach((s) => { if (s.device !== focused && !s.side) deviceEntries(s.device).forEach((e) => list.push(Object.assign({}, e, { keys: null }))); });
     if (session && !tabButton('app').hidden) {
       const c = allowedNow();
       [['launch', 'Relaunch the app'], ['recreate', 'Recreate the activity'], ['kill', 'Process death (restore saved state)'], ['forceStop', 'Force stop']].forEach(([cmd, label]) => {

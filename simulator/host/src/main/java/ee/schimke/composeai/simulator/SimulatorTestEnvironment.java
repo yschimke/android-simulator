@@ -159,6 +159,28 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
   }
 
   /**
+   * A phone, tablet or car screen takes several fingers, and says so: {@code
+   * android.hardware.touchscreen.multitouch}, {@code .distinct} and {@code .jazzhand}, as an
+   * emulator image reports them. Robolectric reports only {@code android.hardware.touchscreen}, and
+   * libGDX reads {@code multitouch} for {@code Peripheral.MultitouchScreen}: games that offer touch
+   * controls only on a multitouch screen (Pixel Wheels) otherwise fall back to a keyboard the
+   * device does not have. A watch, TV, glasses or headset is left as it is.
+   */
+  static void multitouch(Application app) {
+    int type = app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+    if (type == Configuration.UI_MODE_TYPE_WATCH || type == Configuration.UI_MODE_TYPE_TELEVISION) {
+      return;
+    }
+    FormFactor form = FormFactor.current();
+    if (form != FormFactor.PHONE && form != FormFactor.CAR) return;
+    ShadowPackageManager shadow = Shadow.extract(app.getPackageManager());
+    shadow.setSystemFeature(PackageManager.FEATURE_FAKETOUCH, true);
+    shadow.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH, true);
+    shadow.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_DISTINCT, true);
+    shadow.setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND, true);
+  }
+
+  /**
    * A device always has a keyboard chosen: {@code Settings.Secure.DEFAULT_INPUT_METHOD} and {@code
    * ENABLED_INPUT_METHODS} name it. Robolectric leaves both unset, and launchers that tune their
    * search field to the keyboard (KISS reads the default's id and lower-cases it) throw on the
@@ -694,6 +716,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       audioDefaults(app);
       watchFeature(app);
       formFactorFeatures(app);
+      multitouch(app);
       inputMethod(app);
       androidId(app);
       displayModes(app);

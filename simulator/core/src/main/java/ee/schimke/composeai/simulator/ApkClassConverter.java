@@ -198,7 +198,11 @@ public final class ApkClassConverter {
       new BaseDexExceptionHandler().handleFileException(e);
       reader = new MultiDexFileReader(List.of());
     }
-    Translator.ClassInfo classInfo = Translator.classInfo(reader);
+    Set<String> platformClasses = new HashSet<>();
+    try (ZipFile platformZip = new ZipFile(platformJar.toFile())) {
+      platformZip.stream().map(ZipEntry::getName).forEach(platformClasses::add);
+    }
+    Translator.ClassInfo classInfo = Translator.classInfo(reader, platformClasses);
     Map<String, Index.Entry> before =
         previous == null ? Map.of() : Index.read(indexOf(previous));
     List<String> names = reader.getClassNames();
@@ -210,10 +214,14 @@ public final class ApkClassConverter {
     try (ZipFile previousJar = before.isEmpty() ? null : new ZipFile(previous.toFile());
         RawZip.Reader previousRaw = before.isEmpty() ? null : new RawZip.Reader(previous);
         ZipFile platform = new ZipFile(platformJar.toFile())) {
-      // Pass 1: dex2jar, one class at a time, for each class the previous conversion lacks.
+      // Pass 1: dex2jar for each class the previous conversion lacks. Classes are read here, one at
+      // a time (dex2jar's reader is not thread-safe), and digested and translated on [Pass1], a
+      // small window of them at a time; their class files are written in the APK's order, so the
+      // output does not depend on which thread finished first.
       Set<String> translatedNames = new HashSet<>();
       // A scratch jar, read back once: stored, as deflating it would only be undone.
-      try (RawZip.Writer zip = new RawZip.Writer(translated, 0)) {
+      try (RawZip.Writer zip = new RawZip.Writer(translated, 0);
+          Pass1 pass1 = new Pass1(threads())) {
         for (int i = 0; i < count; i++) {
           if (providedBySimulator(
               internalName(names.get(i)) + ".class", ApkClassConverter.class.getClassLoader())) {
@@ -234,7 +242,9 @@ public final class ApkClassConverter {
                   earlier.key.substring(0, colon)
                       + ":"
                       + Translator.factsKey(names.get(i), classInfo);
-              if (key.equals(earlier.key) && previousJar.getEntry(earlier.entryName) != null) {
+              if (key.equals(earlier.key)
+                  && classInfo.resolvesInitsAsBefore(earlier.initCalls)
+                  && previousJar.getEntry(earlier.entryName) != null) {
                 keys[i] = key;
                 reused[i] = earlier;
                 summary.dexUnchanged++;
@@ -244,23 +254,34 @@ public final class ApkClassConverter {
           }
           DexClassNode node = read(reader, i, false);
           if (node == null) continue;
-          keys[i] = Translator.key(node, classInfo);
-          if (earlier != null
-              && earlier.key.equals(keys[i])
-              && earlier.entryName != null
-              && previousJar.getEntry(earlier.entryName) != null) {
-            reused[i] = earlier;
-            continue;
-          }
-          fresh[i] = translate(reader, i, node, classInfo);
-          // Two dex classes renamed to one class file: the first is kept.
-          if (fresh[i].entryName != null && !translatedNames.add(fresh[i].entryName)) {
-            fresh[i] = null;
-          } else if (fresh[i].entryName != null) {
-            zip.add(fresh[i].entryName, fresh[i].bytes);
-            fresh[i].bytes = null;
-          }
+          int index = i;
+          BaseDexFileReader dex = reader;
+          pass1.submit(
+              () -> {
+                keys[index] = Translator.key(node, classInfo);
+                if (earlier != null
+                    && earlier.key.equals(keys[index])
+                    && classInfo.resolvesInitsAsBefore(earlier.initCalls)
+                    && earlier.entryName != null
+                    && previousJar.getEntry(earlier.entryName) != null) {
+                  reused[index] = earlier;
+                } else {
+                  fresh[index] = translate(dex, index, node, classInfo);
+                }
+              },
+              () -> {
+                // Two dex classes renamed to one class file: the first is kept.
+                Translation translation = fresh[index];
+                if (translation == null || translation.entryName == null) return;
+                if (!translatedNames.add(translation.entryName)) {
+                  fresh[index] = null;
+                } else {
+                  zip.add(translation.entryName, translation.bytes);
+                  translation.bytes = null;
+                }
+              });
         }
+        pass1.drain();
       }
       // Collect forwarding <init> constructors required by R8 constructor-inlined calls across all
       // translated and reused classes before Pass 2 writes or reuses any class file.
@@ -347,6 +368,7 @@ public final class ApkClassConverter {
               entry.failedMethods = translation.failures.size();
               entry.failures.addAll(translation.failures);
               entry.inlinedInits = String.join(" ", translation.inlinedInits);
+              entry.initCalls = String.join(" ", translation.initCalls);
               entry.synthesizedInits = synthEncoded;
               Summary one = new Summary();
               Set<String> lookups = new TreeSet<>();
@@ -478,6 +500,9 @@ public final class ApkClassConverter {
   /** Deflate level of the converted jar (-1 default, 0..9); a local cache trades size for speed. */
   static final String ZIP_LEVEL_PROPERTY = "composeai.converter.zipLevel";
 
+  /** How many threads translate dex in pass 1; one per processor when unset. */
+  static final String THREADS_PROPERTY = "composeai.converter.threads";
+
   /**
    * The APK's dex files, read as {@link MultiDexFileReader#open} reads them (classes*.dex in name
    * order, the first definition of a class winning), with each class's dex file digest.
@@ -544,12 +569,89 @@ public final class ApkClassConverter {
     DexFileNode one = new DexFileNode();
     int config = DexFileReader.IGNORE_READ_EXCEPTION | (skipDebug ? DexFileReader.SKIP_DEBUG : 0);
     try {
-      reader.accept(one, index, config);
+      // dex2jar's reader decodes strings into a shared static buffer (Utf8Utils), so only one
+      // thread reads at a time: translations retried without debug info read from pass 1's pool.
+      synchronized (BaseDexFileReader.class) {
+        reader.accept(one, index, config);
+      }
     } catch (Exception e) {
       new BaseDexExceptionHandler().handleFileException(e);
       return null;
     }
     return one.clzs.isEmpty() ? null : one.clzs.get(0);
+  }
+
+  /** The threads pass 1 translates on: {@link #THREADS_PROPERTY}, else one per processor. */
+  static int threads() {
+    int threads = Integer.getInteger(THREADS_PROPERTY, Runtime.getRuntime().availableProcessors());
+    return Math.max(1, Math.min(threads, 16));
+  }
+
+  /** An action that may throw, for {@link Pass1}. */
+  interface Step {
+    void run() throws IOException;
+  }
+
+  /**
+   * Pass 1's work, on [threads] threads: each class's work runs on the pool and its completion
+   * (writing the class file) on the calling thread, in submission order. At most a few classes per
+   * thread are in flight, so the converter's live set stays a handful of classes, not the APK. On
+   * one thread both run inline, as before.
+   */
+  static final class Pass1 implements AutoCloseable {
+    private final java.util.concurrent.ExecutorService pool;
+    private final int window;
+    private final ArrayDeque<Map.Entry<java.util.concurrent.Future<?>, Step>> pending =
+        new ArrayDeque<>();
+
+    Pass1(int threads) {
+      this.window = threads * 4;
+      this.pool =
+          threads <= 1
+              ? null
+              : java.util.concurrent.Executors.newFixedThreadPool(
+                  threads,
+                  runnable -> {
+                    Thread thread = new Thread(runnable, "dex2jar");
+                    thread.setDaemon(true);
+                    return thread;
+                  });
+    }
+
+    void submit(Runnable work, Step complete) throws IOException {
+      if (pool == null) {
+        work.run();
+        complete.run();
+        return;
+      }
+      pending.add(Map.entry(pool.submit(work), complete));
+      while (pending.size() > window) completeNext();
+    }
+
+    void drain() throws IOException {
+      while (!pending.isEmpty()) completeNext();
+    }
+
+    private void completeNext() throws IOException {
+      Map.Entry<java.util.concurrent.Future<?>, Step> next = pending.poll();
+      try {
+        next.getKey().get();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IOException(e);
+      } catch (java.util.concurrent.ExecutionException e) {
+        Throwable cause = e.getCause();
+        if (cause instanceof RuntimeException runtime) throw runtime;
+        if (cause instanceof Error error) throw error;
+        throw new IOException(cause);
+      }
+      next.getValue().run();
+    }
+
+    @Override
+    public void close() {
+      if (pool != null) pool.shutdownNow();
+    }
   }
 
   /** One class through dex2jar: the class file before the ASM pass, and what failed. */
@@ -560,6 +662,12 @@ public final class ApkClassConverter {
     public final List<String> failures = new ArrayList<>();
     /** {@code fromDesc|targetDesc|initDesc} triples rewritten for R8 constructor inlining. */
     final Set<String> inlinedInits = new LinkedHashSet<>();
+    /**
+     * The constructor calls on APK classes the translation resolved ({@link
+     * Translator.ClassInfo#declaringInit}), as {@link Translator.ClassInfo#initCall}: what it
+     * depends on in other classes' constructors.
+     */
+    final Set<String> initCalls = new TreeSet<>();
   }
 
   /**
@@ -634,7 +742,8 @@ public final class ApkClassConverter {
             }
           };
         };
-    new Translator(handler, classInfo, translation.inlinedInits, safePerMethod)
+    new Translator(
+            handler, classInfo, translation.inlinedInits, translation.initCalls, safePerMethod)
         .convertClass(dexVersion, node, classes, classInfo.classes);
     return translation;
   }
@@ -649,16 +758,19 @@ public final class ApkClassConverter {
 
     private final ClassInfo classInfo;
     private final Set<String> inlinedInits;
+    private final Set<String> initCalls;
     private final boolean safePerMethod;
 
     Translator(
         BaseDexExceptionHandler handler,
         ClassInfo classInfo,
         Set<String> inlinedInits,
+        Set<String> initCalls,
         boolean safePerMethod) {
       super(handler);
       this.classInfo = classInfo;
       this.inlinedInits = inlinedInits;
+      this.initCalls = initCalls;
       this.safePerMethod = safePerMethod;
     }
 
@@ -668,21 +780,30 @@ public final class ApkClassConverter {
      * superclass and {@code <init>} descriptors so R8 constructor-inlined {@code invoke-direct}
      * calls can be bridged across intermediate subclasses. Read without code or field constants, so
      * it is small.
+     *
+     * <p>A class [platformClasses] (the platform jar's entries) names is not the APK's own, though
+     * its dex defines one: R8 adds a stub of a framework class newer than the app's minSdk (Sky
+     * Map's {@code android.view.WindowInsetsAnimation$Callback}, with no constructors), and the
+     * framework's class is the one that runs.
      */
-    static ClassInfo classInfo(BaseDexFileReader reader) {
+    static ClassInfo classInfo(BaseDexFileReader reader, Set<String> platformClasses) {
       Map<String, String> superOf = new HashMap<>();
       Map<String, Set<String>> existingInits = new HashMap<>();
+      Set<String> interfaces = new HashSet<>();
       ClassLoader host = ApkClassConverter.class.getClassLoader();
       DexFileNode headers =
           new DexFileNode() {
             @Override
             public DexClassVisitor visit(
                 int access, String className, String superClass, String[] interfaceNames) {
-              boolean kept = !providedBySimulator(internalName(className) + ".class", host);
+              String entryName = internalName(className) + ".class";
+              boolean kept =
+                  !providedBySimulator(entryName, host) && !platformClasses.contains(entryName);
               Set<String> inits = kept ? new HashSet<>() : null;
               if (kept) {
                 superOf.put(className, superClass);
                 existingInits.put(className, inits);
+                if ((access & Opcodes.ACC_INTERFACE) != 0) interfaces.add(className);
               }
               DexClassNode node =
                   new DexClassNode(access, className, superClass, interfaceNames) {
@@ -709,7 +830,7 @@ public final class ApkClassConverter {
               | DexFileReader.SKIP_CODE
               | DexFileReader.SKIP_DEBUG
               | DexFileReader.SKIP_FIELD_CONSTANT);
-      return new ClassInfo(collectClzInfo(headers), superOf, existingInits);
+      return new ClassInfo(collectClzInfo(headers), superOf, existingInits, interfaces);
     }
 
     /**
@@ -795,15 +916,19 @@ public final class ApkClassConverter {
       final Map<String, Clz> classes;
       final Map<String, String> superOf;
       final Map<String, Set<String>> existingInits;
+      /** The APK's interfaces: no constructor is resolved through or synthesized on one. */
+      final Set<String> interfaces;
       final int baseVoidPad;
 
       ClassInfo(
           Map<String, Clz> classes,
           Map<String, String> superOf,
-          Map<String, Set<String>> existingInits) {
+          Map<String, Set<String>> existingInits,
+          Set<String> interfaces) {
         this.classes = classes;
         this.superOf = superOf;
         this.existingInits = existingInits;
+        this.interfaces = interfaces;
         int maxTrailing = 0;
         for (Set<String> inits : existingInits.values()) {
           for (String desc : inits) maxTrailing = Math.max(maxTrailing, trailingMarkers(desc));
@@ -855,10 +980,56 @@ public final class ApkClassConverter {
         String cur = fromDesc;
         Set<String> visited = new HashSet<>();
         while (cur != null && !cur.equals(targetAncestorDesc) && visited.add(cur)) {
-          if (!superOf.containsKey(cur)) return false;
+          // A forwarding <init> would be synthesized here, and an interface cannot have one.
+          if (!superOf.containsKey(cur) || interfaces.contains(cur)) return false;
           cur = superOf.get(cur);
         }
         return targetAncestorDesc.equals(cur);
+      }
+
+      /**
+       * The class whose {@code <init>[initDesc]} a call naming [owner] runs, as ART resolves it:
+       * [owner] itself when it declares one, else the nearest superclass that does, or the first
+       * class outside the APK (which is taken to declare it). R8 deletes a constructor that only
+       * calls its superclass's and leaves {@code invoke-direct Owner.<init>} in place, which ART
+       * resolves up the chain; a JVM requires {@code invokespecial} of an {@code <init>} to name a
+       * class that declares it ({@code NoSuchMethodError}).
+       */
+      String declaringInit(String owner, String initDesc) {
+        String cur = owner;
+        Set<String> visited = new HashSet<>();
+        while (cur != null && visited.add(cur)) {
+          // A class built against a library whose superclass became an interface (Fresco's
+          // CloseableImage): the call is left as it is, and fails as on ART if it ever runs.
+          if (interfaces.contains(cur)) return owner;
+          Set<String> inits = existingInits.get(cur);
+          if (inits == null || inits.contains(initDesc)) return cur;
+          cur = superOf.get(cur);
+        }
+        return owner;
+      }
+
+      /**
+       * A constructor call on an APK class and where it resolves, {@code owner|desc>declaring}, for
+       * the index: a later build reuses the caller only while it resolves the same. Null for a class
+       * outside the APK, whose constructors the APK cannot change.
+       */
+      String initCall(String owner, String initDesc) {
+        if (!existingInits.containsKey(owner)) return null;
+        return owner + "|" + initDesc + ">" + declaringInit(owner, initDesc);
+      }
+
+      /** Whether each of [calls] ({@link #initCall}s, space-separated) resolves as it did. */
+      boolean resolvesInitsAsBefore(String calls) {
+        for (String call : splitSpaces(calls)) {
+          int bar = call.indexOf('|');
+          int arrow = call.indexOf('>', bar + 1);
+          if (bar <= 0 || arrow <= bar) return false;
+          if (!call.equals(initCall(call.substring(0, bar), call.substring(bar + 1, arrow)))) {
+            return false;
+          }
+        }
+        return true;
       }
 
       void recordNeededInits(
@@ -928,7 +1099,10 @@ public final class ApkClassConverter {
         }
         Value[] ops = inv.getOps();
         if (ops == null || ops.length == 0 || !(ops[0] instanceof Local loc)) continue;
-        String currentOwner = inv.getOwner();
+        // Where the call really goes: a constructor R8 deleted resolves to an ancestor's.
+        String currentOwner = classInfo.declaringInit(inv.getOwner(), inv.getProto().getDesc());
+        String call = classInfo.initCall(inv.getOwner(), inv.getProto().getDesc());
+        if (call != null) initCalls.add(call);
         String allocType = newTypes.get(loc);
         if (allocType != null
             && !allocType.equals(currentOwner)
@@ -1398,6 +1572,7 @@ public final class ApkClassConverter {
         irMethod.vars.clear();
       } else {
         T_UNSSA.transform(irMethod);
+        inFirstUseOrder(irMethod);
         T_IR_2_J_REG_ASSIGN.transform(irMethod);
       }
       T_TRIM_EX.transform(irMethod);
@@ -1573,6 +1748,11 @@ public final class ApkClassConverter {
 
     Cfg.createCFG(irMethod);
 
+    // Each statement's position: a CFG's predecessors are a hash set of statements, visited here in
+    // program order, so the code written (and the jar) does not depend on identity hash codes.
+    Map<Stmt, Integer> order = new IdentityHashMap<>();
+    for (Stmt s : irMethod.stmts) order.put(s, order.size());
+
     // Map each statement to the SSA locals it defines (including phi targets on labels).
     Map<Stmt, List<Local>> defsAt = new IdentityHashMap<>();
     for (Stmt s : irMethod.stmts) {
@@ -1620,8 +1800,7 @@ public final class ApkClassConverter {
         fallbackConsts.add(fallback);
       }
 
-      List<Stmt> preds =
-          label.cfgFroms == null ? List.of() : new ArrayList<>(label.cfgFroms);
+      List<Stmt> preds = inProgramOrder(label.cfgFroms, order);
       for (Stmt pred : preds) {
         boolean isExceptionEdge =
             pred.exceptionHandlers != null && pred.exceptionHandlers.contains(label);
@@ -1632,33 +1811,33 @@ public final class ApkClassConverter {
 
         if (isExceptionEdge) {
           List<AssignStmt> copies =
-              buildPhiCopies(pred, false, temps, dsts, opLocals, fallbackConsts, defsAt);
+              buildPhiCopies(pred, false, temps, dsts, opLocals, fallbackConsts, defsAt, order);
           for (AssignStmt copy : copies) {
             irMethod.stmts.insertBefore(pred, copy);
           }
         }
         if (isGoto) {
           List<AssignStmt> copies =
-              buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt);
+              buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt, order);
           for (AssignStmt copy : copies) {
             irMethod.stmts.insertBefore(pred, copy);
           }
         } else if (isIfJump && isFallthrough) {
           List<AssignStmt> copies =
-              buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt);
+              buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt, order);
           for (AssignStmt copy : copies) {
             irMethod.stmts.insertBefore(pred, copy);
           }
         } else {
           if (isIfJump) {
             List<AssignStmt> copies =
-                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt);
+                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt, order);
             LabelStmt bridge = appendPhiBridge(irMethod, label, copies);
             ((IfStmt) pred).target = bridge;
           }
           if (isSwitchJump) {
             List<AssignStmt> copies =
-                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt);
+                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt, order);
             LabelStmt bridge = appendPhiBridge(irMethod, label, copies);
             BaseSwitchStmt sw = (BaseSwitchStmt) pred;
             if (sw.defaultTarget == label) sw.defaultTarget = bridge;
@@ -1670,7 +1849,7 @@ public final class ApkClassConverter {
           }
           if (isFallthrough) {
             List<AssignStmt> copies =
-                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt);
+                buildPhiCopies(pred, true, temps, dsts, opLocals, fallbackConsts, defsAt, order);
             for (AssignStmt copy : copies) {
               irMethod.stmts.insertBefore(label, copy);
             }
@@ -1720,11 +1899,12 @@ public final class ApkClassConverter {
       List<Local> dsts,
       List<Set<Local>> opLocals,
       List<Value> fallbackConsts,
-      Map<Stmt, List<Local>> defsAt) {
+      Map<Stmt, List<Local>> defsAt,
+      Map<Stmt, Integer> order) {
     List<AssignStmt> copies = new ArrayList<>(temps.size());
     for (int i = 0; i < temps.size(); i++) {
       Local tmp = temps.get(i);
-      Value src = findReachingPhiOperand(pred, includePredDef, opLocals.get(i), defsAt);
+      Value src = findReachingPhiOperand(pred, includePredDef, opLocals.get(i), defsAt, order);
       if (src == null) src = fallbackConsts.get(i);
       if (src == null) src = defaultConstant(dsts.get(i).valueType);
       copies.add(Stmts.nAssign(tmp, src));
@@ -1733,7 +1913,11 @@ public final class ApkClassConverter {
   }
 
   private static Value findReachingPhiOperand(
-      Stmt pred, boolean includePredDef, Set<Local> candidates, Map<Stmt, List<Local>> defsAt) {
+      Stmt pred,
+      boolean includePredDef,
+      Set<Local> candidates,
+      Map<Stmt, List<Local>> defsAt,
+      Map<Stmt, Integer> order) {
     if (candidates.isEmpty()) return null;
     if (candidates.size() == 1) return candidates.iterator().next();
     Set<Stmt> visitedAfter = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -1757,7 +1941,7 @@ public final class ApkClassConverter {
       }
       if (cur.cfgFroms != null) {
         LabelStmt curLabel = cur instanceof LabelStmt l ? l : null;
-        for (Stmt from : cur.cfgFroms) {
+        for (Stmt from : inProgramOrder(cur.cfgFroms, order)) {
           boolean exceptionOnly =
               curLabel != null
                   && from.exceptionHandlers != null
@@ -1772,6 +1956,17 @@ public final class ApkClassConverter {
       }
     }
     return null;
+  }
+
+  /** [stmts] (a CFG's hash set of predecessors) as a list, in [order]; unknown ones last. */
+  private static List<Stmt> inProgramOrder(
+      java.util.Collection<Stmt> stmts, Map<Stmt, Integer> order) {
+    if (stmts == null || stmts.isEmpty()) return List.of();
+    List<Stmt> list = new ArrayList<>(stmts);
+    if (list.size() > 1) {
+      list.sort(Comparator.comparingInt(st -> order.getOrDefault(st, Integer.MAX_VALUE)));
+    }
+    return list;
   }
 
   private static boolean isNormalEdge(Stmt from, LabelStmt target) {
@@ -1815,10 +2010,8 @@ public final class ApkClassConverter {
     }
 
     Set<Local> fixed = Collections.newSetFromMap(new IdentityHashMap<>());
-    Map<Local, LocalRange> ranges = new IdentityHashMap<>();
-    for (Local loc : irMethod.locals) {
-      ranges.put(loc, new LocalRange(loc));
-    }
+    LocalRanges ranges = new LocalRanges();
+    for (Local loc : irMethod.locals) ranges.of(loc);
 
     int stmtIdx = 0;
     int block = 0;
@@ -1847,7 +2040,7 @@ public final class ApkClassConverter {
 
     int nextSlot = paramSlots;
     Map<Character, List<LocalRange>> intraByCategory = new HashMap<>();
-    for (LocalRange range : ranges.values()) {
+    for (LocalRange range : ranges.inOrder) {
       if (fixed.contains(range.local)) continue;
       int width = isWideType(range.local.valueType) ? 2 : 1;
       if (range.firstIdx < 0) {
@@ -1887,6 +2080,49 @@ public final class ApkClassConverter {
     }
   }
 
+  /**
+   * Puts [irMethod]'s locals in the order its statements first use them. dex2jar's register
+   * assignment numbers them in list order, and its earlier passes add locals while walking hash
+   * sets of identity-hashed IR, whose order differs from run to run and thread to thread: without
+   * this the same class could translate to different (equally valid) slot numbers.
+   */
+  static void inFirstUseOrder(IrMethod irMethod) {
+    LocalRanges ranges = new LocalRanges();
+    for (Stmt s : irMethod.stmts) recordStmtLocals(s, 0, 0, ranges);
+    Set<Local> used = Collections.newSetFromMap(new IdentityHashMap<>());
+    List<Local> ordered = new ArrayList<>(irMethod.locals.size());
+    for (LocalRange range : ranges.inOrder) {
+      if (used.add(range.local)) ordered.add(range.local);
+    }
+    // Unused locals keep their relative order, after the used ones.
+    for (Local local : irMethod.locals) {
+      if (used.add(local)) ordered.add(local);
+    }
+    if (ordered.size() != irMethod.locals.size()) return;
+    irMethod.locals.clear();
+    irMethod.locals.addAll(ordered);
+  }
+
+  /**
+   * Each local's range, in the order the locals were first met (the method's list of locals, then
+   * its statements): slots are handed out walking them, and an identity map's own order would make
+   * the class file differ from run to run.
+   */
+  private static final class LocalRanges {
+    final Map<Local, LocalRange> byLocal = new IdentityHashMap<>();
+    final List<LocalRange> inOrder = new ArrayList<>();
+
+    LocalRange of(Local local) {
+      LocalRange range = byLocal.get(local);
+      if (range == null) {
+        range = new LocalRange(local);
+        byLocal.put(local, range);
+        inOrder.add(range);
+      }
+      return range;
+    }
+  }
+
   private static final class LocalRange {
     final Local local;
     int firstIdx = -1;
@@ -1909,7 +2145,7 @@ public final class ApkClassConverter {
   }
 
   private static void recordStmtLocals(
-      Stmt s, int stmtIdx, int block, Map<Local, LocalRange> ranges) {
+      Stmt s, int stmtIdx, int block, LocalRanges ranges) {
     switch (s.et) {
       case E0 -> {}
       case E1 -> recordValueLocals(s.getOp(), stmtIdx, block, ranges);
@@ -1927,10 +2163,10 @@ public final class ApkClassConverter {
   }
 
   private static void recordValueLocals(
-      Value v, int stmtIdx, int block, Map<Local, LocalRange> ranges) {
+      Value v, int stmtIdx, int block, LocalRanges ranges) {
     if (v == null) return;
     if (v instanceof Local loc) {
-      ranges.computeIfAbsent(loc, LocalRange::new).record(stmtIdx, block);
+      ranges.of(loc).record(stmtIdx, block);
       return;
     }
     switch (v.et) {
@@ -3051,7 +3287,7 @@ public final class ApkClassConverter {
    * holds a tab, space or newline, and failure messages have theirs replaced.
    */
   static final class Index {
-    static final String HEADER = "composeai-apk-classes 3";
+    static final String HEADER = "composeai-apk-classes 4";
 
     static final class Entry {
       final String descriptor;
@@ -3066,6 +3302,8 @@ public final class ApkClassConverter {
       String dependencies = "";
       String inlinedInits = "";
       String synthesizedInits = "";
+      /** {@link Translation#initCalls}, space-separated. */
+      String initCalls = "";
       final List<String> failures = new ArrayList<>();
 
       Entry(String descriptor, String key, String entryName) {
@@ -3083,7 +3321,7 @@ public final class ApkClassConverter {
         if (lines.isEmpty() || !lines.get(0).equals(HEADER)) return entries;
         for (String line : lines.subList(1, lines.size())) {
           String[] f = line.split("\t", -1);
-          if (f.length < 12) return new HashMap<>();
+          if (f.length < 13) return new HashMap<>();
           Entry entry = new Entry(f[0], f[1], f[2]);
           entry.interfaceCallsFixed = Integer.parseInt(f[3]);
           entry.unframed = f[4].equals("1");
@@ -3093,7 +3331,8 @@ public final class ApkClassConverter {
           entry.inlinedInits = f[8];
           entry.synthesizedInits = f[9];
           entry.dex = f[10];
-          for (int i = 11; i < f.length; i++) {
+          entry.initCalls = f[11];
+          for (int i = 12; i < f.length; i++) {
             if (!f[i].isEmpty()) entry.failures.add(f[i]);
           }
           entries.put(entry.descriptor, entry);
@@ -3121,7 +3360,7 @@ public final class ApkClassConverter {
         out.write("\t" + (entry.withoutDebugInfo ? 1 : 0) + "\t" + entry.failedMethods);
         out.write("\t" + entry.dependencies);
         out.write("\t" + entry.inlinedInits + "\t" + entry.synthesizedInits);
-        out.write("\t" + entry.dex);
+        out.write("\t" + entry.dex + "\t" + entry.initCalls);
         if (entry.failures.isEmpty()) out.write('\t');
         for (String failure : entry.failures) {
           out.write('\t');

@@ -551,7 +551,18 @@ class EmulatorExtendedServicesTest {
         val beforeVelCount =
           commands().count { it["cmd"]?.jsonPrimitive?.contentOrNull == "xr" && it["head"] != null }
         stub.setVirtualSceneCameraVelocity(Velocity.newBuilder().setZ(1.0f).build())
-        Thread.sleep(180)
+        // The loop ticks every 50 ms, each a round trip to the device: wait for the ticks rather
+        // than a fixed time, which a loaded CI runner can spend on fewer than two.
+        val velocityDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < velocityDeadline) {
+          val ticks =
+            commands()
+              .filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "xr" && it["head"] != null }
+              .drop(beforeVelCount)
+          val z = ticks.lastOrNull()?.get("head")?.jsonObject?.get("z")?.jsonPrimitive?.doubleOrNull
+          if (ticks.size >= 2 && z != null && z > 1.55) break
+          Thread.sleep(20)
+        }
         stub.setVirtualSceneCameraVelocity(Velocity.getDefaultInstance())
 
         val xrCommands = commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "xr" }
