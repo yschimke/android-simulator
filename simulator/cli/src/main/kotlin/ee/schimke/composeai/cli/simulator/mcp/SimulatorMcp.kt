@@ -101,6 +101,14 @@ class SimulatorMcp(
    * `COMPOSE_PREVIEW_SIMULATOR_IDLE_TIMEOUT_MS`).
    */
   private val idleTimeoutMs: Long = defaultIdleTimeoutMs(),
+  /**
+   * Expose each launched app's App Functions as tools of their own ([AppFunctionTools]) unless a
+   * launch says `appFunctions: false`; off by default, when a launch opts in with `appFunctions:
+   * true`. `mcp serve --app-functions` / `ANDROID_SIMULATOR_MCP_APP_FUNCTIONS=1`.
+   */
+  private val appFunctions: Boolean = defaultAppFunctions(),
+  /** Sends `notifications/tools/list_changed`: the App Functions tools came or went. */
+  private val onToolsChanged: () -> Unit = {},
 ) {
 
   private val simulators = ConcurrentHashMap<String, Simulator>()
@@ -115,6 +123,11 @@ class SimulatorMcp(
   private val idleReaperLock = Any()
   @Volatile private var idleReaper: java.util.concurrent.ScheduledExecutorService? = null
   @Volatile private var shutdownCalled = false
+
+  /** Each simulator's App Functions, by simulator id, and the tools they make. */
+  private val appFunctionEntries = ConcurrentHashMap<String, List<AppFunctionTools.Entry>>()
+  @Volatile private var appFunctionTools: Map<String, AppFunctionTools.Tool> = emptyMap()
+  private val appFunctionLock = Any()
 
   internal val bridgePort: Int?
     get() = bridgeServer?.port
@@ -165,7 +178,7 @@ class SimulatorMcp(
       reloadTool,
       adbTool,
       stopTool,
-    )
+    ) + appFunctionTools.values.map { it.def }
 
   fun resourceDescriptors(): List<ResourceDescriptor> =
     listOf(
@@ -211,7 +224,7 @@ class SimulatorMcp(
       RELOAD -> withContext(Dispatchers.IO) { withActiveOp(args) { reload(args) } }
       ADB -> withContext(Dispatchers.IO) { withActiveOp(args) { adb(args) } }
       STOP -> withContext(Dispatchers.IO) { stop(args) }
-      else -> null
+      else -> appFunctionTools[name]?.let { callAppFunction(it, args) }
     }
 
   private inline fun <T> withActiveOp(args: JsonObject, block: () -> T): T {
@@ -232,6 +245,10 @@ class SimulatorMcp(
     }
     simulators.values.forEach { it.close() }
     simulators.clear()
+    synchronized(appFunctionLock) {
+      appFunctionEntries.clear()
+      appFunctionTools = emptyMap()
+    }
     synchronized(bridgeLock) {
       bridgeServer?.close()
       bridgeServer = null
@@ -268,6 +285,7 @@ class SimulatorMcp(
         val idleSecs = TimeUnit.NANOSECONDS.toSeconds(idleNanos)
         System.err.println("android-simulator mcp: stopping idle simulator $id after ${idleSecs}s")
         runCatching { sim.close() }
+        dropAppFunctions(id)
         stopped++
       }
     }
@@ -424,6 +442,7 @@ class SimulatorMcp(
       }
     }
     val hasPair = pair != null || pairModule != null
+    val exposeAppFunctions = args.boolean("appFunctions") ?: appFunctions
     val cliArgs = buildList {
       file?.let { add(it.path) }
       project?.let { addAll(listOf("--project", it.path)) }
@@ -456,7 +475,10 @@ class SimulatorMcp(
       if (args.boolean("screenReader") == true) add("--screen-reader")
       args.string("qualifiers")?.let { addAll(listOf("--qualifiers", it)) }
       args.string("fontScale")?.let { addAll(listOf("--font-scale", it)) }
-      args.int("sdk")?.let { addAll(listOf("--sdk", it.toString())) }
+      // App Functions are API 36's: exposing them starts there unless the launch names a level.
+      (args.int("sdk") ?: if (exposeAppFunctions) APP_FUNCTIONS_SDK else null)?.let {
+        addAll(listOf("--sdk", it.toString()))
+      }
       args.string("network")?.let { addAll(listOf("--network", it)) }
       args.string("location")?.let { addAll(listOf("--location", it)) }
       args.string("networkReplay")?.let { addAll(listOf("--network-replay", it)) }
@@ -514,8 +536,10 @@ class SimulatorMcp(
             synchronized(exitedSimulators) { exitedSimulators[id] = exited }
             syncBridge()
           }
+          dropAppFunctions(id)
         },
       )
+    simulator.exposeAppFunctions = exposeAppFunctions
     val ready =
       try {
         withTimeout(readyTimeoutMs) { simulator.ready.await() }
@@ -565,10 +589,15 @@ class SimulatorMcp(
       ensureIdleReaperStarted()
     }
     syncBridge()
+    val exposed =
+      if (exposeAppFunctions && !simulator.exited) {
+        withContext(Dispatchers.IO) { refreshAppFunctions(simulator) }
+      } else null
     val events = simulator.drainEvents()
     val result = buildJsonObject {
       put("simulator", id)
       put("info", ready)
+      exposed?.let { put("appFunctions", it) }
       simulator.device?.let { put("device", it) }
       installed?.string("package")?.let { put("installed", it) }
       bridgePort?.let { put("bridgePort", it) }
@@ -885,10 +914,14 @@ class SimulatorMcp(
       compile?.let { put("compile", it) }
     }
     return when (val reply = simulator.send(payload, readyTimeoutMs)) {
-      is Reply.Ok ->
+      is Reply.Ok -> {
+        simulator.forgetAppFunctionResults()
+        // A new JVM, maybe a new APK: its functions are read again.
+        val exposed = if (simulator.exposeAppFunctions) refreshAppFunctions(simulator) else null
         ok(
           buildJsonObject {
             for ((key, value) in reply.result) put(key, value)
+            exposed?.let { put("appFunctions", it) }
             put("events", simulator.drainEvents())
           },
           simulatorResultMeta(
@@ -898,6 +931,7 @@ class SimulatorMcp(
             device = args.string("device"),
           ),
         )
+      }
       is Reply.Failed -> error("$tool: ${reply.message}", simulator.drainEvents())
     }
   }
@@ -1003,11 +1037,140 @@ class SimulatorMcp(
     val id = args.string("simulator") ?: simulators.keys.singleOrNull()
     val simulator = id?.let { simulators.remove(it) } ?: return noSimulator()
     simulator.close()
+    dropAppFunctions(simulator.id)
     syncBridge()
     return ok(
       buildJsonObject { put("stopped", simulator.id) },
       simulatorResultMeta(simulator, action = "stop", running = false),
     )
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // App Functions as tools.
+
+  /**
+   * Reads [simulator]'s App Functions (each of its apps', with `appfunctions describe`) and makes
+   * them tools, telling the host when the list changed. Answers what the launch reports: the tools'
+   * names, or why there are none.
+   */
+  private fun refreshAppFunctions(simulator: Simulator): JsonObject {
+    val targets = simulator.deviceList().ifEmpty { listOf(null) }
+    val entries = mutableListOf<AppFunctionTools.Entry>()
+    val problems = mutableListOf<String>()
+    for (device in targets) {
+      val payload = buildJsonObject {
+        put("cmd", "appfunctions")
+        put("describe", true)
+        device?.let { put("device", it) }
+      }
+      when (val reply = simulator.send(payload, commandTimeoutMs)) {
+        is Reply.Ok -> {
+          val found = AppFunctionTools.entries(simulator.id, device, reply.result)
+          if (found.isNotEmpty() && reply.result.boolean("canExecute") == false) {
+            problems += "${device ?: "the app"}: App Functions need API 36 (launch with sdk 36)"
+          } else {
+            entries += found
+          }
+          (reply.result["problems"] as? JsonArray)?.forEach { problem ->
+            (problem as? JsonPrimitive)?.contentOrNull?.let { problems += it }
+          }
+        }
+        is Reply.Failed -> problems += "${device ?: "the app"}: ${reply.message}"
+      }
+    }
+    val tools =
+      synchronized(appFunctionLock) {
+        if (simulators[simulator.id] !== simulator) {
+          // Stopped while its functions were read.
+          appFunctionEntries.remove(simulator.id)
+        } else {
+          appFunctionEntries[simulator.id] = entries
+        }
+        rebuildAppFunctionTools()
+      }
+    return buildJsonObject {
+      putJsonArray("tools") {
+        tools.values
+          .filter { it.entry.simulator == simulator.id }
+          .forEach { tool ->
+            addJsonObject {
+              put("tool", tool.name)
+              put("functionId", tool.entry.functionId)
+              tool.entry.device?.let { put("device", it) }
+            }
+          }
+      }
+      if (entries.isEmpty() && problems.isEmpty()) {
+        put("note", "The app declares no App Functions (no AppFunctionService metadata).")
+      }
+      if (problems.isNotEmpty()) {
+        putJsonArray("problems") { problems.forEach { add(JsonPrimitive(it)) } }
+      }
+    }
+  }
+
+  private fun dropAppFunctions(simulatorId: String) {
+    synchronized(appFunctionLock) {
+      if (appFunctionEntries.remove(simulatorId) != null) rebuildAppFunctionTools()
+    }
+  }
+
+  /** Under [appFunctionLock]: the tools from every simulator's entries, notifying a change. */
+  private fun rebuildAppFunctionTools(): Map<String, AppFunctionTools.Tool> {
+    val entries = appFunctionEntries.keys.sorted().flatMap { appFunctionEntries.getValue(it) }
+    val tools = AppFunctionTools.tools(entries).associateBy { it.name }
+    val changed = tools.mapValues { it.value.def } != appFunctionTools.mapValues { it.value.def }
+    appFunctionTools = tools
+    if (changed) {
+      // The session's notification blocks on its transport: not from a tool call's own thread.
+      Thread({ runCatching { onToolsChanged() } }, "mcp-app-functions-changed")
+        .apply { isDaemon = true }
+        .start()
+    }
+    return tools
+  }
+
+  /**
+   * Calls an App Functions tool: `appfunctions execute` in its simulator, then, for a function that
+   * answers later (androidx's run on a worker, so most), its `appFunction` event.
+   */
+  private suspend fun callAppFunction(
+    tool: AppFunctionTools.Tool,
+    args: JsonObject,
+  ): CallToolResult {
+    val simulator =
+      simulators[tool.entry.simulator]
+        ?: return error(
+          "${tool.name}: simulator ${tool.entry.simulator} is no longer running; launch it again.",
+        )
+    simulator.beginOp()
+    try {
+      val command = AppFunctionTools.executeCommand(tool, args)
+      val reply = withContext(Dispatchers.IO) { simulator.send(command, commandTimeoutMs) }
+      val result =
+        when (reply) {
+          is Reply.Failed -> return error("${tool.name}: ${reply.message}")
+          is Reply.Ok -> reply.result
+        }
+      if (result.boolean("pending") != true) return AppFunctionTools.result(tool, result)
+      val requestId =
+        (result["requestId"] as? JsonPrimitive)?.contentOrNull
+          ?: return error("${tool.name}: the simulator gave no requestId to wait on.")
+      val device = tool.entry.device
+      val outcome = simulator.appFunctionResult(device, requestId, tool.entry.functionId)
+      return try {
+        AppFunctionTools.result(tool, withTimeout(commandTimeoutMs) { outcome.await() })
+      } catch (e: TimeoutCancellationException) {
+        error(
+          "${tool.name}: no result within ${commandTimeoutMs / 1000}s. The function has not " +
+            "called back; its answer, if it comes, is an appFunction event (simulator_command).",
+        )
+      } finally {
+        simulator.forgetAppFunctionResult(device, requestId, tool.entry.functionId)
+      }
+    } finally {
+      simulator.endOp()
+    }
   }
 
   /** The named simulator, or the only one running. */
@@ -1047,6 +1210,61 @@ class SimulatorMcp(
   ) {
     val ready = CompletableFuture<JsonObject>()
     @Volatile var exited = false
+    /** Whether its App Functions are tools ([refreshAppFunctions]). */
+    @Volatile var exposeAppFunctions = false
+    /** `appFunction` events by request id and function, for the calls waiting on them. */
+    private val appFunctionResults = ConcurrentHashMap<String, CompletableFuture<JsonObject>>()
+
+    /**
+     * Keyed by device too: each device of a paired or multi-app launch is a JVM of its own, which
+     * numbers its requests from 1.
+     */
+    fun appFunctionResult(
+      device: String?,
+      requestId: String,
+      function: String,
+    ): CompletableFuture<JsonObject> =
+      synchronized(appFunctionResults) {
+        appFunctionResults.computeIfAbsent(resultKey(device, requestId, function)) {
+          CompletableFuture()
+        }
+      }
+
+    fun forgetAppFunctionResult(device: String?, requestId: String, function: String) {
+      synchronized(appFunctionResults) {
+        appFunctionResults.remove(resultKey(device, requestId, function))
+      }
+    }
+
+    /**
+     * The key for [device]'s result: an existing one for the same device under its other name (a
+     * target named `phone` whose events say `phone/<package>`, or the reverse), else its own.
+     */
+    private fun resultKey(device: String?, requestId: String, function: String): String {
+      val own = device.orEmpty()
+      val suffix = "|$requestId|$function"
+      return appFunctionResults.keys.firstOrNull { key ->
+        key.endsWith(suffix) &&
+          key.removeSuffix(suffix).let { other ->
+            other.startsWith("$own/") || own.startsWith("$other/")
+          }
+      } ?: "$own$suffix"
+    }
+
+    /** A new JVM numbers its requests from 1 again. */
+    fun forgetAppFunctionResults() = appFunctionResults.clear()
+
+    private fun onAppFunctionEvent(message: JsonObject) {
+      val requestId = (message["requestId"] as? JsonPrimitive)?.contentOrNull ?: return
+      val function = message.string("function") ?: return
+      // Results no call waits for (a command's own, answered at once) are not kept for long.
+      if (appFunctionResults.size > MAX_EVENTS) {
+        appFunctionResults.entries.removeIf { it.value.isDone }
+      }
+      // The CLI tags a multi-device launch's events with the device they came from.
+      appFunctionResult(message.string("device"), requestId, function).complete(message)
+    }
+
     @Volatile var lastUsedNanos: Long = System.nanoTime()
     private val inFlightOps = java.util.concurrent.atomic.AtomicInteger(0)
 
@@ -1151,6 +1369,7 @@ class SimulatorMcp(
           events.add(message)
         }
         message.containsKey("event") -> {
+          if (message.string("event") == "appFunction") onAppFunctionEvent(message)
           events.add(message)
           while (events.size > MAX_EVENTS) events.poll()
         }
@@ -1435,7 +1654,8 @@ class SimulatorMcp(
             "screenReader":{"type":"boolean","description":"Start with the simulated screen reader enabled (TalkBack-style traversal, announcements, accessibility actions only)."},
             "qualifiers":{"type":"string","description":"Display resource qualifiers, Robolectric syntax, e.g. w411dp-h891dp-xxhdpi-night. Default w360dp-h640dp-hdpi."},
             "fontScale":{"type":"string","description":"Font scale, e.g. 1.3."},
-            "sdk":{"type":"integer","description":"Android API level to simulate (default 35)."},
+            "sdk":{"type":"integer","description":"Android API level to simulate (default 35; 36 with appFunctions)."},
+            "appFunctions":{"type":"boolean","description":"Expose the app's App Functions (its AppFunctionService's functions, from androidx.appfunctions' generated metadata) as MCP tools of their own, named app_<function>, with the function's parameters and return value as their schemas. Calling one runs it as Android does for an agent. The tool list changes (tools/list_changed) as simulators start and stop. Implies sdk 36. Off unless the server runs with --app-functions."},
             "network":{"type":"string","description":"Start on wifi (default), cellular, ethernet, vpn, captive (no internet) or offline; append ,airplane (or just airplane) for airplane mode."},
             "location":{"type":"string","description":"Default startup location: a city name (e.g. London, New York, Tokyo), coordinates 'lat,lng', or 'none'. Default Mountain View (matching the Android Emulator)."},
             "networkReplay":{"type":"string","description":"Path to a HAR 1.2 recording to replay for matching OkHttp 5 requests without hitting the network."},
@@ -1940,6 +2160,16 @@ class SimulatorMcp(
     internal const val VIEWER_ASSET: String = "simulator.html"
     internal const val DEFAULT_INITIAL_SCREENSHOT_TIMEOUT_MS: Long = 3_000L
     const val DEFAULT_IDLE_TIMEOUT_MS: Long = 5L * 60L * 1000L
+
+    /** The API level App Functions start at (the platform's `AppFunctionService`). */
+    internal const val APP_FUNCTIONS_SDK: Int = 36
+
+    /** `ANDROID_SIMULATOR_MCP_APP_FUNCTIONS` (or the system property) set to 1 / true. */
+    internal fun defaultAppFunctions(
+      raw: String? =
+        System.getProperty("androidSimulator.mcp.appFunctions")
+          ?: System.getenv("ANDROID_SIMULATOR_MCP_APP_FUNCTIONS"),
+    ): Boolean = raw?.trim()?.lowercase() in setOf("1", "true", "yes", "on")
 
     internal fun defaultIdleTimeoutMs(
       raw: String? =

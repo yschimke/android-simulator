@@ -60,6 +60,7 @@ public class SimulatorShadowAppFunctionManager extends ShadowAppFunctionManager 
             target,
             function,
             params,
+            AppFunctions.metadata(app).function(function),
             app.getPackageName(),
             deliver);
         return;
