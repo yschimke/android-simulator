@@ -345,20 +345,29 @@ public class SimulatorShadowEGL14 extends ShadowEGL14 {
         record.frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
       }
       record.frame.setPixels(colors(rgba, width * height), 0, width, 0, 0, width, height);
-      Canvas canvas;
-      try {
-        canvas = surface.lockHardwareCanvas();
-      } catch (RuntimeException e) {
-        return false;
-      }
-      if (canvas == null) return false;
-      try {
-        canvas.drawColor(0, PorterDuff.Mode.CLEAR);
-        canvas.drawBitmap(
-            record.frame, null, new Rect(0, 0, canvas.getWidth(), canvas.getHeight()), null);
-      } finally {
-        surface.unlockCanvasAndPost(canvas);
-      }
+      return draw(surface, record.frame);
+    }
+  }
+
+  /**
+   * Draws [frame] over the whole of [surface] with a hardware canvas, replacing what it showed:
+   * how a frame rendered off screen reaches a {@code TextureView}'s or another window's surface.
+   * False if the surface cannot be drawn into.
+   */
+  public static boolean draw(Surface surface, Bitmap frame) {
+    if (surface == null || !surface.isValid()) return false;
+    Canvas canvas;
+    try {
+      canvas = surface.lockHardwareCanvas();
+    } catch (RuntimeException e) {
+      return false;
+    }
+    if (canvas == null) return false;
+    try {
+      canvas.drawColor(0, PorterDuff.Mode.CLEAR);
+      canvas.drawBitmap(frame, null, new Rect(0, 0, canvas.getWidth(), canvas.getHeight()), null);
+    } finally {
+      surface.unlockCanvasAndPost(canvas);
     }
     return true;
   }

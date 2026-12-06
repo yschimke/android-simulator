@@ -18,6 +18,7 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -190,6 +191,64 @@ public class SimulatorShadowSurfaceView extends ShadowSurfaceView {
     }
   }
 
+  /** The live holder whose surface is [surface], or null. */
+  private static Holder holderOf(Surface surface) {
+    if (surface == null) return null;
+    for (Holder holder : LIVE) {
+      if (holder.owns(surface)) return holder;
+    }
+    return null;
+  }
+
+  /** The size of [surface] if it is a surface view's surface ({@code holder.getSurface()}). */
+  public static int[] surfaceSize(Surface surface) {
+    Holder holder = holderOf(surface);
+    return holder == null ? null : new int[] {holder.width, holder.height};
+  }
+
+  /**
+   * Whether [surface] is a surface view's whose holder asked for a translucent format ({@code
+   * setFormat}); a surface view is opaque by default, and its pixels' alpha is ignored.
+   */
+  public static boolean translucent(Surface surface) {
+    Holder holder = holderOf(surface);
+    if (holder == null) return true;
+    return holder.format == PixelFormat.TRANSLUCENT
+        || holder.format == PixelFormat.TRANSPARENT
+        || holder.format == PixelFormat.RGBA_8888;
+  }
+
+  /**
+   * Posts a frame of [width] × [height] [pixels] (in a bitmap's own byte order, {@link
+   * #bitmapBgra}) to the surface view whose surface is [surface], as a GPU's swap posts its back
+   * buffer: what {@code eglSwapBuffers} does for a host OpenGL ES frame ({@code
+   * SimulatorShadowEGLImpl}). False if [surface] is no live surface view's.
+   */
+  public static boolean post(Surface surface, ByteBuffer pixels, int width, int height) {
+    Holder holder = holderOf(surface);
+    return holder != null && holder.post(pixels, width, height);
+  }
+
+  private static volatile Boolean bitmapBgra;
+
+  /**
+   * Whether a bitmap keeps its pixels' bytes as BGRA (the host's order, under Robolectric's native
+   * graphics on x86 and arm64) rather than Android's RGBA: the order {@code copyPixelsFromBuffer}
+   * takes.
+   */
+  public static boolean bitmapBgra() {
+    Boolean known = bitmapBgra;
+    if (known == null) {
+      Bitmap probe = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+      probe.eraseColor(0xFFFF0000);
+      ByteBuffer bytes = ByteBuffer.allocate(4);
+      probe.copyPixelsToBuffer(bytes);
+      known = bytes.get(0) == 0;
+      bitmapBgra = known;
+    }
+    return known;
+  }
+
   /** The surface of one view, and the callbacks the app registered on it. */
   static final class Holder implements SurfaceHolder {
     private final SurfaceView view;
@@ -243,6 +302,32 @@ public class SimulatorShadowSurfaceView extends ShadowSurfaceView {
 
     boolean surfaceShown() {
       return reader != null;
+    }
+
+    boolean owns(Surface surface) {
+      ImageReader current = reader;
+      return current != null && current.getSurface() == surface;
+    }
+
+    /** A frame posted from outside a canvas (a host OpenGL ES swap): see {@link #post}. */
+    boolean post(ByteBuffer pixels, int frameWidth, int frameHeight) {
+      synchronized (this) {
+        if (reader == null) return false;
+        Bitmap front = frontBuffer();
+        if (front.getWidth() == frameWidth && front.getHeight() == frameHeight) {
+          pixels.rewind();
+          front.copyPixelsFromBuffer(pixels);
+        } else {
+          Bitmap scaled = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888);
+          pixels.rewind();
+          scaled.copyPixelsFromBuffer(pixels);
+          frameCanvas.drawBitmap(
+              scaled, null, new Rect(0, 0, front.getWidth(), front.getHeight()), COPY);
+          scaled.recycle();
+        }
+      }
+      screenChanged();
+      return true;
     }
 
     /**

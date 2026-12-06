@@ -76,6 +76,16 @@ dependencies {
   compileOnly(libs.asm)
   // LibraryRelocation's ClassRemapper; on the converter's class path through lib-dex2jar/.
   compileOnly(libs.asm.commons)
+  // OpenGL ES on the host's EGL (HostGl): GLSurfaceView and game engines draw with Mesa, or
+  // ANGLE, through these; without a host EGL the simulator keeps its GPU-less answers. Loaded
+  // outside the sandbox (SimulatorSandbox: doNotAcquirePackage("org.lwjgl.")), once a process.
+  implementation(libs.lwjgl)
+  implementation(libs.lwjgl.egl)
+  implementation(libs.lwjgl.opengles)
+  for (natives in listOf("linux", "linux-arm64", "macos", "macos-arm64", "windows")) {
+    runtimeOnly(variantOf(libs.lwjgl) { classifier("natives-$natives") })
+    runtimeOnly(variantOf(libs.lwjgl.opengles) { classifier("natives-$natives") })
+  }
   // The network inspector's interceptor links against the app's own OkHttp 5 at run time.
   compileOnly(libs.okhttp)
 
@@ -138,6 +148,15 @@ testing {
         implementation(project(":simulator-chromium"))
         implementation(libs.robolectric)
         implementation(files(androidJar))
+        // HostGl (SimulatorShadowGLSurfaceViewTest draws with the host's EGL where it has one).
+        implementation(libs.lwjgl)
+        implementation(libs.lwjgl.egl)
+        implementation(libs.lwjgl.opengles)
+        val lwjgl = libs.versions.lwjgl.get()
+        for (natives in listOf("linux", "linux-arm64", "macos", "macos-arm64")) {
+          runtimeOnly("org.lwjgl:lwjgl:$lwjgl:natives-$natives")
+          runtimeOnly("org.lwjgl:lwjgl-opengles:$lwjgl:natives-$natives")
+        }
       }
       targets.all { testTask.configure { systemProperty("robolectric.logging", "stderr") } }
     }

@@ -65,9 +65,12 @@ jobs:
       # The sandbox's tests run a hostile JVM under bubblewrap, and skip without it. Ubuntu's AppArmor
       # restricts unprivileged user namespaces; a profile lets bwrap alone make them. Not the
       # system-wide sysctl: Chromium's tests read it to decide whether its own sandbox can start.
-      - name: Install bubblewrap for the sandbox's tests
+      # Mesa's EGL and OpenGL ES: SimulatorShadowGLSurfaceViewTest and samples/gl draw on llvmpipe
+      # (HostGl), and skip or draw nothing without them.
+      - name: Install bubblewrap for the sandbox's tests, and Mesa's EGL
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap \
+            libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
           if [ -d /etc/apparmor.d ] && command -v apparmor_parser >/dev/null; then
             printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
               'profile bwrap /usr/bin/bwrap flags=(unconfined) {' '  userns,' '}' \
@@ -91,6 +94,15 @@ jobs:
             samples/usb/build/outputs/apk/debug/usb-debug.apk \
             --instrument samples/usb/build/outputs/apk/androidTest/debug/usb-debug-androidTest.apk \
             --sdk 36 --test-json build/usb-tests.json
+
+      - name: Draw samples/gl's GLSurfaceView on the host's OpenGL ES in the simulator
+        run: |
+          set -euo pipefail
+          ./gradlew :samples:gl:assembleDebug
+          python3 .github/scripts/simulator_smoke.py \
+            --cli simulator/cli/build/install/android-simulator/bin/android-simulator \
+            --apk samples/gl/build/outputs/apk/debug/gl-debug.apk \
+            --check gl --sdk 36 --java "$JAVA_HOME_21_X64" --expect llvmpipe --out build/gl-smoke
 
       - name: Test host-natives index tooling
         run: python3 -m unittest discover -s host-natives -p 'test_*.py'

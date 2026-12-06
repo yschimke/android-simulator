@@ -429,6 +429,20 @@ A host library loads, but these apps then need something the simulator does not 
   `ShadowGLSurfaceView` starts no GL thread, and there is no EGL or GLES. The simulator now gives a
   `SurfaceView` a real surface (`SimulatorShadowSurfaceView`): an `ImageReader` behind
   `getSurface()`, read back once per frame it posts, and composited under or over its window.
+  Java's own OpenGL ES (`GLSurfaceView`, libGDX) draws on the host's through LWJGL (`HostGl`):
+  `EGL10` (`SimulatorShadowEGLImpl`) backs each OpenGL ES 2 or 3 context with a real one on the
+  host's EGL (Mesa's surfaceless platform; the system's `libEGL` when the first one found has no
+  driver, as a Nix JDK's glvnd), and each surface it is made current with a pbuffer at the
+  surface's size. `SimulatorShadowGLES20` and `SimulatorShadowGLES30`, generated from
+  `android.jar` and LWJGL's signatures by
+  [`simulator/core/gl/generate_gles_shadows.py`](../../simulator/core/gl/generate_gles_shadows.py)
+  (as AOSP's `glgen` generates the framework's JNI), forward every call made on a thread with a
+  host context current, arrays and heap buffers copied through native memory (`GlMemory`), and the
+  string and mapped-buffer ones by hand (`HostGles`); elsewhere they answer as before, with no GPU
+  (`NoGpuGles`). `eglSwapBuffers` reads the frame back (BGRA where the driver reads it, so with no
+  swizzle) and posts it to the `SurfaceView`'s holder as one of its frames. Not yet: `EGL14` from
+  Java (tokens for Rive's host build, no context), sharing a context with an APK's own native
+  OpenGL ES, and macOS (ANGLE is shipped only beside Filament's and Rive's host builds).
   Filament renders into that surface through [`host-natives/filament`](../../host-natives/filament)
   ([#6428](https://github.com/yschimke/compose-ai-tools/issues/6428)): `filament-jni` built from
   Filament's sources with the OpenGL backend on headless EGL (Mesa's software drivers, or the host

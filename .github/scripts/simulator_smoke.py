@@ -3,7 +3,7 @@
 agent drives it. `--cli` is the standalone `android-simulator` binary (`:simulator-cli:installDist`),
 or `compose-preview`, which runs it as `compose-preview android-simulator`.
 
-    simulator_smoke.py --cli <android-simulator> --apk <apk> --check surface-view|host-natives|rive \\
+    simulator_smoke.py --cli <android-simulator> --apk <apk> --check surface-view|host-natives|rive|gl \\
         [--sdk 35] [--java <JDK 21 home>] [--out <dir>] [--expect <log text>]...
 
 Every run checks that the control channel's stdout carries only JSON (one object a line) and that
@@ -17,6 +17,9 @@ the app reaches `ready`. Then, per sample:
   rive           samples/rive logs `RiveSample: DONE n/n passed` and no `FAIL`: each of its
                  RiveAnimationViews drew through the host build of librive-android and the
                  simulator's TextureView; a screenshot is kept beside the logs.
+  gl             samples/gl logs `GlSample: PASS` (ten GLSurfaceView frames, no GL error) and a
+                 screenshot shows its frame: the blue clear and the yellow triangle, drawn on the
+                 host's OpenGL ES. `--expect llvmpipe` also requires Mesa's renderer in the log.
 
 `--expect` (repeatable) also requires its text in the log once the check passes: `--expect
 "PASS compose: a GPU worker started"` for samples/rive on a host with OpenGL ES.
@@ -274,10 +277,42 @@ def check_rive(sim: Simulator, out: Path) -> str:
     return f"{summary}\nscreenshot: {shot}"
 
 
+def check_gl(sim: Simulator, out: Path) -> str:
+    deadline = time.monotonic() + DONE_TIMEOUT_S
+    while time.monotonic() < deadline:
+        log = sim.log()
+        failures = [line for line in log.splitlines() if "GlSample: FAIL" in line]
+        if failures:
+            raise SmokeFailure("samples/gl failed:\n" + "\n".join(failures))
+        if "GlSample: PASS" in log:
+            break
+        if sim.process.poll() is not None:
+            raise SmokeFailure(f"the simulator ended before GlSample: PASS (exit {sim.process.returncode})")
+        time.sleep(1)
+    else:
+        raise SmokeFailure(f"no `GlSample: PASS` within {DONE_TIMEOUT_S}s")
+    time.sleep(SCREENSHOT_SETTLE_S)
+    shot = out / "gl.png"
+    sim.command("screenshot", path=str(shot))
+    width, height, rows = decode_png(shot.read_bytes())
+    counts = color_counts(rows, 0, height)
+    # The triangle is 0.15 of the GLSurfaceView, the blue the rest: each well over a twentieth.
+    floor = width * height // 20
+    missing = [name for name in ("blue", "yellow") if counts[name] < floor]
+    if missing:
+        raise SmokeFailure(
+            f"the GLSurfaceView's frame is missing {', '.join(missing)} "
+            f"(pixels per colour: {counts}, need {floor}); see {shot}"
+        )
+    renderer = next((line for line in sim.log().splitlines() if "GlSample: renderer" in line), "")
+    return f"the GLSurfaceView drew ({width}x{height}); {counts}\n{renderer.strip()}\nscreenshot: {shot}"
+
+
 CHECKS = {
     "surface-view": check_surface_view,
     "host-natives": check_host_natives,
     "rive": check_rive,
+    "gl": check_gl,
 }
 
 

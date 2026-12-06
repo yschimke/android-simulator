@@ -1,9 +1,13 @@
 package ee.schimke.composeai.simulator.shadows;
 
+import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import ee.schimke.composeai.simulator.gl.HostGl;
+import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -18,11 +22,17 @@ import org.robolectric.util.ReflectionHelpers;
 
 /**
  * The old {@code EGL10} API ({@code EGLContext.getEGL()}), which {@code GLSurfaceView} and game
- * engines (libGDX) set up OpenGL ES with: answered as {@link SimulatorShadowEGL14} answers {@code
- * EGL14}, with no GPU. A display initializes, a config has the attributes asked for, contexts and
- * window surfaces are made and made current on the calling thread, a surface is the size of the
- * view it was made for, and a swap succeeds. The app's GL thread runs its renderer each frame;
- * its {@code GLES20} calls draw nothing.
+ * engines (libGDX) set up OpenGL ES with. A display initializes, a config has the attributes asked
+ * for, contexts and window surfaces are made and made current on the calling thread, a surface is
+ * the size of the view it was made for, and a swap succeeds, paced at 60 frames a second.
+ *
+ * <p>Where the host has OpenGL ES ({@link HostGl}: Mesa's EGL on Linux), an OpenGL ES 2 or 3
+ * context is a real one on the host, and each surface it is made current with a pbuffer at the
+ * surface's size: the app's {@code GLES20} and {@code GLES30} calls draw
+ * ({@link SimulatorShadowGLES20}), and each swap of a window surface reads the frame back into the
+ * window: a {@code SurfaceView}'s ({@link SimulatorShadowSurfaceView#post}), or another {@code
+ * Surface} with a canvas (a {@code TextureView}'s). Without one, or for an OpenGL ES 1 context,
+ * the calls answer with no GPU: the renderer runs and draws nothing.
  *
  * <p>Robolectric left these natives answering zero and {@code false}, and served {@code
  * javax.microedition.khronos.egl} from {@code android.jar}'s stubs: Shattered Pixel Dungeon's
@@ -41,11 +51,53 @@ public class SimulatorShadowEGLImpl {
   /** Each config's attributes, as its chooser asked for them. */
   private static final Map<Long, Map<Integer, Integer>> CONFIGS = new ConcurrentHashMap<>();
 
-  /** Each window or pbuffer surface's size. */
-  private static final Map<Long, int[]> SURFACES = new ConcurrentHashMap<>();
+  /** Each window or pbuffer surface. */
+  private static final Map<Long, SurfaceRecord> SURFACES = new ConcurrentHashMap<>();
 
   /** Each context's client version. */
   private static final Map<Long, Integer> CONTEXTS = new ConcurrentHashMap<>();
+
+  /** The host context behind each context that has one. */
+  private static final Map<Long, HostGl.Context> HOST_CONTEXTS = new ConcurrentHashMap<>();
+
+  /**
+   * A surface: its size, the window it shows in (null for a pbuffer), and once a host context has
+   * drawn to it, the host pbuffer and the memory its frames are read back through.
+   */
+  private static final class SurfaceRecord {
+    final int width;
+    final int height;
+    final boolean alpha;
+    final Surface window;
+
+    /** Whether this made {@link #window} (from a {@code SurfaceTexture}), so releases it. */
+    final boolean owned;
+
+    HostGl.Surface host;
+    ByteBuffer scratch;
+    ByteBuffer pixels;
+    Bitmap frame;
+
+    SurfaceRecord(int[] size, boolean alpha, Surface window, boolean owned) {
+      this.width = size[0];
+      this.height = size[1];
+      this.alpha = alpha;
+      this.window = window;
+      this.owned = owned;
+    }
+
+    /** The host pbuffer, made on first use. */
+    synchronized HostGl.Surface host() {
+      if (host == null) host = HostGl.createSurface(width, height, alpha);
+      return host;
+    }
+
+    synchronized void release() {
+      HostGl.destroySurface(host);
+      host = null;
+      if (owned) window.release();
+    }
+  }
 
   /** What each thread has current: display, draw surface, read surface, context. */
   private static final ThreadLocal<long[]> CURRENT = ThreadLocal.withInitial(() -> new long[4]);
@@ -170,19 +222,44 @@ public class SimulatorShadowEGLImpl {
     }
     long id = NEXT.getAndIncrement();
     CONTEXTS.put(id, version);
+    if (version >= 2 && HostGl.available()) {
+      HostGl.Context host =
+          HostGl.createContext(
+              HOST_CONTEXTS.get(handle(share, "mEGLContext")), version, alpha(config));
+      if (host != null) HOST_CONTEXTS.put(id, host);
+    }
     return id;
   }
 
+  /** Whether [config] has an alpha channel. */
+  private static boolean alpha(EGLConfig config) {
+    Map<Integer, Integer> attributes = CONFIGS.get(handle(config, "mEGLConfig"));
+    Integer alpha = attributes == null ? null : attributes.get(EGL10.EGL_ALPHA_SIZE);
+    return alpha == null || alpha > 0;
+  }
+
+  /** A window surface over the {@link Surface} {@code EGLImpl} found in the window it was given. */
   @Implementation
   protected long _eglCreateWindowSurface(
       EGLDisplay display, EGLConfig config, Object window, int[] attribs) {
-    return surface(size(window));
+    return surface(
+        new SurfaceRecord(
+            size(window),
+            alpha(config),
+            window instanceof Surface surface ? surface : null,
+            false));
   }
 
+  /** A window surface over a {@code SurfaceTexture}'s (a {@code TextureView}'s) own surface. */
   @Implementation
   protected long _eglCreateWindowSurfaceTexture(
       EGLDisplay display, EGLConfig config, Object window, int[] attribs) {
-    return surface(new int[] {1, 1});
+    if (!(window instanceof SurfaceTexture texture)) {
+      return surface(new SurfaceRecord(new int[] {1, 1}, alpha(config), null, false));
+    }
+    int[] size = TextureFrames.size(texture);
+    if (size == null) size = displaySize();
+    return surface(new SurfaceRecord(size, alpha(config), new Surface(texture), true));
   }
 
   @Implementation
@@ -195,22 +272,25 @@ public class SimulatorShadowEGLImpl {
         if (attribs[i] == EGL10.EGL_HEIGHT) height = attribs[i + 1];
       }
     }
-    return surface(new int[] {width, height});
+    return surface(new SurfaceRecord(new int[] {width, height}, alpha(config), null, false));
   }
 
   @Implementation
   protected void _eglCreatePixmapSurface(
       EGLSurface surface, EGLDisplay display, EGLConfig config, Object pixmap, int[] attribs) {
-    ReflectionHelpers.setField(surface, "mEGLSurface", surface(new int[] {1, 1}));
+    ReflectionHelpers.setField(
+        surface,
+        "mEGLSurface",
+        surface(new SurfaceRecord(new int[] {1, 1}, alpha(config), null, false)));
   }
 
   @Implementation
   protected boolean eglQuerySurface(
       EGLDisplay display, EGLSurface surface, int attribute, int[] value) {
-    int[] size = SURFACES.get(handle(surface, "mEGLSurface"));
-    if (size == null || value == null || value.length == 0) return false;
-    if (attribute == EGL10.EGL_WIDTH) value[0] = size[0];
-    else if (attribute == EGL10.EGL_HEIGHT) value[0] = size[1];
+    SurfaceRecord record = SURFACES.get(handle(surface, "mEGLSurface"));
+    if (record == null || value == null || value.length == 0) return false;
+    if (attribute == EGL10.EGL_WIDTH) value[0] = record.width;
+    else if (attribute == EGL10.EGL_HEIGHT) value[0] = record.height;
     else value[0] = 0;
     return true;
   }
@@ -232,7 +312,16 @@ public class SimulatorShadowEGLImpl {
     current[1] = handle(draw, "mEGLSurface");
     current[2] = handle(read, "mEGLSurface");
     current[3] = handle(context, "mEGLContext");
-    return true;
+    HostGl.Context host = HOST_CONTEXTS.get(current[3]);
+    if (host == null) {
+      // No host context (none, OpenGL ES 1, or no host EGL): the thread draws with no GPU.
+      if (HostGl.isCurrent()) HostGl.makeCurrent(null, null, null);
+      return true;
+    }
+    SurfaceRecord drawn = SURFACES.get(current[1]);
+    SurfaceRecord readFrom = SURFACES.get(current[2]);
+    return HostGl.makeCurrent(
+        drawn == null ? null : drawn.host(), readFrom == null ? null : readFrom.host(), host);
   }
 
   @Implementation
@@ -272,24 +361,59 @@ public class SimulatorShadowEGLImpl {
       }
     }
     last[0] = System.nanoTime();
-    return SURFACES.containsKey(handle(surface, "mEGLSurface"));
+    long id = handle(surface, "mEGLSurface");
+    SurfaceRecord record = SURFACES.get(id);
+    if (record == null) return false;
+    if (record.window != null && HostGl.isCurrent() && CURRENT.get()[1] == id) present(record);
+    return true;
+  }
+
+  /** Reads the host frame of [record], current for drawing, back into its window. */
+  private static void present(SurfaceRecord record) {
+    HostGl.Surface host = record.host;
+    if (host == null) return;
+    int width = host.width;
+    int height = host.height;
+    int bytes = width * height * 4;
+    if (record.pixels == null || record.pixels.capacity() != bytes) {
+      record.scratch = ByteBuffer.allocateDirect(bytes);
+      record.pixels = ByteBuffer.allocateDirect(bytes);
+    }
+    boolean bgra = SimulatorShadowSurfaceView.bitmapBgra();
+    // An opaque window ignores alpha; a pbuffer with no alpha channel reads back opaque already.
+    boolean opaque = host.alpha && !SimulatorShadowSurfaceView.translucent(record.window);
+    HostGl.readFrame(width, height, record.scratch, record.pixels, bgra, opaque);
+    if (SimulatorShadowSurfaceView.post(record.window, record.pixels, width, height)) return;
+    // Another surface (a TextureView's): drawn with a canvas.
+    if (record.frame == null
+        || record.frame.getWidth() != width
+        || record.frame.getHeight() != height) {
+      record.frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    }
+    record.pixels.rewind();
+    record.frame.copyPixelsFromBuffer(record.pixels);
+    SimulatorShadowEGL14.draw(record.window, record.frame);
   }
 
   @Implementation
   protected boolean eglDestroySurface(EGLDisplay display, EGLSurface surface) {
-    SURFACES.remove(handle(surface, "mEGLSurface"));
+    SurfaceRecord record = SURFACES.remove(handle(surface, "mEGLSurface"));
+    if (record != null) record.release();
     return true;
   }
 
   @Implementation
   protected boolean eglDestroyContext(EGLDisplay display, EGLContext context) {
-    CONTEXTS.remove(handle(context, "mEGLContext"));
+    long id = handle(context, "mEGLContext");
+    CONTEXTS.remove(id);
+    HostGl.destroyContext(HOST_CONTEXTS.remove(id));
     return true;
   }
 
   @Implementation
   protected boolean eglReleaseThread() {
     CURRENT.remove();
+    if (HostGl.isCurrent()) HostGl.makeCurrent(null, null, null);
     return true;
   }
 
@@ -316,9 +440,9 @@ public class SimulatorShadowEGLImpl {
   @Implementation
   protected static void _nativeClassInit() {}
 
-  private static long surface(int[] size) {
+  private static long surface(SurfaceRecord record) {
     long id = NEXT.getAndIncrement();
-    SURFACES.put(id, size);
+    SURFACES.put(id, record);
     return id;
   }
 
@@ -336,13 +460,20 @@ public class SimulatorShadowEGLImpl {
     if (window instanceof SurfaceView view && view.getWidth() > 0) {
       return new int[] {view.getWidth(), view.getHeight()};
     }
-    if (window instanceof Surface) {
-      // A bare Surface does not say its size; the display's is the usual answer.
-      android.util.DisplayMetrics metrics =
-          org.robolectric.RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
-      return new int[] {metrics.widthPixels, metrics.heightPixels};
+    if (window instanceof Surface surface) {
+      // A surface view's surface (what GLSurfaceView's holder gives EGLImpl) is its holder's size.
+      int[] size = SimulatorShadowSurfaceView.surfaceSize(surface);
+      if (size != null && size[0] > 0 && size[1] > 0) return size;
+      // Another bare Surface does not say its size; the display's is the usual answer.
+      return displaySize();
     }
     return new int[] {1, 1};
+  }
+
+  private static int[] displaySize() {
+    android.util.DisplayMetrics metrics =
+        org.robolectric.RuntimeEnvironment.getApplication().getResources().getDisplayMetrics();
+    return new int[] {metrics.widthPixels, metrics.heightPixels};
   }
 
   private static EGLConfig config(long id) {
