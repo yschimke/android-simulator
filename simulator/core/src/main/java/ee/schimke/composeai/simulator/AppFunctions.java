@@ -8,15 +8,14 @@ import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Xml;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
-import org.xmlpull.v1.XmlPullParser;
 
 /**
  * App Functions: the functions an app exposes to agents through an {@code AppFunctionService}
@@ -37,6 +36,11 @@ public final class AppFunctions {
 
   static final String SERVICE_ACTION = "android.app.appfunctions.AppFunctionService";
   static final String[] METADATA_ASSETS = {"app_functions_v2.xml", "app_functions.xml"};
+
+  /** The service properties naming its metadata asset, typed first. */
+  static final String[] SERVICE_PROPERTIES = {
+    "android.app.appfunctions.v2", "android.app.appfunctions"
+  };
 
   /** What {@code adb shell cmd app_function execute-app-function} calls as. */
   static final String CALLER = "com.android.shell";
@@ -64,11 +68,13 @@ public final class AppFunctions {
             reply.send(failure(1003, e.getMessage()));
             return;
           }
+          String function = body.getString("function");
           Api36.execute(
               Navigator.serviceFor(component),
               app.getPackageName(),
-              body.getString("function"),
+              function,
               body.optJSONObject("params") == null ? new JSONObject() : body.getJSONObject("params"),
+              metadata(app).function(function),
               from,
               reply::send);
         });
@@ -116,16 +122,36 @@ public final class AppFunctions {
 
   JSONObject command(JSONObject c) throws Exception {
     List<ComponentName> services = services();
+    AppFunctionMetadata metadata = metadata(app);
+    Map<String, ComponentName> byAsset = servicesByAsset(services);
     if (!c.has("execute")) {
       JSONArray list = new JSONArray();
       for (ComponentName service : services) {
         list.put(new Protocol.Json().put("service", service.getClassName()).object());
       }
-      return new Protocol.Json()
-          .put("services", list)
-          .put("functions", new JSONArray(functionIds()))
-          .put("canExecute", Build.VERSION.SDK_INT >= 36)
-          .object();
+      JSONArray ids = new JSONArray();
+      for (AppFunctionMetadata.Function f : metadata.functions()) ids.put(f.id);
+      Protocol.Json reply =
+          new Protocol.Json()
+              .put("package", app.getPackageName())
+              .put("services", list)
+              .put("functions", ids)
+              .put("canExecute", Build.VERSION.SDK_INT >= 36);
+      if (c.optBoolean("describe")) {
+        JSONArray described = new JSONArray();
+        for (AppFunctionMetadata.Function f : metadata.functions()) {
+          JSONObject d = AppFunctionMetadata.describe(f);
+          ComponentName owner = byAsset.get(f.asset);
+          if (owner == null && !services.isEmpty()) owner = services.get(0);
+          if (owner != null) d.put("service", owner.getClassName());
+          described.put(d);
+        }
+        reply.put("metadata", described);
+        if (!metadata.problems().isEmpty()) {
+          reply.put("problems", new JSONArray(metadata.problems()));
+        }
+      }
+      return reply.object();
     }
     if (services.isEmpty()) {
       throw new IllegalStateException("the app declares no " + SERVICE_ACTION);
@@ -134,18 +160,22 @@ public final class AppFunctions {
       throw new IllegalStateException(
           "executing an app function needs the platform's AppFunctionService: launch with --sdk 36");
     }
+    String function = c.getString("execute");
+    AppFunctionMetadata.Function declared = metadata.function(function);
+    ComponentName owner = declared == null ? null : byAsset.get(declared.asset);
     ComponentName component =
         c.has("service")
             ? new ComponentName(app.getPackageName(), qualify(c.getString("service")))
-            : services.get(0);
+            : owner != null ? owner : services.get(0);
     int requestId = nextId++;
     JSONObject params = c.optJSONObject("params");
     Object[] outcome = {null};
     Api36.execute(
         Navigator.serviceFor(component),
         app.getPackageName(),
-        c.getString("execute"),
+        function,
         params == null ? new JSONObject() : params,
+        declared,
         CALLER,
         result -> {
           JSONObject event = result;
@@ -189,34 +219,60 @@ public final class AppFunctions {
     return found;
   }
 
-  /** The function ids the metadata assets name, in order, without repeats. */
-  private List<String> functionIds() {
-    List<String> ids = new ArrayList<>();
-    for (String asset : METADATA_ASSETS) {
+  private static AppFunctionMetadata metadata;
+
+  /**
+   * The app's App Functions metadata: every XML asset whose root is {@code <appfunctions>}, since
+   * androidx.appfunctions 1.0 names each service's file after the service ({@code
+   * appFunctionXmlFileName}) and the manifest's {@code android.app.appfunctions.v2} property points
+   * at it; {@code app_functions_v2.xml} / {@code app_functions.xml} are the names before. Read once:
+   * the assets are the APK's.
+   */
+  public static synchronized AppFunctionMetadata metadata(Application app) {
+    if (metadata != null) return metadata;
+    AppFunctionMetadata read = new AppFunctionMetadata();
+    java.util.LinkedHashSet<String> assets = new java.util.LinkedHashSet<>();
+    for (String asset : METADATA_ASSETS) assets.add(asset);
+    try {
+      String[] listed = app.getAssets().list("");
+      if (listed != null) {
+        java.util.Arrays.sort(listed);
+        for (String asset : listed) if (asset.endsWith(".xml")) assets.add(asset);
+      }
+    } catch (Exception e) {
+      // Listing failed: the fixed names are still tried.
+    }
+    for (String asset : assets) {
       try (InputStream in = app.getAssets().open(asset)) {
-        XmlPullParser parser = Xml.newPullParser();
-        parser.setInput(in, "UTF-8");
-        String tag = null;
-        int type;
-        while ((type = parser.next()) != XmlPullParser.END_DOCUMENT) {
-          if (type == XmlPullParser.START_TAG) tag = parser.getName();
-          else if (type == XmlPullParser.END_TAG) tag = null;
-          else if (type == XmlPullParser.TEXT && isIdTag(tag)) {
-            String id = parser.getText().trim();
-            if (!id.isEmpty() && !ids.contains(id)) ids.add(id);
-          }
-        }
+        read.read(asset, in);
       } catch (java.io.FileNotFoundException e) {
-        // This asset is not in the APK; the other may be.
+        // Not in this APK.
       } catch (Exception e) {
-        throw new IllegalStateException("cannot read assets/" + asset + ": " + e, e);
+        // Unreadable: not App Functions metadata as far as this is concerned.
       }
     }
-    return ids;
+    metadata = read;
+    return read;
   }
 
-  private static boolean isIdTag(String tag) {
-    return tag != null && (tag.equals("function_id") || tag.equals("functionId") || tag.equals("id"));
+  /**
+   * Each service's metadata asset, from its manifest {@code <property
+   * android:name="android.app.appfunctions.v2">} (or the legacy {@code android.app.appfunctions}),
+   * where the package manager has properties.
+   */
+  private Map<String, ComponentName> servicesByAsset(List<ComponentName> services) {
+    Map<String, ComponentName> out = new HashMap<>();
+    for (ComponentName service : services) {
+      for (String name : SERVICE_PROPERTIES) {
+        try {
+          String asset = app.getPackageManager().getProperty(name, service).getString();
+          if (asset != null) out.putIfAbsent(asset, service);
+        } catch (Throwable e) {
+          // No such property, or no properties before API 31 / in this package manager.
+        }
+      }
+    }
+    return out;
   }
 
   /** The API 36 types, loaded only on a level that has them. */
@@ -230,6 +286,7 @@ public final class AppFunctions {
         String pkg,
         String function,
         JSONObject params,
+        AppFunctionMetadata.Function declared,
         String caller,
         Result result)
         throws Exception {
@@ -237,9 +294,20 @@ public final class AppFunctions {
         throw new IllegalStateException(
             service.getClass().getName() + " is not an android.app.appfunctions.AppFunctionService");
       }
+      AppFunctionMetadata.Doc parameters;
+      try {
+        parameters = AppFunctionMetadata.encode(params, declared);
+      } catch (IllegalArgumentException e) {
+        // No parameter document can hold it: the call never reaches the app.
+        result.accept(
+            failure(
+                1001, // AppFunctionException.ERROR_INVALID_ARGUMENT
+                "not sent to the app, as no parameter document can hold it: " + e.getMessage()));
+        return;
+      }
       android.app.appfunctions.ExecuteAppFunctionRequest request =
           new android.app.appfunctions.ExecuteAppFunctionRequest.Builder(pkg, function)
-              .setParameters(document(params))
+              .setParameters(document(parameters))
               .build();
       android.os.OutcomeReceiver<
               android.app.appfunctions.ExecuteAppFunctionResponse,
@@ -249,7 +317,11 @@ public final class AppFunctions {
                 @Override
                 public void onResult(android.app.appfunctions.ExecuteAppFunctionResponse response) {
                   result.accept(
-                      new Protocol.Json().put("result", json(response.getResultDocument())).object());
+                      new Protocol.Json()
+                          .put(
+                              "result",
+                              AppFunctionMetadata.decode(doc(response.getResultDocument()), declared))
+                          .object());
                 }
 
                 @Override
@@ -274,40 +346,47 @@ public final class AppFunctions {
               receiver);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
+    /** [json] as a document, each property by its JSON type. */
     public static android.app.appsearch.GenericDocument document(JSONObject json) throws JSONException {
-      android.app.appsearch.GenericDocument.Builder builder =
-          new android.app.appsearch.GenericDocument.Builder("", "", "");
-      for (Iterator<String> keys = json.keys(); keys.hasNext(); ) {
-        String name = keys.next();
-        Object value = json.get(name);
-        JSONArray values = value instanceof JSONArray ? (JSONArray) value : new JSONArray().put(value);
-        if (values.length() == 0) continue;
-        Object first = values.get(0);
-        if (first instanceof String) {
-          String[] strings = new String[values.length()];
-          for (int i = 0; i < strings.length; i++) strings[i] = values.getString(i);
-          builder.setPropertyString(name, strings);
-        } else if (first instanceof Boolean) {
-          boolean[] booleans = new boolean[values.length()];
-          for (int i = 0; i < booleans.length; i++) booleans[i] = values.getBoolean(i);
-          builder.setPropertyBoolean(name, booleans);
-        } else if (first instanceof Integer || first instanceof Long) {
-          long[] longs = new long[values.length()];
-          for (int i = 0; i < longs.length; i++) longs[i] = values.getLong(i);
-          builder.setPropertyLong(name, longs);
-        } else if (first instanceof Number) {
-          double[] doubles = new double[values.length()];
-          for (int i = 0; i < doubles.length; i++) doubles[i] = values.getDouble(i);
-          builder.setPropertyDouble(name, doubles);
-        } else if (first instanceof JSONObject) {
-          android.app.appsearch.GenericDocument[] nested =
-              new android.app.appsearch.GenericDocument[values.length()];
-          for (int i = 0; i < nested.length; i++) nested[i] = document(values.getJSONObject(i));
-          builder.setPropertyDocument(name, nested);
-        } else {
-          throw new IllegalArgumentException("parameter " + name + " is not a string, number,"
-              + " boolean or object: " + first);
+      return document(AppFunctionMetadata.encodeInferred(json));
+    }
+
+    /** [doc] as the platform's document. */
+    public static android.app.appsearch.GenericDocument document(AppFunctionMetadata.Doc doc) {
+      android.app.appsearch.GenericDocument.Builder<?> builder =
+          new android.app.appsearch.GenericDocument.Builder<>("", "", doc.schemaType);
+      for (Map.Entry<String, AppFunctionMetadata.Prop> e : doc.properties.entrySet()) {
+        String name = e.getKey();
+        List<Object> values = e.getValue().values;
+        int n = values.size();
+        switch (e.getValue().kind) {
+          case STRING:
+            builder.setPropertyString(name, values.toArray(new String[0]));
+            break;
+          case LONG:
+            long[] longs = new long[n];
+            for (int i = 0; i < n; i++) longs[i] = (Long) values.get(i);
+            builder.setPropertyLong(name, longs);
+            break;
+          case DOUBLE:
+            double[] doubles = new double[n];
+            for (int i = 0; i < n; i++) doubles[i] = (Double) values.get(i);
+            builder.setPropertyDouble(name, doubles);
+            break;
+          case BOOLEAN:
+            boolean[] booleans = new boolean[n];
+            for (int i = 0; i < n; i++) booleans[i] = (Boolean) values.get(i);
+            builder.setPropertyBoolean(name, booleans);
+            break;
+          case BYTES:
+            builder.setPropertyBytes(name, values.toArray(new byte[0][]));
+            break;
+          case DOCUMENT:
+            android.app.appsearch.GenericDocument[] nested =
+                new android.app.appsearch.GenericDocument[n];
+            for (int i = 0; i < n; i++) nested[i] = document((AppFunctionMetadata.Doc) values.get(i));
+            builder.setPropertyDocument(name, nested);
+            break;
         }
       }
       return builder.build();
@@ -315,28 +394,42 @@ public final class AppFunctions {
 
     /** [doc]'s properties as JSON: one value as itself, several as an array. */
     public static JSONObject json(android.app.appsearch.GenericDocument doc) {
-      JSONObject out = new JSONObject();
+      return AppFunctionMetadata.decodeInferred(doc(doc));
+    }
+
+    /** The platform's document as a {@link AppFunctionMetadata.Doc}. */
+    public static AppFunctionMetadata.Doc doc(android.app.appsearch.GenericDocument doc) {
+      AppFunctionMetadata.Doc out = new AppFunctionMetadata.Doc();
       if (doc == null) return out;
+      out.schemaType = doc.getSchemaType() == null ? "" : doc.getSchemaType();
       for (String name : doc.getPropertyNames()) {
         Object value = doc.getProperty(name);
-        JSONArray array = new JSONArray();
-        if (value instanceof android.app.appsearch.GenericDocument[]) {
-          for (android.app.appsearch.GenericDocument nested :
+        AppFunctionMetadata.Prop prop;
+        if (value instanceof String[]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.STRING);
+          for (String v : (String[]) value) prop.values.add(v);
+        } else if (value instanceof long[]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.LONG);
+          for (long v : (long[]) value) prop.values.add(v);
+        } else if (value instanceof double[]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.DOUBLE);
+          for (double v : (double[]) value) prop.values.add(v);
+        } else if (value instanceof boolean[]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.BOOLEAN);
+          for (boolean v : (boolean[]) value) prop.values.add(v);
+        } else if (value instanceof byte[][]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.BYTES);
+          for (byte[] v : (byte[][]) value) prop.values.add(v);
+        } else if (value instanceof android.app.appsearch.GenericDocument[]) {
+          prop = new AppFunctionMetadata.Prop(AppFunctionMetadata.Kind.DOCUMENT);
+          for (android.app.appsearch.GenericDocument v :
               (android.app.appsearch.GenericDocument[]) value) {
-            array.put(json(nested));
+            prop.values.add(doc(v));
           }
-        } else if (value != null && value.getClass().isArray()) {
-          int length = java.lang.reflect.Array.getLength(value);
-          for (int i = 0; i < length; i++) {
-            Object item = java.lang.reflect.Array.get(value, i);
-            array.put(item instanceof byte[] ? java.util.Base64.getEncoder().encodeToString((byte[]) item) : item);
-          }
+        } else {
+          continue;
         }
-        try {
-          out.put(name, array.length() == 1 ? array.get(0) : array);
-        } catch (JSONException e) {
-          throw new IllegalStateException(e);
-        }
+        out.properties.put(name, prop);
       }
       return out;
     }

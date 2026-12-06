@@ -47,6 +47,12 @@ Code:
 claude mcp add android-simulator -- android-simulator mcp serve
 ```
 
+To test an agent against your app's [App Functions](https://developer.android.com/ai/appfunctions),
+start the server with `--app-functions` (or pass `appFunctions: true` to `simulator_launch`): each
+function the launched app declares becomes a tool of its own, `app_<function>`, whose schemas are
+the function's parameters and return value, and calling it runs the app's `AppFunctionService` as
+Android does for an agent ([docs](docs/SIMULATOR.md#app-functions-as-mcp-tools)).
+
 When driving the simulator directly from shell tools without MCP, the built-in session daemon keeps
 `--control stdio` open across commands and demultiplexes async events:
 

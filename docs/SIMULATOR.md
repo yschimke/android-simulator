@@ -897,7 +897,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `browser` (`--browser host`) | `op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000) | answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open |
 | `webview` | `eval`?, `tab`?, `timeoutMs`? (10000) | the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON) |
 | `assistant` | `invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value) | the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions)) |
-| `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`? | the app's `AppFunctionService`s and function ids; `execute` calls one (`--sdk 36`), replying with its result document |
+| `appfunctions` | `execute`? (a function id), `params`? (JSON), `service`?, `describe`? | the app's `AppFunctionService`s and function ids; `describe` adds each function's `metadata` (description, JSON Schemas of its parameters and result); `execute` calls one (`--sdk 36`), replying with its result document |
 | `qualifiers` | `value` (e.g. `+night`, `+fr-rFR`) | a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold |
 | `dataLayer` | `addCapability?`, `removeCapability?`, `oauthResponse?` | with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL |
 | `companion` | `policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id) | `CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure` |
@@ -1832,6 +1832,54 @@ does), with `params` as the parameter document (strings, numbers, booleans, obje
 one of them), and replies with the result document's properties (`androidAppfunctionsReturnValue`
 for androidx's) or the function's error; a function that answers later sends an `appFunction`
 event. It needs `--sdk 36`, where the platform type exists.
+
+The metadata is every XML asset whose root is `<appfunctions>`: androidx.appfunctions 1.0 names
+each service's file (`appFunctionXmlFileName`, which the service's `android.app.appfunctions.v2`
+property points at), and earlier versions used `app_functions_v2.xml` / `app_functions.xml`. Where
+a function's parameters and response are declared, `params` is converted as the library reads it,
+by the declared type rather than the JSON one: an `Int` or `Long` is a long property (`2.0` will
+do, `2.5` will not), a `Float` or `Double` a double (`2` will do), a list a property of every value
+(an empty list or a list of one included), bytes base64, and a nested object a document whose
+schema type is its class (`"@type"` names which class a `oneOf` value is, by qualified or simple
+name). The result comes back the same way: a list is always a list. A value no parameter document
+could hold is refused with `ERROR_INVALID_ARGUMENT` before the app is called; a parameter the
+metadata does not declare is passed as its JSON type, as a caller could. `describe` gives each
+function's `inputSchema` and `outputSchema` (`result`, absent for `Unit`), `enabledByDefault`,
+`deprecated`, `schema` (category, name, version) and the `service` that runs it.
+
+```
+→ {"id":1,"cmd":"appfunctions","execute":"ee.schimke.probe.Notes#createNote",
+   "params":{"note":{"title":"Milk"},"tags":["shop"],"weight":1}}
+← {"id":1,"ok":true,"result":{"requestId":1,"function":"ee.schimke.probe.Notes#createNote","pending":true,…}}
+← {"event":"appFunction","requestId":1,"function":"ee.schimke.probe.Notes#createNote",
+   "result":{"androidAppfunctionsReturnValue":{"id":7,"title":"Milk","tags":["shop"],"weight":1}}}
+```
+
+#### App Functions as MCP tools
+
+`android-simulator mcp serve --app-functions` (or `ANDROID_SIMULATOR_MCP_APP_FUNCTIONS=1`), or a
+`simulator_launch` with `appFunctions: true`, makes each App Function the launched app declares an
+MCP tool of its own, so the agent under test calls the app as an assistant would on a device.
+Nothing is exposed otherwise; a launch can opt out with `appFunctions: false`.
+
+- The tool is `app_<function>` (the method of `Class#method`), `app_<Class>_<function>` when two
+  functions share a name, and `app_<simulator>_<Class>_<function>` when two simulators do. Its
+  description is the function's KDoc with its id and app; its input schema is the parameters, its
+  output schema the return value under `result`; `_meta["ee.schimke.android-simulator/appFunction"]`
+  has the simulator, device, package, function id and service.
+- A call is `appfunctions execute` from `com.android.shell`, waiting for the `appFunction` event of
+  a function that answers later. The result is `{"result": <return value>}`; an
+  `AppFunctionException` is an error result with `structuredContent.error` (`code`, `name` such as
+  `ERROR_INVALID_ARGUMENT`, `message`).
+- The launch's result lists the tools (`appFunctions.tools`), and the host is sent
+  `notifications/tools/list_changed` as they come with a launch, are read again after
+  `simulator_restart` / `simulator_update` / `simulator_reload`, and go with `simulator_stop` or
+  an exit. With `install` or `pair`, every app's functions are tools, each called on its device.
+- `appFunctions` implies `sdk: 36` unless the launch names another level; below 36 the launch says
+  why there are no tools.
+- What the simulator does not do: the system's enabled state (`setAppFunctionEnabled`; a function
+  not enabled by default says so in its description but still runs), functions an app registers
+  at run time rather than from a service, and `Parcelable` parameters, which JSON cannot carry.
 
 ### Display, fold and device state
 
