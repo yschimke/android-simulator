@@ -594,6 +594,24 @@ class BuildIds(unittest.TestCase):
         self.assertEqual(builds[0]["androidBuildIds"], ["01020304"])
         self.assertEqual(len(fetched), 1, "2.7.0 is already recorded, as having none")
 
+    def test_build_ids_from_one_classified_jar_per_abi(self):
+        library = {
+            "library": "gdx",
+            "artifact": "com.badlogicgames.gdx:gdx",
+            "android": {"repository": "https://m", "artifact": "com.badlogicgames.gdx:gdx-platform",
+                        "classifiers": ["natives-arm64-v8a", "natives-x86_64"]},
+        }
+        jars = {}
+        for abi, build_id in [("arm64-v8a", b"\x01\x02\x03\x04"), ("x86_64", b"\x05\x06\x07\x08")]:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as z:
+                z.writestr(f"{abi}/libgdx.so", elf_with_build_id(build_id))
+                z.writestr(f"{abi}/libgdx-freetype.so", elf_with_build_id(b"\xff\xff\xff\xff"))
+            jars[f"https://m/com/badlogicgames/gdx/gdx-platform/1.14.1/"
+                 f"gdx-platform-1.14.1-natives-{abi}.jar"] = buffer.getvalue()
+        self.assertEqual(index.android_build_ids(library, "1.14.1", fetch_bytes=jars.__getitem__),
+                         ["01020304", "05060708"])
+
 
 class Patterns(unittest.TestCase):
     library = {"library": "zstd-jni", "libraryPattern": "zstd-jni-(.+)",
@@ -619,6 +637,19 @@ class Patterns(unittest.TestCase):
             idx["libraries"][0]["builds"][0]["platforms"]["linux-x86_64"]["entry"],
             "linux/amd64/libzstd-jni-1.5.7-10.so",
         )
+
+    def test_watch_fetches_a_classified_jar(self):
+        idx = {"schema": index.SCHEMA, "libraries": [{
+            "library": "gdx", "artifact": "com.badlogicgames.gdx:gdx", "builds": [],
+            "upstream": {"repository": "https://m", "artifact": "com.badlogicgames.gdx:gdx-platform",
+                         "classifier": "natives-desktop", "entries": {"linux-x86_64": "libgdx64.so"}}}]}
+        fetched = []
+        index.watch(idx, fetch_versions=lambda r, a: ["1.14.1"],
+                    fetch_bytes=lambda url: fetched.append(url) or jar("libgdx64.so"))
+        self.assertEqual(fetched, ["https://m/com/badlogicgames/gdx/gdx-platform/1.14.1/"
+                                   "gdx-platform-1.14.1-natives-desktop.jar"])
+        self.assertEqual(idx["libraries"][0]["builds"][0]["platforms"]["linux-x86_64"]["entry"],
+                         "libgdx64.so")
 
     def test_numeric_suffixes_sort_after_their_release(self):
         self.assertEqual(

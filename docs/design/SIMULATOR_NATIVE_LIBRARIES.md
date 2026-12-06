@@ -21,7 +21,7 @@ of four fixes applies to it. Then it describes the mechanism that now serves hos
   repository fixes it (see [graphics-path](#the-graphics-path-host-build)).
 - **`launch` now serves host builds** from an index read at run time
   ([how it works](#how-launch-serves-host-builds)). It covers graphics-path, AndroidX sqlite-bundled
-  and Ink, zstd-jni, JNA and libsignal. `samples/host-natives` exercises all of them: 7 of 7 checks
+  and Ink, zstd-jni, JNA, libsignal and libGDX (`gdx`, `gdx-freetype`). `samples/host-natives` exercises all of them: 7 of 7 checks
   pass in the simulator (see [the test app](#the-test-app)).
 - **Rive draws.** `host-natives/rive` builds `librive-android` from rive-android's sources.
   `RiveAnimationView` uses its Canvas renderer, and the simulator's `TextureView` takes the frames
@@ -171,6 +171,7 @@ All four crash reporters degrade: the app runs, and only native crash capture is
 | Library | Natives | Load site and handler | Strategy |
 | --- | --- | --- | --- |
 | Fresco (`imagepipeline-native`, `animated-gif`, `nativeimagetranscoder` 3.9.0) | `libimagepipeline.so` and others | Through SoLoader, whose 0.12.1 `loadLibraryOnNonAndroid` calls `System.loadLibrary` | Not checked whether Fresco's default pipeline needs them |
+| libGDX (`com.badlogicgames.gdx:gdx-platform`, `gdx-freetype-platform` 1.14.1) | `libgdx.so`, `libgdx-freetype.so` | `GdxNativesLoader.load` from the Android backend; Shattered Pixel Dungeon catches the error and shows its own "failed to access some of its internal code" screen | **B: served** (1.12.1–1.14.2): `gdx-platform`'s `natives-desktop` jar (`libgdx64.so`, `libgdxarm64.so`/`.dylib`, `gdx64.dll`), the same JNI symbols as the Android build; recognised by the build IDs of the `natives-<abi>` jars. The game then draws through `HostGl` |
 | Rive (`app.rive:rive-android` 11.17.0) | `librive-android.so`, `libc++_shared.so` (a dependency, never loaded by name) | `Rive.NativeLoader` logs, then rethrows `UnsatisfiedLinkError` from `Rive.init` | **C: built here** (`host-natives/rive`, Linux and macOS): the Canvas renderer, and the GL renderer (Compose API) on the host's OpenGL ES |
 | Filament (`filament-android`, `gltfio-android` 1.77.3), SceneView 4.65.0 | `libfilament-jni.so`, `libgltfio-jni.so` | `Filament.<clinit>`, no handler | Out of scope (GPU) |
 | MapLibre (`org.maplibre.gl:android-sdk` 2026.11.2-globe) | `libmaplibre.so` | `SystemLibraryLoader.load`, no handler | Out of scope (GPU) |

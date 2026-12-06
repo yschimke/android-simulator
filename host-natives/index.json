@@ -1381,6 +1381,620 @@
           ]
         }
       ]
+    },
+    {
+      "library": "gdx",
+      "artifact": "com.badlogicgames.gdx:gdx",
+      "android": {
+        "repository": "https://repo1.maven.org/maven2",
+        "artifact": "com.badlogicgames.gdx:gdx-platform",
+        "classifiers": [
+          "natives-arm64-v8a",
+          "natives-armeabi-v7a",
+          "natives-x86",
+          "natives-x86_64"
+        ]
+      },
+      "upstream": {
+        "repository": "https://repo1.maven.org/maven2",
+        "artifact": "com.badlogicgames.gdx:gdx-platform",
+        "classifier": "natives-desktop",
+        "since": "1.12.1",
+        "entries": {
+          "linux-x86_64": "libgdx64.so",
+          "linux-arm64": "libgdxarm64.so",
+          "macos-arm64": "libgdxarm64.dylib",
+          "windows-x86_64": "gdx64.dll"
+        }
+      },
+      "builds": [
+        {
+          "version": "1.12.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.12.1/gdx-platform-1.12.1-natives-desktop.jar",
+              "sha256": "3febada94c22363610917b9fb8c24b0f9e61e3e6c69c73bd0d35038584c0e1ed",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.12.1/gdx-platform-1.12.1-natives-desktop.jar",
+              "sha256": "3febada94c22363610917b9fb8c24b0f9e61e3e6c69c73bd0d35038584c0e1ed",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.12.1/gdx-platform-1.12.1-natives-desktop.jar",
+              "sha256": "3febada94c22363610917b9fb8c24b0f9e61e3e6c69c73bd0d35038584c0e1ed",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.12.1/gdx-platform-1.12.1-natives-desktop.jar",
+              "sha256": "3febada94c22363610917b9fb8c24b0f9e61e3e6c69c73bd0d35038584c0e1ed",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "3a024d95731903ca3f8ae1830fd949ec425d33dd",
+            "5009d19571a81411693b05ad7b7162239fb09b01",
+            "8b8fe76aad46fe33b1a77f6692d68ead497ffd6b",
+            "a63deba552afb3bf5d8a2d56a85d6f7ce6aa9cb9"
+          ]
+        },
+        {
+          "version": "1.13.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.0/gdx-platform-1.13.0-natives-desktop.jar",
+              "sha256": "efc4f73308627ac1f015da48e07bfa100b34e0873465a57d65edb38cf20324ad",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.0/gdx-platform-1.13.0-natives-desktop.jar",
+              "sha256": "efc4f73308627ac1f015da48e07bfa100b34e0873465a57d65edb38cf20324ad",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.0/gdx-platform-1.13.0-natives-desktop.jar",
+              "sha256": "efc4f73308627ac1f015da48e07bfa100b34e0873465a57d65edb38cf20324ad",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.0/gdx-platform-1.13.0-natives-desktop.jar",
+              "sha256": "efc4f73308627ac1f015da48e07bfa100b34e0873465a57d65edb38cf20324ad",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "1b082001478a7072714298e566388ce5e258151d",
+            "4381cbf3e195ad3a4aaf73952fc65f8c2b348f80",
+            "c96560d2e03abbd416613530daccfac627bb0c95",
+            "e2c553db6c6502fb86468a7f907d8ed1a502ad44"
+          ]
+        },
+        {
+          "version": "1.13.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.1/gdx-platform-1.13.1-natives-desktop.jar",
+              "sha256": "67372d5858f6964bdf5782fb7c961c174371f543dd387df3031d17d4b98aa965",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.1/gdx-platform-1.13.1-natives-desktop.jar",
+              "sha256": "67372d5858f6964bdf5782fb7c961c174371f543dd387df3031d17d4b98aa965",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.1/gdx-platform-1.13.1-natives-desktop.jar",
+              "sha256": "67372d5858f6964bdf5782fb7c961c174371f543dd387df3031d17d4b98aa965",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.1/gdx-platform-1.13.1-natives-desktop.jar",
+              "sha256": "67372d5858f6964bdf5782fb7c961c174371f543dd387df3031d17d4b98aa965",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "8b63036776e0482ec6c10559ff1d7583fd38c960",
+            "8ee535c619d702ad7af330590bc8d6ab3bdea2db",
+            "9144a162145dc745ab5806e13e80eefefb14732e",
+            "9ea6399fd74da32a423098bacbf386f507b88cb8"
+          ]
+        },
+        {
+          "version": "1.13.2",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.2/gdx-platform-1.13.2-natives-desktop.jar",
+              "sha256": "91f1cec3807ea53a211873701b620bc57904586cdbc1a7897c327c32a218986b",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.2/gdx-platform-1.13.2-natives-desktop.jar",
+              "sha256": "91f1cec3807ea53a211873701b620bc57904586cdbc1a7897c327c32a218986b",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.2/gdx-platform-1.13.2-natives-desktop.jar",
+              "sha256": "91f1cec3807ea53a211873701b620bc57904586cdbc1a7897c327c32a218986b",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.2/gdx-platform-1.13.2-natives-desktop.jar",
+              "sha256": "91f1cec3807ea53a211873701b620bc57904586cdbc1a7897c327c32a218986b",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "8b63036776e0482ec6c10559ff1d7583fd38c960",
+            "8ee535c619d702ad7af330590bc8d6ab3bdea2db",
+            "9144a162145dc745ab5806e13e80eefefb14732e",
+            "9ea6399fd74da32a423098bacbf386f507b88cb8"
+          ]
+        },
+        {
+          "version": "1.13.3",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.3/gdx-platform-1.13.3-natives-desktop.jar",
+              "sha256": "1c366c7496e8449e3f9fd3ed8f81bef520941b6825b359b12b09c07776d56f1b",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.3/gdx-platform-1.13.3-natives-desktop.jar",
+              "sha256": "1c366c7496e8449e3f9fd3ed8f81bef520941b6825b359b12b09c07776d56f1b",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.3/gdx-platform-1.13.3-natives-desktop.jar",
+              "sha256": "1c366c7496e8449e3f9fd3ed8f81bef520941b6825b359b12b09c07776d56f1b",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.3/gdx-platform-1.13.3-natives-desktop.jar",
+              "sha256": "1c366c7496e8449e3f9fd3ed8f81bef520941b6825b359b12b09c07776d56f1b",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "8b63036776e0482ec6c10559ff1d7583fd38c960",
+            "8ee535c619d702ad7af330590bc8d6ab3bdea2db",
+            "9144a162145dc745ab5806e13e80eefefb14732e",
+            "9ea6399fd74da32a423098bacbf386f507b88cb8"
+          ]
+        },
+        {
+          "version": "1.13.4",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.4/gdx-platform-1.13.4-natives-desktop.jar",
+              "sha256": "a85fdbe290523e472f28dcba46713373806bf7d801fed6faaa6740c28e86929c",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.4/gdx-platform-1.13.4-natives-desktop.jar",
+              "sha256": "a85fdbe290523e472f28dcba46713373806bf7d801fed6faaa6740c28e86929c",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.4/gdx-platform-1.13.4-natives-desktop.jar",
+              "sha256": "a85fdbe290523e472f28dcba46713373806bf7d801fed6faaa6740c28e86929c",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.4/gdx-platform-1.13.4-natives-desktop.jar",
+              "sha256": "a85fdbe290523e472f28dcba46713373806bf7d801fed6faaa6740c28e86929c",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "8b63036776e0482ec6c10559ff1d7583fd38c960",
+            "8ee535c619d702ad7af330590bc8d6ab3bdea2db",
+            "9144a162145dc745ab5806e13e80eefefb14732e",
+            "9ea6399fd74da32a423098bacbf386f507b88cb8"
+          ]
+        },
+        {
+          "version": "1.13.5",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.5/gdx-platform-1.13.5-natives-desktop.jar",
+              "sha256": "dc37a16fbb6d83690c90acd118cfbfce10b652dbd1559e30b4b9354215604ae8",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.5/gdx-platform-1.13.5-natives-desktop.jar",
+              "sha256": "dc37a16fbb6d83690c90acd118cfbfce10b652dbd1559e30b4b9354215604ae8",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.5/gdx-platform-1.13.5-natives-desktop.jar",
+              "sha256": "dc37a16fbb6d83690c90acd118cfbfce10b652dbd1559e30b4b9354215604ae8",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.13.5/gdx-platform-1.13.5-natives-desktop.jar",
+              "sha256": "dc37a16fbb6d83690c90acd118cfbfce10b652dbd1559e30b4b9354215604ae8",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "396d2fdf556c773f2950d0a616afcb8ddde465bb",
+            "4a829ee0f9fdc64f3b0e3a925f4a32103335f6b8",
+            "c81fc5a8ffb126a0384df23a7a551894e105feee",
+            "d8c93797b6caf067981d5c27032fd3dd293bf9b9"
+          ]
+        },
+        {
+          "version": "1.14.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.0/gdx-platform-1.14.0-natives-desktop.jar",
+              "sha256": "a8a8c9cccf5e9dd518256b3cdf5e6b689a5d696a14e0460af5b0cbc51db5f2f1",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.0/gdx-platform-1.14.0-natives-desktop.jar",
+              "sha256": "a8a8c9cccf5e9dd518256b3cdf5e6b689a5d696a14e0460af5b0cbc51db5f2f1",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.0/gdx-platform-1.14.0-natives-desktop.jar",
+              "sha256": "a8a8c9cccf5e9dd518256b3cdf5e6b689a5d696a14e0460af5b0cbc51db5f2f1",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.0/gdx-platform-1.14.0-natives-desktop.jar",
+              "sha256": "a8a8c9cccf5e9dd518256b3cdf5e6b689a5d696a14e0460af5b0cbc51db5f2f1",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "887c5069ff7932daa167f33906468485fb289d19",
+            "ba96d8fc19caf0b9dd91e8a82cc27321f7a97bd7",
+            "e0840d0056685818c5a78f1caf9155647268cc25",
+            "f452da009404f03162e79a953731071e2be104db"
+          ]
+        },
+        {
+          "version": "1.14.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.1/gdx-platform-1.14.1-natives-desktop.jar",
+              "sha256": "9e54f5b470415c0afbf5366b9f1e0b5cf29881e6d696b5075cd32d1bcc43a1cf",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.1/gdx-platform-1.14.1-natives-desktop.jar",
+              "sha256": "9e54f5b470415c0afbf5366b9f1e0b5cf29881e6d696b5075cd32d1bcc43a1cf",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.1/gdx-platform-1.14.1-natives-desktop.jar",
+              "sha256": "9e54f5b470415c0afbf5366b9f1e0b5cf29881e6d696b5075cd32d1bcc43a1cf",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.1/gdx-platform-1.14.1-natives-desktop.jar",
+              "sha256": "9e54f5b470415c0afbf5366b9f1e0b5cf29881e6d696b5075cd32d1bcc43a1cf",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "3d0597887dd90f2943b43492c1119231c0d95887",
+            "41a4943860fe84c74386504ad4150db2c47ce955",
+            "76154d49217306e7ed36e9a1ae003dc20998a928",
+            "86400674595e2db83b3ff515d3832183e45c3e94"
+          ]
+        },
+        {
+          "version": "1.14.2",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.2/gdx-platform-1.14.2-natives-desktop.jar",
+              "sha256": "f4847981d27c6524a30f5665036ec8c11f48c8eda7610bb63f742de95ffe1970",
+              "entry": "libgdx64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.2/gdx-platform-1.14.2-natives-desktop.jar",
+              "sha256": "f4847981d27c6524a30f5665036ec8c11f48c8eda7610bb63f742de95ffe1970",
+              "entry": "libgdxarm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.2/gdx-platform-1.14.2-natives-desktop.jar",
+              "sha256": "f4847981d27c6524a30f5665036ec8c11f48c8eda7610bb63f742de95ffe1970",
+              "entry": "libgdxarm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-platform/1.14.2/gdx-platform-1.14.2-natives-desktop.jar",
+              "sha256": "f4847981d27c6524a30f5665036ec8c11f48c8eda7610bb63f742de95ffe1970",
+              "entry": "gdx64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "3d0597887dd90f2943b43492c1119231c0d95887",
+            "41a4943860fe84c74386504ad4150db2c47ce955",
+            "76154d49217306e7ed36e9a1ae003dc20998a928",
+            "86400674595e2db83b3ff515d3832183e45c3e94"
+          ]
+        }
+      ]
+    },
+    {
+      "library": "gdx-freetype",
+      "artifact": "com.badlogicgames.gdx:gdx",
+      "android": {
+        "repository": "https://repo1.maven.org/maven2",
+        "artifact": "com.badlogicgames.gdx:gdx-freetype-platform",
+        "classifiers": [
+          "natives-arm64-v8a",
+          "natives-armeabi-v7a",
+          "natives-x86",
+          "natives-x86_64"
+        ]
+      },
+      "upstream": {
+        "repository": "https://repo1.maven.org/maven2",
+        "artifact": "com.badlogicgames.gdx:gdx-freetype-platform",
+        "classifier": "natives-desktop",
+        "since": "1.12.1",
+        "entries": {
+          "linux-x86_64": "libgdx-freetype64.so",
+          "linux-arm64": "libgdx-freetypearm64.so",
+          "macos-arm64": "libgdx-freetypearm64.dylib",
+          "windows-x86_64": "gdx-freetype64.dll"
+        }
+      },
+      "builds": [
+        {
+          "version": "1.12.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.12.1/gdx-freetype-platform-1.12.1-natives-desktop.jar",
+              "sha256": "d60e59376d505a993ec8ba20a30477af06902b1e2927ff2e375effdbf425d941",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.12.1/gdx-freetype-platform-1.12.1-natives-desktop.jar",
+              "sha256": "d60e59376d505a993ec8ba20a30477af06902b1e2927ff2e375effdbf425d941",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.12.1/gdx-freetype-platform-1.12.1-natives-desktop.jar",
+              "sha256": "d60e59376d505a993ec8ba20a30477af06902b1e2927ff2e375effdbf425d941",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.12.1/gdx-freetype-platform-1.12.1-natives-desktop.jar",
+              "sha256": "d60e59376d505a993ec8ba20a30477af06902b1e2927ff2e375effdbf425d941",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "29963e071644ff4a922c06b360df127db9b14204",
+            "a1f25103a21de6f39bae2f3b5706895d8ca926c0",
+            "a3b749d39d5c3d0bf0089ae0b4c82aba2020066c",
+            "e92e0403b95bce0a444742e95b5ac321cdc068e0"
+          ]
+        },
+        {
+          "version": "1.13.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.0/gdx-freetype-platform-1.13.0-natives-desktop.jar",
+              "sha256": "1f12f338cd62c1e78cdc3ec4203ba147484aa8deebf8b31dafa21e06d7d66dbe",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.0/gdx-freetype-platform-1.13.0-natives-desktop.jar",
+              "sha256": "1f12f338cd62c1e78cdc3ec4203ba147484aa8deebf8b31dafa21e06d7d66dbe",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.0/gdx-freetype-platform-1.13.0-natives-desktop.jar",
+              "sha256": "1f12f338cd62c1e78cdc3ec4203ba147484aa8deebf8b31dafa21e06d7d66dbe",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.0/gdx-freetype-platform-1.13.0-natives-desktop.jar",
+              "sha256": "1f12f338cd62c1e78cdc3ec4203ba147484aa8deebf8b31dafa21e06d7d66dbe",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "06d1c2f94288246c03bc35224bda70230772b857",
+            "5f8e81a1df978bcde8b29f6316221cdf0bea9a4a",
+            "f471fcd4a1f2a8cb2418bd8386246cf1875ac90b",
+            "fd5a648b0e50c97c7607b1fb15ab793caf33d412"
+          ]
+        },
+        {
+          "version": "1.13.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.1/gdx-freetype-platform-1.13.1-natives-desktop.jar",
+              "sha256": "3ce2524c68e4bcf3d15e5e18132e6ebe60cee9cacbf5f9e9ade10ddfbb14021d",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.1/gdx-freetype-platform-1.13.1-natives-desktop.jar",
+              "sha256": "3ce2524c68e4bcf3d15e5e18132e6ebe60cee9cacbf5f9e9ade10ddfbb14021d",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.1/gdx-freetype-platform-1.13.1-natives-desktop.jar",
+              "sha256": "3ce2524c68e4bcf3d15e5e18132e6ebe60cee9cacbf5f9e9ade10ddfbb14021d",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.1/gdx-freetype-platform-1.13.1-natives-desktop.jar",
+              "sha256": "3ce2524c68e4bcf3d15e5e18132e6ebe60cee9cacbf5f9e9ade10ddfbb14021d",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "00cfe60c6d51f4c95dd9a47707db003726a0a8b8",
+            "49254ac72567907a24c9cccf928c6e2dd688c75e",
+            "c4816cac74f6a9cf49459a5512267f911cc5ed7e",
+            "ea2fdc1fbaa24eaaf9e3ec26b266d482c61ed8f5"
+          ]
+        },
+        {
+          "version": "1.13.4",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.4/gdx-freetype-platform-1.13.4-natives-desktop.jar",
+              "sha256": "e7936a11af330bf6807cbe339ddb982261fbd43ff2775474a4b6628b9874aaa1",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.4/gdx-freetype-platform-1.13.4-natives-desktop.jar",
+              "sha256": "e7936a11af330bf6807cbe339ddb982261fbd43ff2775474a4b6628b9874aaa1",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.4/gdx-freetype-platform-1.13.4-natives-desktop.jar",
+              "sha256": "e7936a11af330bf6807cbe339ddb982261fbd43ff2775474a4b6628b9874aaa1",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.4/gdx-freetype-platform-1.13.4-natives-desktop.jar",
+              "sha256": "e7936a11af330bf6807cbe339ddb982261fbd43ff2775474a4b6628b9874aaa1",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "00cfe60c6d51f4c95dd9a47707db003726a0a8b8",
+            "49254ac72567907a24c9cccf928c6e2dd688c75e",
+            "c4816cac74f6a9cf49459a5512267f911cc5ed7e",
+            "ea2fdc1fbaa24eaaf9e3ec26b266d482c61ed8f5"
+          ]
+        },
+        {
+          "version": "1.13.5",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.5/gdx-freetype-platform-1.13.5-natives-desktop.jar",
+              "sha256": "ad7abf745e09a2f7568ea6b57c52282d6da47e118a036412012724469972b422",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.5/gdx-freetype-platform-1.13.5-natives-desktop.jar",
+              "sha256": "ad7abf745e09a2f7568ea6b57c52282d6da47e118a036412012724469972b422",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.5/gdx-freetype-platform-1.13.5-natives-desktop.jar",
+              "sha256": "ad7abf745e09a2f7568ea6b57c52282d6da47e118a036412012724469972b422",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.13.5/gdx-freetype-platform-1.13.5-natives-desktop.jar",
+              "sha256": "ad7abf745e09a2f7568ea6b57c52282d6da47e118a036412012724469972b422",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "15c4a777604aed173da68a7b91b7c1c7c62c2e6e",
+            "2dee24a8b412896045e72bb2460a57918ebd7a0c",
+            "a6b5503f5002d987c13b1e0324005d681cddd2cb",
+            "f79893644082507103633bda11f07aa11d476a7e"
+          ]
+        },
+        {
+          "version": "1.14.0",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.0/gdx-freetype-platform-1.14.0-natives-desktop.jar",
+              "sha256": "485c2b25d91904b941434066f8102006924730c2c238d04872ae60a02eb739f7",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.0/gdx-freetype-platform-1.14.0-natives-desktop.jar",
+              "sha256": "485c2b25d91904b941434066f8102006924730c2c238d04872ae60a02eb739f7",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.0/gdx-freetype-platform-1.14.0-natives-desktop.jar",
+              "sha256": "485c2b25d91904b941434066f8102006924730c2c238d04872ae60a02eb739f7",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.0/gdx-freetype-platform-1.14.0-natives-desktop.jar",
+              "sha256": "485c2b25d91904b941434066f8102006924730c2c238d04872ae60a02eb739f7",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "360079d4696b59b5b2e918729917d5c2c8797252",
+            "7c5029a31f7897f9f1359c208ba3b758823df1e0",
+            "8948acd027688bab7030a3a938a7ddf16afc35a7",
+            "d80697a23d1e5552d07df931d2c44ea8152b9953"
+          ]
+        },
+        {
+          "version": "1.14.1",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.1/gdx-freetype-platform-1.14.1-natives-desktop.jar",
+              "sha256": "c8cacc18070a1992a292f9115f175d70414a224ae740a1230c9e91de28f478e8",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.1/gdx-freetype-platform-1.14.1-natives-desktop.jar",
+              "sha256": "c8cacc18070a1992a292f9115f175d70414a224ae740a1230c9e91de28f478e8",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.1/gdx-freetype-platform-1.14.1-natives-desktop.jar",
+              "sha256": "c8cacc18070a1992a292f9115f175d70414a224ae740a1230c9e91de28f478e8",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.1/gdx-freetype-platform-1.14.1-natives-desktop.jar",
+              "sha256": "c8cacc18070a1992a292f9115f175d70414a224ae740a1230c9e91de28f478e8",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "1c1b5588f2f567bfa0a8c641c2fd0fbb36899c51",
+            "3a74004d34881f1554d00044bb73c71aeacc5537",
+            "5b595a3b0953439a3610165dc1bcbdcb00510069",
+            "6265ffdc2f29ea932ef5b6f79a314c1dacc65aeb"
+          ]
+        },
+        {
+          "version": "1.14.2",
+          "platforms": {
+            "linux-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.2/gdx-freetype-platform-1.14.2-natives-desktop.jar",
+              "sha256": "93163db02a41638b49b0e27c1be6bceffc4bb41d1bfd7f1a5038399e013afec8",
+              "entry": "libgdx-freetype64.so"
+            },
+            "linux-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.2/gdx-freetype-platform-1.14.2-natives-desktop.jar",
+              "sha256": "93163db02a41638b49b0e27c1be6bceffc4bb41d1bfd7f1a5038399e013afec8",
+              "entry": "libgdx-freetypearm64.so"
+            },
+            "macos-arm64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.2/gdx-freetype-platform-1.14.2-natives-desktop.jar",
+              "sha256": "93163db02a41638b49b0e27c1be6bceffc4bb41d1bfd7f1a5038399e013afec8",
+              "entry": "libgdx-freetypearm64.dylib"
+            },
+            "windows-x86_64": {
+              "url": "https://repo1.maven.org/maven2/com/badlogicgames/gdx/gdx-freetype-platform/1.14.2/gdx-freetype-platform-1.14.2-natives-desktop.jar",
+              "sha256": "93163db02a41638b49b0e27c1be6bceffc4bb41d1bfd7f1a5038399e013afec8",
+              "entry": "gdx-freetype64.dll"
+            }
+          },
+          "androidBuildIds": [
+            "1c1b5588f2f567bfa0a8c641c2fd0fbb36899c51",
+            "3a74004d34881f1554d00044bb73c71aeacc5537",
+            "5b595a3b0953439a3610165dc1bcbdcb00510069",
+            "6265ffdc2f29ea932ef5b6f79a314c1dacc65aeb"
+          ]
+        }
+      ]
     }
   ]
 }

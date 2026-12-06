@@ -5813,12 +5813,15 @@ What does not, or not yet:
   Ubuntu), each surface a pbuffer at its size, and `GLES20` and `GLES30` calls go to it through
   LWJGL. Each `eglSwapBuffers`, paced at 60 frames a second, reads the frame back into the window:
   the `SurfaceView`'s surface, under the window through its hole, or a `TextureView`'s.
-  `samples/gl` draws its triangle this way. The log says which at the first EGL use
+  `samples/gl` draws its triangle this way, and so does Shattered Pixel Dungeon (libGDX 1.14.1,
+  from F-Droid), title screen to the first floor, its `libgdx` and `libgdx-freetype` served as
+  libGDX's own desktop builds ([host builds](design/SIMULATOR_NATIVE_LIBRARIES.md#how-launch-serves-host-builds)).
+  The log says which at the first EGL use
   (`android-simulator: OpenGL ES on the host: llvmpipe …`). Where the host has no EGL (macOS for
   now, a Linux host without Mesa's EGL) or with `ANDROID_SIMULATOR_GL=off`, and for an OpenGL ES 1
   context, the calls answer as a small GPU would (a version string, limits, names, compiled
   shaders and linked programs) and draw nothing: the game's loop, input, audio and lifecycle still
-  work (Shattered Pixel Dungeon plays its title music) on a black screen. `EGL14` from Java still
+  work on a black screen. `EGL14` from Java still
   hands out tokens with no context behind them, and an APK's own native OpenGL ES (the bionic
   route's `libEGL`) finds no display. GL from native code the simulator serves a host build of can render: Rive's Compose
   API draws with the host's EGL and OpenGL ES (Mesa), and `SimulatorShadowEGL14` presents each frame
