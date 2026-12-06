@@ -162,6 +162,25 @@ class DisplayListRcTest {
     assertTrue((bounds.area() > 0) != (rect.area() > 0))
   }
 
+  /** A hairline's shapes as paths, for stroking in device pixels: on the shape they stand for. */
+  @Test
+  fun shapesArePathsOnTheirOutline() {
+    fun onEllipse(path: Path, cx: Float, cy: Float, rx: Float, ry: Float) =
+      path.subpaths.single().segments.forEach { s ->
+        val dx = (s.endX - cx) / rx
+        val dy = (s.endY - cy) / ry
+        assertTrue(kotlin.math.abs(dx * dx + dy * dy - 1) < 1e-4, "${s.endX},${s.endY}")
+      }
+    onEllipse(Path.oval(0f, 0f, 40f, 20f), 20f, 10f, 20f, 10f)
+    onEllipse(Path.arc(0f, 0f, 40f, 20f, 30f, 200f, false), 20f, 10f, 20f, 10f)
+    val rounded = Path.rrect(0f, 0f, 40f, 20f, 5f, 5f).subpaths.single()
+    assertEquals(8, rounded.segments.size)
+    val moved = Path.rect(0f, 0f, 1f, 1f).mapped(Affine(100.0, 0.0, 0.0, 1.0, 5.0, 0.0))
+    assertEquals(105f, moved.subpaths.single().segments.first().endX)
+    assertTrue(Affine(0.0, 2.0, -2.0, 0.0, 3.0, 4.0).isSimilarity())
+    assertTrue(!Affine(100.0, 0.0, 0.0, 1.0, 0.0, 0.0).isSimilarity())
+  }
+
   @Test
   fun aRestartRetiresEveryIdAsAnOrphan() {
     val images = DisplayListImages("/i/", orphans = 1)

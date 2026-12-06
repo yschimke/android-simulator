@@ -100,6 +100,30 @@ internal class Path(val subpaths: List<Subpath>) {
     }
   }
 
+  /** This path with every point through [m]: an affine map keeps lines and Béziers as they are. */
+  fun mapped(m: Affine): Path {
+    fun map(points: FloatArray) =
+      FloatArray(points.size).also { out ->
+        for (i in points.indices step 2) {
+          val x = points[i].toDouble()
+          val y = points[i + 1].toDouble()
+          out[i] = (m.a * x + m.c * y + m.e).toFloat()
+          out[i + 1] = (m.b * x + m.d * y + m.f).toFloat()
+        }
+      }
+    return Path(
+      subpaths.map { sub ->
+        val start = map(floatArrayOf(sub.x, sub.y))
+        Subpath(
+          start[0],
+          start[1],
+          sub.segments.map { Segment(it.verb, map(it.points)) },
+          sub.closed,
+        )
+      },
+    )
+  }
+
   fun floats(): FloatArray {
     val out = ArrayList<Float>()
     for (sub in subpaths) {
@@ -230,6 +254,97 @@ internal class Path(val subpaths: List<Subpath>) {
           ),
         ),
       )
+
+    /** An ellipse quarter by quarter from angle [from] (radians), centred ([cx], [cy]). */
+    private fun quarters(
+      cx: Float,
+      cy: Float,
+      rx: Float,
+      ry: Float,
+      from: Double,
+      sweep: Double,
+    ): List<Segment> {
+      val n =
+        maxOf(1, kotlin.math.ceil(kotlin.math.abs(sweep) / (kotlin.math.PI / 2) - 1e-6).toInt())
+      val step = sweep / n
+      val k = (4.0 / 3.0 * kotlin.math.tan(step / 4)).toFloat()
+      val out = ArrayList<Segment>()
+      var a0 = from
+      repeat(n) {
+        val a1 = a0 + step
+        val c0 = kotlin.math.cos(a0).toFloat()
+        val s0 = kotlin.math.sin(a0).toFloat()
+        val c1 = kotlin.math.cos(a1).toFloat()
+        val s1 = kotlin.math.sin(a1).toFloat()
+        out +=
+          Segment(
+            CUBIC,
+            floatArrayOf(
+              cx + rx * (c0 - k * s0),
+              cy + ry * (s0 + k * c0),
+              cx + rx * (c1 + k * s1),
+              cy + ry * (s1 - k * c1),
+              cx + rx * c1,
+              cy + ry * s1,
+            ),
+          )
+        a0 = a1
+      }
+      return out
+    }
+
+    fun oval(l: Float, t: Float, r: Float, b: Float): Path {
+      val cx = (l + r) / 2
+      val cy = (t + b) / 2
+      return Path(
+        listOf(
+          Subpath(r, cy, quarters(cx, cy, (r - l) / 2, (b - t) / 2, 0.0, 2 * kotlin.math.PI), true),
+        ),
+      )
+    }
+
+    fun rrect(l: Float, t: Float, r: Float, b: Float, rx: Float, ry: Float): Path {
+      val x = minOf(rx, (r - l) / 2)
+      val y = minOf(ry, (b - t) / 2)
+      if (x <= 0f || y <= 0f) return rect(l, t, r, b)
+      val half = kotlin.math.PI / 2
+      val segments = ArrayList<Segment>()
+      segments += Segment(LINE, floatArrayOf(r - x, t))
+      segments += quarters(r - x, t + y, x, y, -half, half)
+      segments += Segment(LINE, floatArrayOf(r, b - y))
+      segments += quarters(r - x, b - y, x, y, 0.0, half)
+      segments += Segment(LINE, floatArrayOf(l + x, b))
+      segments += quarters(l + x, b - y, x, y, half, half)
+      segments += Segment(LINE, floatArrayOf(l, t + y))
+      segments += quarters(l + x, t + y, x, y, 2 * half, half)
+      return Path(listOf(Subpath(l + x, t, segments, true)))
+    }
+
+    /** An arc of the oval in ([l], [t], [r], [b]), in degrees as Android takes them. */
+    fun arc(
+      l: Float,
+      t: Float,
+      r: Float,
+      b: Float,
+      start: Float,
+      sweep: Float,
+      center: Boolean,
+    ): Path {
+      val cx = (l + r) / 2
+      val cy = (t + b) / 2
+      val rx = (r - l) / 2
+      val ry = (b - t) / 2
+      val from = Math.toRadians(start.toDouble())
+      val by = Math.toRadians(sweep.toDouble().coerceIn(-360.0, 360.0))
+      val x0 = cx + rx * kotlin.math.cos(from).toFloat()
+      val y0 = cy + ry * kotlin.math.sin(from).toFloat()
+      val curve = quarters(cx, cy, rx, ry, from, by)
+      return if (center) {
+        Path(listOf(Subpath(cx, cy, listOf(Segment(LINE, floatArrayOf(x0, y0))) + curve, true)))
+      } else {
+        Path(listOf(Subpath(x0, y0, curve, false)))
+      }
+    }
 
     /**
      * Everything but [path], under the nonzero rule: an enormous rectangle, and each of [path]'s

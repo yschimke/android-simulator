@@ -151,32 +151,44 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
         }
         "rect" -> {
           val (l, t, r, b) = sorted(op.f(1), op.f(2), op.f(3), op.f(4))
-          paint(op.obj(5))
-          w.drawRect(l, t, r, b)
+          shape(op.obj(5), { Path.rect(l, t, r, b) }) { w.drawRect(l, t, r, b) }
         }
         "rrect" -> {
           val (l, t, r, b) = sorted(op.f(1), op.f(2), op.f(3), op.f(4))
-          paint(op.obj(7))
-          w.drawRoundRect(l, t, r, b, max(0f, op.f(5)), max(0f, op.f(6)))
+          val rx = max(0f, op.f(5))
+          val ry = max(0f, op.f(6))
+          shape(op.obj(7), { Path.rrect(l, t, r, b, rx, ry) }) {
+            w.drawRoundRect(l, t, r, b, rx, ry)
+          }
         }
         "oval" -> {
           val (l, t, r, b) = sorted(op.f(1), op.f(2), op.f(3), op.f(4))
-          paint(op.obj(5))
-          w.drawOval(l, t, r, b)
+          shape(op.obj(5), { Path.oval(l, t, r, b) }) { w.drawOval(l, t, r, b) }
         }
         "arc" -> {
           val (l, t, r, b) = sorted(op.f(1), op.f(2), op.f(3), op.f(4))
-          paint(op.obj(8))
-          if (op[7].jsonPrimitive.boolean && abs(op.f(6)) < 360f) {
-            w.drawSector(l, t, r, b, op.f(5), op.f(6))
-          } else {
-            w.drawArc(l, t, r, b, op.f(5), op.f(6))
+          val sector = op[7].jsonPrimitive.boolean && abs(op.f(6)) < 360f
+          shape(op.obj(8), { Path.arc(l, t, r, b, op.f(5), op.f(6), sector) }) {
+            if (sector) w.drawSector(l, t, r, b, op.f(5), op.f(6))
+            else w.drawArc(l, t, r, b, op.f(5), op.f(6))
           }
         }
         "line" -> {
           // A line is only ever stroked, whatever its paint's style.
-          paint(op.obj(5), style = STYLE_STROKE)
-          w.drawLine(op.f(1), op.f(2), op.f(3), op.f(4))
+          val line =
+            Path(
+              listOf(
+                Path.Subpath(
+                  op.f(1),
+                  op.f(2),
+                  listOf(Path.Segment(Path.LINE, floatArrayOf(op.f(3), op.f(4)))),
+                  false,
+                ),
+              ),
+            )
+          shape(op.obj(5), { line }, STYLE_STROKE) {
+            w.drawLine(op.f(1), op.f(2), op.f(3), op.f(4))
+          }
         }
         "path" -> {
           val shape = op.obj(1)
@@ -188,8 +200,7 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
             w.drawRect(-HUGE, -HUGE, HUGE, HUGE)
             restore()
           } else {
-            paint(op.obj(2))
-            w.drawPath(w.addPathData(path.floats(), winding(shape)))
+            shape(op.obj(2), { path }) { w.drawPath(w.addPathData(path.floats(), winding(shape))) }
           }
         }
         "text" -> text(op)
@@ -261,14 +272,46 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
       return (a shl 24) or (color and 0xffffff)
     }
 
+    private fun styleOf(paint: JsonObject): Int =
+      when (paint["s"]?.jsonPrimitive?.content) {
+        "stroke" -> STYLE_STROKE
+        "fillStroke" -> STYLE_FILL_AND_STROKE
+        else -> STYLE_FILL
+      }
+
+    /**
+     * Draws a shape with [paint]: [draw] under the matrix, unless it is a hairline (width 0) under
+     * a matrix that scales x and y apart or skews. A hairline is one device pixel wide either way,
+     * so its [geometry] is then taken into device pixels and stroked there, as `displaylist.js`
+     * does.
+     */
+    private fun shape(
+      paint: JsonObject,
+      geometry: () -> Path,
+      style: Int? = null,
+      draw: () -> Unit,
+    ) {
+      val s = style ?: styleOf(paint)
+      val hairline = !((paint.num("w") ?: 0.0) > 0) && s != STYLE_FILL
+      if (!hairline || matrix.isSimilarity()) {
+        paint(paint, style)
+        draw()
+        return
+      }
+      if (s == STYLE_FILL_AND_STROKE) {
+        paint(paint, STYLE_FILL)
+        draw()
+      }
+      val device = geometry().mapped(matrix)
+      save()
+      setMatrix(Affine.IDENTITY)
+      paint(paint, STYLE_STROKE)
+      w.drawPath(w.addPathData(device.floats(), WINDING))
+      restore()
+    }
+
     private fun paint(paint: JsonObject, style: Int? = null) {
-      val s =
-        style
-          ?: when (paint["s"]?.jsonPrimitive?.content) {
-            "stroke" -> STYLE_STROKE
-            "fillStroke" -> STYLE_FILL_AND_STROKE
-            else -> STYLE_FILL
-          }
+      val s = style ?: styleOf(paint)
       // A hairline (width 0) is one device pixel wide.
       val width = paint.num("w") ?: 0.0
       val stroke = if (width > 0) width else 1.0 / max(matrix.scale(), EPS)
@@ -471,6 +514,10 @@ internal data class Affine(
   }
 
   fun scale(): Double = sqrt(abs(a * d - b * c))
+
+  /** Whether it scales every direction alike (a rotation, a reflection, a uniform scale). */
+  fun isSimilarity(): Boolean =
+    (abs(a - d) < 1e-6 && abs(b + c) < 1e-6) || (abs(a + d) < 1e-6 && abs(b - c) < 1e-6)
 
   fun isIdentity(): Boolean =
     abs(a - 1) < 1e-9 &&
