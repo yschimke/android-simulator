@@ -145,6 +145,29 @@ class DisplayListRcTest {
     assertEquals(0, winding(20f, 20f), "on its island")
   }
 
+  /**
+   * Crossing even-odd squares, as the recorder simplifies them for a difference clip: a ring, and a
+   * hole that starts on the ring's outline. The hole is outside the path, so it is drawn in.
+   */
+  @Test
+  fun aHoleTouchingItsRingIsStillAHole() {
+    val outside =
+      Path.outside(
+        Path.parse(
+          "M20 0L0 0L0 20L10 20L10 30L30 30L30 10L20 10L20 0ZM20 10L10 10L10 20L20 20L20 10Z",
+        ),
+      )
+    fun winding(x: Float, y: Float) =
+      outside.subpaths.sumOf { sub ->
+        val inside = if (sub === outside.subpaths.first()) true else sub.contains(x, y)
+        if (inside) (if (sub.area() > 0) 1 else -1) else 0
+      }
+    assertEquals(0, winding(5f, 5f), "in the first square")
+    assertEquals(0, winding(25f, 25f), "in the second square")
+    assertNotEquals(0, winding(15f, 15f), "where they cross")
+    assertNotEquals(0, winding(-5f, -5f), "beside them")
+  }
+
   /** A curve holds what it bounds, not what its control points do. */
   @Test
   fun aCurveContainsAsTheCurveDoes() {

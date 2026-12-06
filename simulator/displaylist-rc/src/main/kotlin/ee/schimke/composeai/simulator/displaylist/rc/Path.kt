@@ -67,6 +67,33 @@ internal class Path(val subpaths: List<Subpath>) {
       return inside
     }
 
+    /**
+     * Whether this contour lies inside [other], the two not crossing (as a simplified path's do):
+     * judged at the first of its points that is not on [other]'s outline, where they may touch.
+     */
+    fun within(other: Subpath): Boolean {
+      val (xs, ys) = polygon()
+      val (ox, oy) = other.polygon()
+      fun onOutline(px: Float, py: Float) =
+        ox.indices.any { i ->
+          val j = (i + 1) % ox.size
+          val dx = ox[j] - ox[i]
+          val dy = oy[j] - oy[i]
+          val length = dx * dx + dy * dy
+          val t = if (length == 0f) 0f else ((px - ox[i]) * dx + (py - oy[i]) * dy) / length
+          val cx = ox[i] + t.coerceIn(0f, 1f) * dx - px
+          val cy = oy[i] + t.coerceIn(0f, 1f) * dy - py
+          cx * cx + cy * cy < 1e-6f
+        }
+      val probes =
+        xs.indices.map { xs[it] to ys[it] } +
+          xs.indices.map {
+            (xs[it] + xs[(it + 1) % xs.size]) / 2 to (ys[it] + ys[(it + 1) % ys.size]) / 2
+          }
+      val probe = probes.firstOrNull { (x, y) -> !onOutline(x, y) } ?: return false
+      return other.contains(probe.first, probe.second)
+    }
+
     /** Twice its signed area: its winding's sign. */
     fun area(): Double {
       val (xs, ys) = polygon()
@@ -361,7 +388,7 @@ internal class Path(val subpaths: List<Subpath>) {
             // A contour inside an even number of others bounds what the path fills: wound against
             // the bounds, it cancels them. One inside an odd number (a hole, around an island)
             // winds with them, so that what it holds is outside the path again.
-            val depth = subpaths.count { it !== sub && it.contains(sub.x, sub.y) }
+            val depth = subpaths.count { it !== sub && sub.within(it) }
             val against = depth % 2 == 0
             if (((sub.area() > 0) == sign) == against) sub.reversed() else sub
           },
