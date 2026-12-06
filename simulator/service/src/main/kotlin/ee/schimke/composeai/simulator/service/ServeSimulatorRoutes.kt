@@ -1073,6 +1073,14 @@ internal fun Route.installSimulatorRoutes(
       when (request.kind) {
         "stream" -> SimulatorHandoffs.Handoff.Stream(session.appId, now, session.id, session.secret)
         "resume" -> {
+          // A PR build's APKs are not downloadable as an app's are: it streams only.
+          if (session.appId.startsWith("build:")) {
+            return@post call.problem(
+              HttpStatusCode.Conflict,
+              "simulator_handoff_refused",
+              "a PR build runs on this server only; stream it to the desktop instead",
+            )
+          }
           val devices = runCatching {
             withContext(Dispatchers.IO) { sessions.handOver(session) }
           }

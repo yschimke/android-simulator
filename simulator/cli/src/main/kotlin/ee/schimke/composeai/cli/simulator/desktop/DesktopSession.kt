@@ -764,11 +764,13 @@ internal class DesktopSession(
   // ---- moving to and from the browser ---------------------------------------------------------
 
   /** Where this app came from, when a simulator server's ([DesktopProfile.originFile]). */
-  private val origin: JsonObject? =
+  // Lazy: the window, built before this initializer would run, asks for it as it makes its menus.
+  private val origin: JsonObject? by lazy {
     profile
       ?.originFile
       ?.takeIf { it.isFile }
       ?.let { runCatching { parse(it.readText()) }.getOrNull() }
+  }
 
   override val browserOrigin: String?
     get() = (origin?.get("server") as? JsonPrimitive)?.contentOrNull

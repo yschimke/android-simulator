@@ -2464,7 +2464,12 @@
       return b;
     };
     choice('stream', 'Stream it to the desktop', 'The app keeps running on the server; the desktop window shows it and takes your input. Nothing is copied.').classList.add('recommended');
-    choice('resume', 'Run it on this computer', 'Saves the app\'s data, its screen and its display settings, and resumes it on your machine: no network lag, and it keeps going offline.');
+    const local = choice('resume', 'Run it on this computer', 'Saves the app\'s data, its screen and its display settings, and resumes it on your machine: no network lag, and it keeps going offline.');
+    // A PR build's APKs stay on the server: it can only be streamed.
+    if (String(cfg.appId).startsWith('build:')) {
+      local.disabled = true;
+      local.querySelector('span').textContent = 'Not for a PR build: its APKs stay on the server. Stream it instead.';
+    }
     body.appendChild(row);
     const note = el('p', 'muted small', 'Needs the desktop app. ');
     const a = el('a', null, 'Get it'); a.href = DESKTOP_APP; a.target = '_blank'; a.rel = 'noopener';
