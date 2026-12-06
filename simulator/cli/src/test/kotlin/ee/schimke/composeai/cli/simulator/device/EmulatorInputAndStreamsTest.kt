@@ -426,7 +426,7 @@ class EmulatorInputAndStreamsTest {
 
         val postureEvents = CopyOnWriteArrayList<PhysicalModelValue>()
         val postureInitial = CountDownLatch(1)
-        val postureUpdates = CountDownLatch(3)
+        val postureUpdates = CountDownLatch(4)
         physCtx.run {
           asyncStub.streamPhysicalModel(
             PhysicalModelValue.newBuilder()
@@ -446,8 +446,31 @@ class EmulatorInputAndStreamsTest {
           )
         }
 
+        val hingeEvents = CopyOnWriteArrayList<PhysicalModelValue>()
+        val hingeInitial = CountDownLatch(1)
+        val hingeUpdates = CountDownLatch(4)
+        physCtx.run {
+          asyncStub.streamPhysicalModel(
+            PhysicalModelValue.newBuilder()
+              .setTarget(PhysicalModelValue.PhysicalType.HINGE_ANGLE0)
+              .build(),
+            object : StreamObserver<PhysicalModelValue> {
+              override fun onNext(value: PhysicalModelValue) {
+                hingeEvents += value
+                hingeInitial.countDown()
+                hingeUpdates.countDown()
+              }
+
+              override fun onError(t: Throwable) = Unit
+
+              override fun onCompleted() = Unit
+            },
+          )
+        }
+
         assertTrue(lightInitial.await(5, TimeUnit.SECONDS))
         assertTrue(postureInitial.await(5, TimeUnit.SECONDS))
+        assertTrue(hingeInitial.await(5, TimeUnit.SECONDS))
 
         // Trigger updates via setSensor, setPhysicalModel, setPosture, and notifyPosture.
         stub.setSensor(
@@ -465,20 +488,24 @@ class EmulatorInputAndStreamsTest {
         stub.setPosture(
           Posture.newBuilder().setValue(Posture.PostureValue.POSTURE_HALF_OPENED).build(),
         )
+        grpc.notifyPosture("half-opened", hingeAngle = 120f)
         grpc.notifyPosture("closed")
 
         assertTrue(lightUpdates.await(5, TimeUnit.SECONDS))
         assertTrue(postureUpdates.await(5, TimeUnit.SECONDS))
+        assertTrue(hingeUpdates.await(5, TimeUnit.SECONDS))
 
         assertEquals(listOf(400f, 950f, 1200f), lightEvents.map { it.value.dataList.first() })
         assertEquals(
           listOf(
             Posture.PostureValue.POSTURE_OPENED.number.toFloat(),
             Posture.PostureValue.POSTURE_HALF_OPENED.number.toFloat(),
+            Posture.PostureValue.POSTURE_HALF_OPENED.number.toFloat(),
             Posture.PostureValue.POSTURE_CLOSED.number.toFloat(),
           ),
           postureEvents.map { it.value.dataList.first() },
         )
+        assertEquals(listOf(180f, 90f, 120f, 0f), hingeEvents.map { it.value.dataList.first() })
       } finally {
         sensorCtx.cancel(null)
         physCtx.cancel(null)
@@ -512,6 +539,14 @@ class EmulatorInputAndStreamsTest {
         assertEquals("booted", parsed.getEntries(0).msg)
         assertEquals(LogcatEntry.LogLevel.INFO, parsed.getEntries(0).level)
         assertEquals(LogcatEntry.LogLevel.WARN, parsed.getEntries(1).level)
+        // Recorded timestamps preserve the 1 ms delta and remain stable across repeated reads.
+        assertEquals(1L, parsed.getEntries(1).timestamp - parsed.getEntries(0).timestamp)
+        val parsedAgain =
+          stub.getLogcat(
+            LogMessage.newBuilder().setStart(0).setSort(LogMessage.LogType.Parsed).build(),
+          )
+        assertEquals(parsed.getEntries(0).timestamp, parsedAgain.getEntries(0).timestamp)
+        assertEquals(parsed.getEntries(1).timestamp, parsedAgain.getEntries(1).timestamp)
 
         // Incremental fetch from cursor returns empty until new logs arrive.
         val emptyNext =
