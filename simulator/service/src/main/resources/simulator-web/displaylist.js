@@ -6,8 +6,9 @@
 //   await renderer.prepare(frame);        // decodes the frame's new images and its rasters
 //   renderer.draw(canvas.getContext('2d'), frame, devicePixelRatio * zoom);
 //
-// Images a frame sends are kept by id for the frames after it; rasters (draws the format cannot
-// describe) are the frame's own.
+// Images a frame sends are kept by id for the frames after it, replaced when a frame sends an id
+// again and forgotten once a frame has said no later frame uses them (`dropped`); rasters (draws
+// the format cannot describe) are the frame's own.
 (function (root) {
   'use strict';
 
@@ -32,13 +33,22 @@
     constructor() {
       this.images = new Map();
       this.rasters = new Map();
+      // The ids the last frame said no later frame uses.
+      this.dropped = [];
     }
 
     /** Decodes [frame]'s new images and its rasters, before draw. */
     async prepare(frame) {
+      for (const id of this.dropped) this.forget(String(id));
+      this.dropped = frame.dropped || [];
       const work = [];
       for (const [id, image] of Object.entries(frame.images || {})) {
-        work.push(decode(image.png).then((bitmap) => this.images.set(String(id), bitmap)));
+        work.push(
+          decode(image.png).then((bitmap) => {
+            this.forget(String(id));
+            this.images.set(String(id), bitmap);
+          }),
+        );
       }
       this.rasters = new Map();
       frame.ops.forEach((op, index) => {
@@ -47,6 +57,12 @@
         }
       });
       await Promise.all(work);
+    }
+
+    forget(id) {
+      const bitmap = this.images.get(id);
+      if (bitmap) bitmap.close();
+      this.images.delete(id);
     }
 
     /** Draws [frame] onto [ctx], [scale] device pixels to one of the app's. */

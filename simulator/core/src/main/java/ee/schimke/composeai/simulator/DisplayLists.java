@@ -32,7 +32,8 @@ import org.json.JSONObject;
  *
  * <pre>
  * {"format": "displaylist/1", "width": 1080, "height": 2400,
- *  "images": {"3": {"width": 48, "height": 48, "png": "&lt;base64&gt;"}},   // new since the last frame
+ *  "images": {"3": {"width": 48, "height": 48, "png": "&lt;base64&gt;"}},   // new or changed
+ *  "dropped": [2],                          // ids no later frame uses: forget them after this one
  *  "ops": [["matrix", 1, 0, 0, 1, 0, 63], ["rect", 0, 0, 1080, 147, {"c": -12627531}], …],
  *  "draws": 212, "rasters": 3}
  * </pre>
@@ -76,13 +77,28 @@ public final class DisplayLists {
    */
   static final class Images {
     private final Map<Bitmap, int[]> ids = new WeakHashMap<>();
+    /** Each bitmap's id, by a reference that is queued once the app no longer holds the bitmap. */
+    private final Map<java.lang.ref.Reference<Bitmap>, Integer> held = new HashMap<>();
+
+    private final java.lang.ref.ReferenceQueue<Bitmap> collected =
+        new java.lang.ref.ReferenceQueue<>();
     private JSONObject pending = new JSONObject();
     private int next = 1;
 
+    /**
+     * [bitmap]'s id, its pixels pending when they are new to the frontend. A bitmap keeps its id
+     * when its pixels change, and its new pixels replace the old under it.
+     */
     synchronized int id(Bitmap bitmap) {
       int[] known = ids.get(bitmap);
       if (known != null && known[1] == bitmap.getGenerationId()) return known[0];
-      int id = next++;
+      int id;
+      if (known != null) {
+        id = known[0];
+      } else {
+        id = next++;
+        held.put(new java.lang.ref.WeakReference<>(bitmap, collected), id);
+      }
       ids.put(bitmap, new int[] {id, bitmap.getGenerationId()});
       try {
         pending.put(
@@ -97,11 +113,24 @@ public final class DisplayLists {
       return id;
     }
 
-    /** The images first used since the last call. */
+    /** The images first used, or changed, since the last call. */
     synchronized JSONObject drain() {
       JSONObject drained = pending;
       pending = new JSONObject();
       return drained;
+    }
+
+    /**
+     * The ids of the bitmaps the app no longer holds, since the last call: no later frame uses
+     * them.
+     */
+    synchronized JSONArray dropped() {
+      JSONArray dropped = new JSONArray();
+      for (java.lang.ref.Reference<? extends Bitmap> ref; (ref = collected.poll()) != null; ) {
+        Integer id = held.remove(ref);
+        if (id != null) dropped.put(id);
+      }
+      return dropped;
     }
   }
 
@@ -143,14 +172,18 @@ public final class DisplayLists {
 
   private static JSONObject frame(DisplayListCanvas canvas, int width, int height, Images images) {
     try {
-      return new JSONObject()
-          .put("format", FORMAT)
-          .put("width", width)
-          .put("height", height)
-          .put("images", images.drain())
-          .put("ops", canvas.ops())
-          .put("draws", canvas.draws())
-          .put("rasters", canvas.rasters());
+      JSONObject frame =
+          new JSONObject()
+              .put("format", FORMAT)
+              .put("width", width)
+              .put("height", height)
+              .put("images", images.drain())
+              .put("ops", canvas.ops())
+              .put("draws", canvas.draws())
+              .put("rasters", canvas.rasters());
+      JSONArray dropped = images.dropped();
+      if (dropped.length() > 0) frame.put("dropped", dropped);
+      return frame;
     } catch (JSONException e) {
       throw new IllegalStateException(e);
     }
@@ -484,6 +517,11 @@ public final class DisplayLists {
           // An operation from a later format: skipped, as a frontend skips what it does not know.
           break;
       }
+    }
+    // Images no later frame uses.
+    JSONArray dropped = frame.optJSONArray("dropped");
+    if (dropped != null) {
+      for (int i = 0; i < dropped.length(); i++) images.remove(String.valueOf(dropped.get(i)));
     }
   }
 

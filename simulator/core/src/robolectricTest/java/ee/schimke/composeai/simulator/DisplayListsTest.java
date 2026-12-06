@@ -396,6 +396,50 @@ public class DisplayListsTest {
         imageIds(first.getJSONArray("ops")), imageIds(second.getJSONArray("ops")));
   }
 
+  /**
+   * A bitmap whose pixels change keeps its id, and its new pixels replace the old under it: a
+   * frontend holds one image per bitmap, not one per change.
+   */
+  @Test
+  public void aChangedBitmapIsSentAgainUnderItsId() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    Bitmap bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+    int first = images.id(bitmap);
+    images.drain();
+    bitmap.eraseColor(Color.RED);
+    assertEquals(first, images.id(bitmap));
+    assertTrue(images.drain().has(String.valueOf(first)));
+
+    Map<String, Bitmap> replayed = new HashMap<>();
+    JSONObject frame =
+        new JSONObject()
+            .put("images", new JSONObject().put("1", new JSONObject().put("png", DisplayLists.png(bitmap))))
+            .put("ops", new JSONArray());
+    DisplayLists.replay(frame, new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)), replayed);
+    assertEquals(Color.RED, replayed.get("1").getPixel(0, 0));
+  }
+
+  /** A bitmap the app no longer holds is dropped: a frame names it, and a frontend forgets it. */
+  @Test
+  public void aCollectedBitmapIsDropped() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    int id = images.id(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
+    images.drain();
+    JSONArray dropped = new JSONArray();
+    for (int tries = 0; tries < 50 && dropped.length() == 0; tries++) {
+      System.gc();
+      Thread.sleep(20);
+      dropped = images.dropped();
+    }
+    assertEquals(new JSONArray().put(id).toString(), dropped.toString());
+
+    Map<String, Bitmap> replayed = new HashMap<>();
+    replayed.put(String.valueOf(id), Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+    JSONObject frame = new JSONObject().put("dropped", dropped).put("ops", new JSONArray());
+    DisplayLists.replay(frame, new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)), replayed);
+    assertTrue(replayed.isEmpty());
+  }
+
   // -----------------------------------------------------------------------------------------------
 
   /** Views of every kind of draw: backgrounds, text, shapes, a path, an image, alpha, rotation. */

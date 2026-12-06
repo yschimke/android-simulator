@@ -9,7 +9,9 @@ redraws a frame with Canvas 2D. The web pages don't use it yet.
 Today a frontend gets a frame as a PNG at the device's pixel size, so it scales a picture. A display
 list is what the app drew: rectangles, paths, text and images, under a matrix and clips. A frontend
 draws it again at its own scale (a browser at its `devicePixelRatio`, a zoomed inspector, a vector
-export). A frame that changes little is also small: images go once and are then referred to by id.
+export). A frame that changes little is also small: images go once and are then referred to by id. A
+bitmap whose pixels change is sent again under its id, and a frame's `dropped` lists the ids of
+bitmaps the app no longer holds, which a frontend forgets after that frame.
 This is the frontend-neutral half of the split. The app keeps running on the JVM, and what crosses to
 a frontend is data that any language can draw.
 
