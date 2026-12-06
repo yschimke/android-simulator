@@ -58,23 +58,38 @@
 
       const apply = (paint, fill, stroke) => {
         const style = paint.s || 'fill';
-        current.globalAlpha = 1;
+        const color = paint.c ?? 0xff000000;
+        const alpha = ((color >>> 24) & 255) / 255;
+        // A translucent fill-and-stroke covers its shape once, as Android draws it: opaque into a
+        // layer of its own, composited with the paint's alpha.
+        const once = style === 'fillStroke' && alpha < 1;
+        const target = once ? new OffscreenCanvas(width, height).getContext('2d') : current;
+        if (once) target.setTransform(current.getTransform());
+        const paintColor = argb(once ? (color | 0xff000000) : color);
+        target.globalAlpha = 1;
         if (style !== 'stroke') {
-          current.fillStyle = argb(paint.c ?? 0xff000000);
-          fill();
+          target.fillStyle = paintColor;
+          fill(target);
         }
         if (style !== 'fill') {
-          current.strokeStyle = argb(paint.c ?? 0xff000000);
+          target.strokeStyle = paintColor;
           // A hairline (width 0) is one device pixel wide.
-          current.lineWidth = paint.w ? paint.w : 1 / scale;
-          current.lineCap = paint.cap || 'butt';
-          current.lineJoin = paint.join || 'miter';
-          current.miterLimit = paint.miter ?? 4;
-          stroke();
+          target.lineWidth = paint.w ? paint.w : 1 / scale;
+          target.lineCap = paint.cap || 'butt';
+          target.lineJoin = paint.join || 'miter';
+          target.miterLimit = paint.miter ?? 4;
+          stroke(target);
+        }
+        if (once) {
+          current.save();
+          current.setTransform(1, 0, 0, 1, 0, 0);
+          current.globalAlpha = alpha;
+          current.drawImage(target.canvas, 0, 0);
+          current.restore();
         }
       };
       const shape = (path, paint, fillRule) =>
-        apply(paint, () => current.fill(path, fillRule), () => current.stroke(path));
+        apply(paint, (c) => c.fill(path, fillRule), (c) => c.stroke(path));
       const outside = (path) => {
         // A difference clip: everything but [path] (whose own fill rule it does not keep).
         const p = new Path2D();
@@ -197,9 +212,18 @@
           case 'path':
             shape(new Path2D(op[1].d), op[2], op[1].fill === 'evenOdd' ? 'evenodd' : 'nonzero');
             break;
-          case 'text':
-            text(current, op[1], op[2], op[3], op[4], op[5] === 'rtl', scale);
+          case 'text': {
+            const [, string, x, y, paint] = op;
+            const rtl = op[5] === 'rtl';
+            apply(
+              paint,
+              (c) => text(c, string, x, y, paint, rtl, scale, 'fill'),
+              (c) => text(c, string, x, y, paint, rtl, scale, 'stroke'),
+            );
+            // Decorations once, over both.
+            text(current, string, x, y, paint, rtl, scale, 'decorations');
             break;
+          }
           case 'image': {
             const bitmap = this.images.get(String(op[1]));
             if (!bitmap) break;
@@ -236,8 +260,12 @@
     }
   }
 
-  /** Android's text, on its baseline at (x, y), with the browser's fonts. */
-  function text(ctx, string, x, y, paint, rtl, scale) {
+  /**
+   * Android's text, on its baseline at (x, y), with the browser's fonts: [part] is its `fill`, its
+   * `stroke` (with the stroke [ctx] is set up with) or its `decorations` (fake bold, underline,
+   * strike-through).
+   */
+  function text(ctx, string, x, y, paint, rtl, scale, part) {
     const size = paint.size || 12;
     ctx.save();
     ctx.font = `${paint.italic ? 'italic ' : ''}${paint.weight || 400} ${size}px ${paint.family || 'sans-serif'}`;
@@ -249,30 +277,23 @@
     if (paint.scaleX !== undefined || paint.skewX !== undefined) {
       ctx.transform(paint.scaleX ?? 1, 0, paint.skewX ?? 0, 1, 0, 0);
     }
-    const color = argb(paint.c ?? 0xff000000);
-    const style = paint.s || 'fill';
-    ctx.fillStyle = color;
-    if (style !== 'stroke') ctx.fillText(string, 0, 0);
-    if (style !== 'fill') {
-      // Outlined text, with the paint's stroke as shapes use it.
-      ctx.strokeStyle = color;
-      ctx.lineWidth = paint.w ? paint.w : 1 / scale;
-      ctx.lineCap = paint.cap || 'butt';
-      ctx.lineJoin = paint.join || 'miter';
-      ctx.miterLimit = paint.miter ?? 4;
-      ctx.strokeText(string, 0, 0);
-    }
-    if (paint.fakeBold) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = size / 24;
-      ctx.strokeText(string, 0, 0);
-    }
-    if (paint.underline || paint.strike) {
-      const width = ctx.measureText(string).width;
-      const left = ctx.textAlign === 'center' ? -width / 2 : ctx.textAlign === 'right' ? -width : 0;
-      const thickness = Math.max(size / 18, 1 / scale);
-      if (paint.underline) ctx.fillRect(left, size * 0.11, width, thickness);
-      if (paint.strike) ctx.fillRect(left, -size * 0.28, width, thickness);
+    if (part === 'fill') ctx.fillText(string, 0, 0);
+    if (part === 'stroke') ctx.strokeText(string, 0, 0);
+    if (part === 'decorations') {
+      const color = argb(paint.c ?? 0xff000000);
+      ctx.fillStyle = color;
+      if (paint.fakeBold) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = size / 24;
+        ctx.strokeText(string, 0, 0);
+      }
+      if (paint.underline || paint.strike) {
+        const width = ctx.measureText(string).width;
+        const left = ctx.textAlign === 'center' ? -width / 2 : ctx.textAlign === 'right' ? -width : 0;
+        const thickness = Math.max(size / 18, 1 / scale);
+        if (paint.underline) ctx.fillRect(left, size * 0.11, width, thickness);
+        if (paint.strike) ctx.fillRect(left, -size * 0.28, width, thickness);
+      }
     }
     ctx.restore();
   }
