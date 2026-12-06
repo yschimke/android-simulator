@@ -148,8 +148,28 @@
   .notice[hidden] { display: none; }
   .notice strong { color: var(--danger); display: block; }
   .notice p { margin: 3px 0 0; overflow-wrap: anywhere; }
-  .empty { color: var(--fg-2); text-align: center; padding: 20px 12px; }
-  .empty code { font-size: 12px; }
+  .empty { color: var(--fg-2); text-align: center; padding: 16px 12px; width: 100%; max-width: 440px; }
+  .empty-title { color: var(--fg); font-weight: 650; font-size: 14px; margin-bottom: 10px; }
+  .empty-hint { margin: 10px 0 0; font-size: 12px; }
+  .targets { display: grid; gap: 6px; text-align: left; }
+  .target {
+    display: grid; grid-template-columns: 1fr auto; gap: 0 10px; align-items: center;
+    width: 100%; padding: 8px 10px; border-radius: 8px; text-align: left;
+    background: var(--bg); border: 1px solid var(--border); color: var(--fg); cursor: pointer;
+  }
+  .target:hover:not(:disabled), .target:focus-visible { border-color: var(--accent); }
+  .target:disabled { opacity: 0.6; cursor: default; }
+  .target-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .target-where { grid-column: 1; color: var(--fg-2); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .target-run { grid-row: 1 / span 2; grid-column: 2; color: var(--accent); font-weight: 600; font-size: 12px; }
+  .empty-more { margin-top: 10px; font-size: 12px; }
+  .empty-more button { padding: 2px 8px; font-size: 12px; }
+  .starting { color: var(--fg); }
+  /* Nothing to drive yet: only the idle screen shows. */
+  :root[data-simulator-state="idle"] .controls,
+  :root[data-simulator-state="idle"] .text-row,
+  :root[data-simulator-state="idle"] .hint,
+  :root[data-simulator-state="idle"] details.drawer { display: none; }
   .hint { color: var(--fg-2); font-size: 11px; }
   details.drawer { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
   details.drawer summary { cursor: pointer; font-weight: 600; font-size: 12px; }
@@ -216,8 +236,14 @@
   <div class="stage" id="stage">
     <div class="screens" id="screens" hidden></div>
     <div class="empty" id="empty">
-      Launch an app with <code>simulator_launch</code> or capture a frame with
-      <code>simulator_screenshot</code>.
+      <div class="empty-title" id="empty-title">No app running</div>
+      <div class="targets" id="targets" hidden></div>
+      <div class="empty-more" id="empty-more" hidden>
+        Or start an empty
+        <button type="button" data-form-factor="phone">phone</button>
+        <button type="button" data-form-factor="wear">watch</button>
+      </div>
+      <p class="empty-hint" id="empty-hint">Ask the agent to launch an app.</p>
     </div>
   </div>
 
@@ -261,6 +287,8 @@
 (() => {
   'use strict';
   const REQUEST_TIMEOUT_MS = 60000;
+  /** A launch waits as long as the server does for a first start (its 5 minutes), and a little more. */
+  const LAUNCH_TIMEOUT_MS = 6 * 60000;
   const RESULT_META = 'compose-preview/simulator';
   const DRAG_THRESHOLD_PX = 12;
   const LONG_PRESS_MS = 550;
@@ -309,6 +337,10 @@
   const noticeBody = $('notice-body');
   const screensEl = $('screens');
   const emptyEl = $('empty');
+  const emptyTitle = $('empty-title');
+  const targetsEl = $('targets');
+  const emptyMore = $('empty-more');
+  const emptyHint = $('empty-hint');
   const hintEl = $('hint');
   const textForm = $('text-form');
   const textInput = $('text-input');
@@ -338,6 +370,10 @@
   let nextId = 1;
   let initialized = false;
   let busy = false;
+  /** The idle screen's launch targets (`simulator_targets`): loaded once per idle spell. */
+  let targetsLoaded = false;
+  let targetsLoading = false;
+  let launching = null;
   let screenshotInFlight = false;
   let liveTimer = null;
   let discoveryTimer = null;
@@ -661,6 +697,11 @@
     btnRefresh.disabled = !initialized || busy || (isHttpTransport && !state.simulatorId);
     textInput.disabled = !active;
     btnAsk.disabled = !state.running || busy;
+    if (state.running) {
+      targetsLoaded = false;
+    } else if (initialized && !isHttpTransport && !targetsLoaded && !targetsLoading) {
+      void loadTargets();
+    }
     if (!state.running && liveTimer) {
       stopLive();
     } else if (state.running && !liveTimer && !userPausedLive) {
@@ -981,10 +1022,10 @@
     return data;
   }
 
-  async function callTool(name, args) {
+  async function callTool(name, args, timeoutMs = REQUEST_TIMEOUT_MS) {
     if (!initialized) throw new Error('Host bridge is not initialized');
     if (isHttpTransport) return callToolHttp(name, args);
-    return request('tools/call', { name, arguments: args });
+    return request('tools/call', { name, arguments: args }, timeoutMs);
   }
 
   async function pollHttpSimulators() {
@@ -1514,6 +1555,104 @@
       syncControls();
     }
   });
+
+  // ---------------------------------------------------------------------------------------------
+  // Idle screen: APKs to launch
+  // ---------------------------------------------------------------------------------------------
+
+  function ago(ms) {
+    const s = Math.max(0, (Date.now() - ms) / 1000);
+    if (s < 90) return 'just now';
+    if (s < 90 * 60) return `${Math.round(s / 60)} min ago`;
+    if (s < 36 * 3600) return `${Math.round(s / 3600)} h ago`;
+    return `${Math.round(s / 86400)} d ago`;
+  }
+
+  async function loadTargets() {
+    targetsLoading = true;
+    try {
+      const res = await callTool('simulator_targets', {});
+      const list = Array.isArray(res?.structuredContent?.targets) ? res.structuredContent.targets : [];
+      renderTargets(list);
+      targetsLoaded = true;
+    } catch {
+      // A host that refuses app-only tools keeps the plain idle screen.
+      targetsLoaded = true;
+    } finally {
+      targetsLoading = false;
+      if (!state.running && !busy) setStatus('');
+    }
+  }
+
+  function renderTargets(list) {
+    targetsEl.textContent = '';
+    for (const t of list) {
+      if (typeof t?.apk !== 'string') continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'target';
+      btn.title = t.apk;
+      const name = document.createElement('span');
+      name.className = 'target-name';
+      name.textContent = t.name || t.apk;
+      const where = document.createElement('span');
+      where.className = 'target-where';
+      const when = t.recent ? 'launched before' : (t.modifiedMs ? `built ${ago(t.modifiedMs)}` : '');
+      where.textContent = [t.where, when].filter(Boolean).join(' · ');
+      const run = document.createElement('span');
+      run.className = 'target-run';
+      run.textContent = 'Run';
+      btn.append(name, run, where);
+      btn.addEventListener('click', () => void launchTarget({ apk: t.apk }, t.name || t.apk));
+      targetsEl.appendChild(btn);
+    }
+    const any = targetsEl.childElementCount > 0;
+    targetsEl.hidden = !any;
+    emptyMore.hidden = false;
+    emptyHint.textContent = any
+      ? 'Or ask the agent to launch something else.'
+      : 'Ask the agent to launch an app. Apps you build show up here.';
+    reportSize();
+  }
+
+  async function launchTarget(args, label) {
+    if (busy || launching || state.running) return;
+    launching = label;
+    busy = true;
+    for (const b of emptyEl.querySelectorAll('button')) b.disabled = true;
+    emptyTitle.textContent = `Starting ${label}…`;
+    emptyTitle.classList.add('starting');
+    emptyHint.textContent = 'The first run of an app converts it, which takes a little while.';
+    setStatus(`Starting ${label}…`);
+    try {
+      const res = await callTool('simulator_launch', { ...args, headless: true }, LAUNCH_TIMEOUT_MS);
+      busy = false;
+      onToolResult(res);
+      if (!res?.isError) {
+        // The agent did not start this: tell it, so it can drive the app from here.
+        state.lastAction = `the person launched ${label} from the simulator view`;
+        updateModelContext();
+      }
+    } catch (err) {
+      busy = false;
+      showNotice('Launch failed', err.message);
+      setStatus('Error');
+    } finally {
+      launching = null;
+      emptyTitle.textContent = 'No app running';
+      emptyTitle.classList.remove('starting');
+      for (const b of emptyEl.querySelectorAll('button')) b.disabled = false;
+      targetsLoaded = false;
+      syncControls();
+    }
+  }
+
+  for (const b of emptyMore.querySelectorAll('button[data-form-factor]')) {
+    b.addEventListener('click', () => {
+      const ff = b.dataset.formFactor;
+      void launchTarget({ formFactor: ff }, ff === 'wear' ? 'a watch' : 'a phone');
+    });
+  }
 
   btnAsk.addEventListener('click', () => {
     if (!initialized || !state.simulatorId || isHttpTransport) return;

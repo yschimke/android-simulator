@@ -109,7 +109,16 @@ class SimulatorMcp(
   private val appFunctions: Boolean = defaultAppFunctions(),
   /** Sends `notifications/tools/list_changed`: the App Functions tools came or went. */
   private val onToolsChanged: () -> Unit = {},
+  /**
+   * The directories `simulator_targets` looks for built APKs in: the client's MCP roots, else this
+   * server's working directory.
+   */
+  private val roots: suspend () -> List<File> = { emptyList() },
+  /** Where launched APKs are remembered for `simulator_targets`; null remembers none. */
+  recentFile: File? = ApkTargets.defaultRecentFile(bridgeFile),
 ) {
+
+  private val apkTargets = ApkTargets(recentFile)
 
   private val simulators = ConcurrentHashMap<String, Simulator>()
   private val exitedSimulators =
@@ -178,6 +187,7 @@ class SimulatorMcp(
       reloadTool,
       adbTool,
       stopTool,
+      targetsTool,
     ) + appFunctionTools.values.map { it.def }
 
   fun resourceDescriptors(): List<ResourceDescriptor> =
@@ -224,6 +234,7 @@ class SimulatorMcp(
       RELOAD -> withContext(Dispatchers.IO) { withActiveOp(args) { reload(args) } }
       ADB -> withContext(Dispatchers.IO) { withActiveOp(args) { adb(args) } }
       STOP -> withContext(Dispatchers.IO) { stop(args) }
+      TARGETS -> targets()
       else -> appFunctionTools[name]?.let { callAppFunction(it, args) }
     }
 
@@ -583,6 +594,7 @@ class SimulatorMcp(
     }
     simulator.touch()
     simulators[id] = simulator
+    file?.let { withContext(Dispatchers.IO) { apkTargets.recordLaunch(it) } }
     if (simulator.exited && simulators.remove(id, simulator)) {
       synchronized(exitedSimulators) { exitedSimulators[id] = simulator }
     } else {
@@ -2146,6 +2158,38 @@ class SimulatorMcp(
       destructiveHint = true,
     )
 
+  /**
+   * App-only (`ui.visibility = ["app"]`): the MCP App's idle screen lists these to launch with one
+   * click. The model finds APKs itself, so the tool stays out of its tool list.
+   */
+  private val targetsTool =
+    ToolDef(
+      name = TARGETS,
+      title = "Android simulator: APKs to launch",
+      meta =
+        buildJsonObject {
+          putJsonObject("ui") { putJsonArray("visibility") { add(JsonPrimitive("app")) } }
+        },
+      description =
+        "APKs the simulator view can offer to launch: ones launched before, then Gradle build " +
+          "outputs (build/outputs/apk) under the client's roots, newest first. For the view; " +
+          "find APKs yourself instead.",
+      inputSchema = schema("""{"type":"object","properties":{}}"""),
+      readOnlyHint = true,
+    )
+
+  private suspend fun targets(): CallToolResult {
+    val dirs =
+      roots().ifEmpty {
+        listOfNotNull(
+          File(".").absoluteFile.normalize().takeIf {
+            it.parentFile != null && it.path != System.getProperty("user.home")
+          },
+        )
+      }
+    return ok(ApkTargets.toJson(withContext(Dispatchers.IO) { apkTargets.find(dirs) }))
+  }
+
   private val stopTool =
     ToolDef(
       name = STOP,
@@ -2425,6 +2469,7 @@ class SimulatorMcp(
     const val UPDATE = "simulator_update"
     const val RELOAD = "simulator_reload"
     const val ADB = "simulator_adb"
+    const val TARGETS = "simulator_targets"
     /** The tools `tools/list` advertises, named for the CLI's `android-simulator` command. */
     val TOOL_NAMES: List<String> =
       listOf(
@@ -2439,6 +2484,7 @@ class SimulatorMcp(
         RELOAD,
         ADB,
         STOP,
+        TARGETS,
       )
 
     /**
