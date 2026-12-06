@@ -74,6 +74,11 @@ of them were `rasters`.
   exact text.
 - **`saveLayer`** records only alpha. A layer's paint with a color filter or blend mode becomes a
   raster.
+- **Blend modes.** A draw with a blend mode other than `srcOver` becomes a raster of that draw
+  alone, composited `srcOver`. So a mode that depends on the destination (`clear`, `srcIn`,
+  `dstOut`, …) loses its effect on what was drawn before it. Next: carry the blend mode in the op
+  where Canvas 2D has an equivalent (`globalCompositeOperation`), or rasterize the draw together with
+  its destination.
 - **Compose** draws onto the same software canvas, so its shapes and text record as ops. How
   much of a real Compose screen falls back to rasters (gradients, shadows, `graphicsLayer` effects)
   hasn't been measured yet.

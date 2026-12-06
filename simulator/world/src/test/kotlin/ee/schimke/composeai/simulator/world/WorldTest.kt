@@ -5,6 +5,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.Socket
+import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
@@ -163,6 +164,36 @@ class WorldTest {
         },
       )
     assertEquals("no binder ${stale.id}", answer.getValue("busError").jsonPrimitive.content)
+  }
+
+  @Test
+  fun answersOverTheHubsUnixSocket() {
+    // A sandboxed device's way to the hub. The world's reader waits for frames while its workers
+    // write replies, so the two directions must not share a lock.
+    val dir = Files.createTempDirectory("world")
+    val unixHub = DataLayerHub().start().listenOn(dir.resolve("bus").toFile())
+    val service = ThermalService()
+    val unixWorld = World(listOf(service)).connect(unixHub.address)
+    val unixApp = Node(unixHub.port, "com.example.unix")
+    try {
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+      while (unixHub.connected < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+      repeat(3) {
+        val reply =
+          unixApp.transact(
+            unixWorld.ref(service),
+            ThermalService.GET_CURRENT_THERMAL_STATUS,
+            ParcelWriter().writeInterfaceToken(ThermalService.DESCRIPTOR).items,
+          )
+        assertEquals(0, reply.readInt())
+        assertEquals(ThermalService.STATUS_NONE, reply.readInt())
+      }
+    } finally {
+      unixApp.close()
+      unixWorld.close()
+      unixHub.close()
+      dir.toFile().deleteRecursively()
+    }
   }
 
   private fun awaitConnected(count: Int) {

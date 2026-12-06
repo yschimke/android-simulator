@@ -13,7 +13,8 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
-import java.nio.channels.Channels
+import java.nio.ByteBuffer
+import java.nio.channels.ByteChannel
 import java.nio.channels.SocketChannel
 import java.security.SecureRandom
 import java.util.concurrent.CompletableFuture
@@ -130,11 +131,7 @@ public class World(
       } else {
         val socket = SocketChannel.open(StandardProtocolFamily.UNIX)
         socket.connect(UnixDomainSocketAddress.of(hub))
-        Triple(
-          Channels.newInputStream(socket),
-          Channels.newOutputStream(socket),
-          socket as Closeable,
-        )
+        Triple(input(socket), output(socket), socket as Closeable)
       }
     return attach(input, out, closeable)
   }
@@ -365,3 +362,29 @@ public class World(
     private fun busError(message: String): JsonObject = buildJsonObject { put("busError", message) }
   }
 }
+
+/**
+ * A channel's reads and writes as streams that block independently. `Channels.newInputStream` and
+ * `newOutputStream` share the channel's blocking lock, so a reader waiting for the next frame would
+ * hold up every reply and callback (the hub's `ChannelStreams` does the same).
+ */
+private fun input(channel: ByteChannel): InputStream =
+  object : InputStream() {
+    override fun read(): Int {
+      val one = ByteArray(1)
+      return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int =
+      if (len == 0) 0 else channel.read(ByteBuffer.wrap(b, off, len))
+  }
+
+private fun output(channel: ByteChannel): OutputStream =
+  object : OutputStream() {
+    override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+      val buffer = ByteBuffer.wrap(b, off, len)
+      while (buffer.hasRemaining()) channel.write(buffer)
+    }
+  }
