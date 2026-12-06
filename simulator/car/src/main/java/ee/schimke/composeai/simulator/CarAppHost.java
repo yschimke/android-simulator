@@ -70,6 +70,9 @@ final class CarAppHost {
   private HostScreen hostScreen;
   private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
   private final IBinder appHostBinder = new Binder();
+  private final IBinder constraintsHostBinder = new Binder();
+  private final IBinder navigationHostBinder = new Binder();
+  private final IBinder hardwareHostBinder = new Binder();
   private final IBinder carHostBinder = new Binder();
 
   CarAppHost(Application app, Navigator navigator, ComponentName component, Listener listener) {
@@ -305,6 +308,104 @@ final class CarAppHost {
     }
   }
 
+  /** {@code TabCallbackDelegate.sendTabSelected}, as tapping a tab in {@code TabTemplate} does. */
+  void selectTab(Object delegate, String contentId) {
+    if (delegate == null || contentId == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendTabSelected", String.class, load("OnDoneCallback"))
+          .invoke(delegate, contentId, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code SearchCallbackDelegate.sendSearchTextChanged}. */
+  void searchTextChanged(Object delegate, String query) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendSearchTextChanged", String.class, load("OnDoneCallback"))
+          .invoke(delegate, query == null ? "" : query, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code SearchCallbackDelegate.sendSearchSubmitted}. */
+  void searchSubmitted(Object delegate, String query) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendSearchSubmitted", String.class, load("OnDoneCallback"))
+          .invoke(delegate, query == null ? "" : query, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code InputCallbackDelegate.sendInputTextChanged}. */
+  void inputTextChanged(Object delegate, String text) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendInputTextChanged", String.class, load("OnDoneCallback"))
+          .invoke(delegate, text == null ? "" : text, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** {@code InputCallbackDelegate.sendInputSubmitted}. */
+  void inputSubmitted(Object delegate, String text) {
+    if (delegate == null) return;
+    try {
+      delegate
+          .getClass()
+          .getMethod("sendInputSubmitted", String.class, load("OnDoneCallback"))
+          .invoke(delegate, text == null ? "" : text, onDone());
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      listener.template(null, describe(e));
+    }
+  }
+
+  /** Reads items from a {@code ListDelegate} ({@code SectionedItemTemplate}). */
+  List<Object> readListDelegate(Object listDelegate) {
+    List<Object> out = new java.util.ArrayList<>();
+    if (listDelegate == null) return out;
+    try {
+      int size = (int) listDelegate.getClass().getMethod("getSize").invoke(listDelegate);
+      if (size <= 0) return out;
+      Class<?> onDoneType = load("OnDoneCallback");
+      Object cb =
+          Proxy.newProxyInstance(
+              onDoneType.getClassLoader(),
+              new Class<?>[] {onDoneType},
+              (proxy, method, args) -> {
+                if ("onDone".equals(method.getName())
+                    && args != null
+                    && args.length > 0
+                    && args[0] instanceof Iterable<?>) {
+                  for (Object item : (Iterable<?>) args[0]) out.add(item);
+                }
+                return method.getDeclaringClass() == Object.class
+                    ? objectMethod(proxy, method, args)
+                    : null;
+              });
+      listDelegate
+          .getClass()
+          .getMethod("requestItemRange", int.class, int.class, onDoneType)
+          .invoke(listDelegate, 0, size - 1, cb);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("car: failed to read ListDelegate: " + e);
+    }
+    return out;
+  }
+
   /** Stops the session and lets the service go, as leaving the car app does. */
   void stop() {
     if (carApp == null) return;
@@ -344,7 +445,7 @@ final class CarAppHost {
     return level[0];
   }
 
-  /** {@code ICarHost}: the {@code app} host, starting another car app, and finishing. */
+  /** {@code ICarHost}: returns each car host binder, handles {@code startCarApp} and finish. */
   private Object carHost() throws ClassNotFoundException {
     Class<?> type = load("ICarHost");
     Object host =
@@ -354,7 +455,7 @@ final class CarAppHost {
             (proxy, method, args) -> {
               switch (method.getName()) {
                 case "getHost":
-                  return "app".equals(args[0]) ? appHostBinder : null;
+                  return hostBinder(args != null && args.length > 0 ? (String) args[0] : null);
                 case "startCarApp":
                   startCarApp((Intent) args[0]);
                   return null;
@@ -370,9 +471,31 @@ final class CarAppHost {
     return host;
   }
 
+  private IBinder hostBinder(String type) {
+    if (type == null) return null;
+    switch (type) {
+      case "app":
+        return appHostBinder;
+      case "constraints":
+        return constraintsHostBinder;
+      case "navigation":
+        return navigationHostBinder;
+      case "hardware":
+        return hardwareHostBinder;
+      default:
+        return null;
+    }
+  }
+
+  /** Standard {@code ConstraintManager} content limits (matching Android Auto / AAOS defaults). */
+  static int contentLimit(int type) {
+    return CarTextFormat.contentLimit(type);
+  }
+
   /**
-   * {@code IAppHost}, attached to a binder so the library's {@code IAppHost.Stub.asInterface} finds
-   * it locally: {@code invalidate()} asks for the template again, a toast shows as a toast.
+   * Attaches local host binders ({@code IAppHost}, {@code IConstraintHost}, {@code
+   * INavigationHost}, {@code ICarHardwareHost}) so the library's {@code Stub.asInterface} finds
+   * each locally.
    */
   private void attachHosts() throws ReflectiveOperationException {
     Class<?> type = load("IAppHost");
@@ -407,6 +530,69 @@ final class CarAppHost {
                 });
     ((Binder) appHostBinder)
         .attachInterface(host, (String) type.getField("DESCRIPTOR").get(null));
+
+    attachOptionalHost(
+        "constraints.IConstraintHost",
+        constraintsHostBinder,
+        (proxy, method, args) -> {
+          switch (method.getName()) {
+            case "getContentLimit":
+              return contentLimit(args != null && args.length > 0 ? (int) args[0] : 0);
+            case "isAppDrivenRefreshEnabled":
+              return true;
+            case "asBinder":
+              return constraintsHostBinder;
+            default:
+              return objectMethod(proxy, method, args);
+          }
+        });
+
+    attachOptionalHost(
+        "navigation.INavigationHost",
+        navigationHostBinder,
+        (proxy, method, args) -> {
+          switch (method.getName()) {
+            case "navigationStarted":
+            case "navigationEnded":
+            case "updateTrip":
+              navigator
+                  .protocol()
+                  .event("car", new Protocol.Json().put("op", method.getName()).object());
+              return null;
+            case "asBinder":
+              return navigationHostBinder;
+            default:
+              return objectMethod(proxy, method, args);
+          }
+        });
+
+    attachOptionalHost(
+        "hardware.ICarHardwareHost",
+        hardwareHostBinder,
+        (proxy, method, args) -> {
+          switch (method.getName()) {
+            case "getCarHardwareResult":
+            case "subscribeCarHardwareResult":
+            case "unsubscribeCarHardwareResult":
+              return null;
+            case "asBinder":
+              return hardwareHostBinder;
+            default:
+              return objectMethod(proxy, method, args);
+          }
+        });
+  }
+
+  private void attachOptionalHost(
+      String simpleName, IBinder binder, java.lang.reflect.InvocationHandler handler) {
+    try {
+      Class<?> iface = load(simpleName);
+      IInterface proxy =
+          (IInterface) Proxy.newProxyInstance(iface.getClassLoader(), new Class<?>[] {iface}, handler);
+      ((Binder) binder).attachInterface(proxy, (String) iface.getField("DESCRIPTOR").get(null));
+    } catch (ReflectiveOperationException ignored) {
+      // Optional host interface not present in older Car App Library versions.
+    }
   }
 
   /**

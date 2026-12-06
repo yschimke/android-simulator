@@ -143,7 +143,7 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       shadow.setSystemFeature(PackageManager.FEATURE_TELEVISION, true);
     }
     if (type == Configuration.UI_MODE_TYPE_CAR || FormFactor.current() == FormFactor.CAR) {
-      shadow.setSystemFeature(PackageManager.FEATURE_AUTOMOTIVE, true);
+      CarSystemServices.install(app);
     }
     if (FormFactor.current() == FormFactor.XR) {
       shadow.setSystemFeature("android.software.xr.api.spatial", true);
@@ -650,6 +650,11 @@ public class SimulatorTestEnvironment extends AndroidTestEnvironment {
       if (app.getApplicationInfo().processName == null) {
         app.getApplicationInfo().processName = app.getPackageName();
       }
+      // Patch targetSdkVersion and predictive-back opt-in/opt-out flags before Alarms.grantExact,
+      // AppSettings, manifest ContentProviders, and Application.onCreate() run, so API-gated
+      // checks see the APK's real targetSdkVersion rather than Robolectric's default 23.
+      Permissions.applyTargetSdk(app);
+      BackOptIn.apply(app);
       hostAbis();
       lenientTracing();
       nativeLibraryDir(app);

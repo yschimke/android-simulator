@@ -204,7 +204,8 @@ final class NotificationStream {
         && Permissions.targetSdk(app) >= 33
         && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
-        && !isMediaSession(item.notification)) {
+        && !isMediaSession(item.notification)
+        && !isCallNotification(item.notification)) {
       return "POST_NOTIFICATIONS denied";
     }
     if (!manager().areNotificationsEnabled()) return "notifications disabled for the app";
@@ -227,6 +228,18 @@ final class NotificationStream {
     String template = notification.extras.getString(Notification.EXTRA_TEMPLATE);
     return template != null && template.endsWith("MediaStyle")
         || template != null && template.endsWith("MediaCustomViewStyle");
+  }
+
+  /**
+   * Whether [notification] is an active call notification ({@code CallStyle} or {@code
+   * CATEGORY_CALL}), which Android 13+ exempts from {@code POST_NOTIFICATIONS} and Android 14+
+   * keeps non-dismissible.
+   */
+  static boolean isCallNotification(Notification notification) {
+    if (Notification.CATEGORY_CALL.equals(notification.category)) return true;
+    if (notification.extras == null) return false;
+    String template = notification.extras.getString(Notification.EXTRA_TEMPLATE);
+    return template != null && template.endsWith("CallStyle");
   }
 
   NotificationChannel channel(Notification notification) {
@@ -415,14 +428,69 @@ final class NotificationStream {
   }
 
   /**
-   * Swipes [item] away: sends its delete intent and cancels it, unless it is ongoing, which a
-   * person cannot dismiss.
+   * Whether a notification with [flags] may be dismissed by the user on API [sdk]. On Android 13
+   * (API 33) foreground-service notifications became user-dismissible while unlocked; on Android 14
+   * (API 34+) ongoing notifications in general became user-dismissible while unlocked, except from
+   * "Clear all", on the lock screen, or for CallStyle / media session notifications.
+   */
+  static boolean canDismiss(
+      int flags,
+      boolean isCall,
+      boolean isMedia,
+      int sdk,
+      boolean fromClearAll,
+      boolean deviceLocked) {
+    boolean ongoing = (flags & Notification.FLAG_ONGOING_EVENT) != 0;
+    boolean noClear = (flags & Notification.FLAG_NO_CLEAR) != 0;
+    boolean fgs = (flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+    if (!ongoing && !noClear) return true;
+    if (fromClearAll) return false;
+    if (isCall || isMedia) return false;
+    if (sdk >= 34) return !deviceLocked;
+    if (sdk == 33) return fgs && !deviceLocked;
+    return false;
+  }
+
+  boolean canDismiss(Item item) {
+    return canDismiss(
+        item.notification.flags,
+        isCallNotification(item.notification),
+        isMediaSession(item.notification),
+        Build.VERSION.SDK_INT,
+        false,
+        isDeviceLocked());
+  }
+
+  private boolean isDeviceLocked() {
+    android.app.KeyguardManager km = app.getSystemService(android.app.KeyguardManager.class);
+    return km != null && km.isKeyguardLocked();
+  }
+
+  /**
+   * Swipes [item] away: sends its delete intent and cancels it, unless the platform keeps it
+   * non-dismissible.
    */
   JSONObject dismiss(Item item) {
-    if ((item.notification.flags & Notification.FLAG_ONGOING_EVENT) != 0
-        || (item.notification.flags & Notification.FLAG_NO_CLEAR) != 0) {
-      return new Protocol.Json().put("key", item.key).put("dismissed", false)
-          .put("reason", "ongoing").object();
+    return dismiss(item, false);
+  }
+
+  JSONObject dismiss(Item item, boolean fromClearAll) {
+    boolean locked = isDeviceLocked();
+    boolean allowed =
+        canDismiss(
+            item.notification.flags,
+            isCallNotification(item.notification),
+            isMediaSession(item.notification),
+            Build.VERSION.SDK_INT,
+            fromClearAll,
+            locked);
+    if (!allowed) {
+      String reason = locked ? "locked" : "ongoing";
+      return new Protocol.Json()
+          .put("key", item.key)
+          .put("dismissed", false)
+          .put("reason", reason)
+          .object();
     }
     JSONObject sent =
         item.notification.deleteIntent == null ? null : send(item.notification.deleteIntent, null);
@@ -435,7 +503,7 @@ final class NotificationStream {
   JSONObject clearAll() {
     JSONArray cleared = new JSONArray();
     for (Item item : items()) {
-      if (dismiss(item).optBoolean("dismissed")) cleared.put(item.key);
+      if (dismiss(item, true).optBoolean("dismissed")) cleared.put(item.key);
     }
     return new Protocol.Json().put("cleared", cleared).object();
   }

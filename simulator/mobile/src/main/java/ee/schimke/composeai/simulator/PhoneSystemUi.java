@@ -1197,7 +1197,7 @@ final class PhoneSystemUi {
   private JSONObject clearShown() {
     JSONArray cleared = new JSONArray();
     for (NotificationStream.Item item : barItems()) {
-      if (stream.dismiss(item).optBoolean("dismissed")) cleared.put(item.key);
+      if (stream.dismiss(item, true).optBoolean("dismissed")) cleared.put(item.key);
     }
     return new Protocol.Json().put("cleared", cleared).object();
   }

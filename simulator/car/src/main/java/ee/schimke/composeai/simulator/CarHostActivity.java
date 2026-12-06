@@ -6,10 +6,13 @@ import android.content.pm.ActivityInfo;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -160,20 +163,27 @@ public final class CarHostActivity extends Activity {
       body.addView(row);
       return;
     }
+    renderTemplateBody(template, true);
+  }
+
+  private void renderTemplateBody(Object template, boolean populateHeader) {
+    if (template == null) return;
     String kind = template.getClass().getSimpleName();
     System.err.println("car: showing " + kind);
 
-    Object head = get(template, "getHeader");
-    Object startAction = get(head, "getStartHeaderAction");
-    if (startAction == null) startAction = get(template, "getHeaderAction");
-    if (startAction != null) header.addView(action(startAction, true));
-    String title = carText(get(head, "getTitle"));
-    if (title == null) title = carText(get(template, "getTitle"));
-    TextView titleView = text(title != null ? title : "", 22, ON_SURFACE, true);
-    header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
-    for (Object end : list(get(head, "getEndHeaderActions"))) header.addView(action(end, false));
-    Object strip = get(template, "getActionStrip");
-    for (Object a : list(get(strip, "getActions"))) header.addView(action(a, false));
+    if (populateHeader) {
+      Object head = get(template, "getHeader");
+      Object startAction = get(head, "getStartHeaderAction");
+      if (startAction == null) startAction = get(template, "getHeaderAction");
+      if (startAction != null) header.addView(action(startAction, true));
+      String title = carText(get(head, "getTitle"));
+      if (title == null) title = carText(get(template, "getTitle"));
+      TextView titleView = text(title != null ? title : "", 22, ON_SURFACE, true);
+      header.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1f));
+      for (Object end : list(get(head, "getEndHeaderActions"))) header.addView(action(end, false));
+      Object strip = get(template, "getActionStrip");
+      for (Object a : list(get(strip, "getActions"))) header.addView(action(a, false));
+    }
 
     if (Boolean.TRUE.equals(get(template, "isLoading"))) {
       body.addView(text("Loading…", 18, SECONDARY, false));
@@ -186,9 +196,11 @@ public final class CarHostActivity extends Activity {
           if (sectionTitle != null) body.addView(text(sectionTitle, 14, ACCENT, true));
           items(get(section, "getItemList"));
         }
+        actions(list(get(template, "getActions")));
         break;
       case "GridTemplate":
         grid(get(template, "getSingleList"));
+        actions(list(get(template, "getActions")));
         break;
       case "PaneTemplate":
         Object pane = get(template, "getPane");
@@ -224,6 +236,24 @@ public final class CarHostActivity extends Activity {
         items(places, shown);
         actions(list(get(template, "getActions")));
         break;
+      case "TabTemplate":
+        renderTabTemplate(template);
+        break;
+      case "SearchTemplate":
+        renderSearchTemplate(template);
+        break;
+      case "SignInTemplate":
+        renderSignInTemplate(template);
+        break;
+      case "SectionedItemTemplate":
+        renderSectionedItemTemplate(template);
+        break;
+      case "MapWithContentTemplate":
+        renderMapWithContentTemplate(template);
+        break;
+      case "NavigationTemplate":
+        renderNavigationTemplate(template);
+        break;
       default:
         // A template this host does not draw: its name, and any list or actions it has.
         body.addView(text(kind + " (not drawn by the simulator's car host)", 16, SECONDARY, false));
@@ -231,6 +261,224 @@ public final class CarHostActivity extends Activity {
         items(get(template, "getSingleList"));
         actions(list(get(template, "getActions")));
     }
+  }
+
+  private void renderTabTemplate(Object template) {
+    List<Object> tabs = list(get(template, "getTabs"));
+    String activeId = (String) get(template, "getActiveTabContentId");
+    Object delegate = get(template, "getTabCallbackDelegate");
+    if (!tabs.isEmpty()) {
+      LinearLayout tabBar = new LinearLayout(this);
+      tabBar.setOrientation(LinearLayout.HORIZONTAL);
+      tabBar.setPadding(0, 0, 0, dp(12));
+      for (Object tab : tabs) {
+        String id = (String) get(tab, "getContentId");
+        String label = carText(get(tab, "getTitle"));
+        boolean active = id != null && id.equals(activeId);
+        TextView view =
+            text(label != null ? label : (id != null ? id : "Tab"), 16, active ? BACKGROUND : ON_SURFACE, active);
+        view.setPadding(dp(14), dp(8), dp(14), dp(8));
+        view.setBackground(rounded(active ? ACCENT : SURFACE));
+        if (delegate != null && id != null) {
+          view.setOnClickListener(v -> host.selectTab(delegate, id));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(0, 0, dp(8), 0);
+        tabBar.addView(view, lp);
+      }
+      body.addView(tabBar);
+    }
+    Object contents = get(template, "getTabContents");
+    Object inner = get(contents, "getTemplate");
+    if (inner != null) {
+      renderTemplateBody(inner, false);
+    }
+  }
+
+  private void renderSearchTemplate(Object template) {
+    String initial = (String) get(template, "getInitialSearchText");
+    String hint = (String) get(template, "getSearchHint");
+    Object delegate = get(template, "getSearchCallbackDelegate");
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.setPadding(0, 0, 0, dp(12));
+
+    EditText input = new EditText(this);
+    input.setTextColor(ON_SURFACE);
+    input.setHintTextColor(SECONDARY);
+    input.setBackground(rounded(SURFACE));
+    input.setPadding(dp(14), dp(10), dp(14), dp(10));
+    input.setSingleLine(true);
+    if (hint != null) input.setHint(hint);
+    if (initial != null) input.setText(initial);
+    if (delegate != null) {
+      input.addTextChangedListener(
+          new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+              host.searchTextChanged(delegate, s == null ? "" : s.toString());
+            }
+          });
+    }
+    row.addView(input, new LinearLayout.LayoutParams(0, -2, 1f));
+
+    TextView submit = text("Search", 16, ACCENT, true);
+    submit.setPadding(dp(14), dp(10), dp(14), dp(10));
+    submit.setBackground(rounded(SURFACE));
+    if (delegate != null) {
+      submit.setOnClickListener(v -> host.searchSubmitted(delegate, input.getText().toString()));
+    }
+    LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(-2, -2);
+    btnParams.setMargins(dp(8), 0, 0, 0);
+    row.addView(submit, btnParams);
+    body.addView(row);
+
+    items(get(template, "getItemList"));
+  }
+
+  private void renderSignInTemplate(Object template) {
+    String instructions = carText(get(template, "getInstructions"));
+    if (instructions != null) body.addView(text(instructions, 18, ON_SURFACE, false));
+    Object method = get(template, "getSignInMethod");
+    if (method != null) {
+      String methodKind = method.getClass().getSimpleName();
+      switch (methodKind) {
+        case "PinSignInMethod":
+          String pin = carText(get(method, "getPinCode"));
+          if (pin != null) {
+            TextView pinView = text(pin, 28, ACCENT, true);
+            pinView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            pinView.setPadding(dp(16), dp(12), dp(16), dp(12));
+            pinView.setBackground(rounded(SURFACE));
+            body.addView(pinView);
+          }
+          break;
+        case "QRCodeSignInMethod":
+          Object uri = get(method, "getUri");
+          if (uri != null) body.addView(text("QR: " + uri, 16, ACCENT, false));
+          break;
+        case "ProviderSignInMethod":
+          Object providerAction = get(method, "getAction");
+          if (providerAction != null) actions(java.util.Collections.singletonList(providerAction));
+          break;
+        case "InputSignInMethod":
+          renderInputSignInMethod(method);
+          break;
+        default:
+          body.addView(text(methodKind, 16, SECONDARY, false));
+      }
+    }
+    String additional = carText(get(template, "getAdditionalText"));
+    if (additional != null) body.addView(text(additional, 14, SECONDARY, false));
+    actions(list(get(template, "getActions")));
+  }
+
+  private void renderInputSignInMethod(Object method) {
+    String hint = carText(get(method, "getHint"));
+    String defVal = carText(get(method, "getDefaultValue"));
+    String error = carText(get(method, "getErrorMessage"));
+    Object delegate = get(method, "getInputCallbackDelegate");
+
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setGravity(Gravity.CENTER_VERTICAL);
+    row.setPadding(0, dp(8), 0, dp(8));
+
+    EditText input = new EditText(this);
+    input.setTextColor(ON_SURFACE);
+    input.setHintTextColor(SECONDARY);
+    input.setBackground(rounded(SURFACE));
+    input.setPadding(dp(14), dp(10), dp(14), dp(10));
+    input.setSingleLine(true);
+    if (hint != null) input.setHint(hint);
+    if (defVal != null) input.setText(defVal);
+    if (delegate != null) {
+      input.addTextChangedListener(
+          new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+              host.inputTextChanged(delegate, s == null ? "" : s.toString());
+            }
+          });
+    }
+    row.addView(input, new LinearLayout.LayoutParams(0, -2, 1f));
+
+    TextView submit = text("Submit", 16, ACCENT, true);
+    submit.setPadding(dp(14), dp(10), dp(14), dp(10));
+    submit.setBackground(rounded(SURFACE));
+    if (delegate != null) {
+      submit.setOnClickListener(v -> host.inputSubmitted(delegate, input.getText().toString()));
+    }
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+    lp.setMargins(dp(8), 0, 0, 0);
+    row.addView(submit, lp);
+    body.addView(row);
+
+    if (error != null) body.addView(text(error, 14, 0xFFF28B82, false));
+  }
+
+  private void renderSectionedItemTemplate(Object template) {
+    for (Object section : list(get(template, "getSections"))) {
+      String sectionTitle = carText(get(section, "getTitle"));
+      if (sectionTitle != null) body.addView(text(sectionTitle, 14, ACCENT, true));
+      List<Object> sectionItems = host.readListDelegate(get(section, "getItemsDelegate"));
+      if (sectionItems.isEmpty()) {
+        String empty = carText(get(section, "getNoItemsMessage"));
+        if (empty != null) body.addView(text(empty, 16, SECONDARY, false));
+      } else {
+        for (Object item : sectionItems) body.addView(item(item));
+      }
+    }
+    actions(list(get(template, "getActions")));
+  }
+
+  private void renderMapWithContentTemplate(Object template) {
+    Object content = get(template, "getContentTemplate");
+    if (content != null) {
+      renderTemplateBody(content, false);
+    }
+  }
+
+  private void renderNavigationTemplate(Object template) {
+    Object navInfo = get(template, "getNavigationInfo");
+    if (navInfo != null) {
+      String routing = carText(get(navInfo, "getMessage"));
+      if (routing != null) body.addView(text(routing, 18, ON_SURFACE, true));
+      Object step = get(navInfo, "getCurrentStep");
+      String cue = carText(get(step, "getCue"));
+      if (cue != null) body.addView(text(cue, 20, ON_SURFACE, true));
+      String road = carText(get(step, "getRoad"));
+      if (road != null) body.addView(text(road, 16, SECONDARY, false));
+      Object dist = get(navInfo, "getCurrentDistance");
+      String formatted = formatDistance(dist);
+      if (formatted != null) body.addView(text(formatted, 16, ACCENT, true));
+    }
+    Object estimate = get(template, "getDestinationTravelEstimate");
+    if (estimate != null) {
+      String dist = formatDistance(get(estimate, "getRemainingDistance"));
+      Object secs = get(estimate, "getRemainingTimeSeconds");
+      String dur = secs instanceof Long ? formatDuration((Long) secs) : null;
+      String summary =
+          dist != null && dur != null
+              ? dur + " · " + dist
+              : (dur != null ? dur : dist);
+      if (summary != null) body.addView(text(summary, 16, SECONDARY, false));
+    }
+    Object mapStrip = get(template, "getMapActionStrip");
+    actions(list(get(mapStrip, "getActions")));
   }
 
   /**
@@ -357,6 +605,14 @@ public final class CarHostActivity extends Activity {
     }
     String single = carText(get(item, "getText"));
     if (single != null) box.addView(text(single, 14, SECONDARY, false));
+    List<Object> rowActions = list(get(item, "getActions"));
+    if (!rowActions.isEmpty()) {
+      LinearLayout actionRow = new LinearLayout(this);
+      actionRow.setOrientation(LinearLayout.HORIZONTAL);
+      actionRow.setPadding(0, dp(6), 0, 0);
+      for (Object a : rowActions) actionRow.addView(action(a, false));
+      box.addView(actionRow);
+    }
     Object click = get(item, "getOnClickDelegate");
     if (click != null && toggle == null) box.setOnClickListener(v -> host.click(click));
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
@@ -425,11 +681,17 @@ public final class CarHostActivity extends Activity {
     return Math.round(value * getResources().getDisplayMetrics().density);
   }
 
-  /** {@code CarText.toString()}: its first variant's text; null for none. */
-  private static String carText(Object carText) {
-    if (carText == null) return null;
-    String text = carText instanceof CharSequence ? carText.toString() : String.valueOf(carText);
-    return text.isEmpty() ? null : text;
+  /** Formats a {@code CarText}, expanding {@code DistanceSpan} and {@code DurationSpan}. */
+  static String carText(Object carText) {
+    return CarTextFormat.carText(carText);
+  }
+
+  static String formatDistance(Object distance) {
+    return CarTextFormat.formatDistance(distance);
+  }
+
+  static String formatDuration(long seconds) {
+    return CarTextFormat.formatDuration(seconds);
   }
 
   /** [target]'s no-argument [getter], or null when it has none or [target] is null. */

@@ -126,6 +126,37 @@ public final class SmsMessages {
     return reply.put("sent", list);
   }
 
+  /** Android 17 (API 37+): OTP SMS messages are delayed 3 hours for non-default SMS apps. */
+  static final long OTP_DELAY_MS = 3L * 60L * 60L * 1000L;
+
+  private static final java.util.regex.Pattern WEB_OTP_PATTERN =
+      java.util.regex.Pattern.compile("(?m)^@[\\w.-]+\\s+#[A-Za-z0-9]{4,10}\\s*$");
+  private static final java.util.regex.Pattern RETRIEVER_PATTERN =
+      java.util.regex.Pattern.compile("(?s)<#>.*\\s[A-Za-z0-9+/]{11}\\s*$");
+  private static final java.util.regex.Pattern OTP_DIGITS =
+      java.util.regex.Pattern.compile("\\b\\d{4,8}\\b");
+  private static final java.util.regex.Pattern OTP_KEYWORDS =
+      java.util.regex.Pattern.compile(
+          "(?i)\\b(otp|code|passcode|pin|verification|verify|one[- ]time|2fa|login|sign[- ]in|confirm|authenticate)\\b");
+
+  /** WebOTP (@host #code) or SMS Retriever (<#> ... 11-char hash): protected for all apps on API 37+. */
+  static boolean isWebOtpOrRetriever(String body) {
+    if (body == null || body.isEmpty()) return false;
+    return WEB_OTP_PATTERN.matcher(body).find() || RETRIEVER_PATTERN.matcher(body).find();
+  }
+
+  /** Standard SMS OTP message: protected for apps targeting API 37+. */
+  static boolean isStandardOtp(String body) {
+    if (body == null || body.isEmpty()) return false;
+    return OTP_DIGITS.matcher(body).find() && OTP_KEYWORDS.matcher(body).find();
+  }
+
+  static boolean isOtpDelayedForApp(String body, int sdk, int targetSdk, boolean isDefaultSms) {
+    if (sdk < 37 || isDefaultSms) return false;
+    if (isWebOtpOrRetriever(body)) return true;
+    return targetSdk >= 37 && isStandardOtp(body);
+  }
+
   /** A message from [from] arrives, as {@link SmsMessages} says. */
   static JSONObject receive(Application app, Navigator navigator, String from, String body) {
     long now = SimulatorClock.nowMillis();
@@ -134,7 +165,8 @@ public final class SmsMessages {
     try {
       result.put("pdus", pdus.length);
       String own = app.getPackageName();
-      if (own.equals(Telephony.Sms.getDefaultSmsPackage(app))) {
+      boolean isDefault = own.equals(Telephony.Sms.getDefaultSmsPackage(app));
+      if (isDefault) {
         Intent deliver = smsIntent(Telephony.Sms.Intents.SMS_DELIVER_ACTION, pdus).setPackage(own);
         result.put("deliver", navigator.broadcast(deliver));
       } else {
@@ -146,7 +178,11 @@ public final class SmsMessages {
         Uri uri = app.getContentResolver().insert(Telephony.Sms.Inbox.CONTENT_URI, row);
         result.put("inbox", uri == null ? null : uri.toString());
       }
-      if (app.checkSelfPermission(Manifest.permission.RECEIVE_SMS)
+      boolean otpDelayed =
+          isOtpDelayedForApp(body, android.os.Build.VERSION.SDK_INT, Permissions.targetSdk(app), isDefault);
+      if (otpDelayed) {
+        result.put("otpDelayed", true);
+      } else if (app.checkSelfPermission(Manifest.permission.RECEIVE_SMS)
           == PackageManager.PERMISSION_GRANTED) {
         Intent received = smsIntent(Telephony.Sms.Intents.SMS_RECEIVED_ACTION, pdus);
         result.put("received", navigator.broadcast(received));

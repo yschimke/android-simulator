@@ -521,6 +521,14 @@ public final class SimulatorSandbox {
         ClassParameter.from(
             String.class, SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowActivity"),
         ClassParameter.from(boolean.class, false));
+    // API 34/35/36 foreground service type, permission, BOOT_COMPLETED and timeout rules.
+    ReflectionHelpers.callInstanceMethod(
+        shadows,
+        "addShadowClass",
+        ClassParameter.from(String.class, "android.app.Service"),
+        ClassParameter.from(
+            String.class, SimulatorSandbox.class.getPackageName() + ".shadows.SimulatorShadowService"),
+        ClassParameter.from(boolean.class, false));
     ShadowMap shadowMap = shadows.build();
     androidSandbox.replaceShadowMap(shadowMap);
     ClassHandler classHandler =

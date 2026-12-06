@@ -464,6 +464,19 @@ public final class BluetoothSim {
     return p;
   }
 
+  /** Removes the bond for [address], returning whether the device was bonded. */
+  public boolean removeBond(String address) {
+    if (address == null) return false;
+    Peripheral p = peripherals.get(address.toUpperCase());
+    if (p == null || p.device.getBondState() == BluetoothDevice.BOND_NONE) return false;
+    try {
+      bond(address, null, false);
+      return true;
+    } catch (JSONException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   private void bond(String address, JSONObject c, boolean bonded) throws JSONException {
     Peripheral p = peripheral(address, c);
     ShadowBluetoothDevice shadow = Shadow.extract(p.device);

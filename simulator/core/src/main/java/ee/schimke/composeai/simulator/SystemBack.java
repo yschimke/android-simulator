@@ -44,8 +44,8 @@ final class SystemBack {
         onBackPressed(target.owner);
         return new Protocol.Json().put("via", "system").object();
       case ACTIVITY:
-        onBackPressed(target.owner);
-        return new Protocol.Json().put("via", "Activity.onBackPressed").object();
+        target.owner.finishAfterTransition();
+        return new Protocol.Json().put("via", "Activity.finish").object();
       case CALLBACK:
         BackRoute.deliver(steps(target.callback), Build.VERSION.SDK_INT);
         return new Protocol.Json()

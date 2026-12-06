@@ -325,4 +325,117 @@ class EmulatorAudioTest {
       dir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `injectAudio paces faster-than-real-time bursts to avoid overflowing the live ring`() {
+    val dir = Files.createTempDirectory("emu-audio-pace-test").toFile()
+    val logFile = File(dir, "commands.jsonl")
+    val script = File(dir, "fake_sim.py")
+    script.writeText(
+      """
+      import json, sys, time
+
+      log_path = sys.argv[1]
+      print(json.dumps({"event": "ready"}), flush=True)
+      for raw in sys.stdin:
+          raw = raw.strip()
+          if not raw:
+              continue
+          msg = json.loads(raw)
+          msg["_ts_ms"] = int(time.monotonic() * 1000)
+          with open(log_path, "a", encoding="utf-8") as fh:
+              fh.write(json.dumps(msg) + "\n")
+          reply = {"ok": True, "result": {}}
+          if msg.get("id") is not None:
+              reply["id"] = msg["id"]
+          print(json.dumps(reply), flush=True)
+      """
+        .trimIndent(),
+    )
+    val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
+    val config =
+      VirtualDevice.Config(
+        consolePort = 5556,
+        avdName = "Audio_Pace_Phone",
+        sdk = 35,
+        formFactor = ApkFormFactor.PHONE,
+        widthPx = 1080,
+        heightPx = 2400,
+        densityDpi = 420,
+        dir = dir,
+        systemApk = dummyApk,
+      )
+    val device =
+      VirtualDevice(
+        config = config,
+        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+        onLine = {},
+        log = {},
+      )
+    // 100 ms ring headroom -> a 300 ms burst must be sliced (50 ms chunks) and paced >= 150 ms.
+    val grpc =
+      EmulatorGrpc(
+        device,
+        port = 0,
+        token = "pace-token",
+        micRingHeadroomNanos = 100_000_000L,
+      )
+    var activeChannel: io.grpc.ManagedChannel? = null
+    try {
+      device.start()
+      device.simulator(10_000)
+      grpc.start()
+      activeChannel =
+        ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
+      val asyncStub =
+        EmulatorControllerGrpc.newStub(activeChannel).withCallCredentials(bearer("pace-token"))
+      val done = CountDownLatch(1)
+      val stream =
+        asyncStub.injectAudio(
+          object : StreamObserver<Empty> {
+            override fun onNext(value: Empty) = Unit
+
+            override fun onError(t: Throwable) = done.countDown()
+
+            override fun onCompleted() = done.countDown()
+          },
+        )
+      // 4800 mono frames @ 16 kHz = 300 ms in one burst.
+      val burst = ShortArray(4800) { 500 }
+      stream.onNext(
+        AudioPacket.newBuilder()
+          .setFormat(
+            AudioFormat.newBuilder()
+              .setSamplingRate(16_000)
+              .setChannels(AudioFormat.Channels.Mono)
+              .setFormat(AudioFormat.SampleFormat.AUD_FMT_S16),
+          )
+          .setAudio(ByteString.copyFrom(pcm16(*burst)))
+          .build(),
+      )
+      stream.onCompleted()
+      assertTrue(done.await(5, TimeUnit.SECONDS))
+
+      val sampleCmds =
+        logFile
+          .readLines()
+          .filter { it.isNotBlank() }
+          .map { Json.parseToJsonElement(it) as JsonObject }
+          .filter {
+            it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" && it["samples"] != null
+          }
+      assertTrue(sampleCmds.size >= 6, "expected >=6 paced slices, got ${sampleCmds.size}")
+      val firstTs = sampleCmds.first()["_ts_ms"]!!.jsonPrimitive.content.toLong()
+      val lastTs = sampleCmds.last()["_ts_ms"]!!.jsonPrimitive.content.toLong()
+      assertTrue(
+        lastTs - firstTs >= 150L,
+        "expected burst delivery to be paced across >=150ms (was ${lastTs - firstTs}ms)",
+      )
+    } finally {
+      activeChannel?.shutdownNow()
+      grpc.close()
+      device.stop()
+      dir.deleteRecursively()
+    }
+  }
 }

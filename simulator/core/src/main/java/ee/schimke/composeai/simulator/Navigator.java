@@ -1166,10 +1166,18 @@ public final class Navigator {
     stack.addLast(top);
   }
 
+  private static volatile java.util.function.Consumer<Boolean> forceStopListener;
+  private boolean forceStopped;
+
+  /** Registers a listener notified on API 35+ force-stop ({@code true}) and next launch ({@code false}). */
+  public static void setForceStopListener(java.util.function.Consumer<Boolean> listener) {
+    forceStopListener = listener;
+  }
+
   /**
    * What {@code am force-stop} can do in one process: destroys every activity, top first, and
-   * every service. The application object, its singletons and threads stay; there is no second
-   * process to start in their place.
+   * every service. On Android 15 (API 35+), also cancels active {@code PendingIntent}s and marks
+   * app widgets disabled until the app is launched again.
    */
   JSONObject forceStop() {
     // Force-stopping clears the tasks too: nothing comes back from a kill.
@@ -1192,6 +1200,13 @@ public final class Navigator {
       destroyService(e.getKey(), e.getValue());
       stopped.put(e.getKey().getClassName());
       protocol.event("service", describe(e.getKey(), e.getValue(), "destroyed"));
+    }
+    ee.schimke.composeai.simulator.shadows.SimulatorShadowService.clearAll();
+    if (Build.VERSION.SDK_INT >= 35) {
+      ee.schimke.composeai.simulator.shadows.SimulatorShadowPendingIntent.cancelAll();
+      forceStopped = true;
+      java.util.function.Consumer<Boolean> listener = forceStopListener;
+      if (listener != null) listener.accept(true);
     }
     if (activities.length() > 0) {
       protocol.event("activity", new Protocol.Json().put("state", "empty").object());
@@ -1857,8 +1872,22 @@ public final class Navigator {
 
   private ComponentName resolveActivity(Intent intent) {
     if (intent.getComponent() != null) return intent.getComponent();
-    ResolveInfo info = ownOrFirst(app.getPackageManager().queryIntentActivities(intent, 0));
-    if (info == null) info = app.getPackageManager().resolveActivity(intent, 0);
+    boolean blockNonExported =
+        Build.VERSION.SDK_INT >= 34
+            && Permissions.targetSdk(app) >= 34
+            && intent.getPackage() == null;
+    ResolveInfo info =
+        ownOrFirst(app.getPackageManager().queryIntentActivities(intent, 0), blockNonExported);
+    if (info == null) {
+      ResolveInfo fallback = app.getPackageManager().resolveActivity(intent, 0);
+      if (fallback != null
+          && fallback.activityInfo != null
+          && (!blockNonExported
+              || fallback.activityInfo.exported
+              || !app.getPackageName().equals(fallback.activityInfo.packageName))) {
+        info = fallback;
+      }
+    }
     if (info == null || info.activityInfo == null) {
       throw new IllegalArgumentException("no activity handles " + intent);
     }
@@ -1870,13 +1899,16 @@ public final class Navigator {
    * SystemApps#standInFor} has it, rather than a code-less stand-in that happens to come first (a
    * {@code file:} video's {@code VIEW} matches the gallery's filter too). Null when none does.
    */
-  private ResolveInfo ownOrFirst(List<ResolveInfo> matches) {
+  private ResolveInfo ownOrFirst(List<ResolveInfo> matches, boolean blockNonExported) {
     ResolveInfo first = null;
     ResolveInfo real = null;
     for (ResolveInfo match : matches) {
       if (match.activityInfo == null) continue;
       String pkg = match.activityInfo.packageName;
-      if (pkg.equals(app.getPackageName())) return match;
+      if (pkg.equals(app.getPackageName())) {
+        if (blockNonExported && !match.activityInfo.exported) continue;
+        return match;
+      }
       if (first == null) first = match;
       if (real == null && !SystemApps.isSystemApp(pkg)) real = match;
     }
@@ -1886,6 +1918,11 @@ public final class Navigator {
   JSONObject describe(Entry entry, String state) {
     Activity activity = entry.activity();
     if ("resumed".equals(state) && entry.isApps()) {
+      if (forceStopped) {
+        forceStopped = false;
+        java.util.function.Consumer<Boolean> listener = forceStopListener;
+        if (listener != null) listener.accept(false);
+      }
       ee.schimke.composeai.simulator.inspect.NavigationInspector.recordActivity(
           activity.getClass().getName());
     }
@@ -2378,6 +2415,8 @@ public final class Navigator {
                       + " (ForegroundServiceDidNotStartInTimeException)")
               .object());
     }
+    ee.schimke.composeai.simulator.shadows.SimulatorShadowService.checkTimeouts(
+        android.os.SystemClock.elapsedRealtime());
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -2458,6 +2497,10 @@ public final class Navigator {
       delivered.put(
           new Protocol.Json().put("receiver", receiver.name).put("declared", "manifest").object());
     }
+    boolean bootCompleted = Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction());
+    if (bootCompleted) {
+      ee.schimke.composeai.simulator.shadows.SimulatorShadowService.enterBootCompleted();
+    }
     delivering.set(Boolean.TRUE);
     try {
       if (resultCode == null) {
@@ -2465,8 +2508,14 @@ public final class Navigator {
       } else {
         app.sendOrderedBroadcast(intent, null, null, null, resultCode, null, null);
       }
+      if (bootCompleted) {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+      }
     } finally {
       delivering.remove();
+      if (bootCompleted) {
+        ee.schimke.composeai.simulator.shadows.SimulatorShadowService.exitBootCompleted();
+      }
       // Robolectric collects the matching receivers when the broadcast is sent and delivers on the
       // main looper, so the one-shot registrations can go now.
       for (BroadcastReceiver instance : oneShot) {

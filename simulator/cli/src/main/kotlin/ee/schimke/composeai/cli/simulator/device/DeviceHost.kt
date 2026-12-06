@@ -46,6 +46,9 @@ internal class DeviceHost(
             avdDir.absolutePath,
             { discovery.get()?.absolutePath },
             onPostureChanged = { posture -> grpcRef.get()?.notifyPosture(posture) },
+            onHingeAngleChanged = { posture, angle ->
+              grpcRef.get()?.notifyPosture(posture, hingeAngle = angle)
+            },
           )
           .start()
       } catch (e: Exception) {

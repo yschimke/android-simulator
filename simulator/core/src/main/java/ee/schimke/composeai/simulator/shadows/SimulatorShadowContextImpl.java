@@ -136,6 +136,85 @@ public class SimulatorShadowContextImpl extends ShadowContextImpl {
   }
 
   /**
+   * Android 14 (API 34+): dynamic receivers registered by apps targeting API 34+ must specify
+   * {@code RECEIVER_EXPORTED} or {@code RECEIVER_NOT_EXPORTED} unless the receiver is null (sticky
+   * lookup) or the filter listens exclusively to protected system broadcasts. Specifying both flags
+   * is always an {@link IllegalArgumentException} on API 33+.
+   */
+  @Implementation
+  @Override
+  protected android.content.Intent registerReceiver(
+      android.content.BroadcastReceiver receiver, android.content.IntentFilter filter) {
+    validateReceiverFlags(receiver, filter, 0);
+    return super.registerReceiver(receiver, filter);
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.O)
+  @Override
+  protected android.content.Intent registerReceiver(
+      android.content.BroadcastReceiver receiver, android.content.IntentFilter filter, int flags) {
+    validateReceiverFlags(receiver, filter, flags);
+    return super.registerReceiver(receiver, filter, flags);
+  }
+
+  @Implementation
+  @Override
+  protected android.content.Intent registerReceiver(
+      android.content.BroadcastReceiver receiver,
+      android.content.IntentFilter filter,
+      String broadcastPermission,
+      android.os.Handler scheduler) {
+    validateReceiverFlags(receiver, filter, 0);
+    return super.registerReceiver(receiver, filter, broadcastPermission, scheduler);
+  }
+
+  @Implementation(minSdk = Build.VERSION_CODES.O)
+  @Override
+  protected android.content.Intent registerReceiver(
+      android.content.BroadcastReceiver receiver,
+      android.content.IntentFilter filter,
+      String broadcastPermission,
+      android.os.Handler scheduler,
+      int flags) {
+    validateReceiverFlags(receiver, filter, flags);
+    return super.registerReceiver(receiver, filter, broadcastPermission, scheduler, flags);
+  }
+
+  static void validateReceiverFlags(
+      android.content.BroadcastReceiver receiver, android.content.IntentFilter filter, int flags) {
+    if (Build.VERSION.SDK_INT < 33) return;
+    boolean exported = (flags & Context.RECEIVER_EXPORTED) != 0;
+    boolean notExported = (flags & Context.RECEIVER_NOT_EXPORTED) != 0;
+    if (exported && notExported) {
+      throw new IllegalArgumentException(
+          "Cannot specify both RECEIVER_EXPORTED and RECEIVER_NOT_EXPORTED");
+    }
+    if (Build.VERSION.SDK_INT < 34 || receiver == null || exported || notExported) return;
+    android.app.Application app = RuntimeEnvironment.getApplication();
+    if (app == null || ee.schimke.composeai.simulator.Permissions.targetSdk(app) < 34) return;
+    if (isOnlySystemBroadcasts(filter)) return;
+    throw new SecurityException(
+        app.getPackageName()
+            + ": One of RECEIVER_EXPORTED or RECEIVER_NOT_EXPORTED should be specified when a"
+            + " receiver isn't being registered exclusively for system broadcasts");
+  }
+
+  /** Whether [filter] has at least one action and every action is a protected system broadcast. */
+  static boolean isOnlySystemBroadcasts(android.content.IntentFilter filter) {
+    if (filter == null) return false;
+    int count = filter.countActions();
+    if (count == 0) return false;
+    for (int i = 0; i < count; i++) {
+      String action = filter.getAction(i);
+      if (action == null
+          || !(action.startsWith("android.") || action.startsWith("com.android.internal."))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
    * The app's explicit broadcast also reaches its manifest receivers, which Robolectric does not
    * register for an APK: see {@link Navigator#appSentBroadcast}.
    */

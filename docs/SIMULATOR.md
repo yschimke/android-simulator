@@ -718,26 +718,38 @@ default and opens its VR activity under `--form-factor quest`. Meta Spatial SDK 
 cannot start under Robolectric.
 
 **Car.** An Android Automotive OS app with activities of its own runs as any app does, on the car
-display in the `car` UI mode, with `android.hardware.type.automotive` reported. A Car App Library
-app (Android Auto, or AAOS templates) has no activity to start: the simulator is its templates host
-(`:simulator-car`'s `CarHostActivity`, started in place of a launcher). It binds the app's
-`CarAppService` and speaks the library's host AIDL in process — the handshake at the app's latest
-car API level, `onAppCreate` / start / resume, then the `app` manager's template — with the app's
-own car-app classes, reflectively, so any library version works. It draws `ListTemplate` (single or
-sectioned), `GridTemplate`, `PaneTemplate`, `MessageTemplate` and `LongMessageTemplate` as plain
-views: the header (its back or app-icon action, title and end actions), the action strip, rows
-with their texts and toggles, grid items, and actions. A tap sends the item's click (a toggle's
-checked change, or a selectable list's selection of its row) to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's
-`invalidate()` and screen-stack changes draw the new template. `CarToast` shows as a toast.
-`samples/car` is a small app to try it on.
+display in the `car` UI mode, with `android.hardware.type.automotive`,
+`android.software.car.templates_host`, a `car_service` (`android.car.ICar` / `ICarProperty` /
+`ICarUxRestrictionsManager`) binder, and `content://androidx.car.app.connection` (`CarConnection`)
+reporting `CONNECTION_TYPE_NATIVE`. A projected Android Auto phone app launched with
+`--form-factor car` reports `android.software.car.templates_host` and `CONNECTION_TYPE_PROJECTION`
+without `android.hardware.type.automotive`, so apps and `CarHardwareManager` take their projected
+Android Auto path rather than looking for `app-automotive`.
+
+A Car App Library app (Android Auto, or AAOS templates) has no activity to start: the simulator is
+its templates host (`:simulator-car`'s `CarHostActivity`, started in place of a launcher). It binds
+the app's `CarAppService` and speaks the library's host AIDL in process — the handshake at the
+app's latest car API level, `onAppCreate` / start / resume, `IAppHost`, `IConstraintHost`
+(`ConstraintManager`), `INavigationHost` (`NavigationManager`), and `ICarHardwareHost`, then the
+`app` manager's template — with the app's own car-app classes, reflectively, so any library version
+works. It draws `ListTemplate` (single or sectioned), `GridTemplate`, `PaneTemplate`,
+`MessageTemplate`, `LongMessageTemplate`, `PlaceListMapTemplate`, `TabTemplate`, `SearchTemplate`,
+`SignInTemplate`, `SectionedItemTemplate`, `MapWithContentTemplate`, and `NavigationTemplate` as
+plain views: the header (its back or app-icon action, title and end actions), the action strip,
+tabs, search/sign-in inputs, rows with their texts (`DistanceSpan` and `DurationSpan` expanded),
+secondary actions and toggles, grid items, and actions. A tap sends the item's click (a toggle's
+checked change, a tab selection, search/input submit, or a selectable list's selection of its row)
+to the app, `back` is the host's back (`IAppManager.onBackPressed`), and the app's `invalidate()`
+and screen-stack changes draw the new template. `CarToast` shows as a toast. `samples/car` is a
+small app to try it on.
 
 A `PlaceListMapTemplate` draws a map above its list: the anchor and each row's `Place`, plotted
 on a Web-Mercator map fitted to them and labelled with the place's marker label (else the row's
 number), over a plain grid or, with `--map-tiles osm`, OpenStreetMap's tiles
 ([Map tiles](#map-tiles)); its description (`map: anchor (…); 1 <title> (lat, lng); …`)
 is what `hierarchy` and `find` read. As a car's host does, it shows the first 6 rows and places,
-the place list's content limit an app reads from `ConstraintManager` (the car library's default:
-the simulator's host does not answer it), and says on stderr how many it left out. `CarContext.startCarApp` is answered as a car's host answers
+matching the limits `IConstraintHost` reports to `ConstraintManager`, and says on stderr how many
+it left out. `CarContext.startCarApp` is answered as a car's host answers
 it: an intent for the app's own car app goes to its session's `onNewIntent`; `ACTION_NAVIGATE` (a
 `geo:` URI) opens the car's navigation app and `ACTION_DIAL` / `ACTION_CALL` (a `tel:` URI) its
 phone app, which the simulator shows as a host screen ("Navigating to …", "Calling …") that back or
@@ -745,18 +757,17 @@ its end action leaves; anything else starts as an activity. Each is a `car` even
 "startCarApp"`, with what `handled` it (`newIntent`, `navigation`, `phone`, `activity`), the
 `action` and the `data`.
 
-Not simulated for a car: icons and images (`CarIcon`), colours and spans, which draw as text or not
-at all; the navigation and map templates' surfaces (`setSurfaceCallback`); `TabTemplate`,
-`SearchTemplate`, `SignInTemplate` and other templates, which show their class name and whatever
-list or actions they have; alerts, the microphone and location from the host; the car hardware
-manager (`CarHardwareManager`: speed, fuel, sensors); and media apps (`MediaBrowserService`, which
-Android Auto draws itself). Host validation is the simulator's: it replaces the app's
-`HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists Android Auto's and
-AAOS's signed hosts runs unchanged. The app's template is read from its `ScreenManager` rather than
-through the library's serialization, which Robolectric's `__robo_data__` field on a `CarSpan`
-(`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also has a `CarAppService`
-runs its phone UI by default;
-`--form-factor car` shows its car screen instead.
+Not simulated for a car: icons and images (`CarIcon`), colour spans (`ForegroundCarColorSpan`), the
+navigation and map templates' surfaces (`setSurfaceCallback`), alerts, the microphone and location
+from the host, live vehicle telemetry values from `CarHardwareManager` (the manager initializes
+cleanly on both AAOS and projected Android Auto with empty property lists), and media apps
+(`MediaBrowserService`, which Android Auto draws itself). Host validation is the simulator's: it
+replaces the app's `HostValidator` with `ALLOW_ALL_HOSTS_VALIDATOR`, so an app that allow-lists
+Android Auto's and AAOS's signed hosts runs unchanged. The app's template is read from its
+`ScreenManager` rather than through the library's serialization, which Robolectric's `__robo_data__`
+field on a `CarSpan` (`DistanceSpan`, `ForegroundCarColorSpan`) would fail. A phone app that also
+has a `CarAppService` runs its phone UI by default; `--form-factor car` shows its car screen
+instead.
 
 ## The control channel
 
@@ -832,7 +843,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `rotary` | `delta`? (-1), `count`? (1), `intervalMs`? (20) | turns a watch's crown: rotary-encoder `ACTION_SCROLL`s to the focused view; negative scrolls down. The scroll animates: `wait` a second or two before a `screenshot` |
 | `touchpad` | `gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`? | a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors)) |
 | `key` | `key` (`"BACK"`, `"ENTER"`, a code, or an array of them), `longPress`? | key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode) |
-| `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.onBackPressed` or `system` |
+| `back` | `display`? | Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.finish` or `system` |
 | `text` | `text`, `replace`? | types into the focused field; with `replace: true` what the field held goes first: a `TextView` is emptied, any other field (a Compose text field, the device browser's page) is sent select-all and delete as a hardware keyboard's Ctrl+A and Delete, a frame apart so a field whose state the app holds takes the selection first (`cleared`: `editable` or `keys`) |
 | `split` | `package`, or `action: "off"` | of [several apps on a device](#split-screen): this app and the one `package` names share the screen, this one first; `off` gives this one the whole screen again. Returns this app's `split` and `display` |
 | `foreground` | `package`? | of [several apps on a device](#switching-between-them): this app, or the one `package` names, comes on the device's screen and the one there goes to the background; returns the `package` and `onScreen` |

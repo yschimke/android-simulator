@@ -18,8 +18,13 @@ public final class AppFocus {
   private AppFocus() {}
 
   /** This app came on screen, or went to the background. */
-  static void set(boolean onScreen) {
+  public static void set(boolean onScreen) {
     foreground = onScreen;
+  }
+
+  /** Whether this app is currently in the foreground (on screen in its main process). */
+  public static boolean isForeground() {
+    return foreground && AppProcesses.isMain();
   }
 
   /** Runs [read] as the system, which the clipboard's restrictions do not apply to. */
