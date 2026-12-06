@@ -1244,12 +1244,21 @@ internal class EmulatorGrpc(
         }
     }
 
-    override fun injectAudio(response: StreamObserver<Empty>): StreamObserver<AudioPacket> =
-      object : StreamObserver<AudioPacket> {
+    override fun injectAudio(response: StreamObserver<Empty>): StreamObserver<AudioPacket> {
+      val callContext = io.grpc.Context.current()
+      val callObserver = response as? ServerCallStreamObserver<Empty>
+      val cancelLatch = CountDownLatch(1)
+      val cancelListener = io.grpc.Context.CancellationListener { cancelLatch.countDown() }
+      callContext.addListener(cancelListener, java.util.concurrent.Executor { it.run() })
+      if (callContext.isCancelled) cancelLatch.countDown()
+      fun isCancelled(): Boolean = callContext.isCancelled || callObserver?.isCancelled == true
+
+      return object : StreamObserver<AudioPacket> {
         private var injectedAny = false
         private var queuedUntilNanos = 0L
 
         override fun onNext(value: AudioPacket) {
+          if (isCancelled() || device.exit.isDone) return
           val raw = value.audio.toByteArray()
           if (raw.isEmpty()) return
           val fmt = value.format
@@ -1259,14 +1268,13 @@ internal class EmulatorGrpc(
           val channels = if (fmt.channels == AudioFormat.Channels.Stereo) 2 else 1
           val pcm16Mono = EmulatorAudio.formatToPcm16Mono(raw, channels, fmt.format)
           if (pcm16Mono.isEmpty()) return
-          injectedAny = true
           runCatching {
             val headroom = micRingHeadroomNanos.coerceIn(1_000_000L, MAX_MIC_DRAIN_NANOS)
             val maxChunkFrames =
               maxOf(1, minOf(rate, ((headroom / 2L) * rate.toLong() / 1_000_000_000L).toInt()))
             val maxChunkBytes = maxChunkFrames * 2
             var offset = 0
-            while (offset < pcm16Mono.size && !device.exit.isDone) {
+            while (offset < pcm16Mono.size && !device.exit.isDone && !isCancelled()) {
               val end = minOf(offset + maxChunkBytes, pcm16Mono.size)
               val slice =
                 if (offset == 0 && end == pcm16Mono.size) pcm16Mono
@@ -1277,9 +1285,12 @@ internal class EmulatorGrpc(
               val nowBefore = System.nanoTime()
               val paceDeadline = maxOf(queuedUntilNanos, nowBefore) + durationNanos - headroom
               if (paceDeadline > nowBefore) {
-                drainUntil(paceDeadline)
-                if (device.exit.isDone || Thread.currentThread().isInterrupted) break
+                drainUntil(paceDeadline, cancelLatch, ::isCancelled)
+                if (device.exit.isDone || isCancelled() || Thread.currentThread().isInterrupted) {
+                  break
+                }
               }
+              injectedAny = true
               sendMicrophoneSamples(slice, rate)
               val nowAfter = System.nanoTime()
               queuedUntilNanos =
@@ -1292,18 +1303,23 @@ internal class EmulatorGrpc(
         }
 
         override fun onError(t: Throwable) {
+          callContext.removeListener(cancelListener)
           if (injectedAny) endLiveMicrophone()
         }
 
         override fun onCompleted() {
+          callContext.removeListener(cancelListener)
           if (injectedAny) {
-            drainUntil(queuedUntilNanos)
+            if (!isCancelled()) drainUntil(queuedUntilNanos, cancelLatch, ::isCancelled)
             endLiveMicrophone()
           }
-          response.onNext(Empty.getDefaultInstance())
-          response.onCompleted()
+          if (!isCancelled()) {
+            response.onNext(Empty.getDefaultInstance())
+            response.onCompleted()
+          }
         }
       }
+    }
 
     override fun getMicrophoneState(request: Empty, response: StreamObserver<MicrophoneState>) =
       answer(response) {
@@ -2048,12 +2064,23 @@ internal class EmulatorGrpc(
     }
   }
 
-  private fun drainUntil(deadlineNanos: Long) {
-    while (!device.exit.isDone) {
-      val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
-      if (remainingMs <= 0L) return
+  private fun drainUntil(
+    deadlineNanos: Long,
+    cancelLatch: CountDownLatch,
+    isCancelled: () -> Boolean,
+  ) {
+    while (!device.exit.isDone && !isCancelled()) {
+      val remainingNanos = deadlineNanos - System.nanoTime()
+      if (remainingNanos <= 0L) return
       try {
-        Thread.sleep(minOf(remainingMs, 50L))
+        if (
+          cancelLatch.await(
+            minOf(remainingNanos, 50_000_000L),
+            java.util.concurrent.TimeUnit.NANOSECONDS,
+          )
+        ) {
+          return
+        }
       } catch (_: InterruptedException) {
         Thread.currentThread().interrupt()
         return

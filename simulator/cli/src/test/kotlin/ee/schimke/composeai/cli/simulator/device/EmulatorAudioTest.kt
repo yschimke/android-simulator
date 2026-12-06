@@ -438,4 +438,140 @@ class EmulatorAudioTest {
       dir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `injectAudio stops paced delivery promptly when the client cancels the RPC`() {
+    val dir = Files.createTempDirectory("emu-audio-cancel-test").toFile()
+    val logFile = File(dir, "commands.jsonl")
+    val script = File(dir, "fake_sim.py")
+    script.writeText(
+      """
+      import json, sys, time
+
+      log_path = sys.argv[1]
+      print(json.dumps({"event": "ready"}), flush=True)
+      for raw in sys.stdin:
+          raw = raw.strip()
+          if not raw:
+              continue
+          msg = json.loads(raw)
+          msg["_ts_ms"] = int(time.monotonic() * 1000)
+          with open(log_path, "a", encoding="utf-8") as fh:
+              fh.write(json.dumps(msg) + "\n")
+          reply = {"ok": True, "result": {}}
+          if msg.get("id") is not None:
+              reply["id"] = msg["id"]
+          print(json.dumps(reply), flush=True)
+      """
+        .trimIndent(),
+    )
+    val dummyApk = File(dir, "system.apk").apply { writeBytes(ByteArray(0)) }
+    val config =
+      VirtualDevice.Config(
+        consolePort = 5558,
+        avdName = "Audio_Cancel_Phone",
+        sdk = 35,
+        formFactor = ApkFormFactor.PHONE,
+        widthPx = 1080,
+        heightPx = 2400,
+        densityDpi = 420,
+        dir = dir,
+        systemApk = dummyApk,
+      )
+    val device =
+      VirtualDevice(
+        config = config,
+        simulatorCommand = { listOf("python3", "-u", script.absolutePath, logFile.absolutePath) },
+        onLine = {},
+        log = {},
+      )
+    val grpc =
+      EmulatorGrpc(
+        device,
+        port = 0,
+        token = "cancel-token",
+        micRingHeadroomNanos = 100_000_000L,
+      )
+    var activeChannel: io.grpc.ManagedChannel? = null
+    try {
+      device.start()
+      device.simulator(10_000)
+      grpc.start()
+      activeChannel =
+        ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
+      val asyncStub =
+        EmulatorControllerGrpc.newStub(activeChannel).withCallCredentials(bearer("cancel-token"))
+      var requestStream: ClientCallStreamObserver<AudioPacket>? = null
+      val done = CountDownLatch(1)
+      val stream =
+        asyncStub.injectAudio(
+          object : ClientResponseObserver<AudioPacket, Empty> {
+            override fun beforeStart(stream: ClientCallStreamObserver<AudioPacket>) {
+              requestStream = stream
+            }
+
+            override fun onNext(value: Empty) = Unit
+
+            override fun onError(t: Throwable) = done.countDown()
+
+            override fun onCompleted() = done.countDown()
+          },
+        )
+      // 80,000 mono frames @ 16 kHz = 5 seconds of audio (100 paced 50 ms slices).
+      val fiveSecondBurst = ShortArray(80_000) { 400 }
+      stream.onNext(
+        AudioPacket.newBuilder()
+          .setFormat(
+            AudioFormat.newBuilder()
+              .setSamplingRate(16_000)
+              .setChannels(AudioFormat.Channels.Mono)
+              .setFormat(AudioFormat.SampleFormat.AUD_FMT_S16),
+          )
+          .setAudio(ByteString.copyFrom(pcm16(*fiveSecondBurst)))
+          .build(),
+      )
+      // Wait until at least one microphone slice reaches the simulator, then cancel the RPC.
+      fun readMicEvents(): List<JsonObject> =
+        if (!logFile.exists()) emptyList()
+        else
+          logFile
+            .readLines()
+            .filter { it.isNotBlank() }
+            .mapNotNull { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            .filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" }
+
+      val firstSliceDeadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < firstSliceDeadline) {
+        if (readMicEvents().any { it["samples"] != null }) break
+        Thread.sleep(15)
+      }
+      val cancelMs = System.currentTimeMillis()
+      requestStream!!.cancel("client cancelled", null)
+      assertTrue(done.await(5, TimeUnit.SECONDS))
+
+      // Wait until onError finishes endLiveMicrophone() (`live=false`).
+      val endDeadline = System.currentTimeMillis() + 3_000
+      while (System.currentTimeMillis() < endDeadline) {
+        if (readMicEvents().any { it["live"]?.jsonPrimitive?.booleanOrNull == false }) break
+        Thread.sleep(20)
+      }
+      val cancelElapsedMs = System.currentTimeMillis() - cancelMs
+      assertTrue(
+        cancelElapsedMs < 1_500L,
+        "expected cancelled injectAudio to stop promptly after cancel (took ${cancelElapsedMs}ms)",
+      )
+      val events = readMicEvents()
+      val sampleCount = events.count { it["samples"] != null }
+      assertTrue(
+        sampleCount in 1..25,
+        "expected partial delivery stopped promptly on cancel, got $sampleCount slices",
+      )
+      assertEquals(false, events.last()["live"]?.jsonPrimitive?.booleanOrNull)
+    } finally {
+      activeChannel?.shutdownNow()
+      grpc.close()
+      device.stop()
+      dir.deleteRecursively()
+    }
+  }
 }
