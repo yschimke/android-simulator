@@ -12,8 +12,16 @@ import kotlinx.serialization.json.jsonObject
  *     Main <out> <prefix> <frame.json>…
  */
 fun main(args: Array<String>) {
-  require(args.size >= 3) { "usage: <out> <prefix> <frame.json>…" }
+  require(args.size >= 3) { "usage: <out> <prefix>|--embed <frame.json>…" }
   val out = File(args[0]).apply { mkdirs() }
+  if (args[1] == "--embed") {
+    // Each frame on its own, every image it draws in it: documents that stand alone.
+    args.drop(2).forEachIndexed { n, path ->
+      val frame = Json.parseToJsonElement(File(path).readText()).jsonObject
+      File(out, "$n.rc").writeBytes(DisplayListImages.embedded(frame))
+    }
+    return
+  }
   val imagesDir = File(out, "images").apply { mkdirs() }
   val images = DisplayListImages(args[1])
   val rc = DisplayListRc(images::image)

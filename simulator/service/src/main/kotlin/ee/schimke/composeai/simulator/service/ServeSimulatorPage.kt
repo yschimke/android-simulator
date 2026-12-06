@@ -99,6 +99,7 @@ internal fun simulatorViewerBody(
         </span>
         <span id="sim-capture-menu" class="menu" role="menu" aria-label="Capture" hidden>
           <button id="sim-copy-shot" type="button" role="menuitem">Copy screenshot</button>
+          <button id="sim-save-rc" type="button" role="menuitem" title="Save each screen as a Remote Compose document, its images in it (experimental)">Save as Remote Compose</button>
           <button id="sim-record" type="button" role="menuitem" aria-pressed="false" title="Record the screen as a video">Record video</button>
           <button id="sim-record-scenario" type="button" role="menuitem" aria-pressed="false" title="Record inputs as a scenario YAML">Record scenario</button>
         </span>

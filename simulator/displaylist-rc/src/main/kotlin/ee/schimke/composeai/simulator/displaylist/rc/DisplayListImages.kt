@@ -8,8 +8,11 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** An image a document draws: where the player fetches it, and its size in pixels. */
-data class RcImage(val url: String, val width: Int, val height: Int)
+/**
+ * An image a document draws: where the player fetches it, and its size in pixels. With [png], the
+ * document carries the image itself rather than its URL.
+ */
+class RcImage(val url: String, val width: Int, val height: Int, val png: ByteArray? = null)
 
 /**
  * A display's images, as its displaylist/1 frames send them: each frame's new images by id (a frame
@@ -92,6 +95,24 @@ class DisplayListImages(private val prefix: String, private val orphans: Int = 6
   }
 
   companion object {
+    /**
+     * [frame], one with every image it draws in it (`displayList` with `whole`), as a document that
+     * carries them too: a capture that draws without the service.
+     */
+    fun embedded(frame: JsonObject): ByteArray {
+      val images =
+        frame["images"]?.jsonObject.orEmpty().mapValues { (_, value) ->
+          val image = value.jsonObject
+          RcImage(
+            "",
+            image["width"]?.jsonPrimitive?.int ?: 0,
+            image["height"]?.jsonPrimitive?.int ?: 0,
+            Base64.getDecoder().decode(image.getValue("png").jsonPrimitive.content),
+          )
+        }
+      return DisplayListRc { images[it] }.document(frame)
+    }
+
     fun sha256(bytes: ByteArray): String =
       MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
   }

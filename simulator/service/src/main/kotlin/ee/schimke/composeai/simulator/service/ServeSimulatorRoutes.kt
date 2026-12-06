@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import ee.schimke.composeai.simulator.launch.AppSimulatorLauncher
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -1501,6 +1502,9 @@ internal fun Route.installSimulatorRoutes(
       )
     }
     sessions.touch(session)
+    // whole: a capture to keep, its images in it, drawn without the service; the live display's
+    // images (and its stream) are left as they were.
+    val whole = call.request.queryParameters["whole"] == "true"
     val display =
       session.remoteDisplays.computeIfAbsent(device) {
         SimulatorRemoteDisplay(SimulatorRemoteDisplay.imagePrefix(session, device))
@@ -1508,6 +1512,18 @@ internal fun Route.installSimulatorRoutes(
     val document =
       withContext(Dispatchers.IO) {
         runCatching {
+          if (whole) {
+            val command =
+              JsonObject(
+                mapOf("cmd" to JsonPrimitive("displayList"), "whole" to JsonPrimitive(true)),
+              )
+            val frame =
+              sessions.command(
+                session,
+                SimulatorControlPolicy.Decision.Allowed("displayList", device, command),
+              ) as? JsonObject
+            return@runCatching frame?.let(DisplayListImages::embedded)
+          }
           display.document { reset ->
             val command =
               JsonObject(
@@ -1527,6 +1543,12 @@ internal fun Route.installSimulatorRoutes(
           "the simulator returned no display list",
         )
     call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+    if (whole) {
+      call.response.headers.append(
+        HttpHeaders.ContentDisposition,
+        "attachment; filename=\"${device.id}.rc\"",
+      )
+    }
     call.respondBytes(document, ContentType.Application.OctetStream)
   }
   get("$SIMULATOR_API/sessions/{sessionId}/displayList/{device}/{token}/{image}") {

@@ -140,6 +140,7 @@ class Commands:
         path: Any = None,
         display: Any = None,
         reset: Any = None,
+        whole: Any = None,
         device: str | None = None,
         timeout: float = 120,
         check: bool = True,
@@ -148,7 +149,8 @@ class Commands:
         """`displayList`: the frame as drawing operations (`displaylist/1`), a frontend redraws at its
         own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A
         display's images are sent once; `reset` sends them all again. A frame's `stream` and `seq`
-        number a display's frames: a gap is a frame another reader took
+        number a display's frames: a gap is a frame another reader took. `whole` is a frame of its
+        own, every image in it, leaving the display's images as they were
         """
         return self._send(
             "displayList",
@@ -156,6 +158,7 @@ class Commands:
                 "path": path,
                 "display": display,
                 "reset": reset,
+                "whole": whole,
             },
             device,
             timeout,

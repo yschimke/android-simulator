@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator.service
 
+import ee.schimke.composeai.simulator.displaylist.rc.DisplayListImages
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -211,6 +212,22 @@ class SimulatorE2ETest {
           assertTrue(first != null && steady != null, "${device.id} gave no document")
           File(dir, "frame-${mode.id}-${device.id}.rc").writeBytes(steady)
           r["${device.id}RcBytes"] = listOf(first.size, steady.size)
+          // A capture to keep: every image in it, the live display's stream left as it was.
+          val whole =
+            pool.command(
+              s,
+              SimulatorControlPolicy.Decision.Allowed(
+                "displayList",
+                device,
+                JsonObject(
+                  mapOf("cmd" to JsonPrimitive("displayList"), "whole" to JsonPrimitive(true)),
+                ),
+              ),
+            ) as JsonObject
+          val capture = DisplayListImages.embedded(whole)
+          File(dir, "screen-${mode.id}-${device.id}.rc").writeBytes(capture)
+          r["${device.id}RcWholeBytes"] = capture.size
+          assertTrue(document() != null, "${device.id}: the live display goes on after a capture")
         }
         // Live cost, as the pool measures it, with a viewer attached so it stays live.
         pool.attach(s)

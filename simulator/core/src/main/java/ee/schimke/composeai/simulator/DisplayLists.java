@@ -241,12 +241,24 @@ public final class DisplayLists {
    * image is sent again (a frontend that lost what it had).
    */
   public static JSONObject recordDisplay(int id, boolean reset) throws Exception {
+    return recordDisplay(id, reset, false);
+  }
+
+  /**
+   * Display [id]'s frame. With [whole], a frame of its own: every image in it, and the display's
+   * images, as its frontend has them, left as they were (a capture to keep, not the next frame).
+   */
+  public static JSONObject recordDisplay(int id, boolean reset, boolean whole) throws Exception {
     Images images;
-    synchronized (displays) {
-      images = reset ? null : displays.get(id);
-      if (images == null) {
-        images = new Images();
-        displays.put(id, images);
+    if (whole) {
+      images = new Images();
+    } else {
+      synchronized (displays) {
+        images = reset ? null : displays.get(id);
+        if (images == null) {
+          images = new Images();
+          displays.put(id, images);
+        }
       }
     }
     Display display =

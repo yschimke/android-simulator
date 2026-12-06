@@ -195,7 +195,9 @@ An app's config may name where its APKs come from, instead of an upload:
   Compose document, its images URLs under `…/displayList/{device}/{token}/{sha-256}.png`. The
   viewer page with `?render=rc` draws each device's own screen from these documents with the Remote
   Compose player, rather than showing the frames' pictures
-  ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)).
+  ([design](design/SIMULATOR_DISPLAY_LISTS.md#experimental-remote-compose)). With `&whole=true`,
+  a capture to keep (`<device>.rc`): its images are in the document, so it draws without the
+  service. The capture menu's **Save as Remote Compose** saves one for each screen.
 
 In place of `mode`, a start may name each device with its display and API level, and whether it
 starts now:

@@ -1973,6 +1973,7 @@
   $('sim-record').onclick = () => { closeMenus(); recorder ? stopRecording() : startRecording(); };
   $('sim-rec-indicator').onclick = stopRecording;
   $('sim-copy-shot').onclick = () => { closeMenus(); copyScreenshot(); };
+  $('sim-save-rc').onclick = () => saveRc();
   if ($('sim-record-scenario')) $('sim-record-scenario').onclick = () => { closeMenus(); toggleScenarioRecording(); };
 
   // The embedding page's API: start, stop and commands, from the parent window alone, and only
@@ -2147,7 +2148,8 @@
     const st = disp.get(device) || {};
     const acts = actionsOf(device).filter((a) => !a.rail);
     const items = [{ head: NAMES[device] || device }];
-    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) });
+    items.push({ label: 'Save screenshot', run: () => screenshot(device) }, { label: 'Copy screenshot', run: () => copyScreenshot(device) },
+      { label: 'Save as Remote Compose', run: () => saveRc(device) });
     if (acts.length) { items.push({ sep: true }); acts.forEach((a) => items.push({ label: a.label, hint: a.keys, run: () => a.run(device) })); }
     const theme = themeItem(device);
     if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
@@ -2193,6 +2195,25 @@
       if (text) { fire('text', Object.assign({ text: text.slice(0, 2000) }, at || {}), device); nudge(); } else toast('Your clipboard has no text.');
     } catch (_) { toast('The browser did not let the page read your clipboard.'); }
   }
+  // A device's screen as a Remote Compose document (experimental): its drawing operations, with
+  // their images in it, which a Remote Compose player draws at any size. The server writes it from
+  // the device's display list (`displayList.rc?whole=true`).
+  async function saveRc(device) {
+    closeMenus();
+    if (!session) return;
+    const when = stamp();
+    for (const s of screens.values()) {
+      if (typeof device === 'string' && s.device !== device) continue;
+      try {
+        const r = await fetch(session.statusPath + '/displayList.rc?whole=true&device=' + encodeURIComponent(s.device), {
+          headers: { 'X-Simulator-Session-Secret': session.secret }, credentials: 'same-origin', cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        saveBlob(await r.blob(), fileStem() + (screens.size > 1 ? (s.fileKey || s.device) + '-' : '') + when + '.rc');
+      } catch (e) { toast('Could not save as Remote Compose: ' + ((e && e.message) || e)); return; }
+    }
+    log('Remote Compose saved');
+  }
+
   async function copyScreenshot(device) {
     const list = Array.from(screens.values()).filter((s) => (!device || s.device === device) && s.canvas && s.drawnSeq);
     if (!list.length || typeof ClipboardItem !== 'function' || !navigator.clipboard || !navigator.clipboard.write) { toast('This browser cannot copy an image; save it instead.'); return; }
@@ -2525,6 +2546,7 @@
       { group: 'Session', label: 'Keyboard shortcuts', keys: 'Mod+Slash', run: openKeys, always: true },
       on && { group: 'Capture', label: 'Save screenshot', keys: 'Alt+KeyS', run: () => screenshot() },
       on && { group: 'Capture', label: 'Copy screenshot', keys: 'Alt+KeyC', run: () => copyScreenshot() },
+      on && { group: 'Capture', label: 'Save as Remote Compose', run: () => saveRc() },
       on && { group: 'Capture', label: recorder ? 'Stop recording video' : 'Record video', keys: 'Alt+KeyV', run: () => (recorder ? stopRecording() : startRecording()) },
       on && $('sim-record-scenario') && { group: 'Capture', label: scenarioRecording ? 'Stop recording scenario' : 'Record scenario', run: toggleScenarioRecording },
       on && { group: 'View', label: $('sim-side').hidden ? 'Show tools panel' : 'Hide tools panel', keys: 'Alt+KeyB', run: () => setSideClosed(!$('sim-side').hidden) },

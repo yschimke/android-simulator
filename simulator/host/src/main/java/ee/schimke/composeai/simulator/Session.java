@@ -1112,7 +1112,8 @@ public final class Session {
           // The frame as drawing operations (displaylist/1) rather than pixels; images are sent
           // once per display until a frame asks for a reset.
           JSONObject frame =
-              DisplayLists.recordDisplay(displays.target(c), c.optBoolean("reset", false));
+              DisplayLists.recordDisplay(
+                  displays.target(c), c.optBoolean("reset", false), c.optBoolean("whole", false));
           if (c.has("path")) {
             File file = outputFile(c);
             file.getAbsoluteFile().getParentFile().mkdirs();

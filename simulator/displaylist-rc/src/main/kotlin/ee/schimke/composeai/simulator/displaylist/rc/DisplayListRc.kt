@@ -38,7 +38,8 @@ import kotlinx.serialization.json.long
  *   from a layer where its draws overlap.
  * - A gradient's colors are blended as Android blends them (premultiplied) in steps, as
  *   `displaylist.js` does, and a sweep's start angle turns its stops.
- * - Images are named by [images], as URLs: a document refers to them, never carries them.
+ * - Images are named by [images], as URLs: a document refers to them rather than carrying them,
+ *   unless [images] gives an image's PNG ([embedded]: a capture that stands alone).
  *
  * Not drawn as on Android: text decorations (underline, strike-through, fake bold), letter spacing,
  * and anything the player itself lacks (the TypeScript player ignores a path's fill rule and a
@@ -49,10 +50,24 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
   /** [frame] (displaylist/1) as a Remote Compose document's bytes. */
   fun document(frame: JsonObject): ByteArray = Writing(frame).run()
 
+  /** A PNG a document carries, as the writer's platform takes an image. */
+  private class Png(val image: RcImage)
+
+  /** The writer's platform: the images it embeds are [Png]s, already encoded. */
+  private object Platform : RcPlatformServices by RcPlatformServices.None {
+    override fun imageToByteArray(image: Any): ByteArray = (image as Png).image.png!!
+
+    override fun getImageWidth(image: Any): Int = (image as Png).image.width
+
+    override fun getImageHeight(image: Any): Int = (image as Png).image.height
+
+    override fun isAlpha8Image(image: Any): Boolean = false
+  }
+
   private inner class Writing(private val frame: JsonObject) {
     private val width = frame.getValue("width").jsonPrimitive.int
     private val height = frame.getValue("height").jsonPrimitive.int
-    private val w = RemoteComposeWriter(width, height, "display", RcPlatformServices.None)
+    private val w = RemoteComposeWriter(width, height, "display", Platform)
     private val pen = Pen(w)
     private val stack = ArrayList<Level>()
     /** The frame's matrix now. */
@@ -319,7 +334,11 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
 
     private fun bitmap(id: String): Pair<Int, RcImage>? {
       val image = images(id) ?: return null
-      val bitmap = bitmaps.getOrPut(id) { w.addBitmapUrl(image.url, image.width, image.height) }
+      val bitmap =
+        bitmaps.getOrPut(id) {
+          if (image.png != null) w.addBitmap(Png(image))
+          else w.addBitmapUrl(image.url, image.width, image.height)
+        }
       return bitmap to image
     }
 

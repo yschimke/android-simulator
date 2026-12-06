@@ -66,6 +66,21 @@ class DisplayListRcTest {
   }
 
   @Test
+  fun aWholeFrameCarriesItsImages() {
+    val png = ByteArray(64) { (it * 7).toByte() }
+    val f =
+      frame(
+        """{"format":"displaylist/1","width":20,"height":20,
+        "images":{"1":{"png":"${Base64.getEncoder().encodeToString(png)}","width":4,"height":4}},
+        "ops":[["image",1,null,[0,0,4,4],null]]}""",
+      )
+    val document = DisplayListImages.embedded(f)
+    val text = String(document, Charsets.ISO_8859_1)
+    assertTrue(text.contains(String(png, Charsets.ISO_8859_1)), "the PNG is in the document")
+    assertTrue(!text.contains(".png"), "no URL")
+  }
+
+  @Test
   fun aSingularMatrixDrawsNothingAndIsLeft() {
     val rc = DisplayListRc { null }
     fun document(ops: String) =

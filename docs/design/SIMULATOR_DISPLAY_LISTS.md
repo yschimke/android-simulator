@@ -209,9 +209,15 @@ Remote Compose operation that draws the same:
 The service serves it for the web page's experimental `?render=rc`
 (`SimulatorRemoteDisplay`). `GET …/sessions/{id}/displayList.rc?device=` is the device's screen as
 a document, and its images are at `…/sessions/{id}/displayList/{device}/{token}/{sha-256}.png`
-(immutable, by a token that grants only them). The service is the frames' one reader: it keeps each
-image the device sends once, and asks for the whole frame again (`reset`) when a frame names an
-image it never had. With `?render=rc`, the page draws each device's own screen with the TypeScript
+(immutable, by a token that grants only them). The service keeps each image the device sends once,
+and asks for the whole frame again (`reset`) when the frames' numbers (`stream`, `seq`) show a frame
+another reader took, or a frame names an image it never had.
+
+`displayList.rc?whole=true` is a capture to keep rather than the next frame: `displayList` with
+`whole` records a frame of its own, every image in it, without touching the display's images or
+their stream, and the document carries each image as PNG bytes (`DisplayListImages.embedded`), so
+any Remote Compose player draws it alone. The viewer's capture menu saves one per screen (**Save as
+Remote Compose**). With `?render=rc`, the page draws each device's own screen with the TypeScript
 player whenever a frame says the screen changed, instead of showing the frame's picture. The frames
 still flow, as the signal.
 
