@@ -89,7 +89,22 @@
         }
       };
       const shape = (path, paint, fillRule) =>
-        apply(paint, (c) => c.fill(path, fillRule), (c) => c.stroke(path));
+        apply(
+          paint,
+          (c) => c.fill(path, fillRule),
+          (c) => (paint.w ? c.stroke(path) : hairline(c, path)),
+        );
+      // A hairline is one device pixel wide whatever the recorded transform: the path is taken
+      // into device space and stroked there.
+      const hairline = (c, path) => {
+        const device = new Path2D();
+        device.addPath(path, c.getTransform());
+        c.save();
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.lineWidth = 1;
+        c.stroke(device);
+        c.restore();
+      };
       const outside = (path) => {
         // A difference clip: everything but [path] (whose own fill rule it does not keep).
         const p = new Path2D();
