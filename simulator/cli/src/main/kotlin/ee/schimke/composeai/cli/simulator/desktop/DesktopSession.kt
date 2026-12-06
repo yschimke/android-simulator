@@ -826,7 +826,11 @@ internal class DesktopSession(
     Thread(
         {
           runCatching {
-            save()
+            // The current data or none: an older snapshot would resume a stale app there.
+            if (profile != null && !save()) {
+              val why = (lastSave?.get("error") as? JsonPrimitive)?.contentOrNull
+              error("could not save the app's data ($why)")
+            }
             val snapshot = profile?.snapshot?.takeIf { it.isDirectory }
             val zip = snapshot?.let(ee.schimke.composeai.simulator.launch.AppDataArchive::zip)
             val saved = runCatching {
@@ -900,9 +904,10 @@ internal class DesktopSession(
 
   // ---- the app's data -------------------------------------------------------------------------
 
+  /** Saves the app's data into the profile; false when that failed (see [lastSave]). */
   @Synchronized
-  private fun save() {
-    val profile = profile ?: return
+  private fun save(): Boolean {
+    val profile = profile ?: return false
     val started = System.nanoTime()
     val target = profile.prepareSave()
     val result = runCatching {
@@ -931,6 +936,7 @@ internal class DesktopSession(
         }
         log("compose-preview android-simulator --desktop: could not save the app's data: $it")
       }
+    return result.isSuccess
   }
 
   // ---- the channel ----------------------------------------------------------------------------

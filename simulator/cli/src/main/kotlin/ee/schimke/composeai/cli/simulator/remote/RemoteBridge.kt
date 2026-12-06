@@ -618,6 +618,9 @@ internal class RemoteBridge(
    * Continue in the browser: the same session, joined there by a one-time code (`?attach=`), while
    * this window stays on it too.
    */
+  /** Set once the session went to the browser ([openInBrowser]), which then keeps it. */
+  @Volatile private var handedOff = false
+
   private fun openInBrowser() {
     val s = session ?: return
     thread(name = "remote-handoff", isDaemon = true) {
@@ -627,6 +630,8 @@ internal class RemoteBridge(
           "${server.baseUrl}/simulator/${java.net.URLEncoder.encode(s.appId, Charsets.UTF_8)}" +
             "?attach=${java.net.URLEncoder.encode(code, Charsets.UTF_8)}"
         java.awt.Desktop.getDesktop().browse(java.net.URI(url))
+        // The browser has it now: closing this window must not end it there.
+        handedOff = true
       }
         .onFailure {
           err.println("[remote] could not open the session in the browser: ${it.message}")
@@ -638,7 +643,7 @@ internal class RemoteBridge(
     if (!closing.compareAndSet(false, true)) return
     runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "done")?.get(5, TimeUnit.SECONDS) }
     val s = session ?: return
-    if (keep) {
+    if (keep || handedOff) {
       err.println("[remote] leaving session ${s.id} running")
       return
     }
