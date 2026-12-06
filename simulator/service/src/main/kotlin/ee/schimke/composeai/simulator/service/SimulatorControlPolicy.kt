@@ -189,6 +189,12 @@ object SimulatorControlPolicy {
 
   /** A coordinate in device pixels: generous, since a tablet or rotated display is wide. */
   private val COORD = Arg.Num(-1.0, 8192.0)
+
+  /**
+   * Which of the device's displays an input goes to: its own, or one a viewer shows beside it (a
+   * phone's AI glasses). The simulator refuses a display the device does not have.
+   */
+  private val DISPLAY = mapOf("display" to Arg.Whole(0, 64))
   private val TOUCH_TIME = Arg.Num(0.0, 1e12)
 
   /** The most samples one `touch` move carries in its `history`. */
@@ -371,6 +377,7 @@ object SimulatorControlPolicy {
             "action" to Arg.Text(4, setOf("down", "move", "up")),
             "x" to COORD,
             "y" to COORD,
+            "display" to Arg.Whole(0, 64),
             // When the client saw it, in its own milliseconds, and the samples a move stands for
             // (`[x, y, t]`, oldest first): the simulator spaces the events as the finger moved,
             // not as they arrived, so a fling keeps its speed.
@@ -378,9 +385,12 @@ object SimulatorControlPolicy {
             "history" to Arg.Many(Arg.Many(Arg.Num(-1.0, 1e12), 3), TOUCH_HISTORY),
           ),
         ),
-      "tap" to Spec(Tier.VIEWER, mapOf("x" to COORD, "y" to COORD) + SELECTOR),
+      "tap" to Spec(Tier.VIEWER, mapOf("x" to COORD, "y" to COORD) + SELECTOR + DISPLAY),
       "longPress" to
-        Spec(Tier.VIEWER, mapOf("x" to COORD, "y" to COORD, "durationMs" to DURATION) + SELECTOR),
+        Spec(
+          Tier.VIEWER,
+          mapOf("x" to COORD, "y" to COORD, "durationMs" to DURATION) + SELECTOR + DISPLAY,
+        ),
       "swipe" to
         Spec(
           Tier.VIEWER,
@@ -392,7 +402,7 @@ object SimulatorControlPolicy {
             "durationMs" to DURATION,
             "steps" to Arg.Whole(1, 200),
             "holdMs" to DURATION,
-          ),
+          ) + DISPLAY,
         ),
       "scroll" to
         Spec(
@@ -404,8 +414,13 @@ object SimulatorControlPolicy {
             "hscroll" to Arg.Num(-50.0, 50.0),
           ),
         ),
-      "key" to Spec(Tier.VIEWER, mapOf("key" to Arg.OneOrMany(KEY, 8), "longPress" to Arg.Flag)),
-      // AI glasses' touchpad, as a person strokes it: the connected glasses' display's.
+      "key" to
+        Spec(
+          Tier.VIEWER,
+          mapOf("key" to Arg.OneOrMany(KEY, 8), "longPress" to Arg.Flag) + DISPLAY,
+        ),
+      // AI glasses' touchpad, as a person strokes it: the connected glasses' display's. A named
+      // stroke, or a touch on the pad itself (in its own coordinates), as `touch` is on a screen.
       "touchpad" to
         Spec(
           Tier.VIEWER,
@@ -415,11 +430,14 @@ object SimulatorControlPolicy {
                 16,
                 setOf("swipe_forward", "swipe_backward", "swipe_up", "swipe_down", "tap"),
               ),
-          ),
+            "action" to Arg.Text(4, setOf("down", "move", "up")),
+            "x" to Arg.Num(0.0, 1541.0),
+            "y" to Arg.Num(0.0, 296.0),
+          ) + DISPLAY,
         ),
-      "back" to Spec(Tier.VIEWER),
+      "back" to Spec(Tier.VIEWER, DISPLAY),
       "home" to Spec(Tier.VIEWER),
-      "text" to Spec(Tier.VIEWER, mapOf("text" to Arg.Text(2_000))),
+      "text" to Spec(Tier.VIEWER, mapOf("text" to Arg.Text(2_000)) + DISPLAY),
       // The person's own camera, which their browser asked them for: its frames, and its end. A
       // scene from a host file (`image`, `video`) is the simulator operator's, not this server's.
       "camera" to

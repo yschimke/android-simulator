@@ -29,7 +29,7 @@ class SimulatorControlPolicyTest {
   fun `input commands pass with only their own arguments`() {
     val d =
       assertIs<Decision.Allowed>(
-        check("""{"cmd":"touch","action":"down","x":10,"y":20.5,"display":1}"""),
+        check("""{"cmd":"touch","action":"down","x":10,"y":20.5,"path":"/etc/passwd"}"""),
       )
     assertEquals(obj("""{"cmd":"touch","action":"down","x":10.0,"y":20.5}"""), d.command)
     assertEquals(SimulatorDevice.PHONE, d.device)
@@ -141,6 +141,24 @@ class SimulatorControlPolicyTest {
       )
     assertEquals(obj("""{"cmd":"touchpad","gesture":"swipe_forward"}"""), d.command)
     assertIs<Decision.Refused>(check("""{"cmd":"touchpad","gesture":"pinch"}"""))
+    val onPad =
+      assertIs<Decision.Allowed>(
+        check("""{"cmd":"touchpad","action":"move","x":700,"y":150,"display":1}"""),
+      )
+    assertEquals(
+      obj("""{"cmd":"touchpad","action":"move","x":700.0,"y":150.0,"display":1}"""),
+      onPad.command,
+    )
+    assertIs<Decision.Refused>(check("""{"cmd":"touchpad","action":"move","x":9000,"y":0}"""))
+  }
+
+  @Test
+  fun `input names the display it goes to, one the device could have`() {
+    val back = assertIs<Decision.Allowed>(check("""{"cmd":"back","display":1}"""))
+    assertEquals(obj("""{"cmd":"back","display":1}"""), back.command)
+    assertIs<Decision.Allowed>(check("""{"cmd":"touch","action":"down","x":1,"y":1,"display":1}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"back","display":65}"""))
+    assertIs<Decision.Refused>(check("""{"cmd":"key","key":"ENTER","display":"x"}"""))
   }
 
   @Test

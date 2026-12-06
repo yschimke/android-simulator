@@ -110,6 +110,10 @@ internal class FakeSimulatorRuntime(
   @Volatile var deviceStartFailure: String? = null
   /** Each device's screen as PNG bytes, in place of the one-pixel PNG. */
   @Volatile var screens: ((SimulatorDevice) -> ByteArray)? = null
+  /**
+   * Another of a device's displays (its glasses), by display id, as PNG bytes; null for its own.
+   */
+  @Volatile var displayScreens: ((SimulatorDevice, Int) -> ByteArray?)? = null
   /** Commands the simulator refuses, by name, with its message. */
   val failing = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -146,6 +150,16 @@ internal class FakeSimulatorRuntime(
       }
       answers[cmd]?.let {
         return it
+      }
+      val display = (command["display"] as? JsonPrimitive)?.content?.toIntOrNull()
+      val other = display?.let { displayScreens?.invoke(device, it) }
+      if (cmd == "screenshot" && other != null) {
+        val image = javax.imageio.ImageIO.read(other.inputStream())
+        return buildJsonObject {
+          put("png", Base64.getEncoder().encodeToString(other))
+          put("width", image.width)
+          put("height", image.height)
+        }
       }
       return when (cmd) {
         "screenshot" ->
