@@ -76,9 +76,24 @@ public final class DisplayLists {
    * ({@link Bitmap#getGenerationId}). Weak, so a bitmap the app drops is not kept for its id.
    */
   static final class Images {
-    private final Map<Bitmap, int[]> ids = new WeakHashMap<>();
+    /** A bitmap's id, the generation its pixels were sent at, and the reference that holds it. */
+    private static final class Entry {
+      int id;
+      int generation;
+      final java.lang.ref.Reference<Bitmap> ref;
+
+      Entry(int id, int generation, java.lang.ref.Reference<Bitmap> ref) {
+        this.id = id;
+        this.generation = generation;
+        this.ref = ref;
+      }
+    }
+
+    private final Map<Bitmap, Entry> ids = new WeakHashMap<>();
     /** Each bitmap's id, by a reference that is queued once the app no longer holds the bitmap. */
     private final Map<java.lang.ref.Reference<Bitmap>, Integer> held = new HashMap<>();
+    /** Ids a bitmap changed away from within a frame, which no later frame uses. */
+    private final java.util.List<Integer> superseded = new java.util.ArrayList<>();
 
     private final java.lang.ref.ReferenceQueue<Bitmap> collected =
         new java.lang.ref.ReferenceQueue<>();
@@ -87,19 +102,30 @@ public final class DisplayLists {
 
     /**
      * [bitmap]'s id, its pixels pending when they are new to the frontend. A bitmap keeps its id
-     * when its pixels change, and its new pixels replace the old under it.
+     * when its pixels change between frames, and its new pixels replace the old under it; changed
+     * within a frame, it takes a new id, and the old one is dropped after the frame.
      */
     synchronized int id(Bitmap bitmap) {
-      int[] known = ids.get(bitmap);
-      if (known != null && known[1] == bitmap.getGenerationId()) return known[0];
+      Entry known = ids.get(bitmap);
+      int generation = bitmap.getGenerationId();
+      if (known != null && known.generation == generation) return known.id;
       int id;
-      if (known != null) {
-        id = known[0];
-      } else {
+      if (known == null) {
         id = next++;
-        held.put(new java.lang.ref.WeakReference<>(bitmap, collected), id);
+        java.lang.ref.Reference<Bitmap> ref = new java.lang.ref.WeakReference<>(bitmap, collected);
+        held.put(ref, id);
+        ids.put(bitmap, new Entry(id, generation, ref));
+      } else {
+        if (pending.has(String.valueOf(known.id))) {
+          // Changed within the frame that sent its pixels: those draws keep them, under the old
+          // id, and the new pixels take a new one.
+          superseded.add(known.id);
+          known.id = next++;
+          held.put(known.ref, known.id);
+        }
+        id = known.id;
+        known.generation = generation;
       }
-      ids.put(bitmap, new int[] {id, bitmap.getGenerationId()});
       try {
         pending.put(
             String.valueOf(id),
@@ -121,11 +147,13 @@ public final class DisplayLists {
     }
 
     /**
-     * The ids of the bitmaps the app no longer holds, since the last call: no later frame uses
-     * them.
+     * The ids no later frame uses, since the last call: those of bitmaps the app no longer holds,
+     * or that a bitmap changed away from within a frame.
      */
     synchronized JSONArray dropped() {
       JSONArray dropped = new JSONArray();
+      for (int id : superseded) dropped.put(id);
+      superseded.clear();
       for (java.lang.ref.Reference<? extends Bitmap> ref; (ref = collected.poll()) != null; ) {
         Integer id = held.remove(ref);
         if (id != null) dropped.put(id);

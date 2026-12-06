@@ -419,6 +419,38 @@ public class DisplayListsTest {
     assertEquals(Color.RED, replayed.get("1").getPixel(0, 0));
   }
 
+  /**
+   * A bitmap drawn, changed and drawn again in one frame is two images: each draw shows the pixels
+   * it was drawn with, and the earlier image is dropped after the frame.
+   */
+  @Test
+  public void aBitmapChangedWithinAFrameIsTwoImages() throws Exception {
+    Bitmap bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);
+    int differing =
+        roundTrip(
+            60,
+            30,
+            canvas -> {
+              bitmap.eraseColor(Color.RED);
+              canvas.drawBitmap(bitmap, 0, 0, null);
+              bitmap.eraseColor(Color.BLUE);
+              canvas.drawBitmap(bitmap, 30, 0, null);
+            });
+    assertTrue("" + differing, differing < 10);
+
+    DisplayLists.Images images = new DisplayLists.Images();
+    bitmap.eraseColor(Color.RED);
+    int first = images.id(bitmap);
+    bitmap.eraseColor(Color.BLUE);
+    int second = images.id(bitmap);
+    assertTrue(first != second);
+    images.drain();
+    assertEquals(new JSONArray().put(first).toString(), images.dropped().toString());
+    // Across frames it is replaced under its id again.
+    bitmap.eraseColor(Color.GREEN);
+    assertEquals(second, images.id(bitmap));
+  }
+
   /** A bitmap the app no longer holds is dropped: a frame names it, and a frontend forgets it. */
   @Test
   public void aCollectedBitmapIsDropped() throws Exception {
@@ -540,14 +572,15 @@ public class DisplayListsTest {
       throws Exception {
     Bitmap direct = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     scene.accept(new Canvas(direct));
-    DisplayListCanvas recorder = new DisplayListCanvas(width, height, new DisplayLists.Images());
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(width, height, images);
     scene.accept(recorder);
     JSONObject frame =
         new JSONObject()
             .put("format", DisplayLists.FORMAT)
             .put("width", width)
             .put("height", height)
-            .put("images", new JSONObject())
+            .put("images", images.drain())
             .put("ops", recorder.ops());
     Bitmap replayed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
