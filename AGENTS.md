@@ -24,6 +24,35 @@ from [yschimke/compose-ai-tools](https://github.com/yschimke/compose-ai-tools).
 - Immediately before every push, fetch `origin main` and confirm the branch or PR has not merged.
 - Open or update a PR automatically after a completed coding change. Merge only when explicitly
   requested.
+- A PR that changes UI carries visual evidence of each state it changes: a `@Preview` when the UI
+  is Compose, a preview shot or a screen capture otherwise. See
+  [Visual evidence for UI changes](#visual-evidence-for-ui-changes).
+
+## Visual evidence for UI changes
+
+Every PR that changes what a person sees must show it: each state it adds or changes, after (and
+before, for a change). That covers Compose UI, the service's pages, the desktop windows, the phone's
+and watch's system UI, the MCP App (`simulator/cli/src/main/resources/simulator.html`) and plugin
+panels. "Tests pass" is not evidence that a screen looks right. Use the first of these that fits:
+
+1. **Compose UI: a `@Preview`.** Add or update a `@Preview` for each state, beside the composable,
+   with the data that state needs. `compose-preview.yml` renders every preview on the PR, and its
+   `Preview Changes` comment shows the ones that differ from main. Render it locally to check it
+   before pushing, for example with the `compose-preview` skill.
+2. **The service's pages, the desktop windows, the system UI: a preview shot.** Add or update the
+   state in `WebPreviewShots.kt`, `DesktopPreviewShots.kt`, or `.github/sysui/sysui_shots.py` /
+   `wear_shots.py`, so that `web-preview.yml`'s `UI previews` comment shows it before and after.
+   If the UI's files are not in that workflow's `paths:`, add them, or the comment never runs.
+   Render locally with the commands under [Building and testing](#building-and-testing).
+3. **Anything else: a screen capture.** For UI no harness covers yet (the MCP App, a terminal's
+   output), first consider adding it to one of the harnesses above, in the same PR. If that is out
+   of scope, drive the real thing (Playwright for a page, at `deviceScaleFactor: 2`; the simulator's
+   own `screenshot` for a device) and capture each state. Agents cannot upload images to GitHub, so
+   hand the captures to the person you are working for. In the PR description, list each captured
+   state and say where the images are, so the reviewer knows what was looked at.
+
+A UI PR whose description has no evidence says why, for example "no visible change: the class was
+renamed".
 
 ## Review guidelines
 
