@@ -60,6 +60,17 @@ public final class DisplayListCanvas extends Canvas {
    */
   private int nested;
 
+  /** A path clip in device space that the format cannot carry, and the save level it was made at. */
+  private record UnwalkableClip(Path path, boolean out, int level) {}
+
+  private final java.util.List<UnwalkableClip> unwalkable = new java.util.ArrayList<>();
+
+  /** Forgets the unwalkable clips a restore took away. */
+  private void restored() {
+    int level = getSaveCount();
+    unwalkable.removeIf(clip -> clip.level() > level);
+  }
+
   private int nest(java.util.function.IntSupplier call) {
     nested++;
     try {
@@ -192,6 +203,7 @@ public final class DisplayListCanvas extends Canvas {
           super.restore(); // at the bottom, throws as Canvas does
           return 0;
         });
+    restored();
   }
 
   @Override
@@ -207,6 +219,7 @@ public final class DisplayListCanvas extends Canvas {
           super.restoreToCount(saveCount);
           return 0;
         });
+    restored();
   }
 
   // -----------------------------------------------------------------------------------------------
@@ -309,10 +322,17 @@ public final class DisplayListCanvas extends Canvas {
     syncMatrix();
     JSONObject svg = DisplayLists.path(path);
     if (svg == null) {
-      // A path this platform cannot walk: its bounds, which clip at least as much as a device's.
-      RectF bounds = new RectF();
-      path.computeBounds(bounds, true);
-      op("clipRect", bounds.left, bounds.top, bounds.right, bounds.bottom, op);
+      // A path this platform cannot walk (before API 34): draws under it become pixels, clipped by
+      // the path itself, until it is restored away. An intersection also records its bounds, which
+      // the frontend can clip to; a difference records nothing.
+      Path device = new Path();
+      path.transform(getMatrix(), device);
+      unwalkable.add(new UnwalkableClip(device, "difference".equals(op), getSaveCount()));
+      if ("intersect".equals(op)) {
+        RectF bounds = new RectF();
+        path.computeBounds(bounds, true);
+        op("clipRect", bounds.left, bounds.top, bounds.right, bounds.bottom, op);
+      }
       return;
     }
     // An inverse fill clips out the path's inside.
@@ -778,6 +798,11 @@ public final class DisplayListCanvas extends Canvas {
    */
   private void draw(Runnable record, Consumer<Canvas> pixels) {
     drawn++;
+    if (!unwalkable.isEmpty() && pixels != null) {
+      drawn--;
+      raster(pixels);
+      return;
+    }
     if (!syncMatrix()) {
       drawn--;
       raster(pixels);
@@ -800,6 +825,13 @@ public final class DisplayListCanvas extends Canvas {
     Bitmap pixelsBitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
     Canvas canvas = new Canvas(pixelsBitmap);
     canvas.translate(-bounds.left, -bounds.top);
+    for (UnwalkableClip clip : unwalkable) {
+      if (clip.out()) {
+        canvas.clipOutPath(clip.path());
+      } else {
+        canvas.clipPath(clip.path());
+      }
+    }
     canvas.concat(getMatrix());
     canvas.clipRect(local);
     pixels.accept(canvas);

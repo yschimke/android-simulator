@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.ShadowServiceManager;
 import org.robolectric.util.ReflectionHelpers;
 
@@ -60,8 +61,8 @@ public final class WorldServices {
   }
 
   /**
-   * Installs the world's services in {@code ServiceManager}: the names installed. Before the app's
-   * first {@code getSystemService} of a manager over one of them, which keeps the binder it found.
+   * Installs the world's services in {@code ServiceManager}: the names installed. A manager the app
+   * context already made over one of them is pointed at the world's binder too.
    */
   public static List<String> install() throws Exception {
     DeviceBus.awaitRunning(SYSTEM);
@@ -93,7 +94,35 @@ public final class WorldServices {
         ReflectionHelpers.getStaticField(ShadowServiceManager.class, "binderServices");
     ReflectionHelpers.setField(services.get(name), "cachedBinder", binder);
     installed.add(name);
+    rebind(name, descriptor, binder);
     return true;
+  }
+
+  /**
+   * Managers that take their service's interface when they are made, by name: the manager class and
+   * its field. One the app context made before the install (the simulator's own device state, or
+   * the app while starting) would otherwise keep the local service.
+   */
+  private static final Map<String, String[]> MANAGERS =
+      Map.of("thermalservice", new String[] {"android.os.PowerManager", "mThermalService"});
+
+  /** Points the app context's cached manager over [name], if it has one, at the world's [binder]. */
+  private static void rebind(String name, String descriptor, IBinder binder) {
+    String[] manager = MANAGERS.get(name);
+    if (manager == null) return;
+    try {
+      Object instance =
+          RuntimeEnvironment.getApplication()
+              .getSystemService(Class.forName(manager[0], false, Binder.class.getClassLoader()));
+      if (instance == null) return;
+      Object proxy =
+          Class.forName(descriptor + "$Stub", true, Binder.class.getClassLoader())
+              .getMethod("asInterface", IBinder.class)
+              .invoke(null, binder);
+      ReflectionHelpers.setField(instance, manager[1], proxy);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      System.err.println("world: " + name + ": the cached manager keeps its service: " + e);
+    }
   }
 
   @SuppressWarnings("unchecked")

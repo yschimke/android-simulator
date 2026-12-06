@@ -139,6 +139,51 @@ public class DisplayListsTest {
     assertEquals(16, dst.getInt(3));
   }
 
+  /** Before API 34 a path can't be walked: draws under a path clip are pixels, clipped by it. */
+  @Test
+  @Config(sdk = 33)
+  public void aPathClipThePlatformCannotWalkStillClips() throws Exception {
+    for (boolean out : new boolean[] {false, true}) {
+      Paint paint = new Paint();
+      paint.setColor(0xffc62828);
+      Path circle = new Path();
+      circle.addCircle(50, 50, 30, Path.Direction.CW);
+      java.util.function.Consumer<Canvas> scene =
+          canvas -> {
+            canvas.drawColor(Color.WHITE);
+            canvas.save();
+            canvas.translate(5, 5);
+            if (out) {
+              canvas.clipOutPath(circle);
+            } else {
+              canvas.clipPath(circle);
+            }
+            canvas.drawRect(0, 0, 100, 100, paint);
+            canvas.restore();
+            canvas.drawRect(0, 90, 20, 100, paint);
+          };
+
+      Bitmap direct = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
+      scene.accept(new Canvas(direct));
+      DisplayListCanvas recorder = new DisplayListCanvas(110, 110, new DisplayLists.Images());
+      scene.accept(recorder);
+      JSONObject frame =
+          new JSONObject()
+              .put("format", DisplayLists.FORMAT)
+              .put("width", 110)
+              .put("height", 110)
+              .put("images", new JSONObject())
+              .put("ops", recorder.ops());
+      Bitmap replayed = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
+      DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+
+      assertTrue(out + ": " + differing(direct, replayed), differing(direct, replayed) < 40);
+      // The rect after the restore is an op again.
+      JSONArray ops = recorder.ops();
+      assertEquals("rect", ops.getJSONArray(ops.length() - 1).getString(0));
+    }
+  }
+
   @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();

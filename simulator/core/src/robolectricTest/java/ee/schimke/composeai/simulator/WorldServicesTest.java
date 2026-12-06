@@ -85,6 +85,19 @@ public class WorldServicesTest {
   }
 
   @Test
+  public void aPowerManagerMadeBeforeTheInstallReadsTheWorld() throws Exception {
+    // As the simulator's device state takes the app context's PowerManager before the world joins:
+    // a manager holding another IThermalService.
+    PowerManager power = app.getSystemService(PowerManager.class);
+    Class<?> service = Class.forName(ThermalService.DESCRIPTOR);
+    ReflectionHelpers.setField(power, "mThermalService", ReflectionHelpers.createNullProxy(service));
+
+    WorldServices.install();
+    thermal.setStatus(ThermalService.STATUS_SEVERE);
+    assertEquals(PowerManager.THERMAL_STATUS_SEVERE, power.getCurrentThermalStatus());
+  }
+
+  @Test
   public void powerManagerReadsTheWorldsStatus() {
     thermal.setStatus(ThermalService.STATUS_SEVERE);
     PowerManager power = app.getSystemService(PowerManager.class);

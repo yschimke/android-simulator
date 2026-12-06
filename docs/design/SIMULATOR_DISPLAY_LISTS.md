@@ -82,6 +82,8 @@ of them were `rasters`.
 - **Compose** draws onto the same software canvas, so its shapes and text record as ops. How
   much of a real Compose screen falls back to rasters (gradients, shadows, `graphicsLayer` effects)
   hasn't been measured yet.
-- **Paths** are read with `PathIterator`, which needs API 34 or later; earlier levels get a raster.
+- **Paths** are read with `PathIterator`, which needs API 34 or later. On earlier levels a drawn path
+  is a raster, and so is every draw under a path clip, clipped by the path itself, until the clip is
+  restored away.
 - **Frontend.** The next step is a `displayList` stream on the service's websocket, so the web device
   view redraws frames at its own scale, with screenshots as the fallback.
