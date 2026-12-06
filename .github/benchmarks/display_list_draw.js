@@ -1,7 +1,8 @@
 // Chromium timings for display_list_benchmark.py: for each job ({frame, png}), the display list's
 // prepare (decoding its images and rasters) and draw at 1x and 2x with displaylist.js, against the
 // screenshot's decode and its draw scaled to the same canvas. Each draw is followed by a one-pixel
-// readback, so the time includes rasterising it.
+// readback, so the time includes rasterising it. Then how far the two differ: the share of pixels
+// where the display list drawn at 1x and the screenshot differ in a channel by more than 48.
 //
 //   node display_list_draw.js <displaylist.js> <jobs.json> <runs>   → JSON array on stdout
 const fs = require('fs');
@@ -89,7 +90,29 @@ const { chromium } = require('playwright');
             }
             pngDraws[scale] = median(times);
           }
+          // The display list at 1x against the screenshot, pixel by pixel, both on white.
+          const pixelsOf = (draw) => {
+            const ctx = canvasAt(1);
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+            draw(ctx);
+            return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+          };
+          const listed = pixelsOf((ctx) => renderer.draw(ctx, frame, 1));
+          const shot = pixelsOf((ctx) =>
+            ctx.drawImage(bitmap, 0, 0, ctx.canvas.width, ctx.canvas.height),
+          );
+          let differing = 0;
+          for (let i = 0; i < shot.length; i += 4) {
+            for (let c = 0; c < 3; c++) {
+              if (Math.abs(shot[i + c] - listed[i + c]) > 48) {
+                differing++;
+                break;
+              }
+            }
+          }
           return {
+            differPct: (100 * differing) / (shot.length / 4),
             prepareMs: median(prepares),
             drawMs1: draws[1],
             drawMs2: draws[2],

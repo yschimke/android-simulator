@@ -179,14 +179,14 @@ def tables(rows: list[dict]) -> str:
         lines += [
             "",
             "| Scene | Prepare ms | Draw 1× ms | Draw 2× ms | PNG decode ms | PNG draw 1× ms |"
-            " PNG draw 2× ms |",
-            "|---|---:|---:|---:|---:|---:|---:|",
+            " PNG draw 2× ms | Differ |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
         ]
         for r in rows:
             lines.append(
                 f"| {r['app']}/{r['scene']} | {r['prepareMs']:.1f} | {r['drawMs1']:.1f} |"
                 f" {r['drawMs2']:.1f} | {r['pngDecodeMs']:.1f} | {r['pngDrawMs1']:.1f} |"
-                f" {r['pngDrawMs2']:.1f} |"
+                f" {r['pngDrawMs2']:.1f} | {r['differPct']:.2f}% |"
             )
     return "\n".join(lines)
 

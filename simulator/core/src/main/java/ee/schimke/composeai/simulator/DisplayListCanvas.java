@@ -1027,6 +1027,16 @@ public final class DisplayListCanvas extends Canvas {
     record.run();
   }
 
+  /**
+   * A draw that does not go through this canvas's draw methods, recorded as its pixels: [pixels]
+   * drawn onto a canvas with this one's matrix and clip. For what hands the canvas's native pointer
+   * straight to native code, as {@code VectorDrawable.draw} does, which would otherwise draw into
+   * the bitmap that only keeps this canvas's state.
+   */
+  public void drawPixels(Consumer<Canvas> pixels) {
+    raster(pixels);
+  }
+
   /** The call drawn here as pixels, the size of its clip bounds in device space. */
   private void raster(Consumer<Canvas> pixels) {
     raster(pixels, null);
