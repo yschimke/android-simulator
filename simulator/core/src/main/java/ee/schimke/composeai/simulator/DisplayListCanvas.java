@@ -645,7 +645,12 @@ public final class DisplayListCanvas extends Canvas {
     image(
         bitmap,
         null,
-        new RectF(left, top, left + bitmap.getWidth(), top + bitmap.getHeight()),
+        // Scaled by the bitmap's density against the canvas's, as Canvas draws it.
+        new RectF(
+            left,
+            top,
+            left + bitmap.getScaledWidth(getDensity()),
+            top + bitmap.getScaledHeight(getDensity())),
         paint,
         c -> c.drawBitmap(bitmap, left, top, paint));
   }

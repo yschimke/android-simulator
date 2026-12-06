@@ -110,6 +110,20 @@ public class DisplayListsTest {
   }
 
   @Test
+  public void aBitmapIsScaledByItsDensityAgainstTheCanvas() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 200, new DisplayLists.Images());
+    canvas.setDensity(320);
+    Bitmap bitmap = checkerboard();
+    bitmap.setDensity(160);
+    canvas.drawBitmap(bitmap, 10, 20, null);
+    JSONArray dst = canvas.ops().getJSONArray(canvas.ops().length() - 1).getJSONArray(3);
+    assertEquals(10, dst.getInt(0));
+    assertEquals(20, dst.getInt(1));
+    assertEquals(10 + 32, dst.getInt(2));
+    assertEquals(20 + 32, dst.getInt(3));
+  }
+
+  @Test
   public void aDisplaysImagesAreSentOnce() throws Exception {
     Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
     ImageView image = new ImageView(activity);

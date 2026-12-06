@@ -250,8 +250,18 @@
       ctx.transform(paint.scaleX ?? 1, 0, paint.skewX ?? 0, 1, 0, 0);
     }
     const color = argb(paint.c ?? 0xff000000);
+    const style = paint.s || 'fill';
     ctx.fillStyle = color;
-    ctx.fillText(string, 0, 0);
+    if (style !== 'stroke') ctx.fillText(string, 0, 0);
+    if (style !== 'fill') {
+      // Outlined text, with the paint's stroke as shapes use it.
+      ctx.strokeStyle = color;
+      ctx.lineWidth = paint.w ? paint.w : 1 / scale;
+      ctx.lineCap = paint.cap || 'butt';
+      ctx.lineJoin = paint.join || 'miter';
+      ctx.miterLimit = paint.miter ?? 4;
+      ctx.strokeText(string, 0, 0);
+    }
     if (paint.fakeBold) {
       ctx.strokeStyle = color;
       ctx.lineWidth = size / 24;
