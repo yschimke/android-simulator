@@ -27,11 +27,12 @@ internal class DeviceHost(
 
   fun run(): Int {
     val config = device.config
+    val services = DeviceServices(device)
     val adb =
       AdbDeviceServer(
           config.adbPort,
           banner = device::banner,
-          services = DeviceServices(device)::resolve,
+          services = services::resolve,
           log = { device.log("adb: $it") },
         )
         .start()
@@ -48,6 +49,7 @@ internal class DeviceHost(
           )
           .start()
       } catch (e: Exception) {
+        services.close()
         adb.close()
         throw e
       }
@@ -65,6 +67,7 @@ internal class DeviceHost(
     discovery.set(grpc?.let { AvdFiles.writeDiscovery(config, avdDir, it.port, token) })
     val hook = Thread {
       device.stop()
+      services.close()
       discovery.get()?.delete()
     }
     Runtime.getRuntime().addShutdownHook(hook)
@@ -76,6 +79,7 @@ internal class DeviceHost(
       try {
         device.start(initialApk)
       } catch (e: Exception) {
+        services.close()
         adb.close()
         console.close()
         grpc?.close()
@@ -124,6 +128,7 @@ internal class DeviceHost(
     }
 
     val exit = device.exit.get()
+    services.close()
     adb.close()
     console.close()
     grpc?.close()

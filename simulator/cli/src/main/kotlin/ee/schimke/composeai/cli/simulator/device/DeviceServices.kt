@@ -2,17 +2,31 @@ package ee.schimke.composeai.cli.simulator.device
 
 import ee.schimke.composeai.cli.simulator.device.AdbWire.ShellV2
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The services the virtual device's adb transport opens, by name, as `adbd`'s `service_to_fd`
- * dispatches them. A name it does not serve (`jdwp:`, `reverse:`, `framebuffer:`, `tcpip:`) is
- * refused, which adb reports as the device closing the stream.
+ * dispatches them. Supports `shell:`, `shell,v2:`, `exec:`, `abb_exec:`, `sync:`, `tcp:` (for `adb
+ * forward`), `reverse:` (for `adb reverse`), `reboot:`, `root:`, `unroot:`, `remount:`, and
+ * `track-jdwp:` / `track-app:`.
  */
-internal class DeviceServices(private val device: VirtualDevice) {
+internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable {
 
   private val sync = SyncService(device.storage)
+  private val reverseForwards = ConcurrentHashMap<String, ReverseForward>()
+
+  override fun close() {
+    val entries = reverseForwards.values.toList()
+    reverseForwards.clear()
+    entries.forEach { it.close() }
+  }
 
   fun resolve(name: String): AdbService? {
     val colon = name.indexOf(':')
@@ -40,6 +54,11 @@ internal class DeviceServices(private val device: VirtualDevice) {
           device.shell.run(line, stream.input, ShellOutput(stream.output, stream.output))
         }
       service == "sync" -> sync
+      service == "tcp" -> {
+        val port = argument.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        AdbService { stream -> forwardTcp(port, stream) }
+      }
+      service == "reverse" -> AdbService { stream -> reverse(argument, stream) }
       service == "reboot" -> AdbService { device.reboot() }
       service == "root" -> AdbService { it.write("adbd is already running as root\n") }
       service == "unroot" -> AdbService { it.write("adbd not running as root\n") }
@@ -54,6 +73,206 @@ internal class DeviceServices(private val device: VirtualDevice) {
       else -> null
     }
   }
+
+  /** `tcp:<port>` — bridges an `adb forward` stream to a loopback socket on [port]. */
+  private fun forwardTcp(port: Int, stream: AdbDeviceServer.AdbStream) {
+    val socket =
+      try {
+        Socket().apply {
+          connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2_000)
+          tcpNoDelay = true
+        }
+      } catch (e: IOException) {
+        device.log("adb tcp:$port connect failed: ${e.message}")
+        return
+      }
+    bridge(socket, stream)
+  }
+
+  /**
+   * `reverse:<command>` — implements AOSP `adbd`'s reverse-forward service:
+   * `forward:[norebind:]<remote>;<local>`, `list-forward`, `killforward:<remote>`, and
+   * `killforward-all`.
+   */
+  private fun reverse(command: String, stream: AdbDeviceServer.AdbStream) {
+    when {
+      command.startsWith("forward:") -> {
+        var spec = command.removePrefix("forward:")
+        val norebind = spec.startsWith("norebind:")
+        if (norebind) spec = spec.removePrefix("norebind:")
+        val sep = spec.indexOf(';')
+        if (sep <= 0 || sep == spec.lastIndex) {
+          stream.write(adbFail("bad forward spec '$spec'"))
+          return
+        }
+        val remote = spec.substring(0, sep)
+        val local = spec.substring(sep + 1)
+        if (!remote.startsWith("tcp:")) {
+          stream.write(
+            adbFail("unsupported reverse remote '$remote' (only tcp:<port> is supported)"),
+          )
+          return
+        }
+        val requestedPort =
+          remote.removePrefix("tcp:").toIntOrNull()?.takeIf { it in 0..65535 }
+            ?: run {
+              stream.write(adbFail("invalid reverse port in '$remote'"))
+              return
+            }
+        if (requestedPort != 0 && norebind && reverseForwards.containsKey(remote)) {
+          stream.write(adbFail("cannot rebind existing socket"))
+          return
+        }
+        if (requestedPort != 0) {
+          reverseForwards.remove(remote)?.close()
+        }
+        val server =
+          try {
+            ServerSocket(requestedPort, 50, InetAddress.getLoopbackAddress())
+          } catch (e: IOException) {
+            stream.write(adbFail("cannot bind $remote: ${e.message}"))
+            return
+          }
+        val boundRemote = "tcp:${server.localPort}"
+        val entry = ReverseForward(boundRemote, local, server, stream.connection)
+        reverseForwards.put(boundRemote, entry)?.close()
+        entry.start()
+        if (requestedPort == 0) {
+          val portText = server.localPort.toString()
+          stream.write("OKAY" + String.format("%04x", portText.length) + portText)
+        } else {
+          stream.write("OKAY")
+        }
+      }
+      command == "list-forward" -> {
+        val body =
+          reverseForwards.values.joinToString("") { "${it.hostPrefix} ${it.remote} ${it.local}\n" }
+        stream.write(String.format("%04x", body.length) + body)
+      }
+      command.startsWith("killforward:") -> {
+        val remote = command.removePrefix("killforward:")
+        val removed = reverseForwards.remove(remote)
+        if (removed == null) {
+          stream.write(adbFail("listener '$remote' not found"))
+        } else {
+          removed.close()
+          stream.write("OKAY")
+        }
+      }
+      command == "killforward-all" -> {
+        close()
+        stream.write("OKAY")
+      }
+      else -> stream.write(adbFail("unknown reverse command '$command'"))
+    }
+  }
+
+  private inner class ReverseForward(
+    val remote: String,
+    val local: String,
+    private val server: ServerSocket,
+    private val connection: AdbDeviceServer.Connection,
+  ) : AutoCloseable {
+    val hostPrefix: String = "host-1"
+    private var disconnectHook: AutoCloseable? = null
+
+    fun start() {
+      disconnectHook = connection.onClose {
+        if (reverseForwards.remove(remote, this)) {
+          close()
+        }
+      }
+      Thread(
+          {
+            while (!server.isClosed) {
+              val client =
+                try {
+                  server.accept()
+                } catch (_: IOException) {
+                  break
+                }
+              Thread(
+                  {
+                    val remoteStream = connection.openRemote(local)
+                    if (remoteStream == null) {
+                      runCatching { client.close() }
+                      return@Thread
+                    }
+                    try {
+                      bridge(client, remoteStream)
+                    } finally {
+                      remoteStream.close()
+                    }
+                  },
+                  "adb-reverse-$remote",
+                )
+                .apply {
+                  isDaemon = true
+                  start()
+                }
+            }
+          },
+          "adb-reverse-accept-$remote",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+    }
+
+    override fun close() {
+      disconnectHook?.let { runCatching { it.close() } }
+      disconnectHook = null
+      runCatching { server.close() }
+    }
+  }
+
+  private fun bridge(socket: Socket, stream: AdbDeviceServer.AdbStream) {
+    val pumpOut =
+      Thread(
+          {
+            try {
+              val buf = ByteArray(32 * 1024)
+              val input = socket.getInputStream()
+              while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (n > 0) stream.write(buf.copyOf(n))
+              }
+            } catch (_: IOException) {
+              // Socket or stream closed.
+            } finally {
+              runCatching { socket.close() }
+              stream.close()
+            }
+          },
+          "adb-bridge-out",
+        )
+        .apply {
+          isDaemon = true
+          start()
+        }
+    try {
+      val buf = ByteArray(32 * 1024)
+      val out = socket.getOutputStream()
+      while (true) {
+        val n = stream.input.read(buf)
+        if (n < 0) break
+        if (n > 0) {
+          out.write(buf, 0, n)
+          out.flush()
+        }
+      }
+    } catch (_: IOException) {
+      // Socket or stream closed.
+    } finally {
+      runCatching { socket.close() }
+      runCatching { pumpOut.join(1_000) }
+    }
+  }
+
+  private fun adbFail(message: String): String =
+    "FAIL" + String.format("%04x", message.length) + message
 
   /** `shell:` — stdout and stderr on the one stream, no exit code; interactive when empty. */
   private fun shellV1(command: String, stream: AdbDeviceServer.AdbStream) {

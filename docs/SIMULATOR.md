@@ -4099,8 +4099,9 @@ complication data source and an androidx watch face:
 | Wear OS Watch Face | `version` (≥ 2); `set-watchface --ecn component`; `DEBUG_SYSUI show-watchface`; on stop `unset-watchface` | the app's androidx face hosted |
 | Watch Face Format face | `version` (≥ 4); `set-watchface --es watchFaceId` | hosted via `--dwf-runtime` (`DeclarativeWatchFaceRuntime.apk`) or built-in WFF→RemoteCompose compilation |
 
-**Not yet:** `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists nothing),
-`adb reverse` / `forward` to the device, `adb root` (it reports already root).
+**Not yet:** `--pair` with `--adb`; debugging (`jdwp:`, `track-jdwp` lists nothing); `adb root`
+(it reports already root). `adb forward tcp:… tcp:…` and `adb reverse tcp:… tcp:…` (including
+`tcp:0`, `norebind`, `--list`, `--remove`, and `--remove-all`) are supported over loopback.
 
 ## On a simulator service
 
