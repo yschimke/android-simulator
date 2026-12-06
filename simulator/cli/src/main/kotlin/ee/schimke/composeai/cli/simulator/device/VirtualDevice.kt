@@ -225,7 +225,7 @@ internal class VirtualDevice(
     // Run asynchronously: `ready` is completed on SimulatorLink's stdout-reader thread, so a
     // synchronous `request()` here would deadlock waiting for a reply from the same thread.
     if (logcat.active) started.ready.thenRunAsync { followLog(started) }
-    if (phoneCalls.hasConfiguredPhoneNumber) {
+    if (phoneCalls.hasStateToSync()) {
       started.ready.thenRunAsync { phoneCalls.syncTo(started) }
     }
     started.onExit().thenAccept { process ->

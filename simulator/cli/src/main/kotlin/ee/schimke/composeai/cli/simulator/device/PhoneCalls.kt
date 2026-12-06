@@ -34,24 +34,45 @@ internal class PhoneCalls(private val device: VirtualDevice) {
     private set
 
   private val calls = LinkedHashMap<String, State>()
+  private val dispatchLock = Any()
 
   fun setPhoneNumber(raw: String): Outcome {
     val number = normalize(raw) ?: return Outcome.BAD_NUMBER
     phoneNumber = number
     hasConfiguredPhoneNumber = true
-    runCatching {
-      device.simulator().request("telephony", "phoneNumber" to JsonPrimitive(number))
+    val sim = runCatching { device.simulator() }.getOrNull()
+    if (sim != null) {
+      synchronized(dispatchLock) {
+        runCatching { sim.request("telephony", "phoneNumber" to JsonPrimitive(phoneNumber)) }
+          .onFailure { device.log("telephony phoneNumber update failed: ${it.message}") }
+      }
     }
-      .onFailure { device.log("telephony phoneNumber update failed: ${it.message}") }
     return Outcome.OK
   }
 
-  /** Reapplies the configured phone number to a freshly booted replacement simulator JVM. */
+  /** Whether any telephony state needs to be reapplied when a replacement simulator JVM boots. */
+  fun hasStateToSync(): Boolean =
+    hasConfiguredPhoneNumber || synchronized(this) { calls.isNotEmpty() }
+
+  /**
+   * Reapplies configured telephony state (phone number and any tracked active/ringing calls) to a
+   * freshly booted replacement simulator JVM so `TelephonyManager` stays in sync with [calls].
+   */
   fun syncTo(simulator: SimulatorLink) {
-    if (!hasConfiguredPhoneNumber) return
-    val number = phoneNumber
-    runCatching { simulator.request("telephony", "phoneNumber" to JsonPrimitive(number)) }
-      .onFailure { device.log("telephony phoneNumber sync failed: ${it.message}") }
+    synchronized(dispatchLock) {
+      val fields = mutableListOf<Pair<String, JsonElement>>()
+      if (hasConfiguredPhoneNumber) {
+        fields += "phoneNumber" to JsonPrimitive(phoneNumber)
+      }
+      val callState = synchronized(this) { aggregateCallStateLocked() }
+      if (callState != null) {
+        fields += "callState" to JsonPrimitive(callState.first)
+        callState.second?.let { fields += "incomingNumber" to JsonPrimitive(it) }
+      }
+      if (fields.isEmpty()) return
+      runCatching { simulator.request("telephony", *fields.toTypedArray()) }
+        .onFailure { device.log("telephony state sync failed: ${it.message}") }
+    }
   }
 
   fun initCall(raw: String): Outcome {
@@ -106,13 +127,7 @@ internal class PhoneCalls(private val device: VirtualDevice) {
     val nextState: Pair<String, String?> =
       synchronized(this) {
         if (calls.remove(number) == null) return Outcome.INVALID_ACTION
-        val incoming = calls.entries.firstOrNull { it.value == State.INCOMING }?.key
-        val activeOrHeld = calls.entries.firstOrNull()?.key
-        when {
-          incoming != null -> "RINGING" to incoming
-          activeOrHeld != null -> "OFFHOOK" to activeOrHeld
-          else -> "IDLE" to null
-        }
+        aggregateCallStateLocked() ?: ("IDLE" to null)
       }
     updateTelephonyState(nextState.first, nextState.second)
     return Outcome.OK
@@ -120,11 +135,27 @@ internal class PhoneCalls(private val device: VirtualDevice) {
 
   @Synchronized fun list(): List<Call> = calls.entries.map { Call(it.key, it.value) }
 
+  private fun aggregateCallStateLocked(): Pair<String, String?>? {
+    if (calls.isEmpty()) return null
+    val incoming = calls.entries.firstOrNull { it.value == State.INCOMING }?.key
+    if (incoming != null) return "RINGING" to incoming
+    val active = calls.entries.firstOrNull { it.value == State.ACTIVE }?.key
+    if (active != null) return "OFFHOOK" to active
+    val held = calls.entries.firstOrNull()?.key
+    return if (held != null) "OFFHOOK" to held else null
+  }
+
   private fun updateTelephonyState(state: String, number: String?) {
     val fields = mutableListOf<Pair<String, JsonElement>>("callState" to JsonPrimitive(state))
     if (number != null) fields += "incomingNumber" to JsonPrimitive(number)
-    runCatching { device.simulator().request("telephony", *fields.toTypedArray()) }
-      .onFailure { device.log("telephony state update failed: ${it.message}") }
+    val sim =
+      runCatching { device.simulator() }
+        .onFailure { device.log("telephony state update failed: ${it.message}") }
+        .getOrNull() ?: return
+    synchronized(dispatchLock) {
+      runCatching { sim.request("telephony", *fields.toTypedArray()) }
+        .onFailure { device.log("telephony state update failed: ${it.message}") }
+    }
   }
 
   companion object {

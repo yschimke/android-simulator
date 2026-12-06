@@ -13,6 +13,7 @@ import com.google.protobuf.ByteString
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
 import java.io.File
+import java.nio.file.Files
 import java.util.Base64
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -154,7 +155,8 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
         return@answer failure(id, "invalid snapshot id: '$id'")
       }
       val installedPackage = currentPackage()
-      val dataDir =
+      var stagingDir: File? = null
+      try {
         synchronized(lock) {
           val meta = readMetadata(dir) ?: return@answer failure(id, "snapshot '$id' not found")
           if (!isCompatible(meta, installedPackage)) {
@@ -164,17 +166,23 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
                 "but current package is '$installedPackage'",
             )
           }
-          File(dir, DATA_DIR).takeIf { it.isDirectory }
+          val dataDir = File(dir, DATA_DIR).takeIf { it.isDirectory }
+          if (dataDir != null) {
+            val tmp = Files.createTempDirectory("emu-snapshot-load-").toFile()
+            stagingDir = tmp
+            dataDir.copyRecursively(tmp, overwrite = true)
+          }
         }
-      try {
-        val restoreError = device.reboot(restoreFrom = dataDir)
+        val restoreError = device.reboot(restoreFrom = stagingDir)
         if (restoreError != null) {
           return@answer failure(id, "snapshot restore failed: $restoreError")
         }
-        loadedSnapshotId = id
+        synchronized(lock) { if (dir.isDirectory) loadedSnapshotId = id }
         SnapshotPackage.newBuilder().setSnapshotId(id).setSuccess(true).build()
       } catch (e: Exception) {
         failure(id, e.message ?: e.toString())
+      } finally {
+        stagingDir?.deleteRecursively()
       }
     }
 
@@ -209,11 +217,12 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
     answer(response) {
       val id = request.snapshotId.trim()
       val dir = snapshotDir(id) ?: throw NotFoundException("invalid snapshot id '$id'")
-      val file = synchronized(lock) { File(dir, SCREENSHOT_FILE) }
-      if (!file.isFile) throw NotFoundException("screenshot for snapshot '$id' not found")
+      val bytes =
+        synchronized(lock) { File(dir, SCREENSHOT_FILE).takeIf { it.isFile }?.readBytes() }
+          ?: throw NotFoundException("screenshot for snapshot '$id' not found")
       SnapshotScreenshotFile.newBuilder()
         .setFormat(SnapshotScreenshotFile.Format.FORMAT_PNG)
-        .setData(ByteString.copyFrom(file.readBytes()))
+        .setData(ByteString.copyFrom(bytes))
         .build()
     }
 

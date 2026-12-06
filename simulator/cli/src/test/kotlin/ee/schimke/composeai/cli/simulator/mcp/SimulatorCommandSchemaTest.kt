@@ -156,6 +156,7 @@ class SimulatorCommandSchemaTest {
         """{"cmd":"glasses"}""",
         """{"cmd":"xr","space":"full","yaw":-18,"pitch":-4,"distance":1.6}""",
         """{"cmd":"wearComplications"}""",
+        """{"cmd":"telephony","phoneNumber":"+15550199","callState":"RINGING","incomingNumber":"555-0100"}""",
         """{"cmd":"plugins"}""",
         """{"cmd":"quit"}""",
         // A plugin the server does not know, with its own arguments.

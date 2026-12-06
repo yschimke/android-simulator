@@ -119,16 +119,33 @@ class EmulatorExtendedServicesTest {
     val tinyPngB64 = Base64.getEncoder().encodeToString(FAKE_PNG_BYTES)
     script.writeText(
       """
-      import json, os, sys
+      import json, os, sys, time
 
       log_path = sys.argv[1]
-      fail_marker = os.path.join(os.path.dirname(log_path), "fail_restore")
+      restore_dir = sys.argv[2] if len(sys.argv) > 2 else None
+      base_dir = os.path.dirname(log_path)
+      fail_marker = os.path.join(base_dir, "fail_restore")
+      delay_marker = os.path.join(base_dir, "delay_restore")
+      restored_out = os.path.join(base_dir, "restored_prefs.txt")
       state = {
           "passthroughOpacity": 0.0,
       }
 
       ready = {"event": "ready"}
-      if os.path.exists(fail_marker):
+      if restore_dir is not None:
+          if os.path.exists(delay_marker):
+              time.sleep(0.35)
+          prefs_path = os.path.join(restore_dir, "data", "prefs.xml")
+          if os.path.exists(fail_marker):
+              ready["startup"] = {"restoreError": "disk full"}
+          elif os.path.isfile(prefs_path):
+              with open(prefs_path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              with open(restored_out, "w", encoding="utf-8") as f:
+                  f.write(content)
+          else:
+              ready["startup"] = {"restoreError": "missing " + prefs_path}
+      elif os.path.exists(fail_marker):
           ready["startup"] = {"restoreError": "disk full"}
       print(json.dumps(ready), flush=True)
       for raw in sys.stdin:
@@ -191,7 +208,7 @@ class EmulatorExtendedServicesTest {
         log = {},
         withRestoreDir = { cmd, restoreDir ->
           lastRestored.set(restoreDir)
-          cmd
+          cmd + restoreDir.absolutePath
         },
       )
     val token = "test-token"
@@ -320,24 +337,44 @@ class EmulatorExtendedServicesTest {
         val states = telephonyCmds.mapNotNull { it["callState"]?.jsonPrimitive?.contentOrNull }
         assertEquals(listOf("RINGING", "OFFHOOK", "OFFHOOK", "OFFHOOK", "IDLE"), states)
 
-        // Rebooting the simulator replays the configured phone number into the new runtime.
+        // Rebooting the simulator replays both the configured phone number and any tracked call
+        // state into the replacement runtime so TelephonyManager stays in sync with PhoneCalls.
+        assertEquals(
+          PhoneResponse.Response.OK,
+          stub
+            .sendPhone(
+              PhoneCall.newBuilder()
+                .setOperation(PhoneCall.Operation.InitCall)
+                .setNumber("555-0200")
+                .build(),
+            )
+            .response,
+        )
         device.reboot()
         val deadline = System.currentTimeMillis() + 3_000
         while (
           System.currentTimeMillis() < deadline &&
-            commands().count {
+            commands().none {
               it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" &&
-                it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199"
-            } < 2
+                it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199" &&
+                it["callState"]?.jsonPrimitive?.contentOrNull == "RINGING" &&
+                it["incomingNumber"]?.jsonPrimitive?.contentOrNull == "555-0200"
+            }
         ) {
           Thread.sleep(25)
         }
-        assertEquals(
-          2,
-          commands().count {
+        assertTrue(
+          commands().any {
             it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" &&
-              it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199"
+              it["phoneNumber"]?.jsonPrimitive?.contentOrNull == "+1-555-0199" &&
+              it["callState"]?.jsonPrimitive?.contentOrNull == "RINGING" &&
+              it["incomingNumber"]?.jsonPrimitive?.contentOrNull == "555-0200"
           },
+          commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "telephony" }.toString(),
+        )
+        assertEquals(
+          "inbound from 555-0200 : incoming\nOK",
+          sendConsole(console.port, "gsm list").single(),
         )
 
         // Virtual scene camera rotation/velocity are XR-only and report UNIMPLEMENTED on PHONE.
@@ -569,13 +606,18 @@ class EmulatorExtendedServicesTest {
         assertEquals("Logged In", updated.details.logicalName)
         assertEquals("After onboarding", updated.details.description)
 
-        // Load snapshot reboots with the snapshot's data directory.
+        // Load snapshot reboots from a private staging copy and cleans it up afterward.
+        val restoredPrefs = File(device.config.dir, "restored_prefs.txt")
         val loaded =
           snapshots.loadSnapshot(SnapshotPackage.newBuilder().setSnapshotId("snap1").build())
         assertTrue(loaded.success, loaded.err.toStringUtf8())
         val restored = lastRestoredDir.get()
         assertNotNull(restored)
-        assertTrue(File(restored, "data/prefs.xml").isFile)
+        assertTrue(
+          restored.canonicalFile != File(device.config.dir, "snapshots/snap1/data").canonicalFile,
+        )
+        assertFalse(restored.exists(), "staging dir should be deleted after loadSnapshot")
+        assertEquals("<map/>", restoredPrefs.readText())
 
         // A restoreError in the simulator's ready event fails loadSnapshot.
         val failMarker = File(device.config.dir, "fail_restore")
@@ -621,10 +663,42 @@ class EmulatorExtendedServicesTest {
           foreignLoad.err.toStringUtf8(),
         )
 
-        // Delete snapshots removes them cleanly.
-        val deleted =
-          snapshots.deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId("snap1").build())
-        assertTrue(deleted.success)
+        // Concurrent deleteSnapshot while loadSnapshot is rebooting must not break restoration.
+        val delayMarker = File(device.config.dir, "delay_restore")
+        restoredPrefs.delete()
+        lastRestoredDir.set(null)
+        delayMarker.writeText("1")
+        try {
+          val loadResult = AtomicReference<SnapshotPackage?>()
+          val loader = Thread {
+            loadResult.set(
+              snapshots.loadSnapshot(
+                SnapshotPackage.newBuilder().setSnapshotId("snap1").build(),
+              ),
+            )
+          }
+            .apply { start() }
+          // Wait until loadSnapshot has staged its copy and started the delayed reboot.
+          val waitDeadline = System.currentTimeMillis() + 5_000
+          while (lastRestoredDir.get() == null && System.currentTimeMillis() < waitDeadline) {
+            Thread.sleep(10)
+          }
+          assertNotNull(lastRestoredDir.get())
+          // Delete snap1 while the replacement simulator is still restoring.
+          val deleted =
+            snapshots.deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId("snap1").build())
+          assertTrue(deleted.success)
+          loader.join(10_000)
+          val concurrentLoaded = loadResult.get()
+          assertNotNull(concurrentLoaded)
+          assertTrue(concurrentLoaded.success, concurrentLoaded.err.toStringUtf8())
+          assertEquals("<map/>", restoredPrefs.readText())
+          assertFalse(lastRestoredDir.get()!!.exists())
+        } finally {
+          delayMarker.delete()
+        }
+
+        // Delete remaining foreign snapshot cleanly.
         assertTrue(
           snapshots
             .deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId("foreign").build())
