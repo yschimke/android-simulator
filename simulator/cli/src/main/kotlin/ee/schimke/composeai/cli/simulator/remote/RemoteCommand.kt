@@ -300,13 +300,13 @@ internal class RemoteCommand(
       }
     }
     // A desktop window of a server's app can continue in the browser: it says where from.
-    if ("--desktop" in rest) {
+    if ("--desktop" in rest && "--no-profile" !in rest) {
       for ((device, apk) in apks) {
         val pkg =
           apk.packageName ?: ee.schimke.composeai.cli.simulator.ApkFormFactor.packageOf(apk.file)
         pkg?.let {
           writeOrigin(
-            ee.schimke.composeai.cli.simulator.desktop.DesktopProfile.defaultFor(it),
+            desktopProfile(it, rest),
             server,
             appId,
             device,
@@ -475,11 +475,7 @@ internal class RemoteCommand(
       // The profile the launch below uses: --profile <dir> when given, else the app's default.
       if ("--no-profile" in rest)
         fail("resuming here keeps the app's data in a profile; drop --no-profile")
-      val profile =
-        (rest.indexOf("--profile").takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
-            ?: rest.firstOrNull { it.startsWith("--profile=") }?.substringAfter('='))
-          ?.let { ee.schimke.composeai.cli.simulator.desktop.DesktopProfile(File(it).absoluteFile) }
-          ?: ee.schimke.composeai.cli.simulator.desktop.DesktopProfile.defaultFor(pkg)
+      val profile = desktopProfile(pkg, rest)
       d.string("data")?.let { profile.restoreFrom(Base64.getDecoder().decode(it)) }
       profile.dir.mkdirs()
       profile.resumeFile.writeText(
@@ -507,6 +503,19 @@ internal class RemoteCommand(
         "--desktop",
     )
   }
+
+  /**
+   * The profile a desktop launch with [rest] keeps [pkg]'s data in, as `AndroidSimulatorCommand`
+   * chooses it: `--profile <dir>` when given, else the app's default.
+   */
+  private fun desktopProfile(
+    pkg: String,
+    rest: List<String>,
+  ): ee.schimke.composeai.cli.simulator.desktop.DesktopProfile =
+    (rest.indexOf("--profile").takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
+        ?: rest.firstOrNull { it.startsWith("--profile=") }?.substringAfter('='))
+      ?.let { ee.schimke.composeai.cli.simulator.desktop.DesktopProfile(File(it).absoluteFile) }
+      ?: ee.schimke.composeai.cli.simulator.desktop.DesktopProfile.defaultFor(pkg)
 
   private fun writeOrigin(
     profile: ee.schimke.composeai.cli.simulator.desktop.DesktopProfile,
