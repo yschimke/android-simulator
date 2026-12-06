@@ -3,12 +3,12 @@
 // reference renderer is DisplayLists.replay, and this one should draw what that one does.
 //
 //   const renderer = new DisplayListRenderer();
-//   await renderer.prepare(frame);        // decodes the frame's new images and its rasters
+//   await renderer.prepare(frame);        // decodes the frame's new images
 //   renderer.draw(canvas.getContext('2d'), frame, devicePixelRatio * zoom);
 //
 // Images a frame sends are kept by id for the frames after it, replaced when a frame sends an id
-// again and forgotten once a frame has said no later frame uses them (`dropped`); rasters (draws
-// the format cannot describe) are the frame's own.
+// again and forgotten once a frame has said no later frame uses them (`dropped`). A raster (a draw
+// the format cannot describe) is an image too, by id: one whose pixels stay the same is sent once.
 (function (root) {
   'use strict';
 
@@ -32,12 +32,11 @@
   class DisplayListRenderer {
     constructor() {
       this.images = new Map();
-      this.rasters = new Map();
       // The ids the last frame said no later frame uses.
       this.dropped = [];
     }
 
-    /** Decodes [frame]'s new images and its rasters, before draw. */
+    /** Decodes [frame]'s new images, before draw. */
     async prepare(frame) {
       for (const id of this.dropped) this.forget(String(id));
       this.dropped = frame.dropped || [];
@@ -50,12 +49,6 @@
           }),
         );
       }
-      this.rasters = new Map();
-      frame.ops.forEach((op, index) => {
-        if (op[0] === 'raster') {
-          work.push(decode(op[5]).then((bitmap) => this.rasters.set(index, bitmap)));
-        }
-      });
       await Promise.all(work);
     }
 
@@ -283,7 +276,7 @@
             break;
           }
           case 'raster': {
-            const bitmap = this.rasters.get(index);
+            const bitmap = this.images.get(String(op[5]));
             if (!bitmap) break;
             current.save();
             current.setTransform(base);

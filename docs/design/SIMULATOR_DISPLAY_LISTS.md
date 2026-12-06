@@ -11,7 +11,8 @@ list is what the app drew: rectangles, paths, text and images, under a matrix an
 draws it again at its own scale (a browser at its `devicePixelRatio`, a zoomed inspector, a vector
 export). A frame that changes little is also small: images go once and are then referred to by id. A
 bitmap whose pixels change is sent again under its id, and a frame's `dropped` lists the ids of
-bitmaps the app no longer holds, which a frontend forgets after that frame.
+bitmaps the app no longer holds, which a frontend forgets after that frame. A raster (a draw the
+format can't describe) is an image too, keyed by its pixels, so an unchanged one is sent once.
 This is the frontend-neutral half of the split. The app keeps running on the JVM, and what crosses to
 a frontend is data that any language can draw.
 
@@ -50,7 +51,7 @@ is recorded twice.
 | `path` | `{"d": SVG path data, "fill": "winding" or "evenOdd", "inverse"?}`, paint |
 | `text` | string, `x y` (baseline), text paint, and for a run `ltr` or `rtl`: a run is laid out in that direction in the order given; text without one is laid out bidirectionally, as `drawText` does |
 | `image` | image id, source rect or null, destination rect, paint or null |
-| `raster` | `x y w h`, PNG, optional `erase`: a draw the format can't describe, as device pixels under the current clip; an `erase` raster is a mask whose alpha clears what is beneath it |
+| `raster` | `x y w h`, image id, optional `erase`: a draw the format can't describe, as device pixels under the current clip, drawn at their own size; an `erase` raster is a mask whose alpha clears what is beneath it |
 
 A paint is `{"c": ARGB, "s": "stroke"|"fillStroke" (fill when absent), "w", "cap", "join",
 "miter", "aa", "filter"}`. A text paint also carries `size`, `family`, `weight`, `italic`, `align`, `letterSpacing`,
@@ -89,38 +90,41 @@ python3 .github/benchmarks/display_list_benchmark.py --java <JDK 21> \
   --app adaptive=samples/adaptive/build/outputs/apk/debug/adaptive-debug.apk
 ```
 
-Medians of 5 runs (10 in the browser) on a 4-core 2.1 GHz Xeon container:
+Medians of 5 runs (10 in the browser) on a 4-core 2.1 GHz Xeon container. "Steady" is a frame of
+the same screen once the frontend has the frame before it:
 
 | Scene | Size | Screenshot ms | Frame ms | PNG KiB | Frame KiB | Images | Rasters | Ops | Draws (rasters) | Steady KiB | Steady ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| sysui/app | 540×960 | 36 | 31 | 32.2 | 7.7 | 0% | 40% | 60% | 23 (3) | 7.7 | 30 |
-| sysui/shade | 540×960 | 48 | 43 | 63.8 | 27.0 | 11% | 30% | 60% | 75 (9) | 23.9 | 49 |
-| sysui/home | 540×960 | 58 | 70 | 65.9 | 80.1 | 0% | 96% | 4% | 12 (4) | 80.1 | 72 |
-| sysui/drawer | 540×960 | 32 | 62 | 16.7 | 85.9 | 0% | 95% | 5% | 17 (6) | 85.9 | 57 |
-| wearsysui/launch | 454×454 | 29 | 13 | 23.1 | 1.1 | 0% | 0% | 100% | 7 (0) | 1.1 | 8 |
-| adaptive/launch | 540×960 | 44 | 26 | 60.8 | 11.1 | 0% | 0% | 100% | 55 (0) | 11.1 | 25 |
+| sysui/app | 540×960 | 30 | 24 | 32.2 | 7.8 | 0% | 39% | 61% | 23 (3) | 4.6 | 15 |
+| sysui/shade | 540×960 | 33 | 31 | 64.5 | 24.1 | 12% | 21% | 67% | 75 (9) | 15.8 | 27 |
+| sysui/home | 540×960 | 41 | 52 | 66.2 | 80.3 | 0% | 96% | 4% | 12 (4) | 2.0 | 14 |
+| sysui/drawer | 540×960 | 39 | 76 | 16.8 | 84.8 | 0% | 95% | 5% | 17 (6) | 3.1 | 21 |
+| wearsysui/launch | 454×454 | 29 | 7 | 23.1 | 1.1 | 0% | 0% | 100% | 7 (0) | 1.1 | 6 |
+| adaptive/launch | 540×960 | 43 | 25 | 60.8 | 11.1 | 0% | 0% | 100% | 55 (0) | 11.1 | 26 |
 
 | Scene | Prepare ms | Draw 1× ms | Draw 2× ms | PNG decode ms | PNG draw 1× ms | PNG draw 2× ms |
 |---|---:|---:|---:|---:|---:|---:|
-| sysui/app | 1.2 | 8.0 | 28.0 | 4.7 | 0.4 | 25.3 |
-| sysui/shade | 2.7 | 8.9 | 28.3 | 3.6 | 0.3 | 17.2 |
-| sysui/home | 11.4 | 5.7 | 32.9 | 6.2 | 0.4 | 25.0 |
-| sysui/drawer | 9.7 | 5.2 | 31.4 | 3.1 | 0.3 | 17.5 |
-| wearsysui/launch | 0.0 | 0.8 | 2.6 | 2.0 | 0.1 | 8.9 |
-| adaptive/launch | 0.0 | 6.0 | 19.5 | 4.4 | 0.4 | 25.6 |
+| sysui/app | 1.4 | 7.2 | 27.5 | 4.2 | 0.3 | 18.3 |
+| sysui/shade | 2.2 | 11.7 | 29.4 | 4.6 | 0.4 | 24.9 |
+| sysui/home | 9.4 | 4.7 | 23.6 | 5.8 | 0.3 | 26.1 |
+| sysui/drawer | 12.2 | 4.5 | 23.9 | 3.6 | 0.3 | 17.4 |
+| wearsysui/launch | 0.0 | 1.1 | 2.7 | 1.7 | 0.1 | 10.8 |
+| adaptive/launch | 0.0 | 6.3 | 18.8 | 4.4 | 0.3 | 17.3 |
 
 What it says:
-- **Recording costs what a screenshot costs**, 13–70 ms here. (Before this run `displayList` waited
-  the 250 ms settle of a command that changes the screen; it is a read now, as `screenshot` is.)
+- **Recording costs what a screenshot costs**, 7–76 ms here. (`displayList` is a read, as
+  `screenshot` is: it does not wait the 250 ms settle of a command that changes the screen.)
 - **A frame of views and text is 2–20× smaller than its PNG**: 1.1 KiB against 23 KiB for the
   watch, 11 KiB against 61 KiB for the adaptive app.
-- **Rasters decide the rest.** The launcher's wallpaper is one full-screen raster (69 KiB of
-  base64), so the home screen and drawer are larger than their PNGs. Each steady-state frame
-  sends it again, because a raster belongs to its frame, so a quiet screen is no cheaper. Next: draw
-  gradients as operations, and send a raster as an image with an id, so an unchanged one is sent once.
-- **The browser draws a display list at 2× in about the time it scales the PNG to 2×** (18–33 ms in
+- **Rasters decide the first frame.** The launcher's wallpaper is one full-screen raster (69 KiB of
+  base64), so the home screen and drawer start larger than their PNGs. A raster is an image by its
+  pixels, so the next frames of a quiet screen send its id alone: the home screen's steady frame is
+  2.0 KiB against 80 KiB, the drawer's 3.1 KiB against 85 KiB. Before rasters had ids, every frame
+  carried them, and a steady frame was as large as the first. Next: draw gradients as operations,
+  so the first frame is small too.
+- **The browser draws a display list at 2× in about the time it scales the PNG to 2×** (19–30 ms in
   software Chromium), with text and edges drawn at that scale rather than magnified. At 1× the PNG is
-  a blit (under 1 ms) and the display list is 1–9 ms.
+  a blit (under 1 ms) and the display list is 1–12 ms.
 
 ## Limits and next steps
 

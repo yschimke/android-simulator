@@ -65,9 +65,12 @@ def timed(sim: Simulator, cmd: str, **fields) -> tuple[float, dict]:
 
 
 def shares(frame: dict, size: int) -> dict:
-    """The bytes of [frame]'s images and rasters (base64 PNG, as sent), against its [size]."""
-    images = sum(len(image.get("png", "")) for image in (frame.get("images") or {}).values())
-    rasters = sum(len(op[5]) for op in frame["ops"] if op[0] == "raster" and len(op) > 5)
+    """The bytes of [frame]'s images and rasters (base64 PNG, as sent), against its [size]. A
+    raster's pixels are an image, by the id its op names."""
+    raster_ids = {str(op[5]) for op in frame["ops"] if op[0] == "raster" and len(op) > 5}
+    sent = frame.get("images") or {}
+    rasters = sum(len(image.get("png", "")) for id, image in sent.items() if id in raster_ids)
+    images = sum(len(image.get("png", "")) for image in sent.values()) - rasters
     return {
         "imageBytes": images,
         "rasterBytes": rasters,
