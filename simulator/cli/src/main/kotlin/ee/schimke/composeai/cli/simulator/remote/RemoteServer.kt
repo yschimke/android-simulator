@@ -102,6 +102,30 @@ internal class RemoteServer(
     return parse(response.body()).jsonObject
   }
 
+  /**
+   * `POST …/sessions/{id}/handoff`: a one-time code for this session's other side, `stream` (the
+   * same session) or `resume` (its state).
+   */
+  fun handoff(session: Session, kind: String): JsonObject {
+    val response =
+      send(
+        request("$API/sessions/${session.id}/handoff", session)
+          .header("Content-Type", "application/json")
+          .POST(HttpRequest.BodyPublishers.ofString("""{"kind":"$kind"}"""))
+          .build(),
+      )
+    if (response.statusCode() != 201) throw problem(response)
+    return parse(response.body()).jsonObject
+  }
+
+  /** `POST …/handoffs/{code}`: what a handoff carries, once; the code is the credential. */
+  fun redeem(code: String): JsonObject =
+    postJson("$API/handoffs/${segment(code)}", "", expect = 200).jsonObject
+
+  /** `POST …/apps/{appId}/handoffs`: this machine's state of [appId], for a browser to resume. */
+  fun uploadResume(appId: String, body: JsonObject): JsonObject =
+    postJson("$API/apps/${segment(appId)}/handoffs", body.toString(), expect = 201).jsonObject
+
   /** The device's current screen, as PNG. */
   fun screenshot(session: Session, device: String): ByteArray {
     val response =

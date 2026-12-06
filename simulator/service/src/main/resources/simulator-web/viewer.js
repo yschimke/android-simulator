@@ -471,7 +471,7 @@
       const r = await fetch(cfg.api + '/apps', { headers: headers(), credentials: 'same-origin' });
       const apps = r.ok ? await r.json() : [];
       const app = apps.find((a) => a.appId === cfg.appId);
-      if (app) { $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
+      if (app) { appDownloadable = !!app.downloadable; $('sim-title').textContent = app.label; document.title = app.label; setModes(app.modes); setVersions(app.versions || [], app.builds, app.appId); }
     } catch (_) {}
   }
 
@@ -487,7 +487,7 @@
     try {
       r = await fetch(cfg.startPath || (cfg.api + '/apps/' + encodeURIComponent(cfg.appId) + '/sessions'), {
         method: 'POST', headers: headers(), credentials: 'same-origin',
-        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined }),
+        body: JSON.stringify({ mode, version, embedToken, embed: cfg.embed, devices, start: params.get('start') || undefined, resume: resumeCode || undefined }),
       });
     } catch (e) { $('sim-start').disabled = false; resetPlan(); say('Could not reach the server.'); return; }
     const body = await r.json().catch(() => ({}));
@@ -498,7 +498,10 @@
         // Signed out: say so with the way in, which comes back to this page.
         say('Sign in to run this app. ');
         const a = document.createElement('a');
-        a.href = cfg.signIn + '?return=' + encodeURIComponent(location.pathname + location.search);
+        // A handoff from the desktop survives the sign-in: the server spends its code only on a start.
+        let back = location.pathname + location.search;
+        if (resumeCode) back += (location.search ? '&' : '?') + 'resume=' + encodeURIComponent(resumeCode);
+        a.href = cfg.signIn + '?return=' + encodeURIComponent(back);
         a.textContent = 'Sign in with GitHub';
         $('sim-message').appendChild(a);
         toParent('error', { code: body.code, reason: body.reason });
@@ -508,6 +511,7 @@
       toParent('error', { code: body.code, reason: body.reason });
       return;
     }
+    resumeCode = null;
     rememberLaunch(body);
     attachSession(body);
   }
@@ -550,7 +554,7 @@
   function attachSession(body) {
     session = body;
     audioEnabled = false; audioLevels.clear(); stopAudioNodes(); updateAudioUi();
-    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; liveStage(null);
+    $('sim-start').hidden = true; $('sim-audio').hidden = false; $('sim-stop').hidden = false; $('sim-tools').hidden = false; $('sim-mode-wrap').hidden = true; $('sim-version-wrap').hidden = true; $('sim-live').hidden = false; $('sim-desktop').hidden = !!cfg.embed; liveStage(null);
     sessionDevices = (body.devices || []).concat(body.pending || []);
     renderPlan();
     connect();
@@ -1690,7 +1694,7 @@
     audioEnabled = false; audioLevels.clear(); clearTimeout(audioDecayTimer); stopAudioNodes(); updateAudioUi();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     if (fsOn) exitFull();
-    stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; sideReset(); closeMenus();
+    stopRecording(); $('sim-tools').hidden = true; $('sim-live').hidden = true; $('sim-desktop').hidden = true; sideReset(); closeMenus();
     $('sim-audio').hidden = true; $('sim-stop').hidden = true; $('sim-start').hidden = false; $('sim-start').disabled = false;
     lane = null; $('sim-devices').querySelectorAll('.device.live').forEach((e) => e.remove()); screens.clear();
     resetPlan();
@@ -1978,7 +1982,6 @@
     const acts = actionsOf(s.device);
     const pick = (id) => acts.find((a) => a.id === id);
     const items = [
-      { label: 'Long press here', run: () => longPress(s, pt) },
       allowed.has('hierarchy') ? { label: 'Inspect element here', hint: 'Alt+KeyI', run: () => inspectAt(s.device, pt) } : null,
       allowed.has('text') && navigator.clipboard && navigator.clipboard.readText ? { label: 'Paste from my clipboard', run: () => pasteHost(s.device) } : null,
       { sep: true },
@@ -1989,11 +1992,6 @@
     for (const id of ['back', 'home', 'recents', 'rotate', 'fold', 'shade']) { const a = pick(id); if (a) items.push({ label: a.label, hint: a.keys, run: () => a.run(s.device) }); }
     const theme = themeItem(s.device); if (theme) items.push({ sep: true }, Object.assign({ hint: theme.keys }, theme));
     return items;
-  }
-  function longPress(s, pt) {
-    const t = Math.round(performance.now() * 10) / 10;
-    fire('touch', { action: 'down', x: pt.x, y: pt.y, t }, s.device);
-    setTimeout(() => { fire('touch', { action: 'up', x: pt.x, y: pt.y, t: t + 700 }, s.device); nudge(); }, 700);
   }
   async function pasteHost(device) {
     try {
@@ -2343,6 +2341,7 @@
       on && tabButton('events') && { group: 'View', label: 'Events', run: () => openTab('events') },
       !$('sim-full').hidden && { group: 'View', label: 'Full screen', run: enterFull },
       on && { group: 'Session', label: audioEnabled ? 'Mute sound' : 'Unmute sound', keys: 'Alt+KeyM', run: toggleAudio },
+      on && !cfg.embed && { group: 'Session', label: 'Continue on desktop…', keys: 'Alt+KeyD', run: openHandoff },
       on && { group: 'Session', label: 'End session', run: stop },
       !on && !$('sim-start').disabled && { group: 'Session', label: 'Start', run: () => startDevices(available.filter((d) => plan.get(d).shown && plan.get(d).state === 'idle')) },
     ];
@@ -2419,7 +2418,7 @@
       const t = el('table'); rows.forEach(([k, v]) => { const tr = el('tr'); const a = el('td'); a.appendChild(el('kbd', null, k)); tr.append(a, el('td', null, v)); t.appendChild(tr); }); body.appendChild(t);
     };
     table('On a device\'s screen', [
-      ['Click', 'Tap'], ['Drag', 'Swipe'], ['Press and hold', 'Long press'], ['Right-click', 'The screen\'s menu: long press, inspect, paste, screenshot'],
+      ['Click', 'Tap'], ['Drag', 'Swipe'], ['Press and hold', 'Long press'], ['Right-click', 'The screen\'s menu: inspect, paste, screenshot, device buttons'],
       ['Wheel', 'Scroll (a watch: turn the crown)'], ['Typing', 'Types into the focused field'], ['Esc', 'Back'],
     ]);
     const seen = new Set(); const rows = [];
@@ -2446,12 +2445,116 @@
     openMenu($('sim-more'), items);
   };
 
+  // ---- Moving to and from the desktop app -------------------------------------------------------
+  // "Continue on desktop" makes a one-time code (POST …/handoff) and opens the desktop app with
+  // android-simulator://handoff?server=…&code=…: `stream` shows this same session there (it keeps
+  // running here), `resume` packs the app's data, screen and display settings for it to run
+  // locally. The desktop comes back here with ?attach=<code> (its streamed session) or
+  // ?resume=<code> (a new session started from what it ran).
+  const DESKTOP_APP = 'https://github.com/yschimke/android-simulator/releases/latest';
+  let resumeCode = null;
+  // Whether this visitor may download the app's APKs (the server's `downloadable`): running it on
+  // their own computer needs them.
+  let appDownloadable = false;
+  function openHandoff() {
+    closeMenus();
+    if (!session || cfg.embed) return;
+    const body = $('sim-handoff-body'); body.innerHTML = '';
+    body.appendChild(el('p', 'muted', 'Carry on in the Android Simulator desktop app: a window of its own, with the device\'s buttons, menus and docked tools.'));
+    const row = el('div', 'choices');
+    const choice = (kind, title, text) => {
+      const b = el('button', 'choice'); b.type = 'button';
+      b.append(el('strong', null, title), el('span', null, text));
+      b.onclick = () => handoff(kind);
+      row.appendChild(b);
+      return b;
+    };
+    choice('stream', 'Stream it to the desktop', 'The app keeps running on the server; the desktop window shows it and takes your input. Nothing is copied.').classList.add('recommended');
+    const local = choice('resume', 'Run it on this computer', 'Saves the app\'s data, its screen and its display settings, and resumes it on your machine: no network lag, and it keeps going offline.');
+    // A PR build's APKs stay on the server, as do an app's that its operator does not let you
+    // download: those can only be streamed.
+    if (String(cfg.appId).startsWith('build:') || !appDownloadable) {
+      local.disabled = true;
+      local.querySelector('span').textContent = String(cfg.appId).startsWith('build:')
+        ? 'Not for a PR build: its APKs stay on the server. Stream it instead.'
+        : 'This app\'s operator keeps it on the server. Stream it instead.';
+    }
+    body.appendChild(row);
+    const note = el('p', 'muted small', 'Needs the desktop app. ');
+    const a = el('a', null, 'Get it'); a.href = DESKTOP_APP; a.target = '_blank'; a.rel = 'noopener';
+    note.appendChild(a);
+    body.appendChild(note);
+    $('sim-handoff').showModal();
+    row.querySelector('button').focus();
+  }
+  async function handoff(kind) {
+    const body = $('sim-handoff-body');
+    body.innerHTML = '';
+    body.appendChild(el('p', null, kind === 'resume' ? 'Saving the app\'s state…' : 'Preparing the session for the desktop…'));
+    let r = null, res = {};
+    try {
+      r = await fetch(cfg.api + '/sessions/' + encodeURIComponent(session.sessionId) + '/handoff', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Simulator-Session-Secret': session.secret },
+        body: JSON.stringify({ kind }),
+      });
+      res = await r.json().catch(() => ({}));
+    } catch (_) { res = { reason: 'Could not reach the server.' }; }
+    body.innerHTML = '';
+    if (!r || !r.ok) { body.appendChild(el('p', 'error', res.reason || 'Could not hand the session over.')); return; }
+    const link = 'android-simulator://handoff?server=' + encodeURIComponent(location.origin) + '&code=' + encodeURIComponent(res.code);
+    const open = () => { const a = document.createElement('a'); a.href = link; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
+    body.appendChild(el('p', null, kind === 'resume'
+      ? 'Opening the desktop app, which downloads the app and resumes it where you left it.'
+      : 'Opening the desktop app on this session. It stays open here too.'));
+    const again = el('button', 'primary', 'Open the desktop app'); again.type = 'button'; again.onclick = open;
+    const actions = el('div', 'row2'); actions.appendChild(again);
+    if (kind === 'resume') {
+      const end = el('button', null, 'End the session here'); end.type = 'button';
+      end.onclick = () => { $('sim-handoff').close(); stop(); };
+      actions.appendChild(end);
+    }
+    body.appendChild(actions);
+    const help = el('details', 'handoff-help');
+    help.appendChild(el('summary', null, 'Nothing opened?'));
+    const p = el('p', 'muted small', 'Install the desktop app (');
+    const get = el('a', null, 'download'); get.href = DESKTOP_APP; get.target = '_blank'; get.rel = 'noopener';
+    p.append(get, document.createTextNode('), or run this in a terminal within five minutes:'));
+    const cmd = 'android-simulator remote handoff \'' + link + '\'';
+    const pre = el('code', 'cmd', cmd);
+    const copy = el('button', null, 'Copy'); copy.type = 'button';
+    copy.onclick = () => navigator.clipboard && navigator.clipboard.writeText(cmd).then(() => toast('Copied the command'));
+    help.append(p, pre, copy);
+    body.appendChild(help);
+    open();
+  }
+  $('sim-desktop').onclick = openHandoff;
+
+  // Arriving from the desktop app: its streamed session (?attach=) or its state (?resume=).
+  async function fromDesktop() {
+    const attach = params.get('attach'), resume = params.get('resume');
+    if (cfg.embed || (!attach && !resume)) return false;
+    params.delete('attach'); params.delete('resume');
+    history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);
+    if (resume) { resumeCode = resume; start(); return true; }
+    let r, res = {};
+    try {
+      r = await fetch(cfg.api + '/handoffs/' + encodeURIComponent(attach), { method: 'POST', credentials: 'same-origin' });
+      res = await r.json().catch(() => ({}));
+    } catch (_) { say('Could not reach the server.'); return false; }
+    if (!r.ok || !res.session || res.session.appId !== cfg.appId) { say(res.reason || 'That link from the desktop has expired; open it again from the desktop app.'); return false; }
+    rememberLaunch(res.session);
+    attachSession(res.session);
+    toast('Continuing the session from your desktop');
+    return true;
+  }
+
   // `?run=1` (the index's launch buttons) starts the app once discovered, unless a session is being
   // resumed. It is dropped from the address first, so a reload after the session ends does not
   // start another.
   (async () => {
     await discover();
-    const resumed = await resumeLaunch();
+    const resumed = (await fromDesktop()) || (await resumeLaunch());
     if (params.get('run') !== '1' || cfg.embed) return;
     params.delete('run');
     history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + location.hash);

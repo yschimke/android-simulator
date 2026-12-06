@@ -146,6 +146,16 @@ internal interface DesktopInput {
   fun rotate() {}
 
   /**
+   * Where "Continue in browser" goes: the simulator server this app came from (`remote local`, a
+   * handoff), or null for an app run from a local APK, which the server does not have.
+   */
+  val browserOrigin: String?
+    get() = null
+
+  /** Hands this app's state to [browserOrigin] and opens it there, in a new session. */
+  fun continueInBrowser() {}
+
+  /**
    * Any simulator command (`{"cmd": …}`), for the window's menus and button strip: [done] gets its
    * answer, or null and the error, on any thread.
    */
@@ -223,12 +233,12 @@ internal interface ShellWindow {
  * not stretched.
  *
  * Mouse and keys go to [input] in device pixels: the left button touches, the right one opens the
- * screen's menu (a long press there, Back, Home, a screenshot; Shift with it long presses at once),
- * the wheel scrolls under the pointer, typed characters are typed (`keyTyped`, so the host's layout
- * and input method decide what they are), and the keys [KeyMapping] maps are pressed. A strip of
- * the device's buttons runs down the right ([RAIL_WIDTH_DP]; View › Device buttons hides it), and a
- * status line along the bottom shows what the shell did for the app (a link opened, a file saved)
- * and, from the View menu, the frame rate.
+ * screen's menu (Back, Home, a screenshot; holding the left one down long presses, as a finger
+ * does), the wheel scrolls under the pointer, typed characters are typed (`keyTyped`, so the host's
+ * layout and input method decide what they are), and the keys [KeyMapping] maps are pressed. A
+ * strip of the device's buttons runs down the right ([RAIL_WIDTH_DP]; View › Device buttons hides
+ * it), and a status line along the bottom shows what the shell did for the app (a link opened, a
+ * file saved) and, from the View menu, the frame rate.
  *
  * The App menu relaunches, recreates, kills (process death) or stops the app, opens a link in it
  * and sets its permissions and network; the Device menu presses the device's buttons, turns it and
@@ -556,11 +566,7 @@ internal class DesktopWindow(
                               input.touch("down", point.first, point.second)
                             }
                           }
-                          MouseEvent.BUTTON3 ->
-                            point?.let {
-                              if (me.isShiftDown) input.longPress(it.first, it.second)
-                              else screenMenu(me, it)
-                            }
+                          MouseEvent.BUTTON3 -> if (point != null) screenMenu(me)
                           4 -> input.key(KeyMapping.Key("BACK"))
                         }
                       }
@@ -852,15 +858,9 @@ internal class DesktopWindow(
       addActionListener { action() }
     }
 
-  /** The screen's menu, at [e]: [point] is where it landed on the device, in device pixels. */
-  private fun screenMenu(e: MouseEvent, point: Pair<Int, Int>) {
+  /** The screen's menu, at [e]. */
+  private fun screenMenu(e: MouseEvent) {
     val menu = JPopupMenu().apply { isLightWeightPopupEnabled = false }
-    menu.add(
-      item("Long press here", tip = "Shift+right-click long presses at once") {
-        input.longPress(point.first, point.second)
-      },
-    )
-    menu.addSeparator()
     menu.add(item("Back") { input.key(KeyMapping.Key("BACK")) })
     menu.add(item("Home") { goHome() })
     menu.add(item("Recent apps") { press("APP_SWITCH") })
@@ -889,6 +889,7 @@ internal class DesktopWindow(
       add(item("Copy screenshot") { copyScreenshot() })
       add(item("Notification shade") { toggleShade() })
       add(item("Open a link…") { openLink() })
+      if (input.browserOrigin != null) add(continueItem())
       addSeparator()
       add(item("Relaunch the app") { run("Relaunch", command("launch"), "Relaunched") })
       add(item("Process death") { processDeath() })
@@ -1047,6 +1048,17 @@ internal class DesktopWindow(
     return if (mods.isEmpty()) key else if (IS_MAC) "$mods$key" else "$mods+$key"
   }
 
+  private fun continueItem() =
+    item(
+        "Continue in browser…",
+        tip =
+          input.browserOrigin?.let { "Saves the app's data and screen, and resumes it on $it" }
+            ?: "Only for an app run from a simulator server (android-simulator remote local)",
+      ) {
+        input.continueInBrowser()
+      }
+      .apply { isEnabled = input.browserOrigin != null }
+
   private fun appMenu() =
     JMenu("App").apply {
       add(
@@ -1057,6 +1069,7 @@ internal class DesktopWindow(
       add(
         item("Open a link…", tip = "An ACTION_VIEW intent, as tapping a link does") { openLink() },
       )
+      add(continueItem())
       addSeparator()
       add(
         item("Recreate activity", tip = "As a configuration change does: saved state survives") {
@@ -1106,6 +1119,20 @@ internal class DesktopWindow(
             group.add(radio)
             add(radio)
           }
+          addSeparator()
+          // Airplane mode is the radios, not a network: its own switch, over whichever mode.
+          add(
+            JCheckBoxMenuItem("Airplane mode").apply {
+              addActionListener {
+                val on = isSelected
+                run(
+                  "Network",
+                  command("network") { put("airplane", on) },
+                  "Airplane mode ${if (on) "on" else "off"}",
+                )
+              }
+            },
+          )
         },
       )
     }
@@ -1260,8 +1287,8 @@ internal class DesktopWindow(
   private fun shortcutsHelp() {
     val rows = buildList {
       add("Click, drag" to "Touch and swipe")
-      add("Right-click" to "The screen's menu: long press, Back, Home, screenshot")
-      add("Shift+right-click" to "Long press")
+      add("Press and hold" to "Long press")
+      add("Right-click" to "The screen's menu: Back, Home, screenshot")
       add("Wheel" to "Scroll (Shift: sideways)")
       add("Typing" to "Types into the focused field")
       add("Esc" to "Back")
@@ -1458,7 +1485,6 @@ internal class DesktopWindow(
         "wifi" to "Wi‑Fi",
         "cellular" to "Mobile data",
         "offline" to "Offline",
-        "airplane" to "Airplane mode",
       )
     // The strip's icons: SVG path data on a 20-point grid, as the web viewer's.
     private const val ICON_POWER = "M10 3v6M6.2 5.6a6 6 0 1 0 7.6 0"

@@ -63,6 +63,8 @@ class ServeSimulator(
   val startupShotFiller: SimulatorStartupShotFiller? = null,
   /** Guest access and its switch; null where there are no guests. */
   val guests: SimulatorGuests? = null,
+  /** Sessions moving between the web viewer and the desktop window, by one-time code. */
+  val handoffs: SimulatorHandoffs = SimulatorHandoffs(),
   /** Embed starts each client address may make per [embedWindowMillis]. */
   internal val embedStartsPerWindow: Int = 6,
   internal val embedWindowMillis: Long = 10 * 60_000L,
@@ -168,6 +170,57 @@ internal data class SimulatorStartRequestV1(
    * instead of the one the build was published with. A registered app's session ignores it.
    */
   val start: String? = null,
+  /**
+   * A handoff code ([SimulatorHandoffs]) of the resume kind: the session starts from the state it
+   * carries (the app's data, its screen, its display settings), as the desktop window left it.
+   */
+  val resume: String? = null,
+)
+
+/** `POST …/sessions/{id}/handoff`: continue this session elsewhere. */
+@Serializable
+internal data class SimulatorHandoffRequestV1(
+  /** `stream`: the same session, driven from the desktop; `resume`: its state, to run there. */
+  val kind: String = "stream",
+)
+
+/** A handoff made: open the other side with [code] within [expiresAtEpochMillis]. */
+@Serializable
+internal data class SimulatorHandoffV1(
+  val schema: String = "compose-preview/simulator-handoff/v1",
+  val code: String,
+  val kind: String,
+  val appId: String,
+  val expiresAtEpochMillis: Long,
+)
+
+/** One device's state as it moves: any field may be absent. */
+@Serializable
+internal data class SimulatorHandedOverDeviceV1(
+  val device: String,
+  /** The top activity's class. */
+  val activity: String? = null,
+  /** Its saved instance state, as the simulator's `savedState` encodes it. */
+  val savedState: String? = null,
+  val night: Boolean? = null,
+  val fontScale: Double? = null,
+  /** The app's data, an `AppDataArchive` zip, base64. */
+  val data: String? = null,
+)
+
+/**
+ * A handoff redeemed (`POST …/handoffs/{code}`), or sent to the server to be (`POST
+ * …/apps/{appId}/handoffs`, [kind] `resume`): a stream's [session], or a resume's [devices].
+ */
+@Serializable
+internal data class SimulatorHandoffRedeemedV1(
+  val schema: String = "compose-preview/simulator-handoff-redeemed/v1",
+  val kind: String,
+  val appId: String,
+  val mode: String? = null,
+  val version: String? = null,
+  val session: SimulatorStartedV1? = null,
+  val devices: List<SimulatorHandedOverDeviceV1> = emptyList(),
 )
 
 @Serializable
@@ -380,6 +433,33 @@ internal fun Route.installSimulatorRoutes(
   }
 
   fun ApplicationCall.device(): SimulatorDevice? = SimulatorDevice.of(parameters["device"])
+
+  fun startedOf(s: SimulatorSessions.Session) =
+    SimulatorStartedV1(
+      sessionId = s.id,
+      secret = s.secret,
+      appId = s.appId,
+      mode = s.mode.id,
+      devices = s.devices.map { it.id },
+      tier = s.tier.id,
+      socketPath = "$SIMULATOR_API/sessions/${s.id}/ws",
+      statusPath = "$SIMULATOR_API/sessions/${s.id}",
+      commandPath = "$SIMULATOR_API/sessions/${s.id}/commands",
+      screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
+      expiresAtEpochMillis = s.deadlineMillis,
+      version = s.version,
+      pending = s.launch.deferred.map { it.id },
+    )
+
+  fun HandedOver.wire(device: SimulatorDevice) =
+    SimulatorHandedOverDeviceV1(
+      device = device.id,
+      activity = activity,
+      savedState = savedState,
+      night = night,
+      fontScale = fontScale,
+      data = data?.let { java.util.Base64.getEncoder().encodeToString(it) },
+    )
 
   // --- Operator: the registry ---------------------------------------------------------------
 
@@ -848,6 +928,26 @@ internal fun Route.installSimulatorRoutes(
           }
         else -> return@post unknown()
       }
+    // Continuing a session the desktop handed over: its mode, release and state.
+    val resumed =
+      request.resume?.let { code ->
+        // Checked here, spent only as the session starts (below): a refused request keeps it.
+        when (val h = simulator.handoffs.peek(code)) {
+          is SimulatorHandoffs.Handoff.Resume ->
+            h.takeIf { it.appId == appId }
+              ?: return@post call.problem(
+                HttpStatusCode.BadRequest,
+                "simulator_handoff_invalid",
+                "that handoff is for another app",
+              )
+          else ->
+            return@post call.problem(
+              HttpStatusCode.NotFound,
+              "simulator_handoff_unknown",
+              "that handoff has expired or was used; continue from the desktop again",
+            )
+        }
+      }
     val asked =
       startDevices(request).getOrElse {
         return@post call.problem(
@@ -857,7 +957,8 @@ internal fun Route.installSimulatorRoutes(
         )
       }
     val mode =
-      asked.mode
+      resumed?.let { SimulatorMode.of(it.mode) }
+        ?: asked.mode
         ?: (request.mode?.let {
           SimulatorMode.of(it)
             ?: return@post call.problem(
@@ -883,6 +984,14 @@ internal fun Route.installSimulatorRoutes(
           "try again later",
       )
     }
+    // Spent now; given back if the session does not start, so a retry can still resume.
+    if (resumed != null && simulator.handoffs.take(request.resume!!) !== resumed) {
+      return@post call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_handoff_unknown",
+        "that handoff has expired or was used; continue from the desktop again",
+      )
+    }
     when (
       val started =
         withContext(Dispatchers.IO) {
@@ -892,36 +1001,28 @@ internal fun Route.installSimulatorRoutes(
               kind,
               tier,
               owner,
-              request.version,
+              resumed?.version ?: request.version,
               guest = guest,
-              setups = asked.setups,
-              deferred = asked.deferred,
+              // A resume starts the handoff's devices, all at once: the viewer's own choices (a
+              // deferred watch beside the phone) need not fit its mode, and the code is spent.
+              setups =
+                if (resumed == null) asked.setups
+                else asked.setups.filterKeys { it in mode.devices },
+              deferred = if (resumed == null) asked.deferred else emptySet(),
+              resume = resumed?.devices.orEmpty(),
             )
           }
           .also { simulator.settleGuestStart(guestAccount, it) }
+          .also {
+            if (it !is SimulatorSessions.Started.Ok && resumed != null) {
+              simulator.handoffs.giveBack(request.resume!!, resumed)
+            }
+          }
     ) {
       is SimulatorSessions.Started.Ok -> {
-        val s = started.session
         call.json(
           HttpStatusCode.Created,
-          SIM_JSON.encodeToString(
-            SimulatorStartedV1.serializer(),
-            SimulatorStartedV1(
-              sessionId = s.id,
-              secret = s.secret,
-              appId = s.appId,
-              mode = s.mode.id,
-              devices = s.devices.map { it.id },
-              tier = s.tier.id,
-              socketPath = "$SIMULATOR_API/sessions/${s.id}/ws",
-              statusPath = "$SIMULATOR_API/sessions/${s.id}",
-              commandPath = "$SIMULATOR_API/sessions/${s.id}/commands",
-              screenshotPath = "$SIMULATOR_API/sessions/${s.id}/screenshot",
-              expiresAtEpochMillis = s.deadlineMillis,
-              version = s.version,
-              pending = s.launch.deferred.map { it.id },
-            ),
-          ),
+          SIM_JSON.encodeToString(SimulatorStartedV1.serializer(), startedOf(started.session)),
         )
       }
       is SimulatorSessions.Started.Invalid ->
@@ -942,6 +1043,239 @@ internal fun Route.installSimulatorRoutes(
       parameters["sessionId"].orEmpty(),
       request.headers[SIMULATOR_SECRET_HEADER] ?: request.queryParameters["secret"],
     )
+
+  // --- Moving between the web viewer and the desktop window ------------------------------------
+
+  // A one-time code for the other side: the session itself (`stream`) or its state (`resume`).
+  post("$SIMULATOR_API/sessions/{sessionId}/handoff") {
+    val session =
+      call.session()
+        ?: return@post call.problem(
+          HttpStatusCode.NotFound,
+          "simulator_session_unknown",
+          "no such session",
+        )
+    if (session.kind == SimulatorSessions.Kind.EMBED) {
+      return@post call.problem(
+        HttpStatusCode.Forbidden,
+        "simulator_handoff_refused",
+        "an embedded session stays on its page",
+      )
+    }
+    val body =
+      withContext(Dispatchers.IO) { call.receiveStream().use { readCapped(it, 1024) } }
+        ?: return@post call.problem(
+          HttpStatusCode.PayloadTooLarge,
+          "simulator_request_too_large",
+          "request too large",
+        )
+    val request = runCatching {
+      SIM_JSON.decodeFromString(
+        SimulatorHandoffRequestV1.serializer(),
+        body.decodeToString().ifBlank { "{}" },
+      )
+    }
+      .getOrElse {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_request_invalid",
+          "${it.message}",
+        )
+      }
+    val now = System.currentTimeMillis()
+    val handoff =
+      when (request.kind) {
+        "stream" -> SimulatorHandoffs.Handoff.Stream(session.appId, now, session.id, session.secret)
+        "resume" -> {
+          // A PR build's APKs are not downloadable as an app's are: it streams only. Nor is an
+          // app whose operator keeps its APKs on the server, for anyone but the operator.
+          val downloadable =
+            !session.appId.startsWith("build:") &&
+              (isOperator(call) ||
+                withContext(Dispatchers.IO) { registry.get(session.appId) }?.config?.download ==
+                  true)
+          if (!downloadable) {
+            return@post call.problem(
+              HttpStatusCode.Conflict,
+              "simulator_handoff_refused",
+              "this app runs on this server only; stream it to the desktop instead",
+            )
+          }
+          val devices = runCatching {
+            withContext(Dispatchers.IO) { sessions.handOver(session) }
+          }
+            .getOrElse {
+              return@post call.problem(
+                HttpStatusCode.Conflict,
+                "simulator_handoff_failed",
+                "could not save the app's state: ${it.message}",
+              )
+            }
+          SimulatorHandoffs.Handoff.Resume(
+              session.appId,
+              now,
+              session.mode.id,
+              session.version,
+              devices,
+            )
+            .also {
+              if (it.bytes > MAX_HANDOFF_BYTES) {
+                return@post call.problem(
+                  HttpStatusCode.PayloadTooLarge,
+                  "simulator_handoff_too_large",
+                  "the app's data is ${it.bytes / 1024 / 1024} MB; at most " +
+                    "${MAX_HANDOFF_BYTES / 1024 / 1024} MB moves",
+                )
+              }
+            }
+        }
+        else ->
+          return@post call.problem(
+            HttpStatusCode.BadRequest,
+            "simulator_request_invalid",
+            "kind is stream or resume",
+          )
+      }
+    val code = simulator.handoffs.put(handoff)
+    call.json(
+      HttpStatusCode.Created,
+      SIM_JSON.encodeToString(
+        SimulatorHandoffV1.serializer(),
+        SimulatorHandoffV1(
+          code = code,
+          kind = request.kind,
+          appId = session.appId,
+          expiresAtEpochMillis = simulator.handoffs.expiresAt(handoff),
+        ),
+      ),
+    )
+  }
+
+  // Redeem a code, once: the code is the credential.
+  post("$SIMULATOR_API/handoffs/{code}") {
+    val gone: suspend () -> Unit = {
+      call.problem(
+        HttpStatusCode.NotFound,
+        "simulator_handoff_unknown",
+        "that handoff has expired or was used; start it again",
+      )
+    }
+    val redeemed =
+      when (val h = simulator.handoffs.take(call.parameters["code"].orEmpty())) {
+        null -> return@post gone()
+        is SimulatorHandoffs.Handoff.Stream -> {
+          val session = sessions.authorized(h.sessionId, h.secret) ?: return@post gone()
+          SimulatorHandoffRedeemedV1(
+            kind = "stream",
+            appId = h.appId,
+            mode = session.mode.id,
+            version = session.version,
+            session = startedOf(session),
+          )
+        }
+        is SimulatorHandoffs.Handoff.Resume ->
+          SimulatorHandoffRedeemedV1(
+            kind = "resume",
+            appId = h.appId,
+            mode = h.mode,
+            version = h.version,
+            devices = h.devices.map { (device, state) -> state.wire(device) },
+          )
+      }
+    call.json(
+      HttpStatusCode.OK,
+      SIM_JSON.encodeToString(SimulatorHandoffRedeemedV1.serializer(), redeemed),
+    )
+  }
+
+  // The desktop's state, for the browser to start a session from (`resume` on start).
+  post("$SIMULATOR_API/apps/{appId}/handoffs") {
+    if (!enabled) {
+      return@post call.problem(
+        HttpStatusCode.ServiceUnavailable,
+        SIMULATOR_DISABLED,
+        "this server does not run the simulator",
+      )
+    }
+    if (!isOperator(call) && signedInAccount(call) == null) {
+      return@post call.problem(
+        HttpStatusCode.Unauthorized,
+        "simulator_sign_in_required",
+        "sign in (android-simulator remote login) to continue in the browser",
+      )
+    }
+    val appId = call.parameters["appId"].orEmpty()
+    withContext(Dispatchers.IO) { registry.get(appId) }
+      ?: return@post call.problem(HttpStatusCode.NotFound, "simulator_app_unknown", "no app $appId")
+    val body =
+      withContext(Dispatchers.IO) {
+        call.receiveStream().use { readCapped(it, MAX_HANDOFF_BYTES * 4 / 3 + 65_536) }
+      }
+        ?: return@post call.problem(
+          HttpStatusCode.PayloadTooLarge,
+          "simulator_handoff_too_large",
+          "at most ${MAX_HANDOFF_BYTES / 1024 / 1024} MB of app data moves",
+        )
+    val upload = runCatching {
+      SIM_JSON.decodeFromString(SimulatorHandoffRedeemedV1.serializer(), body.decodeToString())
+    }
+      .getOrElse {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_request_invalid",
+          "${it.message}",
+        )
+      }
+    val mode =
+      upload.mode?.let(SimulatorMode::of)
+        ?: return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_mode_unknown",
+          "mode is one of ${SimulatorMode.entries.map { m -> m.id }}",
+        )
+    val devices = runCatching {
+      upload.devices.associate { d ->
+        val device = requireNotNull(SimulatorDevice.of(d.device)) { "unknown device ${d.device}" }
+        require(device in mode.devices) { "${d.device} is not in ${mode.id}" }
+        device to
+          HandedOver(
+            activity = d.activity,
+            savedState = d.savedState,
+            night = d.night,
+            fontScale = d.fontScale,
+            data = d.data?.let { java.util.Base64.getDecoder().decode(it) },
+          )
+      }
+    }
+      .getOrElse {
+        return@post call.problem(
+          HttpStatusCode.BadRequest,
+          "simulator_request_invalid",
+          "${it.message}",
+        )
+      }
+    val handoff =
+      SimulatorHandoffs.Handoff.Resume(
+        appId,
+        System.currentTimeMillis(),
+        mode.id,
+        upload.version,
+        devices,
+      )
+    val code = simulator.handoffs.put(handoff)
+    call.json(
+      HttpStatusCode.Created,
+      SIM_JSON.encodeToString(
+        SimulatorHandoffV1.serializer(),
+        SimulatorHandoffV1(
+          code = code,
+          kind = "resume",
+          appId = appId,
+          expiresAtEpochMillis = simulator.handoffs.expiresAt(handoff),
+        ),
+      ),
+    )
+  }
 
   get("$SIMULATOR_API/sessions/{sessionId}") {
     val session =
@@ -2050,6 +2384,9 @@ private fun endedMessage(session: SimulatorSessions.Session): String = buildJson
   session.failureReason?.let { put("reason", it) }
 }
   .toString()
+
+/** The most app state one handoff carries, zipped: what a runner frame holds as base64. */
+internal const val MAX_HANDOFF_BYTES: Long = 10L * 1024 * 1024
 
 internal fun readCapped(input: InputStream, max: Long): ByteArray? {
   val out = java.io.ByteArrayOutputStream()

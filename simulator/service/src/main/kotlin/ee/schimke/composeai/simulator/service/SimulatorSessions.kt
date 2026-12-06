@@ -248,6 +248,8 @@ class SimulatorSessions(
     internal val viewDisplay = ConcurrentHashMap<SimulatorDevice, Int>()
     /** A hibernated session's top activity and its saved state, per device. */
     internal val restore = ConcurrentHashMap<SimulatorDevice, Pair<String, String>>()
+    /** A handed-over session's display settings, applied once as it first boots. */
+    internal val restoreDisplay = ConcurrentHashMap<SimulatorDevice, HandedOver>()
     @Volatile internal var cpuSample: Pair<Long, Double>? = null
     @Volatile internal var resuming = false
     /** When it first went live from a fresh boot (not a wake); null until then. */
@@ -458,6 +460,8 @@ class SimulatorSessions(
     setups: Map<SimulatorDevice, SimulatorDeviceSetup> = emptyMap(),
     /** Devices that start only when asked ([startDevice]). */
     deferred: Set<SimulatorDevice> = emptySet(),
+    /** Each device's state to resume from: a session handed over from another machine. */
+    resume: Map<SimulatorDevice, HandedOver> = emptyMap(),
   ): Started {
     sweep()
     val app =
@@ -575,6 +579,7 @@ class SimulatorSessions(
                 memoryMb = app.config.memoryMb,
                 setups = setups,
                 deferred = deferred,
+                restoreData = resume.mapNotNull { (d, h) -> h.data?.let { d to it } }.toMap(),
               ),
             fixture = fixture,
             responders = responders,
@@ -582,6 +587,12 @@ class SimulatorSessions(
             guest = guest,
           )
           .also {
+            for ((device, h) in resume) {
+              if (h.activity != null && h.savedState != null) {
+                it.restore[device] = h.activity to h.savedState
+              }
+              it.restoreDisplay[device] = h
+            }
             sessions[it.id] = it
             queue.addLast(it)
           }
@@ -999,6 +1010,21 @@ class SimulatorSessions(
   /** A woken hibernated session: each device's top activity, recreated from what it saved. */
   private fun restoreState(session: Session) {
     val process = session.process ?: return
+    for ((device, h) in session.restoreDisplay) {
+      val commands = buildList {
+        h.night?.let {
+          add(command("uimode") + ("night" to JsonPrimitive(if (it) "yes" else "no")))
+        }
+        h.fontScale?.let { add(command("fontScale") + ("value" to JsonPrimitive(it))) }
+      }
+      for (c in commands) {
+        runCatching { process.command(device, JsonObject(c), COMMAND_TIMEOUT_MILLIS) }
+          .onFailure {
+            onLog("serve: simulator ${session.id}: could not restore ${device.id}: $it")
+          }
+      }
+    }
+    session.restoreDisplay.clear()
     for ((device, saved) in session.restore) {
       val (activity, state) = saved
       val pkg = session.launch.packages[device] ?: continue
@@ -1378,6 +1404,41 @@ class SimulatorSessions(
       "serve: simulator session ${session.id} hibernated (saved ${session.restore.keys.map { it.id }})",
     )
     return true
+  }
+
+  /**
+   * What [session] would resume from elsewhere, device by device: its top activity and saved state
+   * (as hibernating keeps them), its display settings, and its app data ([AppDataArchive], from the
+   * simulator's `exportData`). The session keeps running.
+   */
+  fun handOver(session: Session): Map<SimulatorDevice, HandedOver> {
+    if (!wake(session)) {
+      throw SimulatorCommandException("the session is ${session.stage.id}, not live")
+    }
+    val process =
+      enter(session)
+        ?: throw SimulatorCommandException("the session is ${session.stage.id}, not live")
+    try {
+      return session.devices.associateWith { device ->
+        fun ask(cmd: String) =
+          process.command(device, command(cmd), HAND_OVER_TIMEOUT_MILLIS) as? JsonObject
+        val saved = runCatching { ask("savedState") }.getOrNull()
+        val display = runCatching { ask("display") }.getOrNull()
+        val data = ask("exportData")
+        val zip = (data?.get("zip") as? JsonPrimitive)?.contentOrNull
+        HandedOver(
+          activity = (saved?.get("activity") as? JsonPrimitive)?.contentOrNull,
+          savedState = (saved?.get("savedState") as? JsonPrimitive)?.contentOrNull,
+          night = (display?.get("night") as? JsonPrimitive)?.booleanOrNull,
+          fontScale =
+            (display?.get("fontScale") as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull(),
+          data = zip?.let { java.util.Base64.getDecoder().decode(it) },
+        )
+      }
+    } finally {
+      session.inFlight.decrementAndGet()
+      session.lastActivityMillis = clock()
+    }
   }
 
   fun command(session: Session, decision: SimulatorControlPolicy.Decision.Allowed): JsonElement? {
@@ -1901,6 +1962,8 @@ class SimulatorSessions(
     internal const val STARTUP_WINDOW_MILLIS = 60_000L
     private const val AUDIO_PULL_TIMEOUT_MILLIS = 2_000L
     private const val COMMAND_TIMEOUT_MILLIS = 60_000L
+    /** Packing an app's data can copy many files: longer than a command. */
+    private const val HAND_OVER_TIMEOUT_MILLIS = 120_000L
     /** A responder's send: an answer that takes longer is not one a device would give. */
     private const val RESPONSE_TIMEOUT_MILLIS = 10_000L
     private const val TOUCH_TIMEOUT_MILLIS = 10_000L

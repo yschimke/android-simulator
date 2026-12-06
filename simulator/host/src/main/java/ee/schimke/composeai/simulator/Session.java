@@ -1224,6 +1224,26 @@ public final class Session {
           appSettings.saveTo(to);
           return snapshot;
         }
+      case "exportData":
+        {
+          // snapshotData, zipped into the answer: for a host that cannot read this JVM's files
+          // (a service's runner, behind a jail), to hand the app's data to another machine.
+          File to = java.nio.file.Files.createTempDirectory("export-data").toFile();
+          try {
+            File snapshotDir = new File(to, "data");
+            JSONObject snapshot = files.snapshot(snapshotDir);
+            navigator.permissions.saveTo(snapshotDir);
+            appSettings.saveTo(snapshotDir);
+            byte[] zip = DataArchive.zip(snapshotDir);
+            return new Protocol.Json()
+                .put("files", snapshot.optInt("files", 0))
+                .put("bytes", zip.length)
+                .put("zip", Base64.getEncoder().encodeToString(zip))
+                .object();
+          } finally {
+            DataArchive.deleteTree(to);
+          }
+        }
       case "backup":
         checkPackage(c);
         return new AppBackup(app).command(c);

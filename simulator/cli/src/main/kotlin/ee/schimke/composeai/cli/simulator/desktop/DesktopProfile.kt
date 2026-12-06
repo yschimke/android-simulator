@@ -53,6 +53,41 @@ internal class DesktopProfile(val dir: File) {
     if (!snapshot.exists() && old.isDirectory) move(old, snapshot)
   }
 
+  /**
+   * The app's data as another machine had it (a web session's `exportData`, handed over), in place
+   * of this one's. The data it replaces is kept as `data.before-handoff`, the last such only.
+   */
+  fun restoreFrom(zip: ByteArray) {
+    recover()
+    if (snapshot.isDirectory) {
+      val before = File(dir, "data.before-handoff")
+      SandboxFiles.deleteTree(before)
+      snapshot.copyRecursively(before)
+    }
+    val next = prepareSave()
+    try {
+      ee.schimke.composeai.simulator.launch.AppDataArchive.unzip(zip, next)
+    } catch (e: Exception) {
+      abandon(next)
+      throw e
+    }
+    commit(next)
+  }
+
+  /**
+   * The screen and display settings to resume at the next launch (`activity`, `savedState`,
+   * `night`, `fontScale`): applied once the app is up, then deleted.
+   */
+  val resumeFile: File
+    get() = File(dir, "resume.json")
+
+  /**
+   * Where the app came from (`server`, `appId`, `device`, `mode`, `version`): a simulator server's
+   * app, run here, which its window can continue in the browser.
+   */
+  val originFile: File
+    get() = File(dir, "origin.json")
+
   /** A save that failed: drop what it wrote. */
   fun abandon(saved: File) {
     SandboxFiles.deleteTree(saved)

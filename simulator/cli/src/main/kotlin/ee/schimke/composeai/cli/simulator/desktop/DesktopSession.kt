@@ -240,6 +240,7 @@ internal class DesktopSession(
           }
         }
         if (glassesWindow != null) findGlasses()
+        resumeHandedOver()
         // The control panels there are: each shows in the Controls window, which opens by itself
         // once the app uses one. Off this thread, which carries the reply.
         send(buildJsonObject { put("cmd", "controls") }).whenComplete { result, _ ->
@@ -760,11 +761,155 @@ internal class DesktopSession(
     )
   }
 
+  // ---- moving to and from the browser ---------------------------------------------------------
+
+  /** Where this app came from, when a simulator server's ([DesktopProfile.originFile]). */
+  // A function, not a property: the window, built before this class's initializers run, asks for
+  // it as it makes its menus. The file is small and read rarely.
+  private fun origin(): JsonObject? =
+    profile
+      ?.originFile
+      ?.takeIf { it.isFile }
+      ?.let { runCatching { parse(it.readText()) }.getOrNull() }
+
+  override val browserOrigin: String?
+    get() = (origin()?.get("server") as? JsonPrimitive)?.contentOrNull
+
+  /**
+   * The screen and display settings a handoff left ([DesktopProfile.resumeFile]), once the app is
+   * up: its data was restored at launch, from the profile.
+   */
+  private fun resumeHandedOver() {
+    val file = profile?.resumeFile?.takeIf { it.isFile } ?: return
+    val resume = runCatching { parse(file.readText()) }.getOrNull()
+    file.delete()
+    resume ?: return
+    (resume["night"] as? JsonPrimitive)?.booleanOrNull?.let(::nightMode)
+    (resume["fontScale"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.let(::fontScale)
+    val activity = (resume["activity"] as? JsonPrimitive)?.contentOrNull
+    val state = (resume["savedState"] as? JsonPrimitive)?.contentOrNull
+    val pkg = (resume["package"] as? JsonPrimitive)?.contentOrNull
+    if (pkg != null && activity != null && state != null) {
+      send(
+          buildJsonObject {
+            put("cmd", "startActivity")
+            put("forceStop", true)
+            put(
+              "intent",
+              buildJsonObject {
+                put(
+                  "component",
+                  if (activity.startsWith(".")) "$pkg/$pkg$activity" else "$pkg/$activity",
+                )
+              },
+            )
+            put("savedState", state)
+          },
+        )
+        .whenComplete { _, e ->
+          window.notice(
+            if (e == null) "Resumed where you left off in the browser"
+            else "Restored the app's data; could not restore its screen: ${e.message}",
+          )
+        }
+    } else window.notice("Restored the app's data from the browser")
+  }
+
+  /**
+   * Continue in the browser: the app's data (saved now), its screen and display settings go to the
+   * server it came from, which a new session there starts from (`?resume=<code>`).
+   */
+  override fun continueInBrowser() {
+    val o = origin() ?: return
+    val server = (o["server"] as? JsonPrimitive)?.contentOrNull ?: return
+    val appId = (o["appId"] as? JsonPrimitive)?.contentOrNull ?: return
+    val device = (o["device"] as? JsonPrimitive)?.contentOrNull ?: return
+    window.notice("Saving the app's state for the browser…")
+    Thread(
+        {
+          runCatching {
+            // The current data or none: an older snapshot would resume a stale app there.
+            if (profile != null && !save()) {
+              val why = (lastSave?.get("error") as? JsonPrimitive)?.contentOrNull
+              error("could not save the app's data ($why)")
+            }
+            val snapshot = profile?.snapshot?.takeIf { it.isDirectory }
+            val zip = snapshot?.let(ee.schimke.composeai.simulator.launch.AppDataArchive::zip)
+            val saved = runCatching {
+              send(buildJsonObject { put("cmd", "savedState") }).get(30, TimeUnit.SECONDS)
+            }
+              .getOrNull()
+            val display = runCatching {
+              send(buildJsonObject { put("cmd", "display") }).get(10, TimeUnit.SECONDS)
+            }
+              .getOrNull()
+            val body = buildJsonObject {
+              put("kind", "resume")
+              put("appId", appId)
+              // One device runs here: the session there runs that device alone.
+              put("mode", device)
+              (o["version"] as? JsonPrimitive)?.contentOrNull?.let { put("version", it) }
+              put(
+                "devices",
+                kotlinx.serialization.json.buildJsonArray {
+                  add(
+                    buildJsonObject {
+                      put("device", device)
+                      saved?.get("activity")?.let { put("activity", it) }
+                      saved?.get("savedState")?.let { put("savedState", it) }
+                      display?.get("night")?.let { put("night", it) }
+                      (display?.get("fontScale") as? JsonPrimitive)
+                        ?.contentOrNull
+                        ?.toDoubleOrNull()
+                        ?.let { put("fontScale", it) }
+                      zip?.let { put("data", java.util.Base64.getEncoder().encodeToString(it)) }
+                    },
+                  )
+                },
+              )
+            }
+            val url = ee.schimke.composeai.cli.simulator.remote.RemoteServer.normalizeUrl(server)
+            val remote =
+              ee.schimke.composeai.cli.simulator.remote.RemoteServer(
+                url,
+                ee.schimke.composeai.cli.simulator.remote
+                  .RemoteCommand(emptyList(), launchLocal = {})
+                  .auth(url, emptyList()),
+              )
+            val code =
+              (remote.uploadResume(appId, body)["code"] as? JsonPrimitive)?.contentOrNull
+                ?: error("the server gave no code")
+            val page =
+              "$url/simulator/${java.net.URLEncoder.encode(appId, Charsets.UTF_8)}" +
+                "?resume=${java.net.URLEncoder.encode(code, Charsets.UTF_8)}"
+            java.awt.Desktop.getDesktop().browse(java.net.URI(page))
+          }
+            .onSuccess {
+              window.notice("Opened in your browser; this window keeps running until you close it")
+            }
+            .onFailure {
+              window.notice(
+                "Could not continue in the browser: ${it.message}" +
+                  if (
+                    it is ee.schimke.composeai.cli.simulator.remote.RemoteServer.RemoteException &&
+                      it.status == 401
+                  )
+                    " (sign in: android-simulator remote login)"
+                  else "",
+              )
+            }
+        },
+        "desktop-handoff",
+      )
+      .start()
+  }
+
   // ---- the app's data -------------------------------------------------------------------------
 
+  /** Saves the app's data into the profile; false when that failed (see [lastSave]). */
   @Synchronized
-  private fun save() {
-    val profile = profile ?: return
+  private fun save(): Boolean {
+    val profile = profile ?: return false
     val started = System.nanoTime()
     val target = profile.prepareSave()
     val result = runCatching {
@@ -793,6 +938,7 @@ internal class DesktopSession(
         }
         log("compose-preview android-simulator --desktop: could not save the app's data: $it")
       }
+    return result.isSuccess
   }
 
   // ---- the channel ----------------------------------------------------------------------------

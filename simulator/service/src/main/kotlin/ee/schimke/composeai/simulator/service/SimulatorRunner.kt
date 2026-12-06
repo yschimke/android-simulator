@@ -278,6 +278,15 @@ class SimulatorRunner(
                     }
                     ?.toSet()
                     .orEmpty(),
+                restoreData =
+                  (frame["restoreData"] as? JsonObject)
+                    ?.map { (device, zip) ->
+                      val d = requireNotNull(SimulatorDevice.of(device)) { "restoreData: $device" }
+                      require(d in apks) { "restoreData names a device without an APK" }
+                      d to Base64.getDecoder().decode(zip.jsonPrimitive.content)
+                    }
+                    ?.toMap()
+                    .orEmpty(),
               ),
             ) { device, event ->
               send(

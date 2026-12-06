@@ -12,6 +12,14 @@ import kotlin.system.exitProcess
  */
 fun main(args: Array<String>) {
   val list = args.toList()
+  // A bare android-simulator:// link: the web viewer's "Continue on desktop".
+  if (list.firstOrNull()?.startsWith("${RemoteCommand.HANDOFF_SCHEME}://") == true) {
+    return RemoteCommand(
+        listOf("handoff") + list,
+        launchLocal = { AndroidSimulatorCommand(it, invokedAs = "android-simulator").run() },
+      )
+      .run()
+  }
   when (val verb = list.firstOrNull()) {
     "dwf-runtime" -> DwfRuntimeCommand(list.drop(1)).run()
     "mcp" -> SimulatorMcpCommand(list.drop(1)).run()

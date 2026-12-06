@@ -83,22 +83,32 @@ internal class RemoteBridge(
   @Volatile private var rest = false
 
   /** Starts [appId] on the server, bridges [input] until it ends, and returns an exit status. */
-  fun run(appId: String, mode: String?, version: String?, input: BufferedReader): Int {
+  fun run(
+    appId: String,
+    mode: String?,
+    version: String?,
+    input: BufferedReader,
+    /** A running session to join (a handoff from the web viewer) instead of starting one. */
+    attach: RemoteServer.Session? = null,
+  ): Int {
+    // Joining a session needs only its secret: this machine may not be signed in.
     val app =
-      server.apps().firstOrNull { it.string("appId") == appId }
-        ?: return fail(
-          "no app '$appId' you can start on ${server.baseUrl}" + appsHint(),
-        )
+      (if (attach != null) runCatching { server.apps() }.getOrNull() else server.apps())
+        ?.firstOrNull { it.string("appId") == appId }
+    if (app == null && attach == null) {
+      return fail("no app '$appId' you can start on ${server.baseUrl}" + appsHint())
+    }
     packages =
-      (app["packages"] as? JsonObject)
+      (app?.get("packages") as? JsonObject)
         ?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }
         ?.toMap()
         .orEmpty()
-    val modes = app["modes"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
-    if (mode != null && mode !in modes) {
+    val modes =
+      app?.get("modes")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+    if (attach == null && mode != null && mode !in modes) {
       return fail("$appId runs as ${modes.joinToString(", ")}, not $mode")
     }
-    val started = server.start(appId, mode, version)
+    val started = attach ?: server.start(appId, mode, version)
     session = started
     Runtime.getRuntime().addShutdownHook(Thread { endSession() })
     err.println(
@@ -404,6 +414,7 @@ internal class RemoteBridge(
                 .orEmpty(),
             send = ::send,
             onClose = { finish(0, "window closed") },
+            openInBrowser = ::openInBrowser,
           )
       }
     } else {
@@ -603,11 +614,39 @@ internal class RemoteBridge(
     ended.countDown()
   }
 
+  /**
+   * Continue in the browser: the same session, joined there by a one-time code (`?attach=`), while
+   * this window stays on it too.
+   */
+  /** Set once the session went to the browser ([openInBrowser]), which then keeps it. */
+  @Volatile private var handedOff = false
+
+  private fun openInBrowser() {
+    val s = session ?: return
+    thread(name = "remote-handoff", isDaemon = true) {
+      runCatching {
+        val code = server.handoff(s, "stream").string("code")!!
+        fun enc(v: String) = java.net.URLEncoder.encode(v, Charsets.UTF_8)
+        // A PR build's session (`build:<id>`) has its viewer at /b/<id>, an app's at /simulator.
+        val page =
+          if (s.appId.startsWith("build:")) "/b/${enc(s.appId.removePrefix("build:"))}"
+          else "/simulator/${enc(s.appId)}"
+        val url = "${server.baseUrl}$page?attach=${enc(code)}"
+        java.awt.Desktop.getDesktop().browse(java.net.URI(url))
+        // The browser has it now: closing this window must not end it there.
+        handedOff = true
+      }
+        .onFailure {
+          err.println("[remote] could not open the session in the browser: ${it.message}")
+        }
+    }
+  }
+
   private fun endSession() {
     if (!closing.compareAndSet(false, true)) return
     runCatching { socket?.sendClose(WebSocket.NORMAL_CLOSURE, "done")?.get(5, TimeUnit.SECONDS) }
     val s = session ?: return
-    if (keep) {
+    if (keep || handedOff) {
       err.println("[remote] leaving session ${s.id} running")
       return
     }

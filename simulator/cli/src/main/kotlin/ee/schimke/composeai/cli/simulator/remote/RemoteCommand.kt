@@ -22,6 +22,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 
 /**
  * `android-simulator remote …`: apps on a deployed simulator service (sim.coo.ee), run there and
@@ -52,6 +53,7 @@ internal class RemoteCommand(
         "run" -> exitProcess(runRemote(rest))
         "pull" -> pull(rest)
         "local" -> local(rest)
+        "handoff" -> exitProcess(handoff(rest))
         else -> fail("unknown remote command: $verb\n\n$USAGE")
       }
     } catch (e: RemoteServer.RemoteException) {
@@ -297,6 +299,23 @@ internal class RemoteCommand(
         )
       }
     }
+    // A desktop window of a server's app can continue in the browser: it says where from.
+    if ("--desktop" in rest && "--no-profile" !in rest) {
+      for ((device, apk) in apks) {
+        val pkg =
+          apk.packageName ?: ee.schimke.composeai.cli.simulator.ApkFormFactor.packageOf(apk.file)
+        pkg?.let {
+          writeOrigin(
+            desktopProfile(it, rest),
+            server,
+            appId,
+            device,
+            mode,
+            rest.option("--version"),
+          )
+        }
+      }
+    }
     // The rest goes to the local launch as it would on the command line.
     val launch = buildList {
       val phone = apks["phone"]
@@ -313,6 +332,234 @@ internal class RemoteCommand(
     }
     launchLocal(launch)
   }
+
+  /**
+   * `remote handoff <link>`: carry on here with a session the web viewer handed over
+   * (`android-simulator://handoff?server=…&code=…`, from its "Continue on desktop"). A `stream`
+   * joins that same session in a window; a `resume` downloads the app, puts the state it carried
+   * (its data, screen and display settings) in the app's desktop profile, and runs it here.
+   */
+  fun handoff(rest: List<String>): Int {
+    val arg =
+      parse(rest, passThrough = true).appId
+        ?: fail("remote handoff takes the link the web viewer gave\n\n$USAGE")
+    val (linkServer, code) = handoffLink(arg)
+    val url = RemoteServer.normalizeUrl(linkServer ?: serverUrl(rest))
+    if (linkServer != null && !trusted(url, rest)) {
+      fail("not continuing a session from $url, a server this machine has not used")
+    }
+    val server = RemoteServer(url, auth(url, rest))
+    val handed = server.redeem(code)
+    val appId = handed.string("appId") ?: fail("the handoff names no app")
+    return when (handed.string("kind")) {
+      "stream" -> {
+        val s =
+          handed["session"] as? kotlinx.serialization.json.JsonObject
+            ?: fail("the handoff carries no session")
+        val session =
+          RemoteServer.Session(
+            id = s.string("sessionId")!!,
+            secret = s.string("secret")!!,
+            appId = appId,
+            mode = s.string("mode").orEmpty(),
+            devices =
+              s["devices"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+            tier = s.string("tier") ?: "viewer",
+            version = s.string("version"),
+          )
+        System.err.println("[remote] continuing session ${session.id} of $appId from the browser")
+        // Kept running when this window closes: the page, or a later visit, may still use it.
+        // Its input is the window alone, so nothing here ever reads a line.
+        val noInput = java.io.BufferedReader(java.io.PipedReader(java.io.PipedWriter()))
+        RemoteBridge(server, System.out, System.err, window = true, keep = true)
+          .run(appId, null, null, noInput, attach = session)
+      }
+      "resume" -> {
+        resumeHere(server, appId, handed, rest)
+        0
+      }
+      else -> fail("this version cannot continue a '${handed.string("kind")}' handoff; update it")
+    }
+  }
+
+  /** A handoff link's server (absent for a bare code) and code. */
+  private fun handoffLink(arg: String): Pair<String?, String> {
+    if (!arg.startsWith("$HANDOFF_SCHEME://")) return null to arg
+    val query =
+      URI(arg)
+        .rawQuery
+        .orEmpty()
+        .split('&')
+        .filter { '=' in it }
+        .associate {
+          URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) to
+            URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8)
+        }
+    val code = query["code"] ?: fail("the link has no code: $arg")
+    return query["server"] to code
+  }
+
+  /**
+   * Whether a link may name [url]: the default server, one signed in to, or the one `--server` or
+   * the environment names. Any other asks first where there is a screen to ask on, since a resume
+   * runs that server's APK on this machine.
+   */
+  private fun trusted(url: String, rest: List<String>): Boolean {
+    val known =
+      setOfNotNull(
+          RemoteServer.DEFAULT_SERVER,
+          credentials.defaultServer(),
+          rest.option("--server"),
+          env["ANDROID_SIMULATOR_SERVER"],
+        )
+        .map(RemoteServer::normalizeUrl)
+    if (url in known || credentials.entry(url) != null) return true
+    if (GraphicsEnvironment.isHeadless()) return false
+    return javax.swing.JOptionPane.showConfirmDialog(
+      null,
+      "Continue a session from $url?\n\nOnly if you just chose \"Continue on desktop\" there: " +
+        "running it here runs that server's app on this computer.",
+      "Android Simulator",
+      javax.swing.JOptionPane.OK_CANCEL_OPTION,
+      javax.swing.JOptionPane.WARNING_MESSAGE,
+    ) == javax.swing.JOptionPane.OK_OPTION
+  }
+
+  /** The handed-over state into each app's desktop profile, then the apps, run here. */
+  private fun resumeHere(
+    server: RemoteServer,
+    appId: String,
+    handed: kotlinx.serialization.json.JsonObject,
+    rest: List<String>,
+  ) {
+    val version = handed.string("version")
+    val handedDevices =
+      handed["devices"]
+        ?.jsonArray
+        ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+        .orEmpty()
+    // A desktop window runs one app (--desktop takes no --pair): the phone's of a paired session,
+    // otherwise the one device handed over, whichever form factor it is.
+    val chosen =
+      handedDevices.firstOrNull { it.string("device") == "phone" }
+        ?: handedDevices.firstOrNull()
+        ?: fail("the handoff carries no device")
+    val devices = listOf(chosen)
+    handedDevices
+      .filter { it !== chosen }
+      .forEach {
+        System.err.println(
+          "[remote] ${it.string("device")} not resumed: a desktop window runs one device",
+        )
+      }
+    val dir = downloadDir(server)
+    val apks = devices.associate { d ->
+      val device = d.string("device")!!
+      device to
+        runCatching { server.downloadApk(appId, device, version, dir) }
+          .getOrElse {
+            fail(
+              "could not download $appId's $device APK to run here (${it.message}); " +
+                "stream it instead, or sign in: android-simulator remote login" +
+                serverFlag(server.baseUrl),
+            )
+          }
+    }
+    for (d in devices) {
+      val device = d.string("device")!!
+      val apk = apks.getValue(device)
+      val pkg =
+        apk.packageName
+          ?: ee.schimke.composeai.cli.simulator.ApkFormFactor.packageOf(apk.file)
+          ?: fail("could not read the package of ${apk.file}")
+      // The profile the launch below uses: --profile <dir> when given, else the app's default.
+      if ("--no-profile" in rest)
+        fail("resuming here keeps the app's data in a profile; drop --no-profile")
+      val profile = desktopProfile(pkg, rest)
+      d.string("data")?.let { profile.restoreFrom(Base64.getDecoder().decode(it)) }
+      profile.dir.mkdirs()
+      profile.resumeFile.writeText(
+        kotlinx.serialization.json
+          .buildJsonObject {
+            put("package", pkg)
+            d.string("activity")?.let { put("activity", it) }
+            d.string("savedState")?.let { put("savedState", it) }
+            d.bool("night")?.let { put("night", it) }
+            // A JSON number, which [string] does not read.
+            (d["fontScale"] as? kotlinx.serialization.json.JsonPrimitive)
+              ?.contentOrNull
+              ?.toDoubleOrNull()
+              ?.let { put("fontScale", it) }
+          }
+          .toString(),
+      )
+      writeOrigin(profile, server, appId, device, handed.string("mode"), version)
+      System.err.println("[remote] resuming $appId's $device here, from ${server.baseUrl}")
+    }
+    val apk = apks.getValue(chosen.string("device")!!)
+    launchLocal(
+      listOf(apk.file.path) +
+        parse(rest, passThrough = true).passThrough.filter { it != "--desktop" } +
+        "--desktop",
+    )
+  }
+
+  /**
+   * The profile a desktop launch with [rest] keeps [pkg]'s data in, as `AndroidSimulatorCommand`
+   * chooses it: `--profile <dir>` when given, else the app's default.
+   */
+  private fun desktopProfile(
+    pkg: String,
+    rest: List<String>,
+  ): ee.schimke.composeai.cli.simulator.desktop.DesktopProfile =
+    (rest.indexOf("--profile").takeIf { it >= 0 }?.let { rest.getOrNull(it + 1) }
+        ?: rest.firstOrNull { it.startsWith("--profile=") }?.substringAfter('='))
+      ?.let { ee.schimke.composeai.cli.simulator.desktop.DesktopProfile(File(it).absoluteFile) }
+      ?: ee.schimke.composeai.cli.simulator.desktop.DesktopProfile.defaultFor(pkg)
+
+  private fun writeOrigin(
+    profile: ee.schimke.composeai.cli.simulator.desktop.DesktopProfile,
+    server: RemoteServer,
+    appId: String,
+    device: String,
+    mode: String?,
+    version: String?,
+  ) {
+    profile.dir.mkdirs()
+    profile.originFile.writeText(
+      kotlinx.serialization.json
+        .buildJsonObject {
+          put("server", server.baseUrl)
+          put("appId", appId)
+          put("device", device)
+          mode?.let { put("mode", it) }
+          version?.let { put("version", it) }
+        }
+        .toString(),
+    )
+  }
+
+  private fun downloadDir(server: RemoteServer) =
+    File(
+      composeAiCacheDir("simulator"),
+      "remote/${server.baseUrl.substringAfter("://").replace(Regex("[^A-Za-z0-9.-]"), "_")}",
+    )
+
+  /** A local launch of [apks]: the phone's, paired with the watch's where there are both. */
+  private fun launchArgs(apks: Map<String, RemoteServer.Apk>, rest: List<String>): List<String> =
+    buildList {
+      val phone = apks["phone"]
+      val watch = apks["watch"]
+      when {
+        phone != null && watch != null -> {
+          add(phone.file.path)
+          add("--pair")
+          add(watch.file.path)
+        }
+        else -> add((phone ?: watch)!!.file.path)
+      }
+      addAll(parse(rest, passThrough = true).passThrough.filter { it != "--desktop" })
+    }
 
   /** The devices [mode] (or the app's first mode) of [appId] runs on. */
   private fun devicesOf(server: RemoteServer, appId: String, mode: String?): List<String> {
@@ -408,6 +655,10 @@ internal class RemoteCommand(
   }
 
   companion object {
+    /**
+     * The URL scheme the web viewer opens the desktop app with: `android-simulator://handoff?…`.
+     */
+    const val HANDOFF_SCHEME = "android-simulator"
     private val B64 = Base64.getUrlEncoder().withoutPadding()
     private val VALUE_FLAGS =
       setOf(
@@ -447,6 +698,9 @@ internal class RemoteCommand(
         local <app> [--mode …] [--version <tag>] [launch flags…]
                                     download the APKs and run them here, as
                                     android-simulator <phone.apk> [--pair <watch.apk>] would
+        handoff <link>              continue a session the web viewer handed over ("Continue on
+                                    desktop"): android-simulator://handoff?server=…&code=…;
+                                    streamed in a window, or resumed here from its state
 
       Credentials, first match wins: --admin-token-file <file> or ANDROID_SIMULATOR_ADMIN_TOKEN
       (the operator), ANDROID_SIMULATOR_TOKEN (a token from login), then the one `remote login`
