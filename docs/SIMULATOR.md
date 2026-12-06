@@ -296,10 +296,20 @@ Then an ASM pass makes the output acceptable to a *verifying* JVM:
 On the sample app that is 21,870 classes, 1,818 interface calls fixed, 0 failed methods, in about
 40 seconds; ASM's `BasicVerifier` passes every one of its 142,691 methods.
 
-The converter reads and translates one class at a time, keeping only the class-level facts
-(inner-class annotations, then each class's header) for the rest, and runs on a 1 GB serial heap,
-retried once on 3 GB if that runs out. dex2jar's own driver reads the whole APK into one tree
-first: Home Assistant needed 3.8 GB, and now converts in under 1 GB.
+The converter reads one class at a time, keeping only the class-level facts (inner-class
+annotations, then each class's header) for the rest, and runs on a 1 GB serial heap, retried once
+on 3 GB if that runs out. dex2jar's own driver reads the whole APK into one tree first: Home
+Assistant needed 3.8 GB, and now converts in under 1 GB.
+
+Translation runs on a thread per processor (`-Dcomposeai.converter.threads=n`, 1 for none), a few
+classes per thread in flight, while one thread reads the dex (dex2jar's reader decodes into a
+shared buffer) and writes each class in the APK's order. On 4 cores a 16,000-class debug build of
+the clock converts in 23 s instead of 33 s, and the R8-shrunk clock in 9 s instead of 11 s; the
+JIT's compiler threads take much of the rest. dex2jar walks hash sets of identity-hashed IR, whose
+order changes with the thread and with whatever ran before, so locals are numbered in the order the
+code first uses them and phi copies are placed in program order: the same APK converts to the same
+classes on any number of threads, except a rare expression dex2jar's `AggTransformer` folds
+differently (one class in each system app).
 
 **The cache** lives under `<cache>/composeai/simulator/<apk sha256>/<converter stamp>/`. The APK is
 keyed by content. The stamp covers the converter's own classes and the shared-library classes in

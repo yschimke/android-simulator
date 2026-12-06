@@ -23,7 +23,9 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
   private val reverseForwards = ConcurrentHashMap<String, ReverseForward>()
 
   override fun close() {
-    val entries = reverseForwards.values.toList()
+    // A snapshot that tolerates a transport's disconnect hook removing an entry meanwhile: Kotlin's
+    // toList() reads size and then the iterator, and threw NoSuchElementException in that window.
+    val entries = ArrayList(reverseForwards.values)
     reverseForwards.clear()
     entries.forEach { it.close() }
   }
