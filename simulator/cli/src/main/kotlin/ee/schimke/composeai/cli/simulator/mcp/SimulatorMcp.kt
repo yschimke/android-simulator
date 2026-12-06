@@ -724,7 +724,7 @@ class SimulatorMcp(
             simulator,
             action = cmd,
             running = true,
-            device = args.string("device"),
+            device = args.string("device") ?: reply.device,
             mark = actionMark(cmd, args, reply.result),
           ),
         )
@@ -1289,7 +1289,8 @@ class SimulatorMcp(
   // -----------------------------------------------------------------------------------------------
 
   private sealed interface Reply {
-    data class Ok(val result: JsonObject) : Reply
+    /** [device]: the paired simulator that answered, which a command naming none goes to. */
+    data class Ok(val result: JsonObject, val device: String? = null) : Reply
 
     data class Failed(val message: String) : Reply
   }
@@ -1465,7 +1466,10 @@ class SimulatorMcp(
         id != null -> {
           val reply =
             if ((message["ok"] as? JsonPrimitive)?.booleanOrNull == true) {
-              Reply.Ok(message["result"] as? JsonObject ?: JsonObject(emptyMap()))
+              Reply.Ok(
+                message["result"] as? JsonObject ?: JsonObject(emptyMap()),
+                (message["device"] as? JsonPrimitive)?.contentOrNull,
+              )
             } else {
               Reply.Failed((message["error"] as? JsonPrimitive)?.contentOrNull ?: "failed")
             }

@@ -615,6 +615,22 @@ class SimulatorMcpTest {
       val event = command.structuredContent!!["events"]!!.jsonArray.single().jsonObject
       assertThat(event["device"]!!.jsonPrimitive.content).isEqualTo("watch")
 
+      // A command naming no device: the result names the device that answered, so the App draws
+      // the agent's tap on that screen rather than on whichever one the person last picked.
+      val untargeted = runBlocking {
+        paired.handle(
+          SimulatorMcp.COMMAND,
+          buildJsonObject {
+            put("cmd", "tap")
+            put("x", 10)
+            put("y", 20)
+          },
+        )!!
+      }
+      val meta = untargeted.meta!!["compose-preview/simulator"]!!.jsonObject
+      assertThat(meta["device"]!!.jsonPrimitive.content).isEqualTo("watch")
+      assertThat(meta["mark"]!!.jsonObject["kind"]!!.jsonPrimitive.content).isEqualTo("tap")
+
       val logs = runBlocking {
         paired.handle(SimulatorMcp.LOGS, buildJsonObject { put("device", "watch") })!!
       }

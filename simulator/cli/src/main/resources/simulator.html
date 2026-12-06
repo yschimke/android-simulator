@@ -677,6 +677,8 @@
   function drawMark(mark, device) {
     if (!mark || typeof mark !== 'object') return;
     if (typeof mark.display === 'number' && mark.display !== 0) return;
+    // A paired result that does not say which device acted is not drawn on a guess.
+    if (isPaired() && !(device && state.devices.includes(device))) return;
     const entry = cardFor(device);
     const img = entry?.img;
     if (!img || img.hidden || !img.naturalWidth || !img.naturalHeight) return;
@@ -1807,51 +1809,54 @@
 
   // ---- Typing while the screen has focus ----
 
-  let typed = '';
-  let typedTimer = null;
+  /**
+   * What the person typed and pressed, in order: a run of characters is one `text` command, sent
+   * once typing pauses or a key follows it; each key waits for everything before it.
+   */
+  const inputQueue = [];
+  let pumpTimer = null;
 
-  /** Sends what was typed; while a command runs it waits for it rather than dropping the keys. */
-  function flushTyped() {
-    clearTimeout(typedTimer);
-    typedTimer = null;
-    if (!typed) return;
-    if (busy) {
-      typedTimer = setTimeout(flushTyped, TYPE_FLUSH_MS);
-      return;
-    }
-    const text = typed;
-    typed = '';
-    void sendCommand('text', { text }, 'text');
+  function queueInput(item) {
+    const last = inputQueue[inputQueue.length - 1];
+    if (item.text != null && last && last.text != null) last.text += item.text;
+    else inputQueue.push(item);
+    schedulePump(item.text != null ? TYPE_FLUSH_MS : 0);
   }
 
-  /** Runs [send] once typed text has gone, so keys arrive in the order they were pressed. */
-  function afterTyped(send) {
-    if (typed || busy) {
-      if (!busy) flushTyped();
-      setTimeout(() => afterTyped(send), TYPE_FLUSH_MS);
+  function schedulePump(delay) {
+    clearTimeout(pumpTimer);
+    pumpTimer = setTimeout(() => void pumpInput(), delay);
+  }
+
+  async function pumpInput() {
+    pumpTimer = null;
+    if (!inputQueue.length) return;
+    if (busy) {
+      schedulePump(TYPE_FLUSH_MS);
       return;
     }
-    send();
+    const item = inputQueue.shift();
+    if (item.text != null) await sendCommand('text', { text: item.text }, 'text');
+    else await sendCommand(item.cmd, item.args, item.label);
+    if (inputQueue.length && !pumpTimer) schedulePump(0);
   }
 
   stageEl.addEventListener('keydown', event => {
     if (!state.running || event.target !== stageEl || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      afterTyped(() => void sendCommand('back', {}, 'Back'));
+      queueInput({ cmd: 'back', args: {}, label: 'Back' });
       return;
     }
     const key = KEY_NAMES[event.key];
     if (key) {
       event.preventDefault();
-      afterTyped(() => void sendCommand('key', { key }, key));
+      queueInput({ cmd: 'key', args: { key }, label: key });
       return;
     }
     if (event.key.length === 1) {
       event.preventDefault();
-      typed += event.key;
-      clearTimeout(typedTimer);
-      typedTimer = setTimeout(flushTyped, TYPE_FLUSH_MS);
+      queueInput({ text: event.key });
     }
   });
 
