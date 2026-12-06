@@ -1,0 +1,1711 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yschimke/android-simulator/docs/schema/android-simulator-control.schema.json",
+  "title": "android-simulator control channel",
+  "description": "The control channel's messages (--control stdio, the CLI's control socket, the service's websocket), one JSON object per line. $defs/commands holds each command's arguments; it is the source of the command table in docs/SIMULATOR.md and of generated clients (scripts/control_protocol.py). An argument not listed is still passed through: commands are open objects.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/reply"
+    },
+    {
+      "$ref": "#/$defs/event"
+    }
+  ],
+  "$defs": {
+    "request": {
+      "description": "A command. Its other keys are its arguments, as $defs/commands/<cmd> describes them.",
+      "type": "object",
+      "required": [
+        "cmd"
+      ],
+      "properties": {
+        "id": {
+          "description": "Echoed in the reply.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "device": {
+          "description": "Which app of a multi-device launch answers (phone, watch, phone/<package>); the CLI routes it."
+        },
+        "settleMs": {
+          "description": "Simulated time to let the app run before answering a command that changes the UI.",
+          "type": "integer",
+          "default": 250
+        }
+      }
+    },
+    "reply": {
+      "type": "object",
+      "required": [
+        "ok"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "description": "The command's answer, when ok."
+        },
+        "error": {
+          "description": "Why it failed, when not ok.",
+          "type": "string"
+        }
+      }
+    },
+    "event": {
+      "description": "Sent unasked: launch, started, exited, ready, activity, notification, http, log and the others docs/SIMULATOR.md lists.",
+      "type": "object",
+      "required": [
+        "event"
+      ],
+      "properties": {
+        "event": {
+          "type": "string"
+        }
+      }
+    },
+    "selector": {
+      "description": "A node of the UI tree, by its keys, or the same keys nested under selector.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "textContains": {
+          "type": "string"
+        },
+        "desc": {
+          "type": "string"
+        },
+        "descContains": {
+          "type": "string"
+        },
+        "resourceId": {
+          "type": "string"
+        },
+        "cls": {
+          "type": "string"
+        },
+        "clickable": {
+          "type": "boolean"
+        },
+        "selector": {
+          "type": "object"
+        }
+      }
+    },
+    "commands": {
+      "info": {
+        "description": "package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's",
+        "x-arguments": "`display`?",
+        "properties": {
+          "display": {}
+        }
+      },
+      "ping": {
+        "description": "uptime",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "zoom": {
+        "description": "the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless`",
+        "x-arguments": "`value`? (`in`, `out`, `actual`, `fit`, `\"75%\"` or `0.75`)",
+        "properties": {
+          "value": {
+            "description": "`in`, `out`, `actual`, `fit`, `\"75%\"` or `0.75`"
+          }
+        }
+      },
+      "wait": {
+        "description": "lets the app run; with `\"until\":\"still\"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled once per quiet period (two equal frames prove it), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time)",
+        "x-arguments": "`ms` (or `settleMs`), `until`?, `quietMs`?, `display`?",
+        "properties": {
+          "ms": {
+            "description": "or `settleMs`"
+          },
+          "until": {},
+          "quietMs": {},
+          "display": {}
+        }
+      },
+      "screenshot": {
+        "description": "PNG to `path`, else base64 in `png`; `\"all\"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone",
+        "x-arguments": "`path`?, `display`? (an id, or `\"all\"`), `square`?, `app`?",
+        "properties": {
+          "path": {},
+          "display": {
+            "description": "an id, or `\"all\"`"
+          },
+          "square": {},
+          "app": {}
+        }
+      },
+      "displayList": {
+        "description": "the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again",
+        "x-arguments": "`path`?, `display`?, `reset`?",
+        "properties": {
+          "path": {},
+          "display": {},
+          "reset": {}
+        }
+      },
+      "hierarchy": {
+        "description": "windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags`",
+        "x-arguments": "`flat`?, `path`? (JSON written there)",
+        "properties": {
+          "flat": {},
+          "path": {
+            "description": "JSON written there"
+          }
+        }
+      },
+      "find": {
+        "description": "matching nodes",
+        "x-arguments": "selector",
+        "$ref": "#/$defs/selector",
+        "properties": {}
+      },
+      "nodeAt": {
+        "description": "the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is",
+        "x-arguments": "`x`, `y`, `display`?",
+        "properties": {
+          "x": {},
+          "y": {},
+          "display": {}
+        },
+        "required": [
+          "x",
+          "y"
+        ]
+      },
+      "http": {
+        "description": "the [network inspector](#inspecting-traffic) and [replay / fault injection](#network-replay-and-fault-injection): `recording`, `hook`, `kept`, `replay`, `routes` and the newest `exchanges`; with `exchange`, that one's headers and bodies; with `har`, a HAR 1.2 file of all kept; with `netlog`, a [Chrome NetLog](#chrome-netlog) of them and their sockets",
+        "x-arguments": "`record`?, `clear`?, `exchange`? (an id it listed), `har`? (a path), `netlog`? (a path), `redact`? (true), `limit`? (50), `replay`?, `replayMiss`?, `ignoreQueryParams`?, `matchBody`?, `routes`?, `addRoute`?, `clearRoutes`?, `resetReplay`?",
+        "properties": {
+          "record": {},
+          "clear": {},
+          "exchange": {
+            "description": "an id it listed"
+          },
+          "har": {
+            "description": "a path"
+          },
+          "netlog": {
+            "description": "a path"
+          },
+          "redact": {
+            "default": true
+          },
+          "limit": {
+            "default": 50
+          },
+          "replay": {},
+          "replayMiss": {},
+          "ignoreQueryParams": {},
+          "matchBody": {},
+          "routes": {},
+          "addRoute": {},
+          "clearRoutes": {},
+          "resetReplay": {}
+        }
+      },
+      "navigation": {
+        "description": "live navigation state: `activity`, `activityBackStack`, `hook` (`hooked` / `skipped: …`), Jetpack Navigation `controllers` (their `graph.destinations`, `current` destination and `backStack`), active AndroidX `fragments`, and `coverage` (`destinationsVisited` / `destinationsTotal`, `unvisitedDestinations`, `activitiesVisited` / `activitiesTotal`, `fragmentsVisited`); `clear: true` resets visited counts",
+        "x-arguments": "`clear`?, `display`?",
+        "properties": {
+          "clear": {},
+          "display": {}
+        }
+      },
+      "pcap": {
+        "description": "a [Wireshark capture](#wireshark-capture) of the app's TCP connections: `capturing`, `path`, `connections`, `packets`, `bytes`, `dropped`; with `summary`, `tshark`'s conversations and HTTP counts when it is installed",
+        "x-arguments": "`path`? (starts a capture there), `stop`?, `summary`?",
+        "properties": {
+          "path": {
+            "description": "starts a capture there"
+          },
+          "stop": {},
+          "summary": {}
+        }
+      },
+      "inspector": {
+        "description": "opens the window's Tools → Network or Layout Inspector for the person watching. Errors with `--headless`",
+        "x-arguments": "`open` (`network` or `layout`)",
+        "properties": {
+          "open": {
+            "enum": [
+              "network",
+              "layout"
+            ]
+          }
+        }
+      },
+      "tap": {
+        "description": "touch down/up at the point or the node's center",
+        "x-arguments": "`x`,`y` or selector, `index`?",
+        "$ref": "#/$defs/selector",
+        "properties": {
+          "x": {},
+          "y": {},
+          "index": {}
+        }
+      },
+      "longPress": {
+        "description": "",
+        "x-arguments": "as `tap`, `durationMs`?",
+        "properties": {
+          "durationMs": {}
+        }
+      },
+      "swipe": {
+        "description": "`holdMs` holds still first, as a drag starts",
+        "x-arguments": "`x1`,`y1`,`x2`,`y2`, `durationMs`?, `steps`?, `holdMs`?",
+        "properties": {
+          "x1": {},
+          "y1": {},
+          "x2": {},
+          "y2": {},
+          "durationMs": {},
+          "steps": {},
+          "holdMs": {}
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ]
+      },
+      "touch": {
+        "description": "one pointer event, answered at once without settling: for relaying a person's touches as they happen (what the emulator gRPC endpoint of [`--adb`](#as-a-device-adb-and-android-studio) sends)",
+        "x-arguments": "`action` (`down` / `move` / `up`), `x`, `y`, `display`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "down",
+              "move",
+              "up"
+            ]
+          },
+          "x": {},
+          "y": {},
+          "display": {}
+        },
+        "required": [
+          "action",
+          "x",
+          "y"
+        ]
+      },
+      "rotary": {
+        "description": "turns a watch's crown: rotary-encoder `ACTION_SCROLL`s to the focused view; negative scrolls down. The scroll animates: `wait` a second or two before a `screenshot`",
+        "x-arguments": "`delta`? (-1), `count`? (1), `intervalMs`? (20)",
+        "properties": {
+          "delta": {
+            "default": -1
+          },
+          "count": {
+            "default": 1
+          },
+          "intervalMs": {
+            "default": 20
+          }
+        }
+      },
+      "touchpad": {
+        "description": "a stroke on the AI glasses' touchpad, in its coordinates (X 0–1541, Y 0–296): `SOURCE_TOUCH_NAVIGATION` events to the focused view, by default on the glasses' display (see [Form factors](#form-factors))",
+        "x-arguments": "`gesture`? (`tap`, `swipe_forward`, `swipe_backward`, `swipe_up`, `swipe_down`), or `x1`,`y1`,`x2`,`y2`, or `x`,`y`; `durationMs`? (150, a tap 50), `display`?",
+        "properties": {
+          "gesture": {
+            "enum": [
+              "tap",
+              "swipe_forward",
+              "swipe_backward",
+              "swipe_up",
+              "swipe_down"
+            ]
+          },
+          "x1": {},
+          "y1": {},
+          "x2": {},
+          "y2": {},
+          "x": {},
+          "y": {},
+          "durationMs": {
+            "description": "150, a tap 50"
+          },
+          "display": {}
+        }
+      },
+      "key": {
+        "description": "key down/up; with `--launcher`, `HOME` goes home, as the window manager takes it before the app; `POWER`, `SLEEP` and `WAKEUP` are the [screen's](#screen-power-and-ambient-mode)",
+        "x-arguments": "`key` (`\"BACK\"`, `\"ENTER\"`, a code, or an array of them), `longPress`?",
+        "properties": {
+          "key": {
+            "description": "`\"BACK\"`, `\"ENTER\"`, a code, or an array of them"
+          },
+          "longPress": {}
+        }
+      },
+      "back": {
+        "description": "Back, as the system delivers it (see [Back](#back)); `key BACK` and `adb shell input keyevent KEYCODE_BACK` do the same. The reply's `via` says how: `key`, `OnBackInvokedCallback`, `Activity.finish` or `system`",
+        "x-arguments": "`display`?",
+        "properties": {
+          "display": {}
+        }
+      },
+      "text": {
+        "description": "types into the focused field; with `replace: true` what the field held goes first: a `TextView` is emptied, any other field (a Compose text field, the device browser's page) is sent select-all and delete as a hardware keyboard's Ctrl+A and Delete, a frame apart so a field whose state the app holds takes the selection first (`cleared`: `editable` or `keys`)",
+        "x-arguments": "`text`, `replace`?",
+        "properties": {
+          "text": {},
+          "replace": {}
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "split": {
+        "description": "of [several apps on a device](#split-screen): this app and the one `package` names share the screen, this one first; `off` gives this one the whole screen again. Returns this app's `split` and `display`",
+        "x-arguments": "`package`, or `action: \"off\"`",
+        "properties": {
+          "package": {}
+        }
+      },
+      "foreground": {
+        "description": "of [several apps on a device](#switching-between-them): this app, or the one `package` names, comes on the device's screen and the one there goes to the background; returns the `package` and `onScreen`",
+        "x-arguments": "`package`?",
+        "properties": {
+          "package": {}
+        }
+      },
+      "launch": {
+        "description": "starts the launcher activity; with `--launcher`, as tapping its icon: a running app's task comes forward; after a `kill`, the task is re-created from its saved state",
+        "x-arguments": "`display`?, `savedState`?",
+        "properties": {
+          "display": {},
+          "savedState": {}
+        }
+      },
+      "forceStop": {
+        "description": "destroys every activity and service and cancels notifications (see [adb](#adb-equivalents))",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "clearData": {
+        "description": "`forceStop`, deletes the app's data and external files, resets permissions",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "kill": {
+        "description": "the system killing the app in the background: state saved, activities and services gone, the task re-created from the state on the next start (see [Saved state and process death](#how-it-works))",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "recreate": {
+        "description": "re-creates the top activity from its saved state, as an unhandled configuration change",
+        "x-arguments": "`display`?",
+        "properties": {
+          "display": {}
+        }
+      },
+      "savedState": {
+        "description": "the top activity's instance state: `bundle` (JSON), `bytes`, and `savedState` (base64) for a later `startActivity`",
+        "x-arguments": "`display`?",
+        "properties": {
+          "display": {}
+        }
+      },
+      "finish": {
+        "description": "finishes the top activity without a key press",
+        "x-arguments": "`display`?",
+        "properties": {
+          "display": {}
+        }
+      },
+      "activities": {
+        "description": "the back stack, each activity with its `display`",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "startActivity": {
+        "description": "deep links resolve through the manifest's real intent filters; `display` launches there, as `ActivityOptions.setLaunchDisplayId` does; the target's `launchMode` and the flags decide the stack ([launch modes](#how-it-works)); `savedState` (base64, from `savedState`) creates a new instance from that state",
+        "x-arguments": "`intent`, `forceStop`?, `display`?, `savedState`?",
+        "properties": {
+          "intent": {},
+          "forceStop": {},
+          "display": {},
+          "savedState": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "startService": {
+        "description": "",
+        "x-arguments": "`intent`",
+        "properties": {
+          "intent": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "stopService": {
+        "x-docs-row": "startService",
+        "properties": {
+          "intent": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "bindService": {
+        "description": "`onBind`, reports the binder's interface",
+        "x-arguments": "`intent`",
+        "properties": {
+          "intent": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "unbindService": {
+        "x-docs-row": "bindService",
+        "properties": {
+          "intent": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "services": {
+        "description": "running services, started/bound state, foreground notification",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "broadcast": {
+        "description": "runtime-registered and manifest receivers; reports who received it",
+        "x-arguments": "`intent`",
+        "properties": {
+          "intent": {}
+        },
+        "required": [
+          "intent"
+        ]
+      },
+      "notifications": {
+        "description": "what the app posted, with keys and extras; tap, act on, reply to or dismiss one (any form factor)",
+        "x-arguments": "see [Wear system UI](#wear-system-ui)",
+        "properties": {}
+      },
+      "notification": {
+        "x-docs-row": "notifications",
+        "properties": {}
+      },
+      "query": {
+        "description": "a content provider query",
+        "x-arguments": "`uri`, `projection`?, `selection`?, `args`?, `sort`?, `limit`?",
+        "properties": {
+          "uri": {},
+          "projection": {},
+          "selection": {},
+          "args": {},
+          "sort": {},
+          "limit": {}
+        },
+        "required": [
+          "uri"
+        ]
+      },
+      "content": {
+        "description": "provider reads and writes; `values` is `{\"col\":value}` or `{\"col\":{\"type\":\"long\",\"value\":1}}`",
+        "x-arguments": "`op` (`query` / `insert` / `update` / `delete`), `uri`, `values`?, as `query`",
+        "properties": {
+          "op": {
+            "enum": [
+              "query",
+              "insert",
+              "update",
+              "delete"
+            ]
+          },
+          "uri": {},
+          "values": {}
+        },
+        "required": [
+          "op",
+          "uri"
+        ]
+      },
+      "settings": {
+        "description": "`Settings.*`; a put the system acts on is applied (below)",
+        "x-arguments": "`op` (`get` / `put` / `delete`), `namespace` (`system` / `secure` / `global`), `key`, `value`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "get",
+              "put",
+              "delete"
+            ]
+          },
+          "namespace": {
+            "enum": [
+              "system",
+              "secure",
+              "global"
+            ]
+          },
+          "key": {},
+          "value": {}
+        },
+        "required": [
+          "op",
+          "namespace",
+          "key"
+        ]
+      },
+      "network": {
+        "description": "the networks, radios and the app's real traffic ([below](#network-wi-fi-and-bluetooth)); returns the state",
+        "x-arguments": "`mode`? (`wifi` / `cellular` / `ethernet` / `vpn` / `captive` / `offline`), `wifi`?, `data`?, `airplane`?, `metered`?, `cellular`? (`5g` / `lte` / `3g` / `2g`), `downKbps`? / `upKbps`?, `latencyMs`?, `kbps`?, `block`? (hosts), `dataSaver`?",
+        "properties": {
+          "mode": {
+            "enum": [
+              "wifi",
+              "cellular",
+              "ethernet",
+              "vpn",
+              "captive",
+              "offline"
+            ]
+          },
+          "wifi": {},
+          "data": {},
+          "airplane": {},
+          "metered": {},
+          "cellular": {
+            "description": "`5g` / `lte` / `3g` / `2g`"
+          },
+          "downKbps": {},
+          "upKbps": {},
+          "latencyMs": {},
+          "kbps": {},
+          "block": {
+            "description": "hosts"
+          },
+          "dataSaver": {}
+        }
+      },
+      "wifi": {
+        "description": "access points in range, the one associated with, and the app's peer-to-peer requests",
+        "x-arguments": "`op` (`status` / `scan` / `connect` / `disconnect` / `request`), `networks`?, `ssid`?, `bssid`?, `rssi`?, `answer`?, `policy`?, `requestId`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "status",
+              "scan",
+              "connect",
+              "disconnect",
+              "request"
+            ]
+          },
+          "networks": {},
+          "ssid": {},
+          "bssid": {},
+          "rssi": {},
+          "answer": {},
+          "policy": {},
+          "requestId": {}
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "bluetooth": {
+        "description": "the adapter, its enable dialog, peripherals in range and a GATT server behind each, classic audio devices (headphones) connecting over A2DP and HFP, and RFCOMM sockets to them ([below](#network-wi-fi-and-bluetooth))",
+        "x-arguments": "`op` (`status` / `enable` / `disable` / `request` / `advertise` / `found` / `remove` / `bond` / `unbond` / `connect` / `battery` / `rfcomm` / `rfcommClose` / `notify` / `disconnect`), `address`?, `name`?, `rssi`?, `serviceUuids`?, `serviceData`?, `manufacturerData`?, `gatt`?, `characteristic`?, `value`?, `profiles`?, `uuids`? / `rfcomm`?, `socket`?, `battery`? / `level`?, `answer`?, `policy`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "status",
+              "enable",
+              "disable",
+              "request",
+              "advertise",
+              "found",
+              "remove",
+              "bond",
+              "unbond",
+              "connect",
+              "battery",
+              "rfcomm",
+              "rfcommClose",
+              "notify",
+              "disconnect"
+            ]
+          },
+          "address": {},
+          "name": {},
+          "rssi": {},
+          "serviceUuids": {},
+          "serviceData": {},
+          "manufacturerData": {},
+          "gatt": {},
+          "characteristic": {},
+          "value": {},
+          "profiles": {},
+          "uuids": {},
+          "rfcomm": {},
+          "socket": {},
+          "battery": {},
+          "level": {},
+          "answer": {},
+          "policy": {}
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "usb": {
+        "description": "USB devices plugged in and out, the system's open-with and permission dialogs, and a mass-storage device's removable volume ([below](#usb-devices-and-removable-storage))",
+        "x-arguments": "`op` (`status` / `attach` / `detach` / `request`), `vendorId`?, `productId`?, `manufacturer`?, `product`?, `serial`?, `deviceClass`?, `permission`?, `storage`? (`{label, dir?, uuid?}`), `device`?, `policy`? / `answer`? / `requestId`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "status",
+              "attach",
+              "detach",
+              "request"
+            ]
+          },
+          "vendorId": {},
+          "productId": {},
+          "manufacturer": {},
+          "product": {},
+          "serial": {},
+          "deviceClass": {},
+          "permission": {},
+          "storage": {
+            "description": "`{label, dir?, uuid?}`"
+          },
+          "device": {},
+          "policy": {},
+          "answer": {},
+          "requestId": {}
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "logcat": {
+        "description": "the app's `android.util.Log`, as `threadtime` `lines` and as `entries` (`time`, `level`, `tag`, `message`, `pid`); `follow` streams each as a `log` event. A `dump`'s `next` is the `since` to ask with next time, for only what was logged after; send back its `generation` too (the log's clears) so that a clear since is noticed however far the log has grown again (`reset: true`, and the entries are from its start): how the viewer and the desktop window's Logcat poll without taking `adb logcat`'s follower",
+        "x-arguments": "`op` (`dump` / `clear` / `follow` / `stop`), `filters`? (`{tag: level}`), `default`? (level), `regex`?, `tail`?, `since`?, `generation`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "dump",
+              "clear",
+              "follow",
+              "stop"
+            ]
+          },
+          "filters": {
+            "description": "`{tag: level}`"
+          },
+          "default": {
+            "description": "level"
+          },
+          "regex": {},
+          "tail": {},
+          "since": {},
+          "generation": {}
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "files": {
+        "description": "the app's storage; every answer carries `hostPath`",
+        "x-arguments": "`op` (`list` / `read` / `write` / `mkdir` / `delete` / `pull` / `push`), `path`, `to`? / `from`?, `text`? / `base64`?, `recursive`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "list",
+              "read",
+              "write",
+              "mkdir",
+              "delete",
+              "pull",
+              "push"
+            ]
+          },
+          "path": {},
+          "to": {},
+          "from": {},
+          "text": {},
+          "base64": {},
+          "recursive": {}
+        },
+        "required": [
+          "op",
+          "path"
+        ]
+      },
+      "getprop": {
+        "description": "`ro.build.*`, `ro.product.*` and a few more, from `Build`",
+        "x-arguments": "`name`?",
+        "properties": {
+          "name": {}
+        }
+      },
+      "package": {
+        "description": "version, APK path, data dir, permission state / the one package",
+        "x-arguments": "`filter`?",
+        "properties": {
+          "filter": {}
+        }
+      },
+      "packages": {
+        "x-docs-row": "package",
+        "properties": {
+          "filter": {}
+        }
+      },
+      "shell": {
+        "description": "runs the [equivalent command](#adb-equivalents); replies `{command, result}`",
+        "x-arguments": "`command` (an adb shell line) or `args` (its argv)",
+        "properties": {
+          "command": {
+            "description": "an adb shell line"
+          },
+          "args": {
+            "description": "its argv"
+          }
+        }
+      },
+      "components": {
+        "description": "the manifest's activities, services, receivers, providers",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "permissions": {
+        "description": "how the app's runtime permission requests are answered ([below](#runtime-permissions)); `grant` / `deny` also apply now (a deny revokes); `answer` answers a request waiting under `ask`. Returns the policy, the per-permission answers, the waiting requests, the state of each requested permission, and which show a rationale or are denied for good",
+        "x-arguments": "`policy`? (`grant` / `deny` / `ask`), `grant`? / `deny`? (permission names), `answer`?, `requestId`?, `reset`?",
+        "properties": {
+          "policy": {
+            "enum": [
+              "grant",
+              "deny",
+              "ask"
+            ]
+          },
+          "grant": {},
+          "deny": {
+            "description": "permission names"
+          },
+          "answer": {},
+          "requestId": {},
+          "reset": {}
+        }
+      },
+      "appSettings": {
+        "description": "the app's settings a device's Settings changes, each as the app reads it, and its channels' importance; `set` and `channels` change them, as the user does in Settings, and the reply names what `changed` ([below](#app-settings))",
+        "x-arguments": "`set`? (`{\"<setting>\": true \\| false}`), `channels`? (`{\"<id>\": \"none\" \\| \"min\" \\| \"low\" \\| \"default\" \\| \"high\"}`)",
+        "properties": {
+          "set": {
+            "description": "`{\"<setting>\": true \\| false}`"
+          },
+          "channels": {
+            "description": "`{\"<id>\": \"none\" \\| \"min\" \\| \"low\" \\| \"default\" \\| \"high\"}`"
+          }
+        }
+      },
+      "roles": {
+        "description": "the app as the default for those roles, as the user picks one in Settings (`isRoleHeld`, `getRoleHolders`, and for SMS and the dialer `Telephony.Sms.getDefaultSmsPackage` and `TelecomManager.getDefaultDialerPackage`); `policy` is how the app's next `RoleManager.createRequestRoleIntent` is answered (`cancel` by default; never for the home role, which is `--home`'s). Replies `held`, `available` and `policy`",
+        "x-arguments": "`grant`? / `revoke`? (a role or a list: `sms`, `dialer`, `browser`, `assistant`, `call_screening`, `call_redirection`, or `android.app.role.<NAME>`), `policy`? (`grant` \\| `cancel`)",
+        "properties": {
+          "grant": {},
+          "revoke": {
+            "description": "a role or a list: `sms`, `dialer`, `browser`, `assistant`, `call_screening`, `call_redirection`, or `android.app.role.<NAME>`"
+          },
+          "policy": {
+            "description": "`grant` \\| `cancel`"
+          }
+        }
+      },
+      "sms": {
+        "description": "a text message from `from` arrives, as a network delivers one in 3GPP PDUs: `SMS_DELIVER` to the default SMS app (`roles`), which stores it itself, or straight into the inbox otherwise, and `SMS_RECEIVED` to an app that holds `RECEIVE_SMS`. Replies `received` and `sent`: what the app sent through `SmsManager`, each reported sent (`RESULT_OK`) and delivered (a status report) to its pending intents; `clear` empties the list. The Telephony provider (`content://sms`, `content://mms`, `content://mms-sms`: messages, parts, conversations and canonical addresses) is in memory",
+        "x-arguments": "`from`? (a number; `+15550100` by default), `body`?, `clear`?",
+        "properties": {
+          "from": {
+            "description": "a number; `+15550100` by default"
+          },
+          "body": {},
+          "clear": {}
+        }
+      },
+      "camera": {
+        "description": "what the phone's cameras see. A phone has a back camera (`0`) and a front one (`1`, mirrored) for Camera2, CameraX and the old `Camera` API: a preview surface gets the scene at 15 frames a second, an `ImageReader` gets it as YUV, JPEG or RGBA images (a barcode scanner decodes a QR code shown here), autofocus locks, and a picture is the scene as a JPEG. The app starting to stream from a camera is a `camera` event (`state` `open`, `camera`, `facing`), and all of it stopping for a second is one with `state` `closed`: the browser viewer then asks the person whether to use their own camera (and the browser asks its permission), and the desktop app asks whether to use the computer's (through `ffmpeg`); either sends `frame`s only while the app streams. Replies `cameras`, `scene` (`live` for a feed), `video` (`frames`, `durationMs`, `loop`), `inUse`, `size`, `frames`, `images` (`acquired`, `released`) and `streaming` (each repeating request's targets). A code to scan should fill less of the frame (`size` 0.4) than an app's scan window",
+        "x-arguments": "`image`? (a PNG or JPEG path; `null` or empty for the test card), `video`? (a video path, decoded by the host's `ffmpeg`: up to 60 s, its frame for each moment of the device's clock), `loop`? (with `video`; `false` holds its last frame), `frame`? (a JPEG or PNG as `{\"base64\": …}`: a live feed's next frame), `live`? (`false`: the feed stopped, back to the scene before it), `size`? (the scene's share of the frame, 0 to 1)",
+        "properties": {
+          "image": {
+            "description": "a PNG or JPEG path; `null` or empty for the test card"
+          },
+          "video": {
+            "description": "a video path, decoded by the host's `ffmpeg`: up to 60 s, its frame for each moment of the device's clock"
+          },
+          "loop": {
+            "description": "with `video`; `false` holds its last frame"
+          },
+          "frame": {
+            "description": "a JPEG or PNG as `{\"base64\": …}`: a live feed's next frame"
+          },
+          "live": {
+            "description": "`false`: the feed stopped, back to the scene before it"
+          },
+          "size": {
+            "description": "the scene's share of the frame, 0 to 1"
+          }
+        }
+      },
+      "microphone": {
+        "description": "what the phone's microphone hears, on the device's clock: an `AudioRecord` reads it at its own rate, channels and encoding, and a `MediaRecorder` records it into its file. The app starting to record is a `microphone` event (`state` `open`), and all of it stopping for a second is one with `state` `closed`: the browser viewer then asks the person whether to use their own microphone (and the browser asks its permission), and the desktop app asks whether to use the computer's (through `ffmpeg`); either sends `samples` only while the app records. A live feed that falls behind is heard as silence. Replies `source` (`silence`, `tone`, `audio` or `live`), `tone`, `durationMs` and `loop` (for `audio`), `liveMs` and `bufferedMs` (for `live`), `inUse` and `recording`",
+        "x-arguments": "`tone`? (a sine wave's frequency in Hz; `0` for silence), `audio`? (a sound file's path, decoded by the host's `ffmpeg`; `null` or empty for silence), `loop`? (with `audio`; `false` is silence after it), `samples`? (16-bit little-endian mono PCM as `{\"base64\": …}`: a live feed's next samples), `rate`? (`samples`' rate, 8000 to 192000; default 48000), `live`? (`false`: the feed stopped, back to the sound before it)",
+        "properties": {
+          "tone": {
+            "description": "a sine wave's frequency in Hz; `0` for silence"
+          },
+          "audio": {
+            "description": "a sound file's path, decoded by the host's `ffmpeg`; `null` or empty for silence"
+          },
+          "loop": {
+            "description": "with `audio`; `false` is silence after it"
+          },
+          "samples": {
+            "description": "16-bit little-endian mono PCM as `{\"base64\": …}`: a live feed's next samples"
+          },
+          "rate": {
+            "description": "`samples`' rate, 8000 to 192000; default 48000"
+          },
+          "live": {
+            "description": "`false`: the feed stopped, back to the sound before it"
+          }
+        }
+      },
+      "toasts": {
+        "description": "the toasts the app showed, oldest first, each with its `text` (null for a custom view), `duration` (`short` / `long`) and `time`; the last 50 are kept. Each is also a `toast` event as it shows. Robolectric draws no toast window, so neither a screenshot nor the hierarchy has one",
+        "x-arguments": "`clear`?",
+        "properties": {
+          "clear": {}
+        }
+      },
+      "biometric": {
+        "description": "the biometric prompt and the device-credential confirmation ([below](#prompts-sign-in-and-the-keystore)); `enrolled` and `secure` set what `BiometricManager` and `KeyguardManager` report",
+        "x-arguments": "`policy`? (`ask` / `succeed` / `cancel`), `answer`? (`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code), `requestId`?, `enrolled`?, `secure`?",
+        "properties": {
+          "policy": {
+            "enum": [
+              "ask",
+              "succeed",
+              "cancel"
+            ]
+          },
+          "answer": {
+            "description": "`succeed` / `fail` / `cancel` / `negative` / `lockout` / an error code"
+          },
+          "requestId": {},
+          "enrolled": {},
+          "secure": {}
+        }
+      },
+      "speech": {
+        "description": "answers `RecognizerIntent.ACTION_RECOGNIZE_SPEECH` with what was \"said\"",
+        "x-arguments": "`policy`? (`ask` / `cancel`), `text`? (a string or several), `cancel`?, `requestId`?",
+        "properties": {
+          "policy": {
+            "enum": [
+              "ask",
+              "cancel"
+            ]
+          },
+          "text": {
+            "description": "a string or several"
+          },
+          "cancel": {},
+          "requestId": {}
+        }
+      },
+      "credentials": {
+        "description": "Credential Manager's sign-in and save requests (API 34+), and the saved passwords",
+        "x-arguments": "`policy`? (`auto` / `ask` / `cancel`), `answer`? (`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`), `requestId`?, `save`? (`{\"id\",\"password\"}`), `forget`?",
+        "properties": {
+          "policy": {
+            "enum": [
+              "auto",
+              "ask",
+              "cancel"
+            ]
+          },
+          "answer": {
+            "description": "`{\"id\",\"password\"}`, `{\"type\",\"data\"}`, `google`, `save`, `none`, `cancel`"
+          },
+          "requestId": {},
+          "save": {
+            "description": "`{\"id\",\"password\"}`"
+          },
+          "forget": {}
+        }
+      },
+      "restoreCredential": {
+        "description": "Restore Credentials' restore keys, one per app, each with its create's Digital Asset Links result, the asset-links mode and copies, and the recent calls ([below](#digital-asset-links---asset-links)); `clear` deletes the app's key, as an uninstall does; `assetLinks` supplies `assetlinks.json` copies read instead of the network",
+        "x-arguments": "`action`? (`state` / `clear`), `package`?, `assetLinks`? (`rp.id` → statement list, `null` removes), `assetLinksMode`? (`report` / `enforce` / `off`)",
+        "properties": {
+          "action": {
+            "enum": [
+              "state",
+              "clear"
+            ]
+          },
+          "package": {},
+          "assetLinks": {
+            "description": "`rp.id` → statement list, `null` removes"
+          },
+          "assetLinksMode": {
+            "enum": [
+              "report",
+              "enforce",
+              "off"
+            ]
+          }
+        }
+      },
+      "blockstore": {
+        "description": "Block Store's entries; `put` `cloud: true` stores one as `setShouldBackupToCloud(true)`; `e2ee` is end-to-end encrypted backup's availability, which Restore Credentials shares",
+        "x-arguments": "`action`? (`state` / `put` / `delete` / `e2ee` / `clear`), `key`?, `value`? / `base64`?, `cloud`?, `available`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "state",
+              "put",
+              "delete",
+              "e2ee",
+              "clear"
+            ]
+          },
+          "key": {},
+          "value": {},
+          "base64": {},
+          "cloud": {},
+          "available": {}
+        }
+      },
+      "backup": {
+        "description": "the app's backup set, as `bmgr backupnow` makes it, by the manifest's rules, into the empty directory `to` ([below](#backup-restore-and-restore-credentials))",
+        "x-arguments": "`to`, `transport`? (`cloud` / `d2d` / `reinstall`)",
+        "properties": {
+          "to": {},
+          "transport": {
+            "enum": [
+              "cloud",
+              "d2d",
+              "reinstall"
+            ]
+          }
+        },
+        "required": [
+          "to"
+        ]
+      },
+      "clipboard": {
+        "description": "the primary clip: sets it, or reads it back",
+        "x-arguments": "`text`?, `label`?, `clear`?",
+        "properties": {
+          "text": {},
+          "label": {},
+          "clear": {}
+        }
+      },
+      "alarms": {
+        "description": "the alarms set through every context, soonest first, with `inMs`; `fire` delivers one now; `exact` grants or revokes exact alarms ([below](#alarms-jobs-and-downloads))",
+        "x-arguments": "`fire`? (an index, or `\"next\"`), `exact`? (bool)",
+        "properties": {
+          "fire": {
+            "description": "an index, or `\"next\"`"
+          },
+          "exact": {
+            "description": "bool"
+          }
+        }
+      },
+      "jobs": {
+        "description": "the `JobScheduler` jobs pending and what each `waitingFor` (`latency`, `network`, `charging`, …); `run` starts one now",
+        "x-arguments": "`run`? (a job id)",
+        "properties": {
+          "run": {
+            "description": "a job id"
+          }
+        }
+      },
+      "downloads": {
+        "description": "the `DownloadManager` requests: `pending`, `running`, `successful` or `failed`, with destination and bytes",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "pick": {
+        "description": "the documents, photo and camera pickers the app opened ([below](#pickers-sharing-and-other-apps)); without an answer, the policy and the requests waiting",
+        "x-arguments": "`policy`? (`ask` / `cancel`), `answer`? (a request id, or `\"next\"`), `files`?, `path`?, `cancel`?",
+        "properties": {
+          "policy": {
+            "enum": [
+              "ask",
+              "cancel"
+            ]
+          },
+          "answer": {
+            "description": "a request id, or `\"next\"`"
+          },
+          "files": {},
+          "path": {},
+          "cancel": {}
+        }
+      },
+      "browser": {
+        "x-docs-rows": [
+          {
+            "command": "`browser`",
+            "arguments": "`answer`? (a page id, or `\"next\"`), `url`?, `cancel`?",
+            "does": "with `--browser script`, the pages open in the device's browser ([below](#the-browser---browser)); `url` answers one with where the browser went, `cancel` closes it; without an answer, the mode and the open pages"
+          },
+          {
+            "command": "`browser` (`--browser device`)",
+            "arguments": "`url`?, `start`?",
+            "does": "the device browser's open pages (`url`, `title`, `customTab`), and `available: false` with the `error` once its Chromium could not start; `start` starts it now rather than on the first link (`available` either way); `url` opens one, as a link from elsewhere does ([below](#the-browser---browser))"
+          },
+          {
+            "command": "`browser` (`--browser host`)",
+            "arguments": "`op`? (`state` / `open` / `screenshot` / `fill` / `click` / `eval` / `wait` / `close`), `tab`?, `url`?, `selector`?, `value`?, `expression`?, `path`?, `timeoutMs`? (10000)",
+            "does": "answered by the CLI: the host Chromium's tabs ([below](#the-browser---browser)); `state` (the default) lists `tabs` (`tab`, `url`, `title`, `opener`); `fill` types `value` into `selector`, `click` clicks it, `wait` waits for `selector` or for `url` in the tab's URL (`met`), `eval` returns the `value` of `expression`, `screenshot` writes a PNG to `path` (else base64 `png`). All but `state` and `open` act on `tab`, default the last opened still open"
+          }
+        ],
+        "properties": {
+          "answer": {
+            "description": "a page id, or `\"next\"`"
+          },
+          "url": {},
+          "cancel": {},
+          "start": {},
+          "op": {
+            "enum": [
+              "state",
+              "open",
+              "screenshot",
+              "fill",
+              "click",
+              "eval",
+              "wait",
+              "close"
+            ]
+          },
+          "tab": {},
+          "selector": {},
+          "value": {},
+          "expression": {},
+          "path": {},
+          "timeoutMs": {
+            "default": 10000
+          }
+        }
+      },
+      "webview": {
+        "description": "the app's WebViews ([below](#webview---webview)): `tabs` (`tab`, `url`, `title`, `progress`, `canGoBack`, `attached`, `shown`, `interfaces`), `available` and why not; with `eval`, the script's value in `tab` (else the newest) as `evaluateJavascript` reports it (`result`, JSON)",
+        "x-arguments": "`eval`?, `tab`?, `timeoutMs`? (10000)",
+        "properties": {
+          "eval": {},
+          "tab": {},
+          "timeoutMs": {
+            "default": 10000
+          }
+        }
+      },
+      "assistant": {
+        "description": "the App Actions capabilities of the app's `shortcuts.xml`; `invoke` starts the activity the first fulfilling intent names, as Assistant does ([below](#app-actions-appsearch-and-app-functions))",
+        "x-arguments": "`invoke`? (a capability, e.g. `actions.intent.OPEN_APP_FEATURE`), `params`? (built-in intent parameter → value)",
+        "properties": {
+          "invoke": {
+            "description": "a capability, e.g. `actions.intent.OPEN_APP_FEATURE`"
+          },
+          "params": {
+            "description": "built-in intent parameter → value"
+          }
+        }
+      },
+      "appfunctions": {
+        "description": "the app's `AppFunctionService`s and function ids; `describe` adds each function's `metadata` (description, JSON Schemas of its parameters and result); `execute` calls one (`--sdk 36`), replying with its result document",
+        "x-arguments": "`execute`? (a function id), `params`? (JSON), `service`?, `describe`?",
+        "properties": {
+          "execute": {
+            "description": "a function id"
+          },
+          "params": {
+            "description": "JSON"
+          },
+          "service": {},
+          "describe": {}
+        }
+      },
+      "qualifiers": {
+        "description": "a configuration change on the top activity; one that changes the display's size makes it a new display, as `display size` does: upright, with no preset and no fold",
+        "x-arguments": "`value` (e.g. `+night`, `+fr-rFR`)",
+        "properties": {
+          "value": {
+            "description": "e.g. `+night`, `+fr-rFR`"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "dataLayer": {
+        "description": "with `--pair`: this node, its peers and their capabilities, every data item, the open `ChannelClient` channels; adds or drops a capability of this node as if its `android_wear_capabilities` declared it; on the phone, `oauthResponse` answers the watch's open `RemoteAuthClient` request with that redirect URL",
+        "x-arguments": "`addCapability?`, `removeCapability?`, `oauthResponse?`",
+        "properties": {
+          "addCapability": {},
+          "removeCapability": {},
+          "oauthResponse": {}
+        }
+      },
+      "companion": {
+        "description": "`CompanionDeviceManager`'s associations (each Data Layer peer is one, with a stable MAC; on the phone a watch has `DEVICE_PROFILE_WATCH`) and how `associate()` is answered: by policy (default `accept`, the first candidate: a peer, or a Bluetooth device in range that matches one of the request's device filters (address, name pattern, service UUIDs)), or with `ask` a `companion` event `{state: chooser, request}` that waits for `answer`. API 33+ answers `onAssociationCreated`; earlier APIs' chooser `IntentSender` is not driven, so `onFailure`",
+        "x-arguments": "`policy?` (`accept` / `reject` / `ask`), `answer?` (`accept` / `reject`), `requestId?`, `address?`, `disassociate?` (an id)",
+        "properties": {
+          "policy": {
+            "enum": [
+              "accept",
+              "reject",
+              "ask"
+            ]
+          },
+          "answer": {
+            "enum": [
+              "accept",
+              "reject"
+            ]
+          },
+          "requestId": {},
+          "address": {},
+          "disassociate": {
+            "description": "an id"
+          }
+        }
+      },
+      "auth": {
+        "description": "the device's Google accounts, the current one of which One Tap, `GoogleSignIn`, `AuthorizationClient` and Credential Manager's Sign in with Google ([above](#prompts-sign-in-and-the-keystore)) hand the app, and `SmsRetriever` / FIDO; `authorized` makes the account a returning user for `filterByAuthorizedAccounts`, and `signOut` clears it. `appSignedIn` is whether the app has signed in with legacy `GoogleSignIn`, `picker` is its account picker's policy and `answer` answers a waiting picker. Without an action it sets the fields given; the ID token is rebuilt from the account unless `idToken` is given; `clear` returns to the launch state; `full` adds tokens and scopes to the reply",
+        "x-arguments": "`action`? (`signIn` / `signOut` / `appSignOut` / `addAccount` / `removeAccount` / `selectAccount` / `sms` / `clear`), `userId`?, `email`?, `displayName`?, `givenName`?, `familyName`?, `idToken`?, `accessToken`?, `serverAuthCode`?, `scopes`?, `signedIn`?, `accounts`?, `addAccount`?, `removeAccount`?, `selectAccount`?, `appSignedIn`? (a boolean or an account's email), `picker`? (`auto` / `ask` / `cancel`), `answer`? (`account` / `continue` / `cancel` / a status), `consent`?, `requestId`?, `errorCode`?, `fidoAvailable`?, `authorized`?, `message`?, `full`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "signIn",
+              "signOut",
+              "appSignOut",
+              "addAccount",
+              "removeAccount",
+              "selectAccount",
+              "sms",
+              "clear"
+            ]
+          },
+          "userId": {},
+          "email": {},
+          "displayName": {},
+          "givenName": {},
+          "familyName": {},
+          "idToken": {},
+          "accessToken": {},
+          "serverAuthCode": {},
+          "scopes": {},
+          "signedIn": {},
+          "accounts": {},
+          "addAccount": {},
+          "removeAccount": {},
+          "selectAccount": {},
+          "appSignedIn": {
+            "description": "a boolean or an account's email"
+          },
+          "picker": {
+            "enum": [
+              "auto",
+              "ask",
+              "cancel"
+            ]
+          },
+          "answer": {
+            "description": "`account` / `continue` / `cancel` / a status"
+          },
+          "consent": {},
+          "requestId": {},
+          "errorCode": {},
+          "fidoAvailable": {},
+          "authorized": {},
+          "message": {},
+          "full": {}
+        }
+      },
+      "peer": {
+        "description": "a [peer](#peers): a process playing a device, given its device's events and running the commands it sends; `start` replies its `pid`, `stop` ends it and what it started",
+        "x-arguments": "`op`? (`start` / `stop` / `status`), `name`, `command` (a list, or a string run by `sh -c`), `addresses`? / `address`?, `events`?, `dir`?, `env`?",
+        "properties": {
+          "op": {
+            "enum": [
+              "start",
+              "stop",
+              "status"
+            ]
+          },
+          "name": {},
+          "command": {
+            "description": "a list, or a string run by `sh -c`"
+          },
+          "addresses": {},
+          "address": {},
+          "events": {},
+          "dir": {},
+          "env": {}
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "configure": {
+        "description": "applies each section of the document as the command it names, in order; replies `applied` and `skipped` (sections this device has no command for)",
+        "x-arguments": "`state` (a [device state](#device-state) document)",
+        "properties": {
+          "state": {
+            "description": "a [device state](#device-state) document"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "playServices": {
+        "description": "Google Play services as availability checks report it ([below](#google-play-services)); returns the state, status and version",
+        "x-arguments": "`state`? (`installed` / `none` / `outdated` / `disabled` / `invalid`)",
+        "properties": {
+          "state": {
+            "enum": [
+              "installed",
+              "none",
+              "outdated",
+              "disabled",
+              "invalid"
+            ]
+          }
+        }
+      },
+      "resize": {
+        "description": "resizes the display, as dragging a resizable emulator or a desktop window does; the window has no fold unless `posture` gives it one",
+        "x-arguments": "`widthDp`, `heightDp`, `density`? (`hdpi`, `420dpi`, or a number), `posture`?, `orientation`?, `hingeDp`?",
+        "properties": {
+          "widthDp": {},
+          "heightDp": {},
+          "density": {
+            "description": "`hdpi`, `420dpi`, or a number"
+          },
+          "posture": {},
+          "orientation": {},
+          "hingeDp": {}
+        },
+        "required": [
+          "widthDp",
+          "heightDp"
+        ]
+      },
+      "device": {
+        "description": "switches to a reference device's size and fold (a zero-width one, whatever hinge was set before), upright",
+        "x-arguments": "`value` (`phone`, `foldable`, `foldable-folded`, `tablet`, `desktop`), `density`?",
+        "properties": {
+          "value": {
+            "enum": [
+              "phone",
+              "foldable",
+              "foldable-folded",
+              "tablet",
+              "desktop"
+            ]
+          },
+          "density": {}
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "rotate": {
+        "description": "turns the display; the fold turns with it",
+        "x-arguments": "`value`? (`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn)",
+        "properties": {
+          "value": {
+            "description": "`0`/`90`/`180`/`270`, `portrait`, `landscape`; default a quarter turn"
+          }
+        }
+      },
+      "posture": {
+        "description": "the fold the app's `WindowInfoTracker` reports; on an open foldable its hinge follows (180° flat, 90° half-opened)",
+        "x-arguments": "`value` (`none`, `flat`, `half-opened`, `book`, `tabletop`), `orientation`? (`vertical` / `horizontal`), `hingeDp`?",
+        "properties": {
+          "value": {
+            "enum": [
+              "none",
+              "flat",
+              "half-opened",
+              "book",
+              "tabletop"
+            ]
+          },
+          "orientation": {
+            "enum": [
+              "vertical",
+              "horizontal"
+            ]
+          },
+          "hingeDp": {}
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "fold": {
+        "description": "turns a foldable's hinge ([below](#display-fold-and-device-state)), as a hand opens or closes it: below 30° the app is on the cover screen, from 30° the inner one, half-opened up to 150° and flat from there. Replies at once; `fold` events follow",
+        "x-arguments": "`value`? (`open`, `half`, `close`) or `angle`? (0 shut to 180 flat), `durationMs`? (800 for a named `value`, else 0; at most 60000)",
+        "properties": {
+          "value": {
+            "enum": [
+              "open",
+              "half",
+              "close"
+            ]
+          },
+          "angle": {
+            "description": "0 shut to 180 flat"
+          },
+          "durationMs": {
+            "description": "800 for a named `value`, else 0; at most 60000"
+          }
+        }
+      },
+      "fontScale": {
+        "description": "the system font size, as a configuration change",
+        "x-arguments": "`value`",
+        "properties": {
+          "value": {}
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "display": {
+        "description": "without arguments: size, density, orientation, rotation, font scale, night, locale, fold and qualifiers; with them, as `wm size` / `wm density`",
+        "x-arguments": "`size`? (`\"WxH\"` px or `reset`), `density`? (dpi or `reset`)",
+        "properties": {
+          "size": {
+            "description": "`\"WxH\"` px or `reset`"
+          },
+          "density": {
+            "description": "dpi or `reset`"
+          }
+        }
+      },
+      "displays": {
+        "description": "the displays, and secondary ones plugged in, unplugged and resized; see [More than one display](#more-than-one-display)",
+        "x-arguments": "`action`? (`list`, `add`, `remove`, `change`), `display`, `name`?, `type`? (`external` / `virtual` / `rear`), `widthDp`?, `heightDp`?, `density`?, `qualifiers`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "add",
+              "remove",
+              "change"
+            ]
+          },
+          "display": {},
+          "name": {},
+          "type": {
+            "enum": [
+              "external",
+              "virtual",
+              "rear"
+            ]
+          },
+          "widthDp": {},
+          "heightDp": {},
+          "density": {},
+          "qualifiers": {}
+        }
+      },
+      "battery": {
+        "description": "`BatteryManager`, the sticky `BATTERY_CHANGED`, and the power connected / disconnected, low / okay (at 15% / 20%, as `BatteryService` does) and power-save broadcasts",
+        "x-arguments": "`level`?, `plugged`? (`ac` / `usb` / `wireless` / `none`) or `charging`?, `powerSave`?",
+        "properties": {
+          "level": {},
+          "plugged": {
+            "enum": [
+              "ac",
+              "usb",
+              "wireless",
+              "none"
+            ]
+          },
+          "charging": {},
+          "powerSave": {}
+        }
+      },
+      "location": {
+        "description": "a fix from the platform's GPS, network and fused providers (and GMS fused location), shared across every context's `LocationManager`. Starts at Mountain View (matching the Android Emulator) unless `--location` (`COMPOSE_PREVIEW_SIMULATOR_LOCATION`, or `SIM_LOCATION` in `simulator-service`) sets another city, `lat,lng`, or `none`. `Geocoder` resolves built-in cities and custom places offline for both reverse and forward lookups",
+        "x-arguments": "`place`? or `lat` + `lng`, `locality`?, `adminArea`?, `country`?, `countryCode`?, `postalCode`?, `address`?, `accuracy`?, `altitude`?, `bearing`?, `speed`?",
+        "properties": {
+          "place": {},
+          "lat": {},
+          "lng": {},
+          "locality": {},
+          "adminArea": {},
+          "country": {},
+          "countryCode": {},
+          "postalCode": {},
+          "address": {},
+          "accuracy": {},
+          "altitude": {},
+          "bearing": {},
+          "speed": {}
+        }
+      },
+      "controls": {
+        "description": "lists the control panels (`location`, on a watch `whs`, and plugins') with their controls, values and whether the app is using each, or sets values within each control's range; see [Control panels](#control-panels)",
+        "x-arguments": "`op`? (`list` / `set`), `panel`, `key` + `value` or `values`",
+        "properties": {
+          "op": {
+            "enum": [
+              "list",
+              "set"
+            ]
+          },
+          "panel": {},
+          "key": {},
+          "value": {},
+          "values": {}
+        }
+      },
+      "splash": {
+        "description": "the splash screen's state and its last launch's; `show` holds the resumed activity's splash up until `hide`; see [Splash screen](#splash-screen)",
+        "x-arguments": "`op`? (`state` / `show` / `hide`)",
+        "properties": {
+          "op": {
+            "enum": [
+              "state",
+              "show",
+              "hide"
+            ]
+          }
+        }
+      },
+      "timezone": {
+        "description": "the default time zone, and `TIMEZONE_CHANGED`",
+        "x-arguments": "`value` (`Asia/Tokyo`)",
+        "properties": {
+          "value": {
+            "description": "`Asia/Tokyo`"
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "screen": {
+        "description": "the screen on, in ambient or off: `isInteractive`, `Display.getState()`, the screen broadcasts, the app's ambient callbacks and the wrist-tilt gesture",
+        "x-arguments": "see [Screen power and ambient mode](#screen-power-and-ambient-mode)",
+        "properties": {}
+      },
+      "ambient": {
+        "x-docs-row": "screen",
+        "properties": {}
+      },
+      "tilt": {
+        "x-docs-row": "screen",
+        "properties": {}
+      },
+      "wake": {
+        "x-docs-row": "screen",
+        "properties": {}
+      },
+      "palm": {
+        "x-docs-row": "screen",
+        "properties": {}
+      },
+      "sleep": {
+        "x-docs-row": "screen",
+        "properties": {}
+      },
+      "home": {
+        "description": "with `--launcher`: the app goes to the background and the home screen shows; returns the grid and what is on it",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "drawer": {
+        "description": "the app drawer",
+        "x-arguments": "`action`? (`open` / `close`)",
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "close"
+            ]
+          }
+        }
+      },
+      "shortcuts": {
+        "description": "the app's static, dynamic and pinned shortcuts; `open` shows a launcher icon's long-press popup",
+        "x-arguments": "`action`? (`list` / `open`), `activity`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "open"
+            ]
+          },
+          "activity": {}
+        }
+      },
+      "shortcut": {
+        "description": "opens a shortcut, as tapping it in the popup does",
+        "x-arguments": "`shortcutId`",
+        "properties": {
+          "shortcutId": {}
+        },
+        "required": [
+          "shortcutId"
+        ]
+      },
+      "widgets": {
+        "description": "the app's widget providers (sizes, spans, resize mode, configure, preview) and the widgets placed",
+        "x-arguments": "",
+        "properties": {}
+      },
+      "widget": {
+        "description": "places, removes, resizes and updates the app's widgets on the home screen; `pin` answers a `requestPinAppWidget` (`\"answer\":\"accept\"` / `\"reject\"`)",
+        "x-arguments": "`action` (`add` / `remove` / `resize` / `update` / `reconfigure` / `pin`), `provider`, `widgetId`, `cellX`? `cellY`? `spanX`? `spanY`?, `configure`?, `answer`?",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "remove",
+              "resize",
+              "update",
+              "reconfigure",
+              "pin"
+            ]
+          },
+          "provider": {},
+          "widgetId": {},
+          "cellX": {},
+          "configure": {},
+          "answer": {}
+        }
+      },
+      "picker": {
+        "description": "the widget picker",
+        "x-arguments": "`action`? (`open` / `close`)",
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "close"
+            ]
+          }
+        }
+      },
+      "restart": {
+        "description": "the app again in a fresh simulator JVM, its data kept; see [Restart and update](#restart-and-update)",
+        "x-arguments": "`keepData`? (true), `settle`? (true)",
+        "properties": {
+          "keepData": {
+            "default": true
+          },
+          "settle": {
+            "default": true
+          }
+        }
+      },
+      "update": {
+        "description": "another APK (a rebuild) in a fresh simulator JVM, as `adb install -r`",
+        "x-arguments": "`apk`, `keepData`? (true), `settle`? (true)",
+        "properties": {
+          "apk": {},
+          "keepData": {
+            "default": true
+          },
+          "settle": {
+            "default": true
+          }
+        },
+        "required": [
+          "apk"
+        ]
+      },
+      "reload": {
+        "description": "with `--project`: compiles the edit and restarts the app on the changed classes; see [Live reload](#live-reload)",
+        "x-arguments": "`full`?, `keepData`? (true), `settle`? (true)",
+        "properties": {
+          "full": {},
+          "keepData": {
+            "default": true
+          },
+          "settle": {
+            "default": true
+          }
+        }
+      },
+      "restore": {
+        "description": "the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials))",
+        "x-arguments": "`from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true)",
+        "properties": {
+          "from": {
+            "description": "a `backup` set"
+          },
+          "transport": {
+            "description": "`cloud`"
+          },
+          "settle": {
+            "default": true
+          }
+        }
+      },
+      "snapshotData": {
+        "description": "copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does",
+        "x-arguments": "`to`",
+        "properties": {
+          "to": {}
+        },
+        "required": [
+          "to"
+        ]
+      },
+      "quit": {
+        "description": "exits",
+        "x-arguments": "",
+        "properties": {}
+      }
+    }
+  }
+}

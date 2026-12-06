@@ -30,6 +30,8 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
+from .commands import Commands
+
 if TYPE_CHECKING:
     from .browser import Browser
 
@@ -160,6 +162,7 @@ class Simulator:
     def _start_threads(self) -> None:
         self._lock = threading.Lock()
         self._next_id = 0
+        self._commands: Commands | None = None
         self._pending: dict[int, queue.Queue] = {}
         self._events: list[Event] = []
         self._cond = threading.Condition()
@@ -254,6 +257,14 @@ class Simulator:
         return path
 
     # -- commands ----------------------------------------------------------------------------------
+
+    @property
+    def commands(self) -> "Commands":
+        """Every command as a method, generated from the control channel's schema
+        (`commands.py`): `sim.commands.node_at(x=10, y=20)`."""
+        if self._commands is None:
+            self._commands = Commands(self)
+        return self._commands
 
     def cmd(self, _command: str, *, timeout: float = 120, check: bool = True, **args: Any) -> Any:
         """Sends `{"cmd": _command, **args}` and returns its `result` (the whole reply when

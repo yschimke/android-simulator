@@ -822,6 +822,12 @@ UI](#wear-system-ui)).
 Commands run in order. Those that change the UI answer after `settleMs` of simulated time (default
 250), so a `tap` followed by a `screenshot` sees the result; any command takes `settleMs`.
 
+Each command's arguments are in a JSON Schema,
+[`docs/schema/android-simulator-control.schema.json`](schema/android-simulator-control.schema.json),
+which this table and the Python client's `sim.commands` methods are generated from
+([`scripts/control_protocol.py`](../scripts/control_protocol.py)).
+
+<!-- control-protocol: generated from docs/schema/android-simulator-control.schema.json by scripts/control_protocol.py; edit the schema -->
 | Command | Arguments | Does |
 | --- | --- | --- |
 | `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
@@ -933,6 +939,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
 | `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `quit` | | exits |
+<!-- control-protocol: end -->
 
 ### Runtime permissions
 
