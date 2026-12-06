@@ -992,6 +992,42 @@ class ServeSimulatorRoutesTest {
   }
 
   @Test
+  fun `an embed's page lists the startup screens its visitor may load`() {
+    start()
+    registerPair("""{"embed":{"enabled":true,"origins":["https://docs.example.com"]}}""")
+    val frame =
+      SimulatorSessions.Frame(
+        device = SimulatorDevice.PHONE,
+        seq = 1,
+        pngBase64 = java.util.Base64.getEncoder().encodeToString(SimulatorFixtures.PNG),
+        widthPx = 1,
+        heightPx = 1,
+        digest = "d",
+        takenAtMillis = 1,
+      )
+    val shots = simulator!!.startupShots!!
+    shots.store("demo", null, frame)
+    shots.store("demo", null, frame, SimulatorDeviceProfile.of("tablet")!!)
+    // A token embed's visitor, not signed in here, could not load them: the page lists none.
+    response("/simulator/embed/demo").use {
+      assertContains(it.body.string(), "\"startupShots\":{}")
+    }
+    assertEquals(404, call("/simulator/demo/startup/tablet.png").first)
+
+    // Anyone may start an anonymous embed, so anyone may see how it starts.
+    registerPair(
+      """{"embed":{"enabled":true,"anonymous":true,"origins":["https://docs.example.com"]}}""",
+    )
+    response("/simulator/embed/demo").use {
+      val body = it.body.string()
+      assertContains(body, "\"tablet\":")
+      assertContains(body, "\"phone\":")
+    }
+    assertEquals(200, call("/simulator/demo/startup/tablet.png").first)
+    assertEquals(200, call("/simulator/demo/startup/phone.png").first)
+  }
+
+  @Test
   fun `the socket streams stages, the lane and frames for both paired devices`() {
     start()
     registerPair()
