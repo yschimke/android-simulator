@@ -177,8 +177,10 @@ class EmulatorAudioTest {
     )
     val micOpens = AtomicInteger(0)
     val micClosed = AtomicBoolean(false)
+    var capturedOnSamples: ((ByteArray) -> Unit)? = null
     val fakeMic = HostMicrophone { onSamples, _ ->
       micOpens.incrementAndGet()
+      capturedOnSamples = onSamples
       onSamples(pcm16(1234, 5678))
       AutoCloseable { micClosed.set(true) }
     }
@@ -245,7 +247,8 @@ class EmulatorAudioTest {
       // 2 stereo frames @ 48 kHz -> 1 mono frame @ 24 kHz = 2 bytes.
       assertEquals(2, first.audio.size())
 
-      // 2. injectAudio converts stereo S16 packets to mono PCM16 and sends to VirtualMicrophone.
+      // 2. injectAudio converts stereo S16 packets to mono PCM16, drains duration, then ends live.
+      val injectStartMs = System.currentTimeMillis()
       val injectDone = CountDownLatch(1)
       val injectStream =
         asyncStub.injectAudio(
@@ -257,6 +260,8 @@ class EmulatorAudioTest {
             override fun onCompleted() = injectDone.countDown()
           },
         )
+      // 1600 stereo frames @ 16 kHz = 100 ms of audio.
+      val hundredMsStereo = ShortArray(1600 * 2) { 1000 }
       injectStream.onNext(
         AudioPacket.newBuilder()
           .setFormat(
@@ -265,17 +270,23 @@ class EmulatorAudioTest {
               .setChannels(AudioFormat.Channels.Stereo)
               .setFormat(AudioFormat.SampleFormat.AUD_FMT_S16),
           )
-          .setAudio(ByteString.copyFrom(pcm16(1000, 3000)))
+          .setAudio(ByteString.copyFrom(pcm16(*hundredMsStereo)))
           .build(),
       )
       injectStream.onCompleted()
       assertTrue(injectDone.await(5, TimeUnit.SECONDS))
+      assertTrue(
+        System.currentTimeMillis() - injectStartMs >= 80L,
+        "expected injectAudio to wait for queued samples to drain before ending live feed",
+      )
 
-      // 3. setMicrophoneState(true) opens HostMicrophone and streams samples; false closes it.
+      // 3. setMicrophoneState(true) opens HostMicrophone and streams samples; false closes it and
+      // drops any stale buffered callback chunks arriving after stop.
       stub.setMicrophoneState(MicrophoneState.newBuilder().setRealAudioEnabled(true).build())
       assertEquals(1, micOpens.get())
       stub.setMicrophoneState(MicrophoneState.newBuilder().setRealAudioEnabled(false).build())
       assertTrue(micClosed.get())
+      capturedOnSamples?.invoke(pcm16(9999, 8888))
 
       val logged =
         logFile
@@ -291,20 +302,20 @@ class EmulatorAudioTest {
         },
         "expected injectAudio microphone sample command",
       )
-      assertTrue(
-        logged.any {
+      assertEquals(
+        1,
+        logged.count {
           it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" &&
             it["rate"]?.jsonPrimitive?.intOrNull == 48_000 &&
             it["samples"]?.jsonObject?.get("base64")?.jsonPrimitive?.contentOrNull?.isNotEmpty() ==
               true
         },
-        "expected HostMicrophone sample command",
+        "expected exactly one HostMicrophone sample command (stale post-stop chunk dropped)",
       )
+      val micEvents = logged.filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" }
+      assertEquals(false, micEvents.last()["live"]?.jsonPrimitive?.booleanOrNull)
       assertTrue(
-        logged.count {
-          it["cmd"]?.jsonPrimitive?.contentOrNull == "microphone" &&
-            it["live"]?.jsonPrimitive?.booleanOrNull == false
-        } >= 2,
+        micEvents.count { it["live"]?.jsonPrimitive?.booleanOrNull == false } >= 2,
         "expected live=false after injectAudio and setMicrophoneState(false)",
       )
     } finally {

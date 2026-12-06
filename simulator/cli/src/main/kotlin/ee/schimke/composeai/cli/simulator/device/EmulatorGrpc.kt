@@ -111,6 +111,7 @@ internal class EmulatorGrpc(
   private val physicalOverrides = ConcurrentHashMap<PhysicalModelValue.PhysicalType, List<Float>>()
   private val secondaryBrightness = ConcurrentHashMap<BrightnessValue.LightType, Int>()
   private val micLock = Any()
+  private val micDeliveryLock = Any()
   private var activeHostMic: AutoCloseable? = null
   private var hostMicGeneration = 0
 
@@ -1016,6 +1017,7 @@ internal class EmulatorGrpc(
     override fun injectAudio(response: StreamObserver<Empty>): StreamObserver<AudioPacket> =
       object : StreamObserver<AudioPacket> {
         private var injectedAny = false
+        private var queuedUntilNanos = 0L
 
         override fun onNext(value: AudioPacket) {
           val raw = value.audio.toByteArray()
@@ -1028,7 +1030,16 @@ internal class EmulatorGrpc(
           val pcm16Mono = EmulatorAudio.formatToPcm16Mono(raw, channels, fmt.format)
           if (pcm16Mono.isEmpty()) return
           injectedAny = true
-          runCatching { sendMicrophoneSamples(pcm16Mono, rate) }
+          runCatching {
+            sendMicrophoneSamples(pcm16Mono, rate)
+            val frames = pcm16Mono.size / 2
+            val durationNanos = frames.toLong() * 1_000_000_000L / rate.toLong()
+            val now = System.nanoTime()
+            queuedUntilNanos =
+              (maxOf(queuedUntilNanos, now) + durationNanos).coerceAtMost(
+                now + MAX_MIC_DRAIN_NANOS,
+              )
+          }
             .onFailure { device.log("gRPC injectAudio: ${it.message}") }
         }
 
@@ -1037,7 +1048,10 @@ internal class EmulatorGrpc(
         }
 
         override fun onCompleted() {
-          if (injectedAny) endLiveMicrophone()
+          if (injectedAny) {
+            drainUntil(queuedUntilNanos)
+            endLiveMicrophone()
+          }
           response.onNext(Empty.getDefaultInstance())
           response.onCompleted()
         }
@@ -1528,8 +1542,12 @@ internal class EmulatorGrpc(
       try {
         hostMicrophone.open(
           onSamples = { pcm ->
-            runCatching { sendMicrophoneSamples(pcm, FfmpegMicrophone.RATE) }
-              .onFailure { device.log("gRPC host mic: ${it.message}") }
+            synchronized(micDeliveryLock) {
+              val active = synchronized(micLock) { hostMicGeneration == generation }
+              if (!active) return@synchronized
+              runCatching { sendMicrophoneSamples(pcm, FfmpegMicrophone.RATE) }
+                .onFailure { device.log("gRPC host mic: ${it.message}") }
+            }
           },
           onEnd = { why ->
             val wasCurrent =
@@ -1543,7 +1561,9 @@ internal class EmulatorGrpc(
               }
             if (wasCurrent && why != null) {
               device.log("gRPC host mic stopped: $why")
-              endLiveMicrophone()
+              synchronized(micDeliveryLock) {
+                if (synchronized(micLock) { activeHostMic == null }) endLiveMicrophone()
+              }
             }
           },
         )
@@ -1573,7 +1593,24 @@ internal class EmulatorGrpc(
       }
     if (was != null) {
       runCatching { was.close() }
-      if (notifySimulator) endLiveMicrophone()
+      if (notifySimulator) {
+        synchronized(micDeliveryLock) {
+          if (synchronized(micLock) { activeHostMic == null }) endLiveMicrophone()
+        }
+      }
+    }
+  }
+
+  private fun drainUntil(deadlineNanos: Long) {
+    while (!device.exit.isDone) {
+      val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+      if (remainingMs <= 0L) return
+      try {
+        Thread.sleep(minOf(remainingMs, 50L))
+      } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        return
+      }
     }
   }
 
@@ -1617,6 +1654,7 @@ internal class EmulatorGrpc(
     private const val FRAME_INTERVAL_MS = 66L
     private const val AUDIO_POLL_ACTIVE_MS = 10L
     private const val AUDIO_POLL_IDLE_MS = 25L
+    private const val MAX_MIC_DRAIN_NANOS = 10_000_000_000L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
 
