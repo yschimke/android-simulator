@@ -67,8 +67,18 @@ internal class AdbDeviceServer(
     private val input = DataInputStream(socket.getInputStream().buffered())
     private val output = BufferedOutputStream(socket.getOutputStream())
     private val streams = ConcurrentHashMap<Int, AdbStream>()
+    private val onCloseCallbacks = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     private val nextId = AtomicInteger(1)
     @Volatile private var maxPayload = 4096
+    @Volatile private var closed = false
+
+    fun onClose(callback: () -> Unit): AutoCloseable {
+      onCloseCallbacks += callback
+      if (closed && onCloseCallbacks.remove(callback)) {
+        runCatching { callback() }
+      }
+      return AutoCloseable { onCloseCallbacks.remove(callback) }
+    }
 
     fun send(message: Message) = synchronized(output) { AdbWire.write(output, message) }
 
@@ -107,7 +117,11 @@ internal class AdbDeviceServer(
           }
         }
       } finally {
+        closed = true
         streams.values.forEach { it.closedByHost() }
+        val callbacks = onCloseCallbacks.toList()
+        onCloseCallbacks.clear()
+        callbacks.forEach { runCatching { it() } }
       }
     }
 

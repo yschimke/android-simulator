@@ -147,7 +147,7 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
       command == "list-forward" -> {
         val body =
           reverseForwards.values.joinToString("") { "${it.hostPrefix} ${it.remote} ${it.local}\n" }
-        stream.write("OKAY" + String.format("%04x", body.length) + body)
+        stream.write(String.format("%04x", body.length) + body)
       }
       command.startsWith("killforward:") -> {
         val remote = command.removePrefix("killforward:")
@@ -174,8 +174,14 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     private val connection: AdbDeviceServer.Connection,
   ) : AutoCloseable {
     val hostPrefix: String = "host-1"
+    private var disconnectHook: AutoCloseable? = null
 
     fun start() {
+      disconnectHook = connection.onClose {
+        if (reverseForwards.remove(remote, this)) {
+          close()
+        }
+      }
       Thread(
           {
             while (!server.isClosed) {
@@ -215,6 +221,8 @@ internal class DeviceServices(private val device: VirtualDevice) : AutoCloseable
     }
 
     override fun close() {
+      disconnectHook?.let { runCatching { it.close() } }
+      disconnectHook = null
       runCatching { server.close() }
     }
   }

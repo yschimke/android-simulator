@@ -168,10 +168,12 @@ class AdbPortForwardTest {
           openAndReadAll(input, output, 2, "reverse:forward:norebind:tcp:$assignedPort;tcp:9091")
         assertTrue(norebindReply.startsWith("FAIL"), norebindReply)
 
-        // 3. list-forward reports the active listener.
+        // 3. list-forward reports the active listener (raw 4-hex-digit length + body, no OKAY).
         val listReply = openAndReadAll(input, output, 3, "reverse:list-forward")
-        assertTrue(listReply.startsWith("OKAY"), listReply)
-        assertTrue("tcp:$assignedPort tcp:9090" in listReply, listReply)
+        val listLen = listReply.substring(0, 4).toInt(16)
+        val listBody = listReply.substring(4)
+        assertEquals(listLen, listBody.toByteArray().size)
+        assertTrue("tcp:$assignedPort tcp:9090" in listBody, listReply)
 
         // 4. Connecting to the reversed device port triggers device-initiated OPEN("tcp:9090").
         val clientReply = AtomicReference<String>()
@@ -232,7 +234,42 @@ class AdbPortForwardTest {
 
         // 6. killforward-all clears all listeners.
         assertEquals("OKAY", openAndReadAll(input, output, 6, "reverse:killforward-all"))
-        assertEquals("OKAY0000", openAndReadAll(input, output, 7, "reverse:list-forward"))
+        assertEquals("0000", openAndReadAll(input, output, 7, "reverse:list-forward"))
+      }
+    }
+
+  @Test
+  fun `reverse listeners close and unregister when their ADB transport disconnects`() =
+    withDeviceServer { server, _ ->
+      val assignedPort: Int
+      Socket(InetAddress.getLoopbackAddress(), server.port).use { first ->
+        val input = DataInputStream(first.getInputStream().buffered())
+        val output = BufferedOutputStream(first.getOutputStream())
+        handshake(input, output)
+        val dynReply = openAndReadAll(input, output, 1, "reverse:forward:tcp:0;tcp:9090")
+        assertTrue(dynReply.startsWith("OKAY"), dynReply)
+        val len = dynReply.substring(4, 8).toInt(16)
+        assignedPort = dynReply.substring(8, 8 + len).toInt()
+      }
+
+      // After the first connection drops, a second connection should see no stale listener
+      // and be able to rebind the same port with norebind.
+      val deadline = System.currentTimeMillis() + 3_000
+      Socket(InetAddress.getLoopbackAddress(), server.port).use { second ->
+        val input = DataInputStream(second.getInputStream().buffered())
+        val output = BufferedOutputStream(second.getOutputStream())
+        handshake(input, output)
+        var listReply = ""
+        var id = 1
+        while (System.currentTimeMillis() < deadline) {
+          listReply = openAndReadAll(input, output, id++, "reverse:list-forward")
+          if (listReply == "0000") break
+          Thread.sleep(25)
+        }
+        assertEquals("0000", listReply)
+        val rebind =
+          openAndReadAll(input, output, id, "reverse:forward:norebind:tcp:$assignedPort;tcp:9092")
+        assertTrue(rebind.startsWith("OKAY"), rebind)
       }
     }
 }
