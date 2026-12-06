@@ -92,6 +92,16 @@ class DisplayListRcTest {
   }
 
   @Test
+  fun textScaledToNothingDrawsNothing() {
+    val rc = DisplayListRc { null }
+    fun document(ops: String) =
+      rc.document(frame("""{"format":"displaylist/1","width":50,"height":50,"ops":[$ops]}"""))
+    val rect = """["rect",0,0,10,10,{"c":-16777216}]"""
+    val text = """["text","Hi",5,20,{"c":-16777216,"size":12,"scaleX":0}]"""
+    assertTrue(document(rect).contentEquals(document("$text,$rect")))
+  }
+
+  @Test
   fun aMatrixIsTheDifferenceFromTheCurrentOne() {
     val m = Affine(0.5, 0.866, -0.866, 0.5, 10.0, 20.0)
     val back = m.inverse()!! * m

@@ -310,10 +310,12 @@ class DisplayListRc(private val images: (String) -> RcImage?) {
       val skewX = paint.num("skewX")
       val transformed = scaleX != null || skewX != null
       if (transformed) {
+        val target =
+          matrix * Affine(scaleX ?: 1.0, 0.0, skewX ?: 0.0, 1.0, x.toDouble(), y.toDouble())
+        // A text scale of 0 collapses it, as a singular matrix does: nothing to draw.
+        if (target.inverse() == null) return
         save()
-        setMatrix(
-          matrix * Affine(scaleX ?: 1.0, 0.0, skewX ?: 0.0, 1.0, x.toDouble(), y.toDouble()),
-        )
+        setMatrix(target)
         x = 0f
         y = 0f
       }
