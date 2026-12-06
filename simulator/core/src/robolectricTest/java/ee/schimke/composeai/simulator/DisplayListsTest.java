@@ -322,6 +322,69 @@ public class DisplayListsTest {
     }
   }
 
+  /**
+   * A layer whose paint has a color filter is drawn as pixels, the whole layer through its paint,
+   * with what is drawn before and after it still ops.
+   */
+  @Test
+  public void aFilteredLayerIsItsContentThroughItsPaint() throws Exception {
+    android.graphics.ColorMatrix gray = new android.graphics.ColorMatrix();
+    gray.setSaturation(0);
+    Paint layer = new Paint();
+    layer.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));
+    Paint red = new Paint();
+    red.setColor(0xffc62828);
+    Paint blue = new Paint();
+    blue.setColor(0xff1565c0);
+    Bitmap board = checkerboard();
+    DisplayListCanvas[] recorded = new DisplayListCanvas[1];
+    int differing =
+        roundTrip(
+            120,
+            120,
+            canvas -> {
+              if (canvas instanceof DisplayListCanvas) recorded[0] = (DisplayListCanvas) canvas;
+              canvas.drawColor(Color.WHITE);
+              canvas.save();
+              canvas.translate(10, 10);
+              canvas.saveLayer(0, 0, 80, 80, layer);
+              canvas.drawRect(0, 0, 60, 60, red);
+              canvas.save();
+              canvas.translate(20, 20);
+              canvas.drawBitmap(board, 0, 0, null);
+              canvas.restore();
+              canvas.restore();
+              canvas.drawRect(70, 70, 100, 100, blue);
+              canvas.restore();
+            });
+    assertTrue("" + differing, differing < 20);
+    Set<String> names = names(recorded[0].ops());
+    assertTrue(names.toString(), names.contains("raster") && !names.contains("saveLayer"));
+    JSONArray ops = recorded[0].ops();
+    assertEquals("restore", ops.getJSONArray(ops.length() - 1).getString(0));
+    assertEquals("rect", ops.getJSONArray(ops.length() - 2).getString(0));
+  }
+
+  /** A draw that is pixels is drawn at the canvas's density, as it is drawn directly. */
+  @Test
+  public void aRasterIsDrawnAtTheCanvasesDensity() throws Exception {
+    Bitmap mask = Bitmap.createBitmap(20, 20, Bitmap.Config.ALPHA_8);
+    mask.setDensity(160);
+    mask.eraseColor(Color.BLACK);
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    int differing =
+        roundTrip(
+            60,
+            60,
+            canvas -> {
+              canvas.setDensity(320);
+              canvas.drawColor(Color.WHITE);
+              canvas.drawBitmap(mask, 5, 5, paint);
+            });
+    assertTrue("" + differing, differing < 10);
+  }
+
   /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
   @Test
   @Config(sdk = 33)

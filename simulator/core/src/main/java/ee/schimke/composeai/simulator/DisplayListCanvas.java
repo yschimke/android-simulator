@@ -176,12 +176,92 @@ public final class DisplayListCanvas extends Canvas {
   }
 
   private int layer(RectF bounds, Paint paint, java.util.function.IntSupplier save) {
+    if (nested == 0 && filters(paint)) {
+      // Recorded as usual until its restore, then drawn as one raster through its paint.
+      syncMatrix();
+      recordedStack.push(copy(recorded));
+      FilteredLayer layer =
+          new FilteredLayer(
+              ops.length(), copy(recorded), bounds == null ? null : new RectF(bounds), new Paint(paint));
+      int count = nest(save);
+      layer.level = getSaveCount();
+      filtered.push(layer);
+      return count;
+    }
     return layerAlpha(bounds, paint == null ? 255 : paint.getAlpha(), save);
   }
 
+  /** Whether [paint] does more to a layer than its alpha: a color filter or a blend mode. */
+  private static boolean filters(Paint paint) {
+    if (paint == null) return false;
+    if (paint.getColorFilter() != null || paint.getXfermode() != null) return true;
+    BlendMode mode = paint.getBlendMode();
+    return mode != null && mode != BlendMode.SRC_OVER;
+  }
+
+  /** A layer whose paint the format cannot carry, open since op [start]. */
+  private static final class FilteredLayer {
+    final int start;
+    final float[] matrix;
+    final RectF bounds;
+    final Paint paint;
+    int level;
+
+    FilteredLayer(int start, float[] matrix, RectF bounds, Paint paint) {
+      this.start = start;
+      this.matrix = matrix;
+      this.bounds = bounds;
+      this.paint = paint;
+    }
+  }
+
+  private final java.util.ArrayDeque<FilteredLayer> filtered = new java.util.ArrayDeque<>();
+
+  /** The bitmaps drawn while a filtered layer is open, by id, to draw it from its ops. */
+  private final java.util.Map<String, Bitmap> layerImages = new java.util.HashMap<>();
+
   /**
-   * A layer: what is drawn until its restore, composited with [alpha]. Its paint's other effects
-   * (a color filter, a blend mode) are not recorded.
+   * Replaces [layer]'s ops, now restored, with one raster: the ops drawn again into a layer with
+   * its paint, under the matrix and clips it was made with.
+   */
+  private void finish(FilteredLayer layer) {
+    JSONArray content = new JSONArray();
+    float[] start = layer.matrix == null ? IDENTITY : layer.matrix;
+    content.put(
+        new JSONArray()
+            .put("matrix")
+            .put(DisplayLists.number(start[Matrix.MSCALE_X]))
+            .put(DisplayLists.number(start[Matrix.MSKEW_Y]))
+            .put(DisplayLists.number(start[Matrix.MSKEW_X]))
+            .put(DisplayLists.number(start[Matrix.MSCALE_Y]))
+            .put(DisplayLists.number(start[Matrix.MTRANS_X]))
+            .put(DisplayLists.number(start[Matrix.MTRANS_Y])));
+    for (int i = layer.start; i < ops.length(); i++) content.put(ops.opt(i));
+    while (ops.length() > layer.start) ops.remove(ops.length() - 1);
+    java.util.Map<String, Bitmap> images = new java.util.HashMap<>(layerImages);
+    if (filtered.isEmpty()) layerImages.clear();
+    Matrix local = getMatrix();
+    raster(
+        c -> {
+          // [c] draws in local space; the content's matrices are the device's, so under [c]'s own
+          // offset alone.
+          c.saveLayer(layer.bounds, layer.paint);
+          Matrix offset = new Matrix(c.getMatrix());
+          Matrix inverse = new Matrix();
+          if (local.invert(inverse)) offset.preConcat(inverse);
+          c.setMatrix(offset);
+          try {
+            DisplayLists.replay(new JSONObject().put("ops", content), c, images);
+          } catch (org.json.JSONException e) {
+            throw new IllegalStateException(e);
+          }
+          c.restore();
+        });
+  }
+
+  /**
+   * A layer: what is drawn until its restore, composited with [alpha]. A layer whose paint does
+   * more ({@link #filters}) is drawn as pixels instead.
    */
   private int layerAlpha(RectF bounds, int alpha, java.util.function.IntSupplier save) {
     if (nested == 0) {
@@ -194,9 +274,11 @@ public final class DisplayListCanvas extends Canvas {
 
   @Override
   public void restore() {
+    boolean closes =
+        nested == 0 && !filtered.isEmpty() && filtered.peek().level == getSaveCount();
     if (nested == 0 && getSaveCount() > 1) {
       recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
-      op("restore");
+      if (!closes) op("restore");
     }
     nest(
         () -> {
@@ -204,10 +286,16 @@ public final class DisplayListCanvas extends Canvas {
           return 0;
         });
     restored();
+    if (closes) finish(filtered.pop());
   }
 
   @Override
   public void restoreToCount(int saveCount) {
+    if (nested == 0 && saveCount >= 1 && !filtered.isEmpty()) {
+      // A restore at a time, so each filtered layer is drawn at its own.
+      while (getSaveCount() > saveCount) restore();
+      return;
+    }
     if (nested == 0) {
       for (int i = getSaveCount(); i > Math.max(saveCount, 1); i--) {
         recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
@@ -860,7 +948,7 @@ public final class DisplayListCanvas extends Canvas {
         () ->
             op(
                 "image",
-                images.id(bitmap),
+                imageId(bitmap),
                 src == null ? JSONObject.NULL : rect(new RectF(src)),
                 rect(dst),
                 p),
@@ -886,6 +974,13 @@ public final class DisplayListCanvas extends Canvas {
       drawn--;
       raster(c -> c.drawColor(color), null);
     }
+  }
+
+  /** [bitmap]'s image id, the bitmap kept while a filtered layer may draw it again. */
+  private int imageId(Bitmap bitmap) {
+    int id = images.id(bitmap);
+    if (!filtered.isEmpty()) layerImages.put(String.valueOf(id), bitmap);
+    return id;
   }
 
   /** A shape drawn with [paint]: as an op the frontend draws, or as pixels it cannot. */
@@ -938,6 +1033,8 @@ public final class DisplayListCanvas extends Canvas {
     if (!bounds.intersect(0, 0, width, height)) return;
     Bitmap pixelsBitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
     Canvas canvas = new Canvas(pixelsBitmap);
+    // Bitmaps drawn into it scale against the density this canvas has.
+    canvas.setDensity(getDensity());
     canvas.translate(-bounds.left, -bounds.top);
     for (UnwalkableClip clip : unwalkable) {
       if (clip.out()) {

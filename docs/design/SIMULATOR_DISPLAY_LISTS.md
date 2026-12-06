@@ -74,8 +74,9 @@ of them were `rasters`.
 
 - **Text** uses the frontend's fonts. Next, send the typeface (or glyph runs with positions) for
   exact text.
-- **`saveLayer`** records only alpha. A layer's paint with a color filter or blend mode becomes a
-  raster.
+- **`saveLayer`** records only alpha. A layer whose paint has a color filter or blend mode is one
+  raster at its restore: its content drawn again through its paint. A blend mode then composites
+  `srcOver`, as below.
 - **Blend modes.** A draw with a blend mode other than `srcOver` becomes a raster of that draw
   alone, composited `srcOver`. So a mode that depends on the destination (`clear`, `srcIn`,
   `dstOut`, …) loses its effect on what was drawn before it. Next: carry the blend mode in the op
