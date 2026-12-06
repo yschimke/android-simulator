@@ -121,6 +121,7 @@ internal class EmulatorGrpc(
       PhysicalModelValue.PhysicalType,
       CopyOnWriteArraySet<ServerCallStreamObserver<PhysicalModelValue>>,
     >()
+  private val streamStateLock = Any()
   private val physicalOverrides = ConcurrentHashMap<PhysicalModelValue.PhysicalType, List<Float>>()
   private val secondaryBrightness = ConcurrentHashMap<BrightnessValue.LightType, Int>()
   private val micLock = Any()
@@ -175,14 +176,39 @@ internal class EmulatorGrpc(
   /** Called when an external transport (e.g. `adb emu fold`) changes the device's posture. */
   fun notifyPosture(postureName: String) {
     val value = postureValueOf(postureName)
-    currentPosture = value
-    broadcastNotification(
-      Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
-    )
-    broadcastPhysicalModel(
-      PhysicalModelValue.PhysicalType.POSTURE,
-      listOf(value.number.toFloat()),
-    )
+    synchronized(streamStateLock) {
+      currentPosture = value
+      broadcastNotification(
+        Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
+      )
+      broadcastPhysicalModel(
+        PhysicalModelValue.PhysicalType.POSTURE,
+        listOf(value.number.toFloat()),
+      )
+      defaultHingeAngleFor(value)?.let { broadcastHingeAngle(it) }
+    }
+  }
+
+  private fun defaultHingeAngleFor(posture: Posture.PostureValue): Float? =
+    when (posture) {
+      Posture.PostureValue.POSTURE_CLOSED,
+      Posture.PostureValue.POSTURE_FLIPPED,
+      Posture.PostureValue.POSTURE_TENT -> 0f
+      Posture.PostureValue.POSTURE_HALF_OPENED -> 90f
+      Posture.PostureValue.POSTURE_OPENED -> 180f
+      else -> null
+    }
+
+  private fun broadcastHingeAngle(angle: Float) {
+    val values = listOf(angle)
+    broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HINGE_ANGLE0, values)
+    broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HINGE_ANGLE1, values)
+    broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HINGE_ANGLE2, values)
+  }
+
+  private fun logcatTimestampMs(stamp: String?): Long {
+    val parsed = stamp?.let { LogcatOptions.parseStamp(it) } ?: return System.currentTimeMillis()
+    return parsed.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
   }
 
   private fun broadcastNotification(notification: Notification) {
@@ -812,12 +838,14 @@ internal class EmulatorGrpc(
           sensorNameFor(request.target)
             ?: throw UnsupportedOperationException("sensor ${request.target}")
         val vals = request.value.dataList.map { JsonPrimitive(it.toDouble()) }
-        device
-          .simulator()
-          .request("sensor", "name" to JsonPrimitive(sensorName), "values" to JsonArray(vals))
         val floats = request.value.dataList.toList()
-        broadcastSensor(sensorName, floats)
-        broadcastPhysicalSensor(sensorName, floats)
+        synchronized(streamStateLock) {
+          device
+            .simulator()
+            .request("sensor", "name" to JsonPrimitive(sensorName), "values" to JsonArray(vals))
+          broadcastSensor(sensorName, floats)
+          broadcastPhysicalSensor(sensorName, floats)
+        }
         Empty.getDefaultInstance()
       }
 
@@ -834,13 +862,17 @@ internal class EmulatorGrpc(
       val done = CountDownLatch(1)
       observer.setOnCancelHandler { done.countDown() }
       val set = sensorSubscribers.computeIfAbsent(target) { CopyOnWriteArraySet() }
-      set += observer
       Thread(
           {
             try {
-              val initial = readSensor(target)
-              if (!observer.isCancelled) {
-                synchronized(observer) { observer.onNext(initial) }
+              synchronized(streamStateLock) {
+                if (!observer.isCancelled) {
+                  val initial = readSensor(target)
+                  if (!observer.isCancelled) {
+                    synchronized(observer) { observer.onNext(initial) }
+                    set += observer
+                  }
+                }
               }
               while (!observer.isCancelled && !device.exit.isDone) {
                 done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -929,90 +961,94 @@ internal class EmulatorGrpc(
       answer(response) {
         val data = request.value.dataList
         val value = data.firstOrNull() ?: 0f
-        when (request.target) {
-          PhysicalModelValue.PhysicalType.POSTURE -> {
-            val postureVal =
-              Posture.PostureValue.forNumber(Math.round(value))
-                ?: Posture.PostureValue.POSTURE_OPENED
-            applyPosture(postureVal)
-          }
-          PhysicalModelValue.PhysicalType.HINGE_ANGLE0,
-          PhysicalModelValue.PhysicalType.HINGE_ANGLE1,
-          PhysicalModelValue.PhysicalType.HINGE_ANGLE2 -> {
-            device
-              .simulator()
-              .request(
-                "fold",
-                "angle" to JsonPrimitive(value.toDouble()),
-                "durationMs" to JsonPrimitive(0),
-              )
-            val derived =
-              when {
-                value < 30f -> Posture.PostureValue.POSTURE_CLOSED
-                value < 150f -> Posture.PostureValue.POSTURE_HALF_OPENED
-                else -> Posture.PostureValue.POSTURE_OPENED
-              }
-            currentPosture = derived
-            broadcastNotification(
-              Notification.newBuilder().setPosture(Posture.newBuilder().setValue(derived)).build(),
-            )
-            broadcastPhysicalModel(request.target, listOf(value))
-            broadcastPhysicalModel(
-              PhysicalModelValue.PhysicalType.POSTURE,
-              listOf(derived.number.toFloat()),
-            )
-          }
-          PhysicalModelValue.PhysicalType.HEART_RATE -> {
-            device
-              .simulator()
-              .request(
-                "sensor",
-                "name" to JsonPrimitive("heart-rate"),
-                "values" to JsonArray(listOf(JsonPrimitive(value.toDouble()))),
-              )
-            runCatching {
-              device.simulator().request("health", "heartRate" to JsonPrimitive(value.toDouble()))
+        synchronized(streamStateLock) {
+          when (request.target) {
+            PhysicalModelValue.PhysicalType.POSTURE -> {
+              val postureVal =
+                Posture.PostureValue.forNumber(Math.round(value))
+                  ?: Posture.PostureValue.POSTURE_OPENED
+              applyPosture(postureVal)
             }
-            val floats = listOf(value)
-            broadcastSensor("heart-rate", floats)
-            broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HEART_RATE, floats)
-          }
-          PhysicalModelValue.PhysicalType.WRIST_TILT -> {
-            if (data.isEmpty() || value != 0f) {
-              val reply = device.simulator().request("tilt")
-              maybeNotifyDisplayPower(reply)
+            PhysicalModelValue.PhysicalType.HINGE_ANGLE0,
+            PhysicalModelValue.PhysicalType.HINGE_ANGLE1,
+            PhysicalModelValue.PhysicalType.HINGE_ANGLE2 -> {
+              device
+                .simulator()
+                .request(
+                  "fold",
+                  "angle" to JsonPrimitive(value.toDouble()),
+                  "durationMs" to JsonPrimitive(0),
+                )
+              val derived =
+                when {
+                  value < 30f -> Posture.PostureValue.POSTURE_CLOSED
+                  value < 150f -> Posture.PostureValue.POSTURE_HALF_OPENED
+                  else -> Posture.PostureValue.POSTURE_OPENED
+                }
+              currentPosture = derived
+              broadcastNotification(
+                Notification.newBuilder()
+                  .setPosture(Posture.newBuilder().setValue(derived))
+                  .build(),
+              )
+              broadcastHingeAngle(value)
+              broadcastPhysicalModel(
+                PhysicalModelValue.PhysicalType.POSTURE,
+                listOf(derived.number.toFloat()),
+              )
             }
-            broadcastPhysicalModel(PhysicalModelValue.PhysicalType.WRIST_TILT, data.toList())
-          }
-          // Studio's Rotate Left / Right: the device turned about z, in degrees counterclockwise,
-          // which is the display's `Surface.ROTATION_*` in quarter turns.
-          PhysicalModelValue.PhysicalType.ROTATION -> {
-            val z = data.getOrNull(2) ?: 0f
-            val quarters = Math.floorMod(Math.round(z / 90f), 4)
-            device.simulator().request("rotate", "value" to JsonPrimitive(quarters * 90))
-            val normalizedZ = if (quarters == 3) -90f else (quarters * 90).toFloat()
-            broadcastPhysicalModel(
-              PhysicalModelValue.PhysicalType.ROTATION,
-              listOf(0f, 0f, normalizedZ),
-            )
-          }
-          else -> {
-            val sensorName = physicalSensorNameFor(request.target)
-            if (sensorName != null) {
+            PhysicalModelValue.PhysicalType.HEART_RATE -> {
               device
                 .simulator()
                 .request(
                   "sensor",
-                  "name" to JsonPrimitive(sensorName),
-                  "values" to JsonArray(data.map { JsonPrimitive(it.toDouble()) }),
+                  "name" to JsonPrimitive("heart-rate"),
+                  "values" to JsonArray(listOf(JsonPrimitive(value.toDouble()))),
                 )
-              val floats = data.toList()
-              broadcastSensor(sensorName, floats)
-              broadcastPhysicalModel(request.target, floats)
-            } else {
-              val floats = data.toList()
-              physicalOverrides[request.target] = floats
-              broadcastPhysicalModel(request.target, floats)
+              runCatching {
+                device.simulator().request("health", "heartRate" to JsonPrimitive(value.toDouble()))
+              }
+              val floats = listOf(value)
+              broadcastSensor("heart-rate", floats)
+              broadcastPhysicalModel(PhysicalModelValue.PhysicalType.HEART_RATE, floats)
+            }
+            PhysicalModelValue.PhysicalType.WRIST_TILT -> {
+              if (data.isEmpty() || value != 0f) {
+                val reply = device.simulator().request("tilt")
+                maybeNotifyDisplayPower(reply)
+              }
+              broadcastPhysicalModel(PhysicalModelValue.PhysicalType.WRIST_TILT, data.toList())
+            }
+            // Studio's Rotate Left / Right: the device turned about z, in degrees counterclockwise,
+            // which is the display's `Surface.ROTATION_*` in quarter turns.
+            PhysicalModelValue.PhysicalType.ROTATION -> {
+              val z = data.getOrNull(2) ?: 0f
+              val quarters = Math.floorMod(Math.round(z / 90f), 4)
+              device.simulator().request("rotate", "value" to JsonPrimitive(quarters * 90))
+              val normalizedZ = if (quarters == 3) -90f else (quarters * 90).toFloat()
+              broadcastPhysicalModel(
+                PhysicalModelValue.PhysicalType.ROTATION,
+                listOf(0f, 0f, normalizedZ),
+              )
+            }
+            else -> {
+              val sensorName = physicalSensorNameFor(request.target)
+              if (sensorName != null) {
+                device
+                  .simulator()
+                  .request(
+                    "sensor",
+                    "name" to JsonPrimitive(sensorName),
+                    "values" to JsonArray(data.map { JsonPrimitive(it.toDouble()) }),
+                  )
+                val floats = data.toList()
+                broadcastSensor(sensorName, floats)
+                broadcastPhysicalModel(request.target, floats)
+              } else {
+                val floats = data.toList()
+                physicalOverrides[request.target] = floats
+                broadcastPhysicalModel(request.target, floats)
+              }
             }
           }
         }
@@ -1028,13 +1064,17 @@ internal class EmulatorGrpc(
       val done = CountDownLatch(1)
       observer.setOnCancelHandler { done.countDown() }
       val set = physicalSubscribers.computeIfAbsent(target) { CopyOnWriteArraySet() }
-      set += observer
       Thread(
           {
             try {
-              val initial = readPhysicalModel(target)
-              if (!observer.isCancelled) {
-                synchronized(observer) { observer.onNext(initial) }
+              synchronized(streamStateLock) {
+                if (!observer.isCancelled) {
+                  val initial = readPhysicalModel(target)
+                  if (!observer.isCancelled) {
+                    synchronized(observer) { observer.onNext(initial) }
+                    set += observer
+                  }
+                }
               }
               while (!observer.isCancelled && !device.exit.isDone) {
                 done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -1290,7 +1330,7 @@ internal class EmulatorGrpc(
             val pid = obj["pid"]?.jsonPrimitive?.intOrNull ?: 0
             builder.addEntries(
               ProtoLogcatEntry.newBuilder()
-                .setTimestamp(System.currentTimeMillis())
+                .setTimestamp(logcatTimestampMs(obj["time"]?.jsonPrimitive?.contentOrNull))
                 .setPid(pid)
                 .setTid(pid)
                 .setLevel(protoLogLevel(levelStr.firstOrNull() ?: 'I'))
@@ -1327,7 +1367,7 @@ internal class EmulatorGrpc(
               .setSort(LogMessage.LogType.Parsed)
               .addEntries(
                 ProtoLogcatEntry.newBuilder()
-                  .setTimestamp(System.currentTimeMillis())
+                  .setTimestamp(logcatTimestampMs(entry.time))
                   .setPid(entry.pid)
                   .setTid(entry.pid)
                   .setLevel(protoLogLevel(entry.level))
@@ -1418,31 +1458,43 @@ internal class EmulatorGrpc(
     }
 
     private fun applyPosture(value: Posture.PostureValue) {
-      when (value) {
-        Posture.PostureValue.POSTURE_CLOSED,
-        Posture.PostureValue.POSTURE_FLIPPED,
-        Posture.PostureValue.POSTURE_TENT ->
-          device
-            .simulator()
-            .request("fold", "value" to JsonPrimitive("close"), "durationMs" to JsonPrimitive(0))
-        Posture.PostureValue.POSTURE_HALF_OPENED ->
-          device
-            .simulator()
-            .request("fold", "value" to JsonPrimitive("half"), "durationMs" to JsonPrimitive(0))
-        Posture.PostureValue.POSTURE_OPENED ->
-          device
-            .simulator()
-            .request("fold", "value" to JsonPrimitive("open"), "durationMs" to JsonPrimitive(0))
-        else -> device.simulator().request("posture", "value" to JsonPrimitive("none"))
+      synchronized(streamStateLock) {
+        val reply =
+          when (value) {
+            Posture.PostureValue.POSTURE_CLOSED,
+            Posture.PostureValue.POSTURE_FLIPPED,
+            Posture.PostureValue.POSTURE_TENT ->
+              device
+                .simulator()
+                .request(
+                  "fold",
+                  "value" to JsonPrimitive("close"),
+                  "durationMs" to JsonPrimitive(0),
+                )
+            Posture.PostureValue.POSTURE_HALF_OPENED ->
+              device
+                .simulator()
+                .request("fold", "value" to JsonPrimitive("half"), "durationMs" to JsonPrimitive(0))
+            Posture.PostureValue.POSTURE_OPENED ->
+              device
+                .simulator()
+                .request("fold", "value" to JsonPrimitive("open"), "durationMs" to JsonPrimitive(0))
+            else -> device.simulator().request("posture", "value" to JsonPrimitive("none"))
+          }
+        currentPosture = value
+        broadcastNotification(
+          Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
+        )
+        broadcastPhysicalModel(
+          PhysicalModelValue.PhysicalType.POSTURE,
+          listOf(value.number.toFloat()),
+        )
+        val angle =
+          reply["angle"]?.jsonPrimitive?.doubleOrNull?.toFloat()
+            ?: (reply["hinge"] as? JsonObject)?.get("angle")?.jsonPrimitive?.doubleOrNull?.toFloat()
+            ?: defaultHingeAngleFor(value)
+        if (angle != null) broadcastHingeAngle(angle)
       }
-      currentPosture = value
-      broadcastNotification(
-        Notification.newBuilder().setPosture(Posture.newBuilder().setValue(value)).build(),
-      )
-      broadcastPhysicalModel(
-        PhysicalModelValue.PhysicalType.POSTURE,
-        listOf(value.number.toFloat()),
-      )
     }
 
     private fun touchpad(event: TouchpadEvent) {
