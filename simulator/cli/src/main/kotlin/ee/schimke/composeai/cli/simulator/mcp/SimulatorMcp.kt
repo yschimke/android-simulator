@@ -915,7 +915,7 @@ class SimulatorMcp(
     }
     return when (val reply = simulator.send(payload, readyTimeoutMs)) {
       is Reply.Ok -> {
-        simulator.forgetAppFunctionResults()
+        simulator.forgetAppFunctionResults(args.string("device"))
         // A new JVM, maybe a new APK: its functions are read again.
         val exposed = if (simulator.exposeAppFunctions) refreshAppFunctions(simulator) else null
         ok(
@@ -1165,6 +1165,10 @@ class SimulatorMcp(
           "${tool.name}: no result within ${commandTimeoutMs / 1000}s. The function has not " +
             "called back; its answer, if it comes, is an appFunction event (simulator_command).",
         )
+      } catch (e: IllegalStateException) {
+        // A CancellationException is one too: the caller's cancellation goes on.
+        if (e is CancellationException) throw e
+        error("${tool.name}: ${e.message}")
       } finally {
         simulator.forgetAppFunctionResult(device, requestId, tool.entry.functionId)
       }
@@ -1251,8 +1255,28 @@ class SimulatorMcp(
       } ?: "$own$suffix"
     }
 
-    /** A new JVM numbers its requests from 1 again. */
-    fun forgetAppFunctionResults() = appFunctionResults.clear()
+    /**
+     * [device]'s JVM was replaced (every device's, with none named): it numbers its requests from 1
+     * again, and a call waiting on the old one will never be answered, so it fails now. Other
+     * devices' calls keep waiting.
+     */
+    fun forgetAppFunctionResults(device: String?) {
+      val replaced = IllegalStateException("the app's simulator JVM was replaced while it ran")
+      synchronized(appFunctionResults) {
+        val gone =
+          appFunctionResults.entries.filter { (key, _) ->
+            val other = key.substringBefore('|')
+            device == null ||
+              other == device ||
+              other.startsWith("$device/") ||
+              device.startsWith("$other/")
+          }
+        for ((key, future) in gone) {
+          appFunctionResults.remove(key)
+          future.completeExceptionally(replaced)
+        }
+      }
+    }
 
     private fun onAppFunctionEvent(message: JsonObject) {
       val requestId = (message["requestId"] as? JsonPrimitive)?.contentOrNull ?: return

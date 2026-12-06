@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -224,6 +225,9 @@ class AppFunctionToolsTest {
           printf '{"id":%s,"ok":true,"result":%s}\n' "${'$'}id" '$describe' ;;
         *'"execute"'*'"device":"phone"'*)
           echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"requestId\":1,\"pending\":true}}" ;;
+        *'"cmd":"restart"'*)
+          echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{}}"
+          echo '{"event":"appFunction","device":"phone","requestId":1,"function":"com.example.notes.NoteFunctions#add","result":{"androidAppfunctionsReturnValue":1}}' ;;
         *'"execute"'*'"device":"watch"'*)
           echo "{\"id\":${'$'}id,\"ok\":true,\"result\":{\"requestId\":1,\"pending\":true}}"
           echo '{"event":"appFunction","device":"watch","requestId":1,"function":"com.example.notes.NoteFunctions#add","result":{"androidAppfunctionsReturnValue":2}}'
@@ -268,6 +272,44 @@ class AppFunctionToolsTest {
       val onWatch = mcp.handle(watch.name, JsonObject(emptyMap()))!!
       assertThat(onWatch.structuredContent!!["result"]!!.jsonPrimitive.int).isEqualTo(2)
       assertThat(onPhone.await().structuredContent!!["result"]!!.jsonPrimitive.int).isEqualTo(1)
+    }
+  }
+
+  @Test
+  fun `restarting one device leaves another device's pending call waiting`() {
+    val mcp =
+      SimulatorMcp(
+          start = { _, _ -> ProcessBuilder("bash", "-c", pairedFake()).start() },
+          readyTimeoutMs = 10_000,
+          commandTimeoutMs = 10_000,
+          bridgeFile = null,
+          initialScreenshotTimeoutMs = 0,
+          appFunctions = true,
+        )
+        .also { server = it }
+    mcp.call(SimulatorMcp.LAUNCH, buildJsonObject { put("apk", apk().path) })
+    val phone =
+      mcp.toolDefs().single {
+        it.name.endsWith("_add") &&
+          it.meta
+            ?.get(AppFunctionTools.META_KEY)
+            ?.jsonObject
+            ?.get("device")
+            ?.jsonPrimitive
+            ?.content == "phone"
+      }
+    runBlocking {
+      val onPhone = async(Dispatchers.IO) { mcp.handle(phone.name, JsonObject(emptyMap()))!! }
+      delay(500)
+      // The fake answers the phone's call as the watch's restart completes.
+      val restart =
+        withContext(Dispatchers.IO) {
+          mcp.handle(SimulatorMcp.RESTART, buildJsonObject { put("device", "watch") })!!
+        }
+      assertThat(restart.isError).isNull()
+      val result = onPhone.await()
+      assertThat(result.isError).isNull()
+      assertThat(result.structuredContent!!["result"]!!.jsonPrimitive.int).isEqualTo(1)
     }
   }
 

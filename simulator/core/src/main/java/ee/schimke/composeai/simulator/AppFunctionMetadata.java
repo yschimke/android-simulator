@@ -459,9 +459,16 @@ public final class AppFunctionMetadata {
       JSONArray values = schema.optJSONArray("enum");
       if (values != null) values.put(JSONObject.NULL);
     } else if (schema.has("oneOf")) {
+      // Once: a nullable reference to a nullable shared type would add a second null branch, and
+      // null would then match two branches, which oneOf rejects.
+      JSONArray variants = schema.optJSONArray("oneOf");
+      for (int i = 0; i < variants.length(); i++) {
+        JSONObject v = variants.optJSONObject(i);
+        if (v != null && "null".equals(v.opt("type"))) return;
+      }
       JSONObject none = new JSONObject();
       put(none, "type", "null");
-      schema.optJSONArray("oneOf").put(none);
+      variants.put(none);
     }
   }
 
