@@ -315,6 +315,12 @@ internal data class SimulatorAppSummaryV1(
   val downloadable: Boolean = false,
   /** The live pull request builds of it this caller may list, newest first: the version menu's. */
   val builds: List<SimulatorAppBuildV1> = emptyList(),
+  /**
+   * Its startup screens ([SimulatorStartupShots]), by name (a device's id for its default display,
+   * else a display's profile id), each when it was taken: what the viewer shows in a display's
+   * frame before it starts, at `/simulator/{appId}/startup/{name}.png`.
+   */
+  val startupShots: Map<String, Long> = emptyMap(),
 )
 
 /** A pull request build of an app, offered beside its releases; its page is [path]. */
@@ -808,7 +814,14 @@ internal fun Route.installSimulatorRoutes(
       HttpStatusCode.OK,
       SIM_JSON.encodeToString(
         kotlinx.serialization.builtins.ListSerializer(SimulatorAppSummaryV1.serializer()),
-        apps.map { app -> summary(app, operator, buildsOf(app, apps, builds)) },
+        apps.map { app ->
+          summary(
+            app,
+            operator,
+            buildsOf(app, apps, builds),
+            simulator.startupShots?.shots(app.appId).orEmpty(),
+          )
+        },
       ),
     )
   }
@@ -1515,19 +1528,30 @@ internal fun Route.installSimulatorRoutes(
     )
   }
 
-  // An app's startup screen on one device, for the index: only to whoever could start the app.
+  // Whether [call]'s caller may see [appId]'s startup screens: whoever could start it, from the
+  // index or from an embed anyone may start without a token.
+  suspend fun startupShotsVisible(call: ApplicationCall, appId: String): Boolean {
+    if (!enabled) return false
+    if (registry.get(appId)?.config?.embed?.let { it.enabled && it.anonymous } == true) return true
+    val operator = isOperator(call)
+    return startable(operator, signedIn = !operator && signedInActor(call) != null).any {
+      it.appId == appId
+    }
+  }
+
+  // An app's startup screen on one device, for the index and for the viewer before it starts: a
+  // device's id for its default display, or a display's profile id. Only to whoever could start
+  // the app.
   get("/simulator/{appId}/startup/{device}.png") {
     val appId = call.parameters["appId"].orEmpty()
-    val device = SimulatorDevice.of(call.parameters["device"])
-    val operator = isOperator(call)
-    val visible =
-      enabled &&
-        device != null &&
-        startable(operator, signedIn = !operator && signedInActor(call) != null).any {
-          it.appId == appId
-        }
+    val named = SimulatorStartupShots.named(call.parameters["device"].orEmpty())
+    val visible = named != null && startupShotsVisible(call, appId)
     val png =
-      if (visible) withContext(Dispatchers.IO) { simulator.startupShots?.png(appId, device!!) }
+      if (visible)
+        withContext(Dispatchers.IO) {
+          val (device, profile) = named!!
+          simulator.startupShots?.png(appId, device, profile)
+        }
       else null
     if (png == null) return@get call.respondText("not found", status = HttpStatusCode.NotFound)
     call.response.headers.append(HttpHeaders.CacheControl, "private, max-age=86400")
@@ -1579,6 +1603,11 @@ internal fun Route.installSimulatorRoutes(
           label = app.config.label ?: appId,
           modes = app.modes,
           versions = app.versions.map { it.version },
+          // This page never reads the app list: the shots it may show come with it, none when
+          // this caller could not load them.
+          startupShots =
+            if (startupShotsVisible(call, appId)) simulator.startupShots?.shots(appId).orEmpty()
+            else emptyMap(),
         ),
       ),
       ContentType.Text.Html,
@@ -1631,6 +1660,7 @@ private fun summary(
   app: SimulatorAppV1,
   operator: Boolean = false,
   builds: List<SimulatorBuildRecord> = emptyList(),
+  startupShots: Map<String, Long> = emptyMap(),
 ) =
   SimulatorAppSummaryV1(
     appId = app.appId,
@@ -1647,6 +1677,7 @@ private fun summary(
       builds.map {
         SimulatorAppBuildV1(it.buildId, pr = it.pr, sha = it.shortSha(), path = "/b/${it.buildId}")
       },
+    startupShots = startupShots,
   )
 
 /**

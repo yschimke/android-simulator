@@ -63,6 +63,44 @@ class SimulatorStartupShotsTest {
   }
 
   @Test
+  fun `keeps one shot per display, the default under the device's name`() {
+    val shots = shots()
+    val tablet = SimulatorDeviceProfile.of("tablet")!!
+    val phone = SimulatorDeviceProfile.default(SimulatorDevice.PHONE)
+    shots.store("demo", "v1", frame(SimulatorDevice.PHONE, 540, 1200))
+    assertTrue(shots.wants("demo", "v1", SimulatorDevice.PHONE, tablet), "a tablet is not a phone")
+    shots.store("demo", "v1", frame(SimulatorDevice.PHONE, 1600, 1000), tablet)
+    assertFalse(shots.wants("demo", "v1", SimulatorDevice.PHONE, tablet))
+
+    val landscape =
+      ImageIO.read(assertNotNull(shots.png("demo", SimulatorDevice.PHONE, tablet)).inputStream())
+    assertTrue(landscape.width > landscape.height, "the tablet's own shot")
+    val portrait =
+      ImageIO.read(assertNotNull(shots.png("demo", SimulatorDevice.PHONE, phone)).inputStream())
+    assertTrue(portrait.height > portrait.width, "the phone's is untouched")
+    assertTrue(File(dir.toFile(), "shots/demo/phone.png").isFile, "the default keeps its old name")
+    assertTrue(File(dir.toFile(), "shots/demo/tablet.png").isFile)
+    assertEquals(setOf("phone"), shots.taken("demo").keys, "the index shows the default's")
+
+    // A display sized to a visitor's screen, or another device's, is never kept.
+    val fitted = SimulatorDeviceProfile.of("fit-412x915-420")!!
+    assertFalse(shots.wants("demo", "v1", SimulatorDevice.PHONE, fitted))
+    assertFalse(shots.wants("demo", "v1", SimulatorDevice.WATCH, tablet))
+  }
+
+  @Test
+  fun `a shot's name is a device's default display or a profile`() {
+    val watch = SimulatorDeviceProfile.default(SimulatorDevice.WATCH)
+    assertEquals(SimulatorDevice.WATCH to watch, SimulatorStartupShots.named("watch"))
+    assertEquals("watch", SimulatorStartupShots.name(SimulatorDevice.WATCH, watch))
+    val small = SimulatorDeviceProfile.of("watch-small")!!
+    assertEquals(SimulatorDevice.WATCH to small, SimulatorStartupShots.named("watch-small"))
+    assertEquals("watch-small", SimulatorStartupShots.name(SimulatorDevice.WATCH, small))
+    assertNull(SimulatorStartupShots.named("fit-412x915-420"))
+    assertNull(SimulatorStartupShots.named("../x"))
+  }
+
+  @Test
   fun `names nothing outside an app id`() {
     val shots = shots()
     assertFalse(shots.wants("../x", null, SimulatorDevice.PHONE))

@@ -104,6 +104,8 @@ internal class FakeSimulatorRuntime(
   val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
   @Volatile var onAudio: ((SimulatorDevice, JsonObject) -> JsonObject?)? = null
   var bootEvents: Boolean = true
+  /** Launches that fail to start at all, as a runtime that throws. */
+  @Volatile var failsToStart: (SimulatorLaunch) -> Boolean = { false }
   /** What [sdks] offers. */
   var levels: List<Int> = listOf(36, 35, 34)
   /** Why a deferred device fails to start, or null to start it. */
@@ -236,6 +238,7 @@ internal class FakeSimulatorRuntime(
     onEvent: (SimulatorDevice, JsonObject) -> Unit,
   ): SimulatorProcess {
     launches += launch
+    if (failsToStart(launch)) error("this launch does not start")
     val process = Process(launch, onEvent)
     processes += process
     if (bootEvents) {

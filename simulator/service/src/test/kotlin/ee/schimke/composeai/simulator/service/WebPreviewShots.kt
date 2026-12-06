@@ -87,6 +87,14 @@ class WebPreviewShots {
     for (device in listOf(SimulatorDevice.PHONE, SimulatorDevice.WATCH)) {
       startupShots.store("demo", null, frame(device, splash(device)))
     }
+    // The foldable's own startup screen, at its own shape: the viewer shows it, not the phone's.
+    val foldable = SimulatorDeviceProfile.of("foldable")!!
+    startupShots.store(
+      "demo",
+      null,
+      frame(SimulatorDevice.PHONE, splash(SimulatorDevice.PHONE, foldable)),
+      foldable,
+    )
     val engine =
       embeddedServer(CIO, host = "127.0.0.1", port = 0) {
         install(WebSockets)
@@ -116,7 +124,7 @@ class WebPreviewShots {
                   listOf("--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"),
                 ),
             )
-        walk(browser, "http://127.0.0.1:$port", out)
+        walk(browser, "http://127.0.0.1:$port", out, registry)
         browser.close()
       }
     } finally {
@@ -128,7 +136,7 @@ class WebPreviewShots {
     assertTrue(errors.isEmpty(), "the pages reported errors: $errors")
   }
 
-  private fun walk(browser: Browser, base: String, out: File) {
+  private fun walk(browser: Browser, base: String, out: File, registry: SimulatorAppRegistry) {
     fun contextOptions() =
       Browser.NewContextOptions()
         .setViewportSize(1100, 820)
@@ -459,6 +467,35 @@ class WebPreviewShots {
       "the device was not told the microphone stopped",
     )
     microphone.close()
+
+    // Last, as it changes the app's config: an embed anyone may start, seen by a visitor who is
+    // neither signed in nor the operator, its phone switched to a foldable before it starts.
+    registry.putConfig(
+      "demo",
+      SimulatorAppConfig(
+        label = "Demo",
+        embed =
+          SimulatorEmbedPolicy(
+            enabled = true,
+            anonymous = true,
+            origins = listOf("https://docs.example.com"),
+          ),
+      ),
+    )
+    page =
+      browser
+        .newContext(
+          Browser.NewContextOptions()
+            .setViewportSize(1100, 820)
+            .setDeviceScaleFactor(2.0)
+            .setReducedMotion(com.microsoft.playwright.options.ReducedMotion.REDUCE),
+        )
+        .newPage()
+    watch(page)
+    page.navigate("$base/simulator/embed/demo")
+    await(".device.pending.phone button.go")
+    page.selectOption(".device.pending.phone select[aria-label=\"Phone display\"]", "foldable")
+    shot("embed-start-foldable", "Embed: an anonymous embed's phone switched to a foldable")
   }
 
   private fun frame(device: SimulatorDevice, png: ByteArray): SimulatorSessions.Frame {
@@ -474,12 +511,12 @@ class WebPreviewShots {
     )
   }
 
-  /** The app's first screen on [device], as its startup shot. */
-  private fun splash(device: SimulatorDevice): ByteArray =
-    draw(device) { g, w, h ->
+  /** The app's first screen on [device], as its startup shot; on [profile], at its shape. */
+  private fun splash(device: SimulatorDevice, profile: SimulatorDeviceProfile? = null): ByteArray =
+    draw(device, profile?.let { it.widthDp * 3 / 2 to it.heightDp * 3 / 2 }) { g, w, h ->
       g.color = ACCENT
       g.fillRect(0, 0, w, h)
-      val r = w / 5
+      val r = minOf(w, h * 9 / 16) / 5
       g.color = Color.WHITE
       g.fill(Ellipse2D.Double(w / 2.0 - r, h / 2.0 - r * 1.4, 2.0 * r, 2.0 * r))
       g.font = Font(Font.SANS_SERIF, Font.BOLD, w / 12)
@@ -524,9 +561,10 @@ class WebPreviewShots {
 
   private fun draw(
     device: SimulatorDevice,
+    size: Pair<Int, Int>? = null,
     paint: (java.awt.Graphics2D, Int, Int) -> Unit,
   ): ByteArray {
-    val (w, h) = if (device == SimulatorDevice.WATCH) 454 to 454 else 540 to 960
+    val (w, h) = size ?: if (device == SimulatorDevice.WATCH) 454 to 454 else 540 to 960
     val image = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
     val g = image.createGraphics()
     g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
