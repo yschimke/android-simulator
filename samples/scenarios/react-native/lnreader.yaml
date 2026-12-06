@@ -8,6 +8,10 @@ steps:
     snapshot: welcome
   - tap: Complete
   - waitFor: { label: This category is empty, timeoutMs: 60000 }
+  # With network, LNReader asks GitHub for a newer release and shows "New update available" over
+  # the library once there is one (v2.1.5 and later): dismiss it when it is there.
+  - tap: { label: Later, optional: true }
+  - waitFor: { label: This category is empty, timeoutMs: 60000 }
     snapshot: library
     expect:
       shown: [Library, Updates, History, Browse, More]
