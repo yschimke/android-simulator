@@ -615,6 +615,7 @@
     state.lastAction = null;
     state.events = [];
     state.logs = [];
+    inputQueue.length = 0;
     clearScreens();
   }
 
@@ -1816,10 +1817,16 @@
   const inputQueue = [];
   let pumpTimer = null;
 
+  /** Each entry keeps the simulator and device it was typed on; a session change drops the rest. */
   function queueInput(item) {
+    item.simulator = state.simulatorId;
+    item.device = isPaired() ? state.device : undefined;
     const last = inputQueue[inputQueue.length - 1];
-    if (item.text != null && last && last.text != null) last.text += item.text;
-    else inputQueue.push(item);
+    if (item.text != null && last && last.text != null && last.simulator === item.simulator && last.device === item.device) {
+      last.text += item.text;
+    } else {
+      inputQueue.push(item);
+    }
     schedulePump(item.text != null ? TYPE_FLUSH_MS : 0);
   }
 
@@ -1836,8 +1843,12 @@
       return;
     }
     const item = inputQueue.shift();
-    if (item.text != null) await sendCommand('text', { text: item.text }, 'text');
-    else await sendCommand(item.cmd, item.args, item.label);
+    if (item.simulator !== state.simulatorId) {
+      inputQueue.length = 0;
+      return;
+    }
+    if (item.text != null) await sendCommand('text', { text: item.text }, 'text', item.device);
+    else await sendCommand(item.cmd, item.args, item.label, item.device);
     if (inputQueue.length && !pumpTimer) schedulePump(0);
   }
 
