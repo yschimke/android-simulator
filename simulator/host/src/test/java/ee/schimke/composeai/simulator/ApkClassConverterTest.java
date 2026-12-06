@@ -1,5 +1,6 @@
 package ee.schimke.composeai.simulator;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -756,6 +757,56 @@ public class ApkClassConverterTest {
     // Unchanged again: everything is copied.
     Path third = temp.getRoot().toPath().resolve("third.jar");
     assertEquals(2, ApkClassConverter.convert(second, third, platform, secondJar).reused);
+  }
+
+  @Test
+  public void theSameApkConvertsToTheSameJarOnAnyNumberOfThreads() throws Exception {
+    Path platform = emptyJar();
+    // Loops (phis) and several locals in each, so slot numbering and phi copies are exercised.
+    String looper =
+        """
+        .class public Lapp/Looper%d;
+        .super Ljava/lang/Object;
+        .method public static sum(I)I
+          .registers 6
+          const/4 v0, 0
+          const/4 v1, 0
+          :loop
+          if-ge v1, p0, :done
+          mul-int v2, v1, v1
+          add-int v0, v0, v2
+          add-int/lit8 v3, v1, %d
+          add-int/lit8 v1, v1, 1
+          if-lez v3, :loop
+          goto :loop
+          :done
+          return v0
+        .end method
+        """;
+    String[] classes = new String[48];
+    for (int i = 0; i < classes.length; i++) classes[i] = String.format(looper, i, i);
+    Path apk = apk("loopers.apk", classes);
+    String previous = System.getProperty(ApkClassConverter.THREADS_PROPERTY);
+    byte[] one;
+    byte[] four;
+    Path fourJar = temp.getRoot().toPath().resolve("four.jar");
+    try {
+      System.setProperty(ApkClassConverter.THREADS_PROPERTY, "1");
+      Path oneJar = temp.getRoot().toPath().resolve("one.jar");
+      assertEquals(48, ApkClassConverter.convert(apk, oneJar, platform, null).classes);
+      one = Files.readAllBytes(oneJar);
+      System.setProperty(ApkClassConverter.THREADS_PROPERTY, "4");
+      assertEquals(48, ApkClassConverter.convert(apk, fourJar, platform, null).classes);
+      four = Files.readAllBytes(fourJar);
+    } finally {
+      if (previous == null) System.clearProperty(ApkClassConverter.THREADS_PROPERTY);
+      else System.setProperty(ApkClassConverter.THREADS_PROPERTY, previous);
+    }
+    assertArrayEquals(one, four);
+    try (URLClassLoader loader = new URLClassLoader(new URL[] {fourJar.toUri().toURL()}, null)) {
+      assertEquals(
+          14, loader.loadClass("app.Looper47").getMethod("sum", int.class).invoke(null, 4));
+    }
   }
 
   @Test
