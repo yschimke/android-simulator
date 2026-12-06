@@ -433,12 +433,25 @@ internal class RemoteCommand(
     rest: List<String>,
   ) {
     val version = handed.string("version")
-    val devices =
+    val handedDevices =
       handed["devices"]
         ?.jsonArray
         ?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
         .orEmpty()
-    if (devices.isEmpty()) fail("the handoff carries no device")
+    // A desktop window runs one app (--desktop takes no --pair): the phone's of a paired session,
+    // otherwise the one device handed over, whichever form factor it is.
+    val chosen =
+      handedDevices.firstOrNull { it.string("device") == "phone" }
+        ?: handedDevices.firstOrNull()
+        ?: fail("the handoff carries no device")
+    val devices = listOf(chosen)
+    handedDevices
+      .filter { it !== chosen }
+      .forEach {
+        System.err.println(
+          "[remote] ${it.string("device")} not resumed: a desktop window runs one device",
+        )
+      }
     val dir = downloadDir(server)
     val apks = devices.associate { d ->
       val device = d.string("device")!!
@@ -476,7 +489,12 @@ internal class RemoteCommand(
       writeOrigin(profile, server, appId, device, handed.string("mode"), version)
       System.err.println("[remote] resuming $appId's $device here, from ${server.baseUrl}")
     }
-    launchLocal(launchArgs(apks, rest) + "--desktop")
+    val apk = apks.getValue(chosen.string("device")!!)
+    launchLocal(
+      listOf(apk.file.path) +
+        parse(rest, passThrough = true).passThrough.filter { it != "--desktop" } +
+        "--desktop",
+    )
   }
 
   private fun writeOrigin(

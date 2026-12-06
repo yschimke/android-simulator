@@ -994,8 +994,14 @@ internal fun Route.installSimulatorRoutes(
               owner,
               resumed?.version ?: request.version,
               guest = guest,
-              setups = asked.setups,
-              deferred = asked.deferred,
+              // A resume runs the handoff's devices: the viewer's usual extras (a deferred
+              // watch beside the phone) would not fit its mode, and the code is already spent.
+              setups =
+                if (resumed == null) asked.setups
+                else asked.setups.filterKeys { it in mode.devices },
+              deferred =
+                if (resumed == null) asked.deferred
+                else asked.deferred.filterTo(mutableSetOf()) { it in mode.devices },
               resume = resumed?.devices.orEmpty(),
             )
           }
