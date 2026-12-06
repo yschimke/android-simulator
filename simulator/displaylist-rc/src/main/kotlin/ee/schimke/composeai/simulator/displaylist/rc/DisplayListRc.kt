@@ -32,8 +32,8 @@ import kotlinx.serialization.json.long
  *   tracks the matrix each save level has and concatenates the difference, as a translation,
  *   rotation, scale and skew.
  * - A `raster` and a `color` are in device pixels: drawn under the matrix's inverse.
- * - A difference clip is a clip to the path inside an enormous rectangle, each contour wound by
- *   its nesting ([Path.outside]).
+ * - A difference clip is a clip to the path inside an enormous rectangle, each contour wound by its
+ *   nesting ([Path.outside]).
  * - A `saveLayer` is a save whose alpha multiplies every draw's until its restore, which differs
  *   from a layer where its draws overlap.
  * - A gradient's colors are blended as Android blends them (premultiplied) in steps, as
