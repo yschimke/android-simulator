@@ -1567,7 +1567,7 @@
       if (!state.running) return;
       if (targetDevice) selectActiveDevice(targetDevice);
       const pt = toDevicePoint(img, event.clientX, event.clientY);
-      openMenu({ x: event.clientX, y: event.clientY }, screenMenu(pt, targetDevice, wrap));
+      openMenu({ x: event.clientX, y: event.clientY }, screenMenu(pt, targetDevice));
     });
   }
 
@@ -1685,17 +1685,10 @@
     return items;
   }
 
-  /** The right-click menu: about this spot first, then the ⋯ menu's items. */
-  function screenMenu(pt, device, wrap) {
-    const active = state.running && !busy;
+  /** The right-click menu: Ask about this (in a host), then the ⋯ menu's items. */
+  function screenMenu(pt, device) {
     const items = [];
     if (pt && !isHttpTransport) items.push({ label: 'Ask about this', run: () => void askAbout(pt, device) });
-    if (pt) {
-      items.push({ label: 'Long-press here', disabled: !active, run: () => {
-        showRipple(wrap, pt.cssX, pt.cssY);
-        queueInput({ cmd: 'longPress', args: { x: pt.x, y: pt.y }, label: `longPress (${pt.x},${pt.y})`, device });
-      } });
-    }
     items.push({ sep: true }, ...mainMenu());
     return items;
   }
