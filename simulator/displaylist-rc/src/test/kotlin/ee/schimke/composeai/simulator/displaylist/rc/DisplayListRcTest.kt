@@ -103,6 +103,37 @@ class DisplayListRcTest {
     }
   }
 
+  /** An island in a hole is the path's, so outside it is not: nonzero winding leaves it out. */
+  @Test
+  fun outsideAPathLeavesOutItsIslands() {
+    // Outer, hole and island, all wound the same way, as the recorder may write them.
+    val square = { n: Int -> "M$n $n L${40 - n} $n L${40 - n} ${40 - n} L$n ${40 - n}Z" }
+    val outside = Path.outside(Path.parse(square(0) + square(10) + square(15)))
+    fun winding(x: Float, y: Float) =
+      outside.subpaths.sumOf { sub ->
+        val inside = if (sub === outside.subpaths.first()) true else sub.contains(x, y)
+        if (inside) (if (sub.area() > 0) 1 else -1) else 0
+      }
+    assertNotEquals(0, winding(-5f, -5f), "beside the path")
+    assertEquals(0, winding(5f, 5f), "in the path")
+    assertNotEquals(0, winding(12f, 12f), "in its hole")
+    assertEquals(0, winding(20f, 20f), "on its island")
+  }
+
+  @Test
+  fun aRestartRetiresEveryIdAsAnOrphan() {
+    val images = DisplayListImages("/i/", orphans = 1)
+    images.take(frame("""{"images":{"1":{"png":"$png1"},"2":{"png":"$png2"}}}"""))
+    val first = images.image("1")!!.url.removePrefix("/i/").removeSuffix(".png")
+    images.restart()
+    assertNull(images.image("1"))
+    assertNull(images.image("2"))
+    // Bounded: of the two, only one stays servable.
+    assertEquals(1, images.all().size)
+    images.take(frame("""{"images":{"1":{"png":"$png1"}}}"""))
+    assertNotNull(images.png(first))
+  }
+
   @Test
   fun aSweepsStartTurnsItsStops() {
     val g =

@@ -34,9 +34,11 @@ internal class SimulatorRemoteDisplay(prefix: String) {
     synchronized(this) {
       var frame = displayList(!primed) ?: return null
       if (primed && !follows(frame)) frame = displayList(true) ?: return null
+      if (frame["seq"]?.toString() == "1") images.restart()
       images.take(frame)
       if (!knowsAll(frame)) {
         frame = displayList(true) ?: return null
+        images.restart()
         images.take(frame)
       }
       primed = true

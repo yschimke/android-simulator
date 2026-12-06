@@ -194,8 +194,10 @@ Remote Compose operation that draws the same:
 - **The matrix.** displaylist/1 sets it absolutely and Remote Compose only concatenates, so the
   writer tracks each save level's matrix and writes the difference as a translation, rotation,
   scale and skew. A `raster` and a `color` (device pixels) are drawn under the matrix's inverse.
-- **A difference clip** is a clip to an enormous rectangle with the path inside it, wound the other
-  way, under the nonzero rule.
+- **A difference clip** is a clip to an enormous rectangle with the path inside it, under the
+  nonzero rule (the player's only one). Each contour winds against the rectangle, or with it when
+  it lies inside an odd number of others (a hole), so an island in a hole stays clipped out.
+  Overlapping contours are not complemented exactly: that needs the region's geometry.
 - **Gradients** are blended premultiplied in steps, as `displaylist.js` does. A sweep's start angle
   turns its stops, since Remote Compose's sweep starts at 0. A radial gradient from a circle inside
   its end circle, both on one center, starts its stops at the inner circle.

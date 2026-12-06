@@ -53,6 +53,17 @@ class DisplayListImages(private val prefix: String, private val orphans: Int = 6
     pendingDrops = frame["dropped"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
   }
 
+  /**
+   * Forgets every id, before a frame that starts its display's images anew (`reset`): their images
+   * stay servable as [orphans] while a player may still fetch them, and the frame's own images take
+   * back what they share.
+   */
+  @Synchronized
+  fun restart() {
+    pendingDrops = emptyList()
+    byId.keys.toList().forEach(::forget)
+  }
+
   /** The image a frame names [id], or null when no frame sent it. */
   @Synchronized
   fun image(id: String): RcImage? =

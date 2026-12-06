@@ -15,7 +15,8 @@ internal class Path(val subpaths: List<Subpath>) {
 
   class Subpath(val x: Float, val y: Float, val segments: List<Segment>, val closed: Boolean) {
     /** Twice its signed area, over its points (control points included): its winding's sign. */
-    fun area(): Double {
+    /** Its points, control points among them: the polygon [area] and [contains] go by. */
+    private fun polygon(): Pair<List<Float>, List<Float>> {
       val xs = ArrayList<Float>()
       val ys = ArrayList<Float>()
       xs += x
@@ -26,6 +27,27 @@ internal class Path(val subpaths: List<Subpath>) {
           ys += s.points[i + 1]
         }
       }
+      return xs to ys
+    }
+
+    /** Whether ([px], [py]) is inside its [polygon], by the even-odd rule. */
+    fun contains(px: Float, py: Float): Boolean {
+      val (xs, ys) = polygon()
+      var inside = false
+      for (i in xs.indices) {
+        val j = (i + xs.size - 1) % xs.size
+        if (
+          (ys[i] > py) != (ys[j] > py) &&
+            px < (xs[j] - xs[i]) * (py - ys[i]) / (ys[j] - ys[i]) + xs[i]
+        ) {
+          inside = !inside
+        }
+      }
+      return inside
+    }
+
+    fun area(): Double {
+      val (xs, ys) = polygon()
       var sum = 0.0
       for (i in xs.indices) {
         val j = (i + 1) % xs.size
@@ -193,11 +215,16 @@ internal class Path(val subpaths: List<Subpath>) {
       val h = DisplayListRc.HUGE
       val bounds = rect(-h, -h, h, h).subpaths.single()
       val sign = bounds.area() > 0
+      val subpaths = path.subpaths.map { Subpath(it.x, it.y, it.segments, true) }
       return Path(
         listOf(bounds) +
-          path.subpaths.map { sub ->
-            val closed = Subpath(sub.x, sub.y, sub.segments, true)
-            if ((closed.area() > 0) == sign) closed.reversed() else closed
+          subpaths.map { sub ->
+            // A contour inside an even number of others bounds what the path fills: wound against
+            // the bounds, it cancels them. One inside an odd number (a hole, around an island)
+            // winds with them, so that what it holds is outside the path again.
+            val depth = subpaths.count { it !== sub && it.contains(sub.x, sub.y) }
+            val against = depth % 2 == 0
+            if (((sub.area() > 0) == sign) == against) sub.reversed() else sub
           },
       )
     }
