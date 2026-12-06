@@ -1937,7 +1937,9 @@ class SimulatorMcp(
           "adds surface: watchface|launcher|notifications|tiles|quickSettings|app, and every " +
           "app gets notification events {state: posted|updated|removed, key}. " +
           "Input and inspection: scroll {x, y, vscroll?, hscroll?} (a mouse wheel); nodeAt " +
-          "{x, y} (the node drawn at a pixel); screenReader {op?: enable|disable|status|next|" +
+          "{x, y} (the node drawn at a pixel); displayList {display?, reset?, path?} (a display's " +
+          "frame as displaylist/1 drawing operations, its images sent once; with path, written " +
+          "there); screenReader {op?: enable|disable|status|next|" +
           "previous|nextHeading|previousHeading|to|activate|longClick|customAction|scroll|nodes|" +
           "transcript|report|clearTranscript|scan, label?, switchAccess?, direction?} (simulated " +
           "screen reader and switch-access scanner); focus {op?: current|next|previous|direction|" +
@@ -2481,6 +2483,7 @@ class SimulatorMcp(
         "zoom",
         "scroll",
         "nodeAt",
+        "displayList",
         "touchpad",
         "keyboard",
         "statusBar",

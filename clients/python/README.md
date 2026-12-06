@@ -10,6 +10,11 @@ classic Bluetooth device's RFCOMM sockets. Standard library only; Python 3.9+.
 pip install "git+https://github.com/yschimke/android-simulator#subdirectory=clients/python"
 ```
 
+Every control-channel command is also a method, generated from the control channel's schema
+(`docs/schema/android-simulator-control.schema.json`): `sim.commands.node_at(x=10, y=20)`,
+`sim.commands.files(op="read", path="notes.txt")`. Arguments take Python's spelling (`textContains`
+is `text_contains`, `from` is `from_`), and any other keyword is sent as it is.
+
 A failing test's evidence: `android_simulator.testing.SimulatorTestCase` (unittest) and the pytest
 plugin this package registers save the screen, the UI tree, logcat, the HTTP traffic and the
 simulator's stderr tail to `$SIM_ARTIFACTS` (default `build/simulator/artifacts`) when a test with a

@@ -44,6 +44,8 @@ import ee.schimke.composeai.simulator.scenario.INPUT_MODE_SWITCH
 import ee.schimke.composeai.simulator.scenario.INPUT_MODE_TOUCH
 import ee.schimke.composeai.simulator.scenario.ScenarioRunner
 import ee.schimke.composeai.simulator.scenario.StoreLayout
+import ee.schimke.composeai.simulator.world.ThermalService
+import ee.schimke.composeai.simulator.world.World
 import java.awt.GraphicsEnvironment
 import java.io.Closeable
 import java.io.File
@@ -2098,7 +2100,8 @@ class AndroidSimulatorCommand(
     }
 
     // A lone --app still names its device, which a plain launch would call the phone.
-    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null) {
+    // --world: each device's bus carries its world, so even a lone app launches as a device.
+    if (topology.size > 1 || appSpecs.isNotEmpty() || appDir != null || "--world" in args) {
       val exit =
         if (scenarioFile != null) {
           // The topology's aliases, so a step's `device: <package>` matches its app's events.
@@ -2572,9 +2575,11 @@ class AndroidSimulatorCommand(
     val packages = topology.map {
       it.process ?: ApkFormFactor.packageOf(it.apk) ?: it.apk.nameWithoutExtension
     }
+    // --world: every device has a bus, its world on it (`system_server`'s services).
+    val withWorld = "--world" in args
     val buses =
       devices
-        .filter { device -> topology.count { it.device == device } > 1 }
+        .filter { device -> withWorld || topology.count { it.device == device } > 1 }
         .associateWith { device ->
           val lazy = topology.indices.filter { topology[it].device == device && topology[it].lazy }
           if (lazy.isEmpty()) return@associateWith DataLayerHub().start()
@@ -2589,6 +2594,14 @@ class AndroidSimulatorCommand(
             )
             .start()
         }
+    // On the bus before any app joins: an app asks it for its services as it starts.
+    val worlds = buses.map { (device, bus) ->
+      World(
+          listOf(ThermalService()),
+          log = { System.err.println("compose-preview android-simulator: [$device world] $it") },
+        )
+        .connect(bus.port.toString())
+    }
     // Each device of several apps has one /sdcard, which all of them see.
     val sdcards =
       buses.keys.associateWith {
@@ -2658,6 +2671,7 @@ class AndroidSimulatorCommand(
                 (if ("--one-process" in args)
                   mapOf("composeai.simulator.device.oneProcess" to "true")
                 else emptyMap()) +
+                (if (withWorld) mapOf(WORLD_PROPERTY to "true") else emptyMap()) +
                 // What the device's lazy apps told when they last ran: their labels and icons.
                 (if (appDir != null && topology.any { it.device == app.device && it.lazy })
                   mapOf(DEVICE_INDEX_PROPERTY to appDir.indexFile.path)
@@ -2716,6 +2730,7 @@ class AndroidSimulatorCommand(
     session = paired
     val exit = paired.run()
     dataLayer?.close()
+    worlds.forEach { it.close() }
     buses.values.forEach { it.close() }
     sdcards.values.forEach { it.deleteRecursively() }
     processData.values.forEach { it.deleteRecursively() }
@@ -3383,6 +3398,9 @@ class AndroidSimulatorCommand(
 
     /** `--apps`'s index, from which a device's apps preload what its lazy apps last told. */
     const val DEVICE_INDEX_PROPERTY = "composeai.simulator.device.index"
+
+    /** `--world`: the simulator installs its device world's services (`WorldServices`). */
+    const val WORLD_PROPERTY = "composeai.simulator.world"
 
     /** How long `--index` waits for each app to tell its label and icons. */
     const val INDEX_TIMEOUT_S = 180L
@@ -4251,6 +4269,10 @@ class AndroidSimulatorCommand(
                               "datalayer" event of kind "send"; {"cmd":"dataLayer","action":...}
                               connects, disconnects, puts, deletes, messages and replies.
         --pair-qualifiers <q> The paired watch's display (default ${ApkFormFactor.WEAR.qualifiers}).
+        --world               Run each device's world beside its apps: a process on the
+                              device's bus serving system services (thermalservice) to
+                              every app over binder-wire/1, as system_server does. The
+                              apps' managers reach it through ServiceManager.
         --one-process         Run all of an app's components in its one simulator, whatever
                               android:process they declare. By default each other process
                               (":remote") is a simulator of its own, started when something

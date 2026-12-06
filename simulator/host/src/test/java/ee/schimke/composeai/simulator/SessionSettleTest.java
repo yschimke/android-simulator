@@ -36,6 +36,10 @@ public class SessionSettleTest {
     assertTrue(SessionSettle.changesUi("someFutureCommand", new JSONObject()));
     assertFalse(SessionSettle.changesUi("hierarchy", new JSONObject()));
     assertFalse(SessionSettle.changesUi("screenshot", new JSONObject().put("path", "/tmp/x.png")));
+    // A display list reads the screen as a screenshot does, whatever it is told to write.
+    assertFalse(
+        SessionSettle.changesUi(
+            "displayList", new JSONObject().put("reset", true).put("path", "/tmp/x.json")));
     assertFalse(SessionSettle.changesUi("prefs", new JSONObject()));
     assertFalse(SessionSettle.changesUi("prefs", new JSONObject().put("op", "get")));
     assertTrue(SessionSettle.changesUi("prefs", new JSONObject().put("op", "set")));

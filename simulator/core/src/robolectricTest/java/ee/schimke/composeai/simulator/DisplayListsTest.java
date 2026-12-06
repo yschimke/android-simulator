@@ -1,0 +1,762 @@
+package ee.schimke.composeai.simulator;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Display;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+/**
+ * {@link DisplayLists}: a view tree recorded as a display list and drawn again from it is the view
+ * tree drawn directly, and what the format cannot describe crosses as pixels.
+ */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class DisplayListsTest {
+
+  private static final int WIDTH = 360;
+  private static final int HEIGHT = 520;
+
+  @Test
+  public void aReplayedFrameIsTheViewDrawnDirectly() throws Exception {
+    View root = tree(RuntimeEnvironment.getApplication());
+
+    Bitmap direct = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+    root.draw(new Canvas(direct));
+
+    // Through JSON text, as a frontend receives it.
+    JSONObject frame = new JSONObject(DisplayLists.record(root).toString());
+    Bitmap replayed = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(frame, new Canvas(replayed), new HashMap<>());
+
+    int differing = differing(direct, replayed);
+    assertTrue(
+        differing + " of " + WIDTH * HEIGHT + " pixels differ", differing < WIDTH * HEIGHT / 200);
+  }
+
+  @Test
+  public void shapesTextAndImagesAreOperationsAndAGradientIsPixels() throws Exception {
+    JSONObject frame = DisplayLists.record(tree(RuntimeEnvironment.getApplication()));
+    Set<String> names = names(frame.getJSONArray("ops"));
+    for (String name :
+        new String[] {"matrix", "rect", "rrect", "oval", "arc", "line", "path", "text", "image"}) {
+      assertTrue(name + " in " + names, names.contains(name));
+    }
+    assertTrue("text as text: " + frame.getJSONArray("ops"), hasText(frame, "Display lists"));
+    // The gradient background alone has a shader.
+    assertEquals(1, frame.getInt("rasters"));
+    assertEquals(1, frame.getJSONObject("images").length());
+  }
+
+  @Test
+  public void aCircleIsSvgPathDataWithItsConicsAsCubics() throws Exception {
+    Path circle = new Path();
+    circle.addCircle(50, 50, 40, Path.Direction.CW);
+    JSONObject path = DisplayLists.path(circle);
+    String d = path.getString("d");
+    assertTrue(d, d.startsWith("M90 50C"));
+    assertTrue(d, d.endsWith("Z"));
+    assertEquals("winding", path.getString("fill"));
+
+    Bitmap direct = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    new Canvas(direct).drawPath(circle, paint);
+    Bitmap back = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(back).drawPath(DisplayLists.pathOf(path), paint);
+    // A cubic is not the conic it stands for: their edges' anti-aliasing differs a little.
+    assertTrue(differing(direct, back) < 80);
+  }
+
+  @Test
+  public void aLineDrawnWithAFillPaintKeepsItsStroke() throws Exception {
+    Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    paint.setColor(0xff1565c0);
+    paint.setStrokeWidth(8);
+    paint.setStrokeCap(Paint.Cap.ROUND);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.drawLine(10, 10, 90, 90, paint);
+    JSONObject recorded = canvas.ops().getJSONArray(canvas.ops().length() - 1).getJSONObject(5);
+    assertEquals("stroke", recorded.getString("s"));
+    assertEquals(8, recorded.getInt("w"));
+    assertEquals("round", recorded.getString("cap"));
+  }
+
+  @Test
+  public void aBitmapIsScaledByItsDensityAgainstTheCanvas() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 200, new DisplayLists.Images());
+    canvas.setDensity(320);
+    Bitmap bitmap = checkerboard();
+    bitmap.setDensity(160);
+    canvas.drawBitmap(bitmap, 10, 20, null);
+    JSONArray dst = canvas.ops().getJSONArray(canvas.ops().length() - 1).getJSONArray(3);
+    assertEquals(10, dst.getInt(0));
+    assertEquals(20, dst.getInt(1));
+    assertEquals(10 + 32, dst.getInt(2));
+    assertEquals(20 + 32, dst.getInt(3));
+  }
+
+  @Test
+  public void aBitmapDrawnWithAMatrixIsNotScaledByDensity() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 200, new DisplayLists.Images());
+    canvas.setDensity(320);
+    Bitmap bitmap = checkerboard();
+    bitmap.setDensity(160);
+    canvas.drawBitmap(bitmap, new android.graphics.Matrix(), null);
+    JSONArray ops = canvas.ops();
+    JSONArray dst = null;
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("image")) dst = ops.getJSONArray(i).getJSONArray(3);
+    }
+    assertEquals(16, dst.getInt(2));
+    assertEquals(16, dst.getInt(3));
+  }
+
+  /** Before API 34 a path can't be walked: draws under a path clip are pixels, clipped by it. */
+  @Test
+  @Config(sdk = 33)
+  public void aPathClipThePlatformCannotWalkStillClips() throws Exception {
+    for (boolean out : new boolean[] {false, true}) {
+      Paint paint = new Paint();
+      paint.setColor(0xffc62828);
+      Path circle = new Path();
+      circle.addCircle(50, 50, 30, Path.Direction.CW);
+      java.util.function.Consumer<Canvas> scene =
+          canvas -> {
+            canvas.drawColor(Color.WHITE);
+            canvas.save();
+            canvas.translate(5, 5);
+            if (out) {
+              canvas.clipOutPath(circle);
+            } else {
+              canvas.clipPath(circle);
+            }
+            canvas.drawRect(0, 0, 100, 100, paint);
+            canvas.restore();
+            canvas.drawRect(0, 90, 20, 100, paint);
+          };
+
+      Bitmap direct = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
+      scene.accept(new Canvas(direct));
+      DisplayListCanvas recorder = new DisplayListCanvas(110, 110, new DisplayLists.Images());
+      scene.accept(recorder);
+      JSONObject frame =
+          new JSONObject()
+              .put("format", DisplayLists.FORMAT)
+              .put("width", 110)
+              .put("height", 110)
+              .put("images", new JSONObject())
+              .put("ops", recorder.ops());
+      Bitmap replayed = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
+      DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+
+      assertTrue(out + ": " + differing(direct, replayed), differing(direct, replayed) < 40);
+      // The rect after the restore is an op again.
+      JSONArray ops = recorder.ops();
+      assertEquals("rect", ops.getJSONArray(ops.length() - 1).getString(0));
+    }
+  }
+
+  /**
+   * A frontend subtracts a clip path even-odd: a difference clip's path is recorded simplified, so
+   * even-odd covers what its winding fill does, overlapping contours included.
+   */
+  @Test
+  public void aDifferenceClipsPathMeansTheSameEvenOdd() throws Exception {
+    Path circles = new Path();
+    circles.addCircle(40, 50, 30, Path.Direction.CW);
+    circles.addCircle(60, 50, 30, Path.Direction.CW);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipOutPath(circles);
+    JSONObject recorded = null;
+    JSONArray ops = canvas.ops();
+    for (int i = 0; i < ops.length(); i++) {
+      if (ops.getJSONArray(i).getString(0).equals("clipPath")) {
+        recorded = ops.getJSONArray(i).getJSONObject(1);
+      }
+    }
+    Path evenOdd = DisplayLists.pathOf(recorded);
+    evenOdd.setFillType(Path.FillType.EVEN_ODD);
+
+    Paint paint = new Paint();
+    Bitmap winding = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(winding).drawPath(circles, paint);
+    Bitmap asRecorded = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(asRecorded).drawPath(evenOdd, paint);
+    assertTrue(recorded + " " + differing(winding, asRecorded), differing(winding, asRecorded) < 80);
+  }
+
+  /** A clip made under perspective clips the draws under it, which are pixels, where it is. */
+  @Test
+  public void aClipUnderPerspectiveClipsWhereItIs() throws Exception {
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    android.graphics.Matrix perspective = new android.graphics.Matrix();
+    perspective.setPolyToPoly(
+        new float[] {0, 0, 50, 0, 50, 50, 0, 50}, 0,
+        new float[] {10, 10, 100, 0, 100, 100, 10, 60}, 0,
+        4);
+    int differing =
+        roundTrip(
+            110,
+            110,
+            canvas -> {
+              canvas.drawColor(Color.WHITE);
+              canvas.save();
+              canvas.concat(perspective);
+              canvas.clipRect(0, 0, 50, 50);
+              canvas.drawRect(-20, -20, 80, 80, paint);
+              canvas.restore();
+            });
+    // Android clips a rect without anti-aliasing and a path with it: the slanted edges differ.
+    assertTrue("" + differing, differing < 200);
+  }
+
+  /** Clearing under a path clip the platform cannot walk clears only what the path lets through. */
+  @Test
+  @Config(sdk = 33)
+  public void aClearUnderAPathClipClearsOnlyThere() throws Exception {
+    Path circle = new Path();
+    circle.addCircle(50, 50, 30, Path.Direction.CW);
+    for (android.graphics.PorterDuff.Mode mode :
+        new android.graphics.PorterDuff.Mode[] {
+          android.graphics.PorterDuff.Mode.CLEAR, android.graphics.PorterDuff.Mode.SRC
+        }) {
+      int differing =
+          roundTrip(
+              100,
+              100,
+              canvas -> {
+                canvas.drawColor(0xffc62828);
+                canvas.save();
+                canvas.clipOutPath(circle);
+                canvas.drawColor(0x802e7d32, mode);
+                canvas.restore();
+              });
+      assertTrue(mode + ": " + differing, differing < 40);
+    }
+  }
+
+  /** Plain text is laid out bidirectionally, as {@code drawText} does; a run keeps its order. */
+  @Test
+  public void plainTextKeepsItsBidiLayout() throws Exception {
+    Paint paint = new Paint();
+    paint.setTextSize(30);
+    String mixed = "abc \u05d0\u05d1\u05d2 12!";
+    int plain = roundTrip(300, 50, canvas -> canvas.drawText(mixed, 10, 40, paint));
+    assertTrue("plain " + plain, plain < 20);
+    int run =
+        roundTrip(
+            300,
+            50,
+            canvas ->
+                canvas.drawTextRun(mixed, 0, mixed.length(), 0, mixed.length(), 10, 40, false, paint));
+    assertTrue("run " + run, run < 20);
+  }
+
+  /** An alpha-only bitmap is a mask of its paint's color. */
+  @Test
+  public void anAlphaMaskIsDrawnInItsPaintsColor() throws Exception {
+    Bitmap mask = Bitmap.createBitmap(40, 40, Bitmap.Config.ALPHA_8);
+    new Canvas(mask).drawCircle(20, 20, 15, new Paint());
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    int differing =
+        roundTrip(
+            60,
+            60,
+            canvas -> {
+              canvas.drawColor(Color.WHITE);
+              canvas.drawBitmap(mask, 10, 10, paint);
+            });
+    assertTrue("" + differing, differing < 20);
+  }
+
+  /**
+   * Inverted bounds are drawn sorted, as Android draws them, and a negative radius draws nothing:
+   * a frontend is not sent geometry it cannot build.
+   */
+  @Test
+  public void invertedBoundsAreSortedAndANegativeCircleIsNothing() throws Exception {
+    Paint paint = new Paint();
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.drawOval(90, 80, 10, 20, paint);
+    canvas.drawArc(90, 80, 10, 20, 0, 90, true, paint);
+    canvas.drawRoundRect(90, 80, 10, 20, 5, 5, paint);
+    canvas.drawCircle(50, 50, -40, paint);
+    JSONArray ops = canvas.ops();
+    assertEquals(ops.toString(), 3, ops.length());
+    for (int i = 0; i < ops.length(); i++) {
+      JSONArray op = ops.getJSONArray(i);
+      float[] bounds = {
+        (float) op.getDouble(1), (float) op.getDouble(2), (float) op.getDouble(3), (float) op.getDouble(4)
+      };
+      assertTrue(op.toString(), java.util.Arrays.equals(new float[] {10, 20, 90, 80}, bounds));
+    }
+  }
+
+  /**
+   * A layer whose paint has a color filter is drawn as pixels, the whole layer through its paint,
+   * with what is drawn before and after it still ops.
+   */
+  @Test
+  public void aFilteredLayerIsItsContentThroughItsPaint() throws Exception {
+    android.graphics.ColorMatrix gray = new android.graphics.ColorMatrix();
+    gray.setSaturation(0);
+    Paint layer = new Paint();
+    layer.setColorFilter(new android.graphics.ColorMatrixColorFilter(gray));
+    Paint red = new Paint();
+    red.setColor(0xffc62828);
+    Paint blue = new Paint();
+    blue.setColor(0xff1565c0);
+    Bitmap board = checkerboard();
+    DisplayListCanvas[] recorded = new DisplayListCanvas[1];
+    int differing =
+        roundTrip(
+            120,
+            120,
+            canvas -> {
+              if (canvas instanceof DisplayListCanvas) recorded[0] = (DisplayListCanvas) canvas;
+              canvas.drawColor(Color.WHITE);
+              canvas.save();
+              canvas.translate(10, 10);
+              canvas.saveLayer(0, 0, 80, 80, layer);
+              canvas.drawRect(0, 0, 60, 60, red);
+              canvas.save();
+              canvas.translate(20, 20);
+              canvas.drawBitmap(board, 0, 0, null);
+              canvas.restore();
+              canvas.restore();
+              canvas.drawRect(70, 70, 100, 100, blue);
+              canvas.restore();
+            });
+    assertTrue("" + differing, differing < 20);
+    Set<String> names = names(recorded[0].ops());
+    assertTrue(names.toString(), names.contains("raster") && !names.contains("saveLayer"));
+    JSONArray ops = recorded[0].ops();
+    assertEquals("restore", ops.getJSONArray(ops.length() - 1).getString(0));
+    assertEquals("rect", ops.getJSONArray(ops.length() - 2).getString(0));
+  }
+
+  /** A bitmap changed after it was drawn in a filtered layer leaves the layer as it was drawn. */
+  @Test
+  public void aFilteredLayerKeepsABitmapAsItWasDrawn() throws Exception {
+    Paint layer = new Paint();
+    layer.setColorFilter(
+        new android.graphics.ColorMatrixColorFilter(new android.graphics.ColorMatrix()));
+    int differing =
+        roundTrip(
+            100,
+            100,
+            canvas -> {
+              // Each canvas its own bitmap: the scene changes it.
+              Bitmap swatch = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+              swatch.eraseColor(Color.RED);
+              canvas.drawColor(Color.WHITE);
+              canvas.saveLayer(0, 0, 100, 100, layer);
+              canvas.drawBitmap(swatch, 30, 30, null);
+              swatch.eraseColor(Color.BLUE);
+              canvas.restore();
+            });
+    assertTrue("" + differing, differing < 20);
+  }
+
+  /** A draw that is pixels is drawn at the canvas's density, as it is drawn directly. */
+  @Test
+  public void aRasterIsDrawnAtTheCanvasesDensity() throws Exception {
+    Bitmap mask = Bitmap.createBitmap(20, 20, Bitmap.Config.ALPHA_8);
+    mask.setDensity(160);
+    mask.eraseColor(Color.BLACK);
+    Paint paint = new Paint();
+    paint.setColor(0xffc62828);
+    int differing =
+        roundTrip(
+            60,
+            60,
+            canvas -> {
+              canvas.setDensity(320);
+              canvas.drawColor(Color.WHITE);
+              canvas.drawBitmap(mask, 5, 5, paint);
+            });
+    assertTrue("" + differing, differing < 10);
+  }
+
+  /**
+   * A raster is device pixels: replayed onto a canvas of another density, it is not scaled, so it
+   * stays where the ops beside it are.
+   */
+  @Test
+  public void aRasterIsReplayedWithoutDensityScaling() throws Exception {
+    Paint red = new Paint();
+    red.setColor(0xffc62828);
+    Path wedge = new Path();
+    wedge.moveTo(0, 0);
+    wedge.lineTo(20, 0);
+    wedge.lineTo(0, 20);
+    wedge.close();
+    DisplayListCanvas recorder = new DisplayListCanvas(60, 60, new DisplayLists.Images());
+    // A gradient is a raster.
+    Paint gradient = new Paint();
+    gradient.setShader(
+        new android.graphics.LinearGradient(0, 0, 20, 0, Color.RED, Color.RED, android.graphics.Shader.TileMode.CLAMP));
+    recorder.drawRect(0, 0, 20, 20, gradient);
+    assertTrue(names(recorder.ops()).contains("raster"));
+    JSONObject frame = new JSONObject().put("ops", recorder.ops());
+
+    Bitmap replayed = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(replayed);
+    canvas.setDensity(320);
+    DisplayLists.replay(frame, canvas, new HashMap<>());
+    assertEquals(Color.RED, replayed.getPixel(10, 10));
+    assertEquals(0, replayed.getPixel(30, 30));
+  }
+
+  /** Before API 29 (no {@code Paint.getBlendMode}), a layer with a plain paint is still a layer. */
+  @Test
+  @Config(sdk = 28)
+  public void aLayerIsRecordedBeforeBlendModes() throws Exception {
+    Paint half = new Paint();
+    half.setAlpha(128);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.saveLayer(0, 0, 50, 50, half);
+    canvas.restore();
+    assertTrue(canvas.ops().toString(), names(canvas.ops()).contains("saveLayer"));
+  }
+
+  /** Before API 34, intersecting an inverse path keeps its outside: no bounds are recorded. */
+  @Test
+  @Config(sdk = 33)
+  public void anInversePathClipRecordsNoBounds() throws Exception {
+    Path circle = new Path();
+    circle.addCircle(50, 50, 30, Path.Direction.CW);
+    circle.setFillType(Path.FillType.INVERSE_WINDING);
+    DisplayListCanvas canvas = new DisplayListCanvas(100, 100, new DisplayLists.Images());
+    canvas.clipPath(circle);
+    assertTrue(canvas.ops().toString(), !names(canvas.ops()).contains("clipRect"));
+  }
+
+  @Test
+  public void aTextRunShapedWithItsNeighborsIsPixels() throws Exception {
+    DisplayListCanvas canvas = new DisplayListCanvas(200, 50, new DisplayLists.Images());
+    Paint paint = new Paint();
+    paint.setTextSize(20);
+    String word = "\u0645\u0631\u062d\u0628\u0627";
+    canvas.drawTextRun(word, 0, word.length(), 0, word.length(), 10, 30, true, paint);
+    canvas.drawTextRun(word, 1, 3, 0, word.length(), 10, 30, true, paint);
+    assertEquals(1, canvas.rasters());
+    assertTrue(hasText(new JSONObject().put("ops", canvas.ops()), word));
+  }
+
+  @Test
+  public void aWindowClearingItselfLeavesTheWindowBeneath() throws Exception {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    View red = new View(activity);
+    red.setBackgroundColor(Color.RED);
+    activity.setContentView(red);
+    android.app.Dialog dialog = new android.app.Dialog(activity);
+    dialog.getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+    dialog.getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0));
+    dialog.setContentView(
+        new View(activity) {
+          @Override
+          protected void onDraw(Canvas canvas) {
+            canvas.drawColor(Color.BLUE);
+            canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+          }
+        },
+        new ViewGroup.LayoutParams(100, 100));
+    dialog.show();
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+
+    JSONObject frame = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+    int width = frame.getInt("width");
+    int height = frame.getInt("height");
+    Bitmap replayed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    // Robolectric puts the dialog at the top left, its content below its title (0..100, 46..146):
+    // its cleared pixels show the activity's red beneath.
+    assertEquals(Color.RED, replayed.getPixel(50, 96));
+  }
+
+  @Test
+  public void aDisplaysImagesAreSentOnce() throws Exception {
+    Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+    ImageView image = new ImageView(activity);
+    image.setImageBitmap(checkerboard());
+    activity.setContentView(image);
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+
+    JSONObject first = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, true);
+    assertEquals(DisplayLists.FORMAT, first.getString("format"));
+    assertTrue(first.getJSONArray("ops").length() > 0);
+    assertTrue(first.getJSONObject("images").length() >= 1);
+
+    JSONObject second = DisplayLists.recordDisplay(Display.DEFAULT_DISPLAY, false);
+    assertEquals(0, second.getJSONObject("images").length());
+    assertEquals(
+        imageIds(first.getJSONArray("ops")), imageIds(second.getJSONArray("ops")));
+  }
+
+  /**
+   * A bitmap whose pixels change keeps its id, and its new pixels replace the old under it: a
+   * frontend holds one image per bitmap, not one per change.
+   */
+  @Test
+  public void aChangedBitmapIsSentAgainUnderItsId() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    Bitmap bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+    int first = images.id(bitmap);
+    images.drain();
+    bitmap.eraseColor(Color.RED);
+    assertEquals(first, images.id(bitmap));
+    assertTrue(images.drain().has(String.valueOf(first)));
+
+    Map<String, Bitmap> replayed = new HashMap<>();
+    JSONObject frame =
+        new JSONObject()
+            .put("images", new JSONObject().put("1", new JSONObject().put("png", DisplayLists.png(bitmap))))
+            .put("ops", new JSONArray());
+    DisplayLists.replay(frame, new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)), replayed);
+    assertEquals(Color.RED, replayed.get("1").getPixel(0, 0));
+  }
+
+  /**
+   * A bitmap drawn, changed and drawn again in one frame is two images: each draw shows the pixels
+   * it was drawn with, and the earlier image is dropped after the frame.
+   */
+  @Test
+  public void aBitmapChangedWithinAFrameIsTwoImages() throws Exception {
+    Bitmap bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);
+    int differing =
+        roundTrip(
+            60,
+            30,
+            canvas -> {
+              bitmap.eraseColor(Color.RED);
+              canvas.drawBitmap(bitmap, 0, 0, null);
+              bitmap.eraseColor(Color.BLUE);
+              canvas.drawBitmap(bitmap, 30, 0, null);
+            });
+    assertTrue("" + differing, differing < 10);
+
+    DisplayLists.Images images = new DisplayLists.Images();
+    bitmap.eraseColor(Color.RED);
+    int first = images.id(bitmap);
+    bitmap.eraseColor(Color.BLUE);
+    int second = images.id(bitmap);
+    assertTrue(first != second);
+    images.drain();
+    assertEquals(new JSONArray().put(first).toString(), images.dropped().toString());
+    // Across frames it is replaced under its id again.
+    bitmap.eraseColor(Color.GREEN);
+    assertEquals(second, images.id(bitmap));
+  }
+
+  /** A bitmap the app no longer holds is dropped: a frame names it, and a frontend forgets it. */
+  @Test
+  public void aCollectedBitmapIsDropped() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    int id = images.id(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
+    images.drain();
+    JSONArray dropped = new JSONArray();
+    for (int tries = 0; tries < 50 && dropped.length() == 0; tries++) {
+      System.gc();
+      Thread.sleep(20);
+      dropped = images.dropped();
+    }
+    assertEquals(new JSONArray().put(id).toString(), dropped.toString());
+
+    Map<String, Bitmap> replayed = new HashMap<>();
+    replayed.put(String.valueOf(id), Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+    JSONObject frame = new JSONObject().put("dropped", dropped).put("ops", new JSONArray());
+    DisplayLists.replay(frame, new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)), replayed);
+    assertTrue(replayed.isEmpty());
+  }
+
+  // -----------------------------------------------------------------------------------------------
+
+  /** Views of every kind of draw: backgrounds, text, shapes, a path, an image, alpha, rotation. */
+  private static View tree(Context context) {
+    LinearLayout column = new LinearLayout(context);
+    column.setOrientation(LinearLayout.VERTICAL);
+    column.setBackgroundColor(Color.WHITE);
+
+    TextView title = new TextView(context);
+    title.setText("Display lists");
+    title.setTextSize(24);
+    title.setTextColor(0xff1a237e);
+    column.addView(title, new LinearLayout.LayoutParams(WIDTH, 80));
+
+    column.addView(new Shapes(context), new LinearLayout.LayoutParams(WIDTH, 200));
+
+    FrameLayout row = new FrameLayout(context);
+    ImageView image = new ImageView(context);
+    image.setImageBitmap(checkerboard());
+    row.addView(image, new FrameLayout.LayoutParams(64, 64));
+    View faded = new View(context);
+    faded.setBackgroundColor(0xff2e7d32);
+    faded.setAlpha(0.5f);
+    FrameLayout.LayoutParams fadedParams = new FrameLayout.LayoutParams(80, 60);
+    fadedParams.leftMargin = 100;
+    row.addView(faded, fadedParams);
+    View turned = new View(context);
+    turned.setBackgroundColor(0xffef6c00);
+    turned.setRotation(20f);
+    FrameLayout.LayoutParams turnedParams = new FrameLayout.LayoutParams(60, 60);
+    turnedParams.leftMargin = 220;
+    row.addView(turned, turnedParams);
+    column.addView(row, new LinearLayout.LayoutParams(WIDTH, 100));
+
+    View gradient = new View(context);
+    gradient.setBackground(
+        new GradientDrawable(
+            GradientDrawable.Orientation.LEFT_RIGHT, new int[] {0xff6a1b9a, 0xff00838f}));
+    column.addView(gradient, new LinearLayout.LayoutParams(WIDTH, 80));
+
+    column.measure(
+        View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY));
+    column.layout(0, 0, WIDTH, HEIGHT);
+    return column;
+  }
+
+  /** A custom view's own drawing: a stroke, rounded rect, oval, arc, line and a clipped path. */
+  private static final class Shapes extends View {
+    Shapes(Context context) {
+      super(context);
+      setLayoutParams(new ViewGroup.LayoutParams(WIDTH, 200));
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+      Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+      fill.setColor(0xffc62828);
+      Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+      stroke.setStyle(Paint.Style.STROKE);
+      stroke.setStrokeWidth(6);
+      stroke.setStrokeCap(Paint.Cap.ROUND);
+      stroke.setColor(0xff1565c0);
+
+      canvas.drawRect(10, 10, 90, 70, stroke);
+      canvas.drawRoundRect(new RectF(110, 10, 190, 70), 16, 16, fill);
+      canvas.drawOval(210, 10, 290, 70, fill);
+      canvas.drawArc(new RectF(10, 100, 90, 180), 30, 240, true, fill);
+      canvas.drawLine(110, 100, 190, 180, stroke);
+
+      canvas.save();
+      Path clip = new Path();
+      clip.addCircle(250, 140, 40, Path.Direction.CW);
+      canvas.clipPath(clip);
+      Path triangle = new Path();
+      triangle.moveTo(200, 100);
+      triangle.lineTo(300, 100);
+      triangle.quadTo(320, 150, 250, 190);
+      triangle.cubicTo(230, 170, 210, 150, 200, 100);
+      triangle.close();
+      canvas.drawPath(triangle, fill);
+      canvas.restore();
+    }
+  }
+
+  private static Bitmap checkerboard() {
+    Bitmap bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+    for (int y = 0; y < 16; y++) {
+      for (int x = 0; x < 16; x++) {
+        bitmap.setPixel(x, y, ((x / 4 + y / 4) % 2 == 0) ? Color.BLACK : Color.YELLOW);
+      }
+    }
+    return bitmap;
+  }
+
+  /** Pixels differing between [scene] drawn directly and drawn from its display list. */
+  private static int roundTrip(int width, int height, java.util.function.Consumer<Canvas> scene)
+      throws Exception {
+    Bitmap direct = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    scene.accept(new Canvas(direct));
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(width, height, images);
+    scene.accept(recorder);
+    JSONObject frame =
+        new JSONObject()
+            .put("format", DisplayLists.FORMAT)
+            .put("width", width)
+            .put("height", height)
+            .put("images", images.drain())
+            .put("ops", recorder.ops());
+    Bitmap replayed = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
+    return differing(direct, replayed);
+  }
+
+  /** Pixels whose channels differ by more than a little anti-aliasing would. */
+  private static int differing(Bitmap a, Bitmap b) {
+    int count = 0;
+    for (int y = 0; y < a.getHeight(); y++) {
+      for (int x = 0; x < a.getWidth(); x++) {
+        int p = a.getPixel(x, y);
+        int q = b.getPixel(x, y);
+        int delta =
+            Math.max(
+                Math.max(
+                    Math.abs(Color.alpha(p) - Color.alpha(q)), Math.abs(Color.red(p) - Color.red(q))),
+                Math.max(
+                    Math.abs(Color.green(p) - Color.green(q)),
+                    Math.abs(Color.blue(p) - Color.blue(q))));
+        if (delta > 48) count++;
+      }
+    }
+    return count;
+  }
+
+  private static Set<String> names(JSONArray ops) throws Exception {
+    Set<String> names = new HashSet<>();
+    for (int i = 0; i < ops.length(); i++) names.add(ops.getJSONArray(i).getString(0));
+    return names;
+  }
+
+  private static boolean hasText(JSONObject frame, String text) throws Exception {
+    JSONArray ops = frame.getJSONArray("ops");
+    StringBuilder all = new StringBuilder();
+    for (int i = 0; i < ops.length(); i++) {
+      JSONArray op = ops.getJSONArray(i);
+      if (op.getString(0).equals("text")) all.append(op.getString(1));
+    }
+    return all.toString().contains(text);
+  }
+
+  private static Map<Integer, Integer> imageIds(JSONArray ops) throws Exception {
+    Map<Integer, Integer> ids = new HashMap<>();
+    for (int i = 0; i < ops.length(); i++) {
+      JSONArray op = ops.getJSONArray(i);
+      if (op.getString(0).equals("image")) ids.merge(op.getInt(1), 1, Integer::sum);
+    }
+    return ids;
+  }
+}

@@ -837,6 +837,12 @@ UI](#wear-system-ui)).
 Commands run in order. Those that change the UI answer after `settleMs` of simulated time (default
 250), so a `tap` followed by a `screenshot` sees the result; any command takes `settleMs`.
 
+Each command's arguments are in a JSON Schema,
+[`docs/schema/android-simulator-control.schema.json`](schema/android-simulator-control.schema.json),
+which this table and the Python client's `sim.commands` methods are generated from
+([`scripts/control_protocol.py`](../scripts/control_protocol.py)).
+
+<!-- control-protocol: generated from docs/schema/android-simulator-control.schema.json by scripts/control_protocol.py; edit the schema -->
 | Command | Arguments | Does |
 | --- | --- | --- |
 | `info` | `display`? | package, version, SDK, form factor, qualifiers, `round`, display size, `display` (as below), top activity; with `--launcher`, `surface` (`app`, `home`, `drawer`, `picker`). With `display`, `width`, `height`, `density` and `activity` are that display's |
@@ -844,6 +850,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `zoom` | `value`? (`in`, `out`, `actual`, `fit`, `"75%"` or `0.75`) | the window's [zoom](#running-an-apk-in-the-robolectric-simulator); returns `scale`, the device and shown sizes, where the display is on screen (`screenX`, `screenY`) and `alwaysOnTop`. Errors with `--headless` |
 | `wait` | `ms` (or `settleMs`), `until`?, `quietMs`?, `display`? | lets the app run; with `"until":"still"`, until the screen (`display`'s, else the default display's) has stopped changing for `quietMs` (400), sampled at once and then once per quiet period (two equal frames prove it, so a screen already at rest answers after one quiet period), or `ms` (3000) has passed, answering `still`, `waitedMs` (the simulator's virtual clock) and `wallMs` (real time) |
 | `screenshot` | `path`?, `display`? (an id, or `"all"`), `square`?, `app`? | PNG to `path`, else base64 in `png`; `"all"` writes one per display, `<path>-display<id>.png` beside `path`; a round display's is cropped to the circle unless `square`; on a [split screen](#split-screen) both halves, unless `app` asks for this app's alone |
+| `displayList` | `path`?, `display`?, `reset`? | the frame as drawing operations ([`displaylist/1`](design/SIMULATOR_DISPLAY_LISTS.md)), a frontend redraws at its own scale; JSON to `path` (answering `ops` and `rasters` counts), else the frame itself. A display's images are sent once; `reset` sends them all again |
 | `hierarchy` | `flat`?, `path`? (JSON written there) | windows → views and Compose semantics (via accessibility nodes): `cls`, `text`, `desc`, `resourceId`, `hint`, `state`, `bounds`, `flags` |
 | `find` | selector | matching nodes |
 | `nodeAt` | `x`, `y`, `display`? | the node drawn at that device pixel (the Layout Inspector's pick): the deepest one there in the top-most window, as `find` lists it; `null` where none is |
@@ -947,6 +954,7 @@ Commands run in order. Those that change the UI answer after `settleMs` of simul
 | `restore` | `from`? (a `backup` set), `transport`? (`cloud`), `settle`? (true) | the app on a new phone: a fresh simulator JVM started from a backup set, or from one taken now ([below](#backup-restore-and-restore-credentials)) |
 | `snapshotData` | `to` | copies the app's data directory and external storage to `to/data` and `to/external` (what `restart` keeps), Play services' data for the app (`play-services.json`), and its runtime permissions (`permissions.json`: the grants, the policy, the per-permission answers and the dialog denials), which a restarted or updated app keeps as `adb install -r` does |
 | `quit` | | exits |
+<!-- control-protocol: end -->
 
 ### Runtime permissions
 
@@ -4699,6 +4707,11 @@ other processes there directly (its exported service, provider or receiver), and
 runtime permissions, which the default process shares with the others. Each app on a device has its
 JVM's own `Process.myPid()`, the pid its calls carry. `samples/multiprocess` checks all of this,
 and with the interop pair, what another app reaches in its `:remote` process.
+
+`--world` adds the device's world to each device's bus: a process serving system services to every
+app on the device over binder-wire/1, as `system_server` does, starting with `thermalservice`, so
+every app's `PowerManager` reads one thermal status. See
+[`design/SIMULATOR_WORLD.md`](design/SIMULATOR_WORLD.md).
 
 ### A directory of apps, started when needed
 

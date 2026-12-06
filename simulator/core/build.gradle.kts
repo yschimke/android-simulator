@@ -108,6 +108,8 @@ tasks.withType<Test>().configureEach {
   jvmArgs(
     "--add-opens=java.base/java.net=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
+    // PathIterator's buffer (DisplayListsTest), as the simulator JVM opens it (SimulatorJvm).
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
   )
 }
 
@@ -157,10 +159,36 @@ testing {
           runtimeOnly("org.lwjgl:lwjgl:$lwjgl:natives-$natives")
           runtimeOnly("org.lwjgl:lwjgl-opengles:$lwjgl:natives-$natives")
         }
+        // WorldServicesTest: the CLI's hub and the device's world, in the test's own JVM.
+        implementation(project(":simulator-launch"))
+        implementation(project(":simulator-world"))
       }
-      targets.all { testTask.configure { systemProperty("robolectric.logging", "stderr") } }
+      targets.all {
+        testTask.configure {
+          systemProperty("robolectric.logging", "stderr")
+          // Benchmarks run on their own (worldBenchmark), not with every check.
+          filter { excludeTestsMatching("*Benchmark") }
+        }
+      }
     }
   }
+}
+
+/** `WorldBenchmark`: a world binder call against the in-process path, printed as a table. */
+tasks.register<Test>("worldBenchmark") {
+  description = "Times PowerManager calls answered in-process and by the device's world."
+  group = "benchmark"
+  val suite = sourceSets["robolectricTest"]
+  testClassesDirs = suite.output.classesDirs
+  classpath = suite.runtimeClasspath
+  useJUnit()
+  filter { includeTestsMatching("*WorldBenchmark") }
+  systemProperty("robolectric.logging", "stderr")
+  for (name in listOf("benchmark.warmup", "benchmark.calls", "benchmark.callbacks")) {
+    providers.gradleProperty(name).orNull?.let { systemProperty(name, it) }
+  }
+  testLogging { showStandardStreams = true }
+  outputs.upToDateWhen { false }
 }
 
 val robolectricTestAars =

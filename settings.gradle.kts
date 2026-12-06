@@ -155,6 +155,10 @@ include(":simulator-launch")
 
 project(":simulator-launch").projectDir = file("simulator/launch")
 
+include(":simulator-world")
+
+project(":simulator-world").projectDir = file("simulator/world")
+
 include(":simulator-controls-player")
 
 project(":simulator-controls-player").projectDir = file("simulator/controls-player")

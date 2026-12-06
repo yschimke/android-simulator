@@ -109,18 +109,26 @@ final class BinderParcels {
   static JSONObject run(IBinder binder, String from, JSONObject body) throws Exception {
     Parcel data = Parcel.obtain();
     Parcel out = Parcel.obtain();
+    // The world sends a call's parcel as typed items (ParcelItems), and takes its answer so.
+    boolean items = body.has("items");
     try {
-      unmarshall(data, Base64.getDecoder().decode(body.getString("data")));
+      if (items) {
+        ParcelItems.decode(data, body.getJSONArray("items"));
+      } else {
+        unmarshall(data, Base64.getDecoder().decode(body.getString("data")));
+      }
       int flags = body.optInt("flags");
       boolean handled =
           app == null
               ? binder.transact(body.getInt("code"), data, out, flags)
               : DevicePeers.asCaller(
                   app, from, () -> binder.transact(body.getInt("code"), data, out, flags));
-      return new Protocol.Json()
-          .put("handled", handled)
-          .put("reply", Base64.getEncoder().encodeToString(marshall(out)))
-          .object();
+      return items
+          ? new Protocol.Json().put("handled", handled).put("items", ParcelItems.encode(out)).object()
+          : new Protocol.Json()
+              .put("handled", handled)
+              .put("reply", Base64.getEncoder().encodeToString(marshall(out)))
+              .object();
     } finally {
       data.recycle();
       out.recycle();
@@ -185,16 +193,20 @@ final class BinderParcels {
   }
 
   /** Robolectric's items of [parcel], live; null when its parcel is not the one that has them. */
-  private static Object[] items(Parcel parcel) {
+  static Object[] items(Parcel parcel) {
     try {
-      long pointer = ReflectionHelpers.getField(parcel, "mNativePtr");
-      NativeObjRegistry<?> registry =
-          ReflectionHelpers.getStaticField(ShadowParcel.class, "NATIVE_BYTE_BUFFER_REGISTRY");
-      Object buffer = registry.getNativeObject(pointer);
-      return ReflectionHelpers.getField(buffer, "data");
+      return ReflectionHelpers.getField(buffer(parcel), "data");
     } catch (RuntimeException e) {
       return null;
     }
+  }
+
+  /** The {@code ShadowParcel.ByteBuffer} that holds [parcel]'s items. */
+  static Object buffer(Parcel parcel) {
+    long pointer = ReflectionHelpers.getField(parcel, "mNativePtr");
+    NativeObjRegistry<?> registry =
+        ReflectionHelpers.getStaticField(ShadowParcel.class, "NATIVE_BYTE_BUFFER_REGISTRY");
+    return registry.getNativeObject(pointer);
   }
 
   private static Object item(int sizeBytes, Object value) {
@@ -217,6 +229,32 @@ final class BinderParcels {
   /** [binder], exported for the other apps: the token a parcel carries it as. */
   static String export(IBinder binder) {
     return token(binder);
+  }
+
+  /**
+   * [binder], exported for the other nodes on the bus, as {@link ParcelItems} carries it: the
+   * {@code owner} that holds the object, that owner's {@code life} and the object's {@code id}.
+   */
+  static JSONObject ref(IBinder binder) {
+    String rest = token(binder).substring(TOKEN.length());
+    int last = rest.lastIndexOf('\u0001');
+    int middle = rest.lastIndexOf('\u0001', last - 1);
+    return new Protocol.Json()
+        .put("owner", rest.substring(0, middle))
+        .put("life", rest.substring(middle + 1, last))
+        .put("id", Long.parseLong(rest.substring(last + 1)))
+        .object();
+  }
+
+  /** The binder [ref] names ({@link #ref}): this app's own object, or a proxy of another node's. */
+  static IBinder binder(JSONObject ref) {
+    return binder(
+        TOKEN
+            + ref.optString("owner")
+            + "\u0001"
+            + ref.optString("life")
+            + "\u0001"
+            + ref.optLong("id"));
   }
 
   private static String token(IBinder binder) {
@@ -317,16 +355,20 @@ final class BinderParcels {
     protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
         throws RemoteException {
       if (dead) throw new DeadObjectException(owner + " died");
-      JSONObject request =
+      Protocol.Json request =
           new Protocol.Json()
               .put("binder", id)
               .put("life", life)
               .put("code", code)
-              .put("flags", flags)
-              .put("data", Base64.getEncoder().encodeToString(marshall(data)))
-              .object();
+              .put("flags", flags);
+      // The world reads typed items; another app's simulator, Robolectric's own marshalled bytes.
+      if (ParcelItems.speaks(owner)) {
+        request.put("items", ParcelItems.encode(data));
+      } else {
+        request.put("data", Base64.getEncoder().encodeToString(marshall(data)));
+      }
       java.util.concurrent.CompletableFuture<JSONObject> answer =
-          DeviceBus.request(owner, TRANSACT, request);
+          DeviceBus.request(owner, TRANSACT, request.object());
       if ((flags & IBinder.FLAG_ONEWAY) != 0) return true;
       return answered(owner, answer, reply);
     }
@@ -365,6 +407,12 @@ final class BinderParcels {
     String bytes = Protocol.string(body, "reply");
     if (reply != null && bytes != null) {
       unmarshall(reply, Base64.getDecoder().decode(bytes));
+    } else if (reply != null && body.has("items")) {
+      try {
+        ParcelItems.decode(reply, body.getJSONArray("items"));
+      } catch (org.json.JSONException e) {
+        throw new DeadObjectException(owner + " answered with a bad parcel: " + e);
+      }
     }
     return body.optBoolean("handled", true);
   }
