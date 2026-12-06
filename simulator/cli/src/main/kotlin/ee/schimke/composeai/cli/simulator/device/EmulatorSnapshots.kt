@@ -40,6 +40,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
 
   private data class Metadata(
     val id: String,
+    val packageName: String,
     val logicalName: String,
     val description: String,
     val creationTimeSec: Long,
@@ -47,11 +48,19 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
     val folded: Boolean,
   )
 
+  private fun currentPackage(): String =
+    device.installed?.packageName ?: VirtualDevice.SYSTEM_PACKAGE
+
+  private fun isCompatible(meta: Metadata, installedPackage: String = currentPackage()): Boolean =
+    meta.packageName.isEmpty() || meta.packageName == installedPackage
+
   override fun listSnapshots(
     request: SnapshotFilter,
     response: StreamObserver<SnapshotList>,
   ) =
     answer(response) {
+      val installedPackage = currentPackage()
+      val compatibleOnly = request.statusFilter == SnapshotFilter.LoadStatus.CompatibleOnly
       val entries =
         synchronized(lock) {
           root
@@ -59,8 +68,9 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
             .orEmpty()
             .filter { it.isDirectory && VALID_ID.matches(it.name) }
             .mapNotNull { dir -> readMetadata(dir)?.let { dir to it } }
+            .filter { (_, meta) -> !compatibleOnly || isCompatible(meta, installedPackage) }
             .sortedBy { it.second.creationTimeSec }
-            .map { (dir, meta) -> toDetails(dir, meta) }
+            .map { (dir, meta) -> toDetails(dir, meta, installedPackage) }
         }
       SnapshotList.newBuilder().addAllSnapshots(entries).build()
     }
@@ -77,6 +87,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
       }
       try {
         synchronized(lock) {
+          val installedPackage = currentPackage()
           dir.mkdirs()
           val staging = File(dir, "data.tmp")
           if (staging.exists()) staging.deleteRecursively()
@@ -116,6 +127,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
           val meta =
             Metadata(
               id = id,
+              packageName = installedPackage,
               logicalName = existing?.logicalName?.takeIf { it.isNotBlank() } ?: id,
               description = existing?.description.orEmpty(),
               creationTimeSec = System.currentTimeMillis() / 1000L,
@@ -141,15 +153,24 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
       if (dir == null) {
         return@answer failure(id, "invalid snapshot id: '$id'")
       }
+      val installedPackage = currentPackage()
       val dataDir =
         synchronized(lock) {
-          if (readMetadata(dir) == null) {
-            return@answer failure(id, "snapshot '$id' not found")
+          val meta = readMetadata(dir) ?: return@answer failure(id, "snapshot '$id' not found")
+          if (!isCompatible(meta, installedPackage)) {
+            return@answer failure(
+              id,
+              "snapshot '$id' was saved for package '${meta.packageName}', " +
+                "but current package is '$installedPackage'",
+            )
           }
           File(dir, DATA_DIR).takeIf { it.isDirectory }
         }
       try {
-        device.reboot(restoreFrom = dataDir)
+        val restoreError = device.reboot(restoreFrom = dataDir)
+        if (restoreError != null) {
+          return@answer failure(id, "snapshot restore failed: $restoreError")
+        }
         loadedSnapshotId = id
         SnapshotPackage.newBuilder().setSnapshotId(id).setSuccess(true).build()
       } catch (e: Exception) {
@@ -203,6 +224,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
     answer(response) {
       val id = request.snapshotId.trim()
       val dir = snapshotDir(id) ?: throw NotFoundException("invalid snapshot id '$id'")
+      val installedPackage = currentPackage()
       synchronized(lock) {
         val existing = readMetadata(dir) ?: throw NotFoundException("snapshot '$id' not found")
         val updated =
@@ -213,7 +235,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
               if (request.hasDescription()) request.description.value else existing.description,
           )
         writeMetadata(dir, updated)
-        toDetails(dir, updated)
+        toDetails(dir, updated, installedPackage)
       }
     }
 
@@ -231,6 +253,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
       val obj = Json.parseToJsonElement(file.readText()).jsonObject
       Metadata(
         id = obj["id"]?.jsonPrimitive?.contentOrNull ?: dir.name,
+        packageName = obj["packageName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         logicalName = obj["logicalName"]?.jsonPrimitive?.contentOrNull ?: dir.name,
         description = obj["description"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         creationTimeSec = obj["creationTimeSec"]?.jsonPrimitive?.longOrNull ?: 0L,
@@ -244,6 +267,7 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
   private fun writeMetadata(dir: File, meta: Metadata) {
     val json = buildJsonObject {
       put("id", meta.id)
+      put("packageName", meta.packageName)
       put("logicalName", meta.logicalName)
       put("description", meta.description)
       put("creationTimeSec", meta.creationTimeSec)
@@ -253,10 +277,17 @@ internal class EmulatorSnapshots(private val device: VirtualDevice) :
     File(dir, META_FILE).writeText(json.toString())
   }
 
-  private fun toDetails(dir: File, meta: Metadata): SnapshotDetails {
+  private fun toDetails(
+    dir: File,
+    meta: Metadata,
+    installedPackage: String = currentPackage(),
+  ): SnapshotDetails {
     val status =
-      if (meta.id == loadedSnapshotId) SnapshotDetails.LoadStatus.Loaded
-      else SnapshotDetails.LoadStatus.Compatible
+      when {
+        !isCompatible(meta, installedPackage) -> SnapshotDetails.LoadStatus.Incompatible
+        meta.id == loadedSnapshotId -> SnapshotDetails.LoadStatus.Loaded
+        else -> SnapshotDetails.LoadStatus.Compatible
+      }
     val snapshotProto =
       SnapshotOuterClass.Snapshot.newBuilder()
         .setVersion(1)

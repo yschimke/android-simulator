@@ -957,7 +957,20 @@ internal class EmulatorGrpc(
           xrHeadY = 0f
           xrHeadZ = 0f
         }
-        device.simulator().request("xr", "action" to JsonPrimitive("reset"))
+        val head = buildJsonObject {
+          put("x", 0.0)
+          put("y", 0.0)
+          put("z", 0.0)
+          put("yaw", 0.0)
+          put("pitch", 0.0)
+        }
+        device
+          .simulator()
+          .request(
+            "xr",
+            "action" to JsonPrimitive("reset"),
+            "head" to head,
+          )
       }
     }
 

@@ -180,8 +180,11 @@ internal class VirtualDevice(
     return true
   }
 
-  /** `adb reboot` or snapshot load: the simulator starts again on what is installed. */
-  fun reboot(restoreFrom: File? = null) {
+  /**
+   * `adb reboot` or snapshot load: the simulator starts again on what is installed. Returns any
+   * `startup.restoreError` reported in the `ready` event, or `null` on a clean boot/restore.
+   */
+  fun reboot(restoreFrom: File? = null): String? {
     while (true) {
       val snapshot = installed
       val baseCommand = simulatorCommand(snapshot?.apk ?: config.systemApk)
@@ -194,7 +197,16 @@ internal class VirtualDevice(
       }
       if (booted) break
     }
-    simulator()
+    val link = simulator()
+    val event = runCatching { link.readyEvent.getNow(null) }.getOrNull()
+    val startup =
+      (event?.get("startup") as? kotlinx.serialization.json.JsonObject)
+        ?: ((event?.get("info") as? kotlinx.serialization.json.JsonObject)?.get("startup")
+          as? kotlinx.serialization.json.JsonObject)
+    return (startup?.get("restoreError") as? kotlinx.serialization.json.JsonPrimitive)
+      ?.takeIf { it.isString }
+      ?.content
+      ?.takeIf { it.isNotBlank() }
   }
 
   /**

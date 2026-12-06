@@ -122,11 +122,15 @@ class EmulatorExtendedServicesTest {
       import json, os, sys
 
       log_path = sys.argv[1]
+      fail_marker = os.path.join(os.path.dirname(log_path), "fail_restore")
       state = {
           "passthroughOpacity": 0.0,
       }
 
-      print(json.dumps({"event": "ready"}), flush=True)
+      ready = {"event": "ready"}
+      if os.path.exists(fail_marker):
+          ready["startup"] = {"restoreError": "disk full"}
+      print(json.dumps(ready), flush=True)
       for raw in sys.stdin:
           raw = raw.strip()
           if not raw:
@@ -447,14 +451,15 @@ class EmulatorExtendedServicesTest {
           xrCommands.any { it["passthroughOpacity"]?.jsonPrimitive?.doubleOrNull == 0.75 },
           xrCommands.toString(),
         )
-        assertTrue(
-          xrCommands.any { it["action"]?.jsonPrimitive?.contentOrNull == "reset" },
-          xrCommands.toString(),
-        )
-        assertTrue(
-          xrCommands.any { it["head"] != null },
-          xrCommands.toString(),
-        )
+        val resetCmd = xrCommands.firstOrNull {
+          it["action"]?.jsonPrimitive?.contentOrNull == "reset"
+        }
+        assertNotNull(resetCmd, xrCommands.toString())
+        val resetHead = resetCmd["head"]?.jsonObject
+        assertNotNull(resetHead, resetCmd.toString())
+        assertEquals(0.0, resetHead["x"]?.jsonPrimitive?.doubleOrNull)
+        assertEquals(0.0, resetHead["yaw"]?.jsonPrimitive?.doubleOrNull)
+        assertEquals(0.0, resetHead["pitch"]?.jsonPrimitive?.doubleOrNull)
         val touches = commands().filter { it["cmd"]?.jsonPrimitive?.contentOrNull == "touch" }
         assertEquals(
           listOf("down", "up"),
@@ -468,7 +473,7 @@ class EmulatorExtendedServicesTest {
 
   @Test
   fun `SnapshotService saves, lists, screenshots, updates, loads, and deletes snapshots`() =
-    withFakeDevice { _, grpc, _, _, lastRestoredDir ->
+    withFakeDevice { device, grpc, _, _, lastRestoredDir ->
       val channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.port).usePlaintext().build()
       try {
         val snapshots =
@@ -520,10 +525,59 @@ class EmulatorExtendedServicesTest {
         assertNotNull(restored)
         assertTrue(File(restored, "data/prefs.xml").isFile)
 
-        // Delete snapshot removes it cleanly.
+        // A restoreError in the simulator's ready event fails loadSnapshot.
+        val failMarker = File(device.config.dir, "fail_restore")
+        failMarker.writeText("1")
+        try {
+          val failedRestore =
+            snapshots.loadSnapshot(SnapshotPackage.newBuilder().setSnapshotId("snap1").build())
+          assertFalse(failedRestore.success)
+          assertTrue(
+            "disk full" in failedRestore.err.toStringUtf8(),
+            failedRestore.err.toStringUtf8(),
+          )
+        } finally {
+          failMarker.delete()
+        }
+
+        // A snapshot saved for a different package is marked Incompatible and refused on load.
+        val foreignDir = File(device.config.dir, "snapshots/foreign").apply { mkdirs() }
+        File(foreignDir, "snapshot.json")
+          .writeText(
+            """{"id":"foreign","packageName":"com.other.app","logicalName":"Other","description":"","creationTimeSec":1,"rotation":0,"folded":false}""",
+          )
+        val allList =
+          snapshots.listSnapshots(
+            SnapshotFilter.newBuilder().setStatusFilter(SnapshotFilter.LoadStatus.All).build(),
+          )
+        assertEquals(
+          SnapshotDetails.LoadStatus.Incompatible,
+          allList.snapshotsList.first { it.snapshotId == "foreign" }.status,
+        )
+        val compatList =
+          snapshots.listSnapshots(
+            SnapshotFilter.newBuilder()
+              .setStatusFilter(SnapshotFilter.LoadStatus.CompatibleOnly)
+              .build(),
+          )
+        assertTrue(compatList.snapshotsList.none { it.snapshotId == "foreign" })
+        val foreignLoad =
+          snapshots.loadSnapshot(SnapshotPackage.newBuilder().setSnapshotId("foreign").build())
+        assertFalse(foreignLoad.success)
+        assertTrue(
+          "com.other.app" in foreignLoad.err.toStringUtf8(),
+          foreignLoad.err.toStringUtf8(),
+        )
+
+        // Delete snapshots removes them cleanly.
         val deleted =
           snapshots.deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId("snap1").build())
         assertTrue(deleted.success)
+        assertTrue(
+          snapshots
+            .deleteSnapshot(SnapshotPackage.newBuilder().setSnapshotId("foreign").build())
+            .success,
+        )
         assertEquals(0, snapshots.listSnapshots(SnapshotFilter.getDefaultInstance()).snapshotsCount)
         assertFailsWith<StatusRuntimeException> {
           snapshots.getScreenshot(SnapshotId.newBuilder().setSnapshotId("snap1").build())

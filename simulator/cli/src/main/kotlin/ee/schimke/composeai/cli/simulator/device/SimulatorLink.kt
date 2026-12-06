@@ -33,6 +33,9 @@ internal class SimulatorLink(command: List<String>, private val onLine: (String)
   /** The `ready` event's `info`, once the app (or the system UI) is up. */
   val ready = CompletableFuture<JsonObject>()
 
+  /** The full `ready` event JSON (including top-level `startup`), once up. */
+  val readyEvent = CompletableFuture<JsonObject>()
+
   init {
     Thread(
         {
@@ -40,6 +43,7 @@ internal class SimulatorLink(command: List<String>, private val onLine: (String)
             for (line in lines) route(line)
           }
           val gone = IllegalStateException("the simulator exited (${process.waitFor()})")
+          readyEvent.completeExceptionally(gone)
           ready.completeExceptionally(gone)
           pending.values.forEach { it.completeExceptionally(gone) }
         },
@@ -64,6 +68,7 @@ internal class SimulatorLink(command: List<String>, private val onLine: (String)
       return
     }
     if ((json?.get("event") as? JsonPrimitive)?.contentOrNull == "ready") {
+      readyEvent.complete(json)
       ready.complete(json["info"] as? JsonObject ?: JsonObject(emptyMap()))
     }
     onLine(line)
