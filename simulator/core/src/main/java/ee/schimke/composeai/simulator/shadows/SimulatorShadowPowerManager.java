@@ -3,7 +3,11 @@ package ee.schimke.composeai.simulator.shadows;
 import android.os.Build;
 import android.os.PowerManager;
 import ee.schimke.composeai.simulator.WorldServices;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -31,6 +35,28 @@ public class SimulatorShadowPowerManager extends ShadowPowerManager {
 
   private static boolean fromWorld() {
     return WorldServices.serves(THERMAL);
+  }
+
+  /** Listeners [adoptListeners] moved to the world, to the manager that registered them there. */
+  private static final Map<Object, PowerManager> adopted = new ConcurrentHashMap<>();
+
+  /**
+   * Registers with the world, through [power], the listeners the app registered with Robolectric's
+   * per-app status before the world served {@code thermalservice} (in {@code Application.onCreate},
+   * say), so they hear the device's status from now on. Each manager can remove its own.
+   */
+  public static void adoptListeners(PowerManager power) {
+    Set<Object> local =
+        ReflectionHelpers.getStaticField(ShadowPowerManager.class, "thermalListeners");
+    List<Object> listeners;
+    synchronized (local) {
+      listeners = new ArrayList<>(local);
+      local.clear();
+    }
+    for (Object listener : listeners) {
+      power.addThermalStatusListener((PowerManager.OnThermalStatusChangedListener) listener);
+      adopted.put(listener, power);
+    }
   }
 
   /** The {@code IThermalService} proxy {@code PowerManager} was made with. */
@@ -67,6 +93,12 @@ public class SimulatorShadowPowerManager extends ShadowPowerManager {
   protected void removeThermalStatusListener(Object listener) {
     if (!fromWorld()) {
       super.removeThermalStatusListener(listener);
+      return;
+    }
+    // One registered before the world came was moved to the manager that adopted it.
+    PowerManager owner = adopted.remove(listener);
+    if (owner != null && owner != real) {
+      owner.removeThermalStatusListener((PowerManager.OnThermalStatusChangedListener) listener);
       return;
     }
     // The platform's own, which Robolectric replaced: unregister the internal listener it made.

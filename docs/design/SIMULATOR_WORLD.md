@@ -130,9 +130,11 @@ main looper being idled while it waits.
 
 ## Next
 
-- **Earlier install.** `Session` installs the world's services once the app joins the bus; the
-  install should move before `Application.onCreate` (`DeviceBus.joinEarly`) so managers an app
-  creates while starting see them too.
+- **Earlier install.** `Session` installs the world's services once the app joins the bus, after
+  `Application.onCreate`. The app context's `PowerManager` is pointed at the world then, and the
+  thermal listeners the app registered while starting move to it. Another manager made before the
+  install (an activity's) keeps its local service. The install should move before
+  `Application.onCreate` (`DeviceBus.joinEarly`).
 - **Sandboxes.** A sandboxed device reaches its bus over a Unix socket; the world joins the same
   way (`World.connect` takes the path), or runs in a JVM of its own inside the sandbox.
 - **Control.** `thermal` (and each later service's state) as control-channel commands and

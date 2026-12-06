@@ -120,6 +120,10 @@ public final class WorldServices {
               .getMethod("asInterface", IBinder.class)
               .invoke(null, binder);
       ReflectionHelpers.setField(instance, manager[1], proxy);
+      // Listeners the app registered before the world served it now hear the world.
+      if (instance instanceof android.os.PowerManager power) {
+        ee.schimke.composeai.simulator.shadows.SimulatorShadowPowerManager.adoptListeners(power);
+      }
     } catch (ReflectiveOperationException | RuntimeException e) {
       System.err.println("world: " + name + ": the cached manager keeps its service: " + e);
     }

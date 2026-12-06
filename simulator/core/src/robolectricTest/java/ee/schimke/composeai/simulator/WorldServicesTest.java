@@ -136,6 +136,50 @@ public class WorldServicesTest {
     assertTrue(thermal.getStatusListeners().isEmpty());
   }
 
+  @Test
+  public void aListenerRegisteredBeforeTheInstallHearsTheWorld() throws Exception {
+    // As an app registering in Application.onCreate, before the simulator joins the world: the
+    // shadow keeps the listener in Robolectric's own list.
+    java.util.Set<?> installed = ReflectionHelpers.getStaticField(WorldServices.class, "installed");
+    installed.clear();
+    PowerManager power = app.getSystemService(PowerManager.class);
+    List<Integer> heard = new CopyOnWriteArrayList<>();
+    PowerManager.OnThermalStatusChangedListener listener = heard::add;
+    power.addThermalStatusListener(listener);
+
+    WorldServices.install();
+    await(() -> heard.size() == 1);
+    thermal.setStatus(ThermalService.STATUS_LIGHT);
+    await(() -> heard.size() == 2);
+    assertEquals(PowerManager.THERMAL_STATUS_LIGHT, (int) heard.get(1));
+
+    power.removeThermalStatusListener(listener);
+    assertTrue(thermal.getStatusListeners().isEmpty());
+  }
+
+  @Test
+  public void aListenerAdoptedFromAnotherManagerIsRemovedThroughAny() throws Exception {
+    java.util.Set<?> installed = ReflectionHelpers.getStaticField(WorldServices.class, "installed");
+    installed.clear();
+    // An activity's PowerManager is its own, not the application context's.
+    PowerManager own =
+        (PowerManager)
+            ReflectionHelpers.callConstructor(
+                PowerManager.class,
+                ClassParameter.from(android.content.Context.class, app),
+                ClassParameter.from(
+                    Class.forName("android.os.IPowerManager"), null),
+                ClassParameter.from(Class.forName(ThermalService.DESCRIPTOR), null),
+                ClassParameter.from(android.os.Handler.class, null));
+    PowerManager.OnThermalStatusChangedListener listener = status -> {};
+    own.addThermalStatusListener(listener);
+    WorldServices.install();
+    await(() -> thermal.getStatusListeners().size() == 1);
+
+    own.removeThermalStatusListener(listener);
+    assertTrue(thermal.getStatusListeners().isEmpty());
+  }
+
   /** Lets the main looper run until [done]: callbacks arrive on binder threads, then post to it. */
   private static void await(BooleanSupplier done) {
     long deadline = System.nanoTime() + 5_000_000_000L;
