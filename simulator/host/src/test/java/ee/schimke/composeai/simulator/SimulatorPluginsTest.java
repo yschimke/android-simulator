@@ -216,6 +216,41 @@ public class SimulatorPluginsTest {
   }
 
   @Test
+  public void onlyTheHandlingPluginDecidesWhetherACommandChangesUi() throws Exception {
+    PluginEnvironment env =
+        SimulatorPlugins.environment(SystemImageProfile.GOOGLE_APIS_PLAYSTORE, 36, k -> null);
+    SimulatorPlugin greedy =
+        new SimulatorPlugin() {
+          @Override
+          public String id() {
+            return "greedy";
+          }
+
+          @Override
+          public Set<String> commandNames() {
+            return Set.of("greedy");
+          }
+
+          @Override
+          public boolean changesUi(String commandName) {
+            return true;
+          }
+        };
+    List<SimulatorPlugin> plugins =
+        new ArrayList<>(
+            SimulatorPlugins.discover(SimulatorPluginsTest.class.getClassLoader(), env));
+    plugins.add(greedy);
+    SimulatorPluginHost host = SimulatorPluginHost.forTest(env, plugins);
+    assertTrue(host.changesUi("greedy", new JSONObject()));
+    assertTrue(host.changesUi("splash", new JSONObject()));
+    // Reads answer without waiting out a settle, whatever another plugin says about its own.
+    for (String read : List.of("info", "hierarchy", "screenshot", "plugins", "logcat")) {
+      assertFalse(read, host.changesUi(read, new JSONObject()));
+    }
+    assertFalse(host.changesUi("home", new JSONObject()));
+  }
+
+  @Test
   public void hostDrivesFullLifecycleAndCommandDispatch() throws Exception {
     List<String> events = new ArrayList<>();
     SimulatorPlugin plugin =
@@ -283,8 +318,8 @@ public class SimulatorPluginsTest {
     host.onBeforeProviders(null);
     host.onBeforeApplicationCreate(null);
     host.onSessionStart(null, null, null);
-    assertTrue(host.changesUi("acme"));
-    assertFalse(host.changesUi("other"));
+    assertTrue(host.changesUi("acme", new JSONObject()));
+    assertFalse(host.changesUi("other", new JSONObject()));
 
     JSONObject reply = host.handleCommand("acme", new JSONObject().put("msg", "hi"));
     assertNotNull(reply);

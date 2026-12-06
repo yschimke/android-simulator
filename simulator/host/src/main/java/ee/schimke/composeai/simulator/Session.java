@@ -676,7 +676,8 @@ public final class Session {
                 command.optLong("ms", Stillness.DEFAULT_TIMEOUT_MS)),
             stillDisplay,
             null,
-            System.nanoTime());
+            System.nanoTime(),
+            0);
         return;
       }
       if (name.equals("screenshot")
@@ -700,7 +701,7 @@ public final class Session {
         return;
       }
       boolean streamingTouchpad = name.equals("touchpad") && command.has("action");
-      boolean uiChanging = !streamingTouchpad && changesUi(name);
+      boolean uiChanging = !streamingTouchpad && changesUi(name, command);
       if (uiChanging) findings.input();
       JSONObject ran = run(name, command);
       findings.answered(name, ran);
@@ -747,10 +748,12 @@ public final class Session {
   }
 
   /**
-   * Samples [display] (the default one when null) once per {@link Stillness#pollMs()} until [still] says the wait is
-   * over, then answers [id] with whether the screen came to rest ({@code still}), {@code waitedMs}
-   * on the simulator's (virtual) clock and {@code wallMs} of real time since [startNanos]. Further
-   * commands wait behind it, as behind any settle.
+   * Samples [display] (the default one when null) after [delayMs], then once per {@link
+   * Stillness#pollMs()}, until [still] says the wait is over, then answers [id] with whether the
+   * screen came to rest ({@code still}), {@code waitedMs} on the simulator's (virtual) clock and
+   * {@code wallMs} of real time since [startNanos]. Further commands wait behind it, as behind any
+   * settle. A wait starts with a sample at once, so a screen already at rest is proven still by two
+   * samples one quiet period apart, rather than after a period spent waiting for the first.
    */
   private void untilStill(
       Replies replies,
@@ -758,9 +761,10 @@ public final class Session {
       Stillness still,
       Integer display,
       int[] previous,
-      long startNanos) {
+      long startNanos,
+      long delayMs) {
     later(
-        still.pollMs(),
+        delayMs,
         () -> {
           try {
             long now = SystemClock.uptimeMillis();
@@ -781,7 +785,7 @@ public final class Session {
                       .put("wallMs", (System.nanoTime() - startNanos) / 1_000_000)
                       .object());
             } else {
-              untilStill(replies, id, still, display, pixels, startNanos);
+              untilStill(replies, id, still, display, pixels, startNanos, still.pollMs());
             }
           } catch (Throwable t) {
             replies.error(id, describe(t));
@@ -805,8 +809,8 @@ public final class Session {
     }
   }
 
-  private boolean changesUi(String name) {
-    if (plugins.changesUi(name)
+  private boolean changesUi(String name, JSONObject command) {
+    if (plugins.changesUi(name, command)
         || "controls".equals(name)
         || DeviceDisplay.changesUi(name)
         || DeviceState.changesUi(name)
