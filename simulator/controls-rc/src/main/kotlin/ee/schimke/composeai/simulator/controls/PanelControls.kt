@@ -42,6 +42,7 @@ import ee.schimke.composeai.rccreation.compose.state.rsp
 import ee.schimke.composeai.rccreation.compose.state.selectIfGt
 import ee.schimke.composeai.rccreation.compose.state.selectIfLt
 import ee.schimke.composeai.rccreation.compose.text.RemoteFontWeight
+import ee.schimke.composeai.rccreation.compose.text.RemoteTextAlign
 import ee.schimke.composeai.rccreation.compose.text.RemoteTextOverflow
 import ee.schimke.composeai.rcplayer.protocol.RcInputs
 
@@ -64,6 +65,9 @@ object PanelControls {
   const val HEADER_DP = 32
   private const val BUTTON_DP = 36
   private const val GAP_DP = 6
+
+  /** A slider's value label: wide enough for "-179.99999 °" at 14 sp. */
+  private const val VALUE_DP = 120
 
   private val ACCENT = Color(0xFF3567E8)
   private val ACCENT_DARK = Color(0xFF8AB4F8)
@@ -182,7 +186,15 @@ object PanelControls {
         horizontalArrangement = RemoteArrangement.SpaceBetween,
       ) {
         Label(label)
-        RemoteText(shown, color = text, fontSize = 14.rsp)
+        // A fixed width, end-aligned: the value is a dynamic string, and a player that measures
+        // it once (at the value it starts with) otherwise clips a longer one ("51." for 51.5074).
+        RemoteText(
+          shown,
+          modifier = RemoteModifier.width(VALUE_DP.rdp),
+          color = text,
+          fontSize = 14.rsp,
+          textAlign = RemoteTextAlign.End,
+        )
       }
       // Gaps are spacers rather than the row's spacing: the TypeScript player leaves a row's
       // spacing out when it shares the rest among weights, so the last button would be clipped.

@@ -91,6 +91,7 @@ internal class ControlsWindow(
         },
       )
       dialog.setContent { SimulatorDesktopTheme { Content() } }
+      dockTo(owner, dialog)
     }
   }
 
@@ -143,7 +144,7 @@ internal class ControlsWindow(
     fit()
     if (!placed) {
       // Beside the device's window, on its right.
-      dialog.setLocation(owner.x + owner.width + 8, owner.y)
+      dialog.setLocation(owner.x + owner.width + GAP, owner.y)
       placed = true
     }
     dialog.isVisible = true

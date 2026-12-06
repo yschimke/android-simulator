@@ -674,7 +674,7 @@ class ServeSimulatorRoutesTest {
       "\"signIn\":\"/auth/github/start\"",
       message = "a refused start links here",
     )
-    assertContains(viewer, """<a class="muted" href="/">All apps</a>""")
+    assertContains(viewer, """<a class="muted crumb" href="/">All apps</a>""")
 
     signedIn = "github:someone"
     val page = call("/").second

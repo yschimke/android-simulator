@@ -118,6 +118,7 @@ internal class LogcatWindow(
         },
       )
       dialog.setContent { SimulatorDesktopTheme { Content() } }
+      dockTo(owner, dialog)
     }
   }
 
@@ -132,7 +133,7 @@ internal class LogcatWindow(
       if (!placed) {
         // Below the device's window, where there is room; else over its lower part.
         val screen = owner.graphicsConfiguration?.bounds
-        val below = owner.y + owner.height + 8
+        val below = owner.y + owner.height + GAP
         val y =
           if (screen == null || below + dialog.height <= screen.y + screen.height) below
           else maxOf(screen.y, screen.y + screen.height - dialog.height)
