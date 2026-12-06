@@ -1,0 +1,272 @@
+// displaylist/1 frames drawn with Canvas 2D: what the app drew, drawn again in the browser at the
+// page's own scale, rather than a picture of it. The format is DisplayLists' (simulator-core); its
+// reference renderer is DisplayLists.replay, and this one should draw what that one does.
+//
+//   const renderer = new DisplayListRenderer();
+//   await renderer.prepare(frame);        // decodes the frame's new images and its rasters
+//   renderer.draw(canvas.getContext('2d'), frame, devicePixelRatio * zoom);
+//
+// Images a frame sends are kept by id for the frames after it; rasters (draws the format cannot
+// describe) are the frame's own.
+(function (root) {
+  'use strict';
+
+  const HUGE = 1e7;
+
+  function argb(c) {
+    const v = c >>> 0;
+    return `rgba(${(v >>> 16) & 255},${(v >>> 8) & 255},${v & 255},${((v >>> 24) & 255) / 255})`;
+  }
+
+  async function decode(png) {
+    const bytes = Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0));
+    return createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+  }
+
+  class DisplayListRenderer {
+    constructor() {
+      this.images = new Map();
+      this.rasters = new Map();
+    }
+
+    /** Decodes [frame]'s new images and its rasters, before draw. */
+    async prepare(frame) {
+      const work = [];
+      for (const [id, image] of Object.entries(frame.images || {})) {
+        work.push(decode(image.png).then((bitmap) => this.images.set(String(id), bitmap)));
+      }
+      this.rasters = new Map();
+      frame.ops.forEach((op, index) => {
+        if (op[0] === 'raster') {
+          work.push(decode(op[5]).then((bitmap) => this.rasters.set(index, bitmap)));
+        }
+      });
+      await Promise.all(work);
+    }
+
+    /** Draws [frame] onto [ctx], [scale] device pixels to one of the app's. */
+    draw(ctx, frame, scale = 1) {
+      const base = new DOMMatrix([scale, 0, 0, scale, 0, 0]);
+      const width = ctx.canvas.width;
+      const height = ctx.canvas.height;
+      // Each save level: the matrix it restores to, and for a layer the context it draws back into.
+      const stack = [];
+      let current = ctx;
+      let matrix = base;
+      current.save();
+      current.setTransform(matrix);
+
+      const apply = (paint, fill, stroke) => {
+        const style = paint.s || 'fill';
+        current.globalAlpha = 1;
+        if (style !== 'stroke') {
+          current.fillStyle = argb(paint.c ?? 0xff000000);
+          fill();
+        }
+        if (style !== 'fill') {
+          current.strokeStyle = argb(paint.c ?? 0xff000000);
+          // A hairline (width 0) is one device pixel wide.
+          current.lineWidth = paint.w ? paint.w : 1 / scale;
+          current.lineCap = paint.cap || 'butt';
+          current.lineJoin = paint.join || 'miter';
+          current.miterLimit = paint.miter ?? 4;
+          stroke();
+        }
+      };
+      const shape = (path, paint, fillRule) =>
+        apply(paint, () => current.fill(path, fillRule), () => current.stroke(path));
+      const outside = (path) => {
+        // A difference clip: everything but [path] (whose own fill rule it does not keep).
+        const p = new Path2D();
+        p.rect(-HUGE, -HUGE, 2 * HUGE, 2 * HUGE);
+        p.addPath(path);
+        current.clip(p, 'evenodd');
+      };
+      const fillScreen = (color) => {
+        current.save();
+        current.setTransform(1, 0, 0, 1, 0, 0);
+        current.fillStyle = argb(color);
+        current.fillRect(0, 0, width, height);
+        current.restore();
+      };
+
+      frame.ops.forEach((op, index) => {
+        switch (op[0]) {
+          case 'save':
+            stack.push({ matrix });
+            current.save();
+            break;
+          case 'saveLayer': {
+            // Drawn into a canvas of its own, then composited with its alpha at restore.
+            const layer = new OffscreenCanvas(width, height);
+            const layerCtx = layer.getContext('2d');
+            layerCtx.setTransform(matrix);
+            stack.push({ matrix, layer, parent: current, alpha: op[2] / 255 });
+            current.save();
+            current = layerCtx;
+            break;
+          }
+          case 'restore': {
+            const level = stack.pop();
+            if (!level) break;
+            if (level.layer) {
+              current = level.parent;
+              current.save();
+              current.setTransform(1, 0, 0, 1, 0, 0);
+              current.globalAlpha = level.alpha;
+              current.drawImage(level.layer, 0, 0);
+              current.restore();
+            }
+            current.restore();
+            matrix = level.matrix;
+            current.setTransform(matrix);
+            break;
+          }
+          case 'matrix':
+            matrix = base.multiply(new DOMMatrix(op.slice(1, 7)));
+            current.setTransform(matrix);
+            break;
+          case 'clipRect': {
+            const p = new Path2D();
+            p.rect(op[1], op[2], op[3] - op[1], op[4] - op[2]);
+            if (op[5] === 'intersect') current.clip(p);
+            else if (op[5] === 'difference') outside(p);
+            break;
+          }
+          case 'clipPath': {
+            const p = new Path2D(op[1].d);
+            const rule = op[1].fill === 'evenOdd' ? 'evenodd' : 'nonzero';
+            if (op[2] === 'intersect') current.clip(p, rule);
+            else if (op[2] === 'difference') outside(p);
+            break;
+          }
+          case 'color':
+            if (op[2] === 'clear' || op[2] === 'src') {
+              current.save();
+              current.setTransform(1, 0, 0, 1, 0, 0);
+              current.clearRect(0, 0, width, height);
+              current.restore();
+              if (op[2] === 'src') fillScreen(op[1]);
+            } else {
+              fillScreen(op[1]);
+            }
+            break;
+          case 'paint':
+            fillScreen(op[1].c ?? 0xff000000);
+            break;
+          case 'rect': {
+            const p = new Path2D();
+            p.rect(op[1], op[2], op[3] - op[1], op[4] - op[2]);
+            shape(p, op[5]);
+            break;
+          }
+          case 'rrect': {
+            const p = new Path2D();
+            p.roundRect(op[1], op[2], op[3] - op[1], op[4] - op[2], [{ x: op[5], y: op[6] }]);
+            shape(p, op[7]);
+            break;
+          }
+          case 'oval': {
+            const p = new Path2D();
+            p.ellipse((op[1] + op[3]) / 2, (op[2] + op[4]) / 2, (op[3] - op[1]) / 2, (op[4] - op[2]) / 2, 0, 0, 2 * Math.PI);
+            shape(p, op[5]);
+            break;
+          }
+          case 'arc': {
+            const [, l, t, r, b, start, sweep, useCenter, paint] = op;
+            const cx = (l + r) / 2;
+            const cy = (t + b) / 2;
+            const p = new Path2D();
+            if (useCenter) p.moveTo(cx, cy);
+            const from = (start * Math.PI) / 180;
+            const full = Math.abs(sweep) >= 360;
+            const to = full ? from + 2 * Math.PI * Math.sign(sweep || 1) : ((start + sweep) * Math.PI) / 180;
+            p.ellipse(cx, cy, (r - l) / 2, (b - t) / 2, 0, from, to, sweep < 0);
+            if (useCenter) p.closePath();
+            shape(p, paint);
+            break;
+          }
+          case 'line': {
+            const p = new Path2D();
+            p.moveTo(op[1], op[2]);
+            p.lineTo(op[3], op[4]);
+            // A line is only ever stroked, whatever its paint's style.
+            shape(p, Object.assign({}, op[5], { s: 'stroke' }));
+            break;
+          }
+          case 'path':
+            shape(new Path2D(op[1].d), op[2], op[1].fill === 'evenOdd' ? 'evenodd' : 'nonzero');
+            break;
+          case 'text':
+            text(current, op[1], op[2], op[3], op[4], op[5] === 'rtl', scale);
+            break;
+          case 'image': {
+            const bitmap = this.images.get(String(op[1]));
+            if (!bitmap) break;
+            const src = op[2] || [0, 0, bitmap.width, bitmap.height];
+            const dst = op[3];
+            const paint = op[4] || {};
+            current.save();
+            current.imageSmoothingEnabled = !!paint.filter;
+            current.globalAlpha = paint.c === undefined ? 1 : ((paint.c >>> 24) & 255) / 255;
+            current.drawImage(bitmap, src[0], src[1], src[2] - src[0], src[3] - src[1], dst[0], dst[1], dst[2] - dst[0], dst[3] - dst[1]);
+            current.restore();
+            break;
+          }
+          case 'raster': {
+            const bitmap = this.rasters.get(index);
+            if (!bitmap) break;
+            current.save();
+            current.setTransform(base);
+            current.imageSmoothingEnabled = scale !== 1;
+            current.drawImage(bitmap, op[1], op[2]);
+            current.restore();
+            break;
+          }
+          default:
+            // An operation of a later format: skipped.
+            break;
+        }
+      });
+      while (current !== ctx && stack.length) {
+        const level = stack.pop();
+        if (level.layer) current = level.parent;
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Android's text, on its baseline at (x, y), with the browser's fonts. */
+  function text(ctx, string, x, y, paint, rtl, scale) {
+    const size = paint.size || 12;
+    ctx.save();
+    ctx.font = `${paint.italic ? 'italic ' : ''}${paint.weight || 400} ${size}px ${paint.family || 'sans-serif'}`;
+    ctx.textAlign = paint.align || 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    if (paint.letterSpacing && 'letterSpacing' in ctx) ctx.letterSpacing = `${paint.letterSpacing * size}px`;
+    ctx.translate(x, y);
+    if (paint.scaleX !== undefined || paint.skewX !== undefined) {
+      ctx.transform(paint.scaleX ?? 1, 0, paint.skewX ?? 0, 1, 0, 0);
+    }
+    const color = argb(paint.c ?? 0xff000000);
+    ctx.fillStyle = color;
+    ctx.fillText(string, 0, 0);
+    if (paint.fakeBold) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = size / 24;
+      ctx.strokeText(string, 0, 0);
+    }
+    if (paint.underline || paint.strike) {
+      const width = ctx.measureText(string).width;
+      const left = ctx.textAlign === 'center' ? -width / 2 : ctx.textAlign === 'right' ? -width : 0;
+      const thickness = Math.max(size / 18, 1 / scale);
+      if (paint.underline) ctx.fillRect(left, size * 0.11, width, thickness);
+      if (paint.strike) ctx.fillRect(left, -size * 0.28, width, thickness);
+    }
+    ctx.restore();
+  }
+
+  root.DisplayListRenderer = DisplayListRenderer;
+  if (typeof module !== 'undefined') module.exports = { DisplayListRenderer };
+})(typeof window !== 'undefined' ? window : globalThis);

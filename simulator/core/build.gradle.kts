@@ -108,6 +108,8 @@ tasks.withType<Test>().configureEach {
   jvmArgs(
     "--add-opens=java.base/java.net=ALL-UNNAMED",
     "--add-opens=java.base/java.io=ALL-UNNAMED",
+    // PathIterator's buffer (DisplayListsTest), as the simulator JVM opens it (SimulatorJvm).
+    "--add-opens=java.base/java.nio=ALL-UNNAMED",
   )
 }
 

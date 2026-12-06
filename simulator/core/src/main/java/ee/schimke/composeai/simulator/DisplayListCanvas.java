@@ -1,0 +1,844 @@
+package ee.schimke.composeai.simulator;
+
+import android.graphics.BlendMode;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.NinePatch;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Picture;
+import android.graphics.PorterDuff;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Region;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.function.Consumer;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * A {@link Canvas} that records what is drawn on it as {@code displaylist/1} operations
+ * ({@link DisplayLists}) rather than drawing pixels: what a frontend redraws itself, at any scale,
+ * with its own renderer (CanvasKit or Canvas 2D in a browser, Skia on a desktop).
+ *
+ * <p>The canvas keeps its own state (matrix, clip, save stack) as any canvas does, over a bitmap of
+ * the display's size that nothing is drawn into, so {@code quickReject} and {@code getClipBounds}
+ * answer as they would. Each draw records:
+ *
+ * <ul>
+ *   <li>the canvas's whole matrix, as an affine {@code ["matrix", a, b, c, d, e, f]}, whenever it
+ *       differs from the last one recorded at this save level: read from the canvas, so a transform
+ *       made through any method (a final or hidden one included) is in it;
+ *   <li>clips as they are made ({@code clipRect}, {@code clipPath}, and their {@code Out} forms);
+ *   <li>the draw itself with its paint, where the frontend can draw it as Android would;
+ *   <li>otherwise its pixels: the one call drawn here, in device space, into a bitmap the size of
+ *       its clip bounds, as {@code ["raster", x, y, w, h, png]} drawn at identity under the
+ *       recorded clip. That covers shaders, color and mask filters, path effects, blend modes,
+ *       shadows, perspective, pictures, meshes, vertices, glyph runs and nine-patches.
+ * </ul>
+ */
+public final class DisplayListCanvas extends Canvas {
+
+  private final JSONArray ops = new JSONArray();
+  private final DisplayLists.Images images;
+  private final int width;
+  private final int height;
+
+  /** The matrix last recorded, as Android's 9 values; null for identity. One per save level. */
+  private float[] recorded;
+
+  /** The recorded matrices of the save levels below, null for identity (so not an ArrayDeque). */
+  private final Deque<float[]> recordedStack = new java.util.LinkedList<>();
+  private int rasters;
+  private int drawn;
+
+  /**
+   * Above 0 while {@code Canvas}'s own state method runs: one overload calls another (a {@code
+   * saveLayer} the one with flags), and only the outer call is recorded.
+   */
+  private int nested;
+
+  private int nest(java.util.function.IntSupplier call) {
+    nested++;
+    try {
+      return call.getAsInt();
+    } finally {
+      nested--;
+    }
+  }
+
+  private boolean nest(java.util.function.BooleanSupplier call) {
+    nested++;
+    try {
+      return call.getAsBoolean();
+    } finally {
+      nested--;
+    }
+  }
+
+  DisplayListCanvas(int width, int height, DisplayLists.Images images) {
+    // State only: clips and quickReject need a device size; nothing is drawn into it.
+    super(Bitmap.createBitmap(Math.max(1, width), Math.max(1, height), Bitmap.Config.ALPHA_8));
+    this.width = width;
+    this.height = height;
+    this.images = images;
+  }
+
+  JSONArray ops() {
+    return ops;
+  }
+
+  /** Draws recorded as their pixels ({@code raster}), out of all draws. */
+  int rasters() {
+    return rasters;
+  }
+
+  int draws() {
+    return drawn;
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // State
+
+  @Override
+  public int save() {
+    if (nested == 0) {
+      recordedStack.push(copy(recorded));
+      op("save");
+    }
+    return nest(() -> super.save());
+  }
+
+  @Override
+  public int saveLayer(RectF bounds, Paint paint, int saveFlags) {
+    return layer(bounds, paint, () -> super.saveLayer(bounds, paint, saveFlags));
+  }
+
+  @Override
+  public int saveLayer(RectF bounds, Paint paint) {
+    return layer(bounds, paint, () -> super.saveLayer(bounds, paint));
+  }
+
+  @Override
+  public int saveLayer(float left, float top, float right, float bottom, Paint paint, int flags) {
+    return layer(
+        new RectF(left, top, right, bottom),
+        paint,
+        () -> super.saveLayer(left, top, right, bottom, paint, flags));
+  }
+
+  @Override
+  public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
+    return layer(
+        new RectF(left, top, right, bottom),
+        paint,
+        () -> super.saveLayer(left, top, right, bottom, paint));
+  }
+
+  @Override
+  public int saveLayerAlpha(RectF bounds, int alpha, int saveFlags) {
+    return layerAlpha(bounds, alpha, () -> super.saveLayerAlpha(bounds, alpha, saveFlags));
+  }
+
+  @Override
+  public int saveLayerAlpha(RectF bounds, int alpha) {
+    return layerAlpha(bounds, alpha, () -> super.saveLayerAlpha(bounds, alpha));
+  }
+
+  @Override
+  public int saveLayerAlpha(
+      float left, float top, float right, float bottom, int alpha, int saveFlags) {
+    return layerAlpha(
+        new RectF(left, top, right, bottom),
+        alpha,
+        () -> super.saveLayerAlpha(left, top, right, bottom, alpha, saveFlags));
+  }
+
+  @Override
+  public int saveLayerAlpha(float left, float top, float right, float bottom, int alpha) {
+    return layerAlpha(
+        new RectF(left, top, right, bottom),
+        alpha,
+        () -> super.saveLayerAlpha(left, top, right, bottom, alpha));
+  }
+
+  private int layer(RectF bounds, Paint paint, java.util.function.IntSupplier save) {
+    return layerAlpha(bounds, paint == null ? 255 : paint.getAlpha(), save);
+  }
+
+  /**
+   * A layer: what is drawn until its restore, composited with [alpha]. Its paint's other effects
+   * (a color filter, a blend mode) are not recorded.
+   */
+  private int layerAlpha(RectF bounds, int alpha, java.util.function.IntSupplier save) {
+    if (nested == 0) {
+      syncMatrix();
+      recordedStack.push(copy(recorded));
+      op("saveLayer", bounds == null ? JSONObject.NULL : rect(bounds), alpha);
+    }
+    return nest(save);
+  }
+
+  @Override
+  public void restore() {
+    if (nested == 0 && getSaveCount() > 1) {
+      recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
+      op("restore");
+    }
+    nest(
+        () -> {
+          super.restore(); // at the bottom, throws as Canvas does
+          return 0;
+        });
+  }
+
+  @Override
+  public void restoreToCount(int saveCount) {
+    if (nested == 0) {
+      for (int i = getSaveCount(); i > Math.max(saveCount, 1); i--) {
+        recorded = recordedStack.isEmpty() ? null : recordedStack.pop();
+        op("restore");
+      }
+    }
+    nest(
+        () -> {
+          super.restoreToCount(saveCount);
+          return 0;
+        });
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Clips
+
+  @Override
+  public boolean clipRect(RectF rect) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, "intersect");
+    return nest(() -> super.clipRect(rect));
+  }
+
+  @Override
+  public boolean clipRect(Rect rect) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, "intersect");
+    return nest(() -> super.clipRect(rect));
+  }
+
+  @Override
+  public boolean clipRect(float left, float top, float right, float bottom) {
+    if (nested == 0) clip(left, top, right, bottom, "intersect");
+    return nest(() -> super.clipRect(left, top, right, bottom));
+  }
+
+  @Override
+  public boolean clipRect(int left, int top, int right, int bottom) {
+    if (nested == 0) clip(left, top, right, bottom, "intersect");
+    return nest(() -> super.clipRect(left, top, right, bottom));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public boolean clipRect(RectF rect, Region.Op op) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, opName(op));
+    return nest(() -> super.clipRect(rect, op));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public boolean clipRect(Rect rect, Region.Op op) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, opName(op));
+    return nest(() -> super.clipRect(rect, op));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public boolean clipRect(float left, float top, float right, float bottom, Region.Op op) {
+    if (nested == 0) clip(left, top, right, bottom, opName(op));
+    return nest(() -> super.clipRect(left, top, right, bottom, op));
+  }
+
+  @Override
+  public boolean clipOutRect(RectF rect) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, "difference");
+    return nest(() -> super.clipOutRect(rect));
+  }
+
+  @Override
+  public boolean clipOutRect(Rect rect) {
+    if (nested == 0) clip(rect.left, rect.top, rect.right, rect.bottom, "difference");
+    return nest(() -> super.clipOutRect(rect));
+  }
+
+  @Override
+  public boolean clipOutRect(float left, float top, float right, float bottom) {
+    if (nested == 0) clip(left, top, right, bottom, "difference");
+    return nest(() -> super.clipOutRect(left, top, right, bottom));
+  }
+
+  @Override
+  public boolean clipOutRect(int left, int top, int right, int bottom) {
+    if (nested == 0) clip(left, top, right, bottom, "difference");
+    return nest(() -> super.clipOutRect(left, top, right, bottom));
+  }
+
+  @Override
+  public boolean clipPath(Path path) {
+    if (nested == 0) clipPath(path, "intersect");
+    return nest(() -> super.clipPath(path));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public boolean clipPath(Path path, Region.Op op) {
+    if (nested == 0) clipPath(path, opName(op));
+    return nest(() -> super.clipPath(path, op));
+  }
+
+  @Override
+  public boolean clipOutPath(Path path) {
+    if (nested == 0) clipPath(path, "difference");
+    return nest(() -> super.clipOutPath(path));
+  }
+
+  private void clip(float left, float top, float right, float bottom, String op) {
+    syncMatrix();
+    op("clipRect", left, top, right, bottom, op);
+  }
+
+  private void clipPath(Path path, String op) {
+    syncMatrix();
+    JSONObject svg = DisplayLists.path(path);
+    if (svg == null) {
+      // A path this platform cannot walk: its bounds, which clip at least as much as a device's.
+      RectF bounds = new RectF();
+      path.computeBounds(bounds, true);
+      op("clipRect", bounds.left, bounds.top, bounds.right, bounds.bottom, op);
+      return;
+    }
+    // An inverse fill clips out the path's inside.
+    if (svg.optBoolean("inverse")) op = "intersect".equals(op) ? "difference" : "intersect";
+    op("clipPath", svg, op);
+  }
+
+  @SuppressWarnings("deprecation")
+  private static String opName(Region.Op op) {
+    if (op == Region.Op.INTERSECT) return "intersect";
+    if (op == Region.Op.DIFFERENCE) return "difference";
+    return op.name().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Draws
+
+  @Override
+  public void drawColor(int color) {
+    draw(() -> op("color", color), c -> c.drawColor(color));
+  }
+
+  @Override
+  public void drawColor(long color) {
+    int argb = android.graphics.Color.toArgb(color);
+    draw(() -> op("color", argb), c -> c.drawColor(color));
+  }
+
+  @Override
+  public void drawColor(int color, PorterDuff.Mode mode) {
+    if (mode == PorterDuff.Mode.SRC_OVER) {
+      drawColor(color);
+    } else if (mode == PorterDuff.Mode.CLEAR || mode == PorterDuff.Mode.SRC) {
+      String name = mode == PorterDuff.Mode.CLEAR ? "clear" : "src";
+      draw(() -> op("color", mode == PorterDuff.Mode.CLEAR ? 0 : color, name), null);
+    } else {
+      raster(c -> c.drawColor(color, mode));
+    }
+  }
+
+  @Override
+  public void drawColor(int color, BlendMode mode) {
+    if (mode == BlendMode.SRC_OVER) {
+      drawColor(color);
+    } else if (mode == BlendMode.CLEAR || mode == BlendMode.SRC) {
+      draw(() -> op("color", mode == BlendMode.CLEAR ? 0 : color, mode == BlendMode.CLEAR ? "clear" : "src"), null);
+    } else {
+      raster(c -> c.drawColor(color, mode));
+    }
+  }
+
+  @Override
+  public void drawColor(long color, BlendMode mode) {
+    drawColor(android.graphics.Color.toArgb(color), mode);
+  }
+
+  @Override
+  public void drawARGB(int a, int r, int g, int b) {
+    drawColor(android.graphics.Color.argb(a, r, g, b));
+  }
+
+  @Override
+  public void drawRGB(int r, int g, int b) {
+    drawColor(android.graphics.Color.rgb(r, g, b));
+  }
+
+  @Override
+  public void drawPaint(Paint paint) {
+    shape(paint, p -> op("paint", p), c -> c.drawPaint(paint));
+  }
+
+  @Override
+  public void drawRect(RectF rect, Paint paint) {
+    drawRect(rect.left, rect.top, rect.right, rect.bottom, paint);
+  }
+
+  @Override
+  public void drawRect(Rect r, Paint paint) {
+    drawRect(r.left, r.top, r.right, r.bottom, paint);
+  }
+
+  @Override
+  public void drawRect(float left, float top, float right, float bottom, Paint paint) {
+    shape(
+        paint,
+        p -> op("rect", left, top, right, bottom, p),
+        c -> c.drawRect(left, top, right, bottom, paint));
+  }
+
+  @Override
+  public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
+    drawRoundRect(rect.left, rect.top, rect.right, rect.bottom, rx, ry, paint);
+  }
+
+  @Override
+  public void drawRoundRect(
+      float left, float top, float right, float bottom, float rx, float ry, Paint paint) {
+    shape(
+        paint,
+        p -> op("rrect", left, top, right, bottom, rx, ry, p),
+        c -> c.drawRoundRect(left, top, right, bottom, rx, ry, paint));
+  }
+
+  @Override
+  public void drawDoubleRoundRect(
+      RectF outer, float outerRx, float outerRy, RectF inner, float innerRx, float innerRy,
+      Paint paint) {
+    raster(c -> c.drawDoubleRoundRect(outer, outerRx, outerRy, inner, innerRx, innerRy, paint));
+  }
+
+  @Override
+  public void drawDoubleRoundRect(RectF outer, float[] outerRadii, RectF inner, float[] innerRadii, Paint paint) {
+    raster(c -> c.drawDoubleRoundRect(outer, outerRadii, inner, innerRadii, paint));
+  }
+
+  @Override
+  public void drawOval(RectF oval, Paint paint) {
+    drawOval(oval.left, oval.top, oval.right, oval.bottom, paint);
+  }
+
+  @Override
+  public void drawOval(float left, float top, float right, float bottom, Paint paint) {
+    shape(
+        paint,
+        p -> op("oval", left, top, right, bottom, p),
+        c -> c.drawOval(left, top, right, bottom, paint));
+  }
+
+  @Override
+  public void drawCircle(float cx, float cy, float radius, Paint paint) {
+    shape(
+        paint,
+        p -> op("oval", cx - radius, cy - radius, cx + radius, cy + radius, p),
+        c -> c.drawCircle(cx, cy, radius, paint));
+  }
+
+  @Override
+  public void drawArc(
+      RectF oval, float startAngle, float sweepAngle, boolean useCenter, Paint paint) {
+    drawArc(oval.left, oval.top, oval.right, oval.bottom, startAngle, sweepAngle, useCenter, paint);
+  }
+
+  @Override
+  public void drawArc(
+      float left, float top, float right, float bottom, float startAngle, float sweepAngle,
+      boolean useCenter, Paint paint) {
+    shape(
+        paint,
+        p -> op("arc", left, top, right, bottom, startAngle, sweepAngle, useCenter, p),
+        c -> c.drawArc(left, top, right, bottom, startAngle, sweepAngle, useCenter, paint));
+  }
+
+  @Override
+  public void drawLine(float startX, float startY, float stopX, float stopY, Paint paint) {
+    shape(
+        paint,
+        p -> op("line", startX, startY, stopX, stopY, p),
+        c -> c.drawLine(startX, startY, stopX, stopY, paint));
+  }
+
+  @Override
+  public void drawLines(float[] pts, int offset, int count, Paint paint) {
+    shape(
+        paint,
+        p -> {
+          for (int i = offset; i + 3 < offset + count; i += 4) {
+            op("line", pts[i], pts[i + 1], pts[i + 2], pts[i + 3], p);
+          }
+        },
+        c -> c.drawLines(pts, offset, count, paint));
+  }
+
+  @Override
+  public void drawLines(float[] pts, Paint paint) {
+    drawLines(pts, 0, pts.length, paint);
+  }
+
+  @Override
+  public void drawPoint(float x, float y, Paint paint) {
+    raster(c -> c.drawPoint(x, y, paint));
+  }
+
+  @Override
+  public void drawPoints(float[] pts, int offset, int count, Paint paint) {
+    raster(c -> c.drawPoints(pts, offset, count, paint));
+  }
+
+  @Override
+  public void drawPoints(float[] pts, Paint paint) {
+    raster(c -> c.drawPoints(pts, paint));
+  }
+
+  @Override
+  public void drawPath(Path path, Paint paint) {
+    JSONObject svg = DisplayLists.path(path);
+    if (svg == null || svg.optBoolean("inverse")) {
+      raster(c -> c.drawPath(path, paint));
+      return;
+    }
+    shape(paint, p -> op("path", svg, p), c -> c.drawPath(path, paint));
+  }
+
+  // Text: as text, which the frontend shapes and draws with its own fonts.
+
+  @Override
+  public void drawText(char[] text, int index, int count, float x, float y, Paint paint) {
+    text(new String(text, index, count), x, y, false, paint, c -> c.drawText(text, index, count, x, y, paint));
+  }
+
+  @Override
+  public void drawText(String text, float x, float y, Paint paint) {
+    text(text, x, y, false, paint, c -> c.drawText(text, x, y, paint));
+  }
+
+  @Override
+  public void drawText(String text, int start, int end, float x, float y, Paint paint) {
+    text(text.substring(start, end), x, y, false, paint, c -> c.drawText(text, start, end, x, y, paint));
+  }
+
+  @Override
+  public void drawText(CharSequence text, int start, int end, float x, float y, Paint paint) {
+    text(
+        text.subSequence(start, end).toString(),
+        x,
+        y,
+        false,
+        paint,
+        c -> c.drawText(text, start, end, x, y, paint));
+  }
+
+  @Override
+  public void drawTextRun(
+      char[] text, int index, int count, int contextIndex, int contextCount, float x, float y,
+      boolean isRtl, Paint paint) {
+    text(
+        new String(text, index, count),
+        x,
+        y,
+        isRtl,
+        paint,
+        c -> c.drawTextRun(text, index, count, contextIndex, contextCount, x, y, isRtl, paint));
+  }
+
+  @Override
+  public void drawTextRun(
+      CharSequence text, int start, int end, int contextStart, int contextEnd, float x, float y,
+      boolean isRtl, Paint paint) {
+    text(
+        text.subSequence(start, end).toString(),
+        x,
+        y,
+        isRtl,
+        paint,
+        c -> c.drawTextRun(text, start, end, contextStart, contextEnd, x, y, isRtl, paint));
+  }
+
+  @Override
+  public void drawTextRun(
+      android.graphics.text.MeasuredText text, int start, int end, int contextStart,
+      int contextEnd, float x, float y, boolean isRtl, Paint paint) {
+    raster(c -> c.drawTextRun(text, start, end, contextStart, contextEnd, x, y, isRtl, paint));
+  }
+
+  @Override
+  public void drawTextOnPath(
+      char[] text, int index, int count, Path path, float hOffset, float vOffset, Paint paint) {
+    raster(c -> c.drawTextOnPath(text, index, count, path, hOffset, vOffset, paint));
+  }
+
+  @Override
+  public void drawTextOnPath(String text, Path path, float hOffset, float vOffset, Paint paint) {
+    raster(c -> c.drawTextOnPath(text, path, hOffset, vOffset, paint));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public void drawPosText(char[] text, int index, int count, float[] pos, Paint paint) {
+    raster(c -> c.drawPosText(text, index, count, pos, paint));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public void drawPosText(String text, float[] pos, Paint paint) {
+    raster(c -> c.drawPosText(text, pos, paint));
+  }
+
+  @Override
+  public void drawGlyphs(
+      int[] glyphIds, int glyphIdOffset, float[] positions, int positionOffset, int glyphCount,
+      android.graphics.fonts.Font font, Paint paint) {
+    raster(
+        c ->
+            c.drawGlyphs(
+                glyphIds, glyphIdOffset, positions, positionOffset, glyphCount, font, paint));
+  }
+
+  private void text(
+      String text, float x, float y, boolean rtl, Paint paint, Consumer<Canvas> pixels) {
+    JSONObject p = DisplayLists.paint(paint, true);
+    if (p == null) {
+      raster(pixels);
+      return;
+    }
+    draw(
+        () -> {
+          if (rtl) {
+            op("text", text, x, y, p, "rtl");
+          } else {
+            op("text", text, x, y, p);
+          }
+        },
+        pixels);
+  }
+
+  // Images
+
+  @Override
+  public void drawBitmap(Bitmap bitmap, float left, float top, Paint paint) {
+    image(
+        bitmap,
+        null,
+        new RectF(left, top, left + bitmap.getWidth(), top + bitmap.getHeight()),
+        paint,
+        c -> c.drawBitmap(bitmap, left, top, paint));
+  }
+
+  @Override
+  public void drawBitmap(Bitmap bitmap, Rect src, RectF dst, Paint paint) {
+    image(bitmap, src, dst, paint, c -> c.drawBitmap(bitmap, src, dst, paint));
+  }
+
+  @Override
+  public void drawBitmap(Bitmap bitmap, Rect src, Rect dst, Paint paint) {
+    image(bitmap, src, new RectF(dst), paint, c -> c.drawBitmap(bitmap, src, dst, paint));
+  }
+
+  @Override
+  public void drawBitmap(Bitmap bitmap, Matrix matrix, Paint paint) {
+    int saved = super.save();
+    recordedStack.push(copy(recorded));
+    op("save");
+    super.concat(matrix);
+    drawBitmap(bitmap, 0f, 0f, paint);
+    restoreToCount(saved);
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public void drawBitmap(
+      int[] colors, int offset, int stride, float x, float y, int width, int height,
+      boolean hasAlpha, Paint paint) {
+    raster(c -> c.drawBitmap(colors, offset, stride, x, y, width, height, hasAlpha, paint));
+  }
+
+  @Override
+  @SuppressWarnings("deprecation")
+  public void drawBitmap(
+      int[] colors, int offset, int stride, int x, int y, int width, int height, boolean hasAlpha,
+      Paint paint) {
+    raster(c -> c.drawBitmap(colors, offset, stride, x, y, width, height, hasAlpha, paint));
+  }
+
+  @Override
+  public void drawBitmapMesh(
+      Bitmap bitmap, int meshWidth, int meshHeight, float[] verts, int vertOffset, int[] colors,
+      int colorOffset, Paint paint) {
+    raster(
+        c ->
+            c.drawBitmapMesh(
+                bitmap, meshWidth, meshHeight, verts, vertOffset, colors, colorOffset, paint));
+  }
+
+  @Override
+  public void drawVertices(
+      VertexMode mode, int vertexCount, float[] verts, int vertOffset, float[] texs, int texOffset,
+      int[] colors, int colorOffset, short[] indices, int indexOffset, int indexCount,
+      Paint paint) {
+    raster(
+        c ->
+            c.drawVertices(
+                mode, vertexCount, verts, vertOffset, texs, texOffset, colors, colorOffset,
+                indices, indexOffset, indexCount, paint));
+  }
+
+  @Override
+  public void drawPicture(Picture picture) {
+    raster(c -> c.drawPicture(picture));
+  }
+
+  @Override
+  public void drawPicture(Picture picture, RectF dst) {
+    raster(c -> c.drawPicture(picture, dst));
+  }
+
+  @Override
+  public void drawPicture(Picture picture, Rect dst) {
+    raster(c -> c.drawPicture(picture, dst));
+  }
+
+  /** {@code NinePatch.draw}'s hidden {@code Canvas.drawPatch}, overridden by its signature. */
+  public void drawPatch(NinePatch patch, Rect dst, Paint paint) {
+    raster(c -> patch.draw(c, dst, paint));
+  }
+
+  /** {@code NinePatch.draw}'s hidden {@code Canvas.drawPatch}, overridden by its signature. */
+  public void drawPatch(NinePatch patch, RectF dst, Paint paint) {
+    Rect rounded = new Rect();
+    dst.round(rounded);
+    raster(c -> patch.draw(c, rounded, paint));
+  }
+
+  private void image(Bitmap bitmap, Rect src, RectF dst, Paint paint, Consumer<Canvas> pixels) {
+    JSONObject p = paint == null ? new JSONObject() : DisplayLists.paint(paint, false);
+    if (p == null || bitmap.isRecycled() || bitmap.getConfig() == Bitmap.Config.HARDWARE) {
+      raster(pixels);
+      return;
+    }
+    draw(
+        () ->
+            op(
+                "image",
+                images.id(bitmap),
+                src == null ? JSONObject.NULL : rect(new RectF(src)),
+                rect(dst),
+                p),
+            pixels);
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Recording
+
+  /** A shape drawn with [paint]: as an op the frontend draws, or as pixels it cannot. */
+  private void shape(Paint paint, Consumer<JSONObject> record, Consumer<Canvas> pixels) {
+    JSONObject p = DisplayLists.paint(paint, false);
+    if (p == null) {
+      raster(pixels);
+      return;
+    }
+    draw(() -> record.accept(p), pixels);
+  }
+
+  /**
+   * Records a draw: [record] once the matrix is recorded, or [pixels] when this canvas's matrix
+   * has perspective, which an affine frontend cannot draw.
+   */
+  private void draw(Runnable record, Consumer<Canvas> pixels) {
+    drawn++;
+    if (!syncMatrix()) {
+      drawn--;
+      raster(pixels);
+      return;
+    }
+    record.run();
+  }
+
+  /** The call drawn here as pixels, the size of its clip bounds in device space. */
+  private void raster(Consumer<Canvas> pixels) {
+    drawn++;
+    if (pixels == null) return;
+    Rect local = new Rect();
+    if (!getClipBounds(local)) return;
+    RectF device = new RectF(local);
+    getMatrix().mapRect(device);
+    Rect bounds = new Rect();
+    device.roundOut(bounds);
+    if (!bounds.intersect(0, 0, width, height)) return;
+    Bitmap pixelsBitmap = Bitmap.createBitmap(bounds.width(), bounds.height(), Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(pixelsBitmap);
+    canvas.translate(-bounds.left, -bounds.top);
+    canvas.concat(getMatrix());
+    canvas.clipRect(local);
+    pixels.accept(canvas);
+    rasters++;
+    op(
+        "raster",
+        bounds.left,
+        bounds.top,
+        bounds.width(),
+        bounds.height(),
+        DisplayLists.png(pixelsBitmap));
+    pixelsBitmap.recycle();
+  }
+
+  /**
+   * Records the canvas's matrix if it is not the one last recorded: false when it has
+   * perspective.
+   */
+  private boolean syncMatrix() {
+    Matrix matrix = getMatrix();
+    float[] values = new float[9];
+    matrix.getValues(values);
+    if (values[Matrix.MPERSP_0] != 0f || values[Matrix.MPERSP_1] != 0f || values[Matrix.MPERSP_2] != 1f) {
+      return false;
+    }
+    float[] last = recorded == null ? IDENTITY : recorded;
+    if (Arrays.equals(values, last)) return true;
+    recorded = values;
+    // Canvas 2D's order: a, b (the x axis), c, d (the y axis), e, f (the translation).
+    op(
+        "matrix",
+        values[Matrix.MSCALE_X],
+        values[Matrix.MSKEW_Y],
+        values[Matrix.MSKEW_X],
+        values[Matrix.MSCALE_Y],
+        values[Matrix.MTRANS_X],
+        values[Matrix.MTRANS_Y]);
+    return true;
+  }
+
+  private static final float[] IDENTITY = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+  private static float[] copy(float[] values) {
+    return values == null ? null : values.clone();
+  }
+
+  private void op(String name, Object... args) {
+    JSONArray op = new JSONArray().put(name);
+    for (Object arg : args) op.put(arg instanceof Float ? DisplayLists.number((Float) arg) : arg);
+    ops.put(op);
+  }
+
+  private static JSONArray rect(RectF rect) {
+    return new JSONArray()
+        .put(DisplayLists.number(rect.left))
+        .put(DisplayLists.number(rect.top))
+        .put(DisplayLists.number(rect.right))
+        .put(DisplayLists.number(rect.bottom));
+  }
+}

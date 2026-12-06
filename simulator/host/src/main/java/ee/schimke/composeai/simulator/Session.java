@@ -1101,6 +1101,24 @@ public final class Session {
         return navigator.finishTop(displays.target(c));
       case "screenshot":
         return screenshot(c);
+      case "displayList":
+        {
+          // The frame as drawing operations (displaylist/1) rather than pixels; images are sent
+          // once per display until a frame asks for a reset.
+          JSONObject frame =
+              DisplayLists.recordDisplay(displays.target(c), c.optBoolean("reset", false));
+          if (c.has("path")) {
+            File file = outputFile(c);
+            file.getAbsoluteFile().getParentFile().mkdirs();
+            java.nio.file.Files.writeString(file.toPath(), frame.toString());
+            return new Protocol.Json()
+                .put("path", file.getPath())
+                .put("ops", frame.getJSONArray("ops").length())
+                .put("rasters", frame.getInt("rasters"))
+                .object();
+          }
+          return frame;
+        }
       case "launch":
         {
           checkPackage(c);

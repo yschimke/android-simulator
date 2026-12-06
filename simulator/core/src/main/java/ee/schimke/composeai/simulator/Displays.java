@@ -732,6 +732,56 @@ public final class Displays {
   }
 
   /**
+   * Display [id]'s windows drawn onto [canvas] as {@link #capture} composes them, bottom-most first,
+   * each view with {@link View#draw} rather than read back from its surface: a recording canvas
+   * ({@link DisplayListCanvas}) sees their drawing as calls, not pixels. On the main thread, or
+   * handed to it; the display's size.
+   */
+  public static Point drawInto(int id, Canvas canvas) throws Exception {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      FutureTask<Point> task = new FutureTask<>(() -> drawInto(id, canvas));
+      new Handler(Looper.getMainLooper()).post(task);
+      return task.get();
+    }
+    Display display =
+        org.robolectric.RuntimeEnvironment.getApplication()
+            .getSystemService(DisplayManager.class)
+            .getDisplay(id);
+    if (display == null) throw new IllegalArgumentException("no display " + id);
+    Point size = new Point();
+    display.getRealSize(size);
+    List<Root> roots = roots(id, hidden());
+    Collections.reverse(roots);
+    boolean wallpaper = false;
+    for (Root root : roots) {
+      if (!root.visible()) continue;
+      if (!wallpaper && id == Display.DEFAULT_DISPLAY && Wallpaper.shownBehind(root.params)) {
+        wallpaper = true;
+        Wallpaper.draw(root.view.getContext(), canvas, size.x, size.y);
+      }
+      if (root.has(WindowManager.LayoutParams.FLAG_DIM_BEHIND)) {
+        float dim = Math.max(0f, Math.min(1f, root.params.dimAmount));
+        if (dim > 0f) canvas.drawColor(Color.argb(Math.round(dim * 255f), 0, 0, 0));
+      }
+      List<SimulatorShadowSurfaceView.Frame> surfaces =
+          SimulatorShadowSurfaceView.frames(root.view);
+      SimulatorShadowSurfaceView.drawFrames(
+          canvas, root.view, root.location.x, root.location.y, surfaces, false);
+      ShadowView shadow = Shadow.extract(root.view);
+      ReflectionHelpers.callInstanceMethod(
+          shadow, "setDrawingTime", ClassParameter.from(long.class, SystemClock.uptimeMillis()));
+      int saved = canvas.save();
+      canvas.translate(root.location.x, root.location.y);
+      canvas.clipRect(0, 0, root.view.getWidth(), root.view.getHeight());
+      root.view.draw(canvas);
+      canvas.restoreToCount(saved);
+      SimulatorShadowSurfaceView.drawFrames(
+          canvas, root.view, root.location.x, root.location.y, surfaces, true);
+    }
+    return size;
+  }
+
+  /**
    * Draws {@code view} into {@code bitmap}, reading its {@code ViewRootImpl} surface under real
    * draw traversals when attached as a window root, or falling back to {@link View#draw}. Used by
    * the Full Space XR compositor ({@code :simulator-xr}) to render live panel windows into 3D.
