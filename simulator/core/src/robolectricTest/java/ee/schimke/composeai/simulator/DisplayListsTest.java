@@ -71,9 +71,9 @@ public class DisplayListsTest {
       assertTrue(name + " in " + names, names.contains(name));
     }
     assertTrue("text as text: " + frame.getJSONArray("ops"), hasText(frame, "Display lists"));
-    // The gradient background alone has a shader.
+    // The gradient background alone has a shader: its pixels are an image, as the bitmap is.
     assertEquals(1, frame.getInt("rasters"));
-    assertEquals(1, frame.getJSONObject("images").length());
+    assertEquals(2, frame.getJSONObject("images").length());
   }
 
   @Test
@@ -165,14 +165,15 @@ public class DisplayListsTest {
 
       Bitmap direct = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
       scene.accept(new Canvas(direct));
-      DisplayListCanvas recorder = new DisplayListCanvas(110, 110, new DisplayLists.Images());
+      DisplayLists.Images images = new DisplayLists.Images();
+      DisplayListCanvas recorder = new DisplayListCanvas(110, 110, images);
       scene.accept(recorder);
       JSONObject frame =
           new JSONObject()
               .put("format", DisplayLists.FORMAT)
               .put("width", 110)
               .put("height", 110)
-              .put("images", new JSONObject())
+              .put("images", images.drain())
               .put("ops", recorder.ops());
       Bitmap replayed = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
       DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(replayed), new HashMap<>());
@@ -421,14 +422,15 @@ public class DisplayListsTest {
     wedge.lineTo(20, 0);
     wedge.lineTo(0, 20);
     wedge.close();
-    DisplayListCanvas recorder = new DisplayListCanvas(60, 60, new DisplayLists.Images());
+    DisplayLists.Images images = new DisplayLists.Images();
+    DisplayListCanvas recorder = new DisplayListCanvas(60, 60, images);
     // A gradient is a raster.
     Paint gradient = new Paint();
     gradient.setShader(
         new android.graphics.LinearGradient(0, 0, 20, 0, Color.RED, Color.RED, android.graphics.Shader.TileMode.CLAMP));
     recorder.drawRect(0, 0, 20, 20, gradient);
     assertTrue(names(recorder.ops()).contains("raster"));
-    JSONObject frame = new JSONObject().put("ops", recorder.ops());
+    JSONObject frame = new JSONObject().put("images", images.drain()).put("ops", recorder.ops());
 
     Bitmap replayed = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888);
     Canvas canvas = new Canvas(replayed);
@@ -598,6 +600,72 @@ public class DisplayListsTest {
     JSONObject frame = new JSONObject().put("dropped", dropped).put("ops", new JSONArray());
     DisplayLists.replay(frame, new Canvas(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)), replayed);
     assertTrue(replayed.isEmpty());
+  }
+
+  /**
+   * A raster is an image: sent with the first frame that draws it, then drawn by its id while its
+   * pixels stay the same, so a quiet screen's frames carry no pixels.
+   */
+  @Test
+  public void anUnchangedRasterIsSentOnce() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    JSONObject first = gradientFrame(images, Color.RED);
+    JSONObject second = gradientFrame(images, Color.RED);
+    int id = rasterId(first);
+    assertTrue(first.getJSONObject("images").has(String.valueOf(id)));
+    assertEquals(0, second.getJSONObject("images").length());
+    assertEquals(id, rasterId(second));
+    // Nothing dropped: a frame leaves `dropped` out.
+    assertTrue(second.optJSONArray("dropped") == null);
+
+    Map<String, Bitmap> replayed = new HashMap<>();
+    for (JSONObject frame : new JSONObject[] {first, second}) {
+      Bitmap pixels = Bitmap.createBitmap(40, 40, Bitmap.Config.ARGB_8888);
+      DisplayLists.replay(new JSONObject(frame.toString()), new Canvas(pixels), replayed);
+      assertEquals(Color.RED, pixels.getPixel(10, 10));
+    }
+  }
+
+  /** A raster whose pixels change is a new image; the one no frame draws any more is dropped. */
+  @Test
+  public void aChangedRasterIsANewImageAndTheOldOneIsDropped() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    int red = rasterId(gradientFrame(images, Color.RED));
+    JSONObject blue = gradientFrame(images, Color.BLUE);
+    int id = rasterId(blue);
+    assertTrue(id != red);
+    assertTrue(blue.getJSONObject("images").has(String.valueOf(id)));
+    assertEquals(new JSONArray().put(red).toString(), blue.getJSONArray("dropped").toString());
+  }
+
+  /** A raster no later frame draws is dropped, as a bitmap the app lets go of is. */
+  @Test
+  public void aRasterNoFrameDrawsIsDropped() throws Exception {
+    DisplayLists.Images images = new DisplayLists.Images();
+    int id = rasterId(gradientFrame(images, Color.RED));
+    JSONObject empty = DisplayLists.frame(new DisplayListCanvas(40, 40, images), 40, 40, images);
+    assertEquals(new JSONArray().put(id).toString(), empty.getJSONArray("dropped").toString());
+  }
+
+  /** A frame of one gradient (a raster) of [color], recorded against [images]. */
+  private static JSONObject gradientFrame(DisplayLists.Images images, int color) {
+    DisplayListCanvas canvas = new DisplayListCanvas(40, 40, images);
+    Paint gradient = new Paint();
+    gradient.setShader(
+        new android.graphics.LinearGradient(
+            0, 0, 20, 0, color, color, android.graphics.Shader.TileMode.CLAMP));
+    canvas.drawRect(0, 0, 20, 20, gradient);
+    return DisplayLists.frame(canvas, 40, 40, images);
+  }
+
+  /** The image id of [frame]'s one raster. */
+  private static int rasterId(JSONObject frame) throws Exception {
+    JSONArray ops = frame.getJSONArray("ops");
+    for (int i = 0; i < ops.length(); i++) {
+      JSONArray op = ops.getJSONArray(i);
+      if (op.getString(0).equals("raster")) return op.getInt(5);
+    }
+    throw new AssertionError("no raster in " + ops);
   }
 
   // -----------------------------------------------------------------------------------------------

@@ -52,8 +52,9 @@ import org.json.JSONObject;
  *       fonts, a run in its direction and order, text without one bidirectionally;
  *   <li>{@code image id src|null dst paint}: an image from the frame's (or an earlier frame's)
  *       {@code images};
- *   <li>{@code raster x y w h png ["erase"]}: a draw the format cannot describe, as its pixels, placed in
- *       device space (at identity) under the current clip.
+ *   <li>{@code raster x y w h id ["erase"]}: a draw the format cannot describe, as its pixels, placed in
+ *       device space (at identity) under the current clip. The pixels are an image of {@code
+ *       images}, by its id: one whose pixels stay the same is sent once.
  * </ul>
  *
  * A {@code path} is {@code {"d": "M0 0L10 0Q…C…Z", "fill": "winding"|"evenOdd"}}: SVG path data, so
@@ -99,6 +100,52 @@ public final class DisplayLists {
         new java.lang.ref.ReferenceQueue<>();
     private JSONObject pending = new JSONObject();
     private int next = 1;
+
+    /**
+     * Each raster's id by its pixels' digest. Rasters are the recorder's own bitmaps, made again for
+     * every frame: the same pixels are the same image, sent once.
+     */
+    private final Map<String, Integer> rasters = new HashMap<>();
+    /** The raster ids drawn since the last [dropped]: the others no later frame uses. */
+    private final java.util.Set<Integer> rastersDrawn = new java.util.HashSet<>();
+
+    /**
+     * [pixels]' id as a raster, its pixels pending when no earlier frame still held them. A raster
+     * whose pixels change is another image, and the one no frame draws any more is dropped.
+     */
+    synchronized int rasterId(Bitmap pixels) {
+      String digest = digest(pixels);
+      Integer id = rasters.get(digest);
+      if (id == null) {
+        id = next++;
+        rasters.put(digest, id);
+        try {
+          pending.put(
+              String.valueOf(id),
+              new JSONObject()
+                  .put("width", pixels.getWidth())
+                  .put("height", pixels.getHeight())
+                  .put("png", png(pixels)));
+        } catch (JSONException e) {
+          throw new IllegalStateException(e);
+        }
+      }
+      rastersDrawn.add(id);
+      return id;
+    }
+
+    private static String digest(Bitmap pixels) {
+      java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(pixels.getByteCount() + 8);
+      buffer.putInt(pixels.getWidth()).putInt(pixels.getHeight());
+      pixels.copyPixelsToBuffer(buffer);
+      try {
+        return Base64.getEncoder()
+            .encodeToString(
+                java.security.MessageDigest.getInstance("SHA-256").digest(buffer.array()));
+      } catch (java.security.NoSuchAlgorithmException e) {
+        throw new IllegalStateException(e);
+      }
+    }
 
     /**
      * [bitmap]'s id, its pixels pending when they are new to the frontend. A bitmap keeps its id
@@ -154,6 +201,15 @@ public final class DisplayLists {
       JSONArray dropped = new JSONArray();
       for (int id : superseded) dropped.put(id);
       superseded.clear();
+      // Rasters no frame since the last call drew: a later one with their pixels sends them again.
+      for (java.util.Iterator<Integer> it = rasters.values().iterator(); it.hasNext(); ) {
+        int id = it.next();
+        if (!rastersDrawn.contains(id)) {
+          dropped.put(id);
+          it.remove();
+        }
+      }
+      rastersDrawn.clear();
       for (java.lang.ref.Reference<? extends Bitmap> ref; (ref = collected.poll()) != null; ) {
         Integer id = held.remove(ref);
         if (id != null) dropped.put(id);
@@ -198,7 +254,7 @@ public final class DisplayLists {
     return frame(canvas, view.getWidth(), view.getHeight(), images);
   }
 
-  private static JSONObject frame(DisplayListCanvas canvas, int width, int height, Images images) {
+  static JSONObject frame(DisplayListCanvas canvas, int width, int height, Images images) {
     try {
       JSONObject frame =
           new JSONObject()
@@ -526,8 +582,9 @@ public final class DisplayLists {
           }
         case "raster":
           {
-            byte[] png = Base64.getDecoder().decode(op.getString(5));
-            Bitmap pixels = BitmapFactory.decodeByteArray(png, 0, png.length);
+            // Its pixels are an image, sent with this frame or an earlier one.
+            Bitmap pixels = images.get(String.valueOf(op.getInt(5)));
+            if (pixels == null) break;
             canvas.save();
             canvas.setMatrix(base);
             Paint erase = null;

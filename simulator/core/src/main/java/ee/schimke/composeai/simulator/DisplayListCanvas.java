@@ -34,7 +34,7 @@ import org.json.JSONObject;
  *   <li>clips as they are made ({@code clipRect}, {@code clipPath}, and their {@code Out} forms);
  *   <li>the draw itself with its paint, where the frontend can draw it as Android would;
  *   <li>otherwise its pixels: the one call drawn here, in device space, into a bitmap the size of
- *       its clip bounds, as {@code ["raster", x, y, w, h, png]} drawn at identity under the
+ *       its clip bounds, as {@code ["raster", x, y, w, h, id]} drawn at identity under the
  *       recorded clip. That covers shaders, color and mask filters, path effects, blend modes,
  *       shadows, perspective, pictures, meshes, vertices, glyph runs and nine-patches.
  * </ul>
@@ -1062,13 +1062,19 @@ public final class DisplayListCanvas extends Canvas {
     canvas.clipRect(local);
     pixels.accept(canvas);
     rasters++;
-    String png = DisplayLists.png(pixelsBitmap);
+    // Its pixels are an image, by their digest: an unchanged raster is sent once.
+    int id = images.rasterId(pixelsBitmap);
     if (mode == null) {
-      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), png);
+      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), id);
     } else {
-      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), png, mode);
+      op("raster", bounds.left, bounds.top, bounds.width(), bounds.height(), id, mode);
     }
-    pixelsBitmap.recycle();
+    if (!filtered.isEmpty()) {
+      // A filtered layer's replay draws it from its id.
+      layerImages.putIfAbsent(String.valueOf(id), pixelsBitmap);
+    } else {
+      pixelsBitmap.recycle();
+    }
   }
 
   /**
