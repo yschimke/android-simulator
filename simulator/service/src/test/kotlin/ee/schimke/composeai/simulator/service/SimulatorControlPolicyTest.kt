@@ -10,7 +10,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class SimulatorControlPolicyTest {
   private val phone = listOf(SimulatorDevice.PHONE)
@@ -157,6 +159,9 @@ class SimulatorControlPolicyTest {
     val back = assertIs<Decision.Allowed>(check("""{"cmd":"back","display":1}"""))
     assertEquals(obj("""{"cmd":"back","display":1}"""), back.command)
     assertIs<Decision.Allowed>(check("""{"cmd":"touch","action":"down","x":1,"y":1,"display":1}"""))
+    val scroll =
+      assertIs<Decision.Allowed>(check("""{"cmd":"scroll","x":1,"y":1,"vscroll":-1,"display":2}"""))
+    assertEquals(2, scroll.command["display"]!!.jsonPrimitive.int)
     assertIs<Decision.Refused>(check("""{"cmd":"back","display":65}"""))
     assertIs<Decision.Refused>(check("""{"cmd":"key","key":"ENTER","display":"x"}"""))
   }

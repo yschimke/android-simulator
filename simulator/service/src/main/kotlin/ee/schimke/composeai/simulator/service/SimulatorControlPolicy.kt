@@ -412,7 +412,7 @@ object SimulatorControlPolicy {
             "y" to COORD,
             "vscroll" to Arg.Num(-50.0, 50.0),
             "hscroll" to Arg.Num(-50.0, 50.0),
-          ),
+          ) + DISPLAY,
         ),
       "key" to
         Spec(
