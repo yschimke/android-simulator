@@ -106,6 +106,7 @@ internal class EmulatorGrpc(
   private val token: String,
   private val hostMicrophone: HostMicrophone = FfmpegMicrophone,
   private val clockMs: () -> Long = System::currentTimeMillis,
+  private val micRingHeadroomNanos: Long = MIC_RING_HEADROOM_NANOS,
 ) : AutoCloseable {
 
   private val notificationSubscribers =
@@ -1260,14 +1261,32 @@ internal class EmulatorGrpc(
           if (pcm16Mono.isEmpty()) return
           injectedAny = true
           runCatching {
-            sendMicrophoneSamples(pcm16Mono, rate)
-            val frames = pcm16Mono.size / 2
-            val durationNanos = frames.toLong() * 1_000_000_000L / rate.toLong()
-            val now = System.nanoTime()
-            queuedUntilNanos =
-              (maxOf(queuedUntilNanos, now) + durationNanos).coerceAtMost(
-                now + MAX_MIC_DRAIN_NANOS,
-              )
+            val headroom = micRingHeadroomNanos.coerceIn(1_000_000L, MAX_MIC_DRAIN_NANOS)
+            val maxChunkFrames =
+              maxOf(1, minOf(rate, ((headroom / 2L) * rate.toLong() / 1_000_000_000L).toInt()))
+            val maxChunkBytes = maxChunkFrames * 2
+            var offset = 0
+            while (offset < pcm16Mono.size && !device.exit.isDone) {
+              val end = minOf(offset + maxChunkBytes, pcm16Mono.size)
+              val slice =
+                if (offset == 0 && end == pcm16Mono.size) pcm16Mono
+                else pcm16Mono.copyOfRange(offset, end)
+              offset = end
+              val frames = slice.size / 2
+              val durationNanos = frames.toLong() * 1_000_000_000L / rate.toLong()
+              val nowBefore = System.nanoTime()
+              val paceDeadline = maxOf(queuedUntilNanos, nowBefore) + durationNanos - headroom
+              if (paceDeadline > nowBefore) {
+                drainUntil(paceDeadline)
+                if (device.exit.isDone || Thread.currentThread().isInterrupted) break
+              }
+              sendMicrophoneSamples(slice, rate)
+              val nowAfter = System.nanoTime()
+              queuedUntilNanos =
+                (maxOf(queuedUntilNanos, nowAfter) + durationNanos).coerceAtMost(
+                  nowAfter + MAX_MIC_DRAIN_NANOS,
+                )
+            }
           }
             .onFailure { device.log("gRPC injectAudio: ${it.message}") }
         }
@@ -2083,6 +2102,7 @@ internal class EmulatorGrpc(
     private const val AUDIO_POLL_ACTIVE_MS = 10L
     private const val AUDIO_POLL_IDLE_MS = 25L
     private const val MAX_MIC_DRAIN_NANOS = 10_000_000_000L
+    private const val MIC_RING_HEADROOM_NANOS = 8_000_000_000L
     internal const val LONG_PRESS_MS = 500L
     internal const val TOUCHPAD_MAX_X = 1541
     internal const val TOUCHPAD_MAX_Y = 296
